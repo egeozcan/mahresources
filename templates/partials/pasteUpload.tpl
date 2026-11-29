@@ -60,6 +60,22 @@
                           ? $store.pasteUpload.uploadProgress
                           : $store.pasteUpload.items.length + ' items ready to upload'"></span>
 
+                {# Byte progress for the whole run. A progressbar only while bytes move; #}
+                {# the live region above announces the file count, not every percent.    #}
+                <div x-show="$store.pasteUpload.state === 'uploading'" x-cloak data-testid="paste-upload-progress">
+                    <div class="w-full bg-stone-200 rounded-full h-2"
+                         role="progressbar"
+                         aria-valuemin="0"
+                         aria-valuemax="100"
+                         :aria-valuenow="$store.pasteUpload.progress().percent"
+                         :aria-valuetext="$store.pasteUpload.progressText()"
+                         aria-label="Upload progress">
+                        <div class="bg-amber-700 h-2 rounded-full transition-all duration-300"
+                             :style="'width: ' + $store.pasteUpload.progress().percent + '%'"></div>
+                    </div>
+                    <p class="mt-1 text-xs text-stone-600" x-text="$store.pasteUpload.progressText()"></p>
+                </div>
+
                 {# Success banner #}
                 <div x-show="$store.pasteUpload.state === 'success'"
                      x-cloak

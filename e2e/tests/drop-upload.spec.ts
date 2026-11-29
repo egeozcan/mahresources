@@ -435,6 +435,33 @@ test.describe.serial('Drop Upload', () => {
     await expect(page.getByTestId('drop-overlay')).toBeHidden();
   });
 
+  test('the modal shows a byte progress bar while uploading and hides it after', async ({ page, groupPage }) => {
+    await groupPage.gotoDisplay(groupId);
+    // Hold the response so the run is observably mid-upload.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    await page.route('**/v1/resource', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await drop(page, [file(`prog-${uid}.txt`, 'x'.repeat(200_000))]);
+    const modal = page.locator(MODAL);
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('progressbar')).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Upload' }).click();
+
+    const bar = modal.getByRole('progressbar', { name: 'Upload progress' });
+    await expect(bar).toBeVisible();
+    await expect(bar).toHaveAttribute('aria-valuemin', '0');
+    await expect(bar).toHaveAttribute('aria-valuemax', '100');
+    await expect(bar).toHaveAttribute('aria-valuetext', /of 195\.3 KB/);
+
+    release();
+    await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('pasteUpload').state)).toBe('success');
+    await expect(bar).toBeHidden();
+    await findResource(page, `prog-${uid}.txt`);
+  });
+
   test('a second Upload during the success window cannot close a later batch', async ({ page, groupPage }) => {
     await groupPage.gotoDisplay(groupId);
     await drop(page, [file(`win-a-${uid}.txt`, `wa-${uid}`)]);

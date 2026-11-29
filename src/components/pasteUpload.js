@@ -7,6 +7,8 @@
 
 import { morphOptionsWithShortcodeElements } from '../utils/shortcodeElementMorph.js';
 import { parseUploadError } from '../utils/uploadError.js';
+import { csrfToken } from '../utils/csrfToken.js';
+import { aggregateProgress, formatBytes } from './resourceUpload.js';
 import { snapshotDrop, walkDrop } from '../utils/dropEntries.js';
 import { blockingModal, refuseOverModal } from '../utils/modality.js';
 import { hoistCustomCSS } from '../utils/customCssHoist.js';
@@ -719,6 +721,11 @@ export function registerPasteUploadStore(Alpine) {
       // The list cannot change mid-run (open() and removeItem are refused), so
       // the workers share one snapshot and one cursor.
       const queue = this.items.filter(i => i.error !== 'done');
+      // Byte progress is read off these two fields; a retry starts again from 0.
+      for (const item of queue) {
+        item.size = item.file.size;
+        item.loaded = 0;
+      }
       const total = queue.length;
       let successCount = 0;
       let started = 0;
@@ -799,25 +806,52 @@ export function registerPasteUploadStore(Alpine) {
         formData.append('SeriesId', this.seriesId);
       }
 
-      try {
-        const response = await fetch('/v1/resource', {
-          method: 'POST',
-          body: formData,
-        });
-        if (!response.ok) {
-          const text = await response.text();
-          const parsed = parseUploadError(text, response.status);
+      // XMLHttpRequest, not fetch: fetch has no upload-progress event. It sits
+      // outside src/csrf.js's fetch wrapper, so the token is set here, and
+      // Accept keeps the endpoint from answering a 302 that XHR follows silently.
+      return new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/v1/resource', true);
+        xhr.setRequestHeader('Accept', 'application/json');
+        const token = csrfToken();
+        if (token) xhr.setRequestHeader('X-CSRF-Token', token);
+
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) item.loaded = Math.min(e.loaded, item.size);
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            item.error = 'done';
+            item.errorResourceId = null;
+            item.loaded = item.size;
+            resolve(true);
+            return;
+          }
+          const parsed = parseUploadError(xhr.responseText, xhr.status);
           item.error = parsed.message;
           item.errorResourceId = parsed.resourceId;
-          return false;
-        }
-        item.error = 'done';
-        item.errorResourceId = null;
-        return true;
-      } catch (err) {
-        item.error = err.message || 'Network error';
-        return false;
-      }
+          resolve(false);
+        };
+        xhr.onerror = () => {
+          item.error = 'Network error';
+          resolve(false);
+        };
+        xhr.send(formData);
+      });
+    },
+
+    /** Aggregate bytes over the files of this run (done ones count in full). */
+    progress() {
+      const files = this.items
+        .filter(i => i.size !== undefined)
+        .map(i => ({ size: i.size, loaded: i.loaded, status: i.error === 'done' ? 'done' : 'uploading' }));
+      return aggregateProgress(files);
+    },
+
+    /** "12.3 MB of 40.0 MB (31%)" */
+    progressText() {
+      const { loaded, total, percent } = this.progress();
+      return `${formatBytes(loaded)} of ${formatBytes(total)} (${percent}%)`;
     },
 
     /**
