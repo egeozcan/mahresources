@@ -192,7 +192,12 @@ func compareSlotsContext(context ComparePageContext, request *http.Request, base
 	}
 
 	slots := make([]resolvedSlot, len(refs))
+	read := map[uint]resolvedSlot{} // a resource in several slots is read once
 	for i, ref := range refs {
+		if cached, ok := read[ref.resourceID]; ok {
+			slots[i] = cached
+			continue
+		}
 		// Scoped: a resource outside the reader's subtree is not found, the same
 		// answer a resource that does not exist gets.
 		resource, err := context.GetResource(ref.resourceID)
@@ -204,6 +209,7 @@ func compareSlotsContext(context ComparePageContext, request *http.Request, base
 			return addErrContext(err, baseContext)
 		}
 		slots[i] = resolvedSlot{resource: resource, versions: persistedVersions(all)}
+		read[ref.resourceID] = slots[i]
 	}
 
 	for i, ref := range refs {
@@ -340,7 +346,9 @@ func compareSlotLabels(slots []resolvedSlot) []string {
 	}
 	labels := make([]string, len(slots))
 	for i, s := range slots {
-		labels[i] = shortResourceName(s.resource)
+		// Whitespace collapsed as the browser shows it, so names that only look
+		// alike are caught as colliding
+		labels[i] = strings.Join(strings.Fields(shortResourceName(s.resource)), " ")
 		if perResource[s.resource.ID] > 1 {
 			labels[i] += fmt.Sprintf(" · v%d", s.version.VersionNumber)
 		}

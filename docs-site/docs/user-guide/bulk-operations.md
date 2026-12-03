@@ -119,9 +119,9 @@ Compare two resources of any type, or three to six images:
 1. Select 2 to 6 resources. With three or more selected, every one must be an image (SVG does not count).
 2. The **Compare** button becomes enabled. It is always visible; when the selection does not fit, it stays disabled and a hint says why, for example `Select at least 2 items.`, `Select at most 6 items.` or `Only images can be compared more than two at a time.`
 3. Click **Compare**
-4. A comparison view opens, with the resources in the order you selected them. The first one you selected is the Base image.
+4. A comparison view opens, with the resources in the order you selected them. When images are compared, the first one you selected is the Base image.
 
-The comparison view shows metadata differences between the two Resources: size delta, whether they share the same hash, content type match, and dimension differences.
+For two resources, the comparison view shows metadata differences between them: size delta, whether they share the same hash, content type match, and dimension differences. Three to six images get a metadata table with one column per image instead, where a row whose values are not all the same is marked **Differs**.
 
 For image resources, six visual comparison modes are available: Side-by-Side, Toggle, Fade, Wipe, Onion and Diff (see [Image Comparison](../features/versioning.md#image-comparison)). For text-based resources, a unified or split diff view highlights line-level changes. Cross-resource version comparison is also supported.
 

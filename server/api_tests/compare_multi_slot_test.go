@@ -242,6 +242,13 @@ func TestCompareSlots_LabelsAreDistinct(t *testing.T) {
 	ctx = compareCtx(tc, fmt.Sprintf("/resource/compare?r1=%d&r2=%d&r3=%d&v1=1&v2=1&v3=1", b1.ID, b2.ID, lit.ID))
 	assertDistinctLabels(t, slotsOf(t, ctx), 3)
 
+	// Names that differ only in runs of whitespace render alike in the browser
+	w1 := newSlotImage(t, tc, "Cover A", nil)
+	w2 := newSlotImage(t, tc, "Cover   A", nil)
+	ctx = compareCtx(tc, fmt.Sprintf("/resource/compare?r1=%d&r2=%d&r3=%d&v1=1&v2=1&v3=1", w1.ID, w2.ID, a1.ID))
+	labels := slotsOf(t, ctx)
+	assert.NotEqual(t, strings.Join(strings.Fields(labels[0].Label), " "), strings.Join(strings.Fields(labels[1].Label), " "))
+
 	lit2 := newSlotImage(t, tc, fmt.Sprintf("A (#%d) · slot 1", b1.ID), nil)
 	ctx = compareCtx(tc, fmt.Sprintf("/resource/compare?r1=%d&r2=%d&r3=%d&r4=%d&v1=1&v2=1&v3=1&v4=1", lit.ID, b1.ID, b2.ID, lit2.ID))
 	assertDistinctLabels(t, slotsOf(t, ctx), 4)
