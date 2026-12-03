@@ -217,12 +217,12 @@ test.describe.serial('comparing three to six images', () => {
     await expect(copies).toHaveCount(6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
     await expect(copies.last()).toBeFocused();
-    const inside = await copies.last().evaluate((button) => {
+    // Polled: the browser may still be scrolling the focused button into view
+    await expect.poll(() => copies.last().evaluate((button) => {
       const r = button.getBoundingClientRect();
       const box = button.closest('[role="region"]')!.getBoundingClientRect();
       return r.left >= box.left - 1 && r.right <= box.right + 1;
-    });
-    expect(inside).toBe(true);
+    })).toBe(true);
 
     await page.locator(`${HOST} [data-mode="difference"]`).click();
     const stat = page.locator('.compare-stat', { hasText: 'Changed pixels' });
