@@ -332,6 +332,25 @@
       ],
       "capturedDate": "2026-12-03"
     },
+    "version-compare-multi.png": {
+      "page": "/resource/compare?r1=<lake dawn>&r2=<lake noon>&r3=<lake dusk>&r4=<lake night>",
+      "description": "A comparison of four images: one row per image with its version picker, the banner with the image count and Changed pixels naming the measured pair, the metadata table, and the image comparison in Diff mode",
+      "seedDependencies": [
+        "resources"
+      ],
+      "seedDetails": "Four image resources of one scene at different times of day (Mountain lake at dawn, noon, dusk and night, 640x420), selected in that order",
+      "viewport": {
+        "width": 1200,
+        "height": 1600
+      },
+      "interactions": [
+        "Follow the redirect that fills in v1..v4",
+        "Wait for the image comparison to mount inside [data-compare-image] (the y11n-image-compare element is present)",
+        "Click the Diff mode button inside the component",
+        "Wait for the banner's Changed pixels value to appear"
+      ],
+      "capturedDate": "2026-12-03"
+    },
     "download-queue.png": {
       "page": "/dashboard",
       "description": "Dashboard page showing the download queue FAB button in bottom-right corner",

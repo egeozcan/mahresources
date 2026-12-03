@@ -70,7 +70,7 @@ Navigating to another Resource or closing the viewer resets the Displayed Versio
 
 ## Comparing Versions
 
-Select two versions to compare by clicking the **Compare** button in the version panel, then checking two versions and clicking **Compare Selected**.
+Select versions to compare by clicking the **Compare** button in the version panel, then checking two to six versions and clicking **Compare Selected**. Any two versions can be compared. Three or more can be compared only when every checked version is an image (SVG does not count). A checkbox that would break this is disabled, and the panel says why. The comparison lists the checked versions by version number, lowest first.
 
 :::tip
 When a resource has exactly two versions, clicking **Compare** automatically selects both of them, so **Compare Selected** is ready immediately -- no checkbox clicks required.
@@ -153,6 +153,24 @@ You can also compare versions between different resources. This is useful when:
 - Investigating potential duplicates
 
 To compare across resources, use the resource picker on the comparison page to select different resources for each side.
+
+### Comparing More Than Two Images
+
+Three to six image versions can be compared at once, from the version panel or by selecting three to six image resources on a resource list and clicking **Compare** (see [Comparing Resources](../user-guide/bulk-operations.md#comparing-resources)). The versions may belong to one resource or to several.
+
+![Comparing four images](/img/version-compare-multi.png)
+
+The page differs from a two-version comparison:
+
+- Each image has its own row at the top: a link to its resource and a version picker. A picker lists only that resource's image versions, leaving out the ones another row already shows. Changing it reloads the page with only that row's version changed.
+- The banner shows the number of images. **Changed pixels** names the pair it measured, for example `(Before vs v3) 12.4%`, because the comparison can only measure one pair at a time: the current Base and Compare.
+- **Metadata** is a table with one column per image. A row whose values are not all the same is marked **Differs**. On a narrow screen the table scrolls sideways; it can also be focused and scrolled with the arrow keys.
+- There is no swap button and no **Merge** panel. Choose any two images as Base and Compare, and exchange them with **Swap**, inside the image comparison.
+- The image comparison shows every image. Modes that compare a pair use the current Base and Compare. **Toggle**, **Fade** and **Onion** can also step through or stack all of the images.
+
+Each image is labelled with its resource's name. When one resource fills several rows, its labels add the version number (`Poster · v2`), and labels that would still read the same add the resource ID and then the row number.
+
+The page refuses a set it cannot show and says why: a version that is not an image, the same version in two rows, a resource without version history, or a malformed address (for example `r4` without an `r3`, or more than six images).
 
 ### Dynamic Side Labels
 

@@ -1,12 +1,12 @@
 ---
 name: retake-screenshots
-description: Retake all docs-site screenshots with richly seeded data. Builds the app, starts an ephemeral server, seeds realistic data, captures 31 screenshots via Playwright, and updates the manifest.
+description: Retake all docs-site screenshots with richly seeded data. Builds the app, starts an ephemeral server, seeds realistic data, captures 32 screenshots via Playwright, and updates the manifest.
 argument-hint: "[--skip-seed] [--only=dashboard,grid-view,...] [--port=8181]"
 ---
 
 # Retake Docs-Site Screenshots
 
-Captures all 31 screenshots for the docs-site with realistic, populated seed data. The process is fully automated: build, seed, screenshot, cleanup.
+Captures all 32 screenshots for the docs-site with realistic, populated seed data. The process is fully automated: build, seed, screenshot, cleanup.
 
 ## Usage
 
@@ -262,6 +262,10 @@ offset changes with DST, so pick it per month.
 Monthly is the default granularity and the window is anchored at today, so data
 older than ~24 months is off-screen and does not need to be seeded.
 
+#### 3m. Four takes of one scene (the multi-image comparison shot)
+
+Upload four 640x420 images of one layout in different light, named `Mountain lake at dawn`, `... at noon`, `... at dusk` and `... at night`: same circle seed, different gradient colours, so the comparison shows the same scene changing. Distinct colours keep the content hashes distinct.
+
 ### Step 4: Take screenshots with Playwright
 
 Write a temporary `e2e/take-screenshots.mjs` script and run it with `npx tsx`:
@@ -274,7 +278,7 @@ const page = await context.newPage();
 // waitUntil: 'load' (NOT 'networkidle' — causes timeouts)
 ```
 
-#### Screenshot inventory (31 here; the manifest also carries 5 schema-editor shots)
+#### Screenshot inventory (32 here; the manifest also carries 5 schema-editor shots)
 
 | # | File | URL | Interactions |
 |---|------|-----|-------------|
@@ -309,6 +313,7 @@ const page = await context.newPage();
 | 29 | reduction-list.png | /reductions | — |
 | 30 | reduction-bulk-action.png | /resources | Click "Select All", click `bulk-reduction-action`, fill `bulk-reduction-name` |
 | 31 | timeline-view.png | /resources/timeline | Needs the backdated rows from 3l; wait ~2s for the chart to draw |
+| 32 | version-compare-multi.png | /resource/compare?r1=..&r2=..&r3=..&r4=.. (the four lake takes from 3m, in order) | Follow the redirect that fills in v1..v4, wait for `[data-compare-image] y11n-image-compare`, click `[data-mode="difference"]`, wait for the banner's "Changed pixels" value; viewport 1200x1600 |
 
 All screenshots go to `docs-site/static/img/`.
 
@@ -327,7 +332,7 @@ Update `docs-site/static/img/screenshot-manifest.json` with the current date for
 ### Step 7: Verify
 
 - Run `cd docs-site && npm run build` to verify all image references resolve
-- Confirm all 31 PNGs exist in `docs-site/static/img/`
+- Confirm all 32 PNGs exist in `docs-site/static/img/`
 - Confirm `screenshot-manifest.json` is valid JSON
 
 ## Gotchas

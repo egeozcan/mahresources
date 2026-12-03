@@ -50,7 +50,7 @@ When you select one or more items, the bulk editor appears inline above the list
 | Add Metadata | Yes | Yes | Yes | - |
 | Add Groups | Yes | Yes | - | - |
 | Update Dimensions | Yes | - | - | - |
-| Compare | Yes (2 only) | - | Yes (2 only) | - |
+| Compare | Yes (2, or 3 to 6 images) | - | Yes (2 only) | - |
 | Merge | Detail page or compare view | - | Detail page only | Yes |
 | Find duplicates | Yes | - | Yes | - |
 | Export | - | - | Yes | - |
@@ -114,18 +114,20 @@ Select image resources and click **Update Dimensions** to re-read each file and 
 
 ## Comparing Resources
 
-Compare two resources side-by-side:
+Compare two resources of any type, or three to six images:
 
-1. Select exactly 2 resources
-2. The **Compare** button becomes enabled. It is always visible; with any other number selected it stays disabled and a hint says why.
+1. Select 2 to 6 resources. With three or more selected, every one must be an image (SVG does not count).
+2. The **Compare** button becomes enabled. It is always visible; when the selection does not fit, it stays disabled and a hint says why, for example `Select at least 2 items.`, `Select at most 6 items.` or `Only images can be compared more than two at a time.`
 3. Click **Compare**
-4. A comparison view opens
+4. A comparison view opens, with the resources in the order you selected them. The first one you selected is the Base image.
 
 The comparison view shows metadata differences between the two Resources: size delta, whether they share the same hash, content type match, and dimension differences.
 
 For image resources, six visual comparison modes are available: Side-by-Side, Toggle, Fade, Wipe, Onion and Diff (see [Image Comparison](../features/versioning.md#image-comparison)). For text-based resources, a unified or split diff view highlights line-level changes. Cross-resource version comparison is also supported.
 
-A collapsed **Merge** panel is always present at the bottom of the compare view. Its controls are enabled only when the two resources are different (not two versions of the same resource) and both are at their current version; otherwise they are disabled and the panel states the reason. When it is available, select which resource wins, optionally keep the loser as an older version of the winner, then confirm. This is equivalent to the merge operation available on resource detail pages.
+Three to six images open the same page with one row per image instead of two sides, and no Merge panel. See [Comparing More Than Two Images](../features/versioning.md#comparing-more-than-two-images).
+
+When two resources are compared, a collapsed **Merge** panel is always present at the bottom of the compare view. Its controls are enabled only when the two resources are different (not two versions of the same resource) and both are at their current version; otherwise they are disabled and the panel states the reason. When it is available, select which resource wins, optionally keep the loser as an older version of the winner, then confirm. This is equivalent to the merge operation available on resource detail pages.
 
 ## Comparing Groups
 
