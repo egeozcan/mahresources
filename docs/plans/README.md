@@ -75,6 +75,7 @@ the code wins. For how the system is actually put together see
 - [2026-11-26-shortcode-pivot.md](2026-11-26-shortcode-pivot.md)
 - [2026-11-26-shortcode-relations.md](2026-11-26-shortcode-relations.md)
 - [2026-11-26-shortcode-tabs.md](2026-11-26-shortcode-tabs.md)
+- [2026-12-02-image-compare-y11n.md](2026-12-02-image-compare-y11n.md)
 
 ## Archive
 
