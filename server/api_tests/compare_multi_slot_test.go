@@ -250,7 +250,7 @@ func TestCompareSlots_VersionOptionsOfferOnlyFreeImageVersions(t *testing.T) {
 	require.True(t, ok, "errorMessage=%v", ctx["errorMessage"])
 	numbers := func(i int) []int {
 		var out []int
-		for _, o := range view.Options[i] {
+		for _, o := range view.Pickers[i].Options {
 			out = append(out, o.VersionNumber)
 		}
 		return out

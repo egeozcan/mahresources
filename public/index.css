@@ -3191,6 +3191,125 @@ html {
     color: #78350f;
 }
 
+/* A comparison of three to six images: one row per slot */
+.compare-slot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    margin-bottom: 1rem;
+    background: #fff;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.05));
+}
+
+.compare-slot-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.compare-slot-index {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    flex: none;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #44403c;
+    background: #f5f5f4;
+    border-radius: 9999px;
+}
+
+.compare-slot-name {
+    flex: 1 1 10rem;
+    min-width: 0;
+    font-weight: 600;
+    color: #115e59;
+    overflow-wrap: anywhere;
+}
+
+.compare-slot-name:hover {
+    text-decoration: underline;
+}
+
+.compare-slot-row .compare-slot-version {
+    flex: 1 1 14rem;
+    width: auto;
+    min-width: 0;
+}
+
+/* Changed Pixels with a pair's names: two names can outgrow a phone, and the
+   page clips horizontal overflow, so this pill wraps. */
+.compare-stat--wrap {
+    flex-wrap: wrap;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: var(--radius-md);
+}
+
+.compare-meta-table-wrap {
+    overflow-x: auto;
+    background: #fff;
+    border: 2px solid rgba(0, 0, 0, 0.08);
+}
+
+.compare-meta-table-wrap:focus-visible {
+    outline: 2px solid var(--nav-active);
+    outline-offset: 2px;
+}
+
+.compare-meta-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+
+.compare-meta-table th,
+.compare-meta-table td {
+    min-width: 9rem;
+    max-width: 16rem;
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid #e7e5e4;
+    overflow-wrap: anywhere;
+}
+
+.compare-meta-table thead th {
+    font-weight: 600;
+    color: #292524;
+    background: #fafaf9;
+}
+
+.compare-meta-table tbody th {
+    min-width: 7rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #78716c;
+}
+
+.compare-meta-row--diff th {
+    border-left: 4px solid #fca5a5;
+    background: #fffbfb;
+}
+
+.compare-meta-differs {
+    display: block;
+    margin-top: 0.125rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
+    color: #991b1b;
+}
+
 .compare-hash {
     display: inline-flex;
     align-items: center;

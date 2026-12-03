@@ -4,6 +4,8 @@
 {# See groupCompare.tpl: base.tpl already renders errorMessage, and the copy #}
 {# that lived here said a second, different thing about the same failure. #}
 {% if errorMessage %}
+{% elif multiCompare %}
+{% include "/partials/compareMulti.tpl" %}
 {% else %}
 <div class="compare-page" x-data="compareView({
     r1: {{ query.Resource1ID|json }},

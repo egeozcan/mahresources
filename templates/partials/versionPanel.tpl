@@ -1,5 +1,8 @@
 {% if versions %}
-<details class="detail-collapsible mb-6" x-data="{ compareMode: false, selected: [], allVersionNumbers: [{% for v in versions %}{{ v.VersionNumber }}{% if not forloop.last %},{% endif %}{% endfor %}] }" {% if versions|length > 1 %}open{% endif %}>
+{# Compare takes two versions of any type, or three to six images; the rules are #}
+{# in versionCompareSelection.js, with the compare page's own image test. #}
+<details class="detail-collapsible mb-6" data-version-panel
+         x-data="versionCompareSelection({ resourceId: {{ resourceId }}, versionNumbers: [{% for v in versions %}{{ v.VersionNumber }}{% if not forloop.last %},{% endif %}{% endfor %}], imageVersionNumbers: {{ imageVersionNumbers|json }} })" {% if versions|length > 1 %}open{% endif %}>
     <summary>Versions ({{ versions|length }})</summary>
     <div class="detail-panel-body">
         {% for version in versions %}
@@ -27,9 +30,10 @@
                         {# first click cleared one instead of adding it. #}
                         <input type="checkbox"
                             :value="{{ version.VersionNumber }}"
-                            :checked="selected.includes({{ version.VersionNumber }})"
-                            @change="selected.includes({{ version.VersionNumber }}) ? selected = selected.filter(x => x !== {{ version.VersionNumber }}) : selected.push({{ version.VersionNumber }})"
-                            :disabled="selected.length >= 2 && !selected.includes({{ version.VersionNumber }})"
+                            :checked="isTicked({{ version.VersionNumber }})"
+                            @change="toggle({{ version.VersionNumber }})"
+                            :disabled="!canTick({{ version.VersionNumber }})"
+                            :aria-describedby="canTick({{ version.VersionNumber }}) ? null : 'version-compare-reason-{{ resourceId }}'"
                             :aria-label="'Select version {{ version.VersionNumber }} for comparison'"
                             class="rounded">
                     </template>
@@ -76,7 +80,7 @@
         <div class="p-4 bg-stone-50">
             <div class="flex flex-wrap items-center gap-y-2 gap-x-4 justify-between">
                 <div class="flex items-center gap-2">
-                    <button @click="compareMode = !compareMode; selected = compareMode && allVersionNumbers.length === 2 ? [...allVersionNumbers] : []"
+                    <button @click="toggleMode()"
                             class="px-3 py-1 text-sm border rounded hover:bg-stone-100"
                             :class="{ 'bg-amber-100 border-amber-300': compareMode }">
                         <span x-text="compareMode ? 'Cancel Compare' : 'Compare'"></span>
@@ -88,12 +92,14 @@
                     {# order is not always upload order — a merge renumbers the versions it #}
                     {# transfers — which is why the compare page labels the current version #}
                     {# rather than calling either side "newer". #}
-                    <template x-if="compareMode && selected.length === 2">
-                        <a :href="'/resource/compare?r1={{ resourceId }}&r2={{ resourceId }}&v1=' + Math.min(...selected) + '&v2=' + Math.max(...selected)"
+                    <template x-if="compareMode && valid()">
+                        <a :href="href()"
                            class="px-3 py-1 text-sm bg-amber-700 text-white rounded hover:bg-amber-800 whitespace-nowrap">
                             Compare Selected
                         </a>
                     </template>
+                    <p id="version-compare-reason-{{ resourceId }}" data-testid="version-compare-reason"
+                       class="text-sm text-stone-700" x-show="reason()" x-text="reason()" role="status"></p>
                 </div>
 
                 <form action="/v1/resource/versions?resourceId={{ resourceId }}" method="post" enctype="multipart/form-data"

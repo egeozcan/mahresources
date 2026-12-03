@@ -52,19 +52,36 @@ type CompareSlot struct {
 // CompareSlotView holds what only the HTML page needs. Its context key is on the
 // JSON renderer's denylist.
 type CompareSlotView struct {
-	// Options[i] is slot i's version picker: that resource's image versions the
-	// URL can address, minus the ones another slot already shows.
-	Options    [][]CompareVersionOption
+	Pickers    []CompareSlotPicker
 	Rows       []CompareMetaRow
 	ImageLabel string
 }
 
-// CompareMetaRow is one row of the metadata table: a value per slot.
+// CompareSlotPicker is one slot's row above the comparison. Options are that
+// resource's image versions the URL can address, minus the ones another slot
+// already shows.
+type CompareSlotPicker struct {
+	Slot          int
+	Label         string
+	ResourceID    uint
+	VersionNumber int
+	Options       []CompareVersionOption
+}
+
+// CompareMetaRow is one row of the metadata table: a cell per slot.
 type CompareMetaRow struct {
 	Key     string
 	Label   string
-	Values  []string
+	Cells   []CompareMetaCell
 	Differs bool
+}
+
+// CompareMetaCell is one slot's value in a row. SlotLabel names the column for
+// a control inside the cell; Href is set for the Resource row.
+type CompareMetaCell struct {
+	Value     string
+	SlotLabel string
+	Href      string
 }
 
 // compareSlotsRequested reports whether the query names any slot past the pair.
@@ -273,7 +290,7 @@ func compareSlotsContext(context ComparePageContext, request *http.Request, base
 		"multiCompare": true,
 		"slots":        projected,
 		"compareSlotView": CompareSlotView{
-			Options:    compareSlotOptions(slots),
+			Pickers:    compareSlotPickers(slots, projected),
 			Rows:       compareMetaRows(projected),
 			ImageLabel: imageLabel,
 		},
@@ -291,6 +308,17 @@ func currentVersionRow(resource *models.Resource, versions []models.ResourceVers
 		}
 	}
 	return versions[0]
+}
+
+// imageVersionNumbers lists the versions the compare page counts as images.
+func imageVersionNumbers(versions []models.ResourceVersion) []int {
+	numbers := make([]int, 0, len(versions))
+	for _, v := range versions {
+		if contentCategoryFor(v.ContentType) == "image" {
+			numbers = append(numbers, v.VersionNumber)
+		}
+	}
+	return numbers
 }
 
 // compareSlotLabels names each slot so that no two read the same: the short
@@ -342,11 +370,11 @@ func joinLabels(labels []string) string {
 	return strings.Join(labels[:len(labels)-1], ", ") + " and " + labels[len(labels)-1]
 }
 
-// compareSlotOptions lists, for each slot, the versions its picker may offer:
+// compareSlotPickers lists, for each slot, the versions its picker may offer:
 // images whose number is positive and names one version, that no other slot of
 // the same resource shows. The slot's own version is always among them.
-func compareSlotOptions(slots []resolvedSlot) [][]CompareVersionOption {
-	options := make([][]CompareVersionOption, len(slots))
+func compareSlotPickers(slots []resolvedSlot, projected []CompareSlot) []CompareSlotPicker {
+	pickers := make([]CompareSlotPicker, len(slots))
 	for i, s := range slots {
 		taken := map[uint]bool{}
 		for j, other := range slots {
@@ -365,19 +393,22 @@ func compareSlotOptions(slots []resolvedSlot) [][]CompareVersionOption {
 			}
 			offered = append(offered, v)
 		}
-		options[i] = versionOptions(offered, currentVersionNumber(s.resource, s.versions))
+		pickers[i] = CompareSlotPicker{
+			Slot: i + 1, Label: projected[i].Label, ResourceID: s.resource.ID, VersionNumber: s.version.VersionNumber,
+			Options: versionOptions(offered, currentVersionNumber(s.resource, s.versions)),
+		}
 	}
-	return options
+	return pickers
 }
 
 // compareMetaRows is the metadata table. A row differs when any two of its
 // values do; Dimensions and Comment are left out when no slot has one.
 func compareMetaRows(slots []CompareSlot) []CompareMetaRow {
 	row := func(key, label string, value func(CompareSlot) string) CompareMetaRow {
-		r := CompareMetaRow{Key: key, Label: label, Values: make([]string, len(slots))}
+		r := CompareMetaRow{Key: key, Label: label, Cells: make([]CompareMetaCell, len(slots))}
 		for i, s := range slots {
-			r.Values[i] = value(s)
-			if i > 0 && r.Values[i] != r.Values[0] {
+			r.Cells[i] = CompareMetaCell{Value: value(s), SlotLabel: s.Label}
+			if i > 0 && r.Cells[i].Value != r.Cells[0].Value {
 				r.Differs = true
 			}
 		}
@@ -404,8 +435,14 @@ func compareMetaRows(slots []CompareSlot) []CompareMetaRow {
 		row("hash", "Hash", func(s CompareSlot) string { return s.Hash }),
 		// The rendered strings are compared, as the pair's Created card does
 		row("created", "Created", func(s CompareSlot) string { return s.CreatedAt.Format("Jan 02, 2006 15:04") }),
-		row("resource", "Resource", func(s CompareSlot) string { return strconv.FormatUint(uint64(s.ResourceID), 10) }),
 	)
+	// Differs by id: two resources may share a name. Shown as linked names.
+	resourceRow := row("resource", "Resource", func(s CompareSlot) string { return strconv.FormatUint(uint64(s.ResourceID), 10) })
+	for i, s := range slots {
+		resourceRow.Cells[i].Value = s.ResourceName
+		resourceRow.Cells[i].Href = fmt.Sprintf("/resource?id=%d", s.ResourceID)
+	}
+	rows = append(rows, resourceRow)
 	if hasComment {
 		rows = append(rows, row("comment", "Comment", func(s CompareSlot) string { return s.Comment }))
 	}
