@@ -122,6 +122,22 @@ func TestCompareSlots_GrammarErrorsAre400(t *testing.T) {
 	}
 }
 
+// Through the router: HTML and .json carry the message, .body only the status
+// (bodyOnly.tpl has no place for it, as for every error on this page).
+func TestCompareSlots_GrammarErrorOverEachSuffix(t *testing.T) {
+	tc := SetupTestEnv(t)
+	a := newSlotImage(t, tc, "Suffix A", nil)
+	b := newSlotImage(t, tc, "Suffix B", nil)
+	for _, suffix := range []string{"", ".json", ".body"} {
+		rr := doReq(tc, http.MethodGet, fmt.Sprintf("/resource/compare%s?r1=%d&r2=%d&r4=%d", suffix, a.ID, b.ID, a.ID),
+			map[string]string{"Accept": "text/html"}, nil, nil)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, suffix)
+		if suffix != ".body" {
+			assert.Contains(t, rr.Body.String(), "r3 is missing", suffix)
+		}
+	}
+}
+
 func TestCompareSlots_RejectsANonImageByName(t *testing.T) {
 	tc := SetupTestEnv(t)
 	a := newSlotImage(t, tc, "Image One", nil)

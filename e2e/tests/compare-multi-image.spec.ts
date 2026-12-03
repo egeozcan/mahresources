@@ -113,6 +113,26 @@ test.describe.serial('comparing three to six images', () => {
     await expect(reason).toHaveText('Select at most 6 items.');
   });
 
+  test('bulk from the Details list opens the comparison', async ({ page }) => {
+    await page.goto(`/resources/details?OwnerId=${ownerId}`);
+    for (const r of images.slice(0, 3)) await checkCard(page, r.ID);
+    await page.getByTestId('bulk-compare-action').click();
+    await page.waitForURL(/\/resource\/compare\?.*v3=/);
+    await expect(page.locator('[data-compare-slot]')).toHaveCount(3);
+  });
+
+  test('one image failing to load leaves the other five in the comparison', async ({ page }) => {
+    const six = images.slice(0, 6);
+    await page.route(`**/v1/resource/version/file?versionId=${six[2]!.version}`, (route) => route.abort());
+    await page.goto(`/resource/compare?${six.map((r, i) => `r${i + 1}=${r.ID}&v${i + 1}=1`).join('&')}`);
+    await expect.poll(() => mountedVersions(page)).toEqual(six.map((r) => String(r.version)));
+    // y11n's own per-image error, not the app's whole-comparison fallback
+    await expect(page.locator('.compare-image-failure')).toHaveText('');
+    await expect.poll(() => page.locator(HOST).evaluate((host) =>
+      [...(host as HTMLElement).shadowRoot!.querySelectorAll('img')].filter((img) => img.complete && img.naturalWidth > 0).length,
+    )).toBeGreaterThanOrEqual(5);
+  });
+
   test('bulk from MRQL resource results opens the comparison', async ({ page }) => {
     const mrql = new MRQLPage(page);
     await mrql.navigate();
