@@ -295,8 +295,24 @@ export function setupPasteListener() {
     const store = window.Alpine?.store('pasteUpload');
     if (!store) return;
 
+    // Two aria-modal dialogs at once is a defect (utils/modality.js); say why nothing opened.
+    // Checked again after the owner lookup: a dialog (e.g. the image comparison's Help) can open
+    // while it is pending, and the upload dialog must not arm its trap behind it.
+    const blocker = otherModal();
+    if (blocker) {
+      refuseOverModal(blocker, 'Close this dialog first to upload pasted content.');
+      revokePreviews(items);
+      return;
+    }
+
     // --- Context detection ------------------------------------------------------
     const resolved = await resolveUploadContext();
+    const lateBlocker = otherModal();
+    if (lateBlocker) {
+      refuseOverModal(lateBlocker, 'Close this dialog first to upload pasted content.');
+      revokePreviews(items);
+      return;
+    }
     if (resolved.context) {
       store.open(items, resolved.context);
     } else {

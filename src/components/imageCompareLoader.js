@@ -61,7 +61,9 @@ function buildFigure(doc, versionId, title) {
  */
 function showFailure(doc, slot, inputs) {
     const status = slot.querySelector('.compare-image-failure');
-    if (status) status.textContent = 'The image comparison could not load.';
+    const message = 'The image comparison could not load.';
+    // Only writes what is missing, so re-showing after a morph never loops the observer
+    if (status && status.textContent !== message) status.textContent = message;
     if (!inputs || slot.querySelector('.compare-image-downloads')) return;
     const links = doc.createElement('p');
     links.className = 'compare-image-downloads';
@@ -94,7 +96,8 @@ export function loadImageCompare(doc = document, importer = () => import('y11n-i
     const pending = new WeakSet();
     /**
      * Placeholders that showed the fallback. Writing the notice is itself a DOM mutation, so
-     * without this the observer would retry (and rewrite) them forever.
+     * without this the observer would retry the mount forever. A morph that empties the notice
+     * gets it back (from the slot's current attributes).
      */
     const failed = new WeakSet();
     let modulePromise = null;
@@ -133,6 +136,14 @@ export function loadImageCompare(doc = document, importer = () => import('y11n-i
         pending.delete(slot);
         // Removed while the import was pending: never mounted
         if (!slot.isConnected || mounted.has(slot)) return;
+        // A morph during the import may have updated the attributes: use what is there now
+        const current = readSlot(slot);
+        if (!current) {
+            failed.add(slot);
+            showFailure(doc, slot, null);
+            return;
+        }
+        Object.assign(inputs, current);
         if (!mod || failedImport) {
             failed.add(slot);
             showFailure(doc, slot, inputs);
@@ -174,9 +185,12 @@ export function loadImageCompare(doc = document, importer = () => import('y11n-i
         for (const [slot, el] of [...mounted]) {
             if (!slot.isConnected || !el.isConnected || el.parentNode !== slot) dispose(slot);
         }
-        for (const slot of doc.querySelectorAll(SLOT_SELECTOR)) {
-            if (!mounted.has(slot) && !failed.has(slot)) void mount(slot);
-        }
+        // The compare page renders one placeholder; only the first owns the banner, so a copy of
+        // the markup elsewhere (a plugin slot) can neither mount a second writer nor clear it
+        const slot = doc.querySelector(SLOT_SELECTOR);
+        if (!slot) return;
+        if (failed.has(slot)) showFailure(doc, slot, readSlot(slot));
+        else if (!mounted.has(slot)) void mount(slot);
     };
 
     scan();

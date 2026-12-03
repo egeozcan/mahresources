@@ -3024,6 +3024,8 @@ html {
 .compare-image-downloads a {
     color: var(--nav-active);
     text-decoration: underline;
+    /* A long unbroken version title must not overflow a 320px card */
+    overflow-wrap: anywhere;
 }
 
 /* Empty state */
@@ -3257,108 +3259,6 @@ html {
 .compare-merge-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-}
-
-/* Overlay modes — both images share one box built from the larger of the two in
-   each axis, so a pair with different proportions still lines up. */
-.compare-overlay-box {
-    position: relative;
-    background: #fafaf9;
-}
-
-.compare-overlay-img {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-}
-
-/* With no stored dimensions there is no ratio to size the box with, so the box
-   has no height of its own and images taken out of the flow would collapse it to
-   nothing. The first image goes back in the flow to give the box its height. */
-.compare-overlay-box:not([style*="aspect-ratio"]) .compare-overlay-img {
-    position: static;
-    height: auto;
-}
-
-/* Except the one that is meant to sit over the other, which is what makes onion
-   skin a mode rather than two images stacked with the lower one faded. Marked
-   with a class instead of a sibling selector because toggle mode swaps its two
-   images with x-show: whichever is visible has to be the one giving the box its
-   height. */
-.compare-overlay-box:not([style*="aspect-ratio"]) .compare-overlay-img--over {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    /* Not `inset: 0`: pinning both edges against `height: auto` leaves the box
-       over-constrained, and the `margin: auto` above then centres the image
-       against an image that starts at the top. */
-    bottom: auto;
-    margin: 0;
-    height: auto;
-}
-
-.compare-overlay-img--difference {
-    /* Flatten the trail onto the same backdrop the lead is seen over
-       before blending. Without this, two identical translucent pixels are not
-       black: source alpha is applied around the blend function. */
-    background: #fafaf9;
-    mix-blend-mode: difference;
-}
-
-/* Eight alternations per second are useful for registration but arbitrary
-   full-frame images can otherwise cross WCAG's three-flashes threshold. At
-   high rates, confine every image channel to a narrow band around mid-grey:
-   the largest possible luminance swing stays below the flash definition. */
-.compare-box--flash-safe,
-.compare-box--flash-safe .compare-overlay-img {
-    background: #808080;
-}
-
-.compare-box--flash-safe .compare-overlay-img {
-    filter: contrast(8%);
-}
-
-.compare-slider-handle:focus-visible {
-    outline: 3px solid #0f766e;
-    outline-offset: 1px;
-}
-
-/* Manual alignment. The box only becomes a drag surface once the reader arms
-   the mode, so the cursor says so then and not before. touch-action is the part
-   that is not cosmetic: without it a touch drag scrolls the page instead of
-   reaching the move handler, because the browser claims the gesture before any
-   listener sees it. */
-.compare-box-aligning {
-    cursor: move;
-    /* `manipulation`, not `none`: pinch zoom is the touchscreen's equivalent
-       of Ctrl+wheel, which the component already leaves to the browser. The
-       component's own touchmove preventDefault suppresses single-finger
-       panning; `none` would remove the reader's ability to magnify the page
-       for as long as Align is armed. */
-    touch-action: manipulation;
-    user-select: none;
-}
-
-/* Tabular figures so the numbers do not shuffle the toolbar sideways as they
-   change: this readout updates on every pixel of a drag. */
-.compare-offset-readout {
-    font-size: 0.8125rem;
-    color: #57534e;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-/* The blink rate control rides the same toolbar row; it is not the offset
-   readout, so it carries its own class and the readout's locator stays one. */
-.compare-blink-rate {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.8125rem;
-    color: #57534e;
 }
 
 /* Diff views */

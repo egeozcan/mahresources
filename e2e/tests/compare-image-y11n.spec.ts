@@ -267,7 +267,7 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     await expect(helpBtn).toBeFocused();
   });
 
-  test('the fallback Help still blocks Search after a backdrop click', async ({ page }) => {
+  test('the fallback Help blocks Search even with focus outside it', async ({ page }) => {
     await page.addInitScript(() => {
       HTMLDialogElement.prototype.showModal = function () {
         throw new Error('forced fallback');
@@ -278,9 +278,16 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     await page.locator(`${HOST} [data-action="open-help"]`).click();
     const help = page.locator(`${HOST} [data-ref="shortcuts-dialog"]`);
     await expect(help).toHaveAttribute('aria-modal', 'true');
+    // Focus leaves Help without closing it (only the focus-independent check can see Help now)
+    await page.evaluate((sel) => {
+      const host = document.querySelector(sel)!;
+      (host.shadowRoot!.activeElement as HTMLElement | null)?.blur();
+    }, HOST);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
     await page.keyboard.press('ControlOrMeta+k');
     await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0);
-    // y11n 0.4.0 closes the fallback on a backdrop click and returns focus
+    await expect(help).toHaveAttribute('open', '');
+    // y11n 0.4.0 closes the fallback on a backdrop click
     await page.mouse.click(3, 3);
     await expect(help).not.toHaveAttribute('open', '');
   });
@@ -402,5 +409,23 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     await page.waitForURL(/\/resource\/compare/);
     await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
     expect((await renderedPanes(page)).map((p) => p.version)).toEqual([String(ids.v1), String(ids.v2)]);
+  });
+
+  test('a paste while Help is open is refused inside Help', async ({ page, apiClient }) => {
+    const group = await apiClient.createGroup({ name: `Y11n Help Paste ${runId}`, categoryId });
+    await page.goto(`${pairUrl()}&ownerId=${group.ID}`);
+    await page.waitForFunction((sel) => document.querySelector(sel) !== null, HOST);
+    await page.locator(`${HOST} [data-action="open-help"]`).click();
+    const help = page.locator(`${HOST} [data-ref="shortcuts-dialog"]`);
+    await expect(help).toBeVisible();
+    await page.evaluate(() => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: { files: [], items: [], types: ['text/plain'], getData: (t: string) => (t === 'text/plain' ? 'pasted words' : '') },
+      });
+      window.dispatchEvent(event);
+    });
+    await expect(help.locator('[data-modal-refusal]')).toHaveText('Close this dialog first to upload pasted content.');
+    await expect(page.locator('[role="dialog"][aria-labelledby="paste-upload-title"]')).toBeHidden();
   });
 });

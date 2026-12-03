@@ -56,7 +56,7 @@ describe('image compare loader', () => {
     expect(importer).not.toHaveBeenCalled();
   });
 
-  test('mounts once per placeholder, sharing one import, with the documented attributes and figures', async () => {
+  test('mounts the page placeholder once, with the documented attributes and figures; a copy is ignored', async () => {
     document.body.innerHTML = slotHtml() + slotHtml({ 'data-version-1': '21' });
     const importer = vi.fn(async () => fakePackage());
     stop = loadImageCompare(document, importer);
@@ -64,8 +64,10 @@ describe('image compare loader', () => {
     await flush();
     expect(importer).toHaveBeenCalledTimes(1);
     const els = document.querySelectorAll(TAG);
-    expect(els).toHaveLength(2);
+    // Only the first placeholder owns the banner: a copy of the markup gets no second writer
+    expect(els).toHaveLength(1);
     const el = els[0]!;
+    expect(el.parentElement!.getAttribute('data-version-1')).toBe('11');
     expect(el.getAttribute('theme')).toBe('light');
     expect(el.hasAttribute('measure-diff')).toBe(true);
     expect(el.getAttribute('fit')).toBe('none');
@@ -77,6 +79,35 @@ describe('image compare loader', () => {
       '/v1/resource/version/file?versionId=12',
     ]);
     expect([...el.querySelectorAll('figcaption')].map((c) => c.textContent)).toEqual(['Version A', 'Version B']);
+  });
+
+  test('a morph that empties the fallback gets it back, from the current attributes', async () => {
+    document.body.innerHTML = slotHtml();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    stop = loadImageCompare(document, () => Promise.reject(new Error('chunk failed')));
+    await flush();
+    await flush();
+    const slot = document.querySelector('.compare-image-slot')!;
+    // What Alpine Morph does with incoming markup that holds only the empty placeholder
+    slot.setAttribute('data-title-1', 'Renamed A');
+    slot.querySelector('.compare-image-downloads')!.remove();
+    slot.querySelector('.compare-image-failure')!.textContent = '';
+    await flush();
+    await flush();
+    expect(slot.querySelector('.compare-image-failure')!.textContent).toBe('The image comparison could not load.');
+    expect(slot.querySelector('.compare-image-downloads a')!.textContent).toBe('Download Renamed A');
+  });
+
+  test('a morph during the import mounts the attributes current when it resolves', async () => {
+    document.body.innerHTML = slotHtml();
+    let resolve!: (v: unknown) => void;
+    stop = loadImageCompare(document, () => new Promise((r) => (resolve = r)));
+    await flush();
+    document.querySelector('.compare-image-slot')!.setAttribute('data-title-2', 'Renamed B');
+    resolve(fakePackage());
+    await flush();
+    await flush();
+    expect([...document.querySelectorAll('figcaption')].map((c) => c.textContent)).toEqual(['Version A', 'Renamed B']);
   });
 
   test('titles are set as text, never parsed as HTML', async () => {

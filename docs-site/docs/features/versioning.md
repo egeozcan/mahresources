@@ -107,7 +107,7 @@ Two image versions are compared in an embedded image comparison with six modes. 
 
 Zoom with the buttons, `Ctrl` or `⌘` with the scroll wheel, or a pinch, and pan by dragging. Press **Keyboard shortcuts and help** (`?` while the image has focus) for every shortcut.
 
-**Swap** exchanges which version is Base and which is Compare in place, and keeps the alignment, so the picture stays the same apart from the roles. This is different from the page's swap button beside the version pickers, which reloads the page with the sides exchanged and resets the alignment.
+**Swap** exchanges which version is Base and which is Compare in place and keeps the alignment: nothing moves or rescales. In **Side-by-Side** the two panes trade places, in **Wipe** the two versions trade sides of the divider, and in **Fade** and **Onion** the slider value mirrors. This is different from the page's swap button beside the version pickers, which reloads the page with the sides exchanged and resets the alignment.
 
 **Transform & Align** lines the two versions up. Its fit buttons decide how each version is sized: **Actual** (the default) shows each version at its real size against the other, so a version scanned at twice the resolution is drawn twice as large; **Contain** and **Cover** scale both to the same frame, **Stretch** distorts each onto it, and **4-Corner Warp** lets you drag each corner of a version onto the matching point of the other. It also holds the 9-point anchor, the reference size (by default the larger of the two, so neither is cropped), single-pixel offsets, and a pan pad.
 
