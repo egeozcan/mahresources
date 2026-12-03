@@ -60,6 +60,7 @@
     "focus-trap": "^8.2.2",
     "leaflet": "1.9.4",
     "lit": "^3.3.2",
-    "tabbable": "^6.5.1"
+    "tabbable": "^6.5.1",
+    "y11n-image-compare": "0.4.0"
   }
 }
