@@ -395,4 +395,63 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.locator(HOST)).toHaveAttribute('wipe', '52');
   });
+
+  test('a paste upload morph remounts the component, clears the banner and picks up a new title', async ({ page, apiClient, request, baseURL }) => {
+    // Cross-resource, so the pane titles are the resource names (a rename changes them)
+    const group = await apiClient.createGroup({ name: `Y11n Paste Owner ${runId}`, categoryId });
+    const aPath = path.join(fixtureDir, `paste-a-${runId}.png`);
+    fs.writeFileSync(aPath, png(60, 40, (x, y) => (x === 2 && y === 2 ? [runId % 200, 9, 9] : [200, 10, 10])));
+    const bPath = path.join(fixtureDir, `paste-b-${runId}.png`);
+    fs.writeFileSync(bPath, png(60, 40, (x, y) => (x === 2 && y === 2 ? [runId % 200, 9, 9] : x >= 30 ? [10, 10, 200] : [200, 10, 10])));
+    const a = await apiClient.createResource({ filePath: aPath, contentType: 'image/png', exactBytes: true, name: `Paste A ${runId}`, ownerId: group.ID });
+    const b = await apiClient.createResource({ filePath: bPath, contentType: 'image/png', exactBytes: true, name: `Paste B ${runId}`, ownerId: group.ID });
+
+    await page.goto(`/resource/compare?r1=${a.ID}&v1=1&r2=${b.ID}&v2=1&ownerId=${group.ID}`);
+    await recordDiffEvents(page);
+    const stat = page.locator('.compare-stat', { hasText: 'Changed pixels' });
+    await page.locator(`${HOST} [data-mode="difference"]`).click();
+    await expect(stat).toContainText('50%');
+    await page.evaluate((sel) => ((document.querySelector(sel) as HTMLElement & { __first?: boolean }).__first = true), HOST);
+
+    // Rename B between renders, then paste-upload, which morphs .main without a reload
+    const renamed = `Paste B renamed ${runId}`;
+    const rename = await request.post(`${baseURL}/v1/resource/editName?id=${b.ID}`, { form: { name: renamed } });
+    expect(rename.ok()).toBeTruthy();
+    await page.evaluate(() => ((window as unknown as { __noReload: boolean }).__noReload = true));
+    await page.evaluate(() => {
+      const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], `paste-${Date.now()}.png`, { type: 'image/png' }));
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: dt });
+      window.dispatchEvent(event);
+    });
+    const modal = page.locator('[role="dialog"][aria-labelledby="paste-upload-title"]');
+    await expect(modal).toBeVisible();
+    await modal.locator('button:has-text("Upload")').click();
+    await expect(modal).not.toBeVisible({ timeout: 15000 });
+
+    // Same document (no reload), a new mounted element, banner cleared, new title rendered
+    expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
+    await expect.poll(() => page.evaluate((sel) => {
+      const el = document.querySelector(sel) as (HTMLElement & { __first?: boolean }) | null;
+      return el ? (el.__first ? 'old' : 'new') : 'none';
+    }, HOST)).toBe('new');
+    await expect(stat).toBeHidden();
+    await expect.poll(async () => (await renderedPanes(page)).map((p) => p.name)).toContain(renamed);
+    await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
+  });
+
+  test('the version panel\'s Compare Selected lands on the component with both versions decoded', async ({ page }) => {
+    await page.goto(`/resource?id=${resourceId}`);
+    const versions = page.locator('details:has(summary:has-text("Versions"))');
+    if ((await versions.getAttribute('open')) === null) await page.locator('summary:has-text("Versions")').click();
+    await versions.getByRole('button', { name: 'Compare' }).click();
+    const link = versions.locator('a:has-text("Compare Selected")');
+    await expect(link).toBeVisible();
+    await link.click();
+    await page.waitForURL(/\/resource\/compare/);
+    await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
+    expect((await renderedPanes(page)).map((p) => p.version)).toEqual([String(ids.v1), String(ids.v2)]);
+  });
 });
