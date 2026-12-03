@@ -162,11 +162,11 @@ The Resource Version a viewer is showing for a Resource. It is the Current Versi
 _Avoid_: active version, open version
 
 **Version Comparison**:
-Two Resource Versions shown together so a reader can see how they differ. The two may belong to one Resource or to two different Resources.
+Two to six Resource Versions shown together so a reader can see how they differ. They may belong to one Resource or to different Resources. More than two can be compared only when every one is an image.
 _Avoid_: diff (that is one way of showing a Version Comparison), version compare
 
 **Changed Pixels**:
-For a Version Comparison of two images, the share of the compared area where the two images differ at all. Where only one of the images covers the area, it is compared against black.
+For a Version Comparison of images, the share of the compared area where the two images currently set as Base and Compare differ at all. Where only one of the images covers the area, it is compared against black.
 _Avoid_: difference percentage, overlap difference, similarity
 
 ## Category Templates
