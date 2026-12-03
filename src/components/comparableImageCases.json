@@ -18,5 +18,11 @@
   ["image/png; foo", false],
   ["image/png; a=", false],
   ["image/png; a=1; a=2", false],
-  ["image/p\"ng", false]
+  ["image/p\"ng", false],
+  ["image/png; a=1; a=1", true],
+  ["image/png; A=1; a=1", true],
+  ["image/png; a=\"x\ny\"", false],
+  ["image/png;;a=1", false],
+  ["image/png ;a=1", true],
+  ["image/png; a*=utf-8''x", true]
 ]

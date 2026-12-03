@@ -186,17 +186,33 @@ test.describe.serial('comparing three to six images', () => {
     const region = page.getByRole('region', { name: 'Metadata' });
     await region.focus();
     await expect(region).toBeFocused();
-    for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowRight');
+    const scrollLeft = () => region.evaluate((el) => el.scrollLeft);
+    expect(await scrollLeft()).toBe(0);
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(scrollLeft, 'the arrow keys scroll the focused table').toBeGreaterThan(0);
+    await page.keyboard.press('End');
+    for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowRight');
+    // Reached by the keyboard alone: the last Copy button sits inside the region's box
     const lastCopy = region.locator('tr[data-meta-row="hash"] button').last();
-    await lastCopy.scrollIntoViewIfNeeded();
-    await expect(lastCopy).toBeInViewport();
+    const inside = await lastCopy.evaluate((button) => {
+      const r = button.getBoundingClientRect();
+      const box = button.closest('[role="region"]')!.getBoundingClientRect();
+      return r.left >= box.left - 1 && r.right <= box.right + 1;
+    });
+    expect(inside).toBe(true);
 
     await page.locator(`${HOST} [data-mode="difference"]`).click();
     const stat = page.locator('.compare-stat', { hasText: 'Changed pixels' });
     await expect(stat).toBeVisible();
-    const box = (await stat.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    await expect(stat).toContainText(`${prefix} image 0 vs ${prefix} image 1`);
+    await expect(stat).toContainText('%');
+    // Every line of the wrapped pill, not just its outer box, stays on screen
+    const offscreen = await stat.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].some((r) => r.width > 0 && (r.left < 0 || r.right > window.innerWidth));
+    });
+    expect(offscreen).toBe(false);
   });
 
   test('version panel: up to six versions, images only past two, in version order', async ({ page }) => {

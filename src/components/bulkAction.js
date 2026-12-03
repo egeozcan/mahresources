@@ -42,7 +42,8 @@ export function bulkAction(action) {
 
 const MIME_TOKEN = "[!#$%&'*+\\-.^_`|~0-9A-Za-z]+";
 const MIME_TOKEN_RE = new RegExp(`^${MIME_TOKEN}$`);
-const MIME_PARAM_RE = new RegExp(`^\\s*;\\s*(${MIME_TOKEN})\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|${MIME_TOKEN})`);
+// A quoted value may not hold a line break: Go refuses one there
+const MIME_PARAM_RE = new RegExp(`^\\s*;\\s*(${MIME_TOKEN})\\s*=\\s*("(?:[^"\\\\\\r\\n]|\\\\[^\\r\\n])*"|${MIME_TOKEN})`);
 
 /**
  * Whether the compare page would show this content type as an image: the
@@ -57,14 +58,15 @@ export function isComparableImage(contentType) {
     const parts = base.split('/');
     if (parts.length !== 2 || !MIME_TOKEN_RE.test(parts[0]) || !MIME_TOKEN_RE.test(parts[1])) return false;
     if (semi >= 0) {
-        const seen = new Set();
+        // A parameter may repeat with the same value; a different value is refused
+        const seen = new Map();
         let rest = contentType.slice(semi);
         while (rest.trim() !== '' && rest.trim() !== ';') {
             const m = MIME_PARAM_RE.exec(rest);
             if (!m) return false;
             const key = m[1].toLowerCase();
-            if (seen.has(key)) return false;
-            seen.add(key);
+            if (seen.has(key) && seen.get(key) !== m[2]) return false;
+            seen.set(key, m[2]);
             rest = rest.slice(m[0].length);
         }
     }

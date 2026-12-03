@@ -106,6 +106,9 @@ func TestCompareSlots_GrammarErrorsAre400(t *testing.T) {
 		"negative version":   {fmt.Sprintf("%s&r3=%d&v3=-1", base, c.ID), "v3"},
 		"overflow version":   {fmt.Sprintf("%s&r3=%d&v3=99999999999999999999", base, c.ID), "v3"},
 		"slot zero":          {fmt.Sprintf("r0=%d&%s&r3=%d", a.ID, base, c.ID), "r0"},
+		// The redirect and the pickers write v3, so v03 could never round-trip
+		"leading zero version": {fmt.Sprintf("%s&r3=%d&v03=1", base, c.ID), "v03"},
+		"leading zero id":      {fmt.Sprintf("%s&r03=%d", base, c.ID), "r03"},
 	}
 	for name, tt := range cases {
 		t.Run(name, func(t *testing.T) {

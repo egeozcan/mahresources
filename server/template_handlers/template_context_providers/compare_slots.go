@@ -130,8 +130,10 @@ func parseCompareSlots(rawQuery string) ([]compareSlotRef, string) {
 		if err != nil || n > maxCompareSlots {
 			return nil, fmt.Sprintf("%s: at most %d images can be compared at once.", key, maxCompareSlots)
 		}
-		if n < 1 {
-			return nil, fmt.Sprintf("%s is not a slot. Slots are numbered from 1.", key)
+		// v03 would be filled in as v3 by the redirect and the pickers, and then
+		// name the slot twice
+		if n < 1 || m[2] != strconv.Itoa(n) {
+			return nil, fmt.Sprintf("%s is not a slot. Slots are r1 to r%d and v1 to v%d.", key, maxCompareSlots, maxCompareSlots)
 		}
 		value, err := url.QueryUnescape(rawValue)
 		target := resources
@@ -310,11 +312,18 @@ func currentVersionRow(resource *models.Resource, versions []models.ResourceVers
 	return versions[0]
 }
 
-// imageVersionNumbers lists the versions the compare page counts as images.
+// imageVersionNumbers lists the versions the version panel may put in a
+// comparison of three or more: images whose number is positive and names one
+// version, which is what the multi-slot page accepts. An import can leave a
+// number at 0 or on two versions; those still compare as a pair.
 func imageVersionNumbers(versions []models.ResourceVersion) []int {
+	count := map[int]int{}
+	for _, v := range versions {
+		count[v.VersionNumber]++
+	}
 	numbers := make([]int, 0, len(versions))
 	for _, v := range versions {
-		if contentCategoryFor(v.ContentType) == "image" {
+		if v.VersionNumber >= 1 && count[v.VersionNumber] == 1 && contentCategoryFor(v.ContentType) == "image" {
 			numbers = append(numbers, v.VersionNumber)
 		}
 	}
@@ -414,9 +423,14 @@ func compareMetaRows(slots []CompareSlot) []CompareMetaRow {
 		}
 		return r
 	}
+	// Shown rounded, compared in bytes: two sizes that round alike still differ
+	sizeRow := row("fileSize", "File Size", func(s CompareSlot) string { return strconv.FormatInt(s.FileSize, 10) })
+	for i, s := range slots {
+		sizeRow.Cells[i].Value = versionSizeLabel(s.FileSize)
+	}
 	rows := []CompareMetaRow{
 		row("contentType", "Content Type", func(s CompareSlot) string { return s.ContentType }),
-		row("fileSize", "File Size", func(s CompareSlot) string { return versionSizeLabel(s.FileSize) }),
+		sizeRow,
 	}
 	hasDimensions, hasComment := false, false
 	for _, s := range slots {
