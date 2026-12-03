@@ -59,7 +59,7 @@ test.describe('comparing several images: accessibility', () => {
     // clicks left at the top of the viewport (target-size: "partially obscured")
     await page.getByTestId('version-compare-reason').evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const results = await new AxeBuilder({ page })
-      .include('[data-version-panel]')
+      .include('[data-resource-versions]')
       .withTags(TAGS)
       .analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);

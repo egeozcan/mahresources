@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"mahresources/models"
 )
@@ -25,6 +26,21 @@ func TestImageVersionNumbersOnlyAddressableImages(t *testing.T) {
 	if !slices.Equal(got, []int{5, 1}) {
 		t.Errorf("imageVersionNumbers = %v, want [5 1]", got)
 	}
+}
+
+// Created is shown to the minute, but two versions seconds apart still differ.
+func TestCompareMetaRowsComparesExactCreationTimes(t *testing.T) {
+	at := func(sec int) time.Time { return time.Date(2026, 12, 3, 12, 30, sec, 0, time.UTC) }
+	rows := compareMetaRows([]CompareSlot{{CreatedAt: at(1)}, {CreatedAt: at(59)}, {CreatedAt: at(1)}})
+	for _, row := range rows {
+		if row.Key == "created" {
+			if !row.Differs {
+				t.Error("12:30:01 and 12:30:59 must be marked as differing")
+			}
+			return
+		}
+	}
+	t.Fatal("no created row")
 }
 
 // File sizes are shown rounded, but two different byte counts are a difference.

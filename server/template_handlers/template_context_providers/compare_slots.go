@@ -244,8 +244,8 @@ func compareSlotsContext(context ComparePageContext, request *http.Request, base
 
 	for i, slot := range slots {
 		if contentCategoryFor(slot.version.ContentType) != "image" {
-			return addMessageErrContext(fmt.Sprintf("%s v%d is not an image. Only images can be compared more than two at a time.",
-				shortResourceName(slot.resource), slot.version.VersionNumber), http.StatusBadRequest, baseContext)
+			return addMessageErrContext(fmt.Sprintf("Slot %d, %s v%d, is not an image. Only images can be compared more than two at a time.",
+				i+1, shortResourceName(slot.resource), slot.version.VersionNumber), http.StatusBadRequest, baseContext)
 		}
 		for j := 0; j < i; j++ {
 			if slots[j].version.ID == slot.version.ID {
@@ -411,26 +411,27 @@ func compareSlotPickers(slots []resolvedSlot, projected []CompareSlot) []Compare
 }
 
 // compareMetaRows is the metadata table. A row differs when any two of its
-// values do; Dimensions and Comment are left out when no slot has one.
+// values do, compared by the exact value even where the cell shows a rounded
+// one; Dimensions and Comment are left out when no slot has one.
 func compareMetaRows(slots []CompareSlot) []CompareMetaRow {
-	row := func(key, label string, value func(CompareSlot) string) CompareMetaRow {
+	// show is what the cell reads; compareBy decides Differs (show when nil)
+	row := func(key, label string, show, compareBy func(CompareSlot) string) CompareMetaRow {
+		if compareBy == nil {
+			compareBy = show
+		}
 		r := CompareMetaRow{Key: key, Label: label, Cells: make([]CompareMetaCell, len(slots))}
 		for i, s := range slots {
-			r.Cells[i] = CompareMetaCell{Value: value(s), SlotLabel: s.Label}
-			if i > 0 && r.Cells[i].Value != r.Cells[0].Value {
+			r.Cells[i] = CompareMetaCell{Value: show(s), SlotLabel: s.Label}
+			if i > 0 && compareBy(s) != compareBy(slots[0]) {
 				r.Differs = true
 			}
 		}
 		return r
 	}
-	// Shown rounded, compared in bytes: two sizes that round alike still differ
-	sizeRow := row("fileSize", "File Size", func(s CompareSlot) string { return strconv.FormatInt(s.FileSize, 10) })
-	for i, s := range slots {
-		sizeRow.Cells[i].Value = versionSizeLabel(s.FileSize)
-	}
 	rows := []CompareMetaRow{
-		row("contentType", "Content Type", func(s CompareSlot) string { return s.ContentType }),
-		sizeRow,
+		row("contentType", "Content Type", func(s CompareSlot) string { return s.ContentType }, nil),
+		row("fileSize", "File Size", func(s CompareSlot) string { return versionSizeLabel(s.FileSize) },
+			func(s CompareSlot) string { return strconv.FormatInt(s.FileSize, 10) }),
 	}
 	hasDimensions, hasComment := false, false
 	for _, s := range slots {
@@ -440,25 +441,25 @@ func compareMetaRows(slots []CompareSlot) []CompareMetaRow {
 	if hasDimensions {
 		rows = append(rows, row("dimensions", "Dimensions", func(s CompareSlot) string {
 			if s.Width == 0 {
-				return "—"
+				return "\u2014"
 			}
-			return fmt.Sprintf("%d×%d", s.Width, s.Height)
-		}))
+			return fmt.Sprintf("%d\u00d7%d", s.Width, s.Height)
+		}, nil))
 	}
 	rows = append(rows,
-		row("hash", "Hash", func(s CompareSlot) string { return s.Hash }),
-		// The rendered strings are compared, as the pair's Created card does
-		row("created", "Created", func(s CompareSlot) string { return s.CreatedAt.Format("Jan 02, 2006 15:04") }),
+		row("hash", "Hash", func(s CompareSlot) string { return s.Hash }, nil),
+		row("created", "Created", func(s CompareSlot) string { return s.CreatedAt.Format("Jan 02, 2006 15:04") },
+			func(s CompareSlot) string { return strconv.FormatInt(s.CreatedAt.UnixNano(), 10) }),
+		// By id, since two resources may share a name; shown as linked names
+		row("resource", "Resource", func(s CompareSlot) string { return s.ResourceName },
+			func(s CompareSlot) string { return strconv.FormatUint(uint64(s.ResourceID), 10) }),
 	)
-	// Differs by id: two resources may share a name. Shown as linked names.
-	resourceRow := row("resource", "Resource", func(s CompareSlot) string { return strconv.FormatUint(uint64(s.ResourceID), 10) })
+	resourceRow := &rows[len(rows)-1]
 	for i, s := range slots {
-		resourceRow.Cells[i].Value = s.ResourceName
 		resourceRow.Cells[i].Href = fmt.Sprintf("/resource?id=%d", s.ResourceID)
 	}
-	rows = append(rows, resourceRow)
 	if hasComment {
-		rows = append(rows, row("comment", "Comment", func(s CompareSlot) string { return s.Comment }))
+		rows = append(rows, row("comment", "Comment", func(s CompareSlot) string { return s.Comment }, nil))
 	}
 	return rows
 }

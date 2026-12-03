@@ -131,6 +131,7 @@ func TestCompareSlots_RejectsANonImageByName(t *testing.T) {
 
 	ctx := compareCtx(tc, fmt.Sprintf("/resource/compare?r1=%d&r2=%d&r3=%d", a.ID, b.ID, text.ID))
 	assert.Equal(t, http.StatusBadRequest, ctx["_statusCode"])
+	assert.Contains(t, ctx["errorMessage"], "Slot 3")
 	assert.Contains(t, ctx["errorMessage"], "Plain Notes")
 	assert.Contains(t, ctx["errorMessage"], "Only images can be compared more than two at a time")
 

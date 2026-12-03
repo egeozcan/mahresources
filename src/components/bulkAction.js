@@ -65,8 +65,10 @@ export function isComparableImage(contentType) {
             const m = MIME_PARAM_RE.exec(rest);
             if (!m) return false;
             const key = m[1].toLowerCase();
-            if (seen.has(key) && seen.get(key) !== m[2]) return false;
-            seen.set(key, m[2]);
+            // Compared decoded, as Go does: x and "x" are the same value
+            const value = m[2].startsWith('"') ? m[2].slice(1, -1).replace(/\\(.)/g, '$1') : m[2];
+            if (seen.has(key) && seen.get(key) !== value) return false;
+            seen.set(key, value);
             rest = rest.slice(m[0].length);
         }
     }

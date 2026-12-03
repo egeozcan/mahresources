@@ -192,9 +192,12 @@ test.describe.serial('comparing three to six images', () => {
     await expect.poll(scrollLeft, 'the arrow keys scroll the focused table').toBeGreaterThan(0);
     await page.keyboard.press('End');
     for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowRight');
-    // Reached by the keyboard alone: the last Copy button sits inside the region's box
-    const lastCopy = region.locator('tr[data-meta-row="hash"] button').last();
-    const inside = await lastCopy.evaluate((button) => {
+    // The last Copy button is reached with Tab, and focusing it brings it into the region's box
+    const copies = region.locator('tr[data-meta-row="hash"] button');
+    await expect(copies).toHaveCount(6);
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+    await expect(copies.last()).toBeFocused();
+    const inside = await copies.last().evaluate((button) => {
       const r = button.getBoundingClientRect();
       const box = button.closest('[role="region"]')!.getBoundingClientRect();
       return r.left >= box.left - 1 && r.right <= box.right + 1;

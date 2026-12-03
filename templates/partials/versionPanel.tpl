@@ -1,7 +1,7 @@
 {% if versions %}
 {# Compare takes two versions of any type, or three to six images; the rules are #}
 {# in versionCompareSelection.js, with the compare page's own image test. #}
-<details class="detail-collapsible mb-6" data-version-panel
+<details class="detail-collapsible mb-6" data-resource-versions
          x-data="versionCompareSelection({ resourceId: {{ resourceId }}, versionNumbers: [{% for v in versions %}{{ v.VersionNumber }}{% if not forloop.last %},{% endif %}{% endfor %}], imageVersionNumbers: {{ imageVersionNumbers|json }} })" {% if versions|length > 1 %}open{% endif %}>
     <summary>Versions ({{ versions|length }})</summary>
     <div class="detail-panel-body">
