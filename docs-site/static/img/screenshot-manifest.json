@@ -323,14 +323,14 @@
       "seedDetails": "Sunset at Golden Gate resource with 3 versions (800x600, 800x600, 900x675) for comparison",
       "viewport": {
         "width": 1200,
-        "height": 800
+        "height": 1400
       },
       "interactions": [
         "Wait for the image comparison to mount inside [data-compare-image] (the y11n-image-compare element is present)",
         "Click the Diff mode button inside the component",
         "Wait for the banner's Changed pixels value to appear"
       ],
-      "capturedDate": "2026-08-25"
+      "capturedDate": "2026-12-03"
     },
     "download-queue.png": {
       "page": "/dashboard",
