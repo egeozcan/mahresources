@@ -628,3 +628,18 @@ All 3 were folded into the plan's text, but **no review round has checked these 
 P2/P3 folded in: a scoped slot selector, with a pending-import removal case; ported paint assertions; Toggle re-entry and nudge announcements; chip and pane name assertions kept apart; Help notice non-obstruction; registry provenance from a clean `npm ci`; and two corrected anchors.
 
 **Disposition.** The plan goes to implementation with these round-10 fixes unreviewed. Each implementation batch gets its own pi loop against real code.
+
+## Implementation (2026-12-03)
+
+Branch `feat/image-compare-y11n`. The y11n release candidate is installed from its packed tarball, and `package.json`/`package-lock.json` stay uncommitted until the registry pin (see Release below).
+
+**Done:** the placeholder template, the loader (verified registration, one listener bound before insertion, DOM-tied remount, single owner), the store and banner, `blockingModal` (shadow ancestor walk and the focus-independent Help check, with inline refusal styles), Paste Upload's modal check after its owner lookup, the Vite chunk check and manifest, CSS cleanup, deletion of the old module and its specs, the docs. Tests: loader and store unit tests; `e2e/tests/compare-image-y11n.spec.ts` (mount and labels, page swap, exact 50% Changed pixels with stale and too-few states, Blink leaving the banner alone, chunk failure fallback with downloads, conflicting registration, no y11n code on text, same-version and picker-only pages, Help refusing Search in both forms, hostile titles, Wipe keyboard, paste-morph remount with a renamed title, paste refused over Help, Compare Selected); `e2e/tests/auth/compare-image-scope.spec.ts`; `e2e/tests/accessibility/compare-image-y11n-a11y.spec.ts` (axe in six modes and with Blink); the rewritten version-compare, teardown and a11y tests.
+
+**Not done from Work 5:** the hashing-on similar-resources and `[similar]` entry points, the bulk and title-bar entry points, the Reduction emitters, shorthand resolution, AVIF/EXIF/HEIC/TIFF geometry against the component, the viewport-resize alignment port, and the VoiceOver checks (manual). The full suite still covers the pages these links land on.
+
+### Code review rounds (pi, openai/gpt-6.2-sol:high)
+
+| Round | Commit | Blocking | Disposition |
+|---|---|---|---|
+| 1 | `8a1c1c68` | 3 (+4 P2, 2 P3) | Fixed in `e33dfc3f`: the fallback restored after a morph, Paste Upload refused over Help, current attributes at mount, a single owner, wrapped download links, dead CSS, Swap wording, a sharper fallback-Help test. The missing package entry is by design until the registry pin. |
+| 2 | `e33dfc3f` | 1 (+4 P2, 2 P3) | Fixed in the next commit: lazy-mount-safe test helpers, the axe audit moved under `tests/accessibility/`, dead gate CSS, the docs' "both versions can be measured". **Accepted, not fixed (P2):** a plugin that renders a copy of the placeholder markup earlier on the page owns the banner (plugins already run with page privileges and can write the store directly); a paste refresh that morphs while Help is open leaves focus on the body; a refusal notice can reappear if fallback Help is reopened within 10 s with focus on the body. |

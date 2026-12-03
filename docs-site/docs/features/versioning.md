@@ -115,7 +115,7 @@ Zoom with the buttons, `Ctrl` or `⌘` with the scroll wheel, or a pinch, and pa
 
 The comparison banner's **Changed pixels** is the share of the compared area where the two versions differ at all. Where only one version covers an area, that area is compared against black, so a black pixel facing uncovered area does not count as changed. Large images are compared on a reduced grid, shown as `~12.3% (sampled)`; when that reduced comparison finds no difference at all it says `Sampled ~0% (inconclusive)`, because finer differences may remain.
 
-- It appears once you open **Diff**, and it measures the Base and Compare pair, not whatever image Blink happens to show.
+- It appears once you open **Diff** and both versions can be measured (a format the browser cannot display, or a failed load, leaves it hidden). It measures the Base and Compare pair, not whatever image Blink happens to show.
 - It stays while it still describes what is on screen. Any change to the measured pair or the alignment, **Swap** included, hides it until **Diff** measures again.
 - For animated images it describes the paused frames **Diff** compares, not the current playback.
 

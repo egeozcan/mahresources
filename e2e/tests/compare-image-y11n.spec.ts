@@ -1,6 +1,5 @@
 import { test, expect } from '../fixtures/base.fixture';
 import type { Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -44,8 +43,10 @@ const diffLog = (page: Page) => page.evaluate(() => (window as unknown as { diff
 /** Shadow-rendered images in Side-by-Side: [versionId, decoded, label] in pane order */
 async function renderedPanes(page: Page) {
   return page.evaluate((sel) => {
-    const host = document.querySelector(sel)!;
-    return [...host.shadowRoot!.querySelectorAll<HTMLElement>('.sbs-pane:not([hidden])')].map((pane) => {
+    // Before the lazy chunk has mounted the component there is nothing yet: poll, don't throw
+    const host = document.querySelector(sel);
+    if (!host?.shadowRoot) return [];
+    return [...host.shadowRoot.querySelectorAll<HTMLElement>('.sbs-pane:not([hidden])')].map((pane) => {
       const img = pane.querySelector('img') as HTMLImageElement;
       return {
         version: new URL(img.src).searchParams.get('versionId'),
@@ -110,7 +111,7 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     const host = page.locator(HOST);
     await expect(host).toHaveCount(1);
     expect(await page.evaluate(() => customElements.get('y11n-image-compare') !== undefined)).toBe(true);
-    await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
+    await expect.poll(async () => (await renderedPanes(page)).filter((p) => p.decoded).length).toBe(2);
     const panes = await renderedPanes(page);
     expect(panes.map((p) => p.version)).toEqual([String(ids.v1), String(ids.v2)]);
     const titles = await page.locator('.compare-image-slot').evaluate((s) => [s.getAttribute('data-title-1'), s.getAttribute('data-title-2')]);
@@ -320,26 +321,6 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     expect(names.xss).toBeUndefined();
   });
 
-  test('axe: the component and the banner in all six modes, and with Blink running', async ({ page }) => {
-    await page.goto(pairUrl());
-    await page.waitForFunction((sel) => document.querySelector(sel) !== null, HOST);
-    const audit = async (context: string) => {
-      const results = await new AxeBuilder({ page })
-        .include('[data-compare-image]')
-        .include('.compare-summary')
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-        .analyze();
-      expect(results.violations, `${context}: ${JSON.stringify(results.violations, null, 2)}`).toEqual([]);
-    };
-    for (const mode of ['side-by-side', 'toggle', 'fade', 'wipe', 'onion-skin', 'difference']) {
-      await page.locator(`${HOST} [data-mode="${mode}"]`).click();
-      await expect(page.locator(`${HOST} [data-mode="${mode}"]`)).toHaveAttribute('aria-pressed', 'true');
-      await audit(mode);
-    }
-    await page.locator(`${HOST} [data-mode="toggle"]`).click();
-    await page.locator(`${HOST} [data-ref="blink-btn"]`).click();
-    await audit('toggle with Blink running');
-  });
 
   test('Wipe: Tab reaches the named divider control; arrows move it', async ({ page }) => {
     await page.goto(pairUrl());
@@ -395,7 +376,7 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     }, HOST)).toBe('new');
     await expect(stat).toBeHidden();
     await expect.poll(async () => (await renderedPanes(page)).map((p) => p.name)).toContain(renamed);
-    await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
+    await expect.poll(async () => (await renderedPanes(page)).filter((p) => p.decoded).length).toBe(2);
   });
 
   test('the version panel\'s Compare Selected lands on the component with both versions decoded', async ({ page }) => {
@@ -407,7 +388,7 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     await expect(link).toBeVisible();
     await link.click();
     await page.waitForURL(/\/resource\/compare/);
-    await expect.poll(async () => (await renderedPanes(page)).every((p) => p.decoded)).toBe(true);
+    await expect.poll(async () => (await renderedPanes(page)).filter((p) => p.decoded).length).toBe(2);
     expect((await renderedPanes(page)).map((p) => p.version)).toEqual([String(ids.v1), String(ids.v2)]);
   });
 

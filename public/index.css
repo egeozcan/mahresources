@@ -3477,16 +3477,6 @@ html {
     background: #92400e;
 }
 
-.compare-gate-btn--secondary {
-    color: #713f12;
-    background: transparent;
-    border: 1px solid #fde68a;
-}
-
-.compare-gate-btn--secondary:hover {
-    background: #fef9c3;
-}
-
 .compare-binary-badge {
     display: flex;
     align-items: center;
