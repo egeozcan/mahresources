@@ -315,7 +315,7 @@
     },
     "version-compare.png": {
       "page": "/resource/compare?r1=1&v1=1&r2=1&v2=3",
-      "description": "Version comparison showing v1 vs v3 with diff summary (Files differ, Type Match, Size/Dimensions delta), metadata cards, and side-by-side preview with compare modes",
+      "description": "Version comparison showing v1 vs v3 with the diff summary (Type, Size, Dimensions and Changed pixels), metadata cards, and the image comparison in Diff mode",
       "seedDependencies": [
         "resources",
         "versions"
@@ -325,7 +325,11 @@
         "width": 1200,
         "height": 800
       },
-      "interactions": [],
+      "interactions": [
+        "Wait for the image comparison to mount inside [data-compare-image] (the y11n-image-compare element is present)",
+        "Click the Diff mode button inside the component",
+        "Wait for the banner's Changed pixels value to appear"
+      ],
       "capturedDate": "2026-08-25"
     },
     "download-queue.png": {

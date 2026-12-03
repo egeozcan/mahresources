@@ -80,7 +80,8 @@ test.describe('Compare Page - Missing accessible labels', () => {
     await expect(page.locator('summary:has-text("Metadata")')).toBeVisible({ timeout: 10000 });
 
     // Find the version selector dropdowns (the select elements)
-    const selects = page.locator('select');
+    // Exactly the page's two version pickers: the image comparison's own selects live in its shadow root
+    const selects = page.locator('select.compare-version-select');
     const count = await selects.count();
     expect(count).toBeGreaterThanOrEqual(2);
 

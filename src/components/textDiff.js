@@ -431,8 +431,11 @@ export function textDiff({
     },
 
     /**
-     * WAI-ARIA radiogroup keyboard pattern.
-     * See imageCompare.onRadiogroupKeydown — same contract.
+     * WAI-ARIA radiogroup keyboard pattern for the segmented mode control.
+     * Right/Down select the next option and Left/Up the previous one, wrapping at
+     * either end; Home and End select the first and last. Selecting moves focus
+     * to the newly checked radio (roving tabindex), and every other key is left
+     * alone so Tab still leaves the group.
      */
     onRadiogroupKeydown(e, stateKey, values) {
       // Down and Up as well as Right and Left: the pattern specifies both pairs,

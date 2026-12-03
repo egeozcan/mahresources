@@ -96,70 +96,28 @@ Different comparison modes are available depending on file type:
 
 #### Image Comparison
 
-For images, five comparison modes are available:
+Two image versions are compared in an embedded image comparison with six modes. Choose a mode with the buttons above the image:
 
-| Mode | Description |
-|------|-------------|
-| **Side-by-side** | Both versions displayed next to each other |
-| **Slider** | Drag a slider to reveal one image over the other |
-| **Onion skin** | Overlay with adjustable opacity slider |
-| **Toggle** | Click or press Space to switch between versions |
-| **Difference** | Blend the versions so identical pixels are black and changes remain visible |
+- **Side-by-Side** shows the two versions in panes next to each other. Zooming or panning one pane moves the other with it, and a crosshair marks the same point in both.
+- **Toggle** shows one version at a time. Click or tap the image, or press `Space` or `Enter` while it has focus, to switch to the other. **Blink** switches between them on its own, at up to 3 switches per second. It starts stopped on every visit, and it is unavailable when your system asks for reduced motion (and stops if that preference turns on while it runs).
+- **Fade** crossfades from one version to the other with a slider.
+- **Wipe** puts a divider across the image: the Base version shows on the left of it and the Compare version on the right. Drag its grip, tap or click the image where you want the divider, or Tab to the divider and move it with the arrow keys (`Shift` for bigger steps, `Home` and `End` for the edges).
+- **Onion** lays one version over the other with an opacity slider, and **Color Tint** colours them warm and cool to tell them apart.
+- **Diff** shows the difference between the versions. Black means no difference and any other colour means they differ there; with **Invert** on, white means no difference instead. **Gain** brightens small differences. The **Diff Breakdown** disclosure describes in words where the changes are.
 
-In **Toggle**, **Blink** alternates the versions automatically. It starts paused on every visit; choose a rate from 2 to 8 flashes per second, then press **Blink** to play or pause. Blink stays unavailable when your system requests reduced motion and stops if that preference is enabled while it is playing. Above three flashes per second, the comparator reduces image contrast to keep arbitrary image pairs below the accessibility flash threshold.
+Zoom with the buttons, `Ctrl` or `⌘` with the scroll wheel, or a pinch, and pan by dragging. Press **Keyboard shortcuts and help** (`?` while the image has focus) for every shortcut.
 
-The four overlay modes -- slider, onion skin, toggle and difference -- draw both versions inside one frame, so how each version is measured into that frame decides whether they line up at all. **Scale** sets that:
+**Swap** exchanges which version is Base and which is Compare in place, and keeps the alignment, so the picture stays the same apart from the roles. This is different from the page's swap button beside the version pickers, which reloads the page with the sides exchanged and resets the alignment.
 
-| Scale | Description |
-|-------|-------------|
-| **Relative** | Each version at its true size against the other. A version scanned at twice the resolution of the one before it is drawn twice as large. This is the default. |
-| **Fit** | Each version grown until an edge touches the frame. Two versions sharing one aspect ratio line up exactly, which makes this the mode for a rescan, a re-export, or any change that moved only the resolution. |
-| **Stretch** | Each version distorted onto the whole frame. |
+**Transform & Align** lines the two versions up. Its fit buttons decide how each version is sized: **Actual** (the default) shows each version at its real size against the other, so a version scanned at twice the resolution is drawn twice as large; **Contain** and **Cover** scale both to the same frame, **Stretch** distorts each onto it, and **4-Corner Warp** lets you drag each corner of a version onto the matching point of the other. It also holds the 9-point anchor, the reference size (by default the larger of the two, so neither is cropped), single-pixel offsets, and a pan pad.
 
-:::warning
-**Stretch** is right for a re-encode that changed the aspect ratio and wrong for a crop: it scales the crop up to the shape of the original, so the two versions look alike and you cannot see what was cut.
-:::
+##### Changed pixels
 
-**Anchor** decides where a version sits in whatever space the frame leaves it. Versions are centred by default, which suits a photograph. Anchor them to the top-left corner for a document or a screenshot, where content is flush to a corner and centring puts the two versions half the size difference apart. **Stretch** fills the frame exactly, so there is no space left to anchor and the control is unavailable while it is selected.
+The comparison banner's **Changed pixels** is the share of the compared area where the two versions differ at all. Where only one version covers an area, that area is compared against black, so a black pixel facing uncovered area does not count as changed. Large images are compared on a reduced grid, shown as `~12.3% (sampled)`; when that reduced comparison finds no difference at all it says `Sampled ~0% (inconclusive)`, because finer differences may remain.
 
-Scale and anchor apply to the overlay modes only, and are hidden in **Side-by-side**, where each version has a pane of its own.
-
-:::note
-A pair whose dimensions neither the stored file metadata nor the browser reports leaves nothing to scale or anchor against. Both controls are shown as unavailable rather than acting on nothing. This geometry rule is separate from Pixel diff's explicit HEIC/TIFF policy below: a TIFF with stored dimensions can still use Scale and Anchor even though Pixel diff refuses it.
-:::
-
-##### Aligning two versions by hand
-
-Scale decides how large each version is drawn. It cannot help a pair that is already the right size and simply out of register: a page placed differently on the scanner glass, a document re-photographed a few percent off, a screenshot taken at a different scroll offset. **Align** hands that correction to you.
-
-Press **Align** to arm it, then move one version over the other:
-
-| Input | Effect |
-|-------|--------|
-| Drag the image | Move it under the pointer |
-| `Arrow` keys | Move it one pixel, or ten with `Shift` |
-| `-` and `=` | Resize it by 1% |
-| `Shift` with `-` or `=` | Resize it by 10% |
-| Scroll wheel | Resize it by 1% |
-| `R` | Put it back |
-
-Pixels are pixels of the shared frame, not of your screen, so an offset means the same thing after you resize the window. A version can be moved until a quarter of it is left in the frame, and resized to between 25% and 400%.
-
-The current offset is shown beside the controls as `+12, -4, 103%` and can be cleared at any time with **Reset**, which clears the resize along with the offset. Align stays armed until you press it again, so a correction can be made in small steps.
-
-:::tip
-Align once, then compare in every mode. The offset holds across **Slider**, **Onion skin**, **Toggle** and **Difference**, and across a change of scale, so you can line the two versions up in one mode and read the result in another.
-:::
-
-**Flip** exchanges which version leads while keeping the alignment: the correction is inverted rather than discarded, so flipping back and forth is how you check that it took.
-
-While Align is armed the arrow keys move the version rather than the reveal position or the onion-skin opacity. Controls that answer the arrow keys themselves keep them: the scale selector still moves between **Relative**, **Fit** and **Stretch** while it has focus, and the slider handle keeps its own drag and its own arrow keys throughout.
-
-##### Measuring changed pixels
-
-Press **Pixel diff** in any overlay mode to add a magenta mask over changed pixels. The comparison banner then reports the percentage of the painted overlap that changed. Pixels painted by only one version are excluded -- the banner's size and dimensions already describe missing area -- while every visible colour difference inside the overlap counts. Partially transparent pixels are compared as they appear over the frame background, so two different RGBA values that paint the same colour remain unchanged. In flash-safe Blink, the measurement follows the grey background and reduced contrast too. The mask stays armed when you switch modes and follows scale, anchor, flip and manual alignment.
-
-For a large pair, the page shows the combined megapixel count and asks before computing. Pixel diff does not support HEIC or TIFF, even where a browser can display one of those formats; the control remains available to focus but states why it cannot act.
+- It appears once you open **Diff**, and it measures the Base and Compare pair, not whatever image Blink happens to show.
+- It stays while it still describes what is on screen. Any change to the measured pair or the alignment, **Swap** included, hides it until **Diff** measures again.
+- For animated images it describes the paused frames **Diff** compares, not the current playback.
 
 #### Text Comparison
 
@@ -201,7 +159,7 @@ To compare across resources, use the resource picker on the comparison page to s
 The compare header labels change based on context:
 
 - **Same-resource comparisons**: labels show version numbers (e.g., `v1`, `v5`). If one of the selected versions is the current one, that side is labeled `Current`. If neither is current and they differ, the higher-numbered version is labeled `Newer` and the lower `Older`.
-- **Cross-resource comparisons**: labels show `Left` and `Right`.
+- **Cross-resource comparisons**: labels show each resource's name (with its ID when the two names would otherwise read the same).
 
 ### Merge Panel
 

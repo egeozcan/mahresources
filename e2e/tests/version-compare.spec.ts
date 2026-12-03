@@ -189,54 +189,60 @@ test.describe.serial('Version Compare UI', () => {
     await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource1Id}&v2=2`);
     await page.waitForLoadState('load');
 
-    // Segmented control mode buttons should be visible
-    const segControl = page.locator('.compare-segmented-control').first();
-    await expect(segControl).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('.compare-seg-btn:has-text("Side by side")')).toBeVisible();
-    await expect(page.locator('.compare-seg-btn:has-text("Slider")')).toBeVisible();
-    await expect(page.locator('.compare-seg-btn:has-text("Onion skin")')).toBeVisible();
-    await expect(page.locator('.compare-seg-btn:has-text("Toggle")')).toBeVisible();
-    await expect(page.getByRole('radio', { name: /Difference blend/ })).toBeVisible();
-    // By accessible name: `.compare-swap-btn-sm` is the toolbar's shared
-    // small-button style, worn by the anchor toggle as well.
-    await expect(page.getByRole('button', { name: 'Flip which image is shown first' }))
-      .toContainText('Flip');
+    // The image comparison is y11n-image-compare (ADR 0012): six pressed-toggle mode buttons
+    const host = page.locator('[data-compare-image] y11n-image-compare');
+    await expect(host).toHaveCount(1, { timeout: 10000 });
+    const modes = ['side-by-side', 'toggle', 'fade', 'wipe', 'onion-skin', 'difference'];
+    for (const mode of modes) {
+      await expect(host.locator(`[data-mode="${mode}"]`)).toBeVisible();
+    }
 
-    // Click different modes and verify they activate via aria-checked
-    await page.locator('.compare-seg-btn:has-text("Slider")').click();
-    await expect(page.locator('.compare-seg-btn:has-text("Slider")')).toHaveAttribute('aria-checked', 'true');
+    // Tab reaches the mode switcher
+    await host.locator('[data-mode="side-by-side"]').focus();
+    await expect(host.locator('[data-mode="side-by-side"]')).toBeFocused();
 
-    await page.locator('.compare-seg-btn:has-text("Onion skin")').click();
-    await expect(page.locator('.compare-seg-btn:has-text("Onion skin")')).toHaveAttribute('aria-checked', 'true');
+    await host.locator('[data-mode="onion-skin"]').click();
+    await expect(host.locator('[data-mode="onion-skin"]')).toHaveAttribute('aria-pressed', 'true');
+    const opacity = host.getByRole('slider', { name: 'Opacity' });
+    await expect(opacity).toBeVisible();
+    await opacity.fill('30');
+    await expect(host).toHaveAttribute('onion-opacity', '30');
 
-    // Onion skin mode should show its own opacity slider; Blink has a separate
-    // range control in Toggle mode.
-    await expect(page.getByRole('slider', { name: 'Onion skin opacity' })).toBeVisible();
-
-    await page.locator('.compare-seg-btn:has-text("Toggle")').click();
-    await expect(page.locator('.compare-seg-btn:has-text("Toggle")')).toHaveAttribute('aria-checked', 'true');
-
-    // Toggle mode is a real button, so both Space and Enter activate it. As a
-    // div with role="button" it bound Space only, and Enter is the key most
-    // people reach for first.
-    const toggleContainer = page.locator('button:has(img)').filter({ hasText: /—|Older|Newer|Current|v\d/ }).first();
-    await expect(toggleContainer).toBeVisible();
-
-    await toggleContainer.focus();
-    const oldLabel = toggleContainer.locator('.compare-side-label--old');
-    const newLabel = toggleContainer.locator('.compare-side-label--new');
-    await expect(oldLabel).toBeVisible();
-
+    // Toggle: Space and Enter on the stage switch the rendered image (the badge names it)
+    await host.locator('[data-mode="toggle"]').click();
+    await expect(host.locator('[data-mode="toggle"]')).toHaveAttribute('aria-pressed', 'true');
+    const stage = host.locator('[data-ref="stage-viewport"]');
+    const badge = host.locator('[data-ref="stage-badge"]');
+    await stage.focus();
+    const first = await badge.textContent();
     await page.keyboard.press('Space');
-    await expect(newLabel).toBeVisible();
-    await expect(oldLabel).not.toBeVisible();
-
+    await expect(badge).not.toHaveText(first ?? '');
     await page.keyboard.press('Enter');
-    await expect(oldLabel).toBeVisible();
-    await expect(newLabel).not.toBeVisible();
+    await expect(badge).toHaveText(first ?? '');
 
-    await page.locator('.compare-seg-btn:has-text("Side by side")').click();
-    await expect(page.locator('.compare-seg-btn:has-text("Side by side")')).toHaveAttribute('aria-checked', 'true');
+    await host.locator('[data-mode="side-by-side"]').click();
+    await expect(host.locator('[data-mode="side-by-side"]')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('all six modes stay named, visible and operable at 320 CSS px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource1Id}&v2=2`);
+    const host = page.locator('[data-compare-image] y11n-image-compare');
+    await expect(host).toHaveCount(1, { timeout: 10000 });
+    for (const [mode, name] of [
+      ['side-by-side', 'Side-by-Side'],
+      ['toggle', 'Toggle'],
+      ['fade', 'Fade'],
+      ['wipe', 'Wipe'],
+      ['onion-skin', 'Onion'],
+      ['difference', 'Diff'],
+    ]) {
+      const btn = host.locator(`[data-mode="${mode}"]`);
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveAccessibleName(name);
+      await btn.click();
+      await expect(btn).toHaveAttribute('aria-pressed', 'true');
+    }
   });
 
   test('should compare versions of the same resource', async ({ page }) => {
@@ -257,7 +263,7 @@ test.describe.serial('Version Compare UI', () => {
     await page.waitForLoadState('load');
 
     // Find version dropdown for the right side (second select)
-    const versionSelects = page.locator('select');
+    const versionSelects = page.locator('select.compare-version-select');
     const count = await versionSelects.count();
     expect(count).toBeGreaterThanOrEqual(2);
 
@@ -279,23 +285,23 @@ test.describe.serial('Version Compare UI', () => {
     await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource2Id}&v2=1`);
     await page.waitForLoadState('load');
 
-    // Wait for image compare component to load — swap in toolbar (circular) or inline
     await expect(page.locator('.compare-swap-btn').first()).toBeVisible({ timeout: 10000 });
+    const host = page.locator('[data-compare-image] y11n-image-compare');
+    // Each rendered source and its accessible image name move together
+    const panes = () =>
+      host.evaluate((el) =>
+        [...el.shadowRoot!.querySelectorAll<HTMLElement>('.sbs-pane:not([hidden])')].map((pane) => {
+          const img = pane.querySelector('img') as HTMLImageElement;
+          return [new URL(img.src).searchParams.get('versionId'), img.alt];
+        }),
+      );
+    await expect.poll(async () => (await panes()).length).toBe(2);
+    const before = await panes();
 
-    // Images are described by the side they are on, so the alt text stays true
-    // when the panel's own Flip control exchanges them. A server-rendered
-    // "Version 1" did not move with the image and told a screen reader the
-    // opposite of the truth.
-    const images = page.locator('.compare-page img');
-    await expect(images.first()).toBeVisible();
-    const altBefore = await images.first().getAttribute('alt');
-    expect(altBefore).toBeTruthy();
-
-    // Click swap sides (the circular toolbar button)
+    // The page swap reloads with the sides exchanged
     await page.locator('.compare-swap-btn').first().click();
-
-    // The swap triggers navigation via updateUrl(), verify the swap button is still visible after reload
-    await expect(page.locator('.compare-swap-btn').first()).toBeVisible({ timeout: 10000 });
+    await page.waitForURL(new RegExp(`r1=${resource2Id}`));
+    await expect.poll(async () => panes()).toEqual([before[1], before[0]]);
   });
 
   test('should show different resource indicator for cross-resource compare', async ({ page }) => {
@@ -431,7 +437,7 @@ test.describe.serial('Version Compare UI', () => {
     await page.waitForLoadState('load');
 
     // Find version dropdowns
-    const versionSelects = page.locator('select');
+    const versionSelects = page.locator('select.compare-version-select');
     const count = await versionSelects.count();
     expect(count).toBeGreaterThanOrEqual(2);
 

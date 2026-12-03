@@ -284,7 +284,7 @@ const page = await context.newPage();
 | 4 | resource-detail-view.png | /resources/details | — |
 | 5 | upload-form.png | /resource/new | — |
 | 6 | resource-versions.png | /resource?id=1 | Scroll to versions heading |
-| 7 | version-compare.png | /resource/compare?r1=1&v1=1&r2=1&v2=3 | — |
+| 7 | version-compare.png | /resource/compare?r1=1&v1=1&r2=1&v2=3 | Wait for `[data-compare-image] y11n-image-compare` (the loader's verified mount, not just `customElements.whenDefined`), click its Diff mode button (`[data-mode="difference"]`), then wait for the banner's "Changed pixels" value |
 | 8 | note-list.png | /notes | — |
 | 9 | note-blocks.png | /note?id=1 | — |
 | 10 | note-edit.png | /note/edit?id=1 | — |

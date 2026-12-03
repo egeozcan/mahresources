@@ -18,7 +18,6 @@ test.describe.serial('compare page teardown fixes', () => {
   let textResourceId: number;
   let pdfResourceId: number;
   let imageResourceId: number;
-  let imageVersionedId: number;
   let dimensionlessId: number;
   let foldResourceId: number;
 
@@ -226,20 +225,6 @@ test.describe.serial('compare page teardown fixes', () => {
     });
     imageResourceId = imageResource.ID;
 
-    // A second image resource with two versions, deliberately different shapes,
-    // for the image comparison modes.
-    const versioned = await apiClient.createResource({
-      filePath: fixture('versioned-v1.png', solidPng(80, 60, [30, 120, 190])),
-      exactBytes: true,
-      name: `Teardown Versioned ${runId}`,
-      ownerId: ownerGroupId,
-    });
-    imageVersionedId = versioned.ID;
-    await uploadVersion(
-      request, baseURL!, imageVersionedId, 'versioned-v2.png', 'image/png',
-      solidPng(160, 50, [190, 60, 30]), 'Second image version',
-    );
-
     // A long log, for the collapsed-context controls.
     const foldResource = await apiClient.createResource({
       filePath: fixture('indexer.log', longLog(`run ${runId}`, {})),
@@ -270,7 +255,7 @@ test.describe.serial('compare page teardown fixes', () => {
   });
 
   test.afterAll(async ({ apiClient }) => {
-    for (const id of [textResourceId, pdfResourceId, imageResourceId, imageVersionedId, dimensionlessId, foldResourceId]) {
+    for (const id of [textResourceId, pdfResourceId, imageResourceId, dimensionlessId, foldResourceId]) {
       if (id) {
         try { await apiClient.deleteResource(id); } catch { /* already gone */ }
       }
@@ -460,93 +445,6 @@ test.describe.serial('compare page teardown fixes', () => {
     await expect(page.locator('.compare-meta-card-label:has-text("Dimensions")')).toHaveCount(0);
   });
 
-  // Flip exchanged the two URLs and labels in place, so the pink "older" panel
-  // could hold the newer file while the server-rendered alt still described
-  // whichever version had originally been there.
-  test('flipping the images moves the colour, the label and the alt together', async ({ page }) => {
-    await page.goto(`/resource/compare?r1=${imageVersionedId}&v1=1&v2=2`);
-    await page.waitForLoadState('load');
-    // By accessible name, not by the style class: the toolbar's small-button
-    // style is shared with the anchor toggle, and the identity of this control
-    // is what it is called, not how it is painted.
-    await expect(page.getByRole('button', { name: 'Flip which image is shown first' }))
-      .toBeVisible({ timeout: 10000 });
-
-    const panes = () => page.evaluate(() =>
-      [...document.querySelectorAll('[x-show="mode === \'side-by-side\'"] > div')].map((pane) => {
-        const header = pane.firstElementChild as HTMLElement;
-        const img = pane.querySelector('img');
-        return {
-          old: header.className.includes('--old'),
-          label: (header.textContent || '').trim(),
-          src: img?.getAttribute('src') || '',
-          alt: img?.getAttribute('alt') || '',
-        };
-      }));
-
-    const before = await panes();
-    expect(before).toHaveLength(2);
-    for (const pane of before) expect(pane.alt).toBe(pane.label);
-
-    await page.getByRole('button', { name: 'Flip which image is shown first' }).click();
-    const after = await panes();
-
-    // The images changed places...
-    expect(after[0].src).toBe(before[1].src);
-    expect(after[1].src).toBe(before[0].src);
-    // ...and the colour, caption and alt went with them.
-    for (const pane of after) expect(pane.alt).toBe(pane.label);
-    expect(after[0].old).toBe(before[1].old);
-    expect(after[1].old).toBe(before[0].old);
-  });
-
-  // The image shortcut listened on the document and the radiogroup handler did
-  // not stop propagation, so one ArrowRight changed the mode and then moved
-  // whatever the new mode's control was.
-  test('arrow keys on the mode control do not also move the slider', async ({ page }) => {
-    await page.goto(`/resource/compare?r1=${imageVersionedId}&v1=1&v2=2`);
-    await page.waitForLoadState('load');
-
-    const root = page.locator('[x-data^="imageCompare"]');
-    const state = () => root.evaluate((el) => {
-      const data = (window as any).Alpine.$data(el);
-      return { mode: data.mode, sliderPos: data.sliderPos, opacity: data.opacity };
-    });
-
-    await page.getByRole('radio', { name: 'Slider' }).click();
-    const before = await state();
-    expect(before.mode).toBe('slider');
-
-    await page.locator('[role="radiogroup"] [role="radio"][aria-checked="true"]').first().focus();
-    await page.keyboard.press('ArrowRight');
-
-    const after = await state();
-    expect(after.mode).not.toBe(before.mode);
-    expect(after.sliderPos).toBe(before.sliderPos);
-    expect(after.opacity).toBe(before.opacity);
-  });
-
-  // The drag handle was an unlabelled div, reachable only through that
-  // undiscoverable document shortcut and announced as nothing.
-  test('the reveal slider is focusable, announced and keyboard-driven', async ({ page }) => {
-    await page.goto(`/resource/compare?r1=${imageVersionedId}&v1=1&v2=2`);
-    await page.waitForLoadState('load');
-    await page.getByRole('radio', { name: 'Slider' }).click();
-
-    const handle = page.getByRole('slider', { name: 'Reveal position' });
-    await expect(handle).toBeVisible();
-    await handle.focus();
-    expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('slider');
-
-    const startedAt = Number(await handle.getAttribute('aria-valuenow'));
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow'))).toBeGreaterThan(startedAt);
-    await expect(handle).toHaveAttribute('aria-valuetext', /% of /);
-
-    await page.keyboard.press('Home');
-    await expect(handle).toHaveAttribute('aria-valuenow', '1');
-  });
-
   // The +/- prefix is aria-hidden and the colour is not read at all, so without
   // a label in the gutter a diff is announced as line numbers and text with no
   // indication of what changed.
@@ -629,22 +527,6 @@ test.describe.serial('compare page teardown fixes', () => {
     })).toBe('DIV/row/fold');
   });
 
-  // Both arrow pairs select in a radiogroup; which one a reader reaches for
-  // depends on how they read the control.
-  test('the mode radiogroup answers Down and Up as well as Right and Left', async ({ page }) => {
-    await page.goto(`/resource/compare?r1=${imageVersionedId}&v1=1&v2=2`);
-    await page.waitForLoadState('load');
-
-    const root = page.locator('[x-data^="imageCompare"]');
-    const mode = () => root.evaluate((el) => (window as any).Alpine.$data(el).mode);
-
-    await page.locator('[role="radiogroup"] [role="radio"][aria-checked="true"]').first().focus();
-    await page.keyboard.press('ArrowDown');
-    expect(await mode()).toBe('slider');
-    await page.keyboard.press('ArrowUp');
-    expect(await mode()).toBe('side-by-side');
-  });
-
   // Without stored dimensions the overlay box has no aspect ratio, and the
   // fallback that gives it a height by putting the images back in the flow put
   // *both* of them there — so onion skin stopped overlaying and became two
@@ -660,24 +542,18 @@ test.describe.serial('compare page teardown fixes', () => {
   test('onion skin overlays its two images when neither has stored dimensions', async ({ page }) => {
     await page.goto(`/resource/compare?r1=${dimensionlessId}&v1=1&v2=2`);
     await page.waitForLoadState('load');
-    await page.getByRole('radio', { name: 'Onion skin' }).click();
+    const host = page.locator('[data-compare-image] y11n-image-compare');
+    await host.locator('[data-mode="onion-skin"]').click();
 
-    // Located by visibility, not by any class the fix introduced: onion skin is
-    // the only overlay box on screen in this mode, so the assertion below is
-    // about the layout rather than about the markup having changed.
-    const box = page.locator('[x-data^="imageCompare"] .compare-overlay-box:visible');
-    await expect(box).toHaveCount(1);
-
-    const images = box.locator('.compare-overlay-img');
-    await expect(images).toHaveCount(2);
-
-    // Both rects from one layout pass, polled until they share a centre:
-    // dimensionless images register on their load events, and two separate
-    // boundingBox() calls can straddle that reflow by a pixel.
-    const rects = () => images.evaluateAll((els) => els.map((el) => {
-      const { x, y, width, height } = el.getBoundingClientRect();
-      return { x, y, width, height };
-    }));
+    // Both sources decode, and both painted layers have positive area
+    await expect.poll(() => host.evaluate((el) =>
+      [...el.shadowRoot!.querySelectorAll<HTMLImageElement>('.overlay-canvas .stage-layer:not([hidden]) img')]
+        .filter((img) => img.complete && img.naturalWidth > 0).length)).toBe(2);
+    const rects = () => host.evaluate((el) =>
+      [...el.shadowRoot!.querySelectorAll<HTMLElement>('.overlay-canvas .stage-layer:not([hidden])')].map((layer) => {
+        const { x, y, width, height } = layer.getBoundingClientRect();
+        return { x, y, width, height };
+      }));
     let under!: { x: number; y: number; width: number; height: number };
     let over!: typeof under;
     await expect.poll(async () => {
@@ -686,31 +562,13 @@ test.describe.serial('compare page teardown fixes', () => {
         Math.abs((over.x + over.width / 2) - (under.x + under.width / 2)),
         Math.abs((over.y + over.height / 2) - (under.y + under.height / 2)));
     }).toBeLessThan(0.5);
-
-    // Stacked, the second image begins at or below the bottom of the first and
-    // the two rectangles never meet. Overlaid, they intersect on both axes.
-    const overlapX = Math.min(under!.x + under!.width, over!.x + over!.width) - Math.max(under!.x, over!.x);
-    const overlapY = Math.min(under!.y + under!.height, over!.y + over!.height) - Math.max(under!.y, over!.y);
+    expect(under.width * under.height).toBeGreaterThan(0);
+    expect(over.width * over.height).toBeGreaterThan(0);
+    // Overlaid, not stacked: the rectangles intersect on both axes
+    const overlapX = Math.min(under.x + under.width, over.x + over.width) - Math.max(under.x, over.x);
+    const overlapY = Math.min(under.y + under.height, over.y + over.height) - Math.max(under.y, over.y);
     expect(overlapX).toBeGreaterThan(0);
     expect(overlapY).toBeGreaterThan(0);
-    expect(over!.y).toBeLessThan(under!.y + under!.height);
-
-    // And registered, not merely overlapping: two differently-shaped images
-    // centred in one box share that box's centre.
-    expect(over!.x + over!.width / 2).toBeCloseTo(under!.x + under!.width / 2, 0);
-    expect(over!.y + over!.height / 2).toBeCloseTo(under!.y + under!.height / 2, 0);
-  });
-
-  // The visible mode label is hidden below 768px, which would leave the button
-  // with nothing but an aria-hidden icon.
-  test('mode buttons keep an accessible name on a narrow viewport', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/resource/compare?r1=${imageVersionedId}&v1=1&v2=2`);
-    await page.waitForLoadState('load');
-
-    for (const name of ['Side by side', 'Slider', 'Onion skin', 'Toggle']) {
-      await expect(page.getByRole('radio', { name })).toBeVisible();
-    }
   });
 
   // Comparing a version against itself rendered a full "Files are identical"

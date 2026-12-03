@@ -69,50 +69,36 @@ test.describe('BH-030: compare view a11y', () => {
     }
   });
 
-  test('image-compare radiogroup has exactly one radio with tabindex=0', async ({ page }) => {
-    // Same-resource v1 vs v2 renders the image-compare segmented control.
+  // The image comparison's mode buttons are y11n-image-compare's pressed toggle
+  // buttons now (ADR 0012), not a radiogroup: Enter or Space activates a mode
+  test('a mode button activates by keyboard and moves aria-pressed', async ({ page }) => {
     await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource1Id}&v2=2`);
-    await page.waitForSelector('[role="radiogroup"]');
-
-    const rg = page.locator('[role="radiogroup"]').first();
-    await expect(rg).toBeVisible();
-
-    const tabStops = rg.locator('[role="radio"][tabindex="0"]');
-    await expect(tabStops).toHaveCount(1);
-
-    const radios = rg.locator('[role="radio"]');
-    const minusOnes = rg.locator('[role="radio"][tabindex="-1"]');
-    const total = await radios.count();
-    const minus = await minusOnes.count();
-    expect(total - minus).toBe(1);
+    const host = page.locator('[data-compare-image] y11n-image-compare');
+    const fade = host.locator('[data-mode="fade"]');
+    await fade.focus();
+    await page.keyboard.press('Enter');
+    await expect(fade).toHaveAttribute('aria-pressed', 'true');
+    await expect(host.locator('[data-mode="side-by-side"]')).toHaveAttribute('aria-pressed', 'false');
+    const diff = host.locator('[data-mode="difference"]');
+    await diff.focus();
+    await page.keyboard.press('Space');
+    await expect(diff).toHaveAttribute('aria-pressed', 'true');
+    // The Difference panel explains the map in its built-in legend
+    await expect(host.locator('[data-ref="diff-legend"]')).toHaveText(
+      'Black: no difference. Any other colour: the images differ there.',
+    );
   });
 
-  test('ArrowRight moves selection to the next radio', async ({ page }) => {
-    await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource1Id}&v2=2`);
-    await page.waitForSelector('[role="radiogroup"]');
-
-    const rg = page.locator('[role="radiogroup"]').first();
-    const checkedBefore = rg.locator('[role="radio"][aria-checked="true"]').first();
-    await expect(checkedBefore).toBeVisible();
-    const beforeText = (await checkedBefore.innerText()).trim();
-    await checkedBefore.focus();
-    await page.keyboard.press('ArrowRight');
-
-    const checkedAfter = rg.locator('[role="radio"][aria-checked="true"]').first();
-    const afterText = (await checkedAfter.innerText()).trim();
-    expect(afterText).not.toBe(beforeText);
-  });
-
-  test('no axe violations on BH-030 surfaces (diff cards + radiogroup)', async ({ page }) => {
+  test('no axe violations on BH-030 surfaces (diff cards)', async ({ page }) => {
     // Scope to the areas this PR actually changed. Other compare-view
     // violations (section landmarks, swap-button contrast) are pre-existing
     // and tracked separately.
     await page.goto(`/resource/compare?r1=${resource1Id}&v1=1&r2=${resource1Id}&v2=2`);
     await page.waitForSelector('.compare-meta-card');
 
+    // The image comparison has its own audit (compare-image-y11n.spec.ts)
     const results = await new AxeBuilder({ page })
       .include('.compare-meta-card')
-      .include('[role="radiogroup"]')
       .analyze();
     expect(results.violations).toEqual([]);
   });

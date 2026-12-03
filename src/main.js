@@ -75,7 +75,8 @@ import { registerEntityPickerStore } from './components/picker/index.js';
 import { registerPasteUploadStore, setupPasteListener, setupDropListener } from './components/pasteUpload.js';
 import { registerConfirmDialogStore } from './components/confirmDialog.js';
 import { registerGenerationDisclosureStore } from './components/generationDisclosure.js';
-import { registerComparePixelDiffStore } from './components/comparePixelDiffStore.js';
+import { registerComparePixelDiffStore, writeComparePixelDiffLabel } from './components/comparePixelDiffStore.js';
+import { loadImageCompare } from './components/imageCompareLoader.js';
 import { setupHoverCard } from './components/hoverCard.js';
 import { startCustomCSSHoist } from './utils/customCssHoist.js';
 import { startAdjacentLabels } from './utils/adjacentLabels.js';
@@ -85,7 +86,6 @@ import { jobPanel } from './components/jobPanel.js';
 import { jobList, jobBulkCommands, jobDismissAll, jobFilterTimes, jobSummary } from './components/jobList.js';
 import { compareView } from './components/compareView.js';
 import { groupCompareView } from './components/groupCompareView.js';
-import { imageCompare } from './components/imageCompare.js';
 import { imageCropper } from './components/imageCropper.js';
 import { videoTrimmer } from './components/videoTrimmer.js';
 import { customThumbnail } from './components/customThumbnail.js';
@@ -230,7 +230,6 @@ Alpine.data('jobSummary', jobSummary);
 Alpine.data('jobDismissAll', jobDismissAll);
 Alpine.data('compareView', compareView);
 Alpine.data('groupCompareView', groupCompareView);
-Alpine.data('imageCompare', imageCompare);
 Alpine.data('imageCropper', imageCropper);
 Alpine.data('videoTrimmer', videoTrimmer);
 Alpine.data('customThumbnail', customThumbnail);
@@ -297,6 +296,10 @@ startAdjacentLabels();
 
 // Start Alpine
 Alpine.start();
+
+// The compare page's image comparison (ADR 0012): imported as its own chunk, only
+// where the compare partial's placeholder is on the page
+loadImageCompare(document, undefined, (label) => writeComparePixelDiffLabel(Alpine, label));
 
 // Initialize lightbox on DOM ready
 document.addEventListener('DOMContentLoaded', () => {

@@ -2941,15 +2941,12 @@ html {
    focusable and still read aloud, so dimming them would trade a measured
    contrast ratio for a visual hint; the cursor, the flattened surface and the
    removed hover response carry the message without that cost. */
-.compare-seg-btn[aria-disabled="true"],
-.compare-swap-btn-sm[aria-disabled="true"] {
+.compare-seg-btn[aria-disabled="true"] {
     cursor: not-allowed;
 }
 
 .compare-seg-btn[aria-disabled="true"]:not([aria-checked="true"]),
-.compare-seg-btn[aria-disabled="true"]:not([aria-checked="true"]):hover,
-.compare-swap-btn-sm[aria-disabled="true"],
-.compare-swap-btn-sm[aria-disabled="true"]:hover {
+.compare-seg-btn[aria-disabled="true"]:not([aria-checked="true"]):hover {
     background: #ebe9e7;
     border-color: #d6d3d1;
     color: #57534e;
@@ -2988,26 +2985,45 @@ html {
     color: #57534e;
 }
 
-/* Swap button — small inline variant */
-.compare-swap-btn-sm {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.375rem 0.625rem;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    /* #78716c on #f5f5f4 measures 4.39:1, under the 4.5:1 minimum. */
-    color: #57534e;
-    background: #f5f5f4;
-    border: 1px solid #a8a29e;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    transition: color var(--transition-fast), border-color var(--transition-fast);
+/* The image comparison (ADR 0012): the <y11n-image-compare> component, mounted
+   into this placeholder by imageCompareLoader.js. Every rule is scoped to the
+   placeholder, so a plugin's own y11n-image-compare is untouched. */
+.compare-image-slot {
+    /* Reserves the stage before the component mounts, so the page does not jump */
+    min-height: 32rem;
 }
 
-.compare-swap-btn-sm:hover {
+/* Only the accent is mapped: y11n's other tokens keep the light defaults its
+   contrast choices were made against. White on amber 700 (the app's
+   --nav-hover) is 5.0:1 and on amber 800 7.0:1; the hover is mapped too,
+   because y11n resolves it separately and pressed controls would otherwise
+   turn blue on hover. */
+[data-compare-image] y11n-image-compare {
+    --y11n-accent: #b45309;
+    --y11n-accent-hover: #92400e;
+    --y11n-accent-text: #ffffff;
+}
+
+.compare-image-failure:empty {
+    margin: 0;
+}
+
+.compare-image-failure {
+    margin: 0 0 0.5rem;
+    font-weight: 500;
+    color: #44403c;
+}
+
+.compare-image-downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin: 0;
+}
+
+.compare-image-downloads a {
     color: var(--nav-active);
-    border-color: var(--nav-active);
+    text-decoration: underline;
 }
 
 /* Empty state */
@@ -3569,21 +3585,6 @@ html {
 
 .compare-gate-btn--secondary:hover {
     background: #fef9c3;
-}
-
-/* The pixel-diff mask. Stretched from its internal sampling resolution back
-   over the overlay box; smooth interpolation reads better than blocky
-   nearest-neighbour. It never takes a click: the box under it owns drag,
-   slider and toggle. */
-.compare-heatmap-mask {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    /* Above the images, below the slider handle (z-10) and the side labels
-       (z-10), which name the sides wherever the reader looks. */
-    z-index: 5;
-    pointer-events: none;
 }
 
 .compare-binary-badge {

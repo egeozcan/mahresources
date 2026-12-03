@@ -49,13 +49,63 @@ export function isRendered(el) {
  * Nullish entries are dropped, which is what lets a caller pass an `$refs` entry
  * that exists only while it is open.
  */
+/**
+ * @param {Element | null | Array<Element | null | undefined>} [ignoreWithin]
+ * @returns {Element | null}
+ */
 export function blockingModal(ignoreWithin = null) {
     const roots = (Array.isArray(ignoreWithin) ? ignoreWithin : [ignoreWithin]).filter(Boolean);
+    const ignored = (el) => roots.some((root) => containsAcrossShadow(root, el));
     for (const el of document.querySelectorAll('[aria-modal="true"]')) {
-        if (roots.some((root) => root === el || root.contains?.(el))) continue;
+        if (ignored(el)) continue;
         if (isRendered(el)) return el;
     }
+    // A modal inside an open shadow root holding focus: the document scan above cannot see it.
+    // Walk up from the deepest focused element, crossing shadow boundaries (focus sits on a control
+    // inside the dialog, so checking only the element at each boundary would miss it).
+    for (let node = deepActiveElement(); node; node = parentAcrossShadow(node)) {
+        if (node.nodeType === 1 && typeof node.getAttribute === 'function' && isOpenModal(node) && !ignored(node)) return node;
+    }
+    // The image comparison's Help (y11n-image-compare, ADR 0012) blocks whatever has focus: a click
+    // on the scripted fallback's backdrop can leave focus on <body> while Help stays open.
+    for (const host of document.querySelectorAll('[data-compare-image] y11n-image-compare')) {
+        const help = host.shadowRoot?.querySelector('dialog');
+        if (help && isOpenModal(help) && !ignored(help)) return help;
+    }
     return null;
+}
+
+/** `Node.contains()` that also looks inside open shadow roots below `root` */
+function containsAcrossShadow(root, el) {
+    for (let node = el; node; node = parentAcrossShadow(node)) {
+        if (node === root) return true;
+    }
+    return false;
+}
+
+function parentAcrossShadow(node) {
+    if (node.parentNode && node.parentNode.nodeType === 11 && node.parentNode.host) return node.parentNode.host;
+    return node.parentNode && node.parentNode.nodeType !== 9 ? node.parentNode : null;
+}
+
+function deepActiveElement() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+}
+
+/** A dialog shown modally (`:modal`, else `dialog[open]` where `:modal` is unsupported), or a rendered `[aria-modal]` */
+function isOpenModal(el) {
+    if (el.localName === 'dialog') {
+        try {
+            if (el.matches(':modal')) return true;
+            if (el.getAttribute('aria-modal') === 'true' && el.hasAttribute('open')) return isRendered(el);
+            return false;
+        } catch {
+            return el.hasAttribute('open') && isRendered(el);
+        }
+    }
+    return el.getAttribute('aria-modal') === 'true' && isRendered(el);
 }
 
 /**
@@ -83,6 +133,12 @@ export function refuseOverModal(modal, message) {
         notice.setAttribute('data-modal-refusal', '');
         notice.setAttribute('role', 'status');
         notice.className = 'modal-refusal';
+        // index.css does not reach into a shadow root (y11n's Help): carry the styles inline
+        if (typeof ShadowRoot !== 'undefined' && modal.getRootNode?.() instanceof ShadowRoot) {
+            notice.style.cssText =
+                'position:sticky;bottom:0;margin:0.75rem 0 0;padding:0.5rem 1rem;border:1px solid #b45309;' +
+                'border-radius:0.375rem;background:#fffbeb;color:#78350f;font-size:0.875rem;line-height:1.25rem;';
+        }
         modal.append(notice);
         // Focus lost to nowhere (a click on the dialog's own background) is
         // not leaving it; focus handed to the page outside is.
