@@ -47,7 +47,10 @@ var bulkActionCatalog = []BulkAction{
 	{ID: "merge", Label: "Merge", Entities: []string{"tag"}, Component: "mergeTags", Min: 1},
 	{ID: "delete", Label: "Delete Selected", SubmitLabel: "Delete", NoAjax: true, Entities: []string{"resource", "note", "tag"}, Endpoint: "/v1/{entity}s/delete", Confirm: "Delete {count} {entity}{s}? This cannot be undone.", Danger: true, Min: 1},
 	{ID: "delete", Label: "Delete Selected", SubmitLabel: "Delete", NoAjax: true, Entities: []string{"group"}, Endpoint: "/v1/groups/delete", ConfirmComponent: "confirmGroupDelete", Danger: true, Min: 1},
-	{ID: "compare", Label: "Compare", Entities: []string{"resource", "group"}, Component: "compare", Min: 2, Max: 2},
+	// Resources compare two of anything, or three to six images (the image rule
+	// is in bulkAction.js and the compare page). Groups compare exactly two.
+	{ID: "compare", Label: "Compare", Entities: []string{"resource"}, Component: "compare", Min: 2, Max: 6},
+	{ID: "compare", Label: "Compare", Entities: []string{"group"}, Component: "compare", Min: 2, Max: 2},
 	{ID: "reduction", Label: "Resource Reduction", Entities: []string{"resource", "group"}, Component: "reduction", Min: 1},
 	{ID: "export", Label: "Export selected", Entities: []string{"group"}, Component: "exportGroups", Min: 1},
 	{ID: "retry", Label: "Retry selected", Entities: []string{"download"}, Component: "retryDownloads", Min: 1},

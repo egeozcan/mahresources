@@ -206,6 +206,79 @@ describe('image compare loader', () => {
     expect(importer).toHaveBeenCalledTimes(1);
   });
 
+  describe('three to six slots', () => {
+    const slots = (n: number, extra: Record<string, string> = {}) => {
+      const attrs: Record<string, string> = {};
+      for (let i = 1; i <= n; i++) {
+        attrs[`data-version-${i}`] = String(100 + i);
+        attrs[`data-title-${i}`] = `Image ${i}`;
+      }
+      return { ...attrs, ...extra };
+    };
+    const versionsOf = () => [...document.querySelectorAll<HTMLImageElement>(`${TAG} figure img`)]
+      .map((img) => new URL(img.src, 'http://x').searchParams.get('versionId'));
+
+    test('mounts every figure in slot order, up to six', async () => {
+      document.body.innerHTML = slotHtml(slots(6));
+      stop = loadImageCompare(document, async () => fakePackage());
+      await flush();
+      await flush();
+      expect(versionsOf()).toEqual(['101', '102', '103', '104', '105', '106']);
+      expect([...document.querySelectorAll(`${TAG} figcaption`)].map((c) => c.textContent))
+        .toEqual(['Image 1', 'Image 2', 'Image 3', 'Image 4', 'Image 5', 'Image 6']);
+    });
+
+    test('a set with a gap, or past six, is refused whole, never mounted as a prefix', async () => {
+      const importer = vi.fn(async () => fakePackage());
+      const gap = slots(4);
+      delete gap['data-version-3'];
+      delete gap['data-title-3'];
+      const untitled = slots(3);
+      delete untitled['data-title-3'];
+      for (const attrs of [gap, slots(7), untitled]) {
+        stop?.();
+        document.body.innerHTML = slotHtml(attrs);
+        stop = loadImageCompare(document, importer);
+        await flush();
+        await flush();
+        expect(document.querySelector(TAG)).toBeNull();
+      }
+    });
+
+    test('the fallback lists a download for every slot', async () => {
+      document.body.innerHTML = slotHtml(slots(6));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      stop = loadImageCompare(document, () => Promise.reject(new Error('chunk failed')));
+      await flush();
+      await flush();
+      expect([...document.querySelectorAll('.compare-image-downloads a')].map((a) => a.textContent))
+        .toEqual(['Image 1', 'Image 2', 'Image 3', 'Image 4', 'Image 5', 'Image 6'].map((t) => `Download ${t}`));
+    });
+
+    test('Changed Pixels names the measured pair from the diff event, only past two', async () => {
+      const writes: unknown[][] = [];
+      document.body.innerHTML = slotHtml(slots(3));
+      stop = loadImageCompare(document, async () => fakePackage(), (...args: unknown[]) => writes.push(args));
+      await flush();
+      await flush();
+      const el = document.querySelector(TAG)!;
+      const fire = (detail: unknown) => el.dispatchEvent(new CustomEvent('y11n-diff-change', { detail }));
+      fire({ status: 'ready', label: '12%', baseIndex: 2, compareIndex: 0 });
+      fire({ status: 'stale', label: null, baseIndex: 2, compareIndex: 0 });
+      fire({ status: 'ready', label: '12%', baseIndex: 1, compareIndex: 2 });
+      expect(writes).toEqual([['12%', 'Image 3 vs Image 1'], [null, null], ['12%', 'Image 2 vs Image 3']]);
+
+      stop();
+      writes.length = 0;
+      document.body.innerHTML = slotHtml();
+      stop = loadImageCompare(document, async () => fakePackage(), (...args: unknown[]) => writes.push(args));
+      await flush();
+      await flush();
+      document.querySelector(TAG)!.dispatchEvent(new CustomEvent('y11n-diff-change', { detail: { status: 'ready', label: '50%', baseIndex: 0, compareIndex: 1 } }));
+      expect(writes).toEqual([['50%', null]]);
+    });
+  });
+
   test('invalid placeholder inputs are not mounted', async () => {
     document.body.innerHTML = slotHtml({ 'data-version-1': '1; DROP' });
     const importer = vi.fn(async () => fakePackage());

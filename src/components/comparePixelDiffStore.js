@@ -18,11 +18,22 @@
 export function registerComparePixelDiffStore(Alpine) {
   Alpine.store('comparePixelDiff', {
     label: null,
+    // "A vs C": the measured Base and Compare, set only when more than two
+    // images are compared. Never set without a label.
+    pair: null,
   });
 }
 
-/** The loader's writer: through the registered store */
-export function writeComparePixelDiffLabel(Alpine, label) {
+/**
+ * The loader's writer: through the registered store, the label and its pair together
+ *
+ * @param {any} Alpine
+ * @param {string | null} label
+ * @param {string | null} [pair]
+ */
+export function writeComparePixelDiffLabel(Alpine, label, pair = null) {
   const store = Alpine.store('comparePixelDiff');
-  if (store) store.label = typeof label === 'string' ? label : null;
+  if (!store) return;
+  const value = typeof label === 'string' ? label : null;
+  Object.assign(store, { label: value, pair: value !== null && typeof pair === 'string' ? pair : null });
 }

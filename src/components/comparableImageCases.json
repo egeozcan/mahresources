@@ -1,0 +1,22 @@
+[
+  ["image/png", true],
+  ["IMAGE/PNG", true],
+  [" image/jpeg ", true],
+  ["image/png; charset=binary", true],
+  ["image/png;", true],
+  ["image/png; name=\"a b\"", true],
+  ["image/heic", true],
+  ["image/svg+xml", false],
+  ["image/svg+xml; charset=utf-8", false],
+  ["application/pdf", false],
+  ["text/plain", false],
+  ["", false],
+  ["image", false],
+  ["image/", false],
+  ["image /png", false],
+  ["image/png/x", false],
+  ["image/png; foo", false],
+  ["image/png; a=", false],
+  ["image/png; a=1; a=2", false],
+  ["image/p\"ng", false]
+]

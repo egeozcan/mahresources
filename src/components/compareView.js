@@ -81,6 +81,20 @@ export function compareView(initialState) {
       this.onSideSelected('right', change);
     },
 
+    /**
+     * A comparison of three to six images: one slot's version picker changed.
+     * Only that slot's `v<i>` moves; every other parameter, including a way back
+     * to a Resource Reduction, is kept as it is.
+     *
+     * @param {number} slot - 1-based slot number
+     * @param {string|number} version - the picked version number
+     */
+    setSlotVersion(slot, version) {
+      const url = new URL(window.location.href);
+      url.searchParams.set(`v${slot}`, String(version));
+      window.location.href = url.toString();
+    },
+
     swapSides() {
       [this.r1, this.r2] = [this.r2, this.r1];
       [this.v1, this.v2] = [this.v2, this.v1];

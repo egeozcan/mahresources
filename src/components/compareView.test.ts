@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { compareView } from './compareView';
 
 /** The component with navigation stubbed, since every path ends in one. */
@@ -10,6 +10,22 @@ function view(state: { r1: number; v1: number; r2: number; v2: number }) {
 }
 
 const pick = (id: number) => ({ added: [{ raw: { ID: id, Name: `R${id}` } }], removed: [] });
+
+describe('compareView on a comparison of three to six images', () => {
+    it('changes only the one slot version and keeps every other parameter', () => {
+        const location = { href: 'http://x/resource/compare?r1=1&v1=1&r2=2&v2=1&r3=3&v3=1&r4=4&v4=2&from=reduction%3A9' };
+        vi.stubGlobal('window', { location });
+        try {
+            compareView({}).setSlotVersion(4, '3');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        const url = new URL(location.href);
+        expect([...url.searchParams.entries()]).toEqual([
+            ['r1', '1'], ['v1', '1'], ['r2', '2'], ['v2', '1'], ['r3', '3'], ['v3', '1'], ['r4', '4'], ['v4', '3'], ['from', 'reduction:9'],
+        ]);
+    });
+});
 
 describe('compareView picker selection', () => {
     it('moves only the side that was picked', () => {

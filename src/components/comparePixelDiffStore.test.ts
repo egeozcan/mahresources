@@ -16,11 +16,23 @@ describe('compare pixel-diff store', () => {
   test('registers { label: null } and writes through the registered store', () => {
     const Alpine = fakeAlpine();
     registerComparePixelDiffStore(Alpine);
-    expect(Alpine.stores.comparePixelDiff).toEqual({ label: null });
+    expect(Alpine.stores.comparePixelDiff).toEqual({ label: null, pair: null });
     writeComparePixelDiffLabel(Alpine, '50%');
     expect(Alpine.stores.comparePixelDiff.label).toBe('50%');
     writeComparePixelDiffLabel(Alpine, null);
     expect(Alpine.stores.comparePixelDiff.label).toBeNull();
+  });
+
+  test('carries the measured pair beside the label, and clears both together', () => {
+    const Alpine = fakeAlpine();
+    registerComparePixelDiffStore(Alpine);
+    expect(Alpine.stores.comparePixelDiff).toEqual({ label: null, pair: null });
+    writeComparePixelDiffLabel(Alpine, '12%', 'A vs C');
+    expect(Alpine.stores.comparePixelDiff).toEqual({ label: '12%', pair: 'A vs C' });
+    writeComparePixelDiffLabel(Alpine, null, 'A vs C');
+    expect(Alpine.stores.comparePixelDiff).toEqual({ label: null, pair: null });
+    writeComparePixelDiffLabel(Alpine, '50%');
+    expect(Alpine.stores.comparePixelDiff).toEqual({ label: '50%', pair: null });
   });
 
   test('the old window event is no longer handled', () => {

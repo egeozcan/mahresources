@@ -299,7 +299,7 @@ Alpine.start();
 
 // The compare page's image comparison (ADR 0012): imported as its own chunk, only
 // where the compare partial's placeholder is on the page
-loadImageCompare(document, undefined, (label) => writeComparePixelDiffLabel(Alpine, label));
+loadImageCompare(document, undefined, (label, pair) => writeComparePixelDiffLabel(Alpine, label, pair));
 
 // Initialize lightbox on DOM ready
 document.addEventListener('DOMContentLoaded', () => {

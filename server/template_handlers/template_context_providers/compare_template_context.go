@@ -23,6 +23,12 @@ func CompareContextProvider(context ComparePageContext) func(request *http.Reque
 		// "Filters and details" disclosure that reveals nothing.
 		baseContext := StaticTemplateCtx(request).Update(pongo2.Context{"hideSidebar": true})
 
+		// Three to six images: a separate path with its own URL grammar, so
+		// nothing below, including the pair's shorthands, applies to it.
+		if compareSlotsRequested(request.URL.RawQuery) {
+			return compareSlotsContext(context, request, baseContext)
+		}
+
 		var query query_models.CrossVersionCompareQuery
 		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
 			return addErrContext(err, baseContext)
