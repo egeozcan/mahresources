@@ -397,9 +397,6 @@ func ResourceContextProvider(context ResourcePageContext) func(request *http.Req
 			"prefix":           "Resource",
 			"resource":         resource,
 			"versions":         versions,
-			// The version panel compares three or more only when all are images,
-			// by the compare page's own test (versionCompareSelection.js).
-			"imageVersionNumbers": imageVersionNumbers(versions),
 			"seriesSiblings":   seriesSiblings,
 			"similarResources": similarResources,
 			"action": template_entities.Entry{
@@ -430,6 +427,9 @@ func ResourceContextProvider(context ResourcePageContext) func(request *http.Req
 			sectionConfig = models.ResolveResourceSectionConfig(nil)
 		}
 		result["sc"] = sectionConfig
+		// The version panel compares three or more only when all are images, by
+		// the compare page's own test (versionCompareSelection.js).
+		result["imageVersionNumbers"] = imageVersionNumbers(versions)
 
 		// Probe video duration for the trim slider (best-effort, errors logged but not fatal)
 		if resource.IsVideo() {
