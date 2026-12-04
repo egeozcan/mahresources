@@ -168,20 +168,65 @@ func (SpreadsheetBlockType) ValidateContent(content json.RawMessage) error {
 			return fmt.Errorf("%s.cols must be a whole number from 1 to %d", path, spreadsheetMaxCols)
 		}
 
-		// Local sheets belong to y11n's collaboration model, whose cells the
-		// host supplies at load time; this block uses neither.
+		// A local sheet's cells are supplied by the host at load time. This block
+		// uses one only as a linked sheet, the view of a table block of the same
+		// Note (ADR 0014).
 		if rawLocal, present := sheet["local"]; present {
 			var local bool
 			if json.Unmarshal(rawLocal, &local) != nil {
 				return fmt.Errorf("%s.local must be true or left out", path)
 			}
 			if local {
-				return fmt.Errorf("%s.local: local sheets are not supported in a spreadsheet block", path)
+				if err := validateLinkedSheet(path, sheet, rows, cols); err != nil {
+					return err
+				}
 			}
 		}
 
 		if err := validateSpreadsheetCells(path, sheet["cells"], sheet, rows, cols); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// spreadsheetMaxBlockID is 2^53 - 1, the largest id JavaScript reads exactly.
+const spreadsheetMaxBlockID = 1<<53 - 1
+
+// linkedSheetLayoutKeys are the members a linked sheet may not store. A filter
+// stores the values it keeps, which would copy table rows into the workbook,
+// and frozen panes, widths and conditional formats depend on the table's size
+// (ADR 0014).
+var linkedSheetLayoutKeys = []string{"filter", "frozenRows", "frozenCols", "colWidths", "conditionalFormats"}
+
+// validateLinkedSheet checks a local sheet: it must link a table block through
+// meta.mahresources.tableBlockId and store no cells, size or layout.
+func validateLinkedSheet(path string, sheet map[string]json.RawMessage, rows, cols int) error {
+	linkRule := fmt.Errorf("%s.local: a local sheet must link a table block through meta.mahresources.tableBlockId, a whole number from 1 to %d", path, spreadsheetMaxBlockID)
+	meta, ok := spreadsheetObject(sheet["meta"])
+	if !ok {
+		return linkRule
+	}
+	mah, ok := spreadsheetObject(meta["mahresources"])
+	if !ok {
+		return linkRule
+	}
+	id, ok := spreadsheetNumber(mah["tableBlockId"])
+	if !ok || id < 1 || id > spreadsheetMaxBlockID || id != float64(int64(id)) {
+		return linkRule
+	}
+	if raw, present := sheet["cells"]; present {
+		cells, ok := spreadsheetObject(raw)
+		if !ok || len(cells) != 0 {
+			return fmt.Errorf("%s.cells: a linked sheet stores no cells; cells must be {} or left out", path)
+		}
+	}
+	if rows != 1 || cols != 1 {
+		return fmt.Errorf("%s: a linked sheet stores no size; it must have rows: 1 and cols: 1", path)
+	}
+	for _, key := range linkedSheetLayoutKeys {
+		if _, present := sheet[key]; present {
+			return fmt.Errorf("%s.%s: a linked sheet stores no %s", path, key, key)
 		}
 	}
 	return nil

@@ -4,6 +4,8 @@ status: accepted
 
 # A Spreadsheet block's content is the `y11n-spreadsheet` workbook JSON, stored as-is
 
+[ADR 0014](0014-spreadsheet-links-table-blocks-as-local-sheets.md) narrows the rule that a spreadsheet reads no entity: it may read the Note's own Table blocks through linked sheets.
+
 A Spreadsheet block is rendered by the `<y11n-spreadsheet>` web component, and its block content is exactly what the component's `getWorkbook()` returns: `{format: "y11n-workbook", version: 1, sheets: [...]}`. Mahresources keeps no format of its own and no translation layer. Sort order, filters, column widths, frozen panes and conditional formats are all part of that document, so the block's `state` is `{}`.
 
 The workbook stores what people typed (raw values and formulas), never computed results. A value is computed in the browser each time the block renders, including on share pages. The component is maintained by the same author as mahresources, and its format is versioned and has host-owned `meta` slots.

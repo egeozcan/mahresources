@@ -19,12 +19,16 @@ A block inside a Note's block list that shows rows and columns, either typed in 
 _Avoid_: Spreadsheet, grid
 
 **Spreadsheet block**:
-A block inside a Note's block list that holds a workbook of one or more Sheets, whose cells take values or formulas. It belongs to its Note alone and does not read or write other entities.
+A block inside a Note's block list that holds a workbook of one or more Sheets, whose cells take values or formulas. It reads no entity outside its Note, and writes none. It may read the Note's own Table blocks through Linked sheets.
 _Avoid_: Table (that is the Table block), workbook, grid
 
 **Sheet**:
 One named page of a Spreadsheet block. Formulas may refer to cells on other Sheets of the same block, never to another block.
 _Avoid_: Worksheet, tab, page
+
+**Linked sheet**:
+A read-only Sheet that shows a Table block of the same Note: the table's column labels in its first row, then its rows. The workbook stores only the link, never the rows, which are read from the table each time the block renders. Formulas reach the table through this Sheet.
+_Avoid_: Table sheet, imported sheet, copy
 
 **Query Text**:
 The SQL a saved Query runs. It is code, not prose, and is never rendered as markdown.

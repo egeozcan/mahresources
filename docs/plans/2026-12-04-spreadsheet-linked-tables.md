@@ -121,9 +121,9 @@ Test-first: each Work's tests are written and seen failing before its code.
 
 ### Work 1. ADR and validator (Go)
 
-- [ ] `docs/adr/0014-spreadsheet-links-table-blocks-as-local-sheets.md` (D1, D2, D5, D7, D8). `GLOSSARY.md`: "Linked sheet".
-- [ ] Red: `models/block_types/spreadsheet_test.go`. These pass: a local sheet with a link and `cells: {}`; one with no `cells`. These fail: a local sheet with no meta, with `tableBlockId` `0`, `-1`, `1.5`, `"3"` or `2^53`, with `TableBlockId` only, with `Mahresources` only, with cells, with `rows: 2` or `cols: 2`, or with a `filter`, `frozenRows`, `frozenCols`, `colWidths` or `conditionalFormats`. A non-local sheet with link meta passes, because it is an ordinary sheet carrying data.
-- [ ] Green: `spreadsheet.go`.
+- [x] `docs/adr/0014-spreadsheet-links-table-blocks-as-local-sheets.md` (D1, D2, D5, D7, D8). `GLOSSARY.md`: "Linked sheet".
+- [x] Red: `models/block_types/spreadsheet_test.go`. These pass: a local sheet with a link and `cells: {}`; one with no `cells`. These fail: a local sheet with no meta, with `tableBlockId` `0`, `-1`, `1.5`, `"3"` or `2^53`, with `TableBlockId` only, with `Mahresources` only, with cells, with `rows: 2` or `cols: 2`, or with a `filter`, `frozenRows`, `frozenCols`, `colWidths` or `conditionalFormats`. A non-local sheet with link meta passes, because it is an ordinary sheet carrying data.
+- [x] Green: `spreadsheet.go`.
 
 ### Work 2. Export and import (Go)
 

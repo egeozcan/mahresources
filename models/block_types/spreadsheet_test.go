@@ -18,7 +18,7 @@ import (
 // Node script, and its clean copy was written out, so every fixture is a
 // workbook the component itself accepts. workbook-rich.json is the round-trip
 // fixture of y11n's src/__tests__/workbook.test.ts without its local sheet (the
-// block rejects those), and workbook-rich-local-sheet.json is that fixture
+// block rejects a local sheet that links no table), and workbook-rich-local-sheet.json is that fixture
 // with the local sheet kept.
 
 func readFixture(t *testing.T, name string) string {
@@ -45,6 +45,20 @@ func oneSheet(rest string) string {
 		rest = "," + rest
 	}
 	return wbJSON(`{"id":"s1","name":"Sheet1"` + rest + `}`)
+}
+
+// linkedMeta is a workbook of Sheet1 and a 1 x 1 local sheet carrying meta.
+func linkedMeta(meta string) string {
+	return wbJSON(sheetJSON("s1", "Sheet1"), `{"id":"t","name":"Table 1","rows":1,"cols":1,"local":true,"meta":`+meta+`}`)
+}
+
+// linked is a workbook of Sheet1 and a sheet linking table block 3, with the
+// given members (JSON text without braces) added.
+func linked(rest string) string {
+	if rest != "" {
+		rest = "," + rest
+	}
+	return wbJSON(sheetJSON("s1", "Sheet1"), `{"id":"t","name":"Table 1","rows":1,"cols":1,"local":true,"meta":{"mahresources":{"tableBlockId":3}}`+rest+`}`)
 }
 
 func TestSpreadsheetBlockType_Registered(t *testing.T) {
@@ -197,6 +211,33 @@ func TestSpreadsheetValidateContent(t *testing.T) {
 		{"local false", oneSheet(`"rows":5,"cols":5,"local":false`), ""},
 		{"local true beside Local false", oneSheet(`"rows":5,"cols":5,"local":true,"Local":false`), "local"},
 		{"Local true alone is an unknown key", oneSheet(`"rows":5,"cols":5,"Local":true`), ""},
+
+		// linked sheets: a local sheet that links a table block (ADR 0014)
+		{"linked sheet with empty cells", linked(`"cells":{}`), ""},
+		{"linked sheet without cells", linked(``), ""},
+		{"linked sheet with protection", linked(`"protection":{"allowFilter":false}`), ""},
+		{"linked sheet id written as 3.0", linkedMeta(`{"mahresources":{"tableBlockId":3.0}}`), ""},
+		{"linked sheet id 2^53-1", linkedMeta(`{"mahresources":{"tableBlockId":9007199254740991}}`), ""},
+		{"local sheet without meta", oneSheet(`"rows":1,"cols":1,"local":true`), "tableBlockId"},
+		{"local sheet with other meta", linkedMeta(`{"source":"per-viewer"}`), "tableBlockId"},
+		{"local sheet with meta null", linkedMeta(`null`), "tableBlockId"},
+		{"tableBlockId 0", linkedMeta(`{"mahresources":{"tableBlockId":0}}`), "tableBlockId"},
+		{"tableBlockId -1", linkedMeta(`{"mahresources":{"tableBlockId":-1}}`), "tableBlockId"},
+		{"tableBlockId 1.5", linkedMeta(`{"mahresources":{"tableBlockId":1.5}}`), "tableBlockId"},
+		{"tableBlockId as text", linkedMeta(`{"mahresources":{"tableBlockId":"3"}}`), "tableBlockId"},
+		{"tableBlockId 2^53", linkedMeta(`{"mahresources":{"tableBlockId":9007199254740992}}`), "tableBlockId"},
+		{"tableBlockId only under another case", linkedMeta(`{"mahresources":{"TableBlockId":3}}`), "tableBlockId"},
+		{"mahresources only under another case", linkedMeta(`{"Mahresources":{"tableBlockId":3}}`), "tableBlockId"},
+		{"linked sheet with a cell", linked(`"cells":{"0:0":{"rawValue":"x"}}`), "cells"},
+		{"linked sheet with cells null", linked(`"cells":null`), "cells"},
+		{"linked sheet with 2 rows", wbJSON(`{"id":"t","name":"T","rows":2,"cols":1,"local":true,"meta":{"mahresources":{"tableBlockId":3}}}`), "rows: 1"},
+		{"linked sheet with 2 cols", wbJSON(`{"id":"t","name":"T","rows":1,"cols":2,"local":true,"meta":{"mahresources":{"tableBlockId":3}}}`), "cols: 1"},
+		{"linked sheet with a filter", linked(`"filter":{"range":"A1:A1","columns":{}}`), "filter"},
+		{"linked sheet with frozen rows", linked(`"frozenRows":1`), "frozenRows"},
+		{"linked sheet with frozen cols", linked(`"frozenCols":1`), "frozenCols"},
+		{"linked sheet with column widths", linked(`"colWidths":{"0":120}`), "colWidths"},
+		{"linked sheet with conditional formats", linked(`"conditionalFormats":[]`), "conditionalFormats"},
+		{"a sheet that is not local may carry link meta", oneSheet(`"rows":5,"cols":5,"meta":{"mahresources":{"tableBlockId":3}},"cells":{"0:0":{"rawValue":"x"}}`), ""},
 
 		// unknown keys pass untouched
 		{"unknown workbook key", `{"format":"y11n-workbook","version":1,"zzz":{"a":1},"sheets":[` + sheetJSON("a", "A") + `]}`, ""},
