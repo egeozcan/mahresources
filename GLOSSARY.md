@@ -14,6 +14,18 @@ _Avoid_: Text field, body, notes
 A block of markdown text inside a Note's block list. A Note's first Text block mirrors its Description, but a Text block is not a Description.
 _Avoid_: Note text, paragraph
 
+**Table block**:
+A block inside a Note's block list that shows rows and columns, either typed in or produced by a saved Query. It holds display values only; nothing in it is calculated.
+_Avoid_: Spreadsheet, grid
+
+**Spreadsheet block**:
+A block inside a Note's block list that holds a workbook of one or more Sheets, whose cells take values or formulas. It belongs to its Note alone and does not read or write other entities.
+_Avoid_: Table (that is the Table block), workbook, grid
+
+**Sheet**:
+One named page of a Spreadsheet block. Formulas may refer to cells on other Sheets of the same block, never to another block.
+_Avoid_: Worksheet, tab, page
+
 **Query Text**:
 The SQL a saved Query runs. It is code, not prose, and is never rendered as markdown.
 _Avoid_: Query description, query body
