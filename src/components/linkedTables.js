@@ -49,7 +49,8 @@ function readColumns(columns) {
  */
 function rowValue(row, col, last) {
   if (Array.isArray(row)) return row[last.get(col.id)];
-  if (row && typeof row === 'object') return row[col.id];
+  // Own keys only: a column named `constructor` must not read Object.prototype's
+  if (row && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, col.id)) return row[col.id];
   return undefined;
 }
 
@@ -74,7 +75,7 @@ function cellFor(value, manual, { literalCell, parseInput }) {
   } else if (value !== null && typeof value === 'object') {
     if (manual) return null;
     cell = literalCell(JSON.stringify(value));
-  } else if (value === undefined) {
+  } else if (value === undefined || typeof value === 'function') {
     return null;
   } else {
     cell = literalCell(value);

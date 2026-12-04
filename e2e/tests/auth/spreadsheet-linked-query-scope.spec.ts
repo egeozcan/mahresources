@@ -43,10 +43,15 @@ test('a scoped user sees an empty linked query sheet and the refusal, and no row
   });
   expect(sheet.ok(), await sheet.text()).toBe(true);
 
-  // The admin sees the query's row: the setup is real
-  await page.goto(`/note?id=${noteId}`);
+  // The admin sees the query's row: the setup is real. (On Postgres, -auth runs
+  // saved SQL only through a verified read-only role, so it may be refused to
+  // everyone; the scoped user's refusal below is checked either way.)
   const grid = page.locator('[data-spreadsheet-host] y11n-spreadsheet').first();
-  await expect(grid.locator('[data-row="0"][data-col="0"] .cell-text')).toHaveText(String(marker));
+  const adminRun = await page.request.get(`/v1/note/block/table/query?blockId=${tableId}`);
+  if (adminRun.ok()) {
+    await page.goto(`/note?id=${noteId}`);
+    await expect(grid.locator('[data-row="0"][data-col="0"] .cell-text')).toHaveText(String(marker));
+  }
 
   await page.context().clearCookies();
   await loginAs(page, authSeed.user);

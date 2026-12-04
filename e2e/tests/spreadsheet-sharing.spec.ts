@@ -159,8 +159,8 @@ test.describe('shared spreadsheet block', () => {
       sheets: [
         {
           id: 's1', name: 'Sheet1', rows: 3, cols: 2,
-          cells: { '0:0': { rawValue: 'Total' }, '1:0': { rawValue: '=SUM(Q!A:A)' } },
-          filter: { range: { start: { row: 0, col: 0 }, end: { row: 1, col: 0 } }, columns: [{ col: 0, values: ['23'] }] },
+          cells: { '0:0': { rawValue: 'Total' }, '1:0': { rawValue: '=SUM(Q!A:A)' }, '2:0': { rawValue: 'other' } },
+          filter: { range: { start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, columns: [{ col: 0, values: ['23'] }] },
         },
         { id: 'q', name: 'Q', rows: 1, cols: 1, cells: {}, local: true, protection: { allowFilter: false }, meta: { mahresources: { tableBlockId: table.id } } },
       ],
@@ -170,5 +170,7 @@ test.describe('shared spreadsheet block', () => {
     const cell = page.locator('.shared-spreadsheet y11n-spreadsheet [data-row="1"][data-col="0"]');
     await expect(cell.locator('.cell-text')).toHaveText('23');
     await expect(cell).toBeVisible();
+    // The filter does work: the row it does not keep is hidden
+    await expect(page.locator('.shared-spreadsheet y11n-spreadsheet [data-row="2"][data-col="0"]')).toBeHidden();
   });
 });

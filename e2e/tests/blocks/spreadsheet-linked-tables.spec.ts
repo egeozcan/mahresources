@@ -397,8 +397,8 @@ test.describe('Linked sheets', () => {
           ...workbook(),
           sheets: [
             {
-              ...sheet1({ '0:0': 'Total', '1:0': '=SUM(Q!A:A)' }),
-              filter: { range: { start: { row: 0, col: 0 }, end: { row: 1, col: 0 } }, columns: [{ col: 0, values: ['23'] }] },
+              ...sheet1({ '0:0': 'Total', '1:0': '=SUM(Q!A:A)', '2:0': 'other' }),
+              filter: { range: { start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, columns: [{ col: 0, values: ['23'] }] },
             },
             linkTo(ids[0], 'Q'),
           ],
@@ -419,6 +419,9 @@ test.describe('Linked sheets', () => {
     const grid = gridOf(page);
     await expect(textOf(grid, 1, 0)).toHaveText('23');
     await expect(cellOf(grid, 1, 0)).toBeVisible();
+    // The filter does work: the row it does not keep is hidden
+    await expect(grid.locator('[role="grid"]')).toBeVisible();
+    await expect(cellOf(grid, 2, 0)).toBeHidden();
   });
 
   test('a formula draft picking a reference on a linked tab survives a replacement of that tab', async ({ page, apiClient }) => {
@@ -509,9 +512,13 @@ test.describe('Linked sheets', () => {
     await linkButton(page).click();
     await page.getByRole('button', { name: /^Table 1:/ }).click();
     await page.keyboard.press('ControlOrMeta+z');
+    // Undo takes back the edit made before the link
+    await expect(tab(grid, 'Sheet1')).toHaveAttribute('aria-selected', 'true');
+    await expect(textOf(grid, 0, 0)).toHaveText('');
     await done(page);
     const content = await stored(apiClient, ids[1]);
     expect(content.sheets.map((s: any) => s.name)).toEqual(['Sheet1', 'Table 1']);
+    expect(content.sheets[0].cells['0:0']).toBeUndefined();
   });
 
   test('the Link control while Done runs is inert, and adds no sheet', async ({ page, apiClient }) => {

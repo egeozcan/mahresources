@@ -568,6 +568,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         this.linkMenuOpen = false;
         renderLinks();
         deps.refit(grid);
+        // The new sheet's cells render first: focus goes to its active cell
+        await grid.updateComplete;
         grid.focus();
         this.linkAnnouncement = `Linked Table ${n} as the sheet ‘${name}’.`;
       } catch (err) {

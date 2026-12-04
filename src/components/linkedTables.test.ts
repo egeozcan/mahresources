@@ -110,6 +110,11 @@ describe('tableToSheetCells', () => {
     expect(read(manual([], [{ id: 'a', label: 7 }]), 'A1')).toBeNull();
   });
 
+  it('reads only a row\'s own keys: a column named constructor is empty', () => {
+    expect(read(manual([{}], [{ id: 'constructor', label: 'C' }]), 'A2')).toBeNull();
+    expect(read(manual([{ constructor: '5' }], [{ id: 'constructor', label: 'C' }]), 'A2')).toMatchObject({ value: 5 });
+  });
+
   it('ignores a row key no column declares', () => {
     const r = tableToSheetCells(manual([{ a: '1', hidden: 'secret' }]), y11n);
     expect([...r.cells.values()].map((c: any) => c.rawValue)).not.toContain('secret');

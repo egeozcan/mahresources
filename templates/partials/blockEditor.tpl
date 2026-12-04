@@ -458,7 +458,7 @@
                                                     </tr>
                                                 </thead>
                                                 <tbody class="bg-white divide-y divide-stone-200">
-                                                    <template x-for="row in displayRows" :key="row.id">
+                                                    <template x-for="(row, rowIdx) in displayRows" :key="row.id != null ? row.id : 'i' + rowIdx">
                                                         <tr>
                                                             <template x-for="col in displayColumns" :key="col.id">
                                                                 <td class="px-3 py-2 text-sm text-stone-900" x-text="row[col.id] ?? ''"></td>
@@ -614,7 +614,7 @@
                                             <div>
                                                 <p class="text-sm font-medium text-stone-700 mb-1">Rows</p>
                                                 <div class="space-y-1">
-                                                    <template x-for="(row, rowIdx) in rows" :key="row.id">
+                                                    <template x-for="(row, rowIdx) in rows" :key="row.id != null ? row.id : 'i' + rowIdx">
                                                         <div class="flex items-center gap-2">
                                                             <template x-for="col in columns" :key="col.id">
                                                                 <input
