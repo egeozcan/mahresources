@@ -331,16 +331,53 @@
                         </div>
                     </template>
 
-                    {# Spreadsheet block (ADR 0013): the grid saves on its own; Done waits for it #}
+                    {# Spreadsheet block (ADR 0013): the grid saves on its own; Done waits for it. Linked sheets: ADR 0014 #}
                     <template x-if="block.type === 'spreadsheet'">
-                        <div x-data="blockSpreadsheet(block, noteId, (id, hook) => registerLeaveEditHook(id, hook))"
+                        <div x-data="blockSpreadsheet(block, noteId, (id, hook) => registerLeaveEditHook(id, hook), { tables: () => blocks.filter(b => b.type === 'table'), leaving: () => _leavingEditMode })"
                              x-effect="setEditMode(editMode)"
                              class="p-2 font-sans">
+                            {# The Note's table blocks: a linked manual table's edits show at once #}
+                            <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
                             <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
                             <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
+                            {# inert while Done saves, like the grid: a link added then would not be saved #}
+                            <div x-show="editMode && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
+                                 :inert="_leavingEditMode"
+                                 @keydown.escape="if (linkMenuOpen) { linkMenuOpen = false; $el.querySelector('[data-link-table-button]').focus() }">
+                                <div class="relative" @click.outside="linkMenuOpen = false">
+                                    <button type="button" data-link-table-button
+                                            class="px-3 py-1.5 text-sm border border-stone-300 rounded bg-white text-stone-700 hover:border-amber-400 hover:text-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-60 disabled:cursor-not-allowed"
+                                            :aria-expanded="linkMenuOpen.toString()"
+                                            :aria-controls="'link-tables-' + block.id"
+                                            :aria-describedby="linkControl.reason ? 'link-tables-reason-' + block.id : null"
+                                            :disabled="!!linkControl.reason || linkBusy"
+                                            @click="linkMenuOpen = !linkMenuOpen">Link a table</button>
+                                    <ul x-show="linkMenuOpen" x-cloak :id="'link-tables-' + block.id"
+                                        class="absolute z-20 mt-1 min-w-64 max-w-md bg-white border border-stone-300 rounded shadow-md py-1"
+                                        aria-label="Tables to link">
+                                        <template x-for="option in linkControl.options" :key="option.id">
+                                            <li>
+                                                <button type="button"
+                                                        class="w-full text-left px-3 py-1.5 text-sm text-stone-800 hover:bg-amber-50 focus:outline-hidden focus-visible:bg-amber-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
+                                                        :disabled="linkBusy"
+                                                        @click="linkTable(option.id)"
+                                                        x-text="option.label"></button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </div>
+                                <p x-show="linkControl.reason" :id="'link-tables-reason-' + block.id" x-text="linkControl.reason" class="py-1.5 text-sm text-stone-600"></p>
+                                <p x-show="linkError" x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p>
+                            </div>
                             {# inert while Done saves, so nothing changes the grid it is saving #}
                             <div data-spreadsheet-host class="spreadsheet-block-host" :inert="_leavingEditMode"></div>
+                            <p class="sr-only" aria-live="polite" x-text="linkAnnouncement"></p>
+                            <ul x-show="linkedSheets.length" x-cloak class="mt-2 text-sm text-stone-600 space-y-0.5" aria-label="Linked sheets">
+                                <template x-for="link in linkedSheets" :key="link.id">
+                                    <li><span x-text="link.name + ': ' + link.table"></span><span x-show="link.message" class="text-stone-700" x-text="' ' + link.message"></span></li>
+                                </template>
+                            </ul>
                         </div>
                     </template>
 

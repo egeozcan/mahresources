@@ -23,6 +23,12 @@ class FakeGrid extends HTMLElement {
   getWorkbook() {
     return structuredClone(this.workbook);
   }
+  getSheetInfo() {
+    return this.workbook.sheets.map((s: any) => ({ id: s.id, name: s.name }));
+  }
+  getSheetProtection(name: string) {
+    return this.workbook.sheets.find((s: any) => s.name === name)?.protection ?? null;
+  }
   loadWorkbook(wb: any) {
     this.loads.push(wb);
     this.workbook = structuredClone(wb);

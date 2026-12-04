@@ -42,6 +42,34 @@ test.describe('spreadsheet block accessibility', () => {
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
   });
 
+  test('linked sheets: the Link control open, and the list of links, in both modes', async ({ page, apiClient }) => {
+    const category = await apiClient.createCategory(`SheetA11yLinked ${Date.now()}`, 'linked a11y');
+    const owner = await apiClient.createGroup({ name: `SheetA11yLinked owner ${Date.now()}`, categoryId: category.ID });
+    const note = await apiClient.createNote({ name: `Sheet a11y linked ${Date.now()}`, ownerId: owner.ID });
+    const table = await apiClient.createBlock(note.ID, 'table', 'b', { columns: [{ id: 'a', label: 'Amount' }], rows: [{ id: 'r1', a: '5' }] });
+    await apiClient.createBlock(note.ID, 'table', 'c', { columns: [{ id: 'a', label: 'Other' }], rows: [] });
+    const sheet = await apiClient.createBlock(note.ID, 'spreadsheet', 'd', {
+      format: 'y11n-workbook',
+      version: 1,
+      sheets: [
+        { id: 's1', name: 'Sheet1', rows: 4, cols: 3, cells: { '0:0': { rawValue: '=SUM(Amounts!A:A)' } } },
+        { id: 'l', name: 'Amounts', rows: 1, cols: 1, cells: {}, local: true, protection: { allowFilter: false }, meta: { mahresources: { tableBlockId: 999999 } } },
+        { id: 'm', name: 'Linked', rows: 1, cols: 1, cells: {}, local: true, protection: { allowFilter: false }, meta: { mahresources: { tableBlockId: table.id } } },
+      ],
+    });
+    const block = `[data-block-id="${sheet.id}"]`;
+    await page.goto(`/note?id=${note.ID}`);
+    await expect(page.locator(`${block} y11n-spreadsheet [role="grid"]`)).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Linked sheets' })).toBeVisible();
+    let results = await new AxeBuilder({ page }).include(block).withTags(TAGS).analyze();
+    expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await page.getByRole('button', { name: 'Link a table' }).click();
+    await expect(page.getByRole('list', { name: 'Tables to link' })).toBeVisible();
+    results = await new AxeBuilder({ page }).include(block).withTags(TAGS).analyze();
+    expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+  });
+
   test('share page', async ({ page, shareBaseUrl }) => {
     await page.goto(`${shareBaseUrl}/s/${token}`);
     await expect(page.locator('.shared-spreadsheet y11n-spreadsheet [role="grid"]')).toBeVisible();

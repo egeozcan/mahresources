@@ -91,16 +91,17 @@ export function scheduleMount(fn) {
  *
  * @param {Document} doc
  * @param {any} workbook
- * @param {{ readOnly: boolean }} options
+ * @param {{ readOnly: boolean, sheetCells?: Record<string, any> }} options - `sheetCells`:
+ *   the cells of linked sheets, by sheet id (ADR 0014)
  */
-export function createGrid(doc, workbook, { readOnly }) {
+export function createGrid(doc, workbook, { readOnly, sheetCells }) {
   const grid = doc.createElement('y11n-spreadsheet');
   grid.locale = 'en-US';
   grid.calcBudget = CALC_BUDGET_MS;
   grid.readOnly = readOnly;
   // Tabs also with one sheet, so a sheet can be added
   grid.sheetTabs = true;
-  grid.loadWorkbook(workbook);
+  grid.loadWorkbook(workbook, sheetCells ? { sheetCells } : undefined);
   return grid;
 }
 
