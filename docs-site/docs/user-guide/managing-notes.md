@@ -254,7 +254,7 @@ The block editor appears below the main content area on note detail pages. It le
 
 ### Block Types
 
-The block editor supports eight built-in block types. Plugins can register additional types.
+The block editor supports nine built-in block types. Plugins can register additional types.
 
 | Block Type | Description |
 |------------|-------------|
@@ -266,6 +266,7 @@ The block editor supports eight built-in block types. Plugins can register addit
 | **Todos** | Checklist with interactive checkboxes |
 | **Table** | Data table (manual data or driven by a saved Query) |
 | **Calendar** | Calendar view from iCal sources or custom events |
+| **Spreadsheet** | A workbook of one or more sheets whose cells hold values or formulas |
 
 ### Adding Blocks
 
@@ -298,6 +299,10 @@ Each block type has its own editing interface:
 - Add/remove rows with values for each column
 - Click **+ Add column** or **+ Add row** to expand the table
 
+**Spreadsheet blocks**: A spreadsheet grid with a toolbar, a formula bar and sheet tabs. A new block has one sheet, "Sheet1", with 20 rows and 8 columns. Cells take values or formulas (`=SUM(A1:A3)`, `=Sheet2!A1`); a formula can refer to other sheets of the same block, never to another block. Each change is saved 500 ms after the last one, and **Done** waits until everything is saved; if a save fails, the block shows why and stays in edit mode. Only what you typed is stored. Computed values are worked out in the browser each time the block is shown, so nothing on the server (search, MRQL, plugins) ever sees them, and search and MRQL do not look inside the block at all. The block shows up to 15 rows before it scrolls, and a sheet wider than the note scrolls sideways. For keyboard shortcuts, see the [y11n-spreadsheet keyboard reference](https://github.com/egeozcan/accessible-spreadsheet-component#keyboard-shortcuts).
+
+A workbook is at most 1 MiB and 64 sheets. A change the grid could not load again (a cell over 32,767 characters, say) is not saved: the block shows the reason, and the next change tries again. Two people editing the same block overwrite each other's whole workbook, as with every block type.
+
 ### Reordering Blocks
 
 In edit mode, each block displays control buttons in its header:
@@ -326,6 +331,8 @@ Some blocks have interactive features available in view mode:
 **Todos**: Click checkboxes to mark items as complete or incomplete. Completed items show strikethrough text. Checkbox state is saved automatically.
 
 **Tables**: Click column headers to sort the table by that column. Click again to toggle between ascending and descending order. The sort is saved on the block, so it survives a reload and applies for everyone who views the note.
+
+**Spreadsheets**: The grid is read-only. You can still move around it, filter it and resize columns, but those changes are not saved: entering edit mode shows the saved workbook again.
 
 **Gallery**: Click thumbnails to open the lightbox viewer.
 

@@ -497,8 +497,34 @@ Built-in block types:
 | `todos` | Checklist with items |
 | `table` | Data table (manual data or query-based) |
 | `calendar` | Calendar view driven by ICS URLs, resources, and custom events |
+| `spreadsheet` | A workbook of one or more sheets whose cells hold values or formulas |
 
 Plugins can register additional block types with the prefix `plugin:<plugin-name>:<type>`.
+
+### Spreadsheet content
+
+A `spreadsheet` block's content is a workbook in the [y11n-spreadsheet workbook format](https://github.com/egeozcan/accessible-spreadsheet-component#saving-and-loading-workbooks), version 1, the shape the browser grid saves. Its state is always `{}`.
+
+```json
+{
+  "format": "y11n-workbook",
+  "version": 1,
+  "sheets": [
+    {"id": "sheet-1", "name": "Sheet1", "rows": 20, "cols": 8, "cells": {"0:0": {"rawValue": "2"}, "1:0": {"rawValue": "=A1*3"}}}
+  ]
+}
+```
+
+Cells hold what was typed (`rawValue`), never computed values. The server checks:
+
+- `format` is `"y11n-workbook"` and `version` is `1`
+- 1 to 64 sheets, each with a unique `id` of 1 to 64 letters, digits, `_` or `-`, and a `name` that follows the sheet-name rules and differs from the others regardless of case
+- `rows` from 1 to 1,048,576 and `cols` from 1 to 16,384
+- cell keys `"row:col"` (zero-based, no leading zeros) inside the sheet, and every cell has a string `rawValue` (`""` for a cell that only has a format)
+- no `local` sheets
+- at most 1 MiB, measured on the content re-encoded compactly without HTML escaping, so `<`, `>` and `&` count as one byte each
+
+Fields the server does not check are accepted and kept. The browser keeps only the fields the grid knows, though, so the next save from the browser drops any others. The server does not run the grid's own checks, so a workbook it accepts can still fail to load in the browser: a `rawValue` over 32,767 characters, a formula over 8,192 characters, more than 250,000 cells on a sheet or 1,000,000 in the workbook, among others. The block then shows the reason and never saves over it. Requests to `/v1/note/block` are limited to 8 MiB, which leaves room for a 1 MiB workbook sent with HTML escaping.
 
 ## Get Block Types
 

@@ -24,7 +24,7 @@ The share URL is unguessable. Knowing one token does not help discover others. T
 When a note is shared, visitors can see:
 
 - **Note content** - The note's name, description, and text content
-- **Block content** - Every block type renders on the share page. Text, headings, dividers, todos, and galleries show their own content. A **calendar block** publishes only each calendar's id, name and colour, plus its proxied events (see [Shared Calendars](#shared-calendars)). A **references block** publishes the name, description, and category of each group it references. A **table block** backed by a saved query executes that query on the share server and renders the result rows (see [Interactive Blocks](#interactive-blocks-on-shared-notes)).
+- **Block content** - Every block type renders on the share page. Text, headings, dividers, todos, and galleries show their own content. A **calendar block** publishes only each calendar's id, name and colour, plus its proxied events (see [Shared Calendars](#shared-calendars)). A **references block** publishes the name, description, and category of each group it references. A **table block** backed by a saved query executes that query on the share server and renders the result rows (see [Interactive Blocks](#interactive-blocks-on-shared-notes)). A **spreadsheet block** publishes its whole workbook (see [Shared Spreadsheets](#shared-spreadsheets)).
 - **Embedded resources** - Images and files attached to the note
 
 What remains private:
@@ -172,6 +172,12 @@ The state request body is capped at 64 KiB regardless of `Content-Type`; larger 
 
 Calendar blocks on shared notes are view-only. Visitors can browse month and agenda views and see events sourced from the block's ICS feed, but they cannot create, edit, or delete events. The share server rejects state writes for every block type except todos (HTTP 403, BH-031), so calendar changes never persist. `GET /s/{token}/block/{blockId}/calendar/events` serves the events for display only. Visitors see each calendar's id, name and colour, but never its feed URL or resource ID. If a calendar fails to load, the page shows a generic "calendar unavailable" message. The detailed error is written to the server log for the operator.
 
+### Shared Spreadsheets
+
+A spreadsheet block renders as a read-only grid, computed in the visitor's browser, so it needs JavaScript; without it the block says "This spreadsheet needs JavaScript." Visitors can move around the grid, filter it and resize columns, but nothing is saved, and the share server refuses every write to it.
+
+The page receives the whole workbook, not only what the grid shows: every formula, the cells of rows a filter hides, every sheet, and the workbook's `meta`. Remove anything you do not want visitors to read before sharing.
+
 ### Shared Block Constraints
 
 | Capability | Todos | Calendar |
@@ -239,6 +245,7 @@ Before sharing a note, review its content carefully:
 - The note's full text will be publicly visible
 - Any embedded resources (images, files) will be accessible
 - Block content (including todo items) will be visible
+- A spreadsheet block's whole workbook is sent to the visitor's browser, including formulas, rows hidden by a filter and every sheet
 
 ## API Reference
 
