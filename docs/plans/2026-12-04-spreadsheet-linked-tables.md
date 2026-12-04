@@ -134,8 +134,8 @@ Test-first: each Work's tests are written and seen failing before its code.
 
 ### Work 3. Conversion (JS)
 
-- [ ] Red: `src/components/linkedTables.test.ts` (Vitest). Cover labels as row 0, a label `TRUE` staying text; manual `"1200"` as a number; manual `1,200`, `15%`, `$3.50` and `2026-01-05` as numbers with their formats, as typing gives them; a table mixing array and object rows; manual `"=1+1"` as text `=1+1`; `=a"b` read back exactly; query `"00123"`, `"TRUE"` and `"=x"` as text; query `12` as a number; `true` as TRUE; `null` and `""` left out; an object as its JSON text; a manual numeric value (API-written, not a string); a manual object cell and a numeric label as empty; a row key no column declares, ignored; legacy array rows; zero columns; an `=` text whose quotes double it past 8,192 characters (`=` and 5,000 quotes); the 250,000-cell cap and its row count. Values are checked against the real y11n engine (`HeadlessWorkbook` from `y11n-spreadsheet/engine`, which Vitest can import), not against a re-implementation.
-- [ ] Green: `src/components/linkedTables.js`.
+- [x] Red: `src/components/linkedTables.test.ts` (Vitest). Cover labels as row 0, a label `TRUE` staying text; manual `"1200"` as a number; manual `1,200`, `15%`, `$3.50` and `2026-01-05` as numbers with their formats, as typing gives them; a table mixing array and object rows; manual `"=1+1"` as text `=1+1`; `=a"b` read back exactly; query `"00123"`, `"TRUE"` and `"=x"` as text; query `12` as a number; `true` as TRUE; `null` and `""` left out; an object as its JSON text; a manual numeric value (API-written, not a string); a manual object cell and a numeric label as empty; a row key no column declares, ignored; legacy array rows; zero columns; an `=` text whose quotes double it past 8,192 characters (`=` and 5,000 quotes); the 250,000-cell cap and its row count. Values are checked against the real y11n engine (`HeadlessWorkbook` from `y11n-spreadsheet/engine`, which Vitest can import), not against a re-implementation.
+- [x] Green: `src/components/linkedTables.js`.
 
 ### Work 4. Note page (JS + template)
 
