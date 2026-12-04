@@ -216,6 +216,8 @@ test.describe('Spreadsheet block', () => {
         name: 'a list (Ctrl+J)',
         act: async (page, grid) => {
           await typeIn(grid, 8, 0, 'x, y');
+          // The typing's own autosave goes first, so only the conversion can store the list
+          await page.waitForTimeout(1500);
           await cellOf(grid, 8, 0).click();
           await page.keyboard.press('ControlOrMeta+j');
         },

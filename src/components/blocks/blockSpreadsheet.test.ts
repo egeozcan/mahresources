@@ -241,6 +241,34 @@ describe('blockSpreadsheet saving', () => {
 });
 
 describe('blockSpreadsheet saving, ordering and failures', () => {
+  it('compares with what the grid saves for the stored workbook, not with the stored JSON', async () => {
+    vi.useFakeTimers();
+    // Stored through the API without `cells`; the grid writes `cells: {}`
+    const stored = { format: 'y11n-workbook', version: 1, sheets: [{ id: 's', name: 'Sheet1', rows: 5, cols: 3 }] };
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-spreadsheet-host></div>';
+    document.body.append(root);
+    const c: any = blockSpreadsheet({ id: 7, content: stored }, 3, () => () => {}, {
+      load: async () => ({ WorkbookError: Error, parseWorkbook: (wb: unknown) => wb }),
+      schedule: ((fn: () => unknown) => Promise.resolve().then(fn)) as any,
+      create: (_d: Document, wb: any) => {
+        grid = FakeGrid.make({ ...wb, sheets: wb.sheets.map((sh: any) => ({ cells: {}, ...sh })) });
+        return grid as any;
+      },
+      fitHeight: () => {},
+      fetch: (_url: string, init: any) =>
+        new Promise<Response>((resolve) => puts.push({ body: JSON.parse(init.body), keepalive: false, resolve })),
+      win: () => window,
+    });
+    c.$el = root;
+    c.setEditMode(true);
+    mounted.push(c);
+    await c.init();
+    grid.dispatchEvent(new CustomEvent('operation', { detail: { transaction: { source: 'undo' } } }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(0);
+  });
+
   it('sends nothing when the workbook only has its keys in another order', async () => {
     vi.useFakeTimers();
     const content = { ...WORKBOOK, sheets: [{ ...WORKBOOK.sheets[0], cells: { '0:0': { rawValue: 'a' }, '1:0': { rawValue: 'b' } } }] };

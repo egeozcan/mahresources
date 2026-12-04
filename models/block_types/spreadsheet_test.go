@@ -126,6 +126,7 @@ func TestSpreadsheetValidateContent(t *testing.T) {
 		{"a sigma alone is not final", wbJSON(sheetJSON("a", "\u03A3"), sheetJSON("b", "\u03C3")), "already a sheet"},
 		{"a sigma between letters is not final", wbJSON(sheetJSON("a", "A\u03A3B"), sheetJSON("b", "a\u03C3b")), "already a sheet"},
 		{"i with a combining dot equals i", wbJSON(sheetJSON("a", "i"), sheetJSON("b", "i\u0307")), "already a sheet"},
+		{"a circled capital is cased, so the sigma after it is final", wbJSON(sheetJSON("a", "\u24B6\u03A3"), sheetJSON("b", "\u24D0\u03C3")), ""},
 		{"name missing", wbJSON(`{"id":"a","rows":5,"cols":5}`), "name"},
 		{"name of the wrong type", wbJSON(`{"id":"a","name":3,"rows":5,"cols":5}`), "name"},
 		{"empty name", wbJSON(sheetJSON("a", "")), "empty"},
@@ -238,6 +239,16 @@ func TestSpreadsheetValidateContent_SizeCap(t *testing.T) {
 	})
 	t.Run("1 MiB plus one byte fails", func(t *testing.T) {
 		c := padded(t, spreadsheetMaxBytes+1, "x")
+		err := bt.ValidateContent(json.RawMessage(c))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "1 MiB")
+	})
+	t.Run("a number group export would write longer counts at its longer length", func(t *testing.T) {
+		meta := `,"meta":{"n":1e10}`
+		c := padded(t, spreadsheetMaxBytes-len(meta), "x")
+		c = c[:len(c)-1] + meta + "}"
+		require.Len(t, c, spreadsheetMaxBytes)
+		// Export decodes it as a float64 and writes 10000000000, seven bytes over (issue #194)
 		err := bt.ValidateContent(json.RawMessage(c))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "1 MiB")

@@ -66,9 +66,28 @@ func (SpreadsheetBlockType) Type() string {
 // would make a valid workbook look six times larger on the wire. Compacting the
 // raw bytes is not enough: a client that escaped them sends the six-byte
 // \u003c text, and only decoding the string turns it back into one byte.
+//
+// Group export decodes content through float64 (issue #194), which can write a
+// number longer than it was sent (1e10 becomes 10000000000), so the size is
+// the larger of the two encodings: content that passes here also passes when
+// an archive of it is imported.
 func compactSizeNoHTMLEscape(content []byte) (int, error) {
+	exact, err := encodedSize(content, true)
+	if err != nil {
+		return 0, err
+	}
+	asFloats, err := encodedSize(content, false)
+	if err != nil {
+		return 0, err
+	}
+	return max(exact, asFloats), nil
+}
+
+func encodedSize(content []byte, useNumber bool) (int, error) {
 	dec := json.NewDecoder(bytes.NewReader(content))
-	dec.UseNumber()
+	if useNumber {
+		dec.UseNumber()
+	}
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return 0, err
@@ -331,9 +350,11 @@ func finalSigma(runes []rune, i int) bool {
 	return true
 }
 
-// cased approximates Unicode's Cased property: letters with case.
+// cased is Unicode's Cased property: Lu, Ll and Lt, and the Other_Uppercase
+// and Other_Lowercase characters (circled letters, for instance).
 func cased(r rune) bool {
-	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r)
+	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r) ||
+		unicode.Is(unicode.Other_Uppercase, r) || unicode.Is(unicode.Other_Lowercase, r)
 }
 
 // caseIgnorable is Unicode's Case_Ignorable property: nonspacing, enclosing and

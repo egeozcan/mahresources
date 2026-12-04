@@ -116,6 +116,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           this._fail(err instanceof mod.WorkbookError ? err.message : LOAD_FAILURE);
           return;
         }
+        // What the grid saves for the stored workbook as loaded: the baseline a later
+        // snapshot is compared with (stored content may omit what the grid writes,
+        // an empty sheet's `cells`, or hold fields it drops)
+        save.savedKey = canonicalJSON(grid.getWorkbook());
         const onChange = (e) => component._onChange(e);
         for (const type of CHANGE_EVENTS) grid.addEventListener(type, onChange);
         const win = deps.win();
