@@ -70,9 +70,13 @@ export function blockTable(block, saveContentFn, saveStateFn, getEditMode, saveC
       return this.getEditMode ? this.getEditMode() : false;
     },
 
-    // Manual mode data
+    // Manual mode data. Both table views key a row by its id; a row written
+    // through the API may have none (the documented shape), and rows sharing
+    // the key undefined showed as one, so each such row gets one here.
     columns: JSON.parse(JSON.stringify(block?.content?.columns || [])),
-    rows: JSON.parse(JSON.stringify(block?.content?.rows || [])),
+    rows: JSON.parse(JSON.stringify(block?.content?.rows || [])).map((row) =>
+      row && typeof row === 'object' && !Array.isArray(row) && row.id == null ? { ...row, id: crypto.randomUUID() } : row
+    ),
 
     // Query mode configuration
     queryId: block?.content?.queryId || null,
