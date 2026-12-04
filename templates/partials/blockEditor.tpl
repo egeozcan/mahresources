@@ -29,11 +29,12 @@
     {# Blocks list #}
     <div x-show="!loading" class="space-y-4">
         <template x-for="(block, index) in blocks" :key="block.id">
-            <div class="block-card bg-white border border-stone-200 rounded-lg overflow-hidden"
+            {# A spreadsheet's toolbar menus and dialogs open past the card's edges: not clipped #}
+            <div class="block-card bg-white border border-stone-200 rounded-lg"
                  :data-block-id="block.id"
-                 :class="{ 'ring-2 ring-amber-200': editMode }">
+                 :class="{ 'ring-2 ring-amber-200': editMode, 'overflow-hidden': block.type !== 'spreadsheet' }">
                 {# Block controls (edit mode only) #}
-                <div x-show="editMode" class="flex items-center justify-between px-3 py-2 bg-stone-50 border-b border-stone-200">
+                <div x-show="editMode" class="flex items-center justify-between px-3 py-2 bg-stone-50 border-b border-stone-200 rounded-t-lg">
                     <span class="text-xs font-medium text-stone-600" x-text="getBlockTypeLabel(block.type)"></span>
                     <div class="flex gap-1">
                         <button
