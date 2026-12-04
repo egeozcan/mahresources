@@ -65,8 +65,8 @@ func linkOf(t *testing.T, content []byte, name string) uint {
 			continue
 		}
 		if s.Local == nil {
-			if s.Meta != nil || s.Protection != nil {
-				t.Errorf("plain sheet %q kept link meta or protection: %s", name, content)
+			if (s.Meta != nil && s.Meta.Mahresources != nil && s.Meta.Mahresources.TableBlockID != 0) || s.Protection != nil {
+				t.Errorf("plain sheet %q kept its link or protection: %s", name, content)
 			}
 			return 0
 		}
@@ -227,7 +227,10 @@ func TestApplyImport_TurnsUnresolvableLinksIntoPlainSheets(t *testing.T) {
 		textID = add(models.NoteBlock{Type: "text", Position: "a", Content: types.JSON(`{"text":"not a table"}`)})
 		// A table the destination skips on create: manual rows and a queryId.
 		skippedID = add(models.NoteBlock{Type: "table", Position: "b", Content: types.JSON(`{"columns":[{"id":"a","label":"A"}],"queryId":1}`)})
-		add(models.NoteBlock{Type: "spreadsheet", Position: "c", Content: types.JSON(linkedWorkbook(999999, textID, skippedID))})
+		wb := linkedWorkbook(999999, textID, skippedID)
+		// Host data beside the link survives the unlinking
+		wb = strings.Replace(wb, `"meta":{"mahresources":{"tableBlockId":999999}}`, `"meta":{"mahresources":{"tableBlockId":999999,"caption":"keep me"},"other":1}`, 1)
+		add(models.NoteBlock{Type: "spreadsheet", Position: "c", Content: types.JSON(wb)})
 	})
 	dst := shiftedDestination(t, "linked_plain_dst", 0)
 	result, err := importBlockArchive(t, dst, f.tar, "", "linked-plain")
@@ -245,6 +248,9 @@ func TestApplyImport_TurnsUnresolvableLinksIntoPlainSheets(t *testing.T) {
 	}
 	if err := block_types.GetBlockType("spreadsheet").ValidateContent(json.RawMessage(sheet.Content)); err != nil {
 		t.Errorf("the rewritten workbook is invalid: %v", err)
+	}
+	if !strings.Contains(string(sheet.Content), `"meta":{"mahresources":{"caption":"keep me"},"other":1}`) {
+		t.Errorf("the unlinked sheet lost host data beside the link: %s", sheet.Content)
 	}
 	if !strings.Contains(string(sheet.Content), `=SUM('Table 1'!A:A)`) {
 		t.Errorf("Sheet1's formula changed: %s", sheet.Content)

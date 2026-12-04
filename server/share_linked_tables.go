@@ -116,6 +116,9 @@ func linkedManualTable(raw []byte) linkedTable {
 			}
 			if s, ok := v["label"].(string); ok {
 				label = s
+			} else if _, has := v["label"]; !has {
+				// The share table's header falls back to the id (normalizeTableBlockContent)
+				label = id
 			}
 		}
 		ids = append(ids, id)

@@ -254,6 +254,8 @@ Built on `feat/spreadsheet-table-links`, one commit per Work and per review roun
 
 - Round 5: a typed-input value implying more than 20 decimals (y11n's parser limit) blocked a save once pasted into another sheet, so linked cells cap it at 20; an index key could equal a real row id, so keys are prefixed (`id:` / `idx:`); an empty text column id is kept, as the note page's table keeps it; three tests now check what they name (the refetch test changes the configuration it reads, the stored-filter test checks the filter and its kept values, the share test includes an unlinked table).
 
+- Round 6: the note tag insert now ignores a pair another transaction added meanwhile (`ON CONFLICT DO NOTHING`), since its error now fails the batch; a column without a label is labelled with its id in a shared linked sheet, as the share table's header is; unlinking on import keeps other keys under `meta.mahresources`; the protected-before-baseline unit test now fails when the protection moves after the baseline. Not fixed here, reported: a table column whose id is `id` shares the row's identity, so typing into it re-renders the input (pre-existing). Accepted: an array value in a typed table is an empty cell (D3).
+
 **Pre-existing bugs found and fixed on the way:**
 
 - Infinite and NaN query values, and Postgres dates past 9999, emptied the table query response (D9).

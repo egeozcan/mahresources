@@ -181,13 +181,17 @@ afterEach(() => {
 
 describe('linked sheets: loading', () => {
   it('loads a manual table as the sheet cells, at its logical size, protected before the baseline', async () => {
+    vi.useFakeTimers();
     tables = [manualTable(41, ['1', '', ''])];
+    // Stored without protection: the mount protects it before taking the baseline
     await mounted_(workbookWith(link('t', 'Expenses', 41)));
+    // A change event that changes nothing stored sends nothing: the baseline has the protection
+    grid.change();
+    await vi.advanceTimersByTimeAsync(600);
     const load = grid.loads[0];
     expect(load.workbook.sheets[1]).toMatchObject({ rows: 4, cols: 1 });
     expect([...load.options.sheetCells.t.keys()]).toEqual(['0:0', '1:0']);
     expect(grid.workbook.sheets[1].protection).toEqual({ allowFilter: false });
-    await tick();
     expect(puts).toHaveLength(0);
   });
 

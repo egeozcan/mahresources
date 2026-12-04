@@ -85,6 +85,7 @@ func TestShareSpreadsheet_LinkedTablesPayload(t *testing.T) {
 		"columns": []any{
 			map[string]any{"id": "a", "label": "Item", "privateNote": "column-secret"},
 			map[string]any{"id": "b", "label": 7},
+			map[string]any{"id": "nolabel"},
 		},
 		"rows": []any{
 			map[string]any{"a": escaped, "b": "00123", "hidden": "row-secret"},
@@ -112,10 +113,11 @@ func TestShareSpreadsheet_LinkedTablesPayload(t *testing.T) {
 	var got sharedTable
 	require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(table.ID)], &got))
 	assert.Equal(t, "manual", got.Kind)
-	assert.Equal(t, []string{"Item", ""}, got.Columns)
-	assert.Equal(t, [][]any{{escaped, "00123"}, {"arr", float64(5)}, {nil, true}}, got.Rows)
+	// A column without a label shows its id, as the share table's header does
+	assert.Equal(t, []string{"Item", "", "nolabel"}, got.Columns)
+	assert.Equal(t, [][]any{{escaped, "00123", nil}, {"arr", float64(5), nil}, {nil, true, nil}}, got.Rows)
 	assert.Equal(t, 3, got.TotalRows)
-	assert.Equal(t, 2, got.TotalColumns)
+	assert.Equal(t, 3, got.TotalColumns)
 }
 
 func TestShareSpreadsheet_LinkedQueryTableAndCap(t *testing.T) {

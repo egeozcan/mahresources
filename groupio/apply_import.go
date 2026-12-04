@@ -2556,8 +2556,10 @@ func (s *applyState) unionNoteTags(tx *gorm.DB, noteID uint, np *archive.NotePay
 		if tagID == 0 {
 			continue
 		}
+		// ON CONFLICT: a pair another transaction adds meanwhile, which NOT
+		// EXISTS cannot see before it commits, is not an error
 		if err := tx.Exec(
-			"INSERT INTO note_tags (note_id, tag_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM note_tags WHERE note_id = ? AND tag_id = ?)",
+			"INSERT INTO note_tags (note_id, tag_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM note_tags WHERE note_id = ? AND tag_id = ?) ON CONFLICT DO NOTHING",
 			noteID, tagID, noteID, tagID,
 		).Error; err != nil {
 			return fmt.Errorf("add tag %d to note %d: %w", tagID, noteID, err)
@@ -2948,11 +2950,15 @@ func relinkWorkbook(content []byte, ids map[uint64]uint) ([]byte, int, error) {
 		}
 		delete(sheet, "local")
 		delete(sheet, "protection")
-		if meta != nil {
-			delete(meta, "mahresources")
-			if len(meta) == 0 {
-				delete(sheet, "meta")
+		// Only the link goes: other host data in meta is kept
+		if mah != nil {
+			delete(mah, "tableBlockId")
+			if len(mah) == 0 {
+				delete(meta, "mahresources")
 			}
+		}
+		if meta != nil && len(meta) == 0 {
+			delete(sheet, "meta")
 		}
 		plain++
 	}
