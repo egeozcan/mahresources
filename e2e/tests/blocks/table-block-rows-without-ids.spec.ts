@@ -34,12 +34,13 @@ test('a row without an id and a row whose id looks like an index key both show',
   const note = await apiClient.createNote({ name: `NoIdRows2 ${Date.now()}`, ownerId: owner.ID });
   const block = await apiClient.createBlock(note.ID, 'table', 'b', {
     columns: [{ id: 'name', label: 'Name' }],
-    rows: [{ name: 'Alpha' }, { id: 'i0', name: 'Beta' }, { id: 'idx:0', name: 'Gamma' }],
+    rows: [{ name: 'Alpha' }, { id: 'i0', name: 'Beta' }, { id: 'idx:0', name: 'Gamma' }, { id: 1, name: 'Delta' }, { id: '1', name: 'Epsilon' }],
   });
   await page.goto(`/note?id=${note.ID}`);
   const table = page.locator(`[data-block-id="${block.id}"] table`);
-  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table.locator('tbody tr')).toHaveCount(5);
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
   await expect(page.getByRole('textbox', { name: 'Name, row 1' })).toHaveValue('Alpha');
   await expect(page.getByRole('textbox', { name: 'Name, row 3' })).toHaveValue('Gamma');
+  await expect(page.getByRole('textbox', { name: 'Name, row 5' })).toHaveValue('Epsilon');
 });

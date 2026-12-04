@@ -256,6 +256,9 @@ Built on `feat/spreadsheet-table-links`, one commit per Work and per review roun
 
 - Round 6: the note tag insert now ignores a pair another transaction added meanwhile (`ON CONFLICT DO NOTHING`), since its error now fails the batch; a column without a label is labelled with its id in a shared linked sheet, as the share table's header is; unlinking on import keeps other keys under `meta.mahresources`; the protected-before-baseline unit test now fails when the protection moves after the baseline. Not fixed here, reported: a table column whose id is `id` shares the row's identity, so typing into it re-renders the input (pre-existing). Accepted: an array value in a typed table is an empty cell (D3).
 
+- Round 7: row keys use `JSON.stringify(row.id)`, so the ids `1` and `"1"` no longer collide; the deletion test now deletes the table on the open page. Not accepted, already decided: a shared linked sheet keeps a float's stored digits where the share table prints six decimals (D7); each page's sheet follows that page's own table for an empty column id and for rows of mixed shapes (D3).
+- The rounds did not reach two clean passes in a row: rounds 5 to 7 each found a few edge cases (input shapes only the API can write, and weak tests), fixed above. The remaining reports were decisions already taken.
+
 **Pre-existing bugs found and fixed on the way:**
 
 - Infinite and NaN query values, and Postgres dates past 9999, emptied the table query response (D9).
