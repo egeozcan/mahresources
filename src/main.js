@@ -77,6 +77,7 @@ import { registerConfirmDialogStore } from './components/confirmDialog.js';
 import { registerGenerationDisclosureStore } from './components/generationDisclosure.js';
 import { registerComparePixelDiffStore, writeComparePixelDiffLabel } from './components/comparePixelDiffStore.js';
 import { loadImageCompare } from './components/imageCompareLoader.js';
+import { mountSharedSpreadsheets } from './components/spreadsheetLoader.js';
 import { setupHoverCard } from './components/hoverCard.js';
 import { startCustomCSSHoist } from './utils/customCssHoist.js';
 import { startAdjacentLabels } from './utils/adjacentLabels.js';
@@ -93,7 +94,7 @@ import { customThumbnail } from './components/customThumbnail.js';
 import { imageActions } from './components/imageActions.js';
 import { textDiff } from './components/textDiff.js';
 import { blockEditor } from './components/blockEditor.js';
-import { blockText, blockHeading, blockDivider, blockTodos, blockGallery, blockReferences, blockTable, blockCalendar, eventModal, blockPlugin } from './components/blocks/index.js';
+import { blockText, blockHeading, blockDivider, blockTodos, blockGallery, blockReferences, blockTable, blockSpreadsheet, blockCalendar, eventModal, blockPlugin } from './components/blocks/index.js';
 import { sharedTodos } from './components/sharedTodos.js';
 import { sharedCalendar } from './components/sharedCalendar.js';
 import { codeEditor } from './components/codeEditor.js';
@@ -245,6 +246,7 @@ Alpine.data('blockTodos', blockTodos);
 Alpine.data('blockGallery', blockGallery);
 Alpine.data('blockReferences', blockReferences);
 Alpine.data('blockTable', blockTable);
+Alpine.data('blockSpreadsheet', blockSpreadsheet);
 Alpine.data('blockCalendar', blockCalendar);
 Alpine.data('eventModal', eventModal);
 Alpine.data('blockPlugin', blockPlugin);
@@ -302,6 +304,10 @@ Alpine.start();
 // The compare page's image comparison (ADR 0012): imported as its own chunk, only
 // where the compare partial's placeholder is on the page
 loadImageCompare(document, undefined, (label, pair) => writeComparePixelDiffLabel(Alpine, label, pair));
+
+// Spreadsheet blocks on a share page (ADR 0013): read-only grids, imported only where one is shown.
+// On the note page each block mounts its own grid (blockSpreadsheet).
+void mountSharedSpreadsheets(document);
 
 // Initialize lightbox on DOM ready
 document.addEventListener('DOMContentLoaded', () => {

@@ -1,0 +1,404 @@
+// @vitest-environment happy-dom
+/**
+ * The Spreadsheet block's own save controller (plan
+ * docs/plans/2026-12-04-spreadsheet-note-block.md, D4), against a fake grid.
+ * The fake only proves the wiring; the E2E suite proves each event against
+ * the real component.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { blockSpreadsheet } from './blockSpreadsheet.js';
+
+class FakeGrid extends HTMLElement {
+  readOnly = false;
+  busy = false;
+  workbook: any;
+  loads: any[] = [];
+  calls: string[] = [];
+  settleGate: Promise<void> | null = null;
+  static make(workbook: any) {
+    const g = new FakeGrid();
+    g.workbook = structuredClone(workbook);
+    return g;
+  }
+  getWorkbook() {
+    return structuredClone(this.workbook);
+  }
+  loadWorkbook(wb: any) {
+    this.loads.push(wb);
+    this.workbook = structuredClone(wb);
+    return true;
+  }
+  commitEdit() {
+    this.calls.push('commitEdit');
+  }
+  cancelGestures() {
+    this.calls.push('cancelGestures');
+  }
+  async settle() {
+    this.calls.push('settle');
+    if (this.settleGate) await this.settleGate;
+  }
+  /** A change made in the grid: `source` as y11n reports it */
+  change(cell: string, value: string, source = 'user', type = 'operation') {
+    this.workbook.sheets[0].cells[cell] = { rawValue: value };
+    const detail = type === 'operation' ? { transaction: { source } } : { source };
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+}
+
+customElements.define('fake-grid', FakeGrid);
+
+const WORKBOOK = { format: 'y11n-workbook', version: 1, sheets: [{ id: 's', name: 'Sheet1', rows: 5, cols: 3, cells: {} }] };
+
+type Put = { body: any; keepalive: boolean; resolve: (r: Response) => void };
+let puts: Put[];
+let grid: FakeGrid;
+let hook: (() => Promise<void>) | null;
+let parseRejects: string | null;
+const mounted: any[] = [];
+
+function ok(content: unknown) {
+  return new Response(JSON.stringify({ content }), { status: 200 });
+}
+
+async function mount({ editMode = true } = {}) {
+  const root = document.createElement('div');
+  const hostEl = document.createElement('div');
+  hostEl.setAttribute('data-spreadsheet-host', '');
+  root.append(hostEl);
+  document.body.append(root);
+  const c: any = blockSpreadsheet(
+    { id: 7, content: WORKBOOK },
+    3,
+    (_id: number, h: () => Promise<void>) => {
+      hook = h;
+      return () => (hook = null);
+    },
+    {
+      load: async () => ({
+        WorkbookError: class extends Error {},
+        parseWorkbook: (wb: unknown) => {
+          if (parseRejects) throw new Error(parseRejects);
+          return wb;
+        },
+      }),
+      schedule: ((fn: () => unknown) => Promise.resolve().then(fn)) as any,
+      create: (_doc: Document, content: any, { readOnly }: { readOnly: boolean }) => {
+        grid = FakeGrid.make(content);
+        grid.readOnly = readOnly;
+        return grid as any;
+      },
+      fitHeight: () => {},
+      fetch: (_url: string, init: any) =>
+        new Promise<Response>((resolve) => puts.push({ body: JSON.parse(init.body), keepalive: !!init.keepalive, resolve })),
+      win: () => window,
+    }
+  );
+  c.$el = root;
+  c.setEditMode(editMode);
+  mounted.push(c);
+  await c.init();
+  return c;
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  puts = [];
+  hook = null;
+  parseRejects = null;
+  // y11n-toolbar is not registered here; a plain element stands in
+  document.body.innerHTML = '';
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  for (const c of mounted.splice(0)) c.destroy();
+});
+
+describe('blockSpreadsheet saving', () => {
+  it('saves user edits made while editable, 500 ms after the last, in one PUT', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(300);
+    grid.change('0:1', 'b', 'undo', 'filter-change');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(puts).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body.content.sheets[0].cells).toEqual({ '0:0': { rawValue: 'a' }, '0:1': { rawValue: 'b' } });
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(1);
+    expect(c.error).toBe('');
+  });
+
+  it('ignores programmatic and remote changes', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a', 'programmatic');
+    grid.change('0:1', 'b', 'remote', 'filter-change');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(puts).toHaveLength(0);
+  });
+
+  it('never saves a change made while read-only, and reloads the saved workbook on entering edit mode', async () => {
+    vi.useFakeTimers();
+    const c = await mount({ editMode: false });
+    expect(grid.readOnly).toBe(true);
+    grid.change('0:0', 'filtered', 'user', 'filter-change');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(puts).toHaveLength(0);
+    c.setEditMode(true);
+    expect(grid.calls[0]).toBe('cancelGestures');
+    expect(grid.loads).toEqual([WORKBOOK]);
+    expect(grid.readOnly).toBe(false);
+    // Without a view-mode change, entering again reloads nothing
+    c.setEditMode(false);
+    c.setEditMode(true);
+    expect(grid.loads).toHaveLength(1);
+  });
+
+  it('runs one save at a time, also while the first waits for the grid to settle', async () => {
+    vi.useFakeTimers();
+    await mount();
+    let release!: () => void;
+    grid.settleGate = new Promise((r) => (release = r));
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    grid.change('0:0', 'ab');
+    await vi.advanceTimersByTimeAsync(500);
+    release();
+    grid.settleGate = null;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body.content.sheets[0].cells['0:0'].rawValue).toBe('ab');
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(puts).toHaveLength(1);
+  });
+
+  it('sends an edit made during a request after it, with the newer workbook', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(1);
+    grid.change('0:0', 'ab');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(1);
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(2);
+    expect(puts[1].body.content.sheets[0].cells['0:0'].rawValue).toBe('ab');
+  });
+
+  it('does not send a workbook the parser rejects, and stays dirty', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    parseRejects = 'Invalid workbook: too long';
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(0);
+    expect(c.error).toBe('Invalid workbook: too long');
+    vi.useRealTimers();
+    await expect(hook!()).rejects.toThrow('too long');
+    parseRejects = null;
+    const done = hook!();
+    await tick();
+    expect(puts).toHaveLength(1);
+    puts[0].resolve(ok(null));
+    await done;
+    expect(c.error).toBe('');
+  });
+
+  it('keeps the block dirty after a failed PUT; the next edit resends everything', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response(JSON.stringify({ error: 'boom' }), { status: 500 }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(c.error).toBe('boom');
+    expect(puts).toHaveLength(1);
+    grid.change('0:1', 'b');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(2);
+    expect(Object.keys(puts[1].body.content.sheets[0].cells)).toEqual(['0:0', '0:1']);
+  });
+
+  it('sends nothing when a change leaves the stored workbook as it was saved', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.dispatchEvent(new CustomEvent('filter-change', { detail: { source: 'user' } }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(puts).toHaveLength(0);
+    vi.useRealTimers();
+    await hook!();
+    expect(puts).toHaveLength(0);
+  });
+});
+
+describe('blockSpreadsheet leaving edit mode', () => {
+  it('commits the edit and ends drags synchronously, then settles before the snapshot', async () => {
+    const c = await mount();
+    let release!: () => void;
+    grid.settleGate = new Promise((r) => (release = r));
+    grid.change('0:0', 'a');
+    const done = hook!();
+    expect(grid.calls).toEqual(['commitEdit', 'cancelGestures', 'settle']);
+    await tick();
+    expect(puts).toHaveLength(0);
+    // The paste that was pending lands
+    grid.change('1:0', 'pasted');
+    release();
+    grid.settleGate = null;
+    await tick();
+    expect(puts).toHaveLength(1);
+    expect(puts[0].body.content.sheets[0].cells['1:0'].rawValue).toBe('pasted');
+    puts[0].resolve(ok(null));
+    await done;
+    void c;
+  });
+
+  it('sends nothing when clean, including right after a successful autosave', async () => {
+    vi.useFakeTimers();
+    await mount();
+    vi.useRealTimers();
+    await hook!();
+    expect(puts).toHaveLength(0);
+    vi.useFakeTimers();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(0);
+    vi.useRealTimers();
+    await hook!();
+    expect(puts).toHaveLength(1);
+  });
+
+  it('waits for the save running, then saves what came after it', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    grid.change('0:0', 'ab');
+    vi.useRealTimers();
+    const done = hook!();
+    await tick();
+    expect(puts).toHaveLength(1);
+    puts[0].resolve(ok(null));
+    await tick();
+    await tick();
+    expect(puts).toHaveLength(2);
+    expect(puts[1].body.content.sheets[0].cells['0:0'].rawValue).toBe('ab');
+    puts[1].resolve(ok(null));
+    await done;
+  });
+
+  it('rejects when its save fails', async () => {
+    await mount();
+    grid.change('0:0', 'a');
+    const done = hook!();
+    await tick();
+    puts[0].resolve(new Response('{}', { status: 500 }));
+    await expect(done).rejects.toThrow('500');
+  });
+
+  it('sets read-only only when edit mode ends', async () => {
+    const c = await mount();
+    await hook!();
+    expect(grid.readOnly).toBe(false);
+    c.setEditMode(false);
+    expect(grid.readOnly).toBe(true);
+  });
+});
+
+describe('blockSpreadsheet page hide', () => {
+  it('sends a dirty workbook as a keepalive save, and nothing while busy or clean', async () => {
+    vi.useFakeTimers();
+    await mount();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(puts).toHaveLength(0);
+    grid.change('0:0', 'a');
+    grid.busy = true;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(puts).toHaveLength(0);
+    grid.busy = false;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(puts).toHaveLength(1);
+    expect(puts[0].keepalive).toBe(true);
+    // In flight: a later save waits for it
+    grid.change('0:0', 'ab');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(1);
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(puts).toHaveLength(2);
+  });
+
+  it('sends nothing over 60 KiB', async () => {
+    await mount();
+    grid.change('0:0', 'x'.repeat(61 * 1024));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(puts).toHaveLength(0);
+  });
+});
+
+describe('blockSpreadsheet mounting', () => {
+  it('mounts nothing when destroyed while the package loads', async () => {
+    let created = 0;
+    let resolveLoad!: (m: unknown) => void;
+    const c: any = blockSpreadsheet({ id: 1, content: WORKBOOK }, 3, () => () => {}, {
+      load: () => new Promise((r) => (resolveLoad = r)),
+      schedule: ((fn: () => unknown) => Promise.resolve().then(fn)) as any,
+      create: () => {
+        created++;
+        return FakeGrid.make(WORKBOOK) as any;
+      },
+      fitHeight: () => {},
+    });
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-spreadsheet-host></div>';
+    document.body.append(root);
+    c.$el = root;
+    const init = c.init();
+    c.destroy();
+    resolveLoad({ WorkbookError: Error, parseWorkbook: () => {} });
+    await init;
+    expect(created).toBe(0);
+  });
+
+  it('shows the reason, and has nothing to save, when the workbook cannot load', async () => {
+    class WorkbookError extends Error {}
+    let h: (() => Promise<void>) | null = null;
+    const c: any = blockSpreadsheet({ id: 1, content: { bad: true } }, 3, (_id: number, fn: () => Promise<void>) => {
+      h = fn;
+      return () => {};
+    }, {
+      load: async () => ({ WorkbookError, parseWorkbook: () => {} }),
+      schedule: ((fn: () => unknown) => Promise.resolve().then(fn)) as any,
+      create: () => {
+        throw new WorkbookError('Invalid workbook: sheets[0].id');
+      },
+      fitHeight: () => {},
+    });
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-spreadsheet-host></div>';
+    document.body.append(root);
+    c.$el = root;
+    await c.init();
+    expect(c.status).toBe('failed');
+    expect(c.loadError).toBe('Invalid workbook: sheets[0].id');
+    await h!();
+  });
+
+  it('reads the block content once: a replaced block object does not remount', async () => {
+    const c = await mount();
+    const first = grid;
+    c.setEditMode(false);
+    c.setEditMode(true);
+    expect(grid).toBe(first);
+  });
+});

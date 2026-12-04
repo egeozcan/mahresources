@@ -32,6 +32,9 @@ type templateBlock struct {
 	Content   map[string]interface{}
 	State     map[string]interface{}
 	QueryData map[string]interface{} // For query-based tables: contains "columns" and "rows"
+	// ContentJSON is the stored content as it is, for blocks the browser renders from
+	// it (a spreadsheet's workbook, ADR 0013). The template escapes it into an attribute.
+	ContentJSON string
 }
 
 // groupInfo holds group data for template rendering in shared views
@@ -690,6 +693,11 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 		// resource IDs. Publish only the display fields the page reads.
 		if block.Type == "calendar" {
 			tb.Content = sharedCalendarContent(block.Content)
+		}
+
+		// The whole workbook is published: the grid computes it in the reader's browser
+		if block.Type == "spreadsheet" {
+			tb.ContentJSON = string(block.Content)
 		}
 
 		// Heading level decodes from JSON as float64, which pongo2 does not treat

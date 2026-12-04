@@ -3004,6 +3004,31 @@ html {
     --y11n-accent-text: #ffffff;
 }
 
+/* Spreadsheet blocks (ADR 0013): <y11n-spreadsheet> and its toolbar, mounted by
+   blockSpreadsheet.js and, on share pages, spreadsheetLoader.js. As for image
+   comparison, only the blue accent becomes the app's amber 700 (5.0:1 on white,
+   so the white text of the filter menu's OK button keeps 4.5:1); the rest keeps
+   y11n's defaults. Scoped to the blocks, so a plugin's own grid is untouched. */
+.spreadsheet-block-host,
+.shared-spreadsheet {
+    --ls-selection-border: 2px solid #b45309;
+    --ls-focus-ring: 2px solid #b45309;
+    --ls-ref-highlight-border: #b45309;
+    --ls-fill-handle-color: #b45309;
+    --ls-fill-preview-border: #b45309;
+    --ls-filter-active-color: #b45309;
+    --ls-filtered-row-header-color: #b45309;
+    --ls-spill-border: #b45309;
+    --ls-sheet-tab-accent: #b45309;
+    --ls-toolbar-active-bg: #fef3c7;
+    --ls-toolbar-active-border: #f59e0b;
+    --ls-formula-mode-active-bg: #fef3c7;
+}
+
+.shared-spreadsheet-status[hidden] {
+    display: none;
+}
+
 .compare-image-failure:empty {
     margin: 0;
 }

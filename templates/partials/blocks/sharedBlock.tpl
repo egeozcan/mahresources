@@ -101,6 +101,11 @@
         </table>
     </div>
     {% endif %}
+{% elif block.Type == "spreadsheet" %}
+    {# A read-only grid mounted by main.js (spreadsheetLoader.js), from the escaped workbook #}
+    <div class="shared-spreadsheet" data-spreadsheet-workbook="{{ block.ContentJSON }}">
+        <p class="shared-spreadsheet-status text-sm text-stone-600" role="status">This spreadsheet needs JavaScript.</p>
+    </div>
 {% elif block.Type == "references" %}
     {# References block - show as list with tooltips in shared view #}
     {% if block.Content.groupIds && block.Content.groupIds|length > 0 %}

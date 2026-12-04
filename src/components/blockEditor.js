@@ -10,6 +10,9 @@ const SAVE_DEBOUNCE_MS = 500;
 const asParsed = (str) => str.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
 
 export function blockEditor(noteId, initialBlocks = []) {
+  // Leave-edit hooks by block id (a spreadsheet block's save, ADR 0013). Kept
+  // out of the reactive state: Alpine would wrap the functions in proxies.
+  const leaveEditHooks = new Map();
   return {
     noteId,
     blocks: initialBlocks,
@@ -310,7 +313,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         references: '📁',
         todos: '☑️',
         table: '📊',
-        calendar: '📅'
+        calendar: '📅',
+        spreadsheet: '🧮'
       };
       return icons[type] || '📦';
     },
@@ -347,14 +351,40 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
+    /**
+     * Register what leaving edit mode must wait for, for a block that saves
+     * on its own (a spreadsheet). Done calls `hook()` before it awaits
+     * anything, so the hook's synchronous part runs before any other input,
+     * and stays in edit mode if the returned promise rejects. Returns the
+     * function that unregisters it.
+     */
+    registerLeaveEditHook(blockId, hook) {
+      leaveEditHooks.set(blockId, hook);
+      return () => {
+        if (leaveEditHooks.get(blockId) === hook) leaveEditHooks.delete(blockId);
+      };
+    },
+
     async toggleEditMode() {
       if (!this.editMode) {
         this.editMode = true;
         return;
       }
       if (this._leavingEditMode) return;
+      // Set before the first await: spreadsheet blocks are inert while it is
       this._leavingEditMode = true;
       try {
+        // Blocks that save on their own; started first, awaited last, and
+        // always awaited, so no grid is unlocked while its hook still runs
+        const hooks = Promise.allSettled(
+          [...leaveEditHooks.values()].map((hook) => {
+            try {
+              return hook();
+            } catch (err) {
+              return Promise.reject(err);
+            }
+          })
+        );
         // Retry saves that failed earlier. Their error may already have been
         // cleared by another block's successful save, and refusing to leave
         // with nothing on screen would look like a dead button.
@@ -365,12 +395,18 @@ export function blockEditor(noteId, initialBlocks = []) {
         // Typing can continue while this waits, so send debounced saves and
         // wait again until nothing is left either queued or in flight.
         let ok = true;
-        for (;;) {
-          this._flushSaveTimers();
-          if (!this._inFlight.size) break;
-          const results = await Promise.allSettled([...this._inFlight]);
-          if (results.some((r) => r.status === 'rejected')) ok = false;
-        }
+        const drain = async () => {
+          for (;;) {
+            this._flushSaveTimers();
+            if (!this._inFlight.size) break;
+            const results = await Promise.allSettled([...this._inFlight]);
+            if (results.some((r) => r.status === 'rejected')) ok = false;
+          }
+        };
+        await drain();
+        if ((await hooks).some((r) => r.status === 'rejected')) ok = false;
+        // Other blocks' text inputs stay editable while the hooks wait
+        await drain();
         if (!ok || this._failedSaves.size) {
           // Normally the failed request's own message is showing; never
           // refuse silently.
@@ -1012,7 +1048,12 @@ export function blockEditor(noteId, initialBlocks = []) {
         gallery: { resourceIds: [] },
         references: { groupIds: [] },
         todos: { items: [] },
-        table: { columns: [], rows: [] }
+        table: { columns: [], rows: [] },
+        spreadsheet: {
+          format: 'y11n-workbook',
+          version: 1,
+          sheets: [{ id: 'sheet-1', name: 'Sheet1', rows: 20, cols: 8, cells: {} }]
+        }
       };
       return fallbackDefaults[type] || {};
     },
@@ -1026,7 +1067,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       { type: 'references', label: 'References', icon: '📁' },
       { type: 'todos', label: 'Todos', icon: '☑️' },
       { type: 'table', label: 'Table', icon: '📊' },
-      { type: 'calendar', label: 'Calendar', icon: '📅' }
+      { type: 'calendar', label: 'Calendar', icon: '📅' },
+      { type: 'spreadsheet', label: 'Spreadsheet', icon: '🧮' }
     ]
   };
 }

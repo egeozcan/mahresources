@@ -330,6 +330,19 @@
                         </div>
                     </template>
 
+                    {# Spreadsheet block (ADR 0013): the grid saves on its own; Done waits for it #}
+                    <template x-if="block.type === 'spreadsheet'">
+                        <div x-data="blockSpreadsheet(block, noteId, (id, hook) => registerLeaveEditHook(id, hook))"
+                             x-effect="setEditMode(editMode)"
+                             class="p-2 font-sans">
+                            <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
+                            <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
+                            <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
+                            {# inert while Done saves, so nothing changes the grid it is saving #}
+                            <div data-spreadsheet-host class="spreadsheet-block-host" :inert="_leavingEditMode"></div>
+                        </div>
+                    </template>
+
                     {# Table block #}
                     <template x-if="block.type === 'table'">
                         <div x-data="blockTable(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
