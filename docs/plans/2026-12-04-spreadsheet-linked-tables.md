@@ -1,0 +1,181 @@
+# Spreadsheet blocks read table blocks of the same note
+
+A Spreadsheet block (ADR 0013, plan `2026-12-04-spreadsheet-note-block.md`) can link a Table block of its own Note. The linked table becomes a read-only sheet tab, filled from the table each time the spreadsheet renders, so formulas use ordinary references: `=SUM(Expenses!C:C)`, `=XLOOKUP("Rent", Expenses!A:A, Expenses!C:C)`.
+
+Anchors were checked against `master` `8df0a2d6` and y11n-spreadsheet `2.2.0` (`d90d812`). No y11n change is needed. Branch: `feat/spreadsheet-table-links`.
+
+## Settled with the user (2026-12-04)
+
+- **Mechanism: a linked sheet tab.** Not a custom function. The tab holds the table's header row and data rows, read-only.
+- **Both table kinds.** A manual table supplies its typed rows. A query-backed table supplies its query's rows, run for whoever views the page.
+- **Explicit links.** In edit mode the user picks a table to link. Unlinked tables stay out of the spreadsheet.
+
+## Decisions (open to review)
+
+### D1. A link is a y11n local sheet
+
+y11n local sheets exist for exactly this: "data your app fetches for each viewer" (y11n README:682). The stored workbook keeps the sheet, its name, formats and `meta`. It never stores the sheet's cells (`getWorkbook()` omits them, `y11n-spreadsheet.ts:1894`). The host supplies the cells through `loadWorkbook(workbook, { sheetCells: { [sheetId]: cells } })` at load and `replaceSheetData(sheetId, cells, size)` later. `replaceSheetData` recalculates the formulas that read the sheet, emits nothing, and works while the grid is read-only (`:2117-2175`).
+
+A linked sheet carries `local: true` and `meta: { "mahresources": { "tableBlockId": <id> } }`. The link is the table's block id. Positions change on reorder, and tables have no names.
+
+What this changes in ADR 0013 goes in a new ADR 0014 (Work 1). ADR 0013 says a spreadsheet "belongs to its Note alone: no entity reads", and its validator rejects local sheets. After this change a spreadsheet still reads nothing outside its Note. A query-backed table's sheet shows exactly what that table shows the same viewer: its saved SQL runs as the viewer, and a subtree-confined viewer gets no rows (`RunReadOnlyQuery` refuses every scoped principal, `application_context/query_context.go:32-41`). On a share page, it shows what the share page already shows.
+
+**The workbook never holds linked values.** The cells are not stored (above). Two other paths could copy them, and both are closed. A filter stores the values it keeps (`y11n-spreadsheet.ts:7502-7512`, `workbook-codec.ts:46-53`), so linked sheets cannot be filtered (D5), and the validator rejects a `filter` on a local sheet (D2). A linked sheet's stored size would follow its data, so the stored size is normalized (D4). A user who types a value they read in a linked sheet into another cell, or filters a formula column of another sheet, stores it the way any typed value is stored. That is the author's choice, not a copy the host makes.
+
+### D2. Content rules (Go validator)
+
+`models/block_types/spreadsheet.go` (`:171-181`) changes the local-sheet rule. Keys are read by exact name, as now.
+
+- `local: true` is allowed only on a sheet whose `meta.mahresources.tableBlockId` is a whole number from 1 to 2^53−1. Any other local sheet is still rejected, with a message that names the rule.
+- A local sheet's `cells` must be absent or `{}`. `getWorkbook()` writes `{}` (agent finding 6), and y11n ignores stored cells when the host supplies `sheetCells`, so cells stored there would be dead data.
+- A local sheet may not have a `filter`, because a filter stores cell values (D1).
+- The validator cannot check that the id is a table block of the same Note, because a block type validates content with no database (`ValidateContent`). It does not need to: both readers resolve the id only among the Note's own blocks (D4, D6), so a link to another note's block, a deleted block or a non-table block reads nothing.
+
+### D3. How a table becomes cells
+
+One function in the main bundle, `src/components/linkedTables.js` `tableToSheetCells(table, literalCell)`, used by the note page and the share page. `literalCell` is y11n's own helper for writing host data into cells so it reads back exactly (y11n README:1206-1216). It is passed in from the lazily loaded module (the `standalone` entry exports it), so the main bundle imports nothing from y11n. `table` is `{ columns: [{id, label}], rows: [{[colId]: value}] }`, the shape both manual content (after the legacy-array normalization `blockTable.js:116-135` and `share_server.go:521` already apply) and query data (`block_api_handlers.go:395-417`) take.
+
+- Row 0 is the column labels, each through `literalCell`, so a label always stays text. Each data row follows, in stored order. The table's view sort (`state.sortColumn`) is ignored, because it is a display preference and formulas such as `INDEX` would shift with it.
+- Only the table's declared columns are read, in their order. Keys a row has beyond them are ignored, as both table renderers ignore them (`sharedBlock.tpl:78-98`). The sheet is `rows + 1` rows by `max(1, columns)` columns, and that size goes with the cells (D4).
+- **Manual cells are read as if typed into a cell, except formulas.** Table cells are strings, and `"1200"` must be a number for `SUM` to work. y11n's `coerceValue` (`formula-engine.ts:2117-2133`) turns numeric text into a number, `TRUE`/`FALSE` into booleans and error codes into errors. So a manual string is stored as its `rawValue` unchanged, except one starting with `=`, which would be evaluated: it goes through `literalCell` and becomes the text formula `="…"`. A table cell can never run a formula. A manual value that is not a string (the table validator allows any JSON, `models/block_types/table.go:10-16`) is treated like a query value.
+- **Query values keep their JSON type,** through `literalCell`. A number becomes a number, at the precision `JSON.parse` gave it: an integer above 2^53 has already been rounded. A boolean becomes `TRUE`/`FALSE`, and `null` an empty cell. A string stays text, `00123`, `TRUE` and `=A1` included. Error-code text such as `#N/A` reads as that error and shows the same text; that is y11n's one exception. An object or array is shown as its compact JSON text.
+- Empty strings are left out. A text cell longer than y11n's 8,192-character formula limit would no longer parse as a text formula (`parser.ts:385-411`). If it starts with `=` it shows `#VALUE!`; otherwise it is stored as is.
+- **Cap.** At most 250,000 cells per linked sheet, y11n's per-sheet limit (`workbook.ts:104-115`), which `sheetCells` is not checked against (agent finding 9). Rows past the cap are dropped, and the block says "‘Expenses’ shows the first N rows of its table." The share server applies the same cap before it embeds the rows (D7).
+
+### D4. Note page
+
+`blockSpreadsheet` gets the Note's table blocks from `blockEditor`. The template binds them reactively:
+
+```html
+x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"
+```
+
+`blocks` is updated by every table edit: `updateBlockContentDebounced` writes it at once (`blockEditor.js:687`), and `updateBlockContent` writes it when the save lands (`:755`). It is also updated on list reloads, adds and deletes. The component keeps the latest list outside Alpine's reactive state, as it does the grid.
+
+For each linked sheet, the component looks the id up in that list:
+
+- **A manual table** gives cells from its `content` straight away, optimistic edits included.
+- **A query table** gives cells from `GET /v1/note/block/table/query?blockId=<id>`, which runs the stored query with the stored parameters (`block_api_handlers.go:465-516`) as the viewer (`routes.go:708`, `scopedAPI`). The request carries no parameters of its own, because URL parameters override the stored ones (`:511-516`). It is fetched at mount and on `mah:block-saved` for that table (`blockEditor.js:772-774`), never on a `blocks[]` change. `blocks[]` changes as the user types a parameter, before the PUT (`:687`), so a fetch then would run the old stored parameters and never rerun. Each sheet has a generation counter, and unlinking, the table's deletion, a reload of the grid and `destroy()` advance it, so a late response is dropped. A failed fetch (a 403 for a scoped viewer, say) leaves the sheet empty and shows the reason. The table block's own Refresh button does not refresh the spreadsheet; reloading the page does. This is a stated limit.
+- **No table block with that id in this Note** gives an empty sheet and the message "The table linked as ‘Expenses’ is no longer in this note." No request is ever sent for an id that is not a table block of this Note. The endpoint checks only that the viewer can see the block (`application_context/block_context.go:163-173`), not that it belongs to this Note, so this check is the client's.
+
+**Applying cells.** The component calls `replaceSheetData(id, cells, size)` only when a sheet's key changes. The key is the canonical JSON of the cells and the size, so a table that gains an empty row counts as a change. `replaceSheetData` cancels a pending clipboard cut on the grid (`y11n-spreadsheet.ts:2146-2147`, `:10071-10085`), so a replacement waits for `grid.settle()` and coalesces with any that arrive meanwhile. After a replacement the block refits its height (`fitGridHeight`), because `replaceSheetData` emits no event the height follows (`spreadsheetLoader.js:117-123`).
+
+**Every load.** At mount, the manual tables' cells go to `loadWorkbook` as `sheetCells`, so formulas compute once with them, and query tables fill in when they arrive. Entering edit mode after a view-mode change reloads the stored workbook (`blockSpreadsheet.js:180-183`) with the current `sheetCells`. `createGrid` gains a `sheetCells` option. After every load the component protects the linked sheets (D5), before the mount's save baseline is taken (`:142`).
+
+**The stored size of a linked sheet.** `getWorkbook()` stores a local sheet's `rows` and `cols`, which follow its data. Stored as they are, every change to a table would change the snapshot. And a table that shrinks below a frozen pane or a column width makes the snapshot fail `parseWorkbook` (`workbook.ts:454-482`), so Done would fail. Before the parse gate (`blockSpreadsheet.js:240`) and before `comparable()`, the save path rewrites each linked sheet's stored size to the smallest size that holds its frozen panes and column widths: `rows = frozenRows + 1`, `cols = max(frozenCols + 1, highest colWidths index + 1)`, each at least 1. Frozen panes and widths stay as the user set them. When the sheet loads, `sheetCells` grows it to its data (`cells.ts:52-66`). The mount baseline is computed with the same rewrite.
+
+Data changes never save anything on their own: local cells are not in `getWorkbook()`, and the rewritten size does not depend on the data.
+
+### D5. Linked sheets are read-only
+
+y11n's local sheets are editable by default. Edits to them are kept only in the viewer's grid and are lost on the next `replaceSheetData` (agent finding 3). Per-cell `readOnly` does not lock empty cells (`:5968-5971`). So each linked sheet is protected with `setSheetProtection(name, { allowFilter: false })`, by name, which is the only form it takes (`y11n-spreadsheet.ts:1693`, `:3394-3402`). Every cell is then locked, including empty ones. Inserting or deleting rows and columns, editing conditional formats, sorting and filtering are refused. Filtering is refused because a filter stores the values it keeps (D1). The tab shows a lock and its accessible name ends in ", protected" (`y11n-sheet-tabs.ts:1192-1200`).
+
+- Protection is stored in the workbook (`workbook-codec.ts:52`) and fires `protection-change`, not `operation`.
+- After **every** load (mount, and the reload on entering edit mode), the component protects every linked sheet whose protection differs, for example one written through the API. At mount it does this before it computes the save baseline (`blockSpreadsheet.js:142`), so a mount never looks like an edit.
+- Renaming, moving and deleting a linked tab stay possible, and are saved, because they emit `operation` with `source: 'user'`. Deleting the tab removes the link. None of these, and no link, can be undone: y11n's programmatic `addSheet`, rename and removal take no undo step (`y11n-spreadsheet.ts:1587-1632`). Ctrl+Z right after linking undoes the edit made before the link and leaves the link in place. The docs say so.
+
+### D6. Linking in edit mode
+
+The spreadsheet block gets a "Link a table" control above the grid, shown in edit mode only. It sits inside the element that is `inert` while Done runs (`blockEditor.tpl:342`), and the action also returns at once while `_leavingEditMode` is set. Without both, a link could land after the spreadsheet's leave-edit hook had flushed, while Done still waited on another block (`blockEditor.js:373-416`). The control is a disclosure button that opens a list of buttons, one per table block of this Note that this workbook does not link yet. A table is labelled by its order among the Note's tables and its columns, for example "Table 2: Item, Month, Amount (12 rows)", or "Table 3: saved query" for a query table. With no unlinked table, or when the workbook's structure is protected (`protection.structure`, which blocks the user's tab actions but not a programmatic `addSheet`, `y11n-spreadsheet.ts:3930-3992`), the button is disabled and says why.
+
+Picking a table:
+
+1. `const name = grid.addSheet(name, { local: true, meta, activate: true })`. `addSheet` returns the sheet's **name** (`y11n-spreadsheet.ts:1587-1605`); its id comes from `grid.getSheetId(name)`. The default name is "Table N", made unique with y11n's name rules. The user renames it from the tab (double-click or F2), like any sheet.
+2. `replaceSheetData(id, cells, size)` and `setSheetProtection(name, { allowFilter: false })`. A query table's sheet starts empty and fills in when its fetch returns (D4).
+3. Count it as an edit. `addSheet` from code emits `operation` with `source: 'programmatic'`, which the save controller ignores (`blockSpreadsheet.js:208-209`, agent finding 4). So the component bumps `editRevision` and starts the debounce itself, through the same path `_onChange` uses.
+4. Focus moves to the grid, now showing the new sheet, and a polite status says "Linked Table 2 as the sheet ‘Table 2’." A refusal (past 64 sheets, `addSheet` throws) leaves focus on the button and shows y11n's message.
+
+Below the grid, in both modes, a short list names each linked sheet and its table ("Expenses: Table 2"), with the missing-table and truncation messages from D3 and D4. Screen-reader users get the link without having to infer it from a lock icon.
+
+### D7. Share page
+
+`server/share_server.go` already computes each table block's rows for the share page: manual content is normalized (`:740`), and query data is run as the share does today (`:748`, `application_context/block_reference_scope.go:85-111`). A second pass over the built blocks gives each spreadsheet block `TablesJSON`: `{ "<tableBlockId>": {columns, rows} }`, for each id its workbook links that is a table block of the same Note. It has no entry for any other id. Each row is projected to the table's declared column ids, and capped at 250,000 cells (D3). A manual row can hold keys no column declares (`models/block_types/table.go:10-16`), which the page never rendered and must not start shipping. `sharedBlock.tpl` renders it as `data-spreadsheet-tables="{{ block.TablesJSON }}"`, escaped the same way as `ContentJSON` (`:106`). `mountSharedSpreadsheets` converts it with `tableToSheetCells` into `sheetCells` and protects the linked sheets.
+
+**Disclosure.** Nothing new reaches the share page. The linked tables are blocks of the shared Note, and the page already shows exactly those columns and rows. A query table the share cannot run gives an empty sheet, as its table block shows no rows.
+
+### D8. Group export and import keep the links
+
+An archive's note blocks carry no ids (`archive/manifest.go:210-215`), and import creates new ones, so a link would point at nothing, or by chance at a different block.
+
+- `NoteBlockPayload` gains `SourceID uint json:"source_id,omitempty"`, written on export (`groupio/export_context.go:1670`). Older readers ignore the field, so `schema_version` stays 1. They do not ignore a linked sheet, though: their validator rejects `local: true` (`spreadsheet.go:171-181`), so an older version skips such a spreadsheet block on create, or refuses a replace (`apply_import.go:2795-2805`). Archives with linked spreadsheets therefore need this version or later to import. The docs say so.
+- On import (`groupio/apply_import.go:2085`, and the replace path at `:2689`), once a Note's blocks are created, each spreadsheet block's links are rewritten inside the same transaction. A link is rewritten to a new id only when its source id names exactly one block of that Note in the archive, that block is a `table`, and it was inserted (not skipped). Every other link (dangling at export, an archive older than this change, a duplicated or non-table source id, a skipped table) turns into an ordinary empty sheet: `local` and the link `meta` are removed, and the name stays, so formulas still find a sheet. Import never keeps an old id, which could happen to match a block on this instance.
+- The rewritten content is validated like any import.
+- Pre-existing, not changed here: a query table's `queryId` is copied verbatim into the archive (`export_context.go:1669-1675`), so on another instance it can name a different saved query. A linked sheet inherits this from its table.
+
+## Work
+
+Test-first: each Work's tests are written and seen failing before its code.
+
+### Work 1. ADR and validator (Go)
+
+- [ ] `docs/adr/0014-spreadsheet-links-table-blocks-as-local-sheets.md` (D1, D2, D5, D7, D8). `GLOSSARY.md`: "Linked sheet".
+- [ ] Red: `models/block_types/spreadsheet_test.go`. These pass: a local sheet with a link and `cells: {}`; one with no `cells`. These fail: a local sheet with no meta, with `tableBlockId` `0`, `-1`, `1.5`, `"3"` or `2^53`, with `TableBlockId` only, with `Mahresources` only, with cells, or with a `filter`. A non-local sheet with link meta passes, because it is an ordinary sheet carrying data.
+- [ ] Green: `spreadsheet.go`.
+
+### Work 2. Export and import (Go)
+
+- [ ] Red: `groupio/apply_import_blocks_test.go`. A note with a manual table and a spreadsheet linking it round-trips, and the imported link names the new table id. Under the replace policy, the same. A dangling link imports as a non-local sheet with the same name. So do a link to a source id that two blocks share, a link to a non-table block, and a link to a table skipped on import. An archive without `source_id` imports with its links turned into plain sheets.
+- [ ] Green: `archive/manifest.go`, `export_context.go`, `apply_import.go`.
+
+### Work 3. Conversion (JS)
+
+- [ ] Red: `src/components/linkedTables.test.ts` (Vitest). Cover labels as row 0, a label `TRUE` staying text; manual `"1200"` as a number; manual `"=1+1"` as text `=1+1`; `=a"b` read back exactly; query `"00123"`, `"TRUE"` and `"=x"` as text; query `12` as a number; `true` as TRUE; `null` and `""` left out; an object as its JSON text; a manual numeric value (API-written, not a string); a row key no column declares, ignored; legacy array rows; zero columns; an `=` text over 8,192 characters; the 250,000-cell cap and its row count. Values are checked against the real y11n engine (`HeadlessWorkbook` from `y11n-spreadsheet/engine`, which Vitest can import), not against a re-implementation.
+- [ ] Green: `src/components/linkedTables.js`.
+
+### Work 4. Note page (JS + template)
+
+- [ ] Red E2E: `e2e/tests/blocks/spreadsheet-linked-tables.spec.ts`:
+  - Link a manual table from the control. The tab appears with the table's rows, and `=SUM(Table1!C:C)` on Sheet1 shows the total. After reload, the link, the formula and the value are back. The stored content holds no table rows.
+  - Edit a cell in the table: the spreadsheet's total follows without a reload, in edit mode and after Done. Add and delete table rows: the sheet grows and shrinks, and the block's height follows.
+  - Shrinking: freeze two rows and widen column E on a linked sheet, then delete the table's rows and its last columns, edit Sheet1 and click Done. Done succeeds with one PUT, and the stored linked sheet has `rows: 3` and its width entry. Editing the table alone sends no PUT.
+  - A query-backed table links, and its sheet shows the query's rows. Changing its parameter refreshes the sheet with the new parameter's rows. The test holds the table's PUT, then releases it, and checks that the sheet waits for it. A subtree-confined user opening the note gets an empty linked sheet and the query's refusal message, and no row of the query.
+  - Typing into a linked sheet does nothing, the filter command is disabled there, and the tab's accessible name ends in ", protected". Renaming the tab persists (by F2), and formulas follow the rename. Deleting the tab removes the link, and the table is offered again.
+  - No linked value is stored: after linking, filtering Sheet1 and freezing the linked sheet, the stored content holds no value of the table, checked on the raw JSON.
+  - Delete the table block: the sheet empties and the missing-table message shows. A link whose id is a table of another Note, written through the API, sends no query request and shows the message. An API-written link without protection is protected after load, and still after a view-mode filter on Sheet1 followed by Edit Blocks.
+  - A table cell `=1+1` shows as the text `=1+1` in the sheet.
+  - Linking sends one PUT. Ctrl+Z after linking does not remove the link.
+  - A cut on Sheet1 whose clipboard write is held, while a table edit arrives: the replacement waits, and the paste after it moves the cut cells.
+  - A formula draft on Sheet1 picking a range on the linked tab survives a replacement of that tab.
+  - Done while a link click is attempted: the control is inert, and no sheet is added.
+  - Keyboard: the Link control opens, its options are reached by Tab, Escape closes it and returns focus to the button, and picking a table moves focus to the grid and announces the link. With every table linked the button is disabled and says why.
+- [ ] Vitest in `blockSpreadsheet.test.ts`, with a fake grid: `replaceSheetData` is called only when cells or size change, and waits for `settle()`; a stale query response is dropped after unlink, the table's deletion, a reload and `destroy()`; a query table refetches on `mah:block-saved` and not on a `blocks[]` change; no fetch happens for an id outside the list; linking bumps the revision and saves once; the snapshot's linked size is rewritten before the parse gate; mount protects unprotected linked sheets before the baseline, so a mount sends no PUT.
+- [ ] Green: `blockSpreadsheet.js`, `spreadsheetLoader.js` (`createGrid` `sheetCells`), and `blockEditor.tpl` (the effect, the control and the link list).
+- [ ] Axe: the existing spreadsheet a11y spec gains a note with a linked table, in both modes and with the control open.
+
+### Work 5. Share page
+
+- [ ] Red: a Go share-server test. `TablesJSON` holds a linked table of the same Note and leaves out an id that belongs to another Note. A manual row key no column declares is not in it. Values containing `"><script>` render escaped and decode back to the exact rows. A table over 250,000 cells is capped.
+- [ ] Red E2E in `note-sharing.spec.ts`: a shared note whose spreadsheet sums a linked manual table and a linked query table shows the computed totals, and the linked tab is protected.
+- [ ] Green: `share_server.go`, `sharedBlock.tpl`, `mountSharedSpreadsheets`.
+
+### Work 6. Docs
+
+- [ ] `docs-site/docs/user-guide/managing-notes.md`: linking a table, what the sheet holds, how values are read (D3), read-only, rename and unlink, and refresh limits.
+- [ ] `docs-site/docs/api/notes.md`: the local-sheet rule and the link `meta` shape.
+- [ ] `docs-site/docs/features/note-sharing.md`: linked sheets on share pages.
+- [ ] A separate agent checks every claim against the code.
+
+### Work 7. Verification
+
+- [ ] Baseline on this branch's start commit before Work 1: Go unit, browser E2E and CLI E2E, each read from its own exit code.
+- [ ] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, Postgres Go and E2E, Vitest, and `./scripts/css-scan-test.sh`.
+- [ ] pi review of this plan before Work 1, then of each Work as it lands.
+
+## Done when
+
+In edit mode a user can link any table block of the same Note, manual or query-backed, as a named, protected sheet. Formulas over it compute on the note page and the share page, and follow table edits without a reload. The stored workbook holds the link and never the rows. A table cell can never run a formula. A link resolves only to a table of its own Note. Links survive group export and import. Every suite is green on SQLite and Postgres, and the docs describe it.
+
+## Review history
+
+- **Round 1 (pi, gpt-6.2-sol high, 2026-12-04).** Ten findings. Accepted:
+  - Filters stored linked values. Linked sheets are now unfilterable, and the validator rejects a filter on a local sheet.
+  - A shrinking table broke `parseWorkbook` through frozen panes and widths. The stored size is now normalized.
+  - The scoped-guest test was wrong: saved SQL refuses every scoped principal.
+  - Query refetches read the configuration before it was saved. They now follow `mah:block-saved`.
+  - The link action could run during Done, and replacements cancelled a pending cut.
+  - `addSheet` returns a name, links are not undoable, and protection is reapplied after every load.
+  - Share rows are projected to their declared columns.
+  - Conversion of non-string, oversized and long-formula values.
+  - Focus and announcement after linking.
+  
+  Partly accepted: older readers reject linked sheets, which can't be fixed from this side, so it is documented. The `queryId` mismatch across instances is pre-existing and recorded.
