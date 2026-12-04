@@ -1,6 +1,7 @@
 package groupio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -2086,7 +2087,7 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 	if err != nil {
 		return err
 	}
-	if err := insertImportedBlocks(tx, n.Name, blocks, "create"); err != nil {
+	if err := s.insertImportedBlocks(tx, n.Name, np.Blocks, blocks, "create"); err != nil {
 		return err
 	}
 
@@ -2693,7 +2694,7 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	if err := tx.Where("note_id = ?", existing.ID).Delete(&models.NoteBlock{}).Error; err != nil {
 		return fmt.Errorf("delete existing blocks: %w", err)
 	}
-	if err := insertImportedBlocks(tx, np.Name, blocks, "create replaced"); err != nil {
+	if err := s.insertImportedBlocks(tx, np.Name, np.Blocks, blocks, "create replaced"); err != nil {
 		return err
 	}
 
@@ -2763,8 +2764,8 @@ func findGRTDef(defs []archive.GroupRelationTypeDef, exportID string) *archive.G
 //   - creating a note: skipped with a warning. There is nothing to protect, and
 //     failing would stop the apply after groups and resources are committed,
 //     rolling back every other note in the batch.
-func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]models.NoteBlock, error) {
-	rows := make([]models.NoteBlock, 0, len(blocks))
+func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]importedBlock, error) {
+	rows := make([]importedBlock, 0, len(blocks))
 	for _, bp := range blocks {
 		bt := block_types.GetBlockType(bp.Type)
 		if bt == nil {
@@ -2809,23 +2810,146 @@ func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archi
 				fmt.Sprintf("reset the state of block %q at position %s of note %q to its default: invalid state: %v", bp.Type, bp.Position, noteName, err))
 			state = bt.DefaultState()
 		}
-		rows = append(rows, models.NoteBlock{
+		rows = append(rows, importedBlock{payload: bp, row: models.NoteBlock{
 			NoteID:   noteID,
 			Type:     bp.Type,
 			Position: bp.Position,
 			Content:  types.JSON(content),
 			State:    types.JSON(state),
-		})
+		}})
 	}
 	return rows, nil
 }
 
-// insertImportedBlocks writes the rows importedBlocks built.
-func insertImportedBlocks(tx *gorm.DB, noteName string, rows []models.NoteBlock, verb string) error {
+// importedBlock is a block row to insert and the archive block it came from.
+type importedBlock struct {
+	payload archive.NoteBlockPayload
+	row     models.NoteBlock
+}
+
+// insertImportedBlocks writes the rows importedBlocks built, then rewrites the
+// links of their Spreadsheet blocks to the new ids of the Note's Table blocks.
+func (s *applyState) insertImportedBlocks(tx *gorm.DB, noteName string, payloads []archive.NoteBlockPayload, rows []importedBlock, verb string) error {
 	for i := range rows {
-		if err := tx.Create(&rows[i]).Error; err != nil {
-			return fmt.Errorf("%s note block (note %q, pos %s): %w", verb, noteName, rows[i].Position, err)
+		if err := tx.Create(&rows[i].row).Error; err != nil {
+			return fmt.Errorf("%s note block (note %q, pos %s): %w", verb, noteName, rows[i].row.Position, err)
 		}
 	}
+	return s.relinkImportedSpreadsheets(tx, noteName, payloads, rows)
+}
+
+// linkedTableIDs maps an archive block's source id to the id its block got
+// here, for each source id that exactly one archive block of the Note carries,
+// when that block is a Table block and was inserted. Any other link cannot be
+// trusted: an archive without source ids, a duplicated id, a link to another
+// block type, or a table that was skipped.
+func linkedTableIDs(payloads []archive.NoteBlockPayload, rows []importedBlock) map[uint]uint {
+	count := make(map[uint]int, len(payloads))
+	for _, p := range payloads {
+		if p.SourceID != 0 {
+			count[p.SourceID]++
+		}
+	}
+	ids := map[uint]uint{}
+	for _, r := range rows {
+		src := r.payload.SourceID
+		if src != 0 && count[src] == 1 && r.row.Type == "table" {
+			ids[src] = r.row.ID
+		}
+	}
+	return ids
+}
+
+// relinkImportedSpreadsheets rewrites every linked sheet of the inserted
+// Spreadsheet blocks (ADR 0014). A link to a table of the archive takes the
+// table's new id. Any other link becomes a plain sheet with the same name, so
+// formulas still find a sheet, and an old id can never name an unrelated block
+// here. If the new ids push a workbook past its size cap, all its links become
+// plain sheets, which only shortens it.
+func (s *applyState) relinkImportedSpreadsheets(tx *gorm.DB, noteName string, payloads []archive.NoteBlockPayload, rows []importedBlock) error {
+	var ids map[uint]uint
+	bt := block_types.GetBlockType("spreadsheet")
+	for i := range rows {
+		row := &rows[i].row
+		if row.Type != "spreadsheet" || bt == nil {
+			continue
+		}
+		if ids == nil {
+			ids = linkedTableIDs(payloads, rows)
+		}
+		content, plain, err := relinkWorkbook(row.Content, ids)
+		if err != nil {
+			return fmt.Errorf("rewrite the links of the spreadsheet block at position %s of note %q: %w", row.Position, noteName, err)
+		}
+		if content == nil {
+			continue
+		}
+		if bt.ValidateContent(content) != nil {
+			if content, plain, err = relinkWorkbook(row.Content, map[uint]uint{}); err != nil {
+				return fmt.Errorf("rewrite the links of the spreadsheet block at position %s of note %q: %w", row.Position, noteName, err)
+			}
+			if err := bt.ValidateContent(content); err != nil {
+				return fmt.Errorf("spreadsheet block at position %s of note %q: invalid content after rewriting its links: %w", row.Position, noteName, err)
+			}
+			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+				"turned %d linked sheet(s) of the spreadsheet block at position %s of note %q into plain sheets: the new table ids would push the workbook over its size cap",
+				plain, row.Position, noteName))
+		} else if plain > 0 {
+			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+				"turned %d linked sheet(s) of the spreadsheet block at position %s of note %q into plain sheets: the table they linked is not among the note's imported table blocks",
+				plain, row.Position, noteName))
+		}
+		if err := tx.Model(&models.NoteBlock{}).Where("id = ?", row.ID).Update("content", types.JSON(content)).Error; err != nil {
+			return fmt.Errorf("rewrite the links of the spreadsheet block at position %s of note %q: %w", row.Position, noteName, err)
+		}
+		row.Content = types.JSON(content)
+	}
 	return nil
+}
+
+// relinkWorkbook rewrites the linked sheets of a workbook: a sheet with local
+// true whose meta.mahresources.tableBlockId is a key of ids takes the new id,
+// and every other local sheet loses local, its link and its protection. It
+// returns nil when the workbook has no local sheet, and how many sheets became
+// plain. Keys are read by exact name, as the validator and y11n read them.
+func relinkWorkbook(content []byte, ids map[uint]uint) ([]byte, int, error) {
+	dec := json.NewDecoder(bytes.NewReader(content))
+	dec.UseNumber()
+	var wb map[string]any
+	if err := dec.Decode(&wb); err != nil {
+		return nil, 0, err
+	}
+	sheets, _ := wb["sheets"].([]any)
+	found, plain := false, 0
+	for _, raw := range sheets {
+		sheet, ok := raw.(map[string]any)
+		if !ok || sheet["local"] != true {
+			continue
+		}
+		found = true
+		meta, _ := sheet["meta"].(map[string]any)
+		mah, _ := meta["mahresources"].(map[string]any)
+		if n, ok := mah["tableBlockId"].(json.Number); ok {
+			if f, err := n.Float64(); err == nil && f >= 1 && f == float64(uint(f)) {
+				if id, ok := ids[uint(f)]; ok {
+					mah["tableBlockId"] = id
+					continue
+				}
+			}
+		}
+		delete(sheet, "local")
+		delete(sheet, "protection")
+		if meta != nil {
+			delete(meta, "mahresources")
+			if len(meta) == 0 {
+				delete(sheet, "meta")
+			}
+		}
+		plain++
+	}
+	if !found {
+		return nil, 0, nil
+	}
+	out, err := json.Marshal(wb)
+	return out, plain, err
 }

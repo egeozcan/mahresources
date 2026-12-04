@@ -191,7 +191,8 @@ func (SpreadsheetBlockType) ValidateContent(content json.RawMessage) error {
 }
 
 // spreadsheetMaxBlockID is 2^53 - 1, the largest id JavaScript reads exactly.
-const spreadsheetMaxBlockID = 1<<53 - 1
+// It is typed so the build holds where int is 32 bits.
+const spreadsheetMaxBlockID int64 = 1<<53 - 1
 
 // linkedSheetLayoutKeys are the members a linked sheet may not store. A filter
 // stores the values it keeps, which would copy table rows into the workbook,
@@ -212,7 +213,7 @@ func validateLinkedSheet(path string, sheet map[string]json.RawMessage, rows, co
 		return linkRule
 	}
 	id, ok := spreadsheetNumber(mah["tableBlockId"])
-	if !ok || id < 1 || id > spreadsheetMaxBlockID || id != float64(int64(id)) {
+	if !ok || id < 1 || id > float64(spreadsheetMaxBlockID) || id != float64(int64(id)) {
 		return linkRule
 	}
 	if raw, present := sheet["cells"]; present {

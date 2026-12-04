@@ -206,8 +206,12 @@ type NotePayload struct {
 }
 
 // NoteBlockPayload preserves position as a string (fractional indexing); the
-// importer recreates blocks ordered by Position ASC.
+// importer recreates blocks ordered by Position ASC. SourceID is the block's id
+// on the exporting instance, so import can rewrite a Spreadsheet block's links
+// to the Table blocks of its Note (ADR 0014). Archives written before it have
+// none.
 type NoteBlockPayload struct {
+	SourceID uint           `json:"source_id,omitempty"`
 	Type     string         `json:"type"`
 	Position string         `json:"position"`
 	Content  map[string]any `json:"content"`

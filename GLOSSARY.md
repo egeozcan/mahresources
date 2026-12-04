@@ -27,7 +27,7 @@ One named page of a Spreadsheet block. Formulas may refer to cells on other Shee
 _Avoid_: Worksheet, tab, page
 
 **Linked sheet**:
-A read-only Sheet that shows a Table block of the same Note: the table's column labels in its first row, then its rows. The workbook stores only the link, never the rows, which are read from the table each time the block renders. Formulas reach the table through this Sheet.
+A read-only Sheet that shows a Table block of the same Note: the table's column labels in its first row, then its rows. The workbook stores only the link for it, never the table's rows, which are read from the table each time the block renders. Formulas reach the table through this Sheet.
 _Avoid_: Table sheet, imported sheet, copy
 
 **Query Text**:

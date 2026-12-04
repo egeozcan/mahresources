@@ -107,7 +107,7 @@ Below the grid, in both modes, a short list names each linked sheet and its tabl
 An archive's note blocks carry no ids (`archive/manifest.go:210-215`), and import creates new ones, so a link would point at nothing, or by chance at a different block.
 
 - `NoteBlockPayload` gains `SourceID uint json:"source_id,omitempty"`, written on export (`groupio/export_context.go:1670`). Older readers ignore the field, so `schema_version` stays 1. They do not ignore a linked sheet, though: their validator rejects `local: true` (`spreadsheet.go:171-181`), so an older version skips such a spreadsheet block on create, or refuses a replace (`apply_import.go:2795-2805`). Archives with linked spreadsheets therefore need this version or later to import. The docs say so.
-- On import (`groupio/apply_import.go:2085`, and the replace path at `:2689`), once a Note's blocks are created, each spreadsheet block's links are rewritten inside the same transaction. A link is rewritten to a new id only when its source id names exactly one block of that Note in the archive, that block is a `table`, and it was inserted (not skipped). Every other link (dangling at export, an archive older than this change, a duplicated or non-table source id, a skipped table) turns into an ordinary empty sheet: `local` and the link `meta` are removed, and the name stays, so formulas still find a sheet. Import never keeps an old id, which could happen to match a block on this instance.
+- On import (`groupio/apply_import.go:2085`, and the replace path at `:2689`), once a Note's blocks are created, each spreadsheet block's links are rewritten inside the same transaction. A link is rewritten to a new id only when its source id names exactly one block of that Note in the archive, that block is a `table`, and it was inserted (not skipped). Every other link (dangling at export, an archive older than this change, a duplicated or non-table source id, a skipped table) turns into an ordinary empty sheet: `local`, the link `meta` and its protection are removed, and the name stays, so formulas still find a sheet. The import warns about each block whose links it turned into plain sheets. Import never keeps an old id, which could happen to match a block on this instance.
 - The rewritten content is validated like any import. A rewrite can lengthen it (id `1` becomes `100`), so a workbook exported at exactly 1 MiB could fail the cap. If the rewritten content fails validation on size alone, that block's links are turned into plain sheets instead, which only shortens it, and the import reports it.
 - Pre-existing, not changed here: a query table's `queryId` is copied verbatim into the archive (`export_context.go:1669-1675`), so on another instance it can name a different saved query. A linked sheet inherits this from its table.
 
@@ -127,10 +127,10 @@ Test-first: each Work's tests are written and seen failing before its code.
 
 ### Work 2. Export and import (Go)
 
-- [ ] Red: `groupio/apply_import_blocks_test.go`. A note with a manual table and a spreadsheet linking it round-trips, and the imported link names the new table id. Under the replace policy, the same. A dangling link imports as a non-local sheet with the same name. So do a link to a source id that two blocks share, a link to a non-table block, and a link to a table skipped on import. An archive without `source_id` imports with its links turned into plain sheets.
-- [ ] Green: `archive/manifest.go`, `export_context.go`, `apply_import.go`.
-- [ ] Red, then green (D9): a `block_api_handlers` test in which the table query endpoint for `SELECT 1e999 AS a, 42 AS b` returns `Infinity` and `42`, and a Postgres test for `DATE '10000-01-01'`.
-- [ ] Import: a workbook at the 1 MiB cap whose remap lengthens it imports with its links as plain sheets and a report entry.
+- [x] Red: `groupio/apply_import_linked_sheets_test.go`. A note with a manual table and a spreadsheet linking it round-trips, and the imported link names the new table id. Under the replace policy, the same. A dangling link imports as a non-local sheet with the same name. So do a link to a source id that two blocks share, a link to a non-table block, and a link to a table skipped on import. An archive without `source_id` imports with its links turned into plain sheets.
+- [x] Green: `archive/manifest.go`, `export_context.go`, `apply_import.go`.
+- [x] Red, then green (D9): a `block_api_handlers` test in which the table query endpoint for `SELECT 1e999 AS a, 42 AS b` returns `Infinity` and `42`, and a Postgres test for `DATE '10000-01-01'`.
+- [x] Import: a workbook at the 1 MiB cap whose remap lengthens it imports with its links as plain sheets and a report entry.
 
 ### Work 3. Conversion (JS)
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -440,6 +441,26 @@ func tableBlockDisplayValue(value any) any {
 		// path anyway; doing it here means the shared page shows the same thing
 		// instead of a rendered byte slice.
 		return base64.StdEncoding.EncodeToString(v)
+	case float64:
+		// JSON has no infinity or NaN, and the encoder's error would leave the
+		// whole response empty. They read as JavaScript prints them.
+		switch {
+		case math.IsInf(v, 1):
+			return "Infinity"
+		case math.IsInf(v, -1):
+			return "-Infinity"
+		case math.IsNaN(v):
+			return "NaN"
+		}
+		return v
+	case time.Time:
+		// time.Time.MarshalJSON refuses years outside 0 to 9999 (Postgres
+		// allows DATE '10000-01-01'), with the same effect. Such a time reads
+		// as its String() text, which is how the share page prints it.
+		if v.Year() < 0 || v.Year() > 9999 {
+			return v.String()
+		}
+		return v
 	default:
 		return value
 	}
