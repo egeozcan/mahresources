@@ -446,7 +446,11 @@ test.describe('Spreadsheet block', () => {
       await page.keyboard.type('=');
       await grid.locator('y11n-sheet-tabs [role="tab"]', { hasText: 'Sheet2' }).click();
       await cellOf(grid, 0, 0).click();
-      await doneButton(page).click();
+      await expect(grid.locator('#editor')).toHaveValue('=Sheet2!A1');
+      // Focus goes to Done from the sheet tabs, where a reference is picked: the editor's blur keeps the edit open
+      await grid.locator('y11n-sheet-tabs [role="tab"]', { hasText: 'Sheet2' }).focus();
+      await doneButton(page).focus();
+      await page.keyboard.press('Enter');
       await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
       expect((await stored(apiClient, blockIds[0])).sheets[0].cells['0:0']?.rawValue).toBe('=Sheet2!A1');
     });
@@ -605,6 +609,138 @@ test.describe('Spreadsheet block', () => {
     });
   });
 
+  test.describe('progressive pastes and other blocks', () => {
+    /** Hold every animation frame from now on, until released */
+    const holdFrames = (page: Page) =>
+      page.evaluate(() => {
+        const w = window as any;
+        const original = window.requestAnimationFrame.bind(window);
+        w.__heldFrames = [];
+        window.requestAnimationFrame = (cb: FrameRequestCallback) => (w.__heldFrames.push(cb), 0);
+        w.__releaseFrames = () => {
+          window.requestAnimationFrame = original;
+          for (const cb of w.__heldFrames.splice(0)) original(cb);
+        };
+      });
+    const releaseFrames = (page: Page) => page.evaluate(() => (window as any).__releaseFrames());
+    const lines = Array.from({ length: 600 }, (_, i) => `v${i}`).join('\n');
+
+    test('Done during a paste of 600 cells waits for its last frame and saves it whole', async ({ page, apiClient }) => {
+      const { noteId, blockIds } = await noteWith(apiClient, workbook([{ rows: 700, cols: 2 }]));
+      await open(page, noteId);
+      await editBlocks(page);
+      const puts = recordPuts(page, blockIds[0]);
+      await page.evaluate((t) => navigator.clipboard.writeText(t), lines);
+      const grid = gridOf(page);
+      await cellOf(grid, 0, 0).click();
+      await holdFrames(page);
+      await page.keyboard.press('ControlOrMeta+v');
+      await expect.poll(() => page.evaluate(() => (window as any).__heldFrames.length)).toBeGreaterThan(0);
+      await doneButton(page).click();
+      await page.waitForTimeout(800);
+      await expect(doneButton(page)).toBeVisible();
+      expect(puts).toHaveLength(0);
+      await releaseFrames(page);
+      await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
+      expect(puts).toHaveLength(1);
+      const cells = (await stored(apiClient, blockIds[0])).sheets[0].cells;
+      expect([cells['0:0']?.rawValue, cells['599:0']?.rawValue]).toEqual(['v0', 'v599']);
+    });
+
+    test('an autosave due while a paste is between frames waits for the paste', async ({ page, apiClient }) => {
+      const { noteId, blockIds } = await noteWith(apiClient, workbook([{ rows: 700, cols: 2 }]));
+      await open(page, noteId);
+      await editBlocks(page);
+      const puts = recordPuts(page, blockIds[0]);
+      const grid = gridOf(page);
+      // An ordinary edit first, so a debounce is pending when the paste starts
+      await typeIn(grid, 0, 1, 'edit');
+      await page.evaluate((t) => navigator.clipboard.writeText(t), lines);
+      await cellOf(grid, 0, 0).click();
+      await holdFrames(page);
+      await page.keyboard.press('ControlOrMeta+v');
+      await page.waitForTimeout(1200);
+      expect(puts).toHaveLength(0);
+      await releaseFrames(page);
+      await expect.poll(() => puts.length).toBe(1);
+      const body = JSON.parse(puts[0].postData()!);
+      expect([body.content.sheets[0].cells['0:1']?.rawValue, body.content.sheets[0].cells['599:0']?.rawValue]).toEqual(['edit', 'v599']);
+    });
+
+    test('pagehide during a paste between frames sends nothing', async ({ page, apiClient }) => {
+      const { noteId, blockIds } = await noteWith(apiClient, workbook([{ rows: 700, cols: 2 }]));
+      await open(page, noteId);
+      await editBlocks(page);
+      const puts = recordPuts(page, blockIds[0]);
+      const grid = gridOf(page);
+      await typeIn(grid, 0, 1, 'edit');
+      await page.evaluate((t) => navigator.clipboard.writeText(t), lines);
+      await cellOf(grid, 0, 0).click();
+      await holdFrames(page);
+      await page.keyboard.press('ControlOrMeta+v');
+      await expect.poll(() => page.evaluate(() => (window as any).__heldFrames.length)).toBeGreaterThan(0);
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+      await page.waitForTimeout(300);
+      expect(puts).toHaveLength(0);
+      await releaseFrames(page);
+    });
+
+    test("a text block's failed save leaves the grid locked until its own save is done", async ({ page, apiClient }) => {
+      const { noteId, blockIds } = await noteWith(apiClient, workbook([{}]));
+      const text = await apiClient.createBlock(noteId, 'text', 'a', { text: 'hello' });
+      await open(page, noteId);
+      await editBlocks(page);
+      await page.route(`**/v1/note/block?id=${text.id}&*`, (route) =>
+        route.request().method() === 'PUT'
+          ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"text failed"}' })
+          : route.continue()
+      );
+      await page.evaluate(() => {
+        const w = window as any;
+        navigator.clipboard.readText = () => new Promise((resolve) => (w.__releaseClipboard = () => resolve('pasted')));
+      });
+      const grid = gridOf(page);
+      await cellOf(grid, 0, 0).click();
+      await page.keyboard.press('ControlOrMeta+v');
+      await page.locator(`[data-block-id="${text.id}"] .cm-content`).click();
+      await page.keyboard.type(' there');
+      await doneButton(page).click();
+      await expect(page.locator('[role="alert"]').filter({ hasText: 'text failed' })).toBeVisible();
+      await expect(page.locator('[data-spreadsheet-host]')).toHaveAttribute('inert', /.*/);
+      await page.evaluate(() => (window as any).__releaseClipboard());
+      await expect(page.locator('[data-spreadsheet-host]')).not.toHaveAttribute('inert', /.*/);
+      await expect(doneButton(page)).toBeVisible();
+      expect((await stored(apiClient, blockIds[0])).sheets[0].cells['0:0']?.rawValue).toBe('pasted');
+    });
+
+    test("reapplying an unchanged filter sends nothing, so another tab's save stands", async ({ page, apiClient }) => {
+      const content = workbook([
+        {
+          cells: { '0:0': { rawValue: 'Fruit' }, '1:0': { rawValue: 'apple' }, '2:0': { rawValue: 'pear' } },
+          filter: { range: { start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, columns: [{ col: 0, values: ['apple', 'pear'] }] },
+        },
+      ]);
+      const { noteId, blockIds } = await noteWith(apiClient, content);
+      await open(page, noteId);
+      await editBlocks(page);
+      const grid = gridOf(page);
+      const saved = putFor(page, blockIds[0]);
+      // The row no longer matches; edits do not re-filter
+      await typeIn(grid, 2, 0, 'plum');
+      await saved;
+      const elsewhere = JSON.parse(JSON.stringify(await stored(apiClient, blockIds[0])));
+      elsewhere.sheets[0].cells['3:0'] = { rawValue: 'from another tab' };
+      await apiClient.updateBlockContent(blockIds[0], elsewhere);
+      const puts = recordPuts(page, blockIds[0]);
+      await cellOf(grid, 1, 0).click();
+      await page.keyboard.press('Control+Alt+l');
+      await expect(cellOf(grid, 2, 0)).toHaveCount(0);
+      await page.waitForTimeout(1000);
+      expect(puts).toHaveLength(0);
+      expect((await stored(apiClient, blockIds[0])).sheets[0].cells['3:0']?.rawValue).toBe('from another tab');
+    });
+  });
+
   test.describe('view mode', () => {
     test('typing does nothing, there is no toolbar, and a filter is never saved', async ({ page, apiClient }) => {
       const content = workbook([
@@ -637,6 +773,32 @@ test.describe('Spreadsheet block', () => {
       await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
       expect(puts).toHaveLength(0);
       expect((await stored(apiClient, blockIds[0])).sheets[0].filter.columns).toEqual([]);
+    });
+
+    test('a filter on a second sheet in view mode: entering edit mode shows the first sheet at its height', async ({ page, apiClient }) => {
+      const { noteId } = await noteWith(
+        apiClient,
+        workbook([
+          { rows: 3, cols: 2 },
+          {
+            rows: 12,
+            cols: 2,
+            cells: { '0:0': { rawValue: 'K' }, '1:0': { rawValue: 'x' }, '2:0': { rawValue: 'y' } },
+            filter: { range: { start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, columns: [] },
+          },
+        ])
+      );
+      await open(page, noteId);
+      const grid = gridOf(page);
+      const first = (await grid.boundingBox())!.height;
+      await grid.locator('y11n-sheet-tabs [role="tab"]', { hasText: 'Sheet2' }).click();
+      await expect.poll(async () => (await grid.boundingBox())!.height).toBeGreaterThan(first + 100);
+      await cellOf(grid, 0, 0).locator('.ls-filter-button').click();
+      await grid.locator('.ls-filter-menu').getByRole('checkbox', { name: 'y' }).uncheck();
+      await grid.locator('.ls-filter-menu').getByRole('button', { name: 'OK' }).click();
+      await editBlocks(page);
+      await expect(grid.locator('y11n-sheet-tabs [role="tab"][aria-selected="true"]')).toHaveText('Sheet1');
+      await expect.poll(async () => (await grid.boundingBox())!.height).toBeCloseTo(first, 0);
     });
 
     test('a resize started in view mode and released after Edit Blocks changes nothing', async ({ page, apiClient }) => {
