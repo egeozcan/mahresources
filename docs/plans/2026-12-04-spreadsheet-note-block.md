@@ -258,9 +258,9 @@ Accessibility (`e2e/tests/accessibility/`):
 ### Work 8. Verification
 
 - [x] Baseline before Work 1: Go unit, browser E2E and CLI E2E on `master`, recording what already fails.
-- [ ] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, and the Postgres runs (`go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`, `npm run test:with-server:postgres`), each read from its own exit code.
-- [ ] `./scripts/css-scan-test.sh` passes.
-- [ ] pi review of this plan before Work 1, and of each Work as it lands.
+- [x] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, and the Postgres runs (`go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`, `npm run test:with-server:postgres`), each read from its own exit code.
+- [x] `./scripts/css-scan-test.sh` passes.
+- [x] pi review of this plan before Work 1, and of each Work as it lands.
 
 ## Done when
 
@@ -290,4 +290,27 @@ A spreadsheet block can be added, edited with formulas across Sheets, reloaded w
 
 ## Review
 
-To be written when the work is done.
+**State (2026-12-04).** Implemented on `feat/spreadsheet-block`. Everything is committed except `package.json` and `package-lock.json`, which point at the packed y11n 2.2.0 candidate (`../y11n-release-candidates/y11n-spreadsheet-2.2.0.tgz`). The last step is the publish: merge y11n's `release/2.2.0`, `npm publish` (needs the owner's OTP), then `npm install y11n-spreadsheet@2.2.0 --save-exact` here, rerun the spreadsheet specs and commit the pin. Until then a fresh clone cannot build.
+
+**Verification**, all on the final commit, each read from its own exit code:
+- `go test --tags 'json1 fts5' ./...`: pass. Postgres: `go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`: pass.
+- `cd e2e && npm run test:with-server:all`: 3,111 passed, 5 skipped, none flaky.
+- Postgres E2E: the spreadsheet, sharing, accessibility and CLI note-block specs, 73 passed. The full Postgres suite, run once mid-way, failed only `mr query run`, `run-by-name` and `schema` doctests and `phase3-sweeps` "Queries: the first item is within one viewport"; all four fail the same way on `master` with Postgres.
+- Vitest 2,650+ (incl. 61 for this block), `./scripts/css-scan-test.sh`, `./mr docs lint`, the CLI doctests: pass.
+- y11n: 3,895 unit tests (the timing-based `engine-scaling` test fails under machine load, as it did on 2.1.0, and passes alone), 406 E2E, 39 Storybook axe specs.
+
+**How the plan changed while building.**
+- D4 listens to `operation` and `filter-change` instead of twelve events (AutoSum emits neither `cell-change` nor `data-change`); `protection-change` is not listened to, because only programmatic calls change protection.
+- A save compares a canonical form of the snapshot (keys sorted, filter values as a set) with the grid's own snapshot of the stored workbook taken at mount, and sends nothing when they match. That stops a no-op event (a reapplied filter, a clear-and-undo, an API workbook without empty `cells`) from overwriting another tab's newer save.
+- Done commits an open edit again after `settle()`: y11n leaves an edit open while a large paste is applied, because the write would be refused.
+- A failed save is retried only when an edit was made while it ran; otherwise the next edit or Done retries.
+- Spreadsheet cards no longer clip (`overflow-hidden` dropped for them): the toolbar's menus open past the card.
+- D5 as built: canonical cell keys, y11n's sheet-id syntax, `version` exactly 1, JavaScript's exact case folding for sheet names (final sigma across case-ignorable characters, Other_Uppercase, `İ` to `i` + U+0307), and the 1 MiB measured at the longer of the exact and the float64 re-encoding (issue #194). `PUT /v1/note/block` drains a bounded body.
+- Work 0 grew beyond the plan: a range-read and array-arithmetic cap, a spill cap of 250,000 cells, conditional-format budgets, and Enter, Tab, blur and formula-bar commits that wait for a large paste.
+
+**Reviews after the plan.** y11n's diff had six pi rounds (its `docs/plans/2026-12-04-release-2.2.0.md` records them); this branch's implementation had three. Every accepted finding has a test that was run against the code before its fix and failed there. A Sonnet agent checked the docs against the code; its three corrections are in.
+
+**Not done, or narrowed.**
+- Work 5's 200% zoom case is not tested (375px is). The "block added during Done" case is tested as an add whose request is held, not one completing exactly during the flush.
+- Residual y11n costs are documented in its README ("Saving as the user works"): one built-in call can overrun the budget; a workbook of many full-height filtered sheets takes tens of milliseconds per sheet to load; `#BUSY!` values are provisional until the next change.
+- Pre-existing and out of scope: issue #194 (float64 in group export/import); `blockEditor.tpl:2` embeds block JSON as an object literal, so a `__proto__` key in any block's content becomes a prototype setter (not filed).
