@@ -290,7 +290,7 @@ A spreadsheet block can be added, edited with formulas across Sheets, reloaded w
 
 ## Review
 
-**State (2026-12-04).** Implemented on `feat/spreadsheet-block`. Everything is committed except `package.json` and `package-lock.json`, which point at the packed y11n 2.2.0 candidate (`../y11n-release-candidates/y11n-spreadsheet-2.2.0.tgz`). The last step is the publish: merge y11n's `release/2.2.0`, `npm publish` (needs the owner's OTP), then `npm install y11n-spreadsheet@2.2.0 --save-exact` here, rerun the spreadsheet specs and commit the pin. Until then a fresh clone cannot build.
+**State (2026-12-04).** Done. y11n-spreadsheet 2.2.0 was published to npm (its `main` and tag `v2.2.0` pushed); the published tarball's shasum (`93907c17`) equals the candidate every test here ran against. `package.json` pins `2.2.0` exactly, and after a clean `npm ci` the build, the block's 62 Vitest tests and the 57 spreadsheet, sharing and accessibility E2E tests pass.
 
 **Verification**, all on the final commit, each read from its own exit code:
 - `go test --tags 'json1 fts5' ./...`: pass. Postgres: `go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`: pass.
