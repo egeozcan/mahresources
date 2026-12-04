@@ -201,8 +201,11 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
     const table = tableById(entry.tableId);
     if (!table || (!isQueryTable(table) && entry.kind === 'query')) {
       // Gone, or no longer a query: a response still coming is for a table that is not there
-      if (entry.inFlight) entry.gen++;
-      entry.inFlight = null;
+      if (entry.inFlight) {
+        entry.gen++;
+        entry.inFlight = null;
+        notifyFetches();
+      }
       entry.query = null;
       entry.error = '';
     }
@@ -311,25 +314,32 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       return;
     }
     replacing = (async () => {
-      do {
-        replaceAgain = false;
-        await grid.settle();
-        if (destroyed) return;
-        const present = new Set(grid.getSheetInfo().map((s) => s.id));
-        let changed = false;
-        for (const [id, entry] of links) {
-          if (!present.has(id) || !entry.result) continue;
-          const key = cellsKey(entry.result);
-          if (key === entry.appliedKey) continue;
-          grid.replaceSheetData(id, copyCells(entry.result.cells), entry.result.size);
-          entry.appliedKey = key;
-          changed = true;
-        }
-        if (changed) deps.refit(grid);
-      } while (replaceAgain);
-    })().finally(() => {
-      replacing = null;
-    });
+      try {
+        await replaceUntilCurrent();
+      } finally {
+        // Cleared in the same task as the last check, so no refresh falls between
+        replacing = null;
+      }
+    })();
+  }
+
+  async function replaceUntilCurrent() {
+    do {
+      replaceAgain = false;
+      await grid.settle();
+      if (destroyed) return;
+      const present = new Set(grid.getSheetInfo().map((s) => s.id));
+      let changed = false;
+      for (const [id, entry] of links) {
+        if (!present.has(id) || !entry.result) continue;
+        const key = cellsKey(entry.result);
+        if (key === entry.appliedKey) continue;
+        grid.replaceSheetData(id, copyCells(entry.result.cells), entry.result.size);
+        entry.appliedKey = key;
+        changed = true;
+      }
+      if (changed) deps.refit(grid);
+    } while (replaceAgain);
   }
 
   /** Recompute every linked sheet, give the grid what changed, and update the list */

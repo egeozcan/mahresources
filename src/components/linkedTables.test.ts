@@ -129,6 +129,13 @@ describe('tableToSheetCells', () => {
     expect(read(t, 'B2')).toMatchObject({ value: 'shown' });
   });
 
+  it('resolves a duplicate column id over every column, also past the column cap', () => {
+    const columns = Array.from({ length: MAX_LINKED_COLUMNS + 1 }, (_, i) => ({ id: i === 0 || i === MAX_LINKED_COLUMNS ? 'a' : `c${i}`, label: 'x' }));
+    const row = Array.from({ length: MAX_LINKED_COLUMNS + 1 }, (_, i) => (i === 0 ? 'hidden' : i === MAX_LINKED_COLUMNS ? 'shown' : ''));
+    const r = tableToSheetCells({ columns, rows: [row] }, y11n);
+    expect(r.cells.get('1:0').rawValue).toBe('shown');
+  });
+
   it('reads a share payload: label columns and array rows', () => {
     const t = { kind: 'query', columns: ['code', 'n'], rows: [['00123', 42]] };
     expect(read(t, 'A1')).toMatchObject({ value: 'code' });
@@ -146,6 +153,7 @@ describe('tableToSheetCells', () => {
     const text = '=' + '"'.repeat(5000);
     expect(literalCell(text).rawValue.length).toBeGreaterThan(8193);
     expect(read(manual([{ a: text }]), 'A2')).toMatchObject({ type: 'error', display: '#VALUE!' });
+    expect(read(manual([{ a: '=' + 'x'.repeat(8189) }]), 'A2')).toMatchObject({ type: 'error', display: '#VALUE!' });
     const short = '=' + '"'.repeat(4000);
     expect(read(manual([{ a: short }]), 'A2')).toMatchObject({ type: 'text', value: short });
   });

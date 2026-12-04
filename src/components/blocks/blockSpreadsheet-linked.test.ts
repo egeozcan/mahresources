@@ -309,6 +309,18 @@ describe('linked sheets: loading', () => {
     expect(lastValues('t')).toEqual(['n', '2']);
   });
 
+  it('deleting the only linked query table wakes the wait', async () => {
+    vi.useFakeTimers();
+    tables = [queryTable(41)];
+    const c = component(workbookWith(link('t', 'Q', 41)));
+    const init = c.init();
+    await vi.advanceTimersByTimeAsync(0);
+    c.setLinkedTables((tables = []));
+    await vi.advanceTimersByTimeAsync(10);
+    await init;
+    expect(scheduled).toBe(1);
+  });
+
   it('stops waiting when destroyed', async () => {
     vi.useFakeTimers();
     tables = [queryTable(41)];
@@ -374,6 +386,17 @@ describe('linked sheets: following the table', () => {
     c.setLinkedTables(tables);
     await tick();
     expect(grid.replaced.at(-1)!.size).toEqual({ rows: 3, cols: 1 });
+  });
+
+  it('a refresh right after the last replacement is applied, not lost', async () => {
+    tables = [manualTable(41, ['1'])];
+    const c = await mounted_(workbookWith(link('t', 'T', 41)));
+    c.setLinkedTables((tables = [manualTable(41, ['2'])]));
+    // Queued in the microtask after the replacement ran, before any later task
+    queueMicrotask(() => queueMicrotask(() => c.setLinkedTables((tables = [manualTable(41, ['3'])]))));
+    await tick();
+    await tick();
+    expect(lastValues('t')).toEqual(['A', '3']);
   });
 
   it('coalesces replacements that arrive while the grid settles', async () => {

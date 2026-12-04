@@ -115,8 +115,9 @@ test.describe('shared spreadsheet block', () => {
       rows: [{ id: 'r1', a: '00123', b: '1,200' }, { id: 'r2', a: '', b: '15%' }, { id: 'r3', a: '', b: '' }, { id: 'r4', a: '', b: '' }],
     });
     const queried = await apiClient.createBlock(note.ID, 'table', 'c', { queryId: query.ID });
+    // Stored without protection: the share page protects linked sheets itself
     const link = (id: string, name: string, tableId: number) => ({
-      id, name, rows: 1, cols: 1, cells: {}, local: true, protection: { allowFilter: false }, meta: { mahresources: { tableBlockId: tableId } },
+      id, name, rows: 1, cols: 1, cells: {}, local: true, meta: { mahresources: { tableBlockId: tableId } },
     });
     await apiClient.createBlock(note.ID, 'spreadsheet', 'd', {
       format: 'y11n-workbook',

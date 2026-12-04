@@ -98,6 +98,12 @@ func linkedRowCap(cols int) int {
 // renderer shows (an object or array) is sent as null. Numbers keep their
 // text, so one past float64 reads as the note page reads it.
 func linkedManualTable(raw []byte) linkedTable {
+	// Content the share page cannot decode (a number past float64) renders no
+	// table there, so it publishes nothing here either
+	var probe map[string]any
+	if json.Unmarshal(raw, &probe) != nil {
+		return linkedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var c map[string]any
@@ -128,11 +134,12 @@ func linkedManualTable(raw []byte) linkedTable {
 		return t
 	}
 	t.TotalRows = len(rawRows)
-	ids = ids[:len(t.Columns)]
+	// Over every column, as the table renders it, before the cap
 	last := make(map[string]int, len(ids))
 	for j, id := range ids {
 		last[id] = j
 	}
+	ids = ids[:len(t.Columns)]
 	for _, row := range rawRows[:min(len(rawRows), linkedRowCap(len(ids)))] {
 		values := make([]any, len(ids))
 		for j, id := range ids {

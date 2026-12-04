@@ -303,6 +303,23 @@ Each block type has its own editing interface:
 
 A workbook is at most 1 MiB and 64 sheets. A change the grid could not load again (a cell over 32,767 characters, say) is not saved: the block shows the reason, and the next change tries again. Two people editing the same block overwrite each other's whole workbook, as with every block type.
 
+#### Linking a table to a spreadsheet
+
+A spreadsheet can show a table block of the same note as a sheet of its own, so formulas can use the table's data. In edit mode, click **Link a table** above the grid and pick a table. Tables are listed by their place among the note's tables, their first four column labels and their row count, for example "Table 2: Item, Month, Amount (12 rows)", or "Table 3: saved query" for a query table. The new sheet is named after that place ("Table 2", or "Table 2 (2)" when that name is taken) and shown; rename it from its tab (double-click or F2) like any sheet. Formulas refer to it like any other sheet: `=SUM('Table 2'!B:B)`. The button is disabled, with the reason next to it, when the note has no table, when every table is linked already, or when the workbook's structure is protected. Under the grid, a list names each linked sheet and its table, and says when something is wrong with the link.
+
+What the sheet holds:
+
+- Row 1 holds the column labels, as text. Each table row follows in the order it is stored; a sort chosen by clicking a table header does not apply. Only the table's columns are read.
+- In a typed table, a cell is read as if you had typed it into the grid: `1200` becomes a number; `1,200`, `15%`, `$3.50`, `2026-01-05` and `14:30` become numbers with the format they imply; and `TRUE` becomes a boolean. A cell that starts with `=` stays text: a table cell never runs a formula.
+- In a query table, each value keeps its type: a number stays a number, and text stays text even when it looks like a number (`00123`, `TRUE`).
+- A value longer than 32,767 characters shows `#VALUE!`. A sheet holds at most 16,384 columns and 250,000 cells; past that, the list under the grid says how many rows (and columns) the sheet shows.
+
+The workbook stores only the link, never the table's rows, and the linked sheet is read-only: typing, sorting, filtering and inserting rows there are refused, and its tab is marked protected. An edit to a typed table shows in the sheet at once. A query table runs its saved query, as you and with its saved parameters, when you link it, when the page loads, when the table's settings are saved, and after **Done**. The table's own refresh button does not refresh the sheet; reloading the page does. An account confined to a group gets no rows from a saved query, so its sheet stays empty and the list says why.
+
+When the page loads, the spreadsheet waits up to 3 seconds for its query rows, so a filter saved on another sheet is computed with them. When linked data changes after that, a filter on another sheet keeps hiding the rows it hid until you reapply it (Ctrl+Alt+L, or the toolbar), as after any other change.
+
+Deleting the sheet's tab removes the link, and the table is offered again. Deleting the table empties the sheet, and the list says "The table linked as ‘Expenses’ is no longer in this note." Adding a link cannot be undone with Ctrl+Z; delete the tab instead. Frozen panes and column widths set on a linked sheet last only until the page reloads.
+
 ### Reordering Blocks
 
 In edit mode, each block displays control buttons in its header:
@@ -332,7 +349,7 @@ Some blocks have interactive features available in view mode:
 
 **Tables**: Click column headers to sort the table by that column. Click again to toggle between ascending and descending order. The sort is saved on the block, so it survives a reload and applies for everyone who views the note.
 
-**Spreadsheets**: The grid is read-only. You can still move around it, filter it and resize columns, but those changes are not saved: entering edit mode shows the saved workbook again.
+**Spreadsheets**: The grid is read-only. You can still move around it, filter it and resize columns, but those changes are not saved: entering edit mode shows the saved workbook again. Linked sheets follow their tables in view mode too.
 
 **Gallery**: Click thumbnails to open the lightbox viewer.
 

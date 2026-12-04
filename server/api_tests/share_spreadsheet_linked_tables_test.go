@@ -188,5 +188,35 @@ func TestShareSpreadsheet_LinkedTablesPublishOnlyWhatTheTableShows(t *testing.T)
 	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{"Public"}, Rows: [][]any{}, TotalColumns: 1}, read(upper.ID))
 	assert.Equal(t, [][]any{{"public", "public"}}, read(dup.ID).Rows)
 	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(empty.ID))
-	assert.Contains(t, string(attrs[0][fmt.Sprint(ids.ID)]), `"rows":[["v"],[1e309]]`)
+	// A number past float64: the share page cannot decode the table and renders none
+	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(ids.ID))
+}
+
+// A column id that a later column repeats shows that column's value in the
+// share table, also when the later column is past the column cap.
+func TestShareSpreadsheet_LinkedDuplicateIDPastTheCap(t *testing.T) {
+	tc := setupShareEnabledTestEnv(t)
+	shareRouter := setupShareServer(t, tc)
+	note := tc.CreateDummyNote("shared-linked-dup-cap")
+	token := shareNote(t, tc, note.ID)
+	const n = 16385
+	cols := make([]any, n)
+	row := make([]any, n)
+	for i := range cols {
+		id := fmt.Sprintf("c%d", i)
+		if i == 0 || i == n-1 {
+			id = "a"
+		}
+		cols[i] = map[string]any{"id": id, "label": "x"}
+		row[i] = ""
+	}
+	row[0], row[n-1] = "dup-cap-hidden", "dup-cap-shown"
+	content, _ := json.Marshal(map[string]any{"columns": cols, "rows": []any{row}})
+	table := createBlock(t, tc, note.ID, "table", "a", content)
+	createBlock(t, tc, note.ID, "spreadsheet", "b", linkedWorkbookJSON(table.ID))
+
+	attrs := sharedTablesAttr(t, shareGet(t, shareRouter, "/s/"+token).Body.String())
+	require.Len(t, attrs, 1)
+	assert.NotContains(t, string(attrs[0][fmt.Sprint(table.ID)]), "dup-cap-hidden")
+	assert.Contains(t, string(attrs[0][fmt.Sprint(table.ID)]), "dup-cap-shown")
 }

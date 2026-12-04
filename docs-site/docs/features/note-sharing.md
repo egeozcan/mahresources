@@ -178,6 +178,8 @@ A spreadsheet block renders as a read-only grid, computed in the visitor's brows
 
 The page receives the whole workbook, not only what the grid shows: every formula, the cells of rows a filter hides, every sheet, and the workbook's `meta`. Remove anything you do not want visitors to read before sharing.
 
+A linked sheet (see [Linking a table to a spreadsheet](../user-guide/managing-notes.md#linking-a-table-to-a-spreadsheet)) is filled from the linked table block of the shared note. The page embeds each linked table next to the workbook, in the form the page's own table block shows it: the column labels and each row's values in those columns, without column ids or other keys, capped at 250,000 cells. A query table's rows are the ones the share page runs for its table block, so a query the share cannot run gives an empty sheet. A link to anything that is not a table block of this note gets nothing. A float in a linked sheet keeps every stored digit, while the shared table prints it with six decimals.
+
 ### Shared Block Constraints
 
 | Capability | Todos | Calendar |
@@ -246,6 +248,7 @@ Before sharing a note, review its content carefully:
 - Any embedded resources (images, files) will be accessible
 - Block content (including todo items) will be visible
 - A spreadsheet block's whole workbook is sent to the visitor's browser, including formulas, rows hidden by a filter and every sheet
+- A spreadsheet's linked tables are sent with it, as the rows the page's table blocks already show
 
 ## API Reference
 

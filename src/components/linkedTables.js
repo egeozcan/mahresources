@@ -81,7 +81,8 @@ function cellFor(value, manual, { literalCell, parseInput }) {
   }
   if (cell.rawValue === '') return null;
   // `literalCell` doubles every quote: past y11n's limit the formula would not parse
-  if (cell.rawValue.startsWith('=') && cell.rawValue.length - 1 > MAX_FORMULA_LENGTH) return { rawValue: '#VALUE!' };
+  // Counted with the `=`, as parseWorkbook counts a stored formula: one copied into another sheet must still save
+  if (cell.rawValue.startsWith('=') && cell.rawValue.length > MAX_FORMULA_LENGTH) return { rawValue: '#VALUE!' };
   if (cell.rawValue.length > MAX_VALUE_LENGTH) return { rawValue: '#VALUE!' };
   return cell;
 }
@@ -110,7 +111,8 @@ export function tableToSheetCells(table, y11n) {
   const rowCap = Math.min(MAX_LINKED_ROWS, Math.floor(MAX_LINKED_CELLS / width) - 1);
   // A table with no columns renders nothing, not even how many rows it has
   const rows = columns.length ? allRows.slice(0, rowCap) : [];
-  const last = new Map(columns.map((col, i) => [col.id, i]));
+  // Over every column, as the table renders it, before the cap
+  const last = new Map(allColumns.map((col, i) => [col.id, i]));
 
   const cells = new Map();
   const put = (r, c, cell) => {

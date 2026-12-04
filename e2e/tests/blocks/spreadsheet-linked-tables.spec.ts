@@ -442,9 +442,11 @@ test.describe('Linked sheets', () => {
     await page.keyboard.type('=SUM(');
     await tab(grid, 'Q').click();
     await cellOf(grid, 1, 0).click();
-    // The table's query runs again while the draft is open on Sheet1
+    // The table's query runs again while the draft is open on Sheet1, and its rows land before Enter
+    const refetched = page.waitForResponse((r) => r.url().includes('/v1/note/block/table/query'));
     await page.evaluate((id) => window.dispatchEvent(new CustomEvent('mah:block-saved', { detail: { blockId: id } })), ids[0]);
-    await expect.poll(() => n).toBeGreaterThan(0);
+    await refetched;
+    await expect(textOf(grid, 1, 0)).toHaveText('40');
     await page.keyboard.type(':A3)');
     await page.keyboard.press('Enter');
     await expect(tab(grid, 'Sheet1')).toHaveAttribute('aria-selected', 'true');

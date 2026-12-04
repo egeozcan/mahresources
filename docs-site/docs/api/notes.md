@@ -521,10 +521,21 @@ Cells hold what was typed (`rawValue`), never computed values. The server checks
 - 1 to 64 sheets, each with a unique `id` of 1 to 64 letters, digits, `_` or `-`, and a `name` that follows the sheet-name rules and differs from the others regardless of case
 - `rows` from 1 to 1,048,576 and `cols` from 1 to 16,384
 - cell keys `"row:col"` (zero-based, no leading zeros) inside the sheet, and every cell has a string `rawValue` (`""` for a cell that only has a format)
-- no `local` sheets
+- a `local` sheet only as a linked sheet (below)
 - at most 1 MiB, measured on the content re-encoded compactly without HTML escaping, so `<`, `>` and `&` count as one byte each
 
 Fields the server does not check are accepted and kept. The browser keeps only the fields the grid knows, though, so the next save from the browser drops any others. The server does not run the grid's own checks, so a workbook it accepts can still fail to load in the browser: a `rawValue` over 32,767 characters, a formula over 8,192 characters, more than 250,000 cells on a sheet or 1,000,000 in the workbook, among others. The block then shows the reason and never saves over it. Requests to `/v1/note/block` are limited to 8 MiB, which leaves room for a 1 MiB workbook sent with HTML escaping.
+
+#### Linked sheets
+
+A sheet with `"local": true` is a linked sheet: the browser fills it with a table block of the same note each time the block renders, and its cells are never stored. The table's block id is in the sheet's `meta`:
+
+```json
+{"id": "t1", "name": "Expenses", "rows": 1, "cols": 1, "cells": {}, "local": true,
+ "protection": {"allowFilter": false}, "meta": {"mahresources": {"tableBlockId": 42}}}
+```
+
+The server checks that `meta.mahresources.tableBlockId` is a whole number from 1 to 9007199254740991 (keys read by exact name), and that the sheet has `rows: 1`, `cols: 1`, `cells` empty or absent, and no `filter`, `frozenRows`, `frozenCols`, `colWidths` or `conditionalFormats`. It does not check that the id is a table block of the note. The browser does, before it reads the table: a link to anything else gets an empty sheet and sends no request. The browser protects every linked sheet after loading it and saves linked sheets in this form. Group export writes each block's `source_id`, and import rewrites each link to the new id of its table (see [Export and Import](../features/export-import.md)).
 
 ## Get Block Types
 
@@ -928,6 +939,10 @@ or selects a column actually called `id`, which the synthetic key would overwrit
 A cell holding a JSON document (any `json`/`jsonb` column) arrives as its compact
 JSON **text**, because both renderers of this response produce one text node per
 cell. `POST /v1/query/run` returns the same cell as structure.
+
+JSON has no infinite or NaN number, so such a float arrives as the text
+`Infinity`, `-Infinity` or `NaN`. A time JSON cannot encode (a year past 9999,
+which Postgres allows) arrives as its text, `10000-01-01 00:00:00 +0000 UTC`.
 
 ## Get Calendar Block Events
 
