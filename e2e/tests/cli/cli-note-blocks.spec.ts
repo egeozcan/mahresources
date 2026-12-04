@@ -211,3 +211,71 @@ test.describe('Note block create without required flags', () => {
     cli.runExpectError('note-block', 'create', '--note-id', '1');
   });
 });
+
+test.describe('Note block default content and spreadsheet blocks', () => {
+  const suffix = Date.now();
+  let noteId: number;
+
+  test.beforeAll(() => {
+    const cli = createCliRunner();
+    const note = cli.runJson<Note>('note', 'create', '--name', `ssblk-note-${suffix}`);
+    noteId = note.ID;
+  });
+
+  test.afterAll(() => {
+    const cli = createCliRunner();
+    cli.run('note', 'delete', String(noteId));
+  });
+
+  test('create --type spreadsheet without --content stores the default workbook', async ({ cli }) => {
+    const block = cli.runJson<NoteBlock>('note-block', 'create', '--note-id', String(noteId), '--type', 'spreadsheet');
+    expect(block.type).toBe('spreadsheet');
+    expect(block.content).toEqual({
+      format: 'y11n-workbook',
+      version: 1,
+      sheets: [{ id: 'sheet-1', name: 'Sheet1', rows: 20, cols: 8, cells: {} }],
+    });
+    expect(block.state).toEqual({});
+  });
+
+  test('create --type text without --content stores the text default instead of failing', async ({ cli }) => {
+    const block = cli.runJson<NoteBlock>('note-block', 'create', '--note-id', String(noteId), '--type', 'text');
+    expect(block.type).toBe('text');
+    expect(block.content).toEqual({ text: '' });
+  });
+
+  test('an explicit --content {} is still sent and validated', async ({ cli }) => {
+    const result = cli.runExpectError(
+      'note-block', 'create', '--note-id', String(noteId), '--type', 'spreadsheet', '--content', '{}'
+    );
+    expect(result.stderr).toContain('y11n-workbook');
+    // text rejects {} too, which is what the CLI used to send for every type
+    cli.runExpectError('note-block', 'create', '--note-id', String(noteId), '--type', 'text', '--content', '{}');
+  });
+
+  test('update with an invalid workbook fails with the validator message and keeps the content', async ({ cli }) => {
+    const block = cli.runJson<NoteBlock>('note-block', 'create', '--note-id', String(noteId), '--type', 'spreadsheet');
+    const bad = JSON.stringify({
+      format: 'y11n-workbook',
+      version: 1,
+      sheets: [{ id: 'a', name: 'a/b', rows: 5, cols: 5, cells: {} }],
+    });
+    const result = cli.runExpectError('note-block', 'update', String(block.id), '--content', bad);
+    expect(result.stderr).toContain('A sheet name cannot contain');
+
+    const after = cli.runJson<NoteBlock>('note-block', 'get', String(block.id));
+    expect(after.content).toEqual(block.content);
+  });
+
+  test('update with a valid workbook is stored', async ({ cli }) => {
+    const block = cli.runJson<NoteBlock>('note-block', 'create', '--note-id', String(noteId), '--type', 'spreadsheet');
+    const workbook = {
+      format: 'y11n-workbook',
+      version: 1,
+      sheets: [{ id: 'sheet-1', name: 'Totals', rows: 3, cols: 2, cells: { '0:0': { rawValue: '=1+1' } } }],
+    };
+    cli.runOrFail('note-block', 'update', String(block.id), '--content', JSON.stringify(workbook));
+    const after = cli.runJson<NoteBlock>('note-block', 'get', String(block.id));
+    expect(after.content).toEqual(workbook);
+  });
+});

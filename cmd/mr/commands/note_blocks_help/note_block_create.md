@@ -7,14 +7,13 @@ relatedCmds: note-block types, note-block update, note-blocks list
 # Long
 
 Create a new block attached to a Note. `--note-id` and `--type` are
-required, and `--content` matters more than its default suggests: the
-CLI sends `{}` when the flag is omitted, so the server validates and
-stores that rather than substituting the type's own default content.
-`text` and `heading` reject an empty object (`text block content must
-have a 'text' field`, `heading level must be 1-6`); the other built-in
-types accept it and are then created empty. The exact content shape
-depends on the chosen type; see `note-block types` for the default
-content schema of each built-in type.
+required. Omitting `--content` stores the type's default content (see
+`note-block types`). An explicit `--content` is validated as given, so
+`--content '{}'` is refused by `text` and `heading` (`text block content
+must have a 'text' field`, `heading level must be 1-6`) and by
+`spreadsheet`, while the other built-in types accept it and are then
+created empty. The exact content shape depends on the chosen type; see
+`note-block types` for the default content of each built-in type.
 
 `--position` is optional; when omitted the server assigns a position
 after the current last block. A `text` block that sorts first on the

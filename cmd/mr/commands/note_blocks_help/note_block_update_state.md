@@ -11,7 +11,8 @@ argument and the new state as `--state` JSON. `state` is separate from
 `content`: it holds runtime/UI state like which todo items are checked,
 which gallery layout is selected, or a calendar's current view. The
 shape depends on the block's type (see `note-block types` for default
-state schemas). Sending `null` or an empty body returns an error: the
+state schemas); a `spreadsheet` block's state is always `{}`, because
+sort, filters, widths and the rest live in its content. Sending `null` or an empty body returns an error: the
 state column has a NOT NULL constraint.
 
 # Example

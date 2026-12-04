@@ -101,9 +101,13 @@ func newNoteBlockCreateCmd(c *client.Client, opts *output.Options) *cobra.Comman
 		Annotations: help.Annotations,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{
-				"NoteID":  noteID,
-				"Type":    blockType,
-				"Content": json.RawMessage(content),
+				"NoteID": noteID,
+				"Type":   blockType,
+			}
+			// Omitting Content lets the server store the type's own default; an
+			// explicit --content (even '{}') is sent and validated as given.
+			if cmd.Flags().Changed("content") {
+				body["Content"] = json.RawMessage(content)
 			}
 			if position != "" {
 				body["Position"] = position
@@ -132,7 +136,7 @@ func newNoteBlockCreateCmd(c *client.Client, opts *output.Options) *cobra.Comman
 	cmd.MarkFlagRequired("note-id")
 	cmd.Flags().StringVar(&blockType, "type", "", "Block type (required)")
 	cmd.MarkFlagRequired("type")
-	cmd.Flags().StringVar(&content, "content", "{}", "Block content JSON")
+	cmd.Flags().StringVar(&content, "content", "", "Block content JSON (default: the type's default content)")
 	cmd.Flags().StringVar(&position, "position", "", "Block position")
 
 	return cmd
