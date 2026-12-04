@@ -2547,18 +2547,23 @@ func (s *applyState) resolveNoteTypeID(np *archive.NotePayload) *uint {
 	return nil
 }
 
-// unionNoteTags adds tags from np not already on the note (union semantics).
-func (s *applyState) unionNoteTags(noteID uint, np *archive.NotePayload) {
+// unionNoteTags adds tags from np not already on the note (union semantics),
+// inside the note batch's transaction: a write through another connection
+// would wait on the lock that transaction holds.
+func (s *applyState) unionNoteTags(tx *gorm.DB, noteID uint, np *archive.NotePayload) error {
 	for _, tr := range np.Tags {
 		tagID := s.resolveTagID(tr)
 		if tagID == 0 {
 			continue
 		}
-		s.ctx.db.Exec(
+		if err := tx.Exec(
 			"INSERT INTO note_tags (note_id, tag_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM note_tags WHERE note_id = ? AND tag_id = ?)",
 			noteID, tagID, noteID, tagID,
-		)
+		).Error; err != nil {
+			return fmt.Errorf("add tag %d to note %d: %w", tagID, noteID, err)
+		}
 	}
+	return nil
 }
 
 // mergeNote updates an existing note's scalars (incoming wins), deep-merges
@@ -2598,7 +2603,9 @@ func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.N
 	}
 
 	// M2M: union tags
-	s.unionNoteTags(existing.ID, np)
+	if err := s.unionNoteTags(tx, existing.ID, np); err != nil {
+		return err
+	}
 
 	// M2M: union resources
 	for _, ref := range np.Resources {
@@ -2660,7 +2667,9 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 
 	// Tags: clear all existing, set incoming
 	tx.Exec("DELETE FROM note_tags WHERE note_id = ?", existing.ID)
-	s.unionNoteTags(existing.ID, np)
+	if err := s.unionNoteTags(tx, existing.ID, np); err != nil {
+		return err
+	}
 
 	// Resources: clear all existing, set incoming
 	tx.Exec("DELETE FROM resource_notes WHERE note_id = ?", existing.ID)
