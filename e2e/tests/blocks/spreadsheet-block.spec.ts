@@ -318,6 +318,25 @@ test.describe('Spreadsheet block', () => {
     }
   });
 
+  test('the grid survives the block list reloading: same element, same undo history', async ({ page, apiClient }) => {
+    const { noteId, blockIds } = await noteWith(apiClient, workbook([{}]));
+    await open(page, noteId);
+    await editBlocks(page);
+    const grid = gridOf(page);
+    await grid.evaluate((el: any) => (el.__marker = 'original'));
+    const saved = putFor(page, blockIds[0]);
+    await typeIn(grid, 0, 0, 'before reload');
+    await saved;
+    // Adding a block reloads the list, which replaces every block object
+    await page.getByTestId('add-block-trigger').click();
+    await page.getByRole('option', { name: /^.*Divider/ }).click();
+    await expect(page.locator('[data-block-id]')).toHaveCount(2);
+    expect(await gridOf(page).evaluate((el: any) => el.__marker)).toBe('original');
+    await cellOf(gridOf(page), 3, 3).click();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(textOf(gridOf(page), 0, 0)).toHaveText('');
+  });
+
   test('a 65th sheet cannot be added', async ({ page, apiClient }) => {
     const { noteId, blockIds } = await noteWith(apiClient, workbook(Array.from({ length: 64 }, () => ({ rows: 3, cols: 3 }))));
     await open(page, noteId);

@@ -120,6 +120,12 @@ func TestSpreadsheetValidateContent(t *testing.T) {
 		{"names istanbul and Turkish capital I with dot", wbJSON(sheetJSON("a", "İstanbul"), sheetJSON("b", "istanbul")), "already a sheet"},
 		{"names with dotless i stay apart", wbJSON(sheetJSON("a", "İstanbul"), sheetJSON("b", "ıstanbul")), ""},
 		{"names differing in final sigma are the same", wbJSON(sheetJSON("a", "ΑΣ"), sheetJSON("b", "ας")), "already a sheet"},
+		// Each expectation below is JavaScript's: s.toLowerCase().replace(/i\u0307/g, "i") compared in node
+		{"a sigma after a combining mark is final", wbJSON(sheetJSON("a", "\u0391\u0301\u03A3"), sheetJSON("b", "\u03B1\u0301\u03C3")), ""},
+		{"a final sigma before a combining mark", wbJSON(sheetJSON("a", "\u0391\u03A3\u0301"), sheetJSON("b", "\u03B1\u03C2\u0301")), "already a sheet"},
+		{"a sigma alone is not final", wbJSON(sheetJSON("a", "\u03A3"), sheetJSON("b", "\u03C3")), "already a sheet"},
+		{"a sigma between letters is not final", wbJSON(sheetJSON("a", "A\u03A3B"), sheetJSON("b", "a\u03C3b")), "already a sheet"},
+		{"i with a combining dot equals i", wbJSON(sheetJSON("a", "i"), sheetJSON("b", "i\u0307")), "already a sheet"},
 		{"name missing", wbJSON(`{"id":"a","rows":5,"cols":5}`), "name"},
 		{"name of the wrong type", wbJSON(`{"id":"a","name":3,"rows":5,"cols":5}`), "name"},
 		{"empty name", wbJSON(sheetJSON("a", "")), "empty"},

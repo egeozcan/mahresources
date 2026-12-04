@@ -240,6 +240,63 @@ describe('blockSpreadsheet saving', () => {
   });
 });
 
+describe('blockSpreadsheet saving, ordering and failures', () => {
+  it('sends nothing when the workbook only has its keys in another order', async () => {
+    vi.useFakeTimers();
+    const content = { ...WORKBOOK, sheets: [{ ...WORKBOOK.sheets[0], cells: { '0:0': { rawValue: 'a' }, '1:0': { rawValue: 'b' } } }] };
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-spreadsheet-host></div>';
+    document.body.append(root);
+    const c: any = blockSpreadsheet({ id: 7, content }, 3, () => () => {}, {
+      load: async () => ({ WorkbookError: Error, parseWorkbook: (wb: unknown) => wb }),
+      schedule: ((fn: () => unknown) => Promise.resolve().then(fn)) as any,
+      create: (_d: Document, wb: any) => (grid = FakeGrid.make(wb)) as any,
+      fitHeight: () => {},
+      fetch: (_url: string, init: any) =>
+        new Promise<Response>((resolve) => puts.push({ body: JSON.parse(init.body), keepalive: false, resolve })),
+      win: () => window,
+    });
+    c.$el = root;
+    c.setEditMode(true);
+    mounted.push(c);
+    await c.init();
+    // Cleared and undone: A1 is back, after A2
+    const cells = grid.workbook.sheets[0].cells;
+    delete cells['0:0'];
+    grid.workbook.sheets[0].cells = { ...cells, '0:0': { rawValue: 'a' } };
+    grid.dispatchEvent(new CustomEvent('operation', { detail: { transaction: { source: 'undo' } } }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(0);
+  });
+
+  it('after a failed save, sends an edit made while it was in flight', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(1);
+    grid.change('0:1', 'b');
+    await vi.advanceTimersByTimeAsync(600);
+    puts[0].resolve(new Response('{"error":"blip"}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(puts).toHaveLength(2);
+    expect(Object.keys(puts[1].body.content.sheets[0].cells)).toEqual(['0:0', '0:1']);
+    puts[1].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.error).toBe('');
+  });
+
+  it('after a failed save with nothing newer, waits for the next edit instead of retrying', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(puts).toHaveLength(1);
+  });
+});
+
 describe('blockSpreadsheet leaving edit mode', () => {
   it('commits the edit and ends drags synchronously, then settles before the snapshot', async () => {
     const c = await mount();
@@ -257,6 +314,8 @@ describe('blockSpreadsheet leaving edit mode', () => {
     await tick();
     expect(puts).toHaveLength(1);
     expect(puts[0].body.content.sheets[0].cells['1:0'].rawValue).toBe('pasted');
+    // And the edit is committed again once the grid has settled
+    expect(grid.calls).toEqual(['commitEdit', 'cancelGestures', 'settle', 'commitEdit', 'settle']);
     puts[0].resolve(ok(null));
     await done;
     void c;

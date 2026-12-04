@@ -31,6 +31,20 @@ const KEEPALIVE_MAX_BYTES = 60 * 1024;
 /** Events that report a change to what the grid saves */
 const CHANGE_EVENTS = ['operation', 'filter-change'];
 
+/**
+ * JSON with every object's keys sorted: two workbooks that store the same
+ * things compare equal however their keys were ordered (clearing a cell and
+ * undoing it puts the cell back at the end of `cells`).
+ */
+export function canonicalJSON(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJSON).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJSON(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
 const defaultDeps = {
   load: loadSpreadsheetModule,
   schedule: scheduleMount,
@@ -64,7 +78,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
     editRevision: 0,
     savedRevision: 0,
     savedContent: mountedContent,
-    savedJSON: JSON.stringify(mountedContent),
+    savedKey: canonicalJSON(mountedContent),
     viewChanged: false,
     timer: null,
     /** The save running, or null: the single save slot */
@@ -205,7 +219,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           throw new Error(err?.message || 'The spreadsheet could not be saved.');
         }
         const json = JSON.stringify(workbook);
-        if (json === save.savedJSON) {
+        const key = canonicalJSON(workbook);
+        if (key === save.savedKey) {
           // Nothing stored changed (a filter reapplied as it was): sending it
           // would only overwrite a newer save from elsewhere
           save.savedRevision = Math.max(save.savedRevision, revision);
@@ -223,8 +238,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         }
         save.savedRevision = Math.max(save.savedRevision, revision);
         save.savedContent = workbook;
-        save.savedJSON = json;
+        save.savedKey = key;
       })();
+      // The revision the snapshot can at most hold: edits past it are newer than this save
+      const startedAt = save.editRevision;
       save.running = run;
       run.then(
         () => {
@@ -235,8 +252,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         }
       ).finally(() => {
         if (save.running === run) save.running = null;
-        // Edits made while it ran
-        if (!destroyed && dirty() && !save.timer && !this.error) {
+        // Edits made while it ran are saved next, also after a failure; a failure with
+        // nothing newer waits for the next edit or Done instead of retrying in a loop
+        const newer = save.editRevision > startedAt;
+        if (!destroyed && dirty() && !save.timer && (!this.error || newer)) {
           save.timer = setTimeout(() => {
             save.timer = null;
             if (dirty() && !save.running && !destroyed) this._save().catch(() => {});
@@ -267,6 +286,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       grid.cancelGestures();
       return (async () => {
         await grid.settle();
+        // An edit open while a paste was still being applied stayed open: commit it now
+        grid.commitEdit();
         await this._flush();
       })();
     },

@@ -287,26 +287,64 @@ func utf16Len(s string) int {
 	return n
 }
 
-// foldSheetName is y11n's foldCase (src/engine/values.ts:362): JavaScript's
-// toLowerCase with the i + U+0307 that U+0130 lowercases to folded to a plain
-// i, so U+0130 equals i and the dotless U+0131 stays apart. JavaScript's
-// toLowerCase also turns a capital sigma at the end of a word into the final
-// sigma, which Go's does not, so that is applied here (a word is approximated
-// by a run of letters).
+// foldSheetName is y11n's foldCase (src/engine/values.ts:362):
+// s.toLowerCase().replace(/i\u0307/g, "i"). Go's per-rune ToLower matches
+// JavaScript's toLowerCase except for two rules of the Unicode lowercase
+// mapping, which are applied here: U+0130 lowercases to i + U+0307 (which the
+// replace then turns into a plain i, as Go's ToLower gives directly), and a
+// capital sigma is final, ς, when a cased letter precedes it and none follows
+// it, skipping case-ignorable characters (combining marks, for instance) on
+// both sides (Unicode's Final_Sigma condition). The replace applies to an
+// i + U+0307 typed as such too.
 func foldSheetName(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
 	for i, r := range runes {
-		switch {
-		case r == 'Σ' && i > 0 && unicode.IsLetter(runes[i-1]) && (i+1 == len(runes) || !unicode.IsLetter(runes[i+1])):
+		if r == 'Σ' && finalSigma(runes, i) {
 			b.WriteRune('ς')
-		case r == 0x130:
-			b.WriteRune('i')
-		default:
-			b.WriteRune(unicode.ToLower(r))
+			continue
 		}
+		b.WriteRune(unicode.ToLower(r))
 	}
-	return b.String()
+	return strings.ReplaceAll(b.String(), "i\u0307", "i")
+}
+
+// finalSigma is Unicode's Final_Sigma condition for the sigma at runes[i].
+func finalSigma(runes []rune, i int) bool {
+	before := false
+	for j := i - 1; j >= 0; j-- {
+		if caseIgnorable(runes[j]) {
+			continue
+		}
+		before = cased(runes[j])
+		break
+	}
+	if !before {
+		return false
+	}
+	for j := i + 1; j < len(runes); j++ {
+		if caseIgnorable(runes[j]) {
+			continue
+		}
+		return !cased(runes[j])
+	}
+	return true
+}
+
+// cased approximates Unicode's Cased property: letters with case.
+func cased(r rune) bool {
+	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r)
+}
+
+// caseIgnorable is Unicode's Case_Ignorable property: nonspacing, enclosing and
+// format marks, modifier letters and symbols, and the word-internal
+// punctuation (Word_Break MidLetter, MidNumLet and Single_Quote).
+func caseIgnorable(r rune) bool {
+	switch r {
+	case '\'', '.', ':', '\u00B7', '\u0387', '\u05F4', '\u2018', '\u2019', '\u2024', '\u2027', '\uFE13', '\uFE52', '\uFE55', '\uFF07', '\uFF0E', '\uFF1A':
+		return true
+	}
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
 }
 
 // ValidateState accepts only {}: sort, filters, widths, frozen panes and
