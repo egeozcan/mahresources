@@ -150,6 +150,12 @@ describe('tableToSheetCells', () => {
     expect(read(manual([{ a: short }]), 'A2')).toMatchObject({ type: 'text', value: short });
   });
 
+  it('gives #VALUE! to a value longer than 32,767 characters, which a filter could not store', () => {
+    expect(read(manual([{ a: 'x'.repeat(32768) }]), 'A2')).toMatchObject({ type: 'error', display: '#VALUE!' });
+    expect(read(query([{ col_0: 'x'.repeat(32768) }]), 'A2')).toMatchObject({ type: 'error', display: '#VALUE!' });
+    expect(read(manual([{ a: 'x'.repeat(32767) }]), 'A2')).toMatchObject({ type: 'text' });
+  });
+
   it('caps the cells at 250,000 and says how many rows it shows', () => {
     const columns = Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, label: `C${i}` }));
     const row = Object.fromEntries(columns.map((c) => [c.id, '1']));
@@ -176,6 +182,12 @@ describe('tableToSheetCells', () => {
 });
 
 describe('cellsKey', () => {
+  it('tells apart values that contain what a separator would be', () => {
+    const m = '\u0000\u00011:1\u0000';
+    const k = (rows: string[][]) => cellsKey(tableToSheetCells({ columns: ['a', 'b'], rows }, y11n));
+    expect(k([['left', 'mid' + m + 'right']])).not.toBe(k([['left' + m + 'mid', 'right']]));
+  });
+
   it('changes with a value, a format or the size, and only then', () => {
     const k = (t: any) => cellsKey(tableToSheetCells(t, y11n));
     expect(k(manual([{ a: '1' }]))).toBe(k(manual([{ a: '1' }])));

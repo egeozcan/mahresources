@@ -360,7 +360,7 @@
                                             <li>
                                                 <button type="button"
                                                         class="w-full text-left px-3 py-1.5 text-sm text-stone-800 hover:bg-amber-50 focus:outline-hidden focus-visible:bg-amber-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
-                                                        :disabled="linkBusy"
+                                                        :aria-busy="linkBusy.toString()"
                                                         @click="linkTable(option.id)"
                                                         x-text="option.label"></button>
                                             </li>

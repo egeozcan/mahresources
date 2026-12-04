@@ -15,6 +15,8 @@ export const MAX_LINKED_ROWS = 1048575;
 export const MAX_LINKED_CELLS = 250000;
 /** y11n's longest formula, without the `=` (`parser.ts` MAX_FORMULA_LENGTH) */
 const MAX_FORMULA_LENGTH = 8192;
+/** y11n's longest value: a filter keeping a longer one would make the workbook fail to parse */
+const MAX_VALUE_LENGTH = 32767;
 /** The protection every linked sheet gets: no filter, which would store the values it keeps */
 export const LINKED_PROTECTION = Object.freeze({ allowFilter: false });
 
@@ -80,6 +82,7 @@ function cellFor(value, manual, { literalCell, parseInput }) {
   if (cell.rawValue === '') return null;
   // `literalCell` doubles every quote: past y11n's limit the formula would not parse
   if (cell.rawValue.startsWith('=') && cell.rawValue.length - 1 > MAX_FORMULA_LENGTH) return { rawValue: '#VALUE!' };
+  if (cell.rawValue.length > MAX_VALUE_LENGTH) return { rawValue: '#VALUE!' };
   return cell;
 }
 
@@ -113,7 +116,7 @@ export function tableToSheetCells(table, y11n) {
   const put = (r, c, cell) => {
     if (cell) cells.set(`${r}:${c}`, { displayValue: '', type: 'text', ...cell });
   };
-  columns.forEach((col, c) => put(0, c, col.label === '' ? null : y11n.literalCell(col.label)));
+  columns.forEach((col, c) => put(0, c, col.label === '' ? null : cellFor(col.label, false, y11n)));
   rows.forEach((row, r) => {
     columns.forEach((col, c) => put(r + 1, c, cellFor(rowValue(row, col, last), manual, y11n)));
   });
@@ -142,11 +145,7 @@ export function truncationMessage(sheetName, result) {
  * sheet's data costs a recalculation, so it is done only then.
  */
 export function cellsKey(result) {
-  const parts = [`${result.size.rows}x${result.size.cols}`];
-  for (const [key, cell] of result.cells) {
-    parts.push(`${key}\u0000${cell.rawValue}\u0000${cell.format ? JSON.stringify(cell.format) : ''}`);
-  }
-  return parts.join('\u0001');
+  return JSON.stringify([result.size, [...result.cells].map(([key, cell]) => [key, cell.rawValue, cell.format ?? null])]);
 }
 
 /**

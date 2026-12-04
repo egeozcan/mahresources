@@ -165,6 +165,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
   let replaceAgain = false;
   let resolveDestroyed;
   const destroyedSignal = new Promise((resolve) => (resolveDestroyed = resolve));
+  /** Resolved whenever a query fetch starts or ends, so the mount wait looks again */
+  let wakeFetchWait = () => {};
+  const fetchesChanged = () => new Promise((resolve) => (wakeFetchWait = resolve));
+  const notifyFetches = () => wakeFetchWait();
 
   const tableById = (id) => deps.tables().find((t) => t.id === id);
 
@@ -244,8 +248,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       refresh();
     })();
     entry.inFlight = run;
+    notifyFetches();
     run.finally(() => {
       if (entry.inFlight === run) entry.inFlight = null;
+      notifyFetches();
     });
     return run;
   }
@@ -263,10 +269,10 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
   /** Wait until no linked query is being fetched, a newer one included, or the deadline */
   async function waitForQueries(deadline) {
     for (;;) {
-      const pending = [...links.values()].map((e) => e.inFlight).filter(Boolean);
       const left = deadline - deps.now();
-      if (pending.length === 0 || left <= 0 || destroyed) return;
-      await Promise.race([Promise.allSettled(pending), deps.sleep(left), destroyedSignal]);
+      if (!anyInFlight() || left <= 0 || destroyed) return;
+      // Only the newest fetch of each sheet counts: one that replaced an older one wakes this
+      await Promise.race([fetchesChanged(), deps.sleep(left), destroyedSignal]);
     }
   }
 
@@ -532,6 +538,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         // A paste still being applied would refuse to show the new sheet
         await grid.settle();
         if (deps.leaving() || !editMode || destroyed) return;
+        // The table may have been deleted, or linked, while the grid settled
+        if (tableNumber(deps.tables(), tableId) !== n || !this.linkControl.options.some((o) => o.id === tableId)) return;
         const name = grid.addSheet(uniqueSheetName(`Table ${n}`), {
           local: true,
           meta: { mahresources: { tableBlockId: tableId } },
@@ -566,6 +574,9 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       on = !!on;
       if (on === editMode) return;
       editMode = on;
+      // Done saved every block: a linked query table reads its committed
+      // configuration (also before the grid mounts: the fetch it waits for may be older)
+      if (!on) fetchQueries();
       if (!grid) return;
       if (on) {
         // A column resize started in view mode would commit after this
@@ -585,8 +596,6 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         toolbar?.remove();
         toolbar = null;
         this.linkMenuOpen = false;
-        // Done saved every block: a linked query table reads its committed configuration
-        fetchQueries();
       }
     },
 

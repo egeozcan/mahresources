@@ -313,14 +313,28 @@ test.describe('Linked sheets', () => {
     const { noteId, ids } = await noteWith(
       apiClient,
       { type: 'table', content: EXPENSES },
-      { type: 'spreadsheet', content: (ids: number[]) => ({ ...workbook(), sheets: [sheet1({ '0:0': 'a', '1:0': 'b' }), linkTo(ids[0], 'Expenses', { protection: undefined })] }) }
+      {
+        type: 'spreadsheet',
+        content: (ids: number[]) => ({
+          ...workbook(),
+          sheets: [
+            { ...sheet1({ '0:0': 'H', '1:0': 'b', '2:0': 'c' }), filter: { range: { start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, columns: [] } },
+            linkTo(ids[0], 'Expenses', { protection: undefined }),
+          ],
+        }),
+      }
     );
     const puts = recordPuts(page, ids[1]);
     await open(page, noteId);
     const grid = gridOf(page);
     await expect(tab(grid, 'Expenses')).toHaveAccessibleName(/, protected$/);
-    await grid.evaluate((el: any) => el.setFilter({ start: { row: 0, col: 0 }, end: { row: 1, col: 0 } }));
+    // A filter the reader sets in view mode: entering edit mode reloads the saved workbook
+    await cellOf(grid, 0, 0).locator('.ls-filter-button').click();
+    await grid.locator('.ls-filter-menu').getByRole('checkbox', { name: 'b' }).uncheck();
+    await grid.locator('.ls-filter-menu').getByRole('button', { name: 'OK' }).click();
+    await expect(cellOf(grid, 1, 0)).toBeHidden();
     await editBlocks(page);
+    await expect(cellOf(grid, 1, 0)).toBeVisible();
     await expect(tab(gridOf(page), 'Expenses')).toHaveAccessibleName(/, protected$/);
     await page.waitForTimeout(700);
     expect(puts).toHaveLength(0);
@@ -515,10 +529,17 @@ test.describe('Linked sheets', () => {
     await page.locator(`[data-block-id="${ids[1]}"] .cm-content`).click();
     await page.keyboard.type(' changed');
     await linkButton(page).click();
+    await expect(page.getByRole('list', { name: 'Tables to link' })).toBeVisible();
     await page.getByRole('button', { name: 'Done' }).click();
-    await page.getByRole('button', { name: /^Table 1:/ }).click({ force: true }).catch(() => {});
+    // The control is inert while Done waits for the text block's save
+    await expect(page.locator(`[data-block-id="${ids[2]}"] [data-link-table-button]`).locator('..').locator('..')).toHaveAttribute('inert');
+    // A click that gets through anyway (a script) is refused too
+    await page.evaluate((id) => (document.querySelector(`[data-block-id="${id}"] [aria-label="Tables to link"] button`) as HTMLButtonElement).click(), ids[2]);
+    await page.waitForTimeout(300);
     release();
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
+    await expect(gridOf(page).locator('y11n-sheet-tabs [role="tab"]')).toHaveCount(1);
+    await page.waitForTimeout(800);
     expect((await stored(apiClient, ids[2])).sheets).toHaveLength(1);
   });
 

@@ -280,6 +280,35 @@ describe('linked sheets: loading', () => {
     expect(lastValues('t')).toEqual(['n', '2']);
   });
 
+  it('a fetch that replaced a held one wakes the wait: the obsolete one holds nothing', async () => {
+    vi.useFakeTimers();
+    tables = [queryTable(41)];
+    const c = component(workbookWith(link('t', 'Q', 41)));
+    const init = c.init();
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new CustomEvent('mah:block-saved', { detail: { blockId: 41 } }));
+    gets[1].resolve(json(rows(2)));
+    await vi.advanceTimersByTimeAsync(10);
+    await init;
+    expect(scheduled).toBe(1);
+    expect(lastValues('t')).toEqual(['n', '2']);
+  });
+
+  it('Done before the grid mounts refetches, so a response from before Done is dropped', async () => {
+    vi.useFakeTimers();
+    tables = [queryTable(41)];
+    const c = component(workbookWith(link('t', 'Q', 41)));
+    c.setEditMode(true);
+    const init = c.init();
+    await vi.advanceTimersByTimeAsync(0);
+    c.setEditMode(false);
+    expect(gets).toHaveLength(2);
+    gets[0].resolve(json(rows(1)));
+    gets[1].resolve(json(rows(2)));
+    await init;
+    expect(lastValues('t')).toEqual(['n', '2']);
+  });
+
   it('stops waiting when destroyed', async () => {
     vi.useFakeTimers();
     tables = [queryTable(41)];
@@ -552,6 +581,19 @@ describe('linked sheets: the Link control', () => {
     expect(puts).toHaveLength(1);
     const stored = JSON.parse(puts[0].init.body).content;
     expect(stored.sheets[1]).toEqual(link('new1', 'Table 1', 41, { protection: { allowFilter: false } }));
+  });
+
+  it('links nothing when the table is deleted while the grid settles', async () => {
+    tables = [manualTable(41, ['5'])];
+    const c = await mounted_(workbookWith());
+    let release!: () => void;
+    grid.settleGate = new Promise((r) => (release = r));
+    const linking = c.linkTable(41);
+    tables = [];
+    grid.settleGate = null;
+    release();
+    await linking;
+    expect(grid.calls).not.toContain('addSheet Table 1');
   });
 
   it('does nothing while Done runs', async () => {
