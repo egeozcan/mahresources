@@ -12,6 +12,8 @@
  * comparison, `imageCompareLoader.js`).
  */
 
+import { LINKED_PROTECTION, linkedTableId, tableToSheetCells, truncationMessage, withLinkedSizes } from './linkedTables.js';
+
 const TAGS = {
   'y11n-spreadsheet': 'Y11nSpreadsheet',
   'y11n-formula-bar': 'Y11nFormulaBar',
@@ -151,18 +153,63 @@ export async function mountSharedSpreadsheets(doc = document, load = loadSpreads
     await scheduleMount(() => {
       if (!slot.isConnected) return;
       let grid;
+      let linked;
       try {
         const workbook = JSON.parse(slot.getAttribute('data-spreadsheet-workbook'));
-        grid = createGrid(doc, workbook, { readOnly: true });
+        linked = sharedLinkedSheets(workbook, slot.getAttribute('data-spreadsheet-tables'), mod);
+        grid = createGrid(doc, withLinkedSizes(workbook, linked.sizes), { readOnly: true, sheetCells: linked.sheetCells });
       } catch (err) {
         setStatus(slot, err instanceof mod.WorkbookError ? err.message : LOAD_FAILURE);
         return;
       }
+      if (linked.sheetCells) {
+        for (const info of grid.getSheetInfo()) {
+          if (linked.sizes[info.id]) grid.setSheetProtection(info.name, LINKED_PROTECTION);
+        }
+      }
       setStatus(slot, '');
       slot.append(grid);
+      if (linked.messages.length) {
+        const list = doc.createElement('ul');
+        list.className = 'shared-spreadsheet-links mt-2 text-sm text-stone-600';
+        for (const message of linked.messages) {
+          const item = doc.createElement('li');
+          item.textContent = message;
+          list.append(item);
+        }
+        slot.append(list);
+      }
       return followGridHeight(grid);
     });
   }
+}
+
+/**
+ * The cells, sizes and messages of a shared workbook's linked sheets, from the
+ * tables the share page embeds (ADR 0014). A link with no embedded table is
+ * not a table of this Note: an empty sheet.
+ */
+function sharedLinkedSheets(workbook, tablesJSON, mod) {
+  let tables = {};
+  try {
+    tables = JSON.parse(tablesJSON || '{}') ?? {};
+  } catch {
+    tables = {};
+  }
+  const sizes = {};
+  const sheetCells = {};
+  const messages = [];
+  for (const sheet of workbook?.sheets ?? []) {
+    const tableId = linkedTableId(sheet);
+    if (tableId === null) continue;
+    const table = Object.prototype.hasOwnProperty.call(tables, String(tableId)) ? tables[String(tableId)] : null;
+    const result = tableToSheetCells(table ?? {}, mod);
+    sizes[sheet.id] = result.size;
+    sheetCells[sheet.id] = result.cells;
+    const message = table ? truncationMessage(sheet.name, result) : `The table linked as ‘${sheet.name}’ is no longer in this note.`;
+    if (message) messages.push(message);
+  }
+  return { sizes, sheetCells: Object.keys(sizes).length ? sheetCells : undefined, messages };
 }
 
 function setStatus(slot, text) {

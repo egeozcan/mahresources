@@ -5,6 +5,7 @@
  * package's six tags belongs to another script.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { literalCell, parseInput } from 'y11n-spreadsheet/engine';
 import { LOAD_FAILURE, createSpreadsheetLoader, mountSharedSpreadsheets, scheduleMount } from './spreadsheetLoader.js';
 
 const NAMES = {
@@ -116,5 +117,42 @@ describe('mountSharedSpreadsheets', () => {
     await mountSharedSpreadsheets(document, async () => ({ WorkbookError }));
     expect(el.querySelector('.shared-spreadsheet-status')!.textContent).toBe('Invalid workbook: sheets[0].name');
     expect(el.querySelector('y11n-spreadsheet')).toBeNull();
+  });
+
+  it('gives linked sheets the embedded tables as cells, at their sizes, protected, and says what is cut', async () => {
+    const loads: any[] = [];
+    const protections: Array<[string, unknown]> = [];
+    // The test before spied on document.createElement already
+    const create = Document.prototype.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      const el: any = create(tag);
+      if (tag === 'y11n-spreadsheet') {
+        el.loadWorkbook = (wb: any, options: any) => loads.push({ wb, options });
+        el.getSheetInfo = () => loads[0].wb.sheets.map((s: any) => ({ id: s.id, name: s.name }));
+        el.setSheetProtection = (name: string, p: unknown) => protections.push([name, p]);
+        el.updateComplete = Promise.resolve();
+      }
+      return el;
+    });
+    const link = (id: string, name: string, tableId: number) => ({
+      id, name, rows: 1, cols: 1, cells: {}, local: true, meta: { mahresources: { tableBlockId: tableId } },
+    });
+    const el = slot(JSON.stringify({
+      format: 'y11n-workbook', version: 1,
+      sheets: [{ id: 's', name: 'Sheet1', rows: 3, cols: 3, cells: {} }, link('m', 'Manual', 4), link('q', 'Query', 5), link('x', 'Gone', 6)],
+    }));
+    el.setAttribute('data-spreadsheet-tables', JSON.stringify({
+      4: { kind: 'manual', columns: [{ id: 'a', label: 'A' }], rows: [['00123'], ['']], totalRows: 2, totalColumns: 1 },
+      5: { kind: 'query', columns: [{ id: 'col_0', label: 'v' }], rows: [['00123']], totalRows: 9, totalColumns: 1 },
+    }));
+    await mountSharedSpreadsheets(document, async () => ({ WorkbookError: Error, literalCell, parseInput }));
+    const { wb, options } = loads[0];
+    expect(wb.sheets.map((s: any) => [s.name, s.rows, s.cols])).toEqual([['Sheet1', 3, 3], ['Manual', 3, 1], ['Query', 2, 1], ['Gone', 1, 1]]);
+    expect(options.sheetCells.m.get('1:0').rawValue).toBe('00123');
+    expect(options.sheetCells.q.get('1:0').rawValue).toBe('="00123"');
+    expect(options.sheetCells.x.size).toBe(0);
+    expect(protections).toEqual([['Manual', { allowFilter: false }], ['Query', { allowFilter: false }], ['Gone', { allowFilter: false }]]);
+    expect(el.querySelector('.shared-spreadsheet-links')!.textContent).toContain('‘Query’ shows the first 1 rows of its table.');
+    expect(el.querySelector('.shared-spreadsheet-links')!.textContent).toContain('The table linked as ‘Gone’ is no longer in this note.');
   });
 });

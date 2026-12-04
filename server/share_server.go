@@ -35,6 +35,9 @@ type templateBlock struct {
 	// ContentJSON is the stored content as it is, for blocks the browser renders from
 	// it (a spreadsheet's workbook, ADR 0013). The template escapes it into an attribute.
 	ContentJSON string
+	// TablesJSON is a spreadsheet's linked tables of the same Note (ADR 0014),
+	// escaped into an attribute like ContentJSON.
+	TablesJSON string
 }
 
 // groupInfo holds group data for template rendering in shared views
@@ -665,6 +668,9 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 	groupIdsSet := make(map[uint]bool)
 	resourceIdsSet := make(map[uint]bool)
 
+	// The Note's table blocks, for the spreadsheets that link them
+	tableSources := make(map[uint]sharedTableSource)
+
 	// Convert blocks to template-friendly format with decoded JSON
 	blocks := make([]templateBlock, 0, len(note.Blocks))
 	for _, block := range note.Blocks {
@@ -751,9 +757,15 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 					log.Printf("Error fetching table query data: %v", err)
 				}
 			}
+			tableSources[block.ID] = sharedTableSource{raw: block.Content, query: refs.QueryID != nil, queryData: tb.QueryData}
 		}
 
 		blocks = append(blocks, tb)
+	}
+	for i := range blocks {
+		if blocks[i].Type == "spreadsheet" {
+			blocks[i].TablesJSON = linkedTablesJSON(blocks[i].Content, tableSources)
+		}
 	}
 
 	// Build resource hash map from gallery block resources

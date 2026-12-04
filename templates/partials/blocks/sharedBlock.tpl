@@ -103,7 +103,7 @@
     {% endif %}
 {% elif block.Type == "spreadsheet" %}
     {# A read-only grid mounted by main.js (spreadsheetLoader.js), from the escaped workbook #}
-    <div class="shared-spreadsheet" data-spreadsheet-workbook="{{ block.ContentJSON }}">
+    <div class="shared-spreadsheet" data-spreadsheet-workbook="{{ block.ContentJSON }}" data-spreadsheet-tables="{{ block.TablesJSON }}">
         <p class="shared-spreadsheet-status text-sm text-stone-600" role="status">This spreadsheet needs JavaScript.</p>
     </div>
 {% elif block.Type == "references" %}
