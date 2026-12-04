@@ -297,6 +297,20 @@ describe('blockSpreadsheet saving, ordering and failures', () => {
     expect(puts).toHaveLength(0);
   });
 
+  it("sends nothing when only the order of a filter column's kept values changed", async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.workbook.sheets[0].filter = { range: {}, columns: [{ col: 0, values: ['pear', 'apple'] }] };
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(0);
+    grid.workbook.sheets[0].filter = { range: {}, columns: [{ col: 0, values: ['apple', 'pear'] }] };
+    grid.dispatchEvent(new CustomEvent('filter-change', { detail: { source: 'user' } }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(puts).toHaveLength(1);
+  });
+
   it('after a failed save, sends an edit made while it was in flight', async () => {
     vi.useFakeTimers();
     const c = await mount();

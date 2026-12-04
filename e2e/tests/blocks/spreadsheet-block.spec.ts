@@ -312,10 +312,10 @@ test.describe('Spreadsheet block', () => {
         await kind.act(page, gridOf(page));
         await expect.poll(() => puts.length, { timeout: 10_000 }).toBeGreaterThan(0);
         await expect.poll(async () => kind.check(await stored(apiClient, blockIds[0])), { timeout: 10_000 }).toBe(true);
-        // Saved before Done: a reload shows it
+        // Saved before Done: the reloaded grid has it
         await page.reload();
         await expect(gridOf(page).locator('[role="grid"]')).toBeVisible();
-        expect(kind.check(await stored(apiClient, blockIds[0]))).toBe(true);
+        expect(kind.check(await gridOf(page).evaluate((el: any) => el.getWorkbook()))).toBe(true);
       });
     }
   });
@@ -611,22 +611,39 @@ test.describe('Spreadsheet block', () => {
       await expect(gridOf(page, 1)).toHaveAttribute('read-only', '');
     });
 
-    test('pagehide sends a pending edit as a keepalive save; the restored page saves on Done', async ({ page, apiClient }) => {
+    test('pagehide sends a pending edit at once; a restored page saves only after that request', async ({ page, apiClient }) => {
       const { noteId, blockIds } = await noteWith(apiClient, workbook([{}]));
       await open(page, noteId);
       await editBlocks(page);
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let first = true;
+      await page.route(`**/v1/note/block?id=${blockIds[0]}&*`, async (route) => {
+        if (route.request().method() === 'PUT' && first) {
+          first = false;
+          await held;
+        }
+        await route.continue();
+      });
       const puts = recordPuts(page, blockIds[0]);
       const grid = gridOf(page);
       await cellOf(grid, 0, 0).click();
       await page.keyboard.type('quick');
       await page.keyboard.press('Enter');
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
-      await expect.poll(() => puts.length).toBe(1);
-      await expect.poll(async () => (await stored(apiClient, blockIds[0])).sheets[0].cells['0:0']?.rawValue).toBe('quick');
+      // Sent by the pagehide itself, well before the 500 ms debounce would have
+      await expect.poll(() => puts.length, { timeout: 300 }).toBe(1);
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
       await typeIn(grid, 1, 0, 'after');
       await doneButton(page).click();
+      await page.waitForTimeout(800);
+      expect(puts).toHaveLength(1);
+      await expect(doneButton(page)).toBeVisible();
+      release();
       await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
-      expect((await stored(apiClient, blockIds[0])).sheets[0].cells['1:0']?.rawValue).toBe('after');
+      expect(puts).toHaveLength(2);
+      const cells = (await stored(apiClient, blockIds[0])).sheets[0].cells;
+      expect([cells['0:0']?.rawValue, cells['1:0']?.rawValue]).toEqual(['quick', 'after']);
     });
   });
 

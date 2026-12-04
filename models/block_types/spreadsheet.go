@@ -323,6 +323,12 @@ func foldSheetName(s string) string {
 			b.WriteRune('ς')
 			continue
 		}
+		if r == 0x130 {
+			// JavaScript lowercases it to i + U+0307, which the replace below may
+			// pair with an i only once: İ + U+0307 stays i + U+0307
+			b.WriteString("i\u0307")
+			continue
+		}
 		b.WriteRune(unicode.ToLower(r))
 	}
 	return strings.ReplaceAll(b.String(), "i\u0307", "i")

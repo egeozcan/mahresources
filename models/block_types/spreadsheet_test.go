@@ -126,6 +126,7 @@ func TestSpreadsheetValidateContent(t *testing.T) {
 		{"a sigma alone is not final", wbJSON(sheetJSON("a", "\u03A3"), sheetJSON("b", "\u03C3")), "already a sheet"},
 		{"a sigma between letters is not final", wbJSON(sheetJSON("a", "A\u03A3B"), sheetJSON("b", "a\u03C3b")), "already a sheet"},
 		{"i with a combining dot equals i", wbJSON(sheetJSON("a", "i"), sheetJSON("b", "i\u0307")), "already a sheet"},
+		{"capital I with dot and a combining dot is not i", wbJSON(sheetJSON("a", "i"), sheetJSON("b", "\u0130\u0307")), ""},
 		{"a circled capital is cased, so the sigma after it is final", wbJSON(sheetJSON("a", "\u24B6\u03A3"), sheetJSON("b", "\u24D0\u03C3")), ""},
 		{"name missing", wbJSON(`{"id":"a","rows":5,"cols":5}`), "name"},
 		{"name of the wrong type", wbJSON(`{"id":"a","name":3,"rows":5,"cols":5}`), "name"},

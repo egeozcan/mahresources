@@ -45,6 +45,26 @@ export function canonicalJSON(value) {
   return JSON.stringify(value) ?? 'null';
 }
 
+/**
+ * What decides whether two workbooks store the same thing: canonical JSON, with
+ * each filter column's kept values sorted (they are a set; OK in the filter
+ * menu writes them in the menu's order).
+ */
+function comparable(workbook) {
+  const sheets = (workbook?.sheets ?? []).map((sheet) =>
+    sheet?.filter?.columns
+      ? {
+          ...sheet,
+          filter: {
+            ...sheet.filter,
+            columns: sheet.filter.columns.map((c) => ({ ...c, values: [...(c.values ?? [])].sort() })),
+          },
+        }
+      : sheet
+  );
+  return canonicalJSON({ ...workbook, sheets });
+}
+
 const defaultDeps = {
   load: loadSpreadsheetModule,
   schedule: scheduleMount,
@@ -119,7 +139,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         // What the grid saves for the stored workbook as loaded: the baseline a later
         // snapshot is compared with (stored content may omit what the grid writes,
         // an empty sheet's `cells`, or hold fields it drops)
-        save.savedKey = canonicalJSON(grid.getWorkbook());
+        save.savedKey = comparable(grid.getWorkbook());
         const onChange = (e) => component._onChange(e);
         for (const type of CHANGE_EVENTS) grid.addEventListener(type, onChange);
         const win = deps.win();
@@ -223,7 +243,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           throw new Error(err?.message || 'The spreadsheet could not be saved.');
         }
         const json = JSON.stringify(workbook);
-        const key = canonicalJSON(workbook);
+        const key = comparable(workbook);
         if (key === save.savedKey) {
           // Nothing stored changed (a filter reapplied as it was): sending it
           // would only overwrite a newer save from elsewhere
