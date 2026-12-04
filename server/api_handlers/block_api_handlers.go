@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -120,6 +121,16 @@ func UpdateBlockContentHandler(ctx contracts.BlockWriter) func(http.ResponseWrit
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 			return
+		}
+		// The decoder stops at the end of the value. The route's body limit covers
+		// the whole body, so whatever follows must fit it too, or a valid value
+		// plus megabytes of whitespace commits past the limit; reading on reports
+		// the cap (the create path does the same in tryFillStructValuesFromRequest).
+		if bodyIsBounded(request) {
+			if _, err := io.Copy(io.Discard, request.Body); err != nil {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
 		}
 
 		block, err := ctx.UpdateBlockContent(id, body.Content)

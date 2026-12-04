@@ -20,6 +20,11 @@ const (
 	bulkResourceDeleteBodyLimit = 1 << 20
 	// resourceMergeBodyLimit covers /v1/resources/merge: a Winner and at most 199 Losers.
 	resourceMergeBodyLimit = 256 << 10
+	// noteBlockBodyLimit covers /v1/note/block (create and update). A spreadsheet
+	// block's content is capped at 1 MiB measured without HTML escaping, but the
+	// mr client sends json.Marshal output, which writes each <, > and & as six
+	// bytes, so a valid workbook can be six times larger on the wire.
+	noteBlockBodyLimit = 8 << 20
 )
 
 // routeBodyLimit is the byte limit for a request path, or 0 for none.
@@ -32,6 +37,8 @@ func routeBodyLimit(path string) int64 {
 		return bulkResourceDeleteBodyLimit
 	case path == "/v1/resources/merge":
 		return resourceMergeBodyLimit
+	case path == "/v1/note/block":
+		return noteBlockBodyLimit
 	}
 	return 0
 }

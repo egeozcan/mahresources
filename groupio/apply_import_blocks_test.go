@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -306,5 +308,112 @@ func TestApplyImport_ReplaceKeepsBlocksOfADisabledPlugin(t *testing.T) {
 	}
 	if got := blocksOf(t, f.ctx); len(got) != 1 || got[0].Type != "test:strict" {
 		t.Fatalf("replace deleted the disabled plugin's block: %+v", got)
+	}
+}
+
+// A spreadsheet block's content is a y11n workbook stored as-is (ADR 0013), and
+// export decodes it into a map while import marshals it again. It must come back
+// equal after JSON normalization: a numeric-looking rawValue stays a string,
+// numbers in meta survive, and a workbook near the 1 MiB cap made of "<" (six
+// bytes each once json.Marshal escapes it) still passes the cap on import.
+func TestApplyImport_SpreadsheetBlockRoundTrips(t *testing.T) {
+	rich, err := os.ReadFile(filepath.Join("..", "models", "block_types", "testdata", "workbook-rich.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Numbers in meta, at every level the format has a meta slot.
+	var withMeta map[string]any
+	if err := json.Unmarshal(rich, &withMeta); err != nil {
+		t.Fatal(err)
+	}
+	withMeta["meta"] = map[string]any{"count": 3, "ratio": 0.25, "big": 1234567890123, "nested": map[string]any{"n": -7}}
+	sheets := withMeta["sheets"].([]any)
+	sheets[0].(map[string]any)["meta"] = map[string]any{"binding": map[string]any{"table": "orders", "limit": 50}}
+	withMetaJSON, err := json.Marshal(withMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Compact size just under 1 MiB, almost all "<".
+	nearCap := func() []byte {
+		build := func(n int) []byte {
+			b, _ := json.Marshal(map[string]any{
+				"format": "y11n-workbook", "version": 1,
+				"sheets": []any{map[string]any{
+					"id": "s", "name": "S", "rows": 5, "cols": 5,
+					"cells": map[string]any{"0:0": map[string]any{"rawValue": strings.Repeat("<", n)}},
+				}},
+			})
+			return b
+		}
+		overhead := len(strings.ReplaceAll(string(build(0)), `<`, "<"))
+		return build(1<<20 - overhead - 16)
+	}()
+	if len(nearCap) < 5<<20 {
+		t.Fatalf("setup: the escaped workbook is %d bytes, want it far over the 1 MiB cap", len(nearCap))
+	}
+
+	workbooks := map[string]json.RawMessage{
+		"default":                          json.RawMessage(block_types.GetBlockType("spreadsheet").DefaultContent()),
+		"rich":                             rich,
+		"numeric strings and meta numbers": withMetaJSON,
+		"near the cap":                     nearCap,
+	}
+	var rows []models.NoteBlock
+	order := []string{"default", "rich", "numeric strings and meta numbers", "near the cap"}
+	for i, name := range order {
+		if err := block_types.GetBlockType("spreadsheet").ValidateContent(workbooks[name]); err != nil {
+			t.Fatalf("setup: %s is not a valid workbook: %v", name, err)
+		}
+		rows = append(rows, models.NoteBlock{Type: "spreadsheet", Position: string(rune('a' + i)), Content: types.JSON(workbooks[name]), State: types.JSON(`{}`)})
+	}
+
+	f := newBlockFixture(t, "blocks_spreadsheet_src", rows)
+	dst := createGUIDIsolatedContext(t, "blocks_spreadsheet_dst")
+	result, err := importBlockArchive(t, dst, f.tar, "", "blocks-spreadsheet")
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "spreadsheet") {
+			t.Errorf("unexpected warning: %s", w)
+		}
+	}
+
+	got := blocksOf(t, dst)
+	if len(got) != len(order) {
+		t.Fatalf("want %d blocks after import, got %d (warnings %v)", len(order), len(got), result.Warnings)
+	}
+	normalize := func(raw []byte) any {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for i, name := range order {
+		if got[i].Type != "spreadsheet" {
+			t.Errorf("%s: type %q", name, got[i].Type)
+		}
+		if !reflect.DeepEqual(normalize(got[i].Content), normalize(workbooks[name])) {
+			t.Errorf("%s: content differs after export and import", name)
+		}
+		if string(got[i].State) != `{}` {
+			t.Errorf("%s: state %s, want {}", name, got[i].State)
+		}
+	}
+	// A numeric-looking rawValue stays text.
+	var rich2 struct {
+		Sheets []struct {
+			Cells map[string]struct {
+				RawValue any `json:"rawValue"`
+			} `json:"cells"`
+		} `json:"sheets"`
+	}
+	if err := json.Unmarshal(got[1].Content, &rich2); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := rich2.Sheets[0].Cells["6:0"].RawValue.(string); !ok || v != "12345678901234567890" {
+		t.Errorf(`cell 6:0 rawValue = %#v, want the string "12345678901234567890"`, rich2.Sheets[0].Cells["6:0"].RawValue)
 	}
 }
