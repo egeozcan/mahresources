@@ -61,9 +61,9 @@ func createBlock(t *testing.T, tc *TestContext, noteID uint, typ, pos string, co
 }
 
 type sharedTable struct {
-	Kind         string `json:"kind"`
-	Columns      []map[string]any
-	Rows         [][]any `json:"rows"`
+	Kind         string   `json:"kind"`
+	Columns      []string `json:"columns"`
+	Rows         [][]any  `json:"rows"`
 	TotalRows    int     `json:"totalRows"`
 	TotalColumns int     `json:"totalColumns"`
 }
@@ -110,7 +110,7 @@ func TestShareSpreadsheet_LinkedTablesPayload(t *testing.T) {
 	var got sharedTable
 	require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(table.ID)], &got))
 	assert.Equal(t, "manual", got.Kind)
-	assert.Equal(t, []map[string]any{{"id": "a", "label": "Item"}, {"id": "b", "label": ""}}, got.Columns)
+	assert.Equal(t, []string{"Item", ""}, got.Columns)
 	assert.Equal(t, [][]any{{escaped, "00123"}, {"arr", float64(5)}, {nil, true}}, got.Rows)
 	assert.Equal(t, 3, got.TotalRows)
 	assert.Equal(t, 2, got.TotalColumns)
@@ -146,7 +146,7 @@ func TestShareSpreadsheet_LinkedQueryTableAndCap(t *testing.T) {
 	var q1 sharedTable
 	require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(query.ID)], &q1))
 	assert.Equal(t, "query", q1.Kind)
-	assert.Equal(t, []map[string]any{{"id": "col_0", "label": "code"}, {"id": "col_1", "label": "n"}}, q1.Columns)
+	assert.Equal(t, []string{"code", "n"}, q1.Columns)
 	assert.Equal(t, [][]any{{"00123", float64(42)}}, q1.Rows)
 
 	var l sharedTable
@@ -154,4 +154,39 @@ func TestShareSpreadsheet_LinkedQueryTableAndCap(t *testing.T) {
 	assert.Len(t, l.Rows, 250000/10-1)
 	assert.Equal(t, 30000, l.TotalRows)
 	assert.Equal(t, 10, l.TotalColumns)
+}
+
+// Only what the share page's table renders is published: a "Rows" key the
+// renderers do not read, a value a later column of the same id hides, the rows
+// of a table with no columns, and column ids stay out. A number past float64
+// keeps its text, as the note page reads it.
+func TestShareSpreadsheet_LinkedTablesPublishOnlyWhatTheTableShows(t *testing.T) {
+	tc := setupShareEnabledTestEnv(t)
+	shareRouter := setupShareServer(t, tc)
+	note := tc.CreateDummyNote("shared-linked-hidden")
+	token := shareNote(t, tc, note.ID)
+
+	upper := createBlock(t, tc, note.ID, "table", "a", []byte(`{"columns":["Public"],"Rows":[["upper-rows-secret"]]}`))
+	dup := createBlock(t, tc, note.ID, "table", "b", []byte(`{"columns":[{"id":"a","label":"A"},{"id":"a","label":"B"}],"rows":[["hidden-by-dup","public"]]}`))
+	empty := createBlock(t, tc, note.ID, "table", "c", []byte(`{"columns":[],"rows":[["no-columns-secret"],["x"]]}`))
+	ids := createBlock(t, tc, note.ID, "table", "d", []byte(`{"columns":[{"id":"internal-key","label":"Shown"}],"rows":[{"internal-key":"v"},[1e309]]}`))
+	createBlock(t, tc, note.ID, "spreadsheet", "e", linkedWorkbookJSON(upper.ID, dup.ID, empty.ID, ids.ID))
+
+	page := shareGet(t, shareRouter, "/s/"+token)
+	require.Equal(t, http.StatusOK, page.Code, page.Body.String())
+	body := page.Body.String()
+	for _, secret := range []string{"upper-rows-secret", "hidden-by-dup", "no-columns-secret", "internal-key"} {
+		assert.NotContains(t, body, secret)
+	}
+	attrs := sharedTablesAttr(t, body)
+	require.Len(t, attrs, 1)
+	read := func(id uint) sharedTable {
+		var st sharedTable
+		require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(id)], &st))
+		return st
+	}
+	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{"Public"}, Rows: [][]any{}, TotalColumns: 1}, read(upper.ID))
+	assert.Equal(t, [][]any{{"public", "public"}}, read(dup.ID).Rows)
+	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(empty.ID))
+	assert.Contains(t, string(attrs[0][fmt.Sprint(ids.ID)]), `"rows":[["v"],[1e309]]`)
 }

@@ -116,10 +116,24 @@ describe('tableToSheetCells', () => {
     expect(r.size).toEqual({ rows: 2, cols: 1 });
   });
 
-  it('gives a table without columns a 1-column sheet with its rows', () => {
+  it('gives a table without columns an empty 1 x 1 sheet: it renders nothing, not even its row count', () => {
     const r = tableToSheetCells({ columns: [], rows: [{}, {}] }, y11n);
     expect(r.cells.size).toBe(0);
-    expect(r.size).toEqual({ rows: 3, cols: 1 });
+    expect(r.size).toEqual({ rows: 1, cols: 1 });
+    expect(r.totalRows).toBe(0);
+  });
+
+  it('reads an array row as the table renders it: a later column of the same id wins', () => {
+    const t = { columns: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }], rows: [['hidden', 'shown']] };
+    expect(read(t, 'A2')).toMatchObject({ value: 'shown' });
+    expect(read(t, 'B2')).toMatchObject({ value: 'shown' });
+  });
+
+  it('reads a share payload: label columns and array rows', () => {
+    const t = { kind: 'query', columns: ['code', 'n'], rows: [['00123', 42]] };
+    expect(read(t, 'A1')).toMatchObject({ value: 'code' });
+    expect(read(t, 'A2')).toMatchObject({ type: 'text', value: '00123' });
+    expect(read(t, 'B2')).toMatchObject({ type: 'number', value: 42 });
   });
 
   it('keeps trailing empty rows in the size', () => {

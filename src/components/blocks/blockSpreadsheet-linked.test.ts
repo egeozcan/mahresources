@@ -315,6 +315,21 @@ describe('linked sheets: loading', () => {
 });
 
 describe('linked sheets: following the table', () => {
+  it("reads a manual table by what it renders, whatever other keys its content holds", async () => {
+    tables = [{ id: 41, type: 'table', content: { kind: 'query', totalRows: 99, columns: [{ id: 'a', label: 'A' }], rows: [{ a: '1,200' }] } }];
+    const c = await mounted_(workbookWith(link('t', 'T', 41)));
+    expect(lastValues('t')).toEqual(['A', '1200']);
+    expect(c.linkedSheets[0].message).toBe('');
+  });
+
+  it('loads a linked sheet whose id is __proto__', async () => {
+    tables = [manualTable(41, ['5'])];
+    await mounted_(workbookWith(link('__proto__', 'T', 41)));
+    const load = grid.loads[0];
+    expect(Object.prototype.hasOwnProperty.call(load.options.sheetCells, '__proto__')).toBe(true);
+    expect(load.workbook.sheets[1]).toMatchObject({ rows: 2, cols: 1 });
+  });
+
   it('replaces the cells only when the cells or the size change, after settle()', async () => {
     tables = [manualTable(41, ['1'])];
     const c = await mounted_(workbookWith(link('t', 'T', 41)));

@@ -196,8 +196,9 @@ function sharedLinkedSheets(workbook, tablesJSON, mod) {
   } catch {
     tables = {};
   }
-  const sizes = {};
-  const sheetCells = {};
+  // Keyed by sheet id, which may be any id y11n allows, `__proto__` included
+  const sizes = Object.create(null);
+  const sheetCells = Object.create(null);
   const messages = [];
   for (const sheet of workbook?.sheets ?? []) {
     const tableId = linkedTableId(sheet);

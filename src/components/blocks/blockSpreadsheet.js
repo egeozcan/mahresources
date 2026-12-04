@@ -210,7 +210,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       entry.result = tableToSheetCells({ kind: 'query', ...(entry.query ?? {}) }, mod);
     } else {
       entry.kind = 'manual';
-      entry.result = tableToSheetCells(table.content, mod);
+      // Only what the table renders: its content may hold any other key
+      entry.result = tableToSheetCells({ kind: 'manual', columns: table.content?.columns, rows: table.content?.rows }, mod);
     }
   }
 
@@ -273,8 +274,9 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
   function loadInput(workbook) {
     syncLinks(workbook);
     computeAll();
-    const sizes = {};
-    const sheetCells = {};
+    // Keyed by sheet id, which may be any id y11n allows, `__proto__` included
+    const sizes = Object.create(null);
+    const sheetCells = Object.create(null);
     for (const [id, entry] of links) {
       sizes[id] = entry.result.size;
       sheetCells[id] = copyCells(entry.result.cells);

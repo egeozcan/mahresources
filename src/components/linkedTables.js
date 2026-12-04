@@ -40,9 +40,13 @@ function readColumns(columns) {
   });
 }
 
-/** One cell of a row, by the row's own shape: an array by index, an object by column id. */
-function rowValue(row, col, index) {
-  if (Array.isArray(row)) return row[index];
+/**
+ * One cell of a row, by the row's own shape: an object by column id, an array
+ * as the table renders it, as an object of the columns' ids (`last`: a later
+ * column of the same id wins).
+ */
+function rowValue(row, col, last) {
+  if (Array.isArray(row)) return row[last.get(col.id)];
   if (row && typeof row === 'object') return row[col.id];
   return undefined;
 }
@@ -96,12 +100,14 @@ export function tableToSheetCells(table, y11n) {
   const allColumns = readColumns(table?.columns);
   const allRows = Array.isArray(table?.rows) ? table.rows : [];
   const totalColumns = Math.max(allColumns.length, Number(table?.totalColumns) || 0);
-  const totalRows = Math.max(allRows.length, Number(table?.totalRows) || 0);
+  const totalRows = allColumns.length ? Math.max(allRows.length, Number(table?.totalRows) || 0) : 0;
 
   const columns = allColumns.slice(0, MAX_LINKED_COLUMNS);
   const width = Math.max(1, columns.length);
   const rowCap = Math.min(MAX_LINKED_ROWS, Math.floor(MAX_LINKED_CELLS / width) - 1);
-  const rows = allRows.slice(0, rowCap);
+  // A table with no columns renders nothing, not even how many rows it has
+  const rows = columns.length ? allRows.slice(0, rowCap) : [];
+  const last = new Map(columns.map((col, i) => [col.id, i]));
 
   const cells = new Map();
   const put = (r, c, cell) => {
@@ -109,7 +115,7 @@ export function tableToSheetCells(table, y11n) {
   };
   columns.forEach((col, c) => put(0, c, col.label === '' ? null : y11n.literalCell(col.label)));
   rows.forEach((row, r) => {
-    columns.forEach((col, c) => put(r + 1, c, cellFor(rowValue(row, col, c), manual, y11n)));
+    columns.forEach((col, c) => put(r + 1, c, cellFor(rowValue(row, col, last), manual, y11n)));
   });
 
   return {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -9,9 +10,11 @@ import (
 // Linked sheets on share pages (ADR 0014). A shared Spreadsheet block's linked
 // sheets get their cells from the Table blocks of the same Note, which the
 // share page already shows. The page embeds those tables next to the workbook,
-// projected to what the table renders: declared columns as {id, label}, each
-// row as the values of those columns in order. The browser turns them into
-// cells with the note page's rules (src/components/linkedTables.js).
+// projected to what the table renders: the column labels, and each row as the
+// values of those columns in order. Column ids, row keys no column declares, a
+// value another column of the same id hides, and the rows of a table with no
+// columns are never sent. The browser turns the tables into cells with the
+// note page's rules (src/components/linkedTables.js).
 
 // The caps of src/components/linkedTables.js: y11n's sheet maxima and its
 // stored cells per sheet.
@@ -21,17 +24,13 @@ const (
 	linkedMaxCells   = 250000
 )
 
-type linkedColumn struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
 type linkedTable struct {
-	Kind         string         `json:"kind"`
-	Columns      []linkedColumn `json:"columns"`
-	Rows         [][]any        `json:"rows"`
-	TotalRows    int            `json:"totalRows"`
-	TotalColumns int            `json:"totalColumns"`
+	Kind string `json:"kind"`
+	// Columns are the labels; the browser reads a string column as its label
+	Columns      []string `json:"columns"`
+	Rows         [][]any  `json:"rows"`
+	TotalRows    int      `json:"totalRows"`
+	TotalColumns int      `json:"totalColumns"`
 }
 
 // sharedTableSource is what a Table block of the shared Note gives its linked
@@ -91,19 +90,23 @@ func linkedRowCap(cols int) int {
 	return min(linkedMaxRows, linkedMaxCells/max(1, cols)-1)
 }
 
-// linkedManualTable reads a manual table as linkedTables.js readColumns and
-// rowValue read it: a string column is its label with the id col_<i>; an
-// object column keeps its text id and text label; an array row is read by
-// column index, an object row by column id. A cell no table renderer shows
-// (an object or array) is sent as null.
+// linkedManualTable reads a manual table as linkedTables.js reads it on the
+// note page: keys by exact name; a string column is its label with the id
+// col_<i>, an object column keeps its text id and text label; an object row
+// is read by column id, an array row as the table renders it, as an object of
+// the columns' ids (a later column of the same id wins). A cell no table
+// renderer shows (an object or array) is sent as null. Numbers keep their
+// text, so one past float64 reads as the note page reads it.
 func linkedManualTable(raw []byte) linkedTable {
-	var c struct {
-		Columns []any `json:"columns"`
-		Rows    []any `json:"rows"`
-	}
-	_ = json.Unmarshal(raw, &c)
-	columns := make([]linkedColumn, 0, len(c.Columns))
-	for i, col := range c.Columns {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var c map[string]any
+	_ = dec.Decode(&c)
+	rawColumns, _ := c["columns"].([]any)
+	rawRows, _ := c["rows"].([]any)
+	ids := make([]string, 0, len(rawColumns))
+	labels := make([]string, 0, len(rawColumns))
+	for i, col := range rawColumns {
 		id, label := fmt.Sprintf("col_%d", i), ""
 		switch v := col.(type) {
 		case string:
@@ -116,23 +119,31 @@ func linkedManualTable(raw []byte) linkedTable {
 				label = s
 			}
 		}
-		columns = append(columns, linkedColumn{ID: id, Label: label})
+		ids = append(ids, id)
+		labels = append(labels, label)
 	}
-	t := linkedTable{Kind: "manual", TotalRows: len(c.Rows), TotalColumns: len(columns)}
-	t.Columns = columns[:min(len(columns), linkedMaxColumns)]
-	n := min(len(c.Rows), linkedRowCap(len(t.Columns)))
-	t.Rows = make([][]any, 0, max(n, 0))
-	for _, row := range c.Rows[:max(n, 0)] {
-		values := make([]any, len(t.Columns))
-		for j, col := range t.Columns {
+	t := linkedTable{Kind: "manual", Columns: labels[:min(len(labels), linkedMaxColumns)], Rows: [][]any{}, TotalColumns: len(labels)}
+	if len(labels) == 0 {
+		// The table renders nothing: not even how many rows it has
+		return t
+	}
+	t.TotalRows = len(rawRows)
+	ids = ids[:len(t.Columns)]
+	last := make(map[string]int, len(ids))
+	for j, id := range ids {
+		last[id] = j
+	}
+	for _, row := range rawRows[:min(len(rawRows), linkedRowCap(len(ids)))] {
+		values := make([]any, len(ids))
+		for j, id := range ids {
 			var v any
 			switch r := row.(type) {
 			case []any:
-				if j < len(r) {
-					v = r[j]
+				if k := last[id]; k < len(r) {
+					v = r[k]
 				}
 			case map[string]any:
-				v = r[col.ID]
+				v = r[id]
 			}
 			switch v.(type) {
 			case map[string]any, []any:
@@ -150,17 +161,21 @@ func linkedManualTable(raw []byte) linkedTable {
 // share could not run has no data and gives an empty sheet, as its table shows
 // no rows.
 func linkedQueryTable(data map[string]any) linkedTable {
-	t := linkedTable{Kind: "query", Columns: []linkedColumn{}, Rows: [][]any{}}
+	t := linkedTable{Kind: "query", Columns: []string{}, Rows: [][]any{}}
 	columns, _ := data["columns"].([]map[string]string)
 	rows, _ := data["rows"].([]map[string]any)
-	t.TotalRows, t.TotalColumns = len(rows), len(columns)
-	for _, col := range columns[:min(len(columns), linkedMaxColumns)] {
-		t.Columns = append(t.Columns, linkedColumn{ID: col["id"], Label: col["label"]})
+	if len(columns) == 0 {
+		return t
 	}
-	for _, row := range rows[:min(len(rows), linkedRowCap(len(t.Columns)))] {
-		values := make([]any, len(t.Columns))
-		for j, col := range t.Columns {
-			values[j] = row[col.ID]
+	t.TotalRows, t.TotalColumns = len(rows), len(columns)
+	columns = columns[:min(len(columns), linkedMaxColumns)]
+	for _, col := range columns {
+		t.Columns = append(t.Columns, col["label"])
+	}
+	for _, row := range rows[:min(len(rows), linkedRowCap(len(columns)))] {
+		values := make([]any, len(columns))
+		for j, col := range columns {
+			values[j] = row[col["id"]]
 		}
 		t.Rows = append(t.Rows, values)
 	}
