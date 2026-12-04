@@ -1,0 +1,206 @@
+{
+  "format": "y11n-workbook",
+  "version": 1,
+  "sheets": [
+    {
+      "id": "orders-1",
+      "name": "Orders",
+      "rows": 40,
+      "cols": 6,
+      "cells": {
+        "0:0": {
+          "rawValue": "Item",
+          "format": {
+            "bold": true
+          }
+        },
+        "0:1": {
+          "rawValue": "Amount",
+          "format": {
+            "bold": true,
+            "textAlign": "right"
+          }
+        },
+        "1:0": {
+          "rawValue": "Pen"
+        },
+        "1:1": {
+          "rawValue": "12.5",
+          "format": {
+            "numberFormat": {
+              "type": "currency",
+              "decimals": 2
+            }
+          }
+        },
+        "2:0": {
+          "rawValue": "Ink"
+        },
+        "2:1": {
+          "rawValue": "30",
+          "format": {
+            "numberFormat": {
+              "type": "currency",
+              "decimals": 2
+            }
+          },
+          "readOnly": true
+        },
+        "3:0": {
+          "rawValue": "Pad"
+        },
+        "3:1": {
+          "rawValue": "7"
+        },
+        "5:1": {
+          "rawValue": "=SUM(B2:B4)*Rate",
+          "format": {
+            "numberFormat": {
+              "type": "currency",
+              "decimals": 2
+            }
+          }
+        },
+        "0:3": {
+          "rawValue": "=SEQUENCE(3)"
+        },
+        "1:3": {
+          "rawValue": "",
+          "format": {
+            "numberFormat": {
+              "type": "percent",
+              "decimals": 0
+            }
+          }
+        },
+        "0:4": {
+          "rawValue": "={{\"Ann\";\"Bob\"}}"
+        },
+        "0:5": {
+          "rawValue": "=\"00123\""
+        },
+        "6:0": {
+          "rawValue": "12345678901234567890"
+        }
+      },
+      "frozenRows": 1,
+      "frozenCols": 1,
+      "colWidths": {
+        "0": 140,
+        "3": 60
+      },
+      "filter": {
+        "range": {
+          "start": {
+            "row": 0,
+            "col": 0
+          },
+          "end": {
+            "row": 3,
+            "col": 1
+          }
+        },
+        "columns": [
+          {
+            "col": 0,
+            "values": [
+              "Pen",
+              "Pad"
+            ]
+          }
+        ]
+      },
+      "conditionalFormats": [
+        {
+          "id": "big",
+          "range": {
+            "start": {
+              "row": 1,
+              "col": 1
+            },
+            "end": {
+              "row": 3,
+              "col": 1
+            }
+          },
+          "condition": {
+            "type": "cellValue",
+            "operator": "greaterThan",
+            "value": 10
+          },
+          "format": {
+            "bold": true,
+            "backgroundColor": "#ffc7ce"
+          },
+          "label": "large"
+        },
+        {
+          "id": "empty",
+          "range": {
+            "start": {
+              "row": 1,
+              "col": 0
+            },
+            "end": {
+              "row": 3,
+              "col": 0
+            }
+          },
+          "condition": {
+            "type": "blanks"
+          }
+        }
+      ],
+      "protection": {
+        "allowFilter": false
+      },
+      "meta": {
+        "binding": {
+          "table": "orders"
+        }
+      }
+    },
+    {
+      "id": "notes",
+      "name": "Notes and more",
+      "rows": 5,
+      "cols": 3,
+      "cells": {
+        "0:0": {
+          "rawValue": "='Orders'!B6"
+        },
+        "4:2": {
+          "rawValue": "end"
+        }
+      }
+    }
+  ],
+  "names": [
+    {
+      "name": "Rate",
+      "refersTo": "=1.2",
+      "sheet": "orders-1"
+    },
+    {
+      "name": "Items",
+      "refersTo": "=Orders!$A$2:$A$4",
+      "sheet": "notes"
+    },
+    {
+      "name": "Orphan",
+      "refersTo": "=A1",
+      "sheet": null
+    }
+  ],
+  "protection": {
+    "structure": true
+  },
+  "calcLocale": "tr-TR",
+  "meta": {
+    "title": "Q4",
+    "tags": [
+      "a",
+      "b"
+    ]
+  }
+}

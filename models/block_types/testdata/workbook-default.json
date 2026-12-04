@@ -1,0 +1,13 @@
+{
+  "format": "y11n-workbook",
+  "version": 1,
+  "sheets": [
+    {
+      "id": "sheet-1",
+      "name": "Sheet1",
+      "rows": 20,
+      "cols": 8,
+      "cells": {}
+    }
+  ]
+}
