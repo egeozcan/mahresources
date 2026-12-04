@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -95,19 +94,13 @@ func linkedRowCap(cols int) int {
 // col_<i>, an object column keeps its text id and text label; an object row
 // is read by column id, an array row as the table renders it, as an object of
 // the columns' ids (a later column of the same id wins). A cell no table
-// renderer shows (an object or array) is sent as null. Numbers keep their
-// text, so one past float64 reads as the note page reads it.
+// renderer shows (an object or array) is sent as null. The content is decoded
+// as the share page decodes it for its table (renderSharedNote): a number past
+// float64 becomes null there and here, and a number keeps no text the table
+// does not print.
 func linkedManualTable(raw []byte) linkedTable {
-	// Content the share page cannot decode (a number past float64) renders no
-	// table there, so it publishes nothing here either
-	var probe map[string]any
-	if json.Unmarshal(raw, &probe) != nil {
-		return linkedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
 	var c map[string]any
-	_ = dec.Decode(&c)
+	_ = json.Unmarshal(raw, &c)
 	rawColumns, _ := c["columns"].([]any)
 	rawRows, _ := c["rows"].([]any)
 	ids := make([]string, 0, len(rawColumns))

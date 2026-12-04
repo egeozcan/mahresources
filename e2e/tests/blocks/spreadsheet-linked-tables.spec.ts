@@ -295,8 +295,9 @@ test.describe('Linked sheets', () => {
     await expect(page.getByText('The table linked as ‘Expenses’ is no longer in this note.')).toBeVisible();
   });
 
-  test("a link to another note's table sends no query and shows the message", async ({ page, apiClient }) => {
-    const other = await noteWith(apiClient, { type: 'table', content: EXPENSES });
+  test("a link to another note's query table sends no query and shows the message", async ({ page, apiClient }) => {
+    const query = await apiClient.createQuery({ name: `Foreign query ${Date.now()}`, text: 'SELECT 42 AS n' });
+    const other = await noteWith(apiClient, { type: 'table', content: { queryId: query.ID } });
     const { noteId } = await noteWith(apiClient, { type: 'spreadsheet', content: workbook(linkTo(other.ids[0])) });
     const queries: string[] = [];
     page.on('request', (r) => {

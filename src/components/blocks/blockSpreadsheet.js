@@ -313,33 +313,31 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       replaceAgain = true;
       return;
     }
-    replacing = (async () => {
-      try {
-        await replaceUntilCurrent();
-      } finally {
-        // Cleared in the same task as the last check, so no refresh falls between
-        replacing = null;
-      }
-    })();
+    replacing = replaceUntilCurrent();
   }
 
   async function replaceUntilCurrent() {
-    do {
-      replaceAgain = false;
-      await grid.settle();
-      if (destroyed) return;
-      const present = new Set(grid.getSheetInfo().map((s) => s.id));
-      let changed = false;
-      for (const [id, entry] of links) {
-        if (!present.has(id) || !entry.result) continue;
-        const key = cellsKey(entry.result);
-        if (key === entry.appliedKey) continue;
-        grid.replaceSheetData(id, copyCells(entry.result.cells), entry.result.size);
-        entry.appliedKey = key;
-        changed = true;
-      }
-      if (changed) deps.refit(grid);
-    } while (replaceAgain);
+    try {
+      do {
+        replaceAgain = false;
+        await grid.settle();
+        if (destroyed) return;
+        const present = new Set(grid.getSheetInfo().map((s) => s.id));
+        let changed = false;
+        for (const [id, entry] of links) {
+          if (!present.has(id) || !entry.result) continue;
+          const key = cellsKey(entry.result);
+          if (key === entry.appliedKey) continue;
+          grid.replaceSheetData(id, copyCells(entry.result.cells), entry.result.size);
+          entry.appliedKey = key;
+          changed = true;
+        }
+        if (changed) deps.refit(grid);
+      } while (replaceAgain);
+    } finally {
+      // Synchronously after the loop's last check: a refresh in any later microtask starts a new run
+      replacing = null;
+    }
   }
 
   /** Recompute every linked sheet, give the grid what changed, and update the list */

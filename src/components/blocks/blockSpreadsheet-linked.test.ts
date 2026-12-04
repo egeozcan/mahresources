@@ -389,14 +389,29 @@ describe('linked sheets: following the table', () => {
   });
 
   it('a refresh right after the last replacement is applied, not lost', async () => {
-    tables = [manualTable(41, ['1'])];
-    const c = await mounted_(workbookWith(link('t', 'T', 41)));
-    c.setLinkedTables((tables = [manualTable(41, ['2'])]));
-    // Queued in the microtask after the replacement ran, before any later task
-    queueMicrotask(() => queueMicrotask(() => c.setLinkedTables((tables = [manualTable(41, ['3'])]))));
-    await tick();
-    await tick();
-    expect(lastValues('t')).toEqual(['A', '3']);
+    for (const depth of [1, 2, 3]) {
+      tables = [manualTable(41, ['1'])];
+      const c = await mounted_(workbookWith(link('t', 'T', 41)));
+      const replace = grid.replaceSheetData.bind(grid);
+      let fired = false;
+      grid.replaceSheetData = (id: string, cells: Map<string, any>, size: any) => {
+        replace(id, cells, size);
+        if (fired) return;
+        fired = true;
+        // Lands `depth` microtasks after the replacement, in the gap before the loop ends
+        let run = () => c.setLinkedTables((tables = [manualTable(41, ['3'])]));
+        for (let i = 0; i < depth; i++) {
+          const inner = run;
+          run = () => queueMicrotask(inner);
+        }
+        run();
+      };
+      c.setLinkedTables((tables = [manualTable(41, ['2'])]));
+      await tick();
+      await tick();
+      expect(lastValues('t'), `depth ${depth}`).toEqual(['A', '3']);
+      c.destroy();
+    }
   });
 
   it('coalesces replacements that arrive while the grid settles', async () => {

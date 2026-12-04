@@ -64,8 +64,8 @@ type sharedTable struct {
 	Kind         string   `json:"kind"`
 	Columns      []string `json:"columns"`
 	Rows         [][]any  `json:"rows"`
-	TotalRows    int     `json:"totalRows"`
-	TotalColumns int     `json:"totalColumns"`
+	TotalRows    int      `json:"totalRows"`
+	TotalColumns int      `json:"totalColumns"`
 }
 
 // A shared spreadsheet's linked tables (ADR 0014) are embedded beside its
@@ -188,8 +188,8 @@ func TestShareSpreadsheet_LinkedTablesPublishOnlyWhatTheTableShows(t *testing.T)
 	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{"Public"}, Rows: [][]any{}, TotalColumns: 1}, read(upper.ID))
 	assert.Equal(t, [][]any{{"public", "public"}}, read(dup.ID).Rows)
 	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(empty.ID))
-	// A number past float64: the share page cannot decode the table and renders none
-	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(ids.ID))
+	// A number past float64 is null, as the share page's own decode leaves it for its table
+	assert.Equal(t, [][]any{{"v"}, {nil}}, read(ids.ID).Rows)
 }
 
 // A column id that a later column repeats shows that column's value in the
