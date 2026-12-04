@@ -181,7 +181,7 @@ Test-first: each Work's tests are written and seen failing before its code.
 ### Work 7. Verification
 
 - [x] Baseline on this branch's start commit before Work 1: Go unit, browser E2E and CLI E2E, each read from its own exit code.
-- [ ] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, Postgres Go and E2E, Vitest, and `./scripts/css-scan-test.sh`.
+- [x] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, Postgres Go and E2E, Vitest, and `./scripts/css-scan-test.sh`.
 - [x] pi review of this plan before Work 1, then of each Work as it lands.
 
 ## Done when
@@ -266,3 +266,5 @@ Built on `feat/spreadsheet-table-links`, one commit per Work and per review roun
 - Group import wrote a merged or replaced note's tags through a second connection inside the note batch's transaction, waiting the whole SQLite busy timeout per tagged note (about 10 s) and failing unseen (`24fc12f7`).
 
 **TDD.** Works 1, 2, 5 and the fixes above were seen red first. In Work 3 and Work 4 the conversion module and the component were written before their tests; the tests then ran against them and caught real errors in the harness, not in the code. Stated here rather than claimed otherwise.
+
+**Finish** (on `6e096cb9`): Go unit, Vitest (1,517) and the CSS scan pass. Browser and CLI E2E: 3,133 passed, 5 skipped, 3 flaky that passed on retry (two lightbox a11y specs and paste upload, none touching blocks). Postgres Go passes. Postgres E2E: 3,132 passed, 3 flaky; 2 failed, `phase3-sweeps` "Queries: the first item is within one viewport" and `cli-doctest` against an auth-enabled server, and both fail the same way on the start commit `8df0a2d6` (the doctest because the test container's role is a superuser, so saved SQL is disabled).
