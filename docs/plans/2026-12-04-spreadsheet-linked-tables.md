@@ -172,16 +172,17 @@ Test-first: each Work's tests are written and seen failing before its code.
 
 ### Work 6. Docs
 
-- [ ] `docs-site/docs/user-guide/managing-notes.md`: linking a table, what the sheet holds, how values are read (D3), read-only, rename and unlink, and refresh limits.
-- [ ] `docs-site/docs/api/notes.md`: the local-sheet rule and the link `meta` shape.
-- [ ] `docs-site/docs/features/note-sharing.md`: linked sheets on share pages.
-- [ ] A separate agent checks every claim against the code.
+- [x] `docs-site/docs/user-guide/managing-notes.md`: linking a table, what the sheet holds, how values are read (D3), read-only, rename and unlink, and refresh limits.
+- [x] `docs-site/docs/api/notes.md`: the local-sheet rule and the link `meta` shape.
+- [x] `docs-site/docs/features/note-sharing.md`: linked sheets on share pages.
+- [x] `docs-site/docs/features/export-import.md`: `source_id` and link rewriting on import.
+- [x] A separate agent checks every claim against the code.
 
 ### Work 7. Verification
 
-- [ ] Baseline on this branch's start commit before Work 1: Go unit, browser E2E and CLI E2E, each read from its own exit code.
+- [x] Baseline on this branch's start commit before Work 1: Go unit, browser E2E and CLI E2E, each read from its own exit code.
 - [ ] Finish: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, Postgres Go and E2E, Vitest, and `./scripts/css-scan-test.sh`.
-- [ ] pi review of this plan before Work 1, then of each Work as it lands.
+- [x] pi review of this plan before Work 1, then of each Work as it lands.
 
 ## Done when
 
@@ -233,3 +234,25 @@ In edit mode a user can link any table block of the same Note, manual or query-b
     - An oversized remap falls back to plain sheets.
     - Out-of-range PostgreSQL dates join D9.
   - Not accepted as a disclosure: the share sheet shows a float's stored digits where the share table rounds to six. The value is the same, and this is now documented.
+
+## Review (implementation, 2026-12-04)
+
+Built on `feat/spreadsheet-table-links`, one commit per Work and per review round.
+
+**Baseline** on the start commit `8df0a2d6` (separate worktree): Go unit, Vitest and build green; browser and CLI E2E 3,111 passed, 5 skipped.
+
+**pi reviews per Work** (gpt-6.2-sol high), each finding fixed with a test unless noted:
+
+- Work 1: the 2^53 limit overflowed `int` on 32-bit builds; ADR 0013/0014 and the glossary overstated what is stored and read. Not accepted: float rounding and duplicate keys (JavaScript reads them the same way), fields y11n rejects that the validator does not check (ADR 0013's rule).
+- Work 2: the export test passed vacuously (note and table both had id 1); `source_id` is `uint64`; any time `MarshalJSON` refuses reads as its text; the fallback warning names the validation error. Not accepted: a case-folded `SOURCE_ID` key (it can only remap to a table of the same note), float precision through export (pre-existing #194).
+- Work 4: Done before mount did not refetch; a link could land after its table was deleted; an obsolete fetch held the mount wait; a refused link dropped focus; `cellsKey` could collide; a linked value over 32,767 characters could block a save through a filter; two E2E tests could not fail (the inert one now kills a mutant without the leaving guard). Accepted as a limit: a block-list reload during a held table PUT briefly shows the pre-edit linked values.
+- Work 5: the share payload published a `"Rows"` key the renderers ignore, a value a duplicate column id hides, the row count of a table without columns, and column ids; numbers past float64 and a manual table whose content says `"kind": "query"` read differently on the two pages; a sheet id `__proto__` lost its cells.
+- Round 2 on Works 4 and 5: duplicate ids are resolved before the column cap; a table the share page cannot decode publishes nothing; a replacement queued right after another was lost; deleting a linked query table did not wake the mount wait; the formula limit counts the `=` as `parseWorkbook` does. Not accepted: a column id `__proto__` (the note page's inline literal drops it for the table block too).
+
+**Pre-existing bugs found and fixed on the way:**
+
+- Infinite and NaN query values, and Postgres dates past 9999, emptied the table query response (D9).
+- Manual table rows written without an `id`, the documented API shape, showed as one row (`e69fb997`).
+- Group import wrote a merged or replaced note's tags through a second connection inside the note batch's transaction, waiting the whole SQLite busy timeout per tagged note (about 10 s) and failing unseen (`24fc12f7`).
+
+**TDD.** Works 1, 2, 5 and the fixes above were seen red first. In Work 3 and Work 4 the conversion module and the component were written before their tests; the tests then ran against them and caught real errors in the harness, not in the code. Stated here rather than claimed otherwise.
