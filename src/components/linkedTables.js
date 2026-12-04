@@ -36,7 +36,8 @@ function readColumns(columns) {
   if (!Array.isArray(columns)) return [];
   return columns.map((col, i) => {
     if (typeof col === 'string') return { id: `col_${i}`, label: col };
-    const id = col && typeof col === 'object' && typeof col.id === 'string' && col.id ? col.id : `col_${i}`;
+    // A text id is kept as the note page's table keeps it, even an empty one
+    const id = col && typeof col === 'object' && typeof col.id === 'string' ? col.id : `col_${i}`;
     const label = col && typeof col === 'object' && typeof col.label === 'string' ? col.label : '';
     return { id, label };
   });
@@ -54,6 +55,10 @@ function rowValue(row, col, last) {
   return undefined;
 }
 
+function clampDecimals(numberFormat) {
+  return typeof numberFormat?.decimals === 'number' && numberFormat.decimals > 20 ? { ...numberFormat, decimals: 20 } : numberFormat;
+}
+
 /**
  * Cells for one value, or null for an empty cell.
  *
@@ -69,7 +74,8 @@ function cellFor(value, manual, { literalCell, parseInput }) {
   if (manual && typeof value === 'string') {
     if (value === '') return null;
     const parsed = parseInput(value);
-    if (parsed) cell = { rawValue: parsed.value, format: { numberFormat: parsed.numberFormat } };
+    // y11n's parser takes at most 20 decimals, which typed input can exceed
+    if (parsed) cell = { rawValue: parsed.value, format: { numberFormat: clampDecimals(parsed.numberFormat) } };
     else if (value.startsWith('=')) cell = literalCell(value);
     else cell = { rawValue: value };
   } else if (value !== null && typeof value === 'object') {

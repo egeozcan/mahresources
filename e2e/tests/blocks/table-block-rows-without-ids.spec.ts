@@ -27,3 +27,19 @@ test.describe('Table block rows written without ids', () => {
     expect(rows.map((r: any) => [r.name, r.value])).toEqual([['Alpha', 1], ['Beta 2', 2], ['Gamma', 3]]);
   });
 });
+
+test('a row without an id and a row whose id looks like an index key both show', async ({ page, apiClient }) => {
+  const category = await apiClient.createCategory(`NoIdRows2 ${Date.now()}`, 'rows without ids');
+  const owner = await apiClient.createGroup({ name: `NoIdRows2 owner ${Date.now()}`, categoryId: category.ID });
+  const note = await apiClient.createNote({ name: `NoIdRows2 ${Date.now()}`, ownerId: owner.ID });
+  const block = await apiClient.createBlock(note.ID, 'table', 'b', {
+    columns: [{ id: 'name', label: 'Name' }],
+    rows: [{ name: 'Alpha' }, { id: 'i0', name: 'Beta' }, { id: 'idx:0', name: 'Gamma' }],
+  });
+  await page.goto(`/note?id=${note.ID}`);
+  const table = page.locator(`[data-block-id="${block.id}"] table`);
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await expect(page.getByRole('textbox', { name: 'Name, row 1' })).toHaveValue('Alpha');
+  await expect(page.getByRole('textbox', { name: 'Name, row 3' })).toHaveValue('Gamma');
+});

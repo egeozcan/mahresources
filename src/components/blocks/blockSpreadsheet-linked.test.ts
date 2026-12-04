@@ -440,7 +440,7 @@ describe('linked sheets: following the table', () => {
     await vi.advanceTimersByTimeAsync(0);
     gets[0].resolve(json(rows(1)));
     await init;
-    c.setLinkedTables([{ ...queryTable(41), content: { queryId: 9, queryParams: { p: 'unsaved' } } }]);
+    c.setLinkedTables((tables = [{ ...queryTable(41), content: { queryId: 9, queryParams: { p: 'unsaved' } } }]));
     await vi.advanceTimersByTimeAsync(0);
     expect(gets).toHaveLength(1);
     window.dispatchEvent(new CustomEvent('mah:block-saved', { detail: { blockId: 41 } }));

@@ -93,6 +93,7 @@ func TestShareSpreadsheet_LinkedTablesPayload(t *testing.T) {
 		},
 	})
 	table := createBlock(t, tc, note.ID, "table", "a", manual)
+	unlinked := createBlock(t, tc, note.ID, "table", "aa", []byte(`{"columns":["U"],"rows":[["unlinked"]]}`))
 	text := createBlock(t, tc, note.ID, "text", "b", []byte(`{"text":"x"}`))
 	createBlock(t, tc, note.ID, "spreadsheet", "c", linkedWorkbookJSON(table.ID, foreign.ID, text.ID, 999999))
 
@@ -106,7 +107,8 @@ func TestShareSpreadsheet_LinkedTablesPayload(t *testing.T) {
 
 	attrs := sharedTablesAttr(t, body)
 	require.Len(t, attrs, 1)
-	require.Len(t, attrs[0], 1, "only the same note's table: %v", attrs[0])
+	require.Len(t, attrs[0], 1, "only the same note's linked table: %v", attrs[0])
+	assert.NotContains(t, attrs[0], fmt.Sprint(unlinked.ID))
 	var got sharedTable
 	require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(table.ID)], &got))
 	assert.Equal(t, "manual", got.Kind)

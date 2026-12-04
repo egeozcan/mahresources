@@ -275,8 +275,12 @@ test.describe('Linked sheets', () => {
     await typeIn(grid, 2, 0, "='Table 1'!A3");
     await grid.evaluate((el: any) => el.setFilter({ start: { row: 0, col: 0 }, end: { row: 2, col: 0 } }, [{ col: 0, values: ['yak-23'] }]));
     await done(page);
-    const raw = JSON.stringify(await stored(apiClient, ids[1]));
+    const content = await stored(apiClient, ids[1]);
+    const raw = JSON.stringify(content);
+    // The filter on Sheet1 is saved, keeping only what its author chose to keep
+    expect(content.sheets[0].filter.columns).toEqual([{ col: 0, values: ['yak-23'] }]);
     expect(raw).not.toContain('Secret');
+    expect(raw).not.toContain('zebra-17');
     expect(raw).not.toContain('frozenRows');
   });
 

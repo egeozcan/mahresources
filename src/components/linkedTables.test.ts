@@ -115,6 +115,15 @@ describe('tableToSheetCells', () => {
     expect(read(manual([{ constructor: '5' }], [{ id: 'constructor', label: 'C' }]), 'A2')).toMatchObject({ value: 5 });
   });
 
+  it('caps the decimals typed input implies at the 20 y11n saves', () => {
+    const r = tableToSheetCells(manual([{ a: '1,200.000000000000000000000' }]), y11n);
+    expect(r.cells.get('1:0').format.numberFormat.decimals).toBe(20);
+  });
+
+  it('keeps an empty text column id, as the note page table reads it', () => {
+    expect(read(manual([{ '': '10', col_0: '99' }], [{ id: '', label: 'Amount' }]), 'A2')).toMatchObject({ value: 10 });
+  });
+
   it('ignores a row key no column declares', () => {
     const r = tableToSheetCells(manual([{ a: '1', hidden: 'secret' }]), y11n);
     expect([...r.cells.values()].map((c: any) => c.rawValue)).not.toContain('secret');
