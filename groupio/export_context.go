@@ -1668,7 +1668,7 @@ func (ctx *opCtx) loadNotePayload(id uint, plan *exportPlan) (*archive.NotePaylo
 	}
 	for _, b := range n.Blocks {
 		p.Blocks = append(p.Blocks, archive.NoteBlockPayload{
-			SourceID: b.ID,
+			SourceID: uint64(b.ID),
 			Type:     b.Type,
 			Position: b.Position,
 			Content:  jsonToMap(b.Content),

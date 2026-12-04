@@ -2843,14 +2843,14 @@ func (s *applyState) insertImportedBlocks(tx *gorm.DB, noteName string, payloads
 // when that block is a Table block and was inserted. Any other link cannot be
 // trusted: an archive without source ids, a duplicated id, a link to another
 // block type, or a table that was skipped.
-func linkedTableIDs(payloads []archive.NoteBlockPayload, rows []importedBlock) map[uint]uint {
-	count := make(map[uint]int, len(payloads))
+func linkedTableIDs(payloads []archive.NoteBlockPayload, rows []importedBlock) map[uint64]uint {
+	count := make(map[uint64]int, len(payloads))
 	for _, p := range payloads {
 		if p.SourceID != 0 {
 			count[p.SourceID]++
 		}
 	}
-	ids := map[uint]uint{}
+	ids := map[uint64]uint{}
 	for _, r := range rows {
 		src := r.payload.SourceID
 		if src != 0 && count[src] == 1 && r.row.Type == "table" {
@@ -2867,7 +2867,7 @@ func linkedTableIDs(payloads []archive.NoteBlockPayload, rows []importedBlock) m
 // here. If the new ids push a workbook past its size cap, all its links become
 // plain sheets, which only shortens it.
 func (s *applyState) relinkImportedSpreadsheets(tx *gorm.DB, noteName string, payloads []archive.NoteBlockPayload, rows []importedBlock) error {
-	var ids map[uint]uint
+	var ids map[uint64]uint
 	bt := block_types.GetBlockType("spreadsheet")
 	for i := range rows {
 		row := &rows[i].row
@@ -2884,16 +2884,16 @@ func (s *applyState) relinkImportedSpreadsheets(tx *gorm.DB, noteName string, pa
 		if content == nil {
 			continue
 		}
-		if bt.ValidateContent(content) != nil {
-			if content, plain, err = relinkWorkbook(row.Content, map[uint]uint{}); err != nil {
+		if invalid := bt.ValidateContent(content); invalid != nil {
+			if content, plain, err = relinkWorkbook(row.Content, map[uint64]uint{}); err != nil {
 				return fmt.Errorf("rewrite the links of the spreadsheet block at position %s of note %q: %w", row.Position, noteName, err)
 			}
 			if err := bt.ValidateContent(content); err != nil {
 				return fmt.Errorf("spreadsheet block at position %s of note %q: invalid content after rewriting its links: %w", row.Position, noteName, err)
 			}
 			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
-				"turned %d linked sheet(s) of the spreadsheet block at position %s of note %q into plain sheets: the new table ids would push the workbook over its size cap",
-				plain, row.Position, noteName))
+				"turned %d linked sheet(s) of the spreadsheet block at position %s of note %q into plain sheets: with the new table ids the workbook is invalid (%v)",
+				plain, row.Position, noteName, invalid))
 		} else if plain > 0 {
 			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
 				"turned %d linked sheet(s) of the spreadsheet block at position %s of note %q into plain sheets: the table they linked is not among the note's imported table blocks",
@@ -2912,7 +2912,7 @@ func (s *applyState) relinkImportedSpreadsheets(tx *gorm.DB, noteName string, pa
 // and every other local sheet loses local, its link and its protection. It
 // returns nil when the workbook has no local sheet, and how many sheets became
 // plain. Keys are read by exact name, as the validator and y11n read them.
-func relinkWorkbook(content []byte, ids map[uint]uint) ([]byte, int, error) {
+func relinkWorkbook(content []byte, ids map[uint64]uint) ([]byte, int, error) {
 	dec := json.NewDecoder(bytes.NewReader(content))
 	dec.UseNumber()
 	var wb map[string]any
@@ -2930,8 +2930,8 @@ func relinkWorkbook(content []byte, ids map[uint]uint) ([]byte, int, error) {
 		meta, _ := sheet["meta"].(map[string]any)
 		mah, _ := meta["mahresources"].(map[string]any)
 		if n, ok := mah["tableBlockId"].(json.Number); ok {
-			if f, err := n.Float64(); err == nil && f >= 1 && f == float64(uint(f)) {
-				if id, ok := ids[uint(f)]; ok {
+			if f, err := n.Float64(); err == nil && f >= 1 && f < 1<<53 && f == float64(uint64(f)) {
+				if id, ok := ids[uint64(f)]; ok {
 					mah["tableBlockId"] = id
 					continue
 				}

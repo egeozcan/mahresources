@@ -211,7 +211,7 @@ type NotePayload struct {
 // to the Table blocks of its Note (ADR 0014). Archives written before it have
 // none.
 type NoteBlockPayload struct {
-	SourceID uint           `json:"source_id,omitempty"`
+	SourceID uint64         `json:"source_id,omitempty"`
 	Type     string         `json:"type"`
 	Position string         `json:"position"`
 	Content  map[string]any `json:"content"`

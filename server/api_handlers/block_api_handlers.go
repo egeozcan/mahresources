@@ -455,9 +455,10 @@ func tableBlockDisplayValue(value any) any {
 		return v
 	case time.Time:
 		// time.Time.MarshalJSON refuses years outside 0 to 9999 (Postgres
-		// allows DATE '10000-01-01'), with the same effect. Such a time reads
-		// as its String() text, which is how the share page prints it.
-		if v.Year() < 0 || v.Year() > 9999 {
+		// allows DATE '10000-01-01') and zone offsets of a day or more, with
+		// the same effect. Such a time reads as its String() text, which is how
+		// the share page prints it.
+		if _, err := v.MarshalJSON(); err != nil {
 			return v.String()
 		}
 		return v

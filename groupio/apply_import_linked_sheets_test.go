@@ -1,10 +1,12 @@
 package groupio
 
 import (
+	stdtar "archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -142,12 +144,35 @@ func importedNoteBlocks(t *testing.T, ctx *opCtx) (table, sheet *models.NoteBloc
 }
 
 func TestExport_WritesEachBlocksSourceID(t *testing.T) {
-	var tableID uint
+	var textID, tableID uint
 	f := linkedFixture(t, "linked_export_src", func(add func(models.NoteBlock) uint) {
-		tableID = add(models.NoteBlock{Type: "table", Position: "a", Content: types.JSON(linkedTableContent)})
+		textID = add(models.NoteBlock{Type: "text", Position: "a", Content: types.JSON(`{"text":""}`)})
+		tableID = add(models.NoteBlock{Type: "table", Position: "b", Content: types.JSON(linkedTableContent)})
 	})
-	if !bytes.Contains(f.tar, []byte(fmt.Sprintf(`"source_id": %d`, tableID))) && !bytes.Contains(f.tar, []byte(fmt.Sprintf(`"source_id":%d`, tableID))) {
-		t.Fatalf("the archive carries no source_id %d for the table block", tableID)
+	var notes []archive.NotePayload
+	tr := stdtar.NewReader(bytes.NewReader(f.tar))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(h.Name, "notes/") && strings.HasSuffix(h.Name, ".json") {
+			var np archive.NotePayload
+			if err := json.NewDecoder(tr).Decode(&np); err != nil {
+				t.Fatal(err)
+			}
+			notes = append(notes, np)
+		}
+	}
+	if len(notes) != 1 || len(notes[0].Blocks) != 2 {
+		t.Fatalf("want one note with two blocks in the archive, got %+v", notes)
+	}
+	got := []uint64{notes[0].Blocks[0].SourceID, notes[0].Blocks[1].SourceID}
+	if got[0] != uint64(textID) || got[1] != uint64(tableID) {
+		t.Errorf("source ids = %v, want [%d %d]", got, textID, tableID)
 	}
 }
 
@@ -230,24 +255,24 @@ func TestApplyImport_TurnsUnresolvableLinksIntoPlainSheets(t *testing.T) {
 // this version cannot write: a duplicated source id, and an archive without
 // source ids.
 func TestLinkedTableIDs(t *testing.T) {
-	table := func(src uint) archive.NoteBlockPayload {
+	table := func(src uint64) archive.NoteBlockPayload {
 		return archive.NoteBlockPayload{Type: "table", SourceID: src}
 	}
-	text := func(src uint) archive.NoteBlockPayload {
+	text := func(src uint64) archive.NoteBlockPayload {
 		return archive.NoteBlockPayload{Type: "text", SourceID: src}
 	}
 	cases := []struct {
 		name     string
 		payloads []archive.NoteBlockPayload
 		inserted []int // index into payloads of each inserted block
-		want     map[uint]uint
+		want     map[uint64]uint
 	}{
-		{"a table maps to its new id", []archive.NoteBlockPayload{table(7)}, []int{0}, map[uint]uint{7: 100}},
-		{"two blocks share a source id", []archive.NoteBlockPayload{table(7), table(7)}, []int{0, 1}, map[uint]uint{}},
-		{"a table and a text share a source id", []archive.NoteBlockPayload{table(7), text(7)}, []int{0, 1}, map[uint]uint{}},
-		{"a text block is not a table", []archive.NoteBlockPayload{text(7)}, []int{0}, map[uint]uint{}},
-		{"a skipped table", []archive.NoteBlockPayload{table(7), table(8)}, []int{1}, map[uint]uint{8: 100}},
-		{"no source ids", []archive.NoteBlockPayload{table(0)}, []int{0}, map[uint]uint{}},
+		{"a table maps to its new id", []archive.NoteBlockPayload{table(7)}, []int{0}, map[uint64]uint{7: 100}},
+		{"two blocks share a source id", []archive.NoteBlockPayload{table(7), table(7)}, []int{0, 1}, map[uint64]uint{}},
+		{"a table and a text share a source id", []archive.NoteBlockPayload{table(7), text(7)}, []int{0, 1}, map[uint64]uint{}},
+		{"a text block is not a table", []archive.NoteBlockPayload{text(7)}, []int{0}, map[uint64]uint{}},
+		{"a skipped table", []archive.NoteBlockPayload{table(7), table(8)}, []int{1}, map[uint64]uint{8: 100}},
+		{"no source ids", []archive.NoteBlockPayload{table(0)}, []int{0}, map[uint64]uint{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
