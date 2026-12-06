@@ -770,14 +770,16 @@ applied tag, against the tagged resources of the owner group (local) or of
 everything the caller can access (wider). Group evidence is the owner group's
 tagged resources, against everything the caller can access. With `n` evidence
 resources, `k` of them carrying the candidate, and background rate `p`, the score is
-`max(0, (k + 5p) / (n + 5) - 0.75p)`. A tag on nearly every resource therefore ranks
-below a tag specific to the evidence, while keeping a quarter of its base rate.
+`max(0, (k + 5p) / (n + 5) - 0.75p)`. The evidence rate is pulled toward `p` when
+`n` is small, then three quarters of `p` is subtracted, so a tag no more frequent in
+the evidence than elsewhere keeps only a quarter of its base rate. A source scores
+only tags it has seen: co-occurrence needs at least one resource carrying both the
+applied tag and the candidate, and the group signal needs the candidate in the group.
 
-The target resource is excluded from all evidence counts. Candidate selection takes
-up to 20 eligible tags for each applied tag by co-occurrence count, up to 50 from
-the owner group by usage count, excluding applied tags before those limits, plus
-tags from similar resources. Each candidate receives contributions from all
-available sources. Ties sort by name, then ID.
+The target resource is excluded from all evidence counts. The co-occurrence and
+group sources each shortlist their 20 highest positive scores, excluding applied
+tags; tags from similar resources are always candidates. Every candidate is then
+scored by every available source. Ties sort by name, then ID.
 Missing or failed sources contribute zero without redistributing their weights;
 a failed local co-occurrence lookup does not trigger wider fallback.
 

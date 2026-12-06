@@ -167,6 +167,8 @@ func TestSuggestedTags_OwnerlessCooccurrenceAndSparseSmoothing(t *testing.T) {
 	require.InDelta(t, .3*wantAssociation(1, 1, 1, 1), got[0].Score, 1e-12)
 }
 
+// A candidate shortlisted by one source still receives every other source's
+// score, though it ranks below that source's own shortlist.
 func TestSuggestedTags_CountsBeyondSourceCandidateLimit(t *testing.T) {
 	for _, source := range []string{"group", "cooccurrence"} {
 		t.Run(source, func(t *testing.T) {
@@ -174,27 +176,34 @@ func TestSuggestedTags_CountsBeyondSourceCandidateLimit(t *testing.T) {
 			owner := suggestMakeGroup(t, ctx, "owner", nil)
 			seed := suggestMakeTag(t, ctx, "seed")
 			tail := suggestMakeTag(t, ctx, "zzz-tail")
-			// One more hot tag than the limit of the source tail must be missing from.
-			hotCount := suggestedTagsGroupSourceLimit + 1
-			if source == "cooccurrence" {
-				hotCount = suggestedTagsSourceLimit + 1
+			hotCount := suggestedTagsSourceLimit
+			if source == "group" {
+				hotCount++
 			}
 			var hot []*models.Tag
 			for i := 0; i < hotCount; i++ {
 				hot = append(hot, suggestMakeTag(t, ctx, fmt.Sprintf("hot%02d", i)))
 			}
 			target := suggestMakeResource(t, ctx, "target", &owner.ID, seed)
-			for i := 0; i < 5; i++ {
-				suggestMakeResource(t, ctx, fmt.Sprint(i), &owner.ID, seed)
-			}
+			// Every resource is in the owner group, so the group is the library.
 			if source == "cooccurrence" {
-				// Each hot tag co-occurs with seed twice and tail once, so tail is not
-				// among seed's top tags; it is a candidate only through the group.
-				suggestMakeResource(t, ctx, "co-hot-1", &owner.ID, append(hot, seed, tail)...)
+				// Hot tags fill the co-occurrence shortlist: 2 of 3 seed resources and
+				// 2 of 13 overall. tail is on 1 seed resource and 11 overall, which is
+				// still positive but lower, and the most-used tag in the group.
+				suggestMakeResource(t, ctx, "co-hot-1", &owner.ID, append(hot, seed)...)
 				suggestMakeResource(t, ctx, "co-hot-2", &owner.ID, append(hot, seed)...)
+				suggestMakeResource(t, ctx, "co-tail", &owner.ID, seed, tail)
+				for i := 0; i < 10; i++ {
+					suggestMakeResource(t, ctx, fmt.Sprint("tail", i), &owner.ID, tail)
+				}
 			} else {
-				for i := 0; i < 2; i++ {
+				// One more hot tag than the group shortlist holds, each on 3 of 9
+				// resources; tail is on 1, so only co-occurrence shortlists it.
+				for i := 0; i < 3; i++ {
 					suggestMakeResource(t, ctx, fmt.Sprint("hot", i), &owner.ID, hot...)
+				}
+				for i := 0; i < 5; i++ {
+					suggestMakeResource(t, ctx, fmt.Sprint(i), &owner.ID, seed)
 				}
 				suggestMakeResource(t, ctx, "co-tail", &owner.ID, seed, tail)
 			}
@@ -202,13 +211,13 @@ func TestSuggestedTags_CountsBeyondSourceCandidateLimit(t *testing.T) {
 			require.NoError(t, err)
 			s := suggestionByName(t, got, "zzz-tail")
 			require.Equal(t, []string{"cooccurrence", "group"}, s.Sources)
-			// Every resource is in the owner group, so the group is the library and
-			// local co-occurrence is measured against it: 7 seed resources of 7
-			// tagged, or 6 of 8.
 			if source == "cooccurrence" {
-				require.InDelta(t, .3*wantAssociation(1, 7, 1, 7)+.2*wantAssociation(1, 7, 1, 7), s.Score, 1e-12)
+				require.InDelta(t, .3*wantAssociation(1, 3, 11, 13)+.2*wantAssociation(11, 13, 11, 13), s.Score, 1e-12)
+				for _, h := range hot {
+					require.Greater(t, suggestionByName(t, got, h.Name).Score, s.Score-.2*wantAssociation(11, 13, 11, 13))
+				}
 			} else {
-				require.InDelta(t, .3*wantAssociation(1, 6, 1, 8)+.2*wantAssociation(1, 8, 1, 8), s.Score, 1e-12)
+				require.InDelta(t, .3*wantAssociation(1, 6, 1, 9)+.2*wantAssociation(1, 9, 1, 9), s.Score, 1e-12)
 			}
 		})
 	}
@@ -286,13 +295,13 @@ func TestSuggestedTags_CandidateTieDeterminism(t *testing.T) {
 	ctx := newSuggestTestContext(t)
 	owner := suggestMakeGroup(t, ctx, "owner", nil)
 	target := suggestMakeResource(t, ctx, "target", &owner.ID)
-	for i := suggestedTagsGroupSourceLimit + 4; i >= 0; i-- {
+	for i := suggestedTagsSourceLimit + 4; i >= 0; i-- {
 		tag := suggestMakeTag(t, ctx, fmt.Sprintf("tag%02d", i))
 		suggestMakeResource(t, ctx, tag.Name, &owner.ID, tag)
 	}
 	got, err := ctx.GetSuggestedTags(target.ID, 100)
 	require.NoError(t, err)
-	require.Len(t, got, suggestedTagsGroupSourceLimit)
+	require.Len(t, got, suggestedTagsSourceLimit)
 	for i, s := range got {
 		require.Equal(t, fmt.Sprintf("tag%02d", i), s.Name)
 		require.False(t, math.IsNaN(s.Score))
@@ -367,10 +376,10 @@ func TestSuggestedTags_LargePopulationQueryPlan(t *testing.T) {
 	// paired is on every seed resource and 1% of the library; background is on all.
 	require.Equal(t, []string{"paired", "background"}, suggestNames(got))
 	queryCount := len(recorder.queries)
-	// Per-seed candidates, per-seed fill-in, and library base rates; the target
-	// is ownerless, so there is no group query.
+	// One co-occurrence statement; both suggestions are on its shortlist, so no
+	// fill-in, and the target is ownerless, so there is no group query.
 	plans := explainSuggestionCounts(t, ctx.db, append([]string(nil), recorder.queries...))
-	require.Len(t, plans, 3)
+	require.Len(t, plans, 1)
 	for _, plan := range plans {
 		t.Logf("candidate query plan:\n%s", plan)
 	}
@@ -404,7 +413,7 @@ func TestSuggestedTags_ManyDistinctTagsAvoidCrossProduct(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 8)
 	plans := explainSuggestionCounts(t, ctx.db, append([]string(nil), recorder.queries...))
-	require.Len(t, plans, 3)
+	require.Len(t, plans, 1)
 	for _, plan := range plans {
 		require.NotRegexp(t, `SCAN t(?:\s|$)`, plan, "do not cross every tag with every matching resource")
 		t.Logf("100000 resources, 20000 tags, 10000 seed matches:\n%s", plan)

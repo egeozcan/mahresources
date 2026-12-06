@@ -116,7 +116,7 @@ func TestSuggestedTags_LocalCooccurrenceWithoutLibraryRates(t *testing.T) {
 	var libraryFailures int
 	require.NoError(t, ctx.db.Callback().Query().Before("gorm:query").Register("test:library-error", func(db *gorm.DB) {
 		where := fmt.Sprint(db.Statement.Clauses["WHERE"])
-		if strings.Contains(where, "EXISTS (SELECT 1 FROM resource_tags") && !strings.Contains(where, "resources.owner_id =") {
+		if strings.Contains(where, "IN (SELECT resource_id FROM resource_tags)") && !strings.Contains(where, "resources.owner_id =") {
 			libraryFailures++
 			db.AddError(fmt.Errorf("library population unavailable"))
 		}

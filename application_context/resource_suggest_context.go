@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"fmt"
 	"math"
 	"sort"
 
@@ -11,15 +12,15 @@ import (
 // Scores are evidence-sensitive ranking heuristics, not probabilities. Missing
 // sources contribute zero; their weights are never redistributed.
 //
-// Co-occurrence and group evidence are associations, not frequencies: a tag
-// scores by how much more often it appears with the evidence than its base rate
-// across a background population, so a tag on nearly every resource ranks below
-// one specific to the evidence, however often it co-occurs.
+// Co-occurrence and group evidence are associations, not frequencies: with n
+// evidence resources, k of them carrying a tag, and the tag's background rate p,
+// a tag scores (k + 5p)/(n + 5) - 0.75p. The evidence rate is shrunk toward p for
+// small n, then most of p is subtracted, so a tag on nearly every resource keeps
+// only a quarter of its base rate however often it co-occurs.
 const (
 	suggestedTagsDefaultLimit      = 8
 	suggestedTagsMaxSimilar        = 50
 	suggestedTagsSourceLimit       = 20
-	suggestedTagsGroupSourceLimit  = 50
 	suggestedTagWeightSimilar      = 0.5
 	suggestedTagWeightCooccurrence = 0.3
 	suggestedTagWeightGroup        = 0.2
@@ -62,7 +63,10 @@ func (ctx *MahresourcesContext) suggestionResources(target uint, owner *uint, se
 		// when a small seed set matches only a fraction of a large library.
 		db = db.Where("resources.id IN (SELECT resource_id FROM resource_tags WHERE tag_id IN ?)", seeds)
 	} else {
-		db = db.Where("EXISTS (SELECT 1 FROM resource_tags WHERE resource_id = resources.id)")
+		// Uncorrelated: resource_tags is keyed (tag_id, resource_id) with no
+		// resource_id-leading index, so a correlated EXISTS can rescan the whole
+		// join table for every candidate resource.
+		db = db.Where("resources.id IN (SELECT resource_id FROM resource_tags)")
 	}
 	return db
 }
@@ -79,100 +83,94 @@ func (ctx *MahresourcesContext) suggestionPopulation(target uint, owner *uint, s
 	return pop, err
 }
 
-// suggestionTagCounts either selects the top eligible candidates, or fills in
-// counts for the entire candidate union. Both paths aggregate in SQL, never per tag.
-func (ctx *MahresourcesContext) suggestionTagCounts(target uint, pop *suggestionPopulation, excluded, candidates []uint, limit int) ([]PopularTag, error) {
-	var counts []PopularTag
-	// Aggregate before joining names: joining tags inside the aggregation lets
-	// SQLite cross every tag with every matching resource (millions of probes
-	// for common seeds). The grouped subquery bounds name lookups to actual tags.
-	var aggregate *gorm.DB
-	if len(pop.seeds) > 0 {
-		aggregate = ctx.suggestionResources(target, pop.owner, pop.seeds).
-			Joins("JOIN resource_tags st ON st.resource_id = resources.id")
+// tagRates aggregates, per tag, the usage count c and the rate p within a
+// population of total tagged resources. resource_tags drives so the resources
+// probe is by primary key; candidates narrow it to the tag index.
+func (ctx *MahresourcesContext) tagRates(target uint, owner *uint, total int64, candidates []uint) *gorm.DB {
+	db := ctx.suggestionScope(ctx.db.Table("resource_tags bt").
+		Joins("CROSS JOIN resources").Where("resources.id = bt.resource_id"), target, owner)
+	if candidates != nil {
+		db = db.Where("bt.tag_id IN ?", candidates)
+	}
+	return db.Select(fmt.Sprintf("bt.tag_id AS id, COUNT(*) AS c, CAST(COUNT(*) AS DOUBLE PRECISION) / %d AS p", total)).
+		Group("bt.tag_id")
+}
+
+type tagScore struct {
+	ID    uint
+	Name  string
+	Score float64
+}
+
+// associationExpr is the association score in SQL, for hits k, evidence size n
+// and background rate p given as SQL expressions.
+func associationExpr(k, n, p string) string {
+	return fmt.Sprintf("((%s) + %g * (%s)) / ((%s) + %g) - %g * (%s)",
+		k, suggestedTagPopulationPrior, p, n, suggestedTagPopulationPrior, suggestedTagBaseRateDiscount, p)
+}
+
+// rankScores either shortlists the best positive scores, or scores exactly the
+// given candidates. Scoring happens in SQL before the limit, so tags common
+// everywhere cannot crowd a specific tag out of the shortlist. Ties break by name,
+// then ID, as the final ranking does.
+func rankScores(q *gorm.DB, idCol, expr string, candidates []uint, limit int) ([]tagScore, error) {
+	q = q.Joins("JOIN tags tn ON tn.id = " + idCol)
+	if candidates != nil {
+		q = q.Where(idCol+" IN ?", candidates)
 	} else {
-		// A resource_tags row already makes its resource tagged, so the population's
-		// EXISTS probe is redundant here; resource_tags has no resource_id-leading index.
-		aggregate = ctx.suggestionScope(ctx.db.Table("resource_tags st").
-			Joins("JOIN resources ON resources.id = st.resource_id"), target, pop.owner)
+		q = q.Having(expr + " > 0").Order("score DESC, name ASC, " + idCol + " ASC").Limit(limit)
 	}
-	aggregate = aggregate.Select("st.tag_id AS id, COUNT(*) AS count").Group("st.tag_id")
-	if len(excluded) > 0 {
-		aggregate = aggregate.Where("st.tag_id NOT IN ?", excluded)
-	}
-	if candidates != nil {
-		aggregate = aggregate.Where("st.tag_id IN ?", candidates)
-	}
-	db := ctx.db.Table("(?) AS counts", aggregate).
-		Joins("JOIN tags t ON t.id = counts.id").
-		Select("counts.id AS id, t.name AS name, counts.count AS count")
-	if candidates == nil {
-		db = db.Order("counts.count DESC, t.name ASC, t.id ASC").Limit(limit)
-	}
-	return counts, db.Scan(&counts).Error
+	var rows []tagScore
+	return rows, q.Select(idCol + " AS id, MIN(tn.name) AS name, " + expr + " AS score").Group(idCol).Scan(&rows).Error
 }
 
-type seedTagCount struct {
-	SeedID uint
-	ID     uint
-	Count  int64
-}
-
-// seedPairCounts counts, per seed, the resources of pop carrying both the seed
-// and each tag. With candidates nil it keeps each seed's top limit tags, so a
-// small seed's associations are not crowded out by a larger seed's.
-func (ctx *MahresourcesContext) seedPairCounts(target uint, pop *suggestionPopulation, excluded, candidates []uint, limit int) ([]seedTagCount, error) {
-	// resource_tags is keyed (tag_id, resource_id) with no resource_id-leading index,
-	// so st must drive and sd be probed by both columns. Left to choose, SQLite
-	// nests a scan of st inside every seed row (minutes at 10k seed matches);
-	// CROSS JOIN pins that order in SQLite and is an ordinary join elsewhere.
-	aggregate := ctx.suggestionScope(ctx.db.Table("resource_tags st").
+// coScores scores each tag by its strongest association with any seed, against
+// the background population. Pair counts and seed totals come from one statement,
+// so hits never exceed their evidence. Only tags seen with a seed are scored.
+func (ctx *MahresourcesContext) coScores(target uint, co, background *suggestionPopulation, excluded, candidates []uint) ([]tagScore, error) {
+	// resource_tags has no resource_id-leading index, so st must drive and sd be
+	// probed by both key columns. Left to choose, SQLite nests a scan of st inside
+	// every seed row (minutes at 10k seed matches); CROSS JOIN pins the order in
+	// SQLite and is an ordinary join elsewhere.
+	pairs := ctx.suggestionScope(ctx.db.Table("resource_tags st").
 		Joins("JOIN resources ON resources.id = st.resource_id").
-		Joins("CROSS JOIN resource_tags sd"), target, pop.owner).
-		Where("sd.resource_id = st.resource_id AND sd.tag_id IN ?", pop.seeds).
-		Group("sd.tag_id, st.tag_id")
+		Joins("CROSS JOIN resource_tags sd"), target, co.owner).
+		Where("sd.resource_id = st.resource_id AND sd.tag_id IN ?", co.seeds)
 	if len(excluded) > 0 {
-		aggregate = aggregate.Where("st.tag_id NOT IN ?", excluded)
+		pairs = pairs.Where("st.tag_id NOT IN ?", excluded)
 	}
-	var rows []seedTagCount
 	if candidates != nil {
-		err := aggregate.Where("st.tag_id IN ?", candidates).
-			Select("sd.tag_id AS seed_id, st.tag_id AS id, COUNT(*) AS count").Scan(&rows).Error
-		return rows, err
+		pairs = pairs.Where("st.tag_id IN ?", candidates)
 	}
-	ranked := aggregate.Select("sd.tag_id AS seed_id, st.tag_id AS id, COUNT(*) AS count, " +
-		"ROW_NUMBER() OVER (PARTITION BY sd.tag_id ORDER BY COUNT(*) DESC, st.tag_id ASC) AS rn")
-	err := ctx.db.Table("(?) AS ranked", ranked).
-		Select("seed_id, id, count").Where("rn <= ?", limit).Scan(&rows).Error
-	return rows, err
+	pairs = pairs.Select("sd.tag_id AS seed_id, st.tag_id AS id, COUNT(*) AS k").Group("sd.tag_id, st.tag_id")
+	totals := ctx.suggestionScope(ctx.db.Table("resource_tags sd").
+		Joins("JOIN resources ON resources.id = sd.resource_id"), target, co.owner).
+		Where("sd.tag_id IN ?", co.seeds).
+		Select("sd.tag_id AS seed_id, COUNT(*) AS n").Group("sd.tag_id")
+	q := ctx.db.Table("(?) AS pairs", pairs).
+		Joins("JOIN (?) AS tot ON tot.seed_id = pairs.seed_id", totals).
+		Joins("JOIN (?) AS bg ON bg.id = pairs.id", ctx.tagRates(target, background.owner, background.total, candidates))
+	return rankScores(q, "pairs.id", "MAX("+associationExpr("pairs.k", "tot.n", "bg.p")+")", candidates, suggestedTagsSourceLimit)
 }
 
-// seedTotals counts the resources of pop carrying each seed.
-func (ctx *MahresourcesContext) seedTotals(target uint, pop *suggestionPopulation) (map[uint]int64, error) {
-	var rows []seedTagCount
-	err := ctx.suggestionScope(ctx.db.Table("resource_tags sd").
-		Joins("JOIN resources ON resources.id = sd.resource_id"), target, pop.owner).
-		Where("sd.tag_id IN ?", pop.seeds).
-		Select("sd.tag_id AS seed_id, COUNT(*) AS count").Group("sd.tag_id").Scan(&rows).Error
-	totals := make(map[uint]int64, len(rows))
-	for _, r := range rows {
-		totals[r.SeedID] = r.Count
+// groupScores scores each tag the owner group uses by its association with the
+// group, against the library.
+func (ctx *MahresourcesContext) groupScores(target uint, group, library *suggestionPopulation, excluded, candidates []uint) ([]tagScore, error) {
+	inGroup := ctx.tagRates(target, group.owner, group.total, candidates)
+	if len(excluded) > 0 {
+		inGroup = inGroup.Where("bt.tag_id NOT IN ?", excluded)
 	}
-	return totals, err
-}
-
-// association estimates a tag's rate within evidence of size n, shrunk toward its
-// background rate for small n, minus most of that background rate. A tag no more
-// frequent with the evidence than without it keeps only a quarter of its base
-// rate, so common tags remain a weak fallback when nothing more specific exists.
-func association(hits int64, n int64, background float64) float64 {
-	rate := (float64(hits) + suggestedTagPopulationPrior*background) / (float64(n) + suggestedTagPopulationPrior)
-	return math.Max(0, rate-suggestedTagBaseRateDiscount*background)
+	q := ctx.db.Table("(?) AS g", inGroup).
+		Joins("JOIN (?) AS lib ON lib.id = g.id", ctx.tagRates(target, nil, library.total, candidates))
+	// MAX over a single row per id keeps the expression legal under GROUP BY.
+	expr := "MAX(" + associationExpr("g.c", fmt.Sprint(group.total), "lib.p") + ")"
+	return rankScores(q, "g.id", expr, candidates, suggestedTagsSourceLimit)
 }
 
 // GetSuggestedTags combines distance-weighted neighbors, per-seed tag
-// association, and owner-group association. Every denominator includes the full
-// evidence population, independent of candidate limits and applied-tag exclusion.
+// association, and owner-group association. Each source shortlists its best
+// scores, then scores every shortlisted candidate, so a candidate receives
+// every source's contribution. Evidence counts never depend on those limits.
 func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]contracts.SuggestedTag, error) {
 	if limit <= 0 {
 		limit = suggestedTagsDefaultLimit
@@ -226,7 +224,7 @@ func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]
 
 	// Populations: the library (every accessible tagged resource), the exact owner
 	// group, and the co-occurrence population. Co-occurrence stays in the owner
-	// group when it has local support, and its background is then the group; on
+	// group when it has local support, with the group as its background; on
 	// fallback (or ownerless) both widen to the library.
 	var library, group, co *suggestionPopulation
 	if res.OwnerId != nil || len(seedIDs) > 0 {
@@ -256,84 +254,69 @@ func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]
 	if coLocal {
 		coBackground = group
 	}
-	if coBackground == nil {
-		co = nil
+	type source struct {
+		score  func(candidates []uint) ([]tagScore, error)
+		assign func(a *suggestAccumulator, score float64)
+	}
+	var sources []source
+	if group != nil && library != nil && group.total > 0 {
+		sources = append(sources, source{
+			score:  func(c []uint) ([]tagScore, error) { return ctx.groupScores(resourceId, group, library, seedIDs, c) },
+			assign: func(a *suggestAccumulator, s float64) { a.group = s },
+		})
+	}
+	if co != nil && coBackground != nil && co.total > 0 {
+		sources = append(sources, source{
+			score:  func(c []uint) ([]tagScore, error) { return ctx.coScores(resourceId, co, coBackground, seedIDs, c) },
+			assign: func(a *suggestAccumulator, s float64) { a.co = s },
+		})
 	}
 
-	// Keep candidates provisional until every source's full count query succeeds.
-	// A failed source must not leave zero-evidence candidates in the result.
+	// Shortlists stay provisional until each source scores the whole candidate
+	// set: a source whose shortlist or fill-in fails contributes nothing at all.
 	candidates := make(map[uint]struct{}, len(acc))
 	for id := range acc {
 		candidates[id] = struct{}{}
 	}
-	if group != nil {
-		if counts, err := ctx.suggestionTagCounts(resourceId, group, seedIDs, nil, suggestedTagsGroupSourceLimit); err != nil {
-			group = nil
-		} else {
-			for _, c := range counts {
-				candidates[c.Id] = struct{}{}
-			}
-		}
-	}
-	var seedTotal map[uint]int64
-	if co != nil {
-		pairs, err := ctx.seedPairCounts(resourceId, co, seedIDs, nil, suggestedTagsSourceLimit)
-		if err == nil {
-			seedTotal, err = ctx.seedTotals(resourceId, co)
-		}
+	shortlists := make([][]tagScore, len(sources))
+	for i, src := range sources {
+		rows, err := src.score(nil)
 		if err != nil {
-			co = nil
-		} else {
-			for _, p := range pairs {
-				candidates[p.ID] = struct{}{}
-			}
+			sources[i].score = nil
+			continue
+		}
+		shortlists[i] = rows
+		for _, r := range rows {
+			candidates[r.ID] = struct{}{}
 		}
 	}
-	candidateIDs := make([]uint, 0, len(candidates))
-	for id := range candidates {
-		candidateIDs = append(candidateIDs, id)
-	}
-	sort.Slice(candidateIDs, func(i, j int) bool { return candidateIDs[i] < candidateIDs[j] })
-
-	if len(candidateIDs) > 0 && (group != nil || co != nil) {
-		// Base rates: library for the group signal, the co background for co-occurrence.
-		rate := func(pop *suggestionPopulation) map[uint]float64 {
-			if pop == nil || pop.total == 0 {
-				return nil
+	for i, src := range sources {
+		if src.score == nil {
+			continue
+		}
+		scored := make(map[uint]tagScore, len(shortlists[i]))
+		for _, r := range shortlists[i] {
+			scored[r.ID] = r
+		}
+		var rest []uint
+		for id := range candidates {
+			if _, ok := scored[id]; !ok {
+				rest = append(rest, id)
 			}
-			counts, err := ctx.suggestionTagCounts(resourceId, pop, seedIDs, candidateIDs, 0)
+		}
+		if len(rest) > 0 {
+			sort.Slice(rest, func(a, b int) bool { return rest[a] < rest[b] })
+			rows, err := src.score(rest)
 			if err != nil {
-				return nil
+				continue
 			}
-			rates := make(map[uint]float64, len(counts))
-			for _, c := range counts {
-				rates[c.Id] = float64(c.Count) / float64(pop.total)
-				// Fills in names for candidates found only by co-occurrence.
-				ensure(c.Id, c.Name)
-			}
-			return rates
-		}
-		libraryRate := rate(library)
-		coRate := libraryRate
-		if coLocal {
-			coRate = rate(group)
-		}
-		// Without library base rates the group keeps only its role as the local
-		// co-occurrence background; its candidates then carry no evidence and drop.
-		if group != nil && libraryRate != nil {
-			if counts, err := ctx.suggestionTagCounts(resourceId, group, seedIDs, candidateIDs, 0); err == nil {
-				for _, c := range counts {
-					ensure(c.Id, c.Name).group = association(int64(c.Count), group.total, libraryRate[c.Id])
-				}
+			for _, r := range rows {
+				scored[r.ID] = r
 			}
 		}
-		if co != nil && coRate != nil {
-			if pairs, err := ctx.seedPairCounts(resourceId, co, seedIDs, candidateIDs, 0); err == nil {
-				for _, p := range pairs {
-					if a := acc[p.ID]; a != nil {
-						a.co = math.Max(a.co, association(p.Count, seedTotal[p.SeedID], coRate[p.ID]))
-					}
-				}
+		for _, r := range scored {
+			if r.Score > 0 {
+				src.assign(ensure(r.ID, r.Name), r.Score)
 			}
 		}
 	}
