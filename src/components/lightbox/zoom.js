@@ -358,6 +358,11 @@ export const zoomMethods = {
     this.panY = Math.max(-maxPanY, Math.min(maxPanY, this.panY));
   },
 
+  // True while a pan or zoom gesture is in flight. The media binds will-change to it.
+  isGesturing() {
+    return this.animationsDisabled || this.isDragging || this.pinchStartDistance !== null;
+  },
+
   disableAnimations() {
     this.animationsDisabled = true;
 

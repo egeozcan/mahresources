@@ -183,6 +183,11 @@
             {# Historical SVG files are attachments: render them as images rather than #}
             {# embedded documents, which the browser refuses to display as attachments. #}
             <!-- Image display -->
+            {# will-change only while a gesture runs: the image gets its own layer and a pan or  #}
+            {# zoom just moves that texture. Without it every move re-rastered the whole image,  #}
+            {# and a 48 MP original cost ~28 raster tasks per mousemove. Kept permanently, the   #}
+            {# layer would stay rastered at its old scale and a zoomed image would look blurry,  #}
+            {# so it is dropped when the gesture settles and the image re-rasters sharp.         #}
             <template x-if="$store.lightbox.isOpen && ($store.lightbox.isImage($store.lightbox.getCurrentItem()?.contentType) || ($store.lightbox.isHistoricalVersion() && $store.lightbox.isSvg($store.lightbox.getCurrentItem()?.contentType)))">
                 <img
                     :src="$store.lightbox.getCurrentItem()?.viewUrl"
@@ -190,7 +195,7 @@
                     tabindex="-1"
                     class="max-h-[90vh] object-contain"
                     :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.animationsDisabled ? '' : 'transition-all duration-300']"
-                    :style="{ imageOrientation: 'from-image', transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center' }"
+                    :style="{ imageOrientation: 'from-image', transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center', willChange: $store.lightbox.isGesturing() ? 'transform' : 'auto' }"
                     x-init="$nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
                     @load="$store.lightbox.onMediaLoaded($event)"
                     @error="$store.lightbox.onMediaError($event)"
@@ -208,7 +213,7 @@
                         tabindex="-1"
                         class="max-h-[90vh] max-w-[90vw] min-h-[50vh] min-w-[50vw] pointer-events-none"
                         :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.animationsDisabled ? '' : 'transition-all duration-300']"
-                        :style="{ transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center' }"
+                        :style="{ transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center', willChange: $store.lightbox.isGesturing() ? 'transform' : 'auto' }"
                         x-init="$nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
                         @load="$store.lightbox.onMediaLoaded($event)"
                         @error="$store.lightbox.onMediaError($event)"
