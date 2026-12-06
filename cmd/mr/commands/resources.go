@@ -1016,6 +1016,10 @@ func newResourceVersionForkCmd(c *client.Client, opts *output.Options) *cobra.Co
 			if err := json.Unmarshal(raw, &created); err != nil {
 				return fmt.Errorf("decoding the new resource: %w", err)
 			}
+			if opts.Quiet {
+				fmt.Println(created.ID)
+				return nil
+			}
 			output.PrintMessage(fmt.Sprintf("Created resource %d: %s", created.ID, created.Name))
 			return nil
 		},

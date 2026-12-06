@@ -201,12 +201,15 @@ const (
 	whyItLeavesTheProcess = "it sends the request immediately and a rollback cannot recall it; " +
 		"make the request first, or after the transaction returns"
 
-	// whyItTakesTheUploadLock — ForkVersion holds the per-hash lock that keeps
-	// a shared file alive until its new row commits. An upload of the same bytes
-	// holds that lock while it waits for the database write lock, which an open
-	// transaction already holds, so the two would wait on each other.
-	whyItTakesTheUploadLock = "it takes the per-file lock that uploads hold while they wait for " +
-		"the database write lock this transaction holds"
+	// whyItTakesTheUploadLock — ForkVersion holds the per-hash lock until its
+	// new row commits, so a delete of the file's last other reference waits and
+	// then counts the fork. Inside a transaction its commit is only a savepoint:
+	// the lock would be released before the row is visible, and a delete could
+	// remove the file the fork points at. On SQLite it also inverts the lock
+	// order: an upload of the same bytes holds the per-hash lock while it waits
+	// for the write lock this transaction already holds.
+	whyItTakesTheUploadLock = "it holds the per-file lock until its own commit, which inside a " +
+		"transaction is only a savepoint, so a concurrent delete could remove the file it points at"
 )
 
 // refusedInTransaction is the message a call that must not run inside a

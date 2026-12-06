@@ -1040,7 +1040,7 @@ An after-hook announces a write that happened; inside an open transaction it has
 not happened yet.
 
 **What is refused inside a transaction.** A transaction may not do I/O, for two
-different reasons, and one call is refused for a lock it takes:
+different reasons, and one call is refused for the lock it holds:
 
 | Call | Refusal | Why |
 |------|---------|-----|
@@ -1053,7 +1053,7 @@ different reasons, and one call is refused for a lock it takes:
 | `mah.db.each_resource_json` | `nil, error` | reads the file, from a filesystem that may be remote |
 | `mah.db.delete_resource` | `nil, error` | deletes the file; a rollback restores the row but not the bytes |
 | `mah.http.get` / `post` / `request` | raises | the request is sent immediately; a rollback cannot recall it |
-| `mah.db.fork_resource_version` | `nil, error` | takes the per-file lock that uploads hold while they wait for the write lock |
+| `mah.db.fork_resource_version` | `nil, error` | its per-file lock would end before the new row commits |
 
 The calls that wait or read hold the database write lock for as long as they
 wait, and every other writer in the process fails once its lock timeout expires
@@ -1062,10 +1062,11 @@ asynchronous `mah.http` calls are the opposite problem: neither the filesystem
 nor a webhook has a rollback. Read and fetch first, then open the transaction and
 write what you got; delete resources and fire requests outside one.
 
-`fork_resource_version` does no I/O. It is refused because it takes the per-file
-lock that an upload of the same bytes holds while it waits for the write lock,
-and inside a transaction that write lock is already held, so the two would wait
-on each other. Fork outside the transaction.
+`fork_resource_version` does no I/O. It shares the source version's file, and
+holds a per-file lock until its own commit so that a concurrent delete of the
+file's last other reference sees the new row. Inside a transaction that commit is
+only a savepoint, so the lock would end before the row is visible and the delete
+could remove the file. Fork outside the transaction.
 
 The asynchronous `mah.http` calls raise instead of reporting through their
 callback, unlike every other error on that surface. Their callback runs on a

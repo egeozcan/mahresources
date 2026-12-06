@@ -719,8 +719,8 @@ Create a new Resource from one version of an existing Resource. The new
 Resource has a single version holding that version's file; the file is
 shared on disk, not copied. It copies the source's name, description,
 meta, categories, owner, tags, groups and notes, but not its Series. The
-source Resource and its versions are not changed. Any version can be
-forked, the current one included. Both `--resource-id` and
+source Resource and its versions are not changed. Any stored version
+can be forked, the current one included. Both `--resource-id` and
 `--version-id` are required, and the version must belong to that
 Resource.
 

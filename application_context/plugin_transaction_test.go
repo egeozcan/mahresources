@@ -463,7 +463,7 @@ func TestPluginTransaction_RefusesCallsThatWaitOnIO(t *testing.T) {
 		// this one is refused because the filesystem has no rollback.
 		"mah.db.delete_resource cannot run inside mah.db.transaction",
 		"restores the row but not the bytes",
-		// Refused for the lock it takes, not for I/O: see whyItTakesTheUploadLock.
+		// Refused for the lock it holds, not for I/O: see whyItTakesTheUploadLock.
 		"mah.db.fork_resource_version cannot run inside mah.db.transaction",
 		// A read, refused for the same reason as the writes that wait: it pulls
 		// bytes off a filesystem that may be remote, under the write lock.

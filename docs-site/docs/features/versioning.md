@@ -218,7 +218,7 @@ The browser opens the new Resource. It has:
 - The source's name, description, meta, original name, categories, owner, tags, groups and notes
 - No Series membership, even when the source belongs to one
 
-Any version can be forked, including the current one. The file is not copied: the new Resource points at the same stored file, and the file is removed only when nothing references it any more. A user confined to a group subtree gets only the groups and notes inside that subtree on the new Resource. Guests cannot fork.
+Any stored version can be forked, including the current one. A Resource from before versioning, whose panel lists a v1 that has no stored row yet, shows no **Fork** button until the background migration that runs at startup has created that row. Starting with `-skip-version-migration` skips it. The file is not copied: the new Resource points at the same stored file, and the file is removed only when nothing references it any more. A user confined to a group subtree gets only the groups and notes inside that subtree on the new Resource. Guests cannot fork.
 
 Forking fires the `before_resource_create` and `after_resource_create` plugin hooks, as an upload does.
 

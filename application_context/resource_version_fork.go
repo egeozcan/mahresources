@@ -86,8 +86,8 @@ func (ctx *MahresourcesContext) ForkVersion(resourceID, versionID uint) (*models
 
 	// Held to the commit, as AddResource holds it. A delete of the last other
 	// row over this file counts references under the same lock after its
-	// commit, so it either sees the fork or commits first, and then the re-read
-	// below finds the version gone.
+	// commit, so it either sees the fork or commits first, and then the
+	// transaction's re-read finds the version gone.
 	ctx.locks.ResourceHashLock.Acquire(version.Hash)
 	locked := true
 	unlock := func() {
@@ -97,10 +97,6 @@ func (ctx *MahresourcesContext) ForkVersion(resourceID, versionID uint) (*models
 		}
 	}
 	defer unlock()
-
-	if err := ctx.db.First(&models.ResourceVersion{}, versionID).Error; err != nil {
-		return nil, fmt.Errorf("version not found: %w", err)
-	}
 
 	comment := fmt.Sprintf("Forked from resource #%d version %d", resourceID, version.VersionNumber)
 	var res *models.Resource
@@ -125,7 +121,7 @@ func (ctx *MahresourcesContext) ForkVersion(resourceID, versionID uint) (*models
 			Height:             version.Height,
 			FileSize:           version.FileSize,
 		}
-		return ctx.insertForkedResource(res, groupIDs, noteIDs, tagIDs, comment)
+		return ctx.insertForkedResource(res, resourceID, versionID, groupIDs, noteIDs, tagIDs, comment)
 	}); err != nil {
 		return nil, err
 	}
@@ -157,9 +153,16 @@ func (ctx *MahresourcesContext) ForkVersion(resourceID, versionID uint) (*models
 }
 
 // insertForkedResource is ForkVersion's write transaction: the resource row,
-// its associations and its single version. It opens with the insert and locks
-// associations in the same order as the upload path (lockUploadAssociations).
-func (ctx *MahresourcesContext) insertForkedResource(res *models.Resource, groupIDs, noteIDs, tagIDs []uint, comment string) (err error) {
+// its associations and its single version. Associations are locked in the same
+// order as the upload path (lockUploadAssociations).
+//
+// It first re-reads the source version, locked on Postgres, so a delete that
+// committed since ForkVersion read it fails the fork instead of leaving it
+// pointing at a removed file, and a delete that comes later waits for this
+// commit and then counts the fork's row. The version must still belong to
+// resourceID: a merge moves a loser's versions to the winner without changing
+// their ids.
+func (ctx *MahresourcesContext) insertForkedResource(res *models.Resource, resourceID, versionID uint, groupIDs, noteIDs, tagIDs []uint, comment string) (err error) {
 	tx := ctx.db.Begin()
 	// Named return: a bare recover would report a rolled-back fork as success.
 	defer func() {
@@ -168,6 +171,23 @@ func (ctx *MahresourcesContext) insertForkedResource(res *models.Resource, group
 			err = fmt.Errorf("panic while writing the forked resource: %v", r)
 		}
 	}()
+
+	if found, err := lockIDs(tx, &models.ResourceVersion{}, []uint{versionID}); err != nil {
+		tx.Rollback()
+		return err
+	} else if len(found) == 0 {
+		tx.Rollback()
+		return errors.New("version not found")
+	}
+	var owners []uint
+	if err := tx.Model(&models.ResourceVersion{}).Where("id = ?", versionID).Pluck("resource_id", &owners).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	if len(owners) != 1 || owners[0] != resourceID {
+		tx.Rollback()
+		return errors.New("version not found: it no longer belongs to this resource")
+	}
 
 	if err := tx.Create(res).Error; err != nil {
 		tx.Rollback()

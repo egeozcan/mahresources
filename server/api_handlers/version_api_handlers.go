@@ -2,6 +2,7 @@ package api_handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/query_models"
+	"mahresources/plugin_system"
 	"mahresources/server/http_utils"
 )
 
@@ -22,6 +24,12 @@ import (
 func versionErrorStatus(err error) int {
 	if err == nil {
 		return http.StatusOK
+	}
+	// A before-hook veto (a fork fires before_resource_create) is 400 whatever
+	// the plugin's wording, as in statusCodeForError.
+	var abort *plugin_system.PluginAbortError
+	if errors.As(err, &abort) {
+		return http.StatusBadRequest
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
