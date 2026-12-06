@@ -1,0 +1,215 @@
+package shortcodes
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// ownAttrs is each value shortcode's attributes before the value-format ones
+// were added: an attribute the shortcode reads itself is never "no effect".
+var ownAttrs = func() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, d := range builtinDocsBase() {
+		if !valueFormatShortcodes[d.Name] {
+			continue
+		}
+		set := map[string]bool{}
+		for _, a := range d.Attrs {
+			set[a.Name] = true
+		}
+		out[d.Name] = set
+	}
+	return out
+}()
+
+// metaInlineOnlyAttrs lists, sorted, the attributes present on a [meta] that
+// only its inline form reads: format, layout and the value-format attributes.
+func metaInlineOnlyAttrs(attrs map[string]string) []string {
+	out := []string{"format", "layout"}
+	for name := range attrs {
+		if _, ok := valueFormatAttrs[name]; ok {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out[2:])
+	return out
+}
+
+// calcEmitsText reports a [calc] whose output can hold more than a number:
+// letters, spaces or author text. Calc's own number, percent and plain
+// grouped output stays quiet, so numeric CSS keeps linting clean.
+func calcEmitsText(attrs map[string]string) bool {
+	format := strings.TrimSpace(attrs["format"])
+	switch format {
+	case "", "number", "percent", "pad":
+		return false
+	case "grouped":
+		_, t := attrs["thousands"]
+		_, p := attrs["point"]
+		return t || p
+	}
+	return isNewValueFormat(format)
+}
+
+// epochUnits are the units a number read as a timestamp takes.
+var epochUnits = map[string]bool{"s": true, "ms": true}
+
+// activeFormatAttrs is the set of value-format attributes (and layout) a
+// render with this format and layout reads. Render and lint share it.
+func activeFormatAttrs(format string, layoutSet bool) map[string]bool {
+	active := map[string]bool{}
+	f, known := valueFormatByName[format]
+	switch {
+	case known && isNewValueFormat(format):
+		for _, a := range f.Attrs {
+			active[a] = true
+		}
+		if format == "unix" {
+			active["layout"] = true
+		}
+	case format == "date" || format == "datetime" || format == "time" || layoutSet:
+		active["tz"], active["unit"], active["layout"] = true, true, true
+	}
+	return active
+}
+
+// lintValueFormat checks format= and the value-format attributes of [property],
+// [meta], [item], [mrql] and [calc]. zones is the lint pass's tz= allowance.
+func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, severity, msg string)) {
+	label := "[" + tk.name + "]"
+	format := strings.TrimSpace(tk.attrs["format"])
+	// The renderer's own mode predicates.
+	switch tk.name {
+	case "meta":
+		if tk.attrs["inline"] != "true" {
+			return // the inline-only warning covers it
+		}
+	case "mrql":
+		if tk.attrs["value"] == "" {
+			return // format= is the result layout
+		}
+	}
+	_, known := valueFormatByName[format]
+	if format != "" && !known && tk.name != "calc" {
+		add(tk.start, tk.end, SeverityWarning,
+			label+` format="`+format+`" is not a known format, so it is ignored`)
+	}
+	_, layoutSet := tk.attrs["layout"]
+	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
+	shown := `format="` + format + `"`
+	if format == "" {
+		shown = "no format"
+	}
+	if layoutSet && tk.attrs["layout"] != "" && known && !active["layout"] {
+		add(tk.start, tk.end, SeverityWarning, label+" layout= has no effect with "+shown)
+	}
+	names := make([]string, 0, len(tk.attrs))
+	for name := range tk.attrs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		va, isFormatAttr := valueFormatAttrs[name]
+		if !isFormatAttr || ownAttrs[tk.name][name] {
+			continue
+		}
+		if !active[name] {
+			if known || format == "" {
+				add(tk.start, tk.end, SeverityWarning, label+" "+name+"= has no effect with "+shown)
+			}
+			continue
+		}
+		if msg := valueFormatAttrIssue(format, va, tk.attrs[name], zones); msg != "" {
+			add(tk.start, tk.end, SeverityWarning, label+" "+msg)
+		}
+	}
+	if format == "plural" && strings.TrimSpace(tk.attrs["one"]) == "" {
+		add(tk.start, tk.end, SeverityError, label+` format="plural" needs one= (the word for a count of 1, e.g. one="photo")`)
+	}
+}
+
+// valueFormatAttrIssue describes what is wrong with one attribute value, or
+// returns "".
+func valueFormatAttrIssue(format string, va valueFormatAttr, value string, zones *zoneLookups) string {
+	v := strings.TrimSpace(value)
+	switch va.Name {
+	case "unit":
+		if format == "duration" {
+			if _, ok := durationUnits[v]; !ok {
+				return `unit must be ms, s, min, h or d for a duration, not "` + value + `"`
+			}
+			return ""
+		}
+		if !epochUnits[v] {
+			return `unit must be s or ms for a timestamp, not "` + value + `"`
+		}
+		return ""
+	case "tz":
+		_, ok, checked := loadZone(v, zones)
+		if !checked {
+			return `tz="` + value + `" was not checked: this template names too many time zones to look up in one pass`
+		}
+		if !ok {
+			return `tz="` + value + `" is not a known time zone, so it is ignored`
+		}
+		return ""
+	case "code":
+		if !isCurrencyCode(v) {
+			return `code must be a three-letter currency code such as EUR, not "` + value + `"`
+		}
+		return ""
+	case "max":
+		hi := 100
+		if format == "initials" {
+			hi = 4
+		}
+		if n := attrInt(formatSpec{Attrs: map[string]string{"max": v}}, "max", -1, 1, hi); n < 0 {
+			return "max must be a whole number from 1 to " + itoa(hi) + `, not "` + value + `"`
+		}
+		return ""
+	case "precision":
+		hi := 4
+		if format == "relative" {
+			hi = 2
+		}
+		if n := attrInt(formatSpec{Attrs: map[string]string{"p": v}}, "p", -1, 1, hi); n < 0 {
+			return "precision must be a whole number from 1 to " + itoa(hi) + `, not "` + value + `"`
+		}
+		return ""
+	}
+	switch va.Type {
+	case "enum":
+		for _, e := range va.Enum {
+			if v == e {
+				return ""
+			}
+		}
+		return va.Name + " must be one of " + strings.Join(va.Enum, ", ") + `, not "` + value + `"`
+	case "number":
+		if n := attrInt(formatSpec{Attrs: map[string]string{"n": v}}, "n", -1, va.Min, va.Max); n < 0 {
+			return va.Name + " must be a whole number from " + itoa(va.Min) + " to " + itoa(va.Max) + `, not "` + value + `"`
+		}
+	case "string":
+		if va.MaxRunes > 0 && utf8.RuneCountInString(value) > va.MaxRunes {
+			return va.Name + " is longer than " + itoa(va.MaxRunes) + " characters, so the default is used"
+		}
+	}
+	return ""
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+func isCurrencyCode(v string) bool {
+	if len(v) != 3 {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		c := v[i] | 0x20
+		if c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	return true
+}

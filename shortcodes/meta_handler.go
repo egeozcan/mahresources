@@ -68,6 +68,9 @@ type MetaShortcodeContext struct {
 	// scalarObserver is the render's WithScalarFormatObserver hook, copied from
 	// the request context by processWithDepth.
 	scalarObserver func(string)
+	// protectedText is the render's WithProtectedText predicate, copied from
+	// the request context by processWithDepth like scalarObserver.
+	protectedText func(string) bool
 	// credentialsVisible is the render's WithCredentialFieldsVisible flag, copied
 	// from the request context by processWithDepth. False withholds
 	// credentialFields from [property] and [conditional field=].
@@ -153,7 +156,7 @@ func renderMetaWidget(sc Shortcode, ctx MetaShortcodeContext, extraAttrs string)
 // inline mode emits no element for a client to act on.
 func renderInlineMetaValue(sc Shortcode, ctx MetaShortcodeContext) string {
 	value, _ := navigateJSONValue(ctx.decodeMeta(), sc.Attrs["path"])
-	text := formatJSONScalarObserved(ctx, value, sc.Attrs["format"], sc.Attrs["layout"])
+	text := formatJSONScalarObserved(ctx, value, ctx.valueSpec(sc.Attrs))
 
 	// Trimmed for the emptiness decision only — the widget's client side treats
 	// a whitespace-only value as empty (meta-shortcode.ts), and inline mode must

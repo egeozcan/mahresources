@@ -32,7 +32,16 @@ func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 	field, ok := traversePropertyPath(ctx.Entity, path, ctx.credentialsVisible)
 	var text string
 	if ok {
-		text = formatPropertyValue(field, sc.Attrs["format"], sc.Attrs["layout"])
+		spec := ctx.valueSpec(sc.Attrs)
+		if isNewValueFormat(spec.Format) && (path == "Description" || strings.HasSuffix(path, ".Description")) {
+			// Strip the hidden comments before a format can reshape them:
+			// upper case would hide an opener from the stripper and truncate
+			// could split one.
+			if s, isString := derefString(field); isString {
+				field = reflect.ValueOf(stripTemplateComments(s))
+			}
+		}
+		text = formatPropertyValue(field, spec)
 		observeFormattedProperty(ctx, field, text)
 		// A Description's template comments hide wherever it is shown, here
 		// included (and in the default MRQL cards, which read it through this).
@@ -51,6 +60,20 @@ func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 		return text
 	}
 	return html.EscapeString(text)
+}
+
+// derefString reads v as a string through pointers and interfaces.
+func derefString(v reflect.Value) (string, bool) {
+	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return "", false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.String {
+		return "", false
+	}
+	return v.String(), true
 }
 
 // traversePropertyPath walks a dot-separated path from entity, dereferencing
@@ -114,7 +137,7 @@ func isNumericSegment(s string) bool {
 // values honor layout (custom Go layout, wins over format) or format
 // (date/datetime/time); integer values honor format="filesize". Unknown formats
 // and non-matching types pass through to the default rendering unchanged.
-func formatPropertyValue(v reflect.Value, format, layout string) string {
+func formatPropertyValue(v reflect.Value, spec formatSpec) string {
 	concrete := v
 	for concrete.Kind() == reflect.Ptr || concrete.Kind() == reflect.Interface {
 		if concrete.IsNil() {
@@ -123,22 +146,51 @@ func formatPropertyValue(v reflect.Value, format, layout string) string {
 		concrete = concrete.Elem()
 	}
 
+	switch spec.Format {
+	case "", "date", "datetime", "time", "filesize":
+	default:
+		// The table's other formats. A value that is not the format's input
+		// renders as it would with no format.
+		if text, ok := applyValueFormat(concrete, spec); ok {
+			return text
+		}
+		return formatFieldValue(v)
+	}
+
 	if concrete.IsValid() && concrete.CanInterface() {
 		if t, ok := concrete.Interface().(time.Time); ok {
-			return formatTimeValue(t, format, layout)
+			if activeFormatAttrs(spec.Format, spec.Layout != "")["tz"] {
+				t = spec.inZone(t)
+			}
+			return formatTimeValue(t, spec.Format, spec.Layout)
 		}
 	}
 
-	if format == "filesize" {
-		if n, ok := asInt64(concrete); ok {
-			if n < 0 {
-				return "-" + datasize.ByteSize(-n).HumanReadable()
+	// A number is a timestamp for date/datetime/time/layout only when unit= says
+	// so: without it the number renders as it always has.
+	if spec.attr("unit") != "" && (spec.Format == "date" || spec.Format == "datetime" || spec.Format == "time" || spec.Layout != "") {
+		if n, ok := formatNumber(concrete); ok {
+			if t, ok := epochTime(n, spec.attr("unit")); ok {
+				return formatTimeValue(spec.inZone(t), spec.Format, spec.Layout)
 			}
-			return datasize.ByteSize(n).HumanReadable()
+		}
+	}
+
+	if spec.Format == "filesize" {
+		if n, ok := asInt64(concrete); ok {
+			return humanFileSize(n)
 		}
 	}
 
 	return formatFieldValue(v)
+}
+
+// humanFileSize humanizes a byte count, negative ones with a leading minus.
+func humanFileSize(n int64) string {
+	if n < 0 {
+		return "-" + datasize.ByteSize(-n).HumanReadable()
+	}
+	return datasize.ByteSize(n).HumanReadable()
 }
 
 type scalarFormatObserverKey struct{}
@@ -191,8 +243,8 @@ func observeFormattedProperty(ctx MetaShortcodeContext, v reflect.Value, text st
 
 // formatJSONScalarObserved is formatJSONScalar for a render: it reports the
 // text made from a number, a boolean, or a string parsed as a time.
-func formatJSONScalarObserved(ctx MetaShortcodeContext, v any, format, layout string) string {
-	text := formatJSONScalar(v, format, layout)
+func formatJSONScalarObserved(ctx MetaShortcodeContext, v any, spec formatSpec) string {
+	text := formatJSONScalar(v, spec)
 	if ctx.scalarObserver == nil || text == "" || v == nil {
 		return text
 	}
@@ -214,8 +266,8 @@ func formatJSONScalarObserved(ctx MetaShortcodeContext, v any, format, layout st
 // on Postgres — routing through formatJSONScalar is what makes format="date"
 // mean the same thing on both engines, and the same thing it means on [item] and
 // [meta inline="true"].
-func formatScalarValue(v any, format, layout string) string {
-	return formatJSONScalar(v, format, layout)
+func formatScalarValue(v any, spec formatSpec) string {
+	return formatJSONScalar(v, spec)
 }
 
 // asInt64 returns the int64 value of an integer reflect.Value, or (0, false)
@@ -263,16 +315,17 @@ func asInt64(v reflect.Value) (int64, bool) {
 // date-shaped value with no format= still passes through verbatim. A zone-less
 // string is read as UTC, so formatting one with a zone-bearing layout appends Z;
 // there is no zone in the data to do better with.
-func formatJSONScalar(v any, format, layout string) string {
+func formatJSONScalar(v any, spec formatSpec) string {
 	if v == nil {
 		return ""
 	}
-	if s, ok := v.(string); ok && (format == "date" || format == "datetime" || format == "time" || layout != "") {
-		if t, ok := parseTimeString(s); ok {
-			return formatTimeValue(t, format, layout)
+	format := spec.Format
+	if s, ok := v.(string); ok && (format == "date" || format == "datetime" || format == "time" || (spec.Layout != "" && !isNewValueFormat(format))) {
+		if t, ok := spec.parseTime(s); ok {
+			return formatTimeValue(spec.inZone(t), format, spec.Layout)
 		}
 	}
-	return formatPropertyValue(reflect.ValueOf(v), format, layout)
+	return formatPropertyValue(reflect.ValueOf(v), spec)
 }
 
 // formatFloat renders a float in plain decimal notation. "%g" was picking

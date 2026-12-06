@@ -24,6 +24,9 @@ type shortcodeDocAttrResponse struct {
 	Description string   `json:"description,omitempty"`
 	Enum        []string `json:"enum,omitempty"`
 	Wildcard    bool     `json:"wildcard,omitempty"`
+	// ValueModeEnum is the closed set when the shortcode has value= ([mrql]'s
+	// format then takes the value formats, not the layouts).
+	ValueModeEnum []string `json:"valueModeEnum,omitempty"`
 }
 
 // shortcodeDocExampleResponse is the JSON shape of one usage example.
@@ -90,13 +93,14 @@ func convertBuiltinAttrs(attrs []shortcodes.DocAttr) []shortcodeDocAttrResponse 
 	out := make([]shortcodeDocAttrResponse, 0, len(attrs))
 	for _, a := range attrs {
 		out = append(out, shortcodeDocAttrResponse{
-			Name:        a.Name,
-			Type:        a.Type,
-			Required:    a.Required,
-			Default:     a.Default,
-			Description: a.Description,
-			Enum:        a.Enum,
-			Wildcard:    a.Wildcard,
+			Name:          a.Name,
+			Type:          a.Type,
+			Required:      a.Required,
+			Default:       a.Default,
+			Description:   a.Description,
+			Enum:          a.Enum,
+			Wildcard:      a.Wildcard,
+			ValueModeEnum: a.ValueModeEnum,
 		})
 	}
 	return out

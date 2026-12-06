@@ -259,7 +259,12 @@ func renderItemValue(sc Shortcode, elem any, index int) string {
 // hook (WithScalarFormatObserver) rides on ctx.
 func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, index int) string {
 	if sc.Attrs["index"] == "true" {
-		return strconv.Itoa(index)
+		if sc.Attrs["format"] == "" {
+			return strconv.Itoa(index)
+		}
+		// A format applies to the position too: [item index="true"
+		// format="ordinal"] is 1st, 2nd, 3rd.
+		return html.EscapeString(formatJSONScalar(index, ctx.valueSpec(sc.Attrs)))
 	}
 
 	// An empty path is the identity here: [item] with no path= renders the
@@ -267,7 +272,14 @@ func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, i
 	// came out of a Meta blob, where a timestamp is a string and every number is
 	// a float64.
 	value, _ := navigateJSONValue(elem, sc.Attrs["path"])
-	text := formatJSONScalarObserved(ctx, value, sc.Attrs["format"], sc.Attrs["layout"])
+	spec := ctx.valueSpec(sc.Attrs)
+	if s, isString := value.(string); isString && sc.Attrs["path"] == "GroupDescription" && isNewValueFormat(spec.Format) {
+		// A [relations] edge carries the far group's raw Description; strip
+		// its hidden comments before a format can reshape them, as
+		// [property] does for a Description.
+		value = stripTemplateComments(s)
+	}
+	text := formatJSONScalarObserved(ctx, value, spec)
 
 	if text == "" {
 		if def := sc.Attrs["default"]; def != "" {

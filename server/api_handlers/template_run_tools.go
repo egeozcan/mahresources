@@ -790,6 +790,9 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		})
 		// Text made from a preserved number or the stand-in time is readable.
 		renderCtx = shortcodes.WithScalarFormatObserver(renderCtx, func(s string) { privacy.Keep(s) })
+		// A value format must not reshape an issued Placeholder or URL alias
+		// into text Draft validation no longer recognizes.
+		renderCtx = shortcodes.WithProtectedText(renderCtx, privacy.MayContainIssued)
 	}
 
 	var executor shortcodes.QueryExecutor = template_filters.UnavailableQueryExecutor()

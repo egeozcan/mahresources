@@ -274,6 +274,9 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 	if ctx.scalarObserver == nil {
 		ctx.scalarObserver = scalarFormatObserverFrom(reqCtx)
 	}
+	if ctx.protectedText == nil {
+		ctx.protectedText = protectedTextFrom(reqCtx)
+	}
 	ctx.credentialsVisible = credentialFieldsVisibleFrom(reqCtx)
 
 	var b strings.Builder

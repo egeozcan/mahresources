@@ -369,6 +369,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 	}
 
 	// --- Attribute and semantic checks over opener tokens ---
+	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
 	for _, tk := range tokens {
 		if tk.closing {
 			continue
@@ -445,6 +446,10 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					add(tk.start, tk.end, SeverityWarning, msg)
 				}
 			}
+		}
+
+		if valueFormatShortcodes[tk.name] {
+			lintValueFormat(tk, zones, add)
 		}
 
 		// Name-specific semantic checks.
@@ -545,8 +550,11 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				// layout=" " is an active layout that formats a date as one
 				// space. An attribute that does something is worth a line even
 				// when what it does is silly.
-				for _, attr := range []string{"format", "layout"} {
-					if tk.attrs[attr] != "" {
+				for _, attr := range metaInlineOnlyAttrs(tk.attrs) {
+					// format/layout keep their old non-empty test; a value-format
+					// attribute counts when present, since ellipsis="" means
+					// something.
+					if v, set := tk.attrs[attr]; v != "" || (set && attr != "format" && attr != "layout") {
 						add(tk.start, tk.end, SeverityWarning,
 							`[meta] has `+attr+`= without inline="true"; only the inline form reads it, so the formatting you asked for is ignored`)
 					}

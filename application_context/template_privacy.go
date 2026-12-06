@@ -406,6 +406,17 @@ func (p *TemplatePrivacy) IsIssuedPlaceholder(s string) bool {
 	return p.isIssuedPlaceholder(s)
 }
 
+// MayContainIssued is a cheap, conservative test for text that could hold one
+// of this run's Placeholders or URL aliases: it looks for their fixed prefixes
+// only, without the lock or the issued list. The preview uses it to leave such
+// text unformatted; Draft validation still uses ContainsIssued.
+func (p *TemplatePrivacy) MayContainIssued(s string) bool {
+	if p == nil {
+		return false
+	}
+	return strings.Contains(s, "⟦"+p.tag+"·") || strings.Contains(s, "placeholder.invalid/"+p.tag+"-")
+}
+
 // ContainsIssued reports the first Placeholder this run issued, in either
 // spelling, that s contains (P11).
 func (p *TemplatePrivacy) ContainsIssued(s string) (string, bool) {

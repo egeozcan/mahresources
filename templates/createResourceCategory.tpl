@@ -133,7 +133,7 @@
                             &middot; <b class="text-stone-500">default</b>="text" fallback when the value is missing
                         </span>
                         <br><span class="text-stone-600 ml-4">
-                            With <b class="text-stone-500">inline</b>: <b class="text-stone-500">format</b>="date|datetime|time|filesize"
+                            With <b class="text-stone-500">inline</b>: <b class="text-stone-500">format</b>="date|relative|currency|plural|&hellip;" a <a href="#value-formats-ref" class="underline">value format</a>
                             &middot; <b class="text-stone-500">layout</b>="Jan 2, 2006"
                             &middot; <b class="text-stone-500">raw</b>="true" skip HTML escaping (never inside an attribute &mdash; an unescaped quote closes it early)
                         </span>
@@ -186,7 +186,7 @@
                         <br><span class="text-stone-600 ml-4">
                             <b class="text-stone-500">path</b> (required) field name or dot path (e.g. <span class="font-mono">Owner.Name</span>)
                             &middot; <b class="text-stone-500">raw</b>="true" skip HTML escaping &mdash; the value then becomes real markup, and whoever can edit the entity chooses it, so use it only where the field is authored by someone you would trust with this template
-                            &middot; <b class="text-stone-500">format</b>="date|datetime|time|filesize"
+                            &middot; <b class="text-stone-500">format</b>="date|relative|currency|plural|&hellip;" a <a href="#value-formats-ref" class="underline">value format</a>
                             &middot; <b class="text-stone-500">layout</b>="Jan 2, 2006" custom time layout
                             &middot; <b class="text-stone-500">default</b>="text" fallback when empty
                         </span>
@@ -197,6 +197,39 @@
 [property path="OriginalName"]
 [property path="FileSize" format="filesize"]
 &lt;span class="text-stone-600"&gt;[property path="Width"]&times;[property path="Height"]&lt;/span&gt;</code></pre>
+                    </div>
+                    <div id="value-formats-ref">
+                        <span class="font-medium text-stone-700">Value formats</span>
+                        : <b class="text-stone-500">format</b>= on [property], [meta inline], [item] and [mrql value=]; the number formats also on [calc]. Each brings its own attributes. A value the format cannot read renders unchanged.
+                        <br><span class="text-stone-600 ml-4">
+                            Time: <span class="font-mono">date datetime time</span> (<b class="text-stone-500">tz</b>)
+                            &middot; <span class="font-mono">unix</span> (<b class="text-stone-500">unit</b>=s|ms, <b class="text-stone-500">tz</b>, <b class="text-stone-500">layout</b>)
+                            &middot; <span class="font-mono">relative</span> 3 days ago (<b class="text-stone-500">precision</b>)
+                            &middot; <span class="font-mono">age</span>
+                            &middot; <span class="font-mono">duration</span> 1h 30m (<b class="text-stone-500">unit</b>, <b class="text-stone-500">style</b>=short|long|clock, <b class="text-stone-500">precision</b>)
+                        </span>
+                        <br><span class="text-stone-600 ml-4">
+                            Numbers: <span class="font-mono">number grouped percent</span> (<b class="text-stone-500">decimals</b>, <b class="text-stone-500">thousands</b>, <b class="text-stone-500">point</b>)
+                            &middot; <span class="font-mono">currency</span> (<b class="text-stone-500">code</b>=EUR, <b class="text-stone-500">symbol</b>, <b class="text-stone-500">position</b>=after)
+                            &middot; <span class="font-mono">compact</span> 1.2K
+                            &middot; <span class="font-mono">ordinal</span> 2nd
+                            &middot; <span class="font-mono">plural</span> (<b class="text-stone-500">one</b>, <b class="text-stone-500">other</b>, <b class="text-stone-500">zero</b>)
+                            &middot; <span class="font-mono">pad</span> (<b class="text-stone-500">width</b>)
+                            &middot; <span class="font-mono">filesize</span>
+                        </span>
+                        <br><span class="text-stone-600 ml-4">
+                            Text: <span class="font-mono">yesno</span> (<b class="text-stone-500">yes</b>, <b class="text-stone-500">no</b>)
+                            &middot; <span class="font-mono">upper lower title</span>
+                            &middot; <span class="font-mono">truncate</span> (<b class="text-stone-500">length</b>, <b class="text-stone-500">ellipsis</b>)
+                            &middot; <span class="font-mono">initials</span> (<b class="text-stone-500">max</b>)
+                            &middot; <span class="font-mono">host</span> (<b class="text-stone-500">www</b>=keep)
+                            &middot; <span class="font-mono">list</span> (<b class="text-stone-500">sep</b>, <b class="text-stone-500">last</b>, <b class="text-stone-500">max</b>, <b class="text-stone-500">more</b>)
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[meta path="published_at" inline="true" format="unix" layout="Jan 2, 2006"]
+[property path="UpdatedAt" format="relative"]
+[meta path="price" inline="true" format="currency" code="EUR" position="after"]
+[meta path="photo_count" inline="true" format="plural" one="photo" zero="No photos"]
+[property path="Tags" format="list" max="3" last=" and "]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[excerpt words="30" more="Read more"]</code>
@@ -214,10 +247,10 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[calc expr="…"]</code>
-                        &mdash; compute a number from <span class="font-mono">meta.path</span>, numeric fields (<span class="font-mono">property.Field</span>) and, inside [each], <span class="font-mono">item</span> / <span class="font-mono">item.path</span>. Operators <span class="font-mono">+ - * / %</span> and parentheses; functions <span class="font-mono">min max abs round coalesce</span>. Renders the bare number, so it also works in attributes. Never runs a query.
+                        &mdash; compute a number from <span class="font-mono">meta.path</span>, numeric fields (<span class="font-mono">property.Field</span>) and, inside [each], <span class="font-mono">item</span> / <span class="font-mono">item.path</span>. Operators <span class="font-mono">+ - * / %</span> and parentheses; functions <span class="font-mono">min max abs round coalesce</span>. Renders bare, escaped text, so it also works in attributes. Never runs a query.
                         <br><span class="text-stone-600 ml-4">
                             <b class="text-stone-500">decimals</b>="0&ndash;10"
-                            &middot; <b class="text-stone-500">format</b>="number|grouped|percent"
+                            &middot; <b class="text-stone-500">format</b>="number|grouped|percent" or a number <a href="#value-formats-ref" class="underline">value format</a> (currency, compact, duration, &hellip;)
                             &middot; <b class="text-stone-500">default</b>="text" when a value is missing or not a number, or on division by zero
                             &middot; only keys of ASCII letters, digits and _, not starting with a digit, can be referenced
                         </span>

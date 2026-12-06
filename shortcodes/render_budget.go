@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 )
 
 // ErrRenderBudgetExceeded ends a render that went past its RenderBudget, its
@@ -63,6 +64,10 @@ type renderMeter struct {
 
 // renderUsage is shared by the markup and stylesheet views of a render meter.
 type renderUsage struct {
+	// now is the render's single clock reading, shared by every nested call.
+	now time.Time
+	// zones is the render's allowance of uncached tz= lookups.
+	zones  *zoneLookups
 	mu     sync.Mutex
 	out    int64
 	parsed int64
@@ -157,7 +162,42 @@ func meterFrom(ctx context.Context) *renderMeter {
 func newRenderMeter(ctx context.Context) *renderMeter {
 	b, _ := RenderBudgetFrom(ctx)
 	cssMode := ctx != nil && ctx.Value(cssModeKey{}) != nil
-	return &renderMeter{ctx: ctx, budget: b, cssMode: cssMode, renderUsage: &renderUsage{}}
+	return &renderMeter{ctx: ctx, budget: b, cssMode: cssMode, renderUsage: &renderUsage{now: renderTimeFrom(ctx), zones: &zoneLookups{}}}
+}
+
+type renderTimeKey struct{}
+
+// WithRenderTime fixes the clock a render's time formats (relative, age) read.
+// Without it a render reads time.Now() once, when it starts.
+func WithRenderTime(ctx context.Context, t time.Time) context.Context {
+	return context.WithValue(ctx, renderTimeKey{}, t)
+}
+
+func renderTimeFrom(ctx context.Context) time.Time {
+	if ctx != nil {
+		if t, ok := ctx.Value(renderTimeKey{}).(time.Time); ok {
+			return t
+		}
+	}
+	return time.Now()
+}
+
+// zoneLookups is this render's tz= allowance, nil for a meter built without
+// one (each loadZone call then gets a fresh allowance of its own).
+func (m *renderMeter) zoneLookups() *zoneLookups {
+	if m == nil || m.renderUsage == nil {
+		return nil
+	}
+	return m.zones
+}
+
+// renderNow is the instant this render started. A meter built without one (a
+// lint pass, a directly called handler) reads the clock.
+func (m *renderMeter) renderNow() time.Time {
+	if m == nil || m.renderUsage == nil || m.now.IsZero() {
+		return time.Now()
+	}
+	return m.now
 }
 
 // limited reports whether a byte budget applies (not just cancellation).

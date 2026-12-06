@@ -1,0 +1,69 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { _resetDocsCache, shortcodeCompletionSource } from './shortcodeCompletion.js';
+
+// Shaped like GET /v1/shortcodes/docs; server/api_tests/shortcode_docs_formats_test.go
+// pins that the live catalogue has these fields.
+const docs = [
+  { name: 'property', attrs: [{ name: 'format', type: 'enum', enum: ['date', 'currency', 'upper'] }] },
+  {
+    name: 'mrql',
+    attrs: [
+      { name: 'value', type: 'string' },
+      { name: 'format', type: 'enum', enum: ['table', 'list', 'compact', 'custom'], valueModeEnum: ['date', 'currency', 'compact'] },
+    ],
+  },
+];
+
+async function complete(text: string) {
+  const context = { pos: text.length, state: { sliceDoc: (from: number, to: number) => text.slice(from, to) } };
+  return shortcodeCompletionSource(() => '{}')(context as never);
+}
+
+const labels = (r: { options: { label: string }[] } | null) => r?.options.map((o) => o.label);
+
+describe('format= completion', () => {
+  afterEach(() => {
+    _resetDocsCache();
+    vi.unstubAllGlobals();
+  });
+
+  it('offers the value formats on [property]', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    expect(labels(await complete('[property path="Price" format="'))).toContain('currency');
+  });
+
+  it('offers layouts on [mrql] without value=', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    expect(labels(await complete(`[mrql query='type = note' format="`))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('offers value formats on [mrql] with value=', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    expect(labels(await complete(`[mrql query='type = note' value="count" format="`))).toEqual(['date', 'currency', 'compact']);
+  });
+});
+
+describe('[mrql] format= mode follows the whole opener', () => {
+  afterEach(() => {
+    _resetDocsCache();
+    vi.unstubAllGlobals();
+  });
+
+  async function completeAt(text: string, caret: number) {
+    const context = { pos: caret, state: { doc: { length: text.length }, sliceDoc: (from: number, to: number) => text.slice(from, to) } };
+    return shortcodeCompletionSource(() => '{}')(context as never);
+  }
+
+  it('sees value= after the caret', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note' format="" value="count"]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
+  });
+
+  it('ignores value= inside a quoted query and an empty value=', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='x value="y"' value="" format="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+});

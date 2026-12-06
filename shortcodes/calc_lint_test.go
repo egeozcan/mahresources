@@ -14,7 +14,7 @@ func TestLintCalc(t *testing.T) {
 		{"limit", `[calc expr="` + strings.Repeat("(", 33) + "1" + strings.Repeat(")", 33) + `"]`, `[calc] expr: `, SeverityError},
 		{"bad decimals", `[calc expr="1" decimals="x"]`, `[calc] decimals must be a whole number from 0 to 10`, SeverityError},
 		{"decimals too large", `[calc expr="1" decimals="11"]`, `[calc] decimals must be a whole number from 0 to 10`, SeverityError},
-		{"bad format", `[calc expr="1" format="currency"]`, `[calc] format must be`, SeverityError},
+		{"bad format", `[calc expr="1" format="bogus"]`, `[calc] format must be`, SeverityError},
 		{"missing expr", `[calc decimals="2"]`, `[calc] is missing required attribute "expr"`, SeverityError},
 		{"item outside each", `[calc expr="item.qty * 2"]`, `[calc] item operands have no value here`, SeverityWarning},
 		{"item in using in each", `[each path="xs"][using rel="owner"][calc expr="item"][/using][/each]`, `[calc] item operands have no value here`, SeverityWarning},

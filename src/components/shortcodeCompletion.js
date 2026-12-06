@@ -120,7 +120,7 @@ export function shortcodeCompletionSource(schemaProvider) {
     if (valMatch) {
       const [, attrName, , partial] = valMatch;
       const from = context.pos - partial.length;
-      const values = valueOptionsFor(doc, attrName, schemaProvider);
+      const values = valueOptionsFor(doc, attrName, schemaProvider, seg + openerRest(context));
       if (!values.length) return null;
       return {
         from,
@@ -191,8 +191,48 @@ function attrOption(attr) {
   };
 }
 
-function valueOptionsFor(doc, attrName, schemaProvider) {
+// openerRest is the text after the caret up to the end of the current opener
+// (the first ] outside quotes), so the whole opener's attributes are known.
+function openerRest(context) {
+  const docLen = context.state.doc ? context.state.doc.length : context.pos + 2000;
+  const rest = context.state.sliceDoc(context.pos, Math.min(docLen, context.pos + 2000));
+  // The caret sits inside an open quote: skip to its close first.
+  let quote = null;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ']') {
+      return rest.slice(0, i);
+    }
+  }
+  return rest;
+}
+
+// openerAttrs parses name="value" pairs from an opener; a quoted value is
+// consumed whole, so value= inside a query string is not an attribute. The
+// last duplicate wins, as in the server's parser.
+function openerAttrs(text) {
+  const attrs = {};
+  const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)')/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
+  }
+  return attrs;
+}
+
+function valueOptionsFor(doc, attrName, schemaProvider, seg = '') {
   const attr = (doc.attrs || []).find((a) => a.name === attrName);
+
+  // [mrql value="…" format="…"] formats a single value, so format offers the
+  // value formats there rather than the result layouts. The renderer's rule:
+  // the last value= in the whole opener, non-empty.
+  if (attr && Array.isArray(attr.valueModeEnum) && attr.valueModeEnum.length && (openerAttrs(seg).value || '') !== '') {
+    return attr.valueModeEnum;
+  }
 
   // Closed enum from the registry (scope, format, boolean attrs, …).
   if (attr && Array.isArray(attr.enum) && attr.enum.length) {
