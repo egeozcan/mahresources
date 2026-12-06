@@ -674,3 +674,32 @@ func TestHostKeepsURLParseAcceptance(t *testing.T) {
 		assert.Equal(t, want, got, in)
 	}
 }
+
+// Round 15.
+
+func TestTruncateTrimsWholeClusters(t *testing.T) {
+	// U+0600 (Prepend) and the comma are one cluster: trim it whole.
+	assert.Equal(t, "ab…", metaInline(t, "ab؀,cd", `format="truncate" length="4"`))
+}
+
+func TestTruncateGB9cUsesInCBData(t *testing.T) {
+	// U+302E is InCB=Extend (a spacing mark): the conjunct continues.
+	assert.Equal(t, "…", metaInline(t, "क्〮षz", `format="truncate" length="3"`))
+	// U+034F (CGJ) is not InCB=Extend: no conjunct.
+	assert.Equal(t, "क्͏…", metaInline(t, "क्͏षz", `format="truncate" length="3"`))
+}
+
+func TestHostAllowsControlBytesInFragment(t *testing.T) {
+	got, ok := urlHost("https://www.example.org/page#a\tb", true)
+	assert.True(t, ok)
+	assert.Equal(t, "example.org", got)
+	_, ok = urlHost("https://www.example.org/pa\tge", true)
+	assert.False(t, ok)
+}
+
+type anyRows struct{ Rows []any }
+
+func TestListSkipsTypedNil(t *testing.T) {
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: anyRows{Rows: []any{"red", map[string]string(nil), []int(nil), "blue"}}}
+	assert.Equal(t, "red, blue", Process(context.Background(), `[property path="Rows" format="list" default="none"]`, ctx, nil, nil))
+}

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var calcNumberOutput = regexp.MustCompile(`^-?[0-9,]+(\.[0-9]+)?%?$`)
@@ -28,6 +29,10 @@ func FuzzCalcExpr(f *testing.F) {
 		f.Add(s, "", "", "-")
 		f.Add(s, "2", "grouped", "<b>x</b>")
 		f.Add(s, "0", "percent", "")
+		f.Add(s, "", "currency", "-")
+		f.Add(s, "1", "duration", "")
+		f.Add(s, "", "plural", "<i>")
+		f.Add(s, "", "unix", "n/a")
 	}
 	meta := json.RawMessage(`{"a":5,"qty":3,"unit_price":12.5,"discount":0.1,"big":1e308,"x":"abc","lines":[{"qty":1,"price":2}]}`)
 	f.Fuzz(func(t *testing.T, expr, decimals, format, def string) {
@@ -39,18 +44,25 @@ func FuzzCalcExpr(f *testing.F) {
 		if format != "" {
 			attrs["format"] = format
 		}
+		// calc's own formats render a bare number; the other value formats
+		// render text, which must arrive escaped.
+		ok := func(out string) bool {
+			switch {
+			case out == "", isCalcMarker(out), out == html.EscapeString(def):
+				return true
+			case calcOwnFormat(strings.TrimSpace(format)):
+				return calcNumberOutput.MatchString(out)
+			default:
+				return utf8.ValidString(out) && !strings.ContainsAny(out, "<>\"'")
+			}
+		}
 		out := RenderCalcShortcode(Shortcode{Name: "calc", Attrs: attrs}, ctx)
-		switch {
-		case out == "":
-		case isCalcMarker(out):
-		case out == html.EscapeString(def):
-		case calcNumberOutput.MatchString(out):
-		default:
+		if !ok(out) {
 			t.Fatalf("expr %q decimals %q format %q default %q rendered %q", expr, decimals, format, def, out)
 		}
 		// Inside [each] it takes the splice path, with the same contract.
 		elem := renderCalc(ctx, Shortcode{Name: "calc", Attrs: attrs}, map[string]any{"qty": 2.0, "price": 1.5}, true)
-		if elem != "" && !isCalcMarker(elem) && elem != html.EscapeString(def) && !calcNumberOutput.MatchString(elem) {
+		if !ok(elem) {
 			t.Fatalf("in [each], expr %q rendered %q", expr, elem)
 		}
 	})

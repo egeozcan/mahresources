@@ -1245,10 +1245,18 @@ func titleWords(text string) string {
 // truncateText cuts text to at most length runes, ellipsis not counted. It
 // cuts only between grapheme clusters: UAX #29 through uniseg, plus the GB9c
 // conjunct rule of Unicode 15.1, which uniseg's Unicode 15.0 tables lack. It
-// prefers the last whitespace when that keeps at least half the length, and
-// reads only the clusters it needs.
+// prefers the last whitespace cluster when that keeps at least half the
+// length, then drops trailing clusters of whitespace and ,;: whole, and reads
+// only the clusters it needs.
 func truncateText(text string, length int, ellipsis string) string {
-	pos, count := 0, 0 // the clusters that fit: byte offset and rune count
+	type unit struct {
+		end   int  // byte offset after the cluster
+		runes int  // runes up to and including it
+		space bool // all whitespace
+		trim  bool // ends in whitespace or ,;:
+	}
+	var units []unit
+	pos, count := 0, 0
 	state := -1
 	for pos < len(text) {
 		end, n := pos, 0
@@ -1259,94 +1267,66 @@ func truncateText(text string, length int, ellipsis string) string {
 			n += utf8.RuneCountInString(cluster)
 			// GB9c: consonant, linker, consonant is one cluster.
 			next, _ := utf8.DecodeRuneInString(text[end:])
-			if end >= len(text) || !endsInLinker(text[pos:end]) || !isConjunctConsonant(next) {
+			if end >= len(text) || !endsInLinker(text[pos:end]) || !unicode.Is(inCBConsonant, next) {
 				break
 			}
 		}
 		if count+n > length {
 			break
 		}
+		// A cluster is trimmed whole when it ends in whitespace or ,;: (a
+		// Prepend mark before a comma goes with it).
+		last, _ := utf8.DecodeLastRuneInString(text[pos:end])
+		units = append(units, unit{end: end, runes: count + n,
+			space: strings.TrimFunc(text[pos:end], unicode.IsSpace) == "",
+			trim:  unicode.IsSpace(last) || last == ',' || last == ';' || last == ':'})
 		pos, count = end, count+n
 	}
 	if pos >= len(text) {
 		return text
 	}
-	prefix := text[:pos]
+	keep := len(units) // units[:keep] are kept
 	if next, _ := utf8.DecodeRuneInString(text[pos:]); !unicode.IsSpace(next) {
-		// Prefer a word boundary that keeps at least half. The half counts
-		// what survives the final trim: runes up to the last one that is not
-		// space or ,;:.
-		runeIdx, kept := 0, 0
+		// Prefer a word boundary that keeps at least half, counting what
+		// survives the final trim.
+		kept := 0 // runes up to the last non-trimmable unit so far
 		best := -1
-		for i, r := range prefix {
-			if unicode.IsSpace(r) && 2*kept >= length {
+		for i, u := range units {
+			if u.space && 2*kept >= length {
 				best = i
 			}
-			runeIdx++
-			if !unicode.IsSpace(r) && r != ',' && r != ';' && r != ':' {
-				kept = runeIdx
+			if !u.trim {
+				kept = u.runes
 			}
 		}
 		if best >= 0 {
-			prefix = prefix[:best]
+			keep = best
 		}
 	}
-	out := strings.TrimRightFunc(prefix, func(r rune) bool {
-		return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
-	})
-	return out + ellipsis
+	for keep > 0 && units[keep-1].trim {
+		keep--
+	}
+	end := 0
+	if keep > 0 {
+		end = units[keep-1].end
+	}
+	return text[:end] + ellipsis
 }
 
 // endsInLinker reports s ending in the left half of a GB9c conjunct: an
-// InCB consonant, then InCB extenders and linkers, at least one a linker. A
-// ZWNJ or a spacing vowel sign stops it.
+// InCB consonant, then InCB extenders and linkers, at least one a linker.
 func endsInLinker(s string) bool {
 	linked := false
 	for s != "" {
 		r, size := utf8.DecodeLastRuneInString(s)
 		switch {
-		case isLinker(r):
+		case unicode.Is(inCBLinker, r):
 			linked = true
-		case isInCBExtend(r):
+		case unicode.Is(inCBExtend, r):
 		default:
-			return linked && isConjunctConsonant(r)
+			return linked && unicode.Is(inCBConsonant, r)
 		}
 		s = s[:len(s)-size]
-	}
-	return false
-}
-
-// isInCBExtend approximates Indic_Conjunct_Break=Extend: nonspacing and
-// enclosing marks and ZWJ, not spacing marks (ा) or ZWNJ.
-func isInCBExtend(r rune) bool {
-	return r == 0x200D || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r)
-}
-
-// inCBConsonant is Indic_Conjunct_Break=Consonant from Unicode 15.1
-// DerivedCoreProperties.txt (UAX #29 GB9c): the consonants of Devanagari,
-// Bengali, Gujarati, Oriya, Telugu and Malayalam. Not independent vowels
-// (അ) or chillus.
-var inCBConsonant = &unicode.RangeTable{R16: []unicode.Range16{
-	{0x0915, 0x0939, 1}, {0x0958, 0x095F, 1}, {0x0978, 0x097F, 1},
-	{0x0995, 0x09A8, 1}, {0x09AA, 0x09B0, 1}, {0x09B2, 0x09B2, 1}, {0x09B6, 0x09B9, 1},
-	{0x09DC, 0x09DD, 1}, {0x09DF, 0x09DF, 1}, {0x09F0, 0x09F1, 1},
-	{0x0A95, 0x0AA8, 1}, {0x0AAA, 0x0AB0, 1}, {0x0AB2, 0x0AB3, 1}, {0x0AB5, 0x0AB9, 1}, {0x0AF9, 0x0AF9, 1},
-	{0x0B15, 0x0B28, 1}, {0x0B2A, 0x0B30, 1}, {0x0B32, 0x0B33, 1}, {0x0B35, 0x0B39, 1},
-	{0x0B5C, 0x0B5D, 1}, {0x0B5F, 0x0B5F, 1}, {0x0B71, 0x0B71, 1},
-	{0x0C15, 0x0C28, 1}, {0x0C2A, 0x0C39, 1}, {0x0C58, 0x0C5A, 1},
-	{0x0D15, 0x0D3A, 1},
-}}
-
-// isConjunctConsonant reports Indic_Conjunct_Break=Consonant. A linker joins
-// only these, never a Latin letter or an independent vowel.
-func isConjunctConsonant(r rune) bool { return unicode.Is(inCBConsonant, r) }
-
-// isLinker reports Indic_Conjunct_Break=Linker: the viramas of the six GB9c
-// scripts.
-func isLinker(r rune) bool {
-	switch r {
-	case 0x094D, 0x09CD, 0x0ACD, 0x0B4D, 0x0C4D, 0x0D4D:
-		return true
 	}
 	return false
 }
@@ -1401,8 +1381,10 @@ func urlHost(text string, stripWWW bool) (string, bool) {
 	if !found || !asciiEqualFold(scheme, "http") && !asciiEqualFold(scheme, "https") {
 		return "", false
 	}
-	for i := 0; i < len(text); i++ {
-		if text[i] < 0x20 || text[i] == 0x7f {
+	// url.Parse splits off the fragment before it rejects control bytes.
+	beforeHash, _, _ := strings.Cut(text, "#")
+	for i := 0; i < len(beforeHash); i++ {
+		if beforeHash[i] < 0x20 || beforeHash[i] == 0x7f {
 			return "", false
 		}
 	}
@@ -1477,8 +1459,11 @@ func formatList(v reflect.Value, s formatSpec) (string, bool) {
 			}
 			e = e.Elem()
 		}
-		if (e.Kind() == reflect.Ptr || e.Kind() == reflect.Interface) && e.IsNil() {
-			continue
+		switch e.Kind() {
+		case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+			if e.IsNil() {
+				continue // a typed nil is skipped like a JSON null
+			}
 		}
 		if len(parts) == max {
 			extra++
