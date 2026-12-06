@@ -120,7 +120,7 @@ export function shortcodeCompletionSource(schemaProvider) {
     if (valMatch) {
       const [, attrName, , partial] = valMatch;
       const from = context.pos - partial.length;
-      const values = valueOptionsFor(doc, attrName, schemaProvider, seg + openerRest(context));
+      const values = valueOptionsFor(doc, attrName, schemaProvider, seg + openerRest(context, valMatch[2]));
       if (!values.length) return null;
       return {
         from,
@@ -193,11 +193,12 @@ function attrOption(attr) {
 
 // openerRest is the text after the caret up to the end of the current opener
 // (the first ] outside quotes), so the whole opener's attributes are known.
-function openerRest(context) {
+// openQuote is the quote the caret sits inside, if any.
+function openerRest(context, openQuote = null) {
   const docLen = context.state.doc ? context.state.doc.length : context.pos + 2000;
   const rest = context.state.sliceDoc(context.pos, Math.min(docLen, context.pos + 2000));
   // The caret sits inside an open quote: skip to its close first.
-  let quote = null;
+  let quote = openQuote;
   for (let i = 0; i < rest.length; i++) {
     const ch = rest[i];
     if (quote) {
@@ -211,15 +212,16 @@ function openerRest(context) {
   return rest;
 }
 
-// openerAttrs parses name="value" pairs from an opener; a quoted value is
-// consumed whole, so value= inside a query string is not an attribute. The
-// last duplicate wins, as in the server's parser.
+// openerAttrs parses name="value", name='value' and unquoted name=value
+// pairs from an opener; a quoted value is consumed whole, so value= inside a
+// query string is not an attribute. The last duplicate wins, as in the
+// server's parser.
 function openerAttrs(text) {
   const attrs = {};
-  const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)')/g;
+  const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))/g;
   let m;
   while ((m = re.exec(text)) !== null) {
-    attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
+    attrs[m[1]] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
   }
   return attrs;
 }

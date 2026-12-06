@@ -258,28 +258,34 @@ func renderItemValue(sc Shortcode, elem any, index int) string {
 // renderItemValueObserved is renderItemValue for a render whose scalar-format
 // hook (WithScalarFormatObserver) rides on ctx.
 func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, index int) string {
+	return renderItemValueFor(ctx, sc, elem, index, false)
+}
+
+// renderItemValueFor renders [item]. relationEdge marks a [relations] edge,
+// whose GroupDescription is the far group's raw Description.
+func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index int, relationEdge bool) string {
+	var text string
 	if sc.Attrs["index"] == "true" {
 		if sc.Attrs["format"] == "" {
 			return strconv.Itoa(index)
 		}
 		// A format applies to the position too: [item index="true"
 		// format="ordinal"] is 1st, 2nd, 3rd.
-		return html.EscapeString(formatJSONScalar(index, ctx.valueSpec(sc.Attrs)))
+		text = formatJSONScalar(index, ctx.valueSpec(sc.Attrs))
+	} else {
+		// An empty path is the identity here: [item] with no path= renders the
+		// element itself. formatJSONScalar, not formatPropertyValue: an [item]
+		// value came out of a Meta blob, where a timestamp is a string and
+		// every number is a float64.
+		value, _ := navigateJSONValue(elem, sc.Attrs["path"])
+		spec := ctx.valueSpec(sc.Attrs)
+		if s, isString := value.(string); isString && relationEdge && sc.Attrs["path"] == "GroupDescription" && isNewValueFormat(spec.Format) {
+			// Strip the far group's hidden comments before a format can
+			// reshape them, as [property] does for a Description.
+			value = stripTemplateComments(s)
+		}
+		text = formatJSONScalarObserved(ctx, value, spec)
 	}
-
-	// An empty path is the identity here: [item] with no path= renders the
-	// element itself. formatJSONScalar, not formatPropertyValue: an [item] value
-	// came out of a Meta blob, where a timestamp is a string and every number is
-	// a float64.
-	value, _ := navigateJSONValue(elem, sc.Attrs["path"])
-	spec := ctx.valueSpec(sc.Attrs)
-	if s, isString := value.(string); isString && sc.Attrs["path"] == "GroupDescription" && isNewValueFormat(spec.Format) {
-		// A [relations] edge carries the far group's raw Description; strip
-		// its hidden comments before a format can reshape them, as
-		// [property] does for a Description.
-		value = stripTemplateComments(s)
-	}
-	text := formatJSONScalarObserved(ctx, value, spec)
 
 	if text == "" {
 		if def := sc.Attrs["default"]; def != "" {

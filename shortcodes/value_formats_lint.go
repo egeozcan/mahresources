@@ -79,7 +79,8 @@ func activeFormatAttrs(format string, layoutSet bool) map[string]bool {
 // [meta], [item], [mrql] and [calc]. zones is the lint pass's tz= allowance.
 func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, severity, msg string)) {
 	label := "[" + tk.name + "]"
-	format := strings.TrimSpace(tk.attrs["format"])
+	// Not trimmed: the renderer matches the name exactly.
+	format := tk.attrs["format"]
 	// The renderer's own mode predicates.
 	switch tk.name {
 	case "meta":

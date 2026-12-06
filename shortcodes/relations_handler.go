@@ -187,7 +187,7 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 					}
 					return renderInspectGated(reqCtx, items[idx], ctx, elem, true)
 				}
-				return stripNUL(renderItemValueObserved(ctx, items[idx], elem, i+1))
+				return stripNUL(renderItemValueFor(ctx, items[idx], elem, i+1, true))
 			})
 			if !ok {
 				return ""

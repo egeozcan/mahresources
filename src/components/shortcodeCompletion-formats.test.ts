@@ -66,4 +66,15 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[mrql query='x value="y"' value="" format="`;
     expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
   });
+  it('stops at the current opener when the caret is inside a quote', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query="type = note" format=""] [mrql query="type = note" value="count"]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('reads an unquoted value=', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql value=count format="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['date', 'currency', 'compact']);
+  });
 });

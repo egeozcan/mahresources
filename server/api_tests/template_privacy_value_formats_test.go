@@ -1,6 +1,8 @@
 package api_tests
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -48,5 +50,45 @@ func TestPrivacyPreviewKeepsIssuedTextThroughValueFormats(t *testing.T) {
 	// A preserved number is still formatted.
 	if parts[3] != "12345678.9T" && !strings.HasSuffix(parts[3], "T") {
 		t.Errorf("compact on a preserved number: %q", parts[3])
+	}
+}
+
+// TestPrivacyDraftRefusesFormattedIssuedText runs the outbound path: a preview
+// that formats a protected URL, Name and Meta value is submitted as a Draft,
+// and the run refuses it because the issued text survived the formats.
+func TestPrivacyDraftRefusesFormattedIssuedText(t *testing.T) {
+	f := newPrivacyFixture(t)
+	childID := f.child.ID
+	content := `[property path="URL" format="host"]|[property path="Name" format="upper"]|[property path="Name" format="truncate" length="4"]|[meta path="READABLE_META_KEY" inline="true" format="title"]`
+	f.script = func(n int, req map[string]any) map[string]any {
+		switch n {
+		case 1:
+			return chatToolCalls(call("p1", "preview", map[string]any{"field": "CustomHeader", "content": content, "entityType": "group", "entityId": childID}))
+		case 2:
+			var res map[string]any
+			body := f.toolResults()["p1"]
+			body = body[strings.Index(body, "{") : strings.LastIndex(body, "}")+1] // drop the result envelope
+			if err := json.Unmarshal([]byte(body), &res); err != nil {
+				t.Errorf("preview result: %v %q", err, f.toolResults()["p1"])
+			}
+			html, _ := res["html"].(string)
+			return chatToolCalls(call("s1", "submit", map[string]any{"fields": map[string]string{"CustomCSS": "/* " + html + " */"}}))
+		default:
+			return chatToolCalls(call("s2", "submit", map[string]any{"fields": map[string]string{"CustomCSS": ".a{}"}, "done": true}))
+		}
+	}
+	f.install(t, "harness")
+	res := f.generate(t, "/v1/category/generateTemplate", nil)
+	if res.code != http.StatusOK {
+		t.Fatalf("run: %d %.300s", res.code, res.body)
+	}
+	results := f.toolResults()
+	for _, p := range f.protected {
+		if strings.Contains(results["p1"], p) {
+			t.Fatalf("the preview sent %s: %s", p, results["p1"])
+		}
+	}
+	if !strings.Contains(results["s1"], "refused: contains the Placeholder") {
+		t.Fatalf("a Draft carrying formatted issued text was accepted: %q (preview %q)", results["s1"], results["p1"])
 	}
 }

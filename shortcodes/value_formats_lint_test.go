@@ -271,11 +271,17 @@ func TestTZOnlyWhereActive(t *testing.T) {
 }
 
 func TestRelationsGroupDescriptionCommentsStrippedBeforeFormat(t *testing.T) {
-	elem := map[string]any{"GroupDescription": "shown [comment]hidden[/comment] text"}
-	sc := Shortcode{Name: "item", Attrs: map[string]string{"path": "GroupDescription", "format": "upper"}}
-	got := renderItemValue(sc, elem, 1)
+	f := &fakeRelations{entries: []GroupRelationEntry{{Direction: "out", Type: "T", GroupID: 12, GroupName: "G",
+		GroupDescription: "shown [comment]hidden[/comment] text"}}}
+	got := renderRelations(t, f, `[relations]<i>[item path="GroupDescription" format="upper"]</i>[/relations]`, relationsGroup(7))
 	assert.NotContains(t, got, "HIDDEN")
-	assert.Contains(t, got, "SHOWN")
+	assert.Contains(t, got, "<i>SHOWN  TEXT</i>")
+
+	// An [each] element's own GroupDescription key is data, not a relation
+	// Description: nothing is stripped.
+	elem := map[string]any{"GroupDescription": "shown [comment]sample[/comment] text"}
+	sc := Shortcode{Name: "item", Attrs: map[string]string{"path": "GroupDescription", "format": "upper", "raw": "true"}}
+	assert.Equal(t, "SHOWN [COMMENT]SAMPLE[/COMMENT] TEXT", renderItemValue(sc, elem, 1))
 }
 
 func TestCalcPlacementLintFollowsTheFormat(t *testing.T) {

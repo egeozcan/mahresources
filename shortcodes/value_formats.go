@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -343,6 +344,21 @@ func (n decimalNumber) whole() bool {
 	return !has || strings.Trim(frac, "0") == ""
 }
 
+// rat is the number's exact value.
+func (n decimalNumber) rat() *big.Rat {
+	r, ok := new(big.Rat).SetString(n.text)
+	if !ok {
+		return new(big.Rat)
+	}
+	return r
+}
+
+// roundHalfUp is floor(r + 1/2) for r >= 0.
+func roundHalfUp(r *big.Rat) *big.Int {
+	x := new(big.Rat).Add(r, big.NewRat(1, 2))
+	return new(big.Int).Quo(x.Num(), x.Denom())
+}
+
 // intText is the integer part, for a whole number.
 func (n decimalNumber) intText() string {
 	ip, _, _ := strings.Cut(n.text, ".")
@@ -569,21 +585,27 @@ func groupDecimal(plain string, s formatSpec) string {
 // time outside years 1 to 9999 is not one.
 func epochTime(n decimalNumber, unit string) (time.Time, bool) {
 	var t time.Time
+	secs := n.rat()
 	switch unit {
 	case "", "s":
-		if math.Abs(n.f) > 253402300799 {
-			return t, false
-		}
-		sec, frac := math.Modf(n.f)
-		t = time.Unix(int64(sec), int64(math.Round(frac*1e9))).UTC()
 	case "ms":
-		if math.Abs(n.f) > 253402300799999 {
-			return t, false
-		}
-		t = time.UnixMilli(int64(math.Round(n.f))).UTC()
+		secs.Quo(secs, big.NewRat(1000, 1))
 	default:
 		return t, false
 	}
+	// Exact nanoseconds, rounded half away from zero; a year past 9999 is
+	// refused below, and this bound keeps the int64 arithmetic in range.
+	if secs.Cmp(big.NewRat(-62135596801, 1)) < 0 || secs.Cmp(big.NewRat(253402300800, 1)) > 0 {
+		return t, false
+	}
+	nanos := new(big.Rat).Mul(secs, big.NewRat(1e9, 1))
+	neg := nanos.Sign() < 0
+	total := roundHalfUp(new(big.Rat).Abs(nanos))
+	if neg {
+		total.Neg(total)
+	}
+	sec, ns := new(big.Int).DivMod(total, big.NewInt(1e9), new(big.Int))
+	t = time.Unix(sec.Int64(), ns.Int64()).UTC()
 	if y := t.Year(); y < 1 || y > 9999 {
 		return time.Time{}, false
 	}
@@ -600,10 +622,10 @@ func timeInput(v reflect.Value, s formatSpec, epoch bool) (t time.Time, dateOnly
 		}
 	}
 	if v.Kind() == reflect.String {
-		str := strings.TrimSpace(v.String())
-		if len(str) > 64 {
+		if len(v.String()) > 64 {
 			return t, false, false
 		}
+		str := strings.TrimSpace(v.String())
 		if d, err := time.Parse("2006-01-02", str); err == nil {
 			return d, true, true
 		}
@@ -661,7 +683,7 @@ func applyValueFormat(v reflect.Value, s formatSpec) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return formatDuration(n.f, s)
+		return formatDuration(n, s)
 	case "filesize", "number", "grouped", "percent", "currency", "compact", "ordinal", "plural", "pad":
 		n, ok := formatNumber(v)
 		if !ok {
@@ -693,11 +715,11 @@ func formatNumeric(n decimalNumber, s formatSpec) (string, bool) {
 	case "grouped":
 		return groupDecimal(roundDecimal(n.text, attrInt(s, "decimals", -1, 0, 10)), s), true
 	case "percent":
-		p := n.f * 100
-		if math.IsInf(p, 0) || math.Abs(p) >= 1e21 {
+		shifted := normalizeDecimal(shiftDecimal(n.text, 2))
+		if ip, _, _ := strings.Cut(strings.TrimPrefix(shifted, "-"), "."); len(ip) > 21 {
 			return "", false
 		}
-		return roundDecimal(shiftDecimal(n.text, 2), attrInt(s, "decimals", -1, 0, 10)) + "%", true
+		return roundDecimal(shifted, attrInt(s, "decimals", -1, 0, 10)) + "%", true
 	case "currency":
 		return formatCurrency(n, s), true
 	case "compact":
@@ -772,7 +794,7 @@ var currencies = map[string]currencyInfo{
 
 func formatCurrency(n decimalNumber, s formatSpec) string {
 	code := strings.ToUpper(s.attr("code"))
-	if code == "" {
+	if !isCurrencyCode(code) {
 		code = "USD"
 	}
 	info, known := currencies[code]
@@ -846,23 +868,24 @@ func formatOrdinal(text string) string {
 	return text + suffix
 }
 
+// formatPlural chooses the word by the count's value (1.00 is one, 0.0 is
+// zero) and prints the count as written, grouped. Without one= the count is
+// bare.
 func formatPlural(n decimalNumber, s formatSpec) string {
-	if n.text == "0" {
+	r := n.rat()
+	if r.Sign() == 0 {
 		if zero := attrWord(s, "zero", ""); zero != "" {
 			return zero
 		}
 	}
-	one := attrWord(s, "one", "")
-	word := one
-	if n.abs() != "1" {
-		word = attrWord(s, "other", "")
-		if word == "" && one != "" {
-			word = one + "s"
-		}
-	}
 	count := groupDecimal(n.text, s)
-	if word == "" {
+	one := attrWord(s, "one", "")
+	if one == "" {
 		return count
+	}
+	word := one
+	if new(big.Rat).Abs(r).Cmp(big.NewRat(1, 1)) != 0 {
+		word = attrWord(s, "other", one+"s")
 	}
 	return count + " " + word
 }
@@ -881,55 +904,66 @@ func formatRelative(t, now time.Time, precision int) string {
 		secs--
 		nanos += 1e9
 	}
-	delta := float64(secs) + float64(nanos)/1e9
-	future := delta < 0
-	if future {
-		delta = -delta
-	}
-	if delta < 45 {
+	delta := new(big.Rat).Add(new(big.Rat).SetInt64(secs), big.NewRat(nanos, 1e9))
+	future := delta.Sign() < 0
+	delta.Abs(delta)
+	if delta.Cmp(big.NewRat(45, 1)) < 0 {
 		return "just now"
 	}
-	sizes := []float64{365 * 86400, 30 * 86400, 7 * 86400, 86400, 3600, 60}
+	sizes := []int64{365 * 86400, 30 * 86400, 7 * 86400, 86400, 3600, 60}
 	names := []string{"year", "month", "week", "day", "hour", "minute"}
-	text := strings.Join(splitUnitsF(delta, sizes, precision, func(i int, q int64) string { return plural(q, names[i]) }), " ")
+	text := strings.Join(splitUnits(delta, sizes, precision, func(i int, q int64) string { return plural(q, names[i]) }), " ")
 	if future {
 		return "in " + text
 	}
 	return text + " ago"
 }
 
-// splitUnitsF renders total (in the units' measure) with precision units from
-// the largest one total reaches. It rounds once, half up, to the last unit
-// kept; a carry into a larger unit moves the window up and keeps its width.
-func splitUnitsF(total float64, sizes []float64, precision int, render func(int, int64) string) []string {
+// splitUnits renders total (in the units' measure, exact) with precision
+// units from the largest one total reaches. The units before the last are
+// whole (floored); the last is rounded once, half up. When that rounding
+// reaches the next larger unit, the window moves up one and the rounded total
+// is decomposed again, so 29.75 days at two units is 1 month, never back to
+// 4 weeks.
+func splitUnits(total *big.Rat, sizes []int64, precision int, render func(int, int64) string) []string {
 	first := len(sizes) - 1
 	for i, sz := range sizes {
-		if total >= sz {
+		if total.Cmp(new(big.Rat).SetInt64(sz)) >= 0 {
 			first = i
 			break
 		}
 	}
-	last := first + precision - 1
-	if last > len(sizes)-1 {
-		last = len(sizes) - 1
-	}
-	rounded := math.Floor(total/sizes[last]+0.5) * sizes[last]
-	for first > 0 && rounded >= sizes[first-1] {
-		first--
-		if last > first {
-			last--
-			rounded = math.Floor(total/sizes[last]+0.5) * sizes[last]
+	for {
+		last := first + precision - 1
+		if last > len(sizes)-1 {
+			last = len(sizes) - 1
 		}
-	}
-	var parts []string
-	for i := first; i <= last; i++ {
-		q := int64(math.Floor(rounded/sizes[i] + 1e-9))
-		rounded -= float64(q) * sizes[i]
-		if q != 0 {
-			parts = append(parts, render(i, q))
+		rem := new(big.Rat).Set(total)
+		qs := make([]int64, last-first+1)
+		for i := first; i < last; i++ {
+			sz := new(big.Rat).SetInt64(sizes[i])
+			q := new(big.Int).Quo(new(big.Rat).Quo(rem, sz).Num(), new(big.Rat).Quo(rem, sz).Denom())
+			qs[i-first] = q.Int64()
+			rem.Sub(rem, new(big.Rat).Mul(new(big.Rat).SetInt(q), sz))
 		}
+		lastSize := new(big.Rat).SetInt64(sizes[last])
+		ql := roundHalfUp(new(big.Rat).Quo(rem, lastSize))
+		qs[last-first] = ql.Int64()
+		rounded := new(big.Rat).Sub(total, rem)
+		rounded.Add(rounded, new(big.Rat).Mul(new(big.Rat).SetInt(ql), lastSize))
+		if first > 0 && rounded.Cmp(new(big.Rat).SetInt64(sizes[first-1])) >= 0 {
+			first--
+			total = rounded
+			continue
+		}
+		var parts []string
+		for i, q := range qs {
+			if q != 0 {
+				parts = append(parts, render(first+i, q))
+			}
+		}
+		return parts
 	}
-	return parts
 }
 
 // formatAge is whole years from born to the render's now. A date-only value is
@@ -961,9 +995,9 @@ func formatAge(born time.Time, dateOnly bool, s formatSpec) (string, bool) {
 
 func isLeap(y int) bool { return y%4 == 0 && (y%100 != 0 || y%400 == 0) }
 
-var durationUnits = map[string]float64{"ms": 1, "s": 1000, "min": 60000, "h": 3600000, "d": 86400000}
+var durationUnits = map[string]int64{"ms": 1, "s": 1000, "min": 60000, "h": 3600000, "d": 86400000}
 
-func formatDuration(n float64, s formatSpec) (string, bool) {
+func formatDuration(n decimalNumber, s formatSpec) (string, bool) {
 	unit := s.attr("unit")
 	if unit == "" {
 		unit = "s"
@@ -972,19 +1006,20 @@ func formatDuration(n float64, s formatSpec) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	msf := n * scale
-	if math.IsNaN(msf) || math.Abs(msf) > 9e15 {
-		return "", false
-	}
+	ms := new(big.Rat).Mul(n.rat(), new(big.Rat).SetInt64(scale))
 	sign := ""
-	if msf < 0 {
-		sign, msf = "-", -msf
+	if ms.Sign() < 0 {
+		sign = "-"
+		ms.Abs(ms)
+	}
+	if ms.Cmp(big.NewRat(9e15, 1)) > 0 {
+		return "", false
 	}
 	// Every branch rounds the exact millisecond value once, to the unit it
 	// shows last.
 	style := s.attr("style")
 	if style == "clock" {
-		total := int64(math.Floor(msf/1000 + 0.5))
+		total := roundHalfUp(new(big.Rat).Quo(ms, big.NewRat(1000, 1))).Int64()
 		if total == 0 {
 			sign = ""
 		}
@@ -995,19 +1030,19 @@ func formatDuration(n float64, s formatSpec) (string, bool) {
 		return sign + strconv.FormatInt(m, 10) + ":" + pad2(sec), true
 	}
 	long := style == "long"
-	if ms := int64(math.Floor(msf + 0.5)); ms < 1000 {
-		if ms == 0 {
+	if whole := roundHalfUp(ms).Int64(); whole < 1000 {
+		if whole == 0 {
 			sign = ""
 		}
 		if long {
-			return sign + plural(ms, "millisecond"), true
+			return sign + plural(whole, "millisecond"), true
 		}
-		return sign + strconv.FormatInt(ms, 10) + "ms", true
+		return sign + strconv.FormatInt(whole, 10) + "ms", true
 	}
-	sizes := []float64{86400000, 3600000, 60000, 1000}
+	sizes := []int64{86400000, 3600000, 60000, 1000}
 	shortNames := []string{"d", "h", "m", "s"}
 	longNames := []string{"day", "hour", "minute", "second"}
-	parts := splitUnitsF(msf, sizes, attrInt(s, "precision", 2, 1, 4), func(i int, q int64) string {
+	parts := splitUnits(ms, sizes, attrInt(s, "precision", 2, 1, 4), func(i int, q int64) string {
 		if long {
 			return plural(q, longNames[i])
 		}
@@ -1041,6 +1076,9 @@ func formatYesNo(v reflect.Value, s formatSpec) (string, bool) {
 	case reflect.Bool:
 		b = v.Bool()
 	case reflect.String:
+		if len(v.String()) > 64 {
+			return "", false
+		}
 		switch strings.ToLower(strings.TrimSpace(v.String())) {
 		case "true":
 			b = true
@@ -1107,14 +1145,15 @@ func titleWords(text string) string {
 	b.Grow(len(text))
 	start := true
 	for _, r := range text {
-		if unicode.IsSpace(r) {
+		switch {
+		case unicode.IsSpace(r):
 			start = true
-			b.WriteRune(r)
-			continue
-		}
-		if start {
+		case start && unicode.IsLetter(r):
+			// The word's first letter, after any leading punctuation.
 			r = unicode.ToTitle(r)
 			start = false
+		case unicode.IsNumber(r):
+			start = false // 3rd stays 3rd
 		}
 		b.WriteRune(r)
 	}
@@ -1160,6 +1199,14 @@ func truncateText(text string, length int, ellipsis string) string {
 		if best >= 0 {
 			prefix = prefix[:best]
 		} else {
+			// A cut right after a joiner would leave it dangling.
+			for prefix != "" {
+				r, _ := utf8.DecodeLastRuneInString(prefix)
+				if r != 0x200D {
+					break
+				}
+				prefix = dropLastCluster(prefix)
+			}
 			// Mid-word: back off over anything that extends the previous
 			// character, and over a ZWJ-joined sequence.
 			for {
@@ -1260,7 +1307,6 @@ func formatList(v reflect.Value, s formatSpec) (string, bool) {
 	max := attrInt(s, "max", listMaxShown, 1, listMaxShown)
 	var parts []string
 	extra := 0
-	total := 0
 	visited := v.Len()
 	if visited > listMaxVisited {
 		visited = listMaxVisited
@@ -1286,10 +1332,6 @@ func formatList(v reflect.Value, s formatSpec) (string, bool) {
 			// fallback), never the recursive no-format rendering.
 			return "", true
 		}
-		total += len(text) + len(sep)
-		if total > listMaxOutput {
-			return "", true
-		}
 		parts = append(parts, text)
 	}
 	more := attrWord(s, "more", "more")
@@ -1300,7 +1342,24 @@ func formatList(v reflect.Value, s formatSpec) (string, bool) {
 	case extra > 0:
 		parts = append(parts, strconv.Itoa(extra)+" "+more)
 	}
+	// The exact size of the join: at most 101 parts of 1 KiB each, so it is
+	// cheap to measure before building.
+	size := 0
+	for i, p := range parts {
+		size += len(p)
+		switch {
+		case i == 0:
+		case i == len(parts)-1:
+			size += len(last)
+		default:
+			size += len(sep)
+		}
+	}
+	if size > listMaxOutput {
+		return "", true
+	}
 	var b strings.Builder
+	b.Grow(size)
 	for i, p := range parts {
 		if i > 0 {
 			if i == len(parts)-1 {

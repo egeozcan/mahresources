@@ -146,11 +146,10 @@ func formatPropertyValue(v reflect.Value, spec formatSpec) string {
 		concrete = concrete.Elem()
 	}
 
-	switch spec.Format {
-	case "", "date", "datetime", "time", "filesize":
-	default:
+	if isNewValueFormat(spec.Format) {
 		// The table's other formats. A value that is not the format's input
-		// renders as it would with no format.
+		// renders as it would with no format. An unknown format takes the
+		// legacy path below, so a layout= next to it still applies.
 		if text, ok := applyValueFormat(concrete, spec); ok {
 			return text
 		}

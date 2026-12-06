@@ -373,7 +373,7 @@ A value that is not the format's input renders as it would with no format: `form
 
 - `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored. A render loads at most 16 zones the server has not loaded before; a zone past that is ignored on that render and applies once a later render has loaded it.
 - `date`, `datetime`, `time` and `layout=` read a number as a Unix timestamp only when `unit` is set; without it a number renders as written, as it always has.
-- `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other formats ignore it.
+- `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other new formats ignore it. `filesize`, an unknown format and no format keep the older rule: `layout` applies to any value that reads as a time, so `format="filesize" layout="2006"` on `2024-12-06` renders `2024`.
 - `relative` is under 45 seconds `just now`. Its units are elapsed time: a year is 365 days and a month 30. The last unit shown is rounded, and rounding can carry into a larger unit (59.6 minutes is `1 hour ago`). The page is rendered once; the text does not tick in the browser.
 - `age` compares calendar dates in UTC, or in `tz` when set. A date written without a time (`1990-02-28`) is a calendar date and is never converted. A 29 February birthday counts on 1 March in common years. A future date renders unchanged.
 - `duration` shows the `precision` largest units present (default 2), with the last rounded: `3599.6` at `precision="1"` is `1h`. `style="long"` writes `1 hour, 30 minutes`; `style="clock"` writes `1:30:00`, or `m:ss` under an hour, with days counted as hours. Under one second it shows milliseconds (`450ms`). A negative length gets a leading `-`. Lengths past about 285,000 years render unchanged.
@@ -395,7 +395,7 @@ A value that is not the format's input renders as it would with no format: `form
 - A number is a numeric field, a JSON number, or text that is wholly a decimal number (`"1200"`, `"1.5e3"`), up to 21 integer digits. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits.
 - `decimals` is 0 to 10, rounded half away from zero. Unset, up to 10 fraction digits are kept and trailing zeros dropped.
 - `thousands` is the group separator (`none` for none) and `point` the decimal mark: `decimals="2" thousands="." point=","` gives `1.234.567,89`.
-- `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`). `symbol` replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
+- `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
 
   | Code | Symbol | Decimals | Code | Symbol | Decimals | Code | Symbol | Decimals |
   |------|--------|----------|------|--------|----------|------|--------|----------|
@@ -412,7 +412,7 @@ A value that is not the format's input renders as it would with no format: `form
 
 - `compact` rounds to `decimals` and carries: `999950` is `1M`, not `1000K`. Past `T` the number grows (`2000T`).
 - `ordinal` and `pad` take whole numbers; `1.000` counts as one. A fraction renders unchanged.
-- `plural` writes the count, grouped, then `one` for 1 and -1 and `other` (default: `one` with an `s`) for anything else. `zero` replaces the whole text for 0 (`No photos`). Without `one`, a count of 1 renders bare, and the linter reports the missing `one` as an error.
+- `plural` writes the count as written, grouped, then `one` when the count equals 1 or -1 (`1.00 photo`) and `other` (default: `one` with an `s`) otherwise. `zero` replaces the whole text when the count equals 0 (`No photos`). Without `one` (unset, empty or blank) the count renders bare, and the linter reports the missing `one` as an error.
 - `percent` here scales the exact decimal, so `1.005` at `decimals="0"` is `101%`. `[calc]` keeps its own arithmetic, where the same value is `100%`.
 
 ### Booleans and text
@@ -429,11 +429,11 @@ A value that is not the format's input renders as it would with no format: `form
 | `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
 
 - `yesno` takes a boolean or the text `true`/`false` (any case). Numbers are not booleans.
-- `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` upper-cases the first letter of each word and leaves the rest as written (`McDonald` stays).
+- `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` upper-cases the first letter of each word, after any leading punctuation (`"ada` becomes `"Ada`), and leaves the rest as written (`McDonald` stays). A word that starts with a digit is unchanged (`3rd`).
 - `truncate` counts characters, not the ellipsis. It cuts at the last space when that keeps at least half of `length`, otherwise mid-word, but never between a letter and its accents or inside a joined emoji. It trims trailing spaces and `,;:` before the ellipsis. `ellipsis=""` adds nothing.
 - `initials` takes the first letter of the first `max - 1` words and of the last word (`max="1"`: the first word only). Words that do not start with a letter are skipped.
 - `host` reads only absolute `http` and `https` URLs, and drops the port and a leading `www.`. It is not a validator: anything else renders unchanged.
-- `list` joins an array: a Meta array, an `[each]` element that is one, or a field such as `Tags` (each tag shows its name). `last` goes before the last item, which is the `N more` summary when `max` left items out: `max="3" last=" and "` gives `a, b, c and 2 more`. Null elements are skipped. At most 100 items are shown, and an array longer than 1,000 elements ends with a bare `more`, because the rest is not read. An array of objects or arrays, an item over 1 KB, or a joined result over 16 KB renders empty, so `default=` shows.
+- `list` joins an array: a Meta array, an `[each]` element that is one, or a field such as `Tags` (each tag shows its name). `last` goes before the last item, which is the `N more` summary when `max` left items out: `max="3" last=" and "` gives `a, b, c and 2 more`. Null elements are skipped. At most 100 items are shown, and an array longer than 1,000 elements ends with a bare `more`, because the rest is not read. A shown item that is an object or an array, a shown item over 1 KB, or a joined result over 16 KB renders empty, so `default=` shows. Items past `max` are counted, not checked.
 - The text formats leave a value over 64 KB unchanged.
 
 ### Where each shortcode takes formats

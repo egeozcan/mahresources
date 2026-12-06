@@ -1,0 +1,104 @@
+package shortcodes
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// Round-1 code review cases (pi, 2026-12-06).
+
+func TestUnknownFormatKeepsLegacyLayout(t *testing.T) {
+	e := formatEntity{CreatedAt: time.Date(2026, 2, 27, 12, 0, 0, 0, time.UTC)}
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: e}
+	assert.Equal(t, "2026", Process(context.Background(), `[property path="CreatedAt" format="custom" layout="2006"]`, ctx, nil, nil))
+}
+
+func TestLintDoesNotTrimTheFormatName(t *testing.T) {
+	got := lintMessages(`[meta path="v" inline="true" format=" grouped "]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "not a known format")
+	assert.Equal(t, "1200", metaInline(t, 1200, `format=" grouped "`))
+}
+
+func TestItemIndexFormatHonorsDefaultAndRaw(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{"rows": []any{"a"}})
+	ctx := MetaShortcodeContext{EntityType: "note", EntityID: 1, Meta: raw}
+	got := Process(context.Background(), `[each path="rows"][item index="true" format="initials" default="n/a"][/each]`, ctx, nil, nil)
+	assert.Equal(t, "n/a", got)
+	got = Process(context.Background(), `[each path="rows"][item index="true" format="currency" symbol="<b>" raw="true"][/each]`, ctx, nil, nil)
+	assert.Equal(t, "<b>1.00", got)
+}
+
+func TestUnixKeepsFractionAndYear9999(t *testing.T) {
+	assert.Equal(t, "20.000000001", metaInline(t, "1700000000.000000001", `format="unix" layout="05.000000000"`))
+	assert.Equal(t, "9999-12-31T23:59:59.5Z", metaInline(t, "253402300799.5", `format="unix" layout="2006-01-02T15:04:05.9Z07:00"`))
+	assert.Equal(t, "253402300800", metaInline(t, "253402300800", `format="unix"`))
+}
+
+func TestRelativeCarryDoesNotRoundBack(t *testing.T) {
+	ago := testNow.Add(-(29*24 + 18) * time.Hour).Format(time.RFC3339)
+	assert.Equal(t, "1 month ago", metaInline(t, ago, `format="relative" precision="2"`))
+	// 65 days at precision 2: 2 months and 5 days rounds to 1 week.
+	ago = testNow.Add(-65 * 24 * time.Hour).Format(time.RFC3339)
+	assert.Equal(t, "2 months 1 week ago", metaInline(t, ago, `format="relative" precision="2"`))
+}
+
+func TestRoundingIsExact(t *testing.T) {
+	assert.Equal(t, "501ms", metaInline(t, "0.5005", `format="duration"`))
+	// One nanosecond under 1.5 elapsed years.
+	ago := testNow.Add(-547*24*time.Hour - 12*time.Hour + time.Nanosecond).Format(time.RFC3339Nano)
+	assert.Equal(t, "1 year ago", metaInline(t, ago, `format="relative"`))
+}
+
+func TestPercentChecksTheExactResult(t *testing.T) {
+	assert.Equal(t, "999999999999999999900%", metaInline(t, "9999999999999999999", `format="percent"`))
+}
+
+func TestPluralChoosesByValue(t *testing.T) {
+	assert.Equal(t, "1.00 photo", metaInline(t, "1.00", `format="plural" one="photo"`))
+	assert.Equal(t, "No photos", metaInline(t, "0.00", `format="plural" one="photo" zero="No photos"`))
+	assert.Equal(t, "2", metaInline(t, 2, `format="plural" one=" " other="photos"`))
+}
+
+func TestCurrencyCodeMustBeThreeLetters(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "$5.00", RenderCalcShortcode(calcSC("expr", "5", "format", "currency", "code", "EURO"), ctx))
+	assert.Equal(t, "$5.00", metaInline(t, 5, `format="currency" code="<b>"`))
+	assert.Equal(t, "XYZ 5.00", metaInline(t, 5, `format="currency" code="xyz"`))
+}
+
+func TestCalcDecimalsReachTheNewFormats(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "$5.000", RenderCalcShortcode(calcSC("expr", "5", "format", "currency", "decimals", "00003"), ctx))
+}
+
+func TestTruncateNeverEndsOnAJoiner(t *testing.T) {
+	assert.Equal(t, "ab…", metaInline(t, "ab👩‍💻cd", `format="truncate" length="4"`))
+}
+
+func TestTitleSkipsLeadingPunctuation(t *testing.T) {
+	assert.Equal(t, `"Ada Lovelace`, metaInline(t, `"ada lovelace`, `format="title"`))
+	assert.Equal(t, "3rd Floor", metaInline(t, "3rd floor", `format="title"`))
+}
+
+func TestListCapMeasuresTheJoin(t *testing.T) {
+	k := strings.Repeat("x", 1024)
+	sixteen := make([]any, 16)
+	for i := range sixteen {
+		sixteen[i] = k
+	}
+	assert.Equal(t, "", metaInline(t, sixteen, `format="list" sep="" last=" and "`))
+	fits := append(append([]any{}, sixteen[:15]...), strings.Repeat("y", 994))
+	got := metaInline(t, fits, `format="list" sep="zz" last=""`)
+	assert.Equal(t, 15*1024+994+14*2, len(got))
+}
+
+func TestNewParsingCapsTheRawInput(t *testing.T) {
+	assert.Equal(t, strings.Repeat(" ", 65)+"1990-02-28", metaInline(t, strings.Repeat(" ", 65)+"1990-02-28", `format="age"`))
+	pad := strings.Repeat(" ", 64<<10)
+	assert.Equal(t, pad+"true", metaInline(t, pad+"true", `format="yesno"`))
+}

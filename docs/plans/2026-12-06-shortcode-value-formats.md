@@ -139,7 +139,7 @@ Shared attributes:
 | 9 | `compact` | `999` → `999`, `1234` → `1.2K`, `1250000` → `1.3M`, `999950` → `1M`, `-4.5e9` → `-4.5B`, `2e15` → `2000T` | `decimals`. Rounding that reaches 1000 carries into the next suffix. |
 | 10 | `ordinal` | `1st`, `2nd`, `23rd`, `11th`, `112th`, `-1st` | Whole numbers only, computed on the exact digits. |
 | 11 | `plural` | `1` → `1 photo`, `3` → `3 photos`, `0` with `zero="No photos"` → `No photos`, `1200` → `1,200 views` | `one` (lint error without it), `other` (default `one`+`s`), `zero`, `thousands`, `point`. 1 and -1 take `one`, chosen on the exact value; the count is shown with grouping and no rounding. |
-| 12 | `pad` | `7` with `width="3"` → `007`; `-7` → `-07` | `width` (1-64, default 2). Whole numbers only; digits beyond `width` are kept. |
+| 12 | `pad` | `7` with `width="3"` → `007`; `-7` → `-007` (the sign does not count toward `width`) | `width` (1-64, default 2). Whole numbers only; digits beyond `width` are kept. |
 
 ### Booleans and text
 
