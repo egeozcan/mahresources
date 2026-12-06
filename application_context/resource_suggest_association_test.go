@@ -128,3 +128,26 @@ func TestSuggestedTags_LocalCooccurrenceWithoutLibraryRates(t *testing.T) {
 	require.Equal(t, []string{"cooccurrence"}, got[0].Sources)
 	require.InDelta(t, .3*wantAssociation(5, 5, 5, 5), got[0].Score, 1e-12)
 }
+
+// A tag exactly as frequent with the seed as its discounted base rate has no
+// evidence, even when floating point leaves a residue of about 1e-16.
+func TestSuggestedTags_ZeroAssociationIsNotEvidence(t *testing.T) {
+	ctx := newSuggestTestContext(t)
+	seed := suggestMakeTag(t, ctx, "seed")
+	flat := suggestMakeTag(t, ctx, "flat")
+	target := suggestMakeResource(t, ctx, "target", nil, seed)
+	for i := 0; i < 6; i++ {
+		tags := []*models.Tag{seed}
+		if i < 3 {
+			tags = append(tags, flat)
+		}
+		suggestMakeResource(t, ctx, fmt.Sprint("seed", i), nil, tags...)
+	}
+	for i := 0; i < 33; i++ {
+		suggestMakeResource(t, ctx, fmt.Sprint("flat", i), nil, flat)
+	}
+	require.InDelta(t, 0, wantAssociation(3, 6, 36, 39), 1e-12)
+	got, err := ctx.GetSuggestedTags(target.ID, 8)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

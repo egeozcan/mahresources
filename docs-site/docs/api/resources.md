@@ -761,7 +761,8 @@ Get up to eight suggested tags, excluding tags already applied. Suggestions blen
   access. Ownerless resources use this wider population directly. Resources with no
   tags skip this signal.
 - **20% group association:** how strongly a candidate goes with the exact owner
-  group, excluding subgroups, against all tagged resources the caller can access.
+  group's tagged resources, excluding subgroups, against all tagged resources the
+  caller can access.
   Ownerless resources skip this signal.
 
 Both association scores compare a candidate's rate in the evidence with its rate in
@@ -772,14 +773,17 @@ tagged resources, against everything the caller can access. With `n` evidence
 resources, `k` of them carrying the candidate, and background rate `p`, the score is
 `max(0, (k + 5p) / (n + 5) - 0.75p)`. The evidence rate is pulled toward `p` when
 `n` is small, then three quarters of `p` is subtracted, so a tag no more frequent in
-the evidence than elsewhere keeps only a quarter of its base rate. A source scores
+the evidence than elsewhere keeps at most a quarter of its base rate. Scores are
+capped at 1. A source scores
 only tags it has seen: co-occurrence needs at least one resource carrying both the
 applied tag and the candidate, and the group signal needs the candidate in the group.
 
 The target resource is excluded from all evidence counts. The co-occurrence and
 group sources each shortlist their 20 highest positive scores, excluding applied
 tags; tags from similar resources are always candidates. Every candidate is then
-scored by every available source. Ties sort by name, then ID.
+scored by every available source. A tag outside both shortlists and without a
+similar-resource match is not suggested, even if its blended score would place it.
+Ties sort by name in byte order, then ID.
 Missing or failed sources contribute zero without redistributing their weights;
 a failed local co-occurrence lookup does not trigger wider fallback.
 

@@ -28,6 +28,9 @@ const (
 	suggestedTagPopulationPrior    = 5.0
 	suggestedTagBaseRateDiscount   = 0.75
 	suggestedTagLocalSupport       = 5
+	// A mathematically zero association can come back as 1e-16 from floating
+	// point; anything at or below this counts as no evidence.
+	suggestedTagMinScore = 1e-12
 )
 
 type suggestAccumulator struct {
@@ -111,14 +114,20 @@ func associationExpr(k, n, p string) string {
 
 // rankScores either shortlists the best positive scores, or scores exactly the
 // given candidates. Scoring happens in SQL before the limit, so tags common
-// everywhere cannot crowd a specific tag out of the shortlist. Ties break by name,
-// then ID, as the final ranking does.
-func rankScores(q *gorm.DB, idCol, expr string, candidates []uint, limit int) ([]tagScore, error) {
+// everywhere cannot crowd a specific tag out of the shortlist. Ties break by name
+// in byte order, then ID, as the final ranking does; Postgres would otherwise sort
+// names by the database locale.
+func (ctx *MahresourcesContext) rankScores(q *gorm.DB, idCol, expr string, candidates []uint) ([]tagScore, error) {
 	q = q.Joins("JOIN tags tn ON tn.id = " + idCol)
 	if candidates != nil {
 		q = q.Where(idCol+" IN ?", candidates)
 	} else {
-		q = q.Having(expr + " > 0").Order("score DESC, name ASC, " + idCol + " ASC").Limit(limit)
+		name := "name"
+		if ctx.db.Dialector.Name() == "postgres" {
+			name = `name COLLATE "C"`
+		}
+		q = q.Having(fmt.Sprintf("%s > %g", expr, suggestedTagMinScore)).
+			Order("score DESC, " + name + " ASC, " + idCol + " ASC").Limit(suggestedTagsSourceLimit)
 	}
 	var rows []tagScore
 	return rows, q.Select(idCol + " AS id, MIN(tn.name) AS name, " + expr + " AS score").Group(idCol).Scan(&rows).Error
@@ -150,7 +159,7 @@ func (ctx *MahresourcesContext) coScores(target uint, co, background *suggestion
 	q := ctx.db.Table("(?) AS pairs", pairs).
 		Joins("JOIN (?) AS tot ON tot.seed_id = pairs.seed_id", totals).
 		Joins("JOIN (?) AS bg ON bg.id = pairs.id", ctx.tagRates(target, background.owner, background.total, candidates))
-	return rankScores(q, "pairs.id", "MAX("+associationExpr("pairs.k", "tot.n", "bg.p")+")", candidates, suggestedTagsSourceLimit)
+	return ctx.rankScores(q, "pairs.id", "MAX("+associationExpr("pairs.k", "tot.n", "bg.p")+")", candidates)
 }
 
 // groupScores scores each tag the owner group uses by its association with the
@@ -164,7 +173,7 @@ func (ctx *MahresourcesContext) groupScores(target uint, group, library *suggest
 		Joins("JOIN (?) AS lib ON lib.id = g.id", ctx.tagRates(target, nil, library.total, candidates))
 	// MAX over a single row per id keeps the expression legal under GROUP BY.
 	expr := "MAX(" + associationExpr("g.c", fmt.Sprint(group.total), "lib.p") + ")"
-	return rankScores(q, "g.id", expr, candidates, suggestedTagsSourceLimit)
+	return ctx.rankScores(q, "g.id", expr, candidates)
 }
 
 // GetSuggestedTags combines distance-weighted neighbors, per-seed tag
@@ -265,7 +274,9 @@ func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]
 			assign: func(a *suggestAccumulator, s float64) { a.group = s },
 		})
 	}
-	if co != nil && coBackground != nil && co.total > 0 {
+	// Populations are counted in separate statements, so a concurrent edit can
+	// leave a background empty while the evidence is not; skip rather than divide.
+	if co != nil && coBackground != nil && co.total > 0 && coBackground.total > 0 {
 		sources = append(sources, source{
 			score:  func(c []uint) ([]tagScore, error) { return ctx.coScores(resourceId, co, coBackground, seedIDs, c) },
 			assign: func(a *suggestAccumulator, s float64) { a.co = s },
@@ -315,8 +326,10 @@ func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]
 			}
 		}
 		for _, r := range scored {
-			if r.Score > 0 {
-				src.assign(ensure(r.ID, r.Name), r.Score)
+			if r.Score > suggestedTagMinScore {
+				// A rate cannot exceed 1, but counts from separate statements can
+				// disagree under concurrent edits.
+				src.assign(ensure(r.ID, r.Name), math.Min(r.Score, 1))
 			}
 		}
 	}
