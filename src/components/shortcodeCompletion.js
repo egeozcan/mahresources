@@ -217,6 +217,10 @@ function openerRest(context, openQuote = null) {
 // query string is not an attribute. The last duplicate wins, as in the
 // server's parser.
 function openerAttrs(text) {
+  // The server decodes entities in the opener before splitting attributes,
+  // so value=&quot;&quot; is an empty value= there.
+  text = text.replace(/&(quot|#34|#x22|apos|#39|#x27|amp);/gi, (m, e) =>
+    ({ quot: '"', '#34': '"', '#x22': '"', apos: "'", '#39': "'", '#x27': "'", amp: '&' })[e.toLowerCase()]);
   const attrs = {};
   const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))/g;
   let m;

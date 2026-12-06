@@ -45,6 +45,8 @@ func calcEmitsText(attrs map[string]string) bool {
 	switch format {
 	case "", "number", "percent", "pad":
 		return false
+	case "filesize":
+		return true // 2.0 KB: a space and letters
 	case "grouped":
 		_, t := attrs["thousands"]
 		_, p := attrs["point"]
@@ -79,8 +81,11 @@ func activeFormatAttrs(format string, layoutSet bool) map[string]bool {
 // [meta], [item], [mrql] and [calc]. zones is the lint pass's tz= allowance.
 func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, severity, msg string)) {
 	label := "[" + tk.name + "]"
-	// Not trimmed: the renderer matches the name exactly.
+	// The renderer matches the name exactly, except [calc], which trims it.
 	format := tk.attrs["format"]
+	if tk.name == "calc" {
+		format = strings.TrimSpace(format)
+	}
 	// The renderer's own mode predicates.
 	switch tk.name {
 	case "meta":
@@ -99,6 +104,17 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	}
 	_, layoutSet := tk.attrs["layout"]
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
+	if format == "duration" && strings.TrimSpace(tk.attrs["style"]) == "clock" {
+		delete(active, "precision") // the clock always shows h:mm:ss
+	}
+	if tk.name == "item" && tk.attrs["index"] == "true" && !isNewValueFormat(format) {
+		// The position takes only the new formats; everything else is inert.
+		if format != "" && known {
+			add(tk.start, tk.end, SeverityWarning, label+` format="`+format+`" has no effect with index="true"`)
+		}
+		active = map[string]bool{}
+		known = true
+	}
 	shown := `format="` + format + `"`
 	if format == "" {
 		shown = "no format"

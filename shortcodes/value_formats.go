@@ -108,8 +108,12 @@ func (ctx MetaShortcodeContext) valueSpec(attrs map[string]string) formatSpec {
 	return s
 }
 
+// maxAttrBytes bounds an option value before it is trimmed or scanned; every
+// option the formats read is far shorter, so a longer one is unset.
+const maxAttrBytes = 256
+
 func (s formatSpec) attr(name string) string {
-	if s.Attrs == nil {
+	if s.Attrs == nil || len(s.Attrs[name]) > maxAttrBytes {
 		return ""
 	}
 	return strings.TrimSpace(s.Attrs[name])
@@ -534,7 +538,7 @@ func attrText(s formatSpec, name, def string) string {
 		return def
 	}
 	a := valueFormatAttrs[name]
-	if a.MaxRunes > 0 && utf8.RuneCountInString(raw) > a.MaxRunes {
+	if len(raw) > maxAttrBytes || a.MaxRunes > 0 && utf8.RuneCountInString(raw) > a.MaxRunes {
 		return def
 	}
 	if a.FreeText && s.Untrusted {
@@ -589,7 +593,14 @@ func epochTime(n decimalNumber, unit string) (time.Time, bool) {
 	switch unit {
 	case "", "s":
 	case "ms":
-		secs.Quo(secs, big.NewRat(1000, 1))
+		// A millisecond timestamp rounds to whole milliseconds, half away
+		// from zero, as it always has.
+		neg := secs.Sign() < 0
+		ms := roundHalfUp(new(big.Rat).Abs(secs))
+		if neg {
+			ms.Neg(ms)
+		}
+		secs = new(big.Rat).SetFrac(ms, big.NewInt(1000))
 	default:
 		return t, false
 	}
@@ -723,7 +734,7 @@ func formatNumeric(n decimalNumber, s formatSpec) (string, bool) {
 	case "currency":
 		return formatCurrency(n, s), true
 	case "compact":
-		return formatCompact(n, attrInt(s, "decimals", 1, 0, 10)), true
+		return formatCompact(n, attrInt(s, "decimals", -1, 0, 10)), true
 	case "ordinal":
 		if !n.whole() {
 			return "", false
@@ -745,12 +756,17 @@ func formatNumeric(n decimalNumber, s formatSpec) (string, bool) {
 		}
 		return digits, true
 	case "filesize":
-		if !n.whole() || math.Abs(n.f) >= math.MaxInt64 {
+		if !n.whole() {
 			return "", false
 		}
-		i, err := strconv.ParseInt(n.intText(), 10, 64)
+		i, err := strconv.ParseInt(n.intText(), 10, 64) // the exact signed range
 		if err != nil {
-			return "", false
+			// A float's shortest spelling can overflow (-2^63 prints as
+			// -9223372036854776000); its value is still an int64.
+			if n.f < -9223372036854775808 || n.f >= 9223372036854775808 {
+				return "", false
+			}
+			i = int64(n.f)
 		}
 		return humanFileSize(i), true
 	}
@@ -793,9 +809,9 @@ var currencies = map[string]currencyInfo{
 }
 
 func formatCurrency(n decimalNumber, s formatSpec) string {
-	code := strings.ToUpper(s.attr("code"))
-	if !isCurrencyCode(code) {
-		code = "USD"
+	code := "USD"
+	if raw := s.attr("code"); isCurrencyCode(raw) {
+		code = strings.ToUpper(raw) // ASCII only, so ToUpper cannot widen it
 	}
 	info, known := currencies[code]
 	if !known {
@@ -820,6 +836,10 @@ func formatCurrency(n decimalNumber, s formatSpec) string {
 // formatCompact abbreviates by thousands. Rounding that reaches 1000 carries
 // into the next suffix (999950 → 1M). Past T the number grows (2000T).
 func formatCompact(n decimalNumber, decimals int) string {
+	trim := decimals < 0 // implicit precision drops trailing zeros
+	if trim {
+		decimals = 1
+	}
 	units := []string{"", "K", "M", "B", "T"}
 	abs := n.abs()
 	intPart, _, _ := strings.Cut(abs, ".")
@@ -828,14 +848,14 @@ func formatCompact(n decimalNumber, decimals int) string {
 		i++
 	}
 	text := roundDecimal(shiftDecimal(abs, -3*i), decimals)
-	if strings.Contains(text, ".") {
+	if trim && strings.Contains(text, ".") {
 		text = strings.TrimRight(strings.TrimRight(text, "0"), ".")
 	}
 	if i < len(units)-1 {
 		if ip, _, _ := strings.Cut(text, "."); len(ip) > 3 {
 			i++
 			text = roundDecimal(shiftDecimal(abs, -3*i), decimals)
-			if strings.Contains(text, ".") {
+			if trim && strings.Contains(text, ".") {
 				text = strings.TrimRight(strings.TrimRight(text, "0"), ".")
 			}
 		}
@@ -873,15 +893,15 @@ func formatOrdinal(text string) string {
 // bare.
 func formatPlural(n decimalNumber, s formatSpec) string {
 	r := n.rat()
-	if r.Sign() == 0 {
-		if zero := attrWord(s, "zero", ""); zero != "" {
-			return zero
-		}
-	}
 	count := groupDecimal(n.text, s)
 	one := attrWord(s, "one", "")
 	if one == "" {
 		return count
+	}
+	if r.Sign() == 0 {
+		if zero := attrWord(s, "zero", ""); zero != "" {
+			return zero
+		}
 	}
 	word := one
 	if new(big.Rat).Abs(r).Cmp(big.NewRat(1, 1)) != 0 {
@@ -921,49 +941,60 @@ func formatRelative(t, now time.Time, precision int) string {
 
 // splitUnits renders total (in the units' measure, exact) with precision
 // units from the largest one total reaches. The units before the last are
-// whole (floored); the last is rounded once, half up. When that rounding
-// reaches the next larger unit, the window moves up one and the rounded total
-// is decomposed again, so 29.75 days at two units is 1 month, never back to
-// 4 weeks.
+// whole (floored); the last is rounded once, half up. When the rounding fills
+// any shown unit up to the next larger one (59.6 minutes, or 29.75 days at two
+// units), the rounded total is decomposed again from its own largest unit, so
+// 7199.6 s is 2h, never 1h 60m, and 29.75 days is 1 month, never 4 weeks.
 func splitUnits(total *big.Rat, sizes []int64, precision int, render func(int, int64) string) []string {
-	first := len(sizes) - 1
-	for i, sz := range sizes {
-		if total.Cmp(new(big.Rat).SetInt64(sz)) >= 0 {
-			first = i
-			break
+	size := func(i int) *big.Rat { return new(big.Rat).SetInt64(sizes[i]) }
+	var first int
+	var qs []int64
+	// Each pass either returns or moves to a strictly larger rounded total;
+	// with six units at most a few passes are ever needed.
+	for pass := 0; pass < 8; pass++ {
+		first = len(sizes) - 1
+		for i := range sizes {
+			if total.Cmp(size(i)) >= 0 {
+				first = i
+				break
+			}
 		}
-	}
-	for {
 		last := first + precision - 1
 		if last > len(sizes)-1 {
 			last = len(sizes) - 1
 		}
 		rem := new(big.Rat).Set(total)
-		qs := make([]int64, last-first+1)
+		qs = make([]int64, last-first+1)
 		for i := first; i < last; i++ {
-			sz := new(big.Rat).SetInt64(sizes[i])
-			q := new(big.Int).Quo(new(big.Rat).Quo(rem, sz).Num(), new(big.Rat).Quo(rem, sz).Denom())
+			x := new(big.Rat).Quo(rem, size(i))
+			q := new(big.Int).Quo(x.Num(), x.Denom())
 			qs[i-first] = q.Int64()
-			rem.Sub(rem, new(big.Rat).Mul(new(big.Rat).SetInt(q), sz))
+			rem.Sub(rem, new(big.Rat).Mul(new(big.Rat).SetInt(q), size(i)))
 		}
-		lastSize := new(big.Rat).SetInt64(sizes[last])
-		ql := roundHalfUp(new(big.Rat).Quo(rem, lastSize))
+		ql := roundHalfUp(new(big.Rat).Quo(rem, size(last)))
 		qs[last-first] = ql.Int64()
 		rounded := new(big.Rat).Sub(total, rem)
-		rounded.Add(rounded, new(big.Rat).Mul(new(big.Rat).SetInt(ql), lastSize))
-		if first > 0 && rounded.Cmp(new(big.Rat).SetInt64(sizes[first-1])) >= 0 {
-			first--
-			total = rounded
-			continue
+		rounded.Add(rounded, new(big.Rat).Mul(new(big.Rat).SetInt(ql), size(last)))
+
+		// Valid when no tail of the shown units reaches the unit above it.
+		carried := first > 0 && rounded.Cmp(size(first-1)) >= 0
+		tail := new(big.Rat)
+		for i := last; i > first && !carried; i-- {
+			tail.Add(tail, new(big.Rat).Mul(new(big.Rat).SetInt64(qs[i-first]), size(i)))
+			carried = tail.Cmp(size(i-1)) >= 0
 		}
-		var parts []string
-		for i, q := range qs {
-			if q != 0 {
-				parts = append(parts, render(first+i, q))
-			}
+		if !carried {
+			break
 		}
-		return parts
+		total = rounded
 	}
+	var parts []string
+	for i, q := range qs {
+		if q != 0 {
+			parts = append(parts, render(first+i, q))
+		}
+	}
+	return parts
 }
 
 // formatAge is whole years from born to the render's now. A date-only value is
@@ -1187,11 +1218,10 @@ func truncateText(text string, length int, ellipsis string) string {
 	next, _ := utf8.DecodeRuneInString(text[cut:])
 	if !unicode.IsSpace(next) {
 		// Prefer a word boundary that keeps at least half.
-		half := length / 2
 		runeIdx := 0
 		best := -1
 		for i, r := range prefix {
-			if unicode.IsSpace(r) && runeIdx >= half {
+			if unicode.IsSpace(r) && 2*runeIdx >= length {
 				best = i
 			}
 			runeIdx++
@@ -1199,14 +1229,6 @@ func truncateText(text string, length int, ellipsis string) string {
 		if best >= 0 {
 			prefix = prefix[:best]
 		} else {
-			// A cut right after a joiner would leave it dangling.
-			for prefix != "" {
-				r, _ := utf8.DecodeLastRuneInString(prefix)
-				if r != 0x200D {
-					break
-				}
-				prefix = dropLastCluster(prefix)
-			}
 			// Mid-word: back off over anything that extends the previous
 			// character, and over a ZWJ-joined sequence.
 			for {
@@ -1223,9 +1245,21 @@ func truncateText(text string, length int, ellipsis string) string {
 			}
 		}
 	}
-	out := strings.TrimRightFunc(prefix, func(r rune) bool {
-		return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
-	})
+	// Trim trailing space and ,;: and never end on a joiner, which would
+	// leave it dangling; each can expose the other.
+	out := prefix
+	for {
+		trimmed := strings.TrimRightFunc(out, func(r rune) bool {
+			return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
+		})
+		if r, _ := utf8.DecodeLastRuneInString(trimmed); trimmed != "" && r == 0x200D {
+			trimmed = dropLastCluster(trimmed)
+		}
+		if trimmed == out {
+			break
+		}
+		out = trimmed
+	}
 	return out + ellipsis
 }
 

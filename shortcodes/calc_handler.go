@@ -631,7 +631,7 @@ func calcFormatAllowed(format string) bool {
 
 // calcFormatNames lists calcFormatAllowed's formats, quoted, for messages.
 func calcFormatNames() []string {
-	names := []string{`"number"`}
+	var names []string // "number" is in the table
 	for _, f := range valueFormats {
 		if f.Numeric {
 			names = append(names, strconv.Quote(f.Name))

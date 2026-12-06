@@ -376,7 +376,7 @@ A value that is not the format's input renders as it would with no format: `form
 - `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other new formats ignore it. `filesize`, an unknown format and no format keep the older rule: `layout` applies to any value that reads as a time, so `format="filesize" layout="2006"` on `2024-12-06` renders `2024`.
 - `relative` is under 45 seconds `just now`. Its units are elapsed time: a year is 365 days and a month 30. The last unit shown is rounded, and rounding can carry into a larger unit (59.6 minutes is `1 hour ago`). The page is rendered once; the text does not tick in the browser.
 - `age` compares calendar dates in UTC, or in `tz` when set. A date written without a time (`1990-02-28`) is a calendar date and is never converted. A 29 February birthday counts on 1 March in common years. A future date renders unchanged.
-- `duration` shows the `precision` largest units present (default 2), with the last rounded: `3599.6` at `precision="1"` is `1h`. `style="long"` writes `1 hour, 30 minutes`; `style="clock"` writes `1:30:00`, or `m:ss` under an hour, with days counted as hours. Under one second it shows milliseconds (`450ms`). A negative length gets a leading `-`. Lengths past about 285,000 years render unchanged.
+- `duration` shows the `precision` largest units present (default 2), with the last rounded and carried: `3599.6` at `precision="1"` is `1h`, and `7199.6` is `2h`, never `1h 60m`. `style="long"` writes `1 hour, 30 minutes`; `style="clock"` writes `1:30:00`, or `m:ss` under an hour, with days counted as hours, and ignores `precision`. Under one second it shows milliseconds (`450ms`). A negative length gets a leading `-`. Lengths past about 285,000 years render unchanged.
 
 ### Numbers
 
@@ -386,13 +386,13 @@ A value that is not the format's input renders as it would with no format: `form
 | `grouped` | `1,234,567.891` | `decimals`, `thousands`, `point` |
 | `percent` | a fraction as a percentage: `0.256` → `25.6%` | `decimals` |
 | `currency` | `1234.5` → `$1,234.50` | `code`, `symbol`, `position`, `decimals`, `thousands`, `point` |
-| `compact` | `1234` → `1.2K`, `1250000` → `1.3M`, then `B` and `T` | `decimals` (default 1) |
+| `compact` | `1234` → `1.2K`, `1250000` → `1.3M`, then `B` and `T` | `decimals` (unset: 1 digit, trailing zeros dropped) |
 | `ordinal` | `1st`, `2nd`, `23rd`, `11th`, `112th` | none |
 | `plural` | `1 photo`, `3 photos` | `one`, `other`, `zero`, `thousands`, `point` |
 | `pad` | `7` → `007` with `width="3"` | `width` (default 2) |
 | `filesize` | a byte count: `1.5 KB` | none |
 
-- A number is a numeric field, a JSON number, or text that is wholly a decimal number (`"1200"`, `"1.5e3"`), up to 21 integer digits. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits.
+- A number is a numeric field, a JSON number, or text that is wholly a decimal number (`"1200"`, `"1.5e3"`), up to 21 integer digits. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits. The 64-byte limit on time text and the numeric-text reading apply to the new formats; `date`, `datetime`, `time` and `filesize` keep their older input rules: `[property]` never reads a text field as a time, and `filesize` reads numbers, not numeric text.
 - `decimals` is 0 to 10, rounded half away from zero. Unset, up to 10 fraction digits are kept and trailing zeros dropped.
 - `thousands` is the group separator (`none` for none) and `point` the decimal mark: `decimals="2" thousands="." point=","` gives `1.234.567,89`.
 - `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
@@ -410,7 +410,7 @@ A value that is not the format's input renders as it would with no format: `form
   | NZD | `NZ$` | 2 | RUB | `₽` | 2 | ISK | `ISK ` | 0 |
   | HKD | `HK$` | 2 | UAH | `₴` | 2 | KWD | `KWD ` | 3 |
 
-- `compact` rounds to `decimals` and carries: `999950` is `1M`, not `1000K`. Past `T` the number grows (`2000T`).
+- `compact` rounds to `decimals` and carries; with `decimals` set it keeps trailing zeros (`1.20K`): `999950` is `1M`, not `1000K`. Past `T` the number grows (`2000T`).
 - `ordinal` and `pad` take whole numbers; `1.000` counts as one. A fraction renders unchanged.
 - `plural` writes the count as written, grouped, then `one` when the count equals 1 or -1 (`1.00 photo`) and `other` (default: `one` with an `s`) otherwise. `zero` replaces the whole text when the count equals 0 (`No photos`). Without `one` (unset, empty or blank) the count renders bare, and the linter reports the missing `one` as an error.
 - `percent` here scales the exact decimal, so `1.005` at `decimals="0"` is `101%`. `[calc]` keeps its own arithmetic, where the same value is `100%`.
@@ -434,7 +434,7 @@ A value that is not the format's input renders as it would with no format: `form
 - `initials` takes the first letter of the first `max - 1` words and of the last word (`max="1"`: the first word only). Words that do not start with a letter are skipped.
 - `host` reads only absolute `http` and `https` URLs, and drops the port and a leading `www.`. It is not a validator: anything else renders unchanged.
 - `list` joins an array: a Meta array, an `[each]` element that is one, or a field such as `Tags` (each tag shows its name). `last` goes before the last item, which is the `N more` summary when `max` left items out: `max="3" last=" and "` gives `a, b, c and 2 more`. Null elements are skipped. At most 100 items are shown, and an array longer than 1,000 elements ends with a bare `more`, because the rest is not read. A shown item that is an object or an array, a shown item over 1 KB, or a joined result over 16 KB renders empty, so `default=` shows. Items past `max` are counted, not checked.
-- The text formats leave a value over 64 KB unchanged.
+- The text formats leave a value over 64 KB unchanged, and a value containing `⟦`, the mark of a [Privacy mode](./custom-templates.md#privacy-mode) stand-in, unchanged.
 
 ### Where each shortcode takes formats
 
@@ -442,7 +442,7 @@ A value that is not the format's input renders as it would with no format: `form
 |---|---|---|---|
 | `[property]` | all | `default` | honored, except in a Description or note text with authentication on |
 | `[meta inline="true"]` | all | `hide-empty`, else `default` (whitespace counts as empty) | honored, except in a Description or note text with authentication on |
-| `[item]` | all, including `index="true"` (`format="ordinal"` gives `1st`, `2nd`) | `default` | honored, except in a Description or note text with authentication on |
+| `[item]` | all; with `index="true"` only the new formats apply to the position (`format="ordinal"` gives `1st`, `2nd`) | `default` | honored, except in a Description or note text with authentication on |
 | `[mrql value=…]` | all | nothing (no `default`) | not supported; a failed query renders an error element, so keep it out of attributes |
 | `[calc]` | `number`, `grouped`, `percent` (its own) and the other number formats: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural`, `pad` | a result the format cannot show renders `default` | not supported |
 

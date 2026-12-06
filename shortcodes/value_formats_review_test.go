@@ -102,3 +102,97 @@ func TestNewParsingCapsTheRawInput(t *testing.T) {
 	pad := strings.Repeat(" ", 64<<10)
 	assert.Equal(t, pad+"true", metaInline(t, pad+"true", `format="yesno"`))
 }
+
+// Round-2 code review cases (pi, 2026-12-06).
+
+func TestCarryAcrossEveryShownUnit(t *testing.T) {
+	assert.Equal(t, "2h", metaInline(t, 7199.6, `format="duration"`))
+	ago := time.Date(2026, 2, 27, 10, 0, 29, 0, time.UTC).Format(time.RFC3339)
+	assert.Equal(t, "2 hours ago", metaInline(t, ago, `format="relative" precision="2"`))
+	assert.Equal(t, "1d", metaInline(t, 86399.9, `format="duration"`))
+	assert.Equal(t, "1h 30m", metaInline(t, 5400, `format="duration"`))
+}
+
+func TestUnixMillisecondsRoundToMilliseconds(t *testing.T) {
+	assert.Equal(t, "1970-01-01 00:01", metaInline(t, 59999.5, `format="unix" unit="ms"`))
+}
+
+func TestOversizedOptionIsRejectedBeforeScanning(t *testing.T) {
+	assert.Equal(t, "$5.00", metaInline(t, 5, `format="currency" code="`+strings.Repeat("a", 8<<10)+`"`))
+	s := formatSpec{Attrs: map[string]string{"code": strings.Repeat(" ", 8<<10) + "EUR"}}
+	assert.Equal(t, "", s.attr("code"))
+}
+
+func TestItemIndexKeepsLegacyFormats(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{"rows": []any{"a"}})
+	ctx := MetaShortcodeContext{EntityType: "note", EntityID: 1, Meta: raw}
+	assert.Equal(t, "1", Process(context.Background(), `[each path="rows"][item index="true" format="filesize"][/each]`, ctx, nil, nil))
+	got := lintMessages(`[each path="rows"][item index="true" unit="s" layout="05"][/each]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "no effect")
+}
+
+func TestItemIndexFormatIsObserved(t *testing.T) {
+	var seen []string
+	reqCtx := WithScalarFormatObserver(context.Background(), func(s string) { seen = append(seen, s) })
+	raw, _ := json.Marshal(map[string]any{"rows": []any{"a"}})
+	ctx := MetaShortcodeContext{EntityType: "note", EntityID: 1, Meta: raw}
+	Process(reqCtx, `[each path="rows"][item index="true" format="pad" width="4"][/each]`, ctx, nil, nil)
+	assert.Equal(t, []string{"0001"}, seen)
+}
+
+func TestCalcFilesizeIsTextForPlacementLint(t *testing.T) {
+	got := lintMessages(`<span data-size=[calc expr="2048" format="filesize"]>x</span>`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotEmpty(t, got)
+}
+
+func TestTruncateHalfIsNotFloored(t *testing.T) {
+	assert.Equal(t, "ab cd…", metaInline(t, "ab cdef", `format="truncate" length="5"`))
+	assert.Equal(t, "ab…", metaInline(t, "ab👩‍ cd", `format="truncate" length="4"`))
+}
+
+func TestCompactKeepsRequestedDecimals(t *testing.T) {
+	assert.Equal(t, "1.20K", metaInline(t, 1200, `format="compact" decimals="2"`))
+	assert.Equal(t, "1.2K", metaInline(t, 1200, `format="compact"`))
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "1.20K", RenderCalcShortcode(calcSC("expr", "1200", "format", "compact", "decimals", "2"), ctx))
+}
+
+func TestCalcLintTrimsTheFormatLikeCalc(t *testing.T) {
+	got := lintMessages(`[calc expr="1" format=" plural "]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "needs one=")
+}
+
+func TestPluralWithoutOneIgnoresZero(t *testing.T) {
+	assert.Equal(t, "0", metaInline(t, 0, `format="plural" one=" " zero="No photos"`))
+}
+
+func TestCurrencyCodeCheckedBeforeUppercasing(t *testing.T) {
+	assert.Equal(t, "$5.00", metaInline(t, 5, `format="currency" code="ıNR"`))
+}
+
+func TestCalcFilesizeMinInt(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{"n": json.Number("-9223372036854775808")})
+	assert.Equal(t, "-8.0 EB", RenderCalcShortcode(calcSC("expr", "meta.n", "format", "filesize", "default", "missing"), ctx))
+}
+
+func TestClockDurationLintsPrecision(t *testing.T) {
+	got := lintMessages(`[calc expr="5400" format="duration" style="clock" precision="1"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "precision= has no effect")
+}
+
+func TestCalcFormatEnumHasNoDuplicates(t *testing.T) {
+	for _, d := range BuiltinDocs() {
+		if d.Name != "calc" {
+			continue
+		}
+		for _, a := range d.Attrs {
+			if a.Name == "format" {
+				seen := map[string]bool{}
+				for _, v := range a.Enum {
+					assert.False(t, seen[v], "duplicate %s", v)
+					seen[v] = true
+				}
+			}
+		}
+	}
+}

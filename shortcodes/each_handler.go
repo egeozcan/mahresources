@@ -266,12 +266,14 @@ func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, i
 func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index int, relationEdge bool) string {
 	var text string
 	if sc.Attrs["index"] == "true" {
-		if sc.Attrs["format"] == "" {
+		if !isNewValueFormat(sc.Attrs["format"]) {
+			// The legacy formats and layout= never applied to the position.
 			return strconv.Itoa(index)
 		}
-		// A format applies to the position too: [item index="true"
-		// format="ordinal"] is 1st, 2nd, 3rd.
-		text = formatJSONScalar(index, ctx.valueSpec(sc.Attrs))
+		// A new format applies to the position: [item index="true"
+		// format="ordinal"] is 1st, 2nd, 3rd. Observed like any formatted
+		// value, so a Privacy run knows the text is not entity data.
+		text = formatJSONScalarObserved(ctx, index, ctx.valueSpec(sc.Attrs))
 	} else {
 		// An empty path is the identity here: [item] with no path= renders the
 		// element itself. formatJSONScalar, not formatPropertyValue: an [item]

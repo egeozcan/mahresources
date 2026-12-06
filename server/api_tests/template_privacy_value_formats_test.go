@@ -2,6 +2,7 @@ package api_tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -48,7 +49,8 @@ func TestPrivacyPreviewKeepsIssuedTextThroughValueFormats(t *testing.T) {
 		}
 	}
 	// A preserved number is still formatted.
-	if parts[3] != "12345678.9T" && !strings.HasSuffix(parts[3], "T") {
+	// The Meta number is a float64 (12345678901234567168), so this is exact.
+	if parts[3] != "12345678.9T" {
 		t.Errorf("compact on a preserved number: %q", parts[3])
 	}
 }
@@ -72,9 +74,19 @@ func TestPrivacyDraftRefusesFormattedIssuedText(t *testing.T) {
 				t.Errorf("preview result: %v %q", err, f.toolResults()["p1"])
 			}
 			html, _ := res["html"].(string)
-			return chatToolCalls(call("s1", "submit", map[string]any{"fields": map[string]string{"CustomCSS": "/* " + html + " */"}}))
+			// One Draft per formatted value, so each must be recognized on
+			// its own.
+			parts := strings.Split(html, "|")
+			if len(parts) != 4 {
+				t.Errorf("preview parts: %q", html)
+			}
+			var calls []map[string]string
+			for i, p := range parts {
+				calls = append(calls, call(fmt.Sprintf("s%d", i), "submit", map[string]any{"fields": map[string]string{"CustomCSS": "/* " + p + " */"}}))
+			}
+			return chatToolCalls(calls...)
 		default:
-			return chatToolCalls(call("s2", "submit", map[string]any{"fields": map[string]string{"CustomCSS": ".a{}"}, "done": true}))
+			return chatToolCalls(call("done", "submit", map[string]any{"fields": map[string]string{"CustomCSS": ".a{}"}, "done": true}))
 		}
 	}
 	f.install(t, "harness")
@@ -88,7 +100,10 @@ func TestPrivacyDraftRefusesFormattedIssuedText(t *testing.T) {
 			t.Fatalf("the preview sent %s: %s", p, results["p1"])
 		}
 	}
-	if !strings.Contains(results["s1"], "refused: contains the Placeholder") {
-		t.Fatalf("a Draft carrying formatted issued text was accepted: %q (preview %q)", results["s1"], results["p1"])
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("s%d", i)
+		if !strings.Contains(results[id], "refused: contains the Placeholder") {
+			t.Errorf("Draft %s carrying formatted issued text was accepted: %q (preview %q)", id, results[id], results["p1"])
+		}
 	}
 }

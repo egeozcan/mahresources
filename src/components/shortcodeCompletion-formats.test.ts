@@ -77,4 +77,9 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[mrql value=count format="`;
     expect(labels(await completeAt(text, text.length))).toEqual(['date', 'currency', 'compact']);
   });
+  it('decodes entities as the server does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note' value=&quot;&quot; format="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
 });

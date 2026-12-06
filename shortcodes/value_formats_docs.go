@@ -52,7 +52,7 @@ func withValueFormatDocs(docs []BuiltinDoc) []BuiltinDoc {
 			}
 			switch d.Name {
 			case "calc":
-				a.Enum = append([]string{"number", "grouped", "percent"}, filterOut(valueFormatNames(true), "grouped", "percent")...)
+				a.Enum = append([]string{"number", "grouped", "percent"}, filterOut(valueFormatNames(true), "number", "grouped", "percent")...)
 				a.Description = "number is a plain decimal (1234567.89, the default); grouped puts a separator between every three integer digits (1,234,567.89, not locale-aware); percent multiplies the result by 100 and appends % (0.256 gives 25.6%). The other number formats of [property] apply too; a result one cannot show renders default. The output is HTML-escaped. " + valueFormatSummary(true)
 			case "mrql":
 				// The enum stays the layouts: completion cannot tell the two
