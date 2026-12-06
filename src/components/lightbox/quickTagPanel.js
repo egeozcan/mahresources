@@ -404,6 +404,7 @@ export const quickTagPanelMethods = {
     const filtered = current.filter(t => t.id !== tagId);
     this.quickSlots[tabIdx][index] = filtered.length > 0 ? filtered : null;
     this.quickSlots = [...this.quickSlots];
+    if (this.expandedSlotIndex === index && filtered.length < 2) this.collapseExpanded({ announce: false });
     this._saveQuickTagsToStorage({ slot: [tabIdx, index] });
   },
 
@@ -412,6 +413,7 @@ export const quickTagPanelMethods = {
     const tabIdx = this.activeTab;
     this.quickSlots[tabIdx][index] = null;
     this.quickSlots = [...this.quickSlots];
+    if (this.expandedSlotIndex === index) this.collapseExpanded({ announce: false });
     this._saveQuickTagsToStorage({ slot: [tabIdx, index] });
   },
 
@@ -499,7 +501,9 @@ export const quickTagPanelMethods = {
     return this.resourceDetails?.ID === targetId;
   },
 
-  async toggleTabTag(index) {
+  // intent 'add' (from an open collection's "Add all") never removes: the label promised an
+  // add, and it may have been read before the image's tags loaded.
+  async toggleTabTag(index, { intent = null } = {}) {
     const slots = this.getActiveTabSlots();
     const slot = slots[index];
     if (!slot) return;
@@ -529,7 +533,9 @@ export const quickTagPanelMethods = {
       // different slot, so the decision would be made about tags the user never pressed.
       const allPresent = tags.length > 0 && tags.every(tag => this.isTagOnResource(tag.ID));
 
-      if (allPresent) {
+      if (allPresent && intent === 'add') {
+        this.announce(`All ${tags.length} tags are already on this image`);
+      } else if (allPresent) {
         await this._batchToggleTags(tags, 'remove');
       } else {
         const missing = tags.filter(tag => !this.isTagOnResource(tag.ID));
@@ -988,7 +994,7 @@ export const quickTagPanelMethods = {
   // same decision a slot press makes (toggleTabTag), so the button says what it will do.
   expandedAllAction() {
     const tags = this.expandedTags();
-    if (!tags.length) return 'add';
+    if (!tags.length || !this.displayDetails()) return 'add';
     return tags.every(t => this.isTagOnResource(t.id ?? t.ID)) ? 'remove' : 'add';
   },
 
@@ -1039,8 +1045,9 @@ export const quickTagPanelMethods = {
   applyExpandedCollection() {
     const index = this.expandedSlotIndex;
     if (index === null) return;
+    const intent = this.expandedAllAction();
     this.collapseExpanded({ announce: false });
-    return this.toggleTabTag(index);
+    return this.toggleTabTag(index, { intent });
   },
 
   _slotTagCount(index) {
@@ -1079,8 +1086,17 @@ export const quickTagPanelMethods = {
     }
     // Another slot's digit closes the open collection and acts on its own slot.
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
-    if (this.isCollectionSlot(idx)) this.openCollection(idx);
-    else this.toggleTabTag(idx);
+    if (this.isCollectionSlot(idx)) {
+      this.openCollection(idx);
+      // Focus resting on another slot would make Enter activate THAT slot rather than apply
+      // this collection, so it moves to the slot just opened.
+      const focused = typeof document !== 'undefined' ? document.activeElement : null;
+      if (focused?.closest?.('[data-quick-slot]')) {
+        focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${idx}"]`));
+      }
+    } else {
+      this.toggleTabTag(idx);
+    }
   },
 
   handleSlotClick(idx) {

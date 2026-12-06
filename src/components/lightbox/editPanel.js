@@ -631,6 +631,10 @@ export const editPanelMethods = {
 
   async onResourceChange() {
     this.resetDisplayedVersion?.();
+    // An open tag collection belongs to the image it was opened on. Closed now, not after the
+    // details load below, so a digit pressed in that window opens the slot on the new image
+    // instead of applying the old drawer.
+    if (this.expandedSlotIndex !== null) this.collapseExpanded?.({ announce: false });
     if (!this.editPanelOpen && !this.quickTagPanelOpen && !this.versionPanelOpen) return;
 
     const focused = document.activeElement;

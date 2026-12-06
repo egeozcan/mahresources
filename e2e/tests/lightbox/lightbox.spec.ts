@@ -1833,6 +1833,43 @@ test.describe('Lightbox on Group Detail Page', () => {
     await expect(drawer).toBeVisible();
     await page.keyboard.press('z');
     await expect(drawer).toBeHidden();
+
+    // So does moving to another image: the collection belonged to the image it opened on.
+    await page.keyboard.press('Digit1');
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await expect(drawer).toBeHidden();
+  });
+
+  test('should apply the collection a digit opened with Enter, even with focus on another slot', async ({ page, apiClient }) => {
+    const a1 = await apiClient.createTag(`ColSwitchA1-${testRunId}`);
+    const a2 = await apiClient.createTag(`ColSwitchA2-${testRunId}`);
+    const b1 = await apiClient.createTag(`ColSwitchB1-${testRunId}`);
+    const b2 = await apiClient.createTag(`ColSwitchB2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[a1, a2], [b1, b2]]);
+
+    await panel.locator('button[data-quick-slot="0"]').click();
+    await expect(panel.getByRole('region', { name: 'Slot 1 tags' })).toBeVisible();
+    await page.keyboard.press('Digit2');
+    const drawer2 = panel.getByRole('region', { name: 'Slot 2 tags' });
+    await expect(drawer2).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drawer2).toBeHidden();
+    await expect(appliedChip(panel, b1.Name)).toBeVisible();
+    await expect(appliedChip(panel, b2.Name)).toBeVisible();
+    await expect(appliedChip(panel, a1.Name)).toBeHidden();
+  });
+
+  test('should close a collection whose slot is cleared', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColClear1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColClear2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
+
+    await panel.locator('button[data-quick-slot="0"]').click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer).toBeVisible();
+    await panel.getByRole('button', { name: 'Clear slot 1' }).click();
+    await expect(drawer).toBeHidden();
   });
 
   test('should announce a collection opening and closing', async ({ page, apiClient }) => {

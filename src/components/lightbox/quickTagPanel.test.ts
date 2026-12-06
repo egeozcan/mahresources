@@ -96,6 +96,7 @@ describe('quickTagPanel tag collections', () => {
     store.expandedSlotIndex = null;
     store.toggleTabTag = vi.fn();
     store.toggleExpandedTag = vi.fn();
+    store.displayDetails = () => null;
     return store;
   }
 
@@ -111,7 +112,7 @@ describe('quickTagPanel tag collections', () => {
 
     store.handleSlotKeydown(0, { repeat: false });
     expect(store.expandedSlotIndex).toBeNull();
-    expect(store.toggleTabTag).toHaveBeenCalledWith(0);
+    expect(store.toggleTabTag).toHaveBeenCalledWith(0, { intent: 'add' });
   });
 
   it('toggles a single-tag slot at once, closing an open collection first', () => {
@@ -181,5 +182,36 @@ describe('quickTagPanel tag collections', () => {
     store.openCollection(0);
     store.switchTab(1);
     expect(store.expandedSlotIndex).toBeNull();
+  });
+
+  it('reads Add all while the image tags are still loading, and that press never removes', async () => {
+    const store = storeWithSlots();
+    store.toggleTabTag = quickTagPanelMethods.toggleTabTag; // the real one
+    store.openCollection(0);
+    expect(store.expandedAllAction()).toBe('add');
+    // The details land: the image already has every tag.
+    const details = { ID: 9, Tags: [{ ID: 1 }, { ID: 2 }, { ID: 3 }] };
+    store.resourceDetails = details;
+    store.displayDetails = () => details;
+    store.getCurrentItem = () => ({ id: 9 });
+    store._batchToggleTags = vi.fn();
+    await store.toggleTabTag(0, { intent: 'add' });
+    expect(store._batchToggleTags).not.toHaveBeenCalled();
+    // A plain press of a fully applied slot still removes.
+    await store.toggleTabTag(0);
+    expect(store._batchToggleTags).toHaveBeenCalledWith(expect.any(Array), 'remove');
+  });
+
+  it('closes the collection when its slot is cleared or drops to one tag', () => {
+    const store = storeWithSlots();
+    store.openCollection(0);
+    store.clearQuickTagSlot(0);
+    expect(store.expandedSlotIndex).toBeNull();
+
+    const other = storeWithSlots();
+    other.quickSlots[0][0] = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }];
+    other.openCollection(0);
+    other.removeTagFromSlot(0, 2);
+    expect(other.expandedSlotIndex).toBeNull();
   });
 });

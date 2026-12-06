@@ -61,7 +61,7 @@
             // Enter applies the open collection, except where it already means something:
             // a focused control activates itself. The open collection's own slot is the one
             // control that defers, since clicking it would close the collection unapplied.
-            if (!this.canPanelShortcut(event) || event.shiftKey || event.altKey) return false;
+            if (!this.canPanelShortcut(event) || event.repeat || event.shiftKey || event.altKey) return false;
             const el = document.activeElement;
             if (!el || el === document.body) return true;
             const slot = el.closest && el.closest('[data-quick-slot]');
@@ -877,9 +877,9 @@
                                         {# a chevron that turns while it is open. #}
                                         <template x-if="isCollection">
                                             <span class="inline-flex items-center gap-1 rounded-full bg-amber-950/80 px-1.5 py-px font-mono text-[10px] text-amber-300" aria-hidden="true">
-                                                <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"></path><path d="m3 13 9 5 9-5"></path></svg>
+                                                <svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"></path><path d="m3 13 9 5 9-5"></path></svg>
                                                 <span data-collection-count x-text="tags.length"></span>
-                                                <svg class="w-2.5 h-2.5 transition-transform motion-reduce:transition-none" :class="isOpen ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+                                                <svg class="w-2.5 h-2.5 transition-transform motion-reduce:transition-none" aria-hidden="true" :class="isOpen ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
                                             </span>
                                         </template>
                                     </button>
