@@ -1,6 +1,33 @@
-# Plan: twenty new value formats for shortcodes (revision 3)
+# Plan: twenty new value formats for shortcodes (revision 4)
 
 > **Pitch:** Template authors can already write `format="date"` or `format="filesize"` on a value. This adds twenty more formats with their own attributes, so a Unix timestamp becomes a date, `5400` seconds becomes `1h 30m`, `1234567` becomes `1.2M` or `$1,234,567.00`, a tag list becomes `a, b and 3 more`, and a name becomes `AL`, without a plugin or a `[calc]` workaround.
+
+## 0c. Changes since revision 3 (plan review round 3, pi, 7 blocking)
+
+Resolved in the implementation; where this table and later sections disagree, this table wins.
+
+| # | Finding | Resolution |
+|---|---------|------------|
+| F1 (P1) | Calling `ContainsIssued` per value is new work. | `TemplatePrivacy.MayContainIssued` is a substring check for `⟦<tag>·` or `placeholder.invalid/<tag>-`; the text formats leave a value it matches unchanged (`WithProtectedText`, `formatSpec.Protected`). |
+| F2 (P1) | A rejected list took the unbounded legacy fallback. | `formatList` returns empty with success for an element it cannot show, an element over 1 KiB or output over 16 KiB, so the caller's `default`/`hide-empty` applies. It visits at most 1,000 elements; an unread tail is a bare `more`. |
+| F3 (P1) | Calc option contract. | Legacy `decimals` validation stays strict (error marker). A bad option on a new format uses its default; a result the format cannot show (a bad `unit`) renders `default=`. `[calc]` ignores `layout`. |
+| F4 (P1) | Timestamp parsing byte limit. | `timeInput` and `parseTime` refuse strings over 64 bytes; the aggregate spelling is accepted only for `[mrql value=]` and the new formats. |
+| F5 (P1) | Duration rounding stage. | `formatDuration` rounds the exact millisecond value once, to the last unit shown (`splitUnitsF`), with carry. |
+| F6 (P1) | Relative rounding. | `formatRelative` uses exact seconds and nanoseconds with a borrow, then the same single rounding with carry. |
+| F7 (P1) | `valueModeEnum` not on the wire; `value=` presence alone. | The docs API serializes `valueModeEnum`; completion reads the whole opener and offers it only when `value` is non-empty. `TestShortcodeDocsValueFormats` pins it. |
+| F8 | Zone output depends on cache warmth. | Documented: a render loads at most 16 zones not loaded before; a later one is ignored on that render. Only successes are cached (cap 1,024). |
+| F9 | Calc placement by attribute presence. | `calcEmitsText` classifies by the active format and its active attributes. |
+| F10 | Outbound Privacy test. | `server/api_tests/template_privacy_value_formats_test.go` renders `host` and `upper` on an aliased URL, `truncate` on a Placeholder name and `compact` on Meta in a Privacy preview, and asserts the issued text survives. |
+| F11 | Blank `one`. | Blank `one` is unset: a count renders bare; lint errors on a missing `one`. |
+| F12 | Exactness by carrier. | Docs state that a JSON number in Meta is already a float64; text is read digit for digit. `1.000` counts as whole. |
+| F13, F14 | Initials and currency boundaries. | `max="1"` gives the first word's letter; `symbol=""` gives a bare amount; the 30 codes are listed in the docs. |
+| F15 | Caller matrix. | The docs table lists formats, empty-result handling and `raw` for each of the five shortcodes, and the MRQL error element. |
+| F16 | Relations Description comments. | `[item path="GroupDescription"]` strips `[comment]` text before a format runs, as `[property path="Description"]` does. |
+| F17 | Generated authoring reference. | Format and attribute descriptions carry the per-format ranges and layout precedence; the golden `get_shortcode_docs` byte count was regenerated (3,087 to 7,886). |
+| F18 | Fractional aggregate test. | `AVG` of 1234.25 and 1234.75 must render `1,234.5` through `format="grouped"` on both engines. |
+| F19 | Docs-site build. | Added to verification. |
+
+Implementation notes: the free-text rule (`symbol`, `one`, `other`, `zero`, `thousands`, `point` ignored in an untrusted render) applies to all five shortcodes, since all share `valueSpec`; the docs say so.
 
 ## 0b. Changes since revision 2 (plan review round 2, pi, 9 blocking)
 
@@ -161,7 +188,7 @@ Runs on `[property]`, `[item]` (not `index="true"`), `[meta inline="true"]`, `[m
 
 ## 7. Verification
 
-Before (done, green) and after: `go test --tags 'json1 fts5' ./...`, `npm run test:unit`, `npm run build`, `cd e2e && npm run test:with-server:all`, `go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`, `cd e2e && npm run test:with-server:postgres`. Done means the §3 examples render through each shortcode that can carry that input, legacy outputs are unchanged, lint reports §4, and every suite is green.
+Before (done, green) and after: `go test --tags 'json1 fts5' ./...`, `npm run test:unit`, `npm run build`, `cd e2e && npm run test:with-server:all`, `go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`, `cd e2e && npm run test:with-server:postgres`, `cd docs-site && npm run build`. Done means the §3 examples render through each shortcode that can carry that input, legacy outputs are unchanged, lint reports §4, and every suite is green.
 
 ## 8. Out of scope
 
@@ -169,15 +196,15 @@ Locale-aware formatting, format chaining, formats on the `[meta]` element form, 
 
 ## Checklist
 
-- [ ] table, spec, dispatch, exact-number path
-- [ ] twenty formats
-- [ ] call sites, calc escaping and untrusted rule, Description comment order
-- [ ] render clock, tzdata, zone policy and cache
-- [ ] lint
-- [ ] BuiltinDocs from the table, golden fixture
-- [ ] docs-site, panels, skill reference
-- [ ] tests (unit, lint, API SQLite+PG, frontend unit, E2E)
-- [ ] suites green
+- [x] table, spec, dispatch, exact-number path
+- [x] twenty formats
+- [x] call sites, calc escaping and untrusted rule, Description comment order
+- [x] render clock, tzdata, zone policy and cache
+- [x] lint
+- [x] BuiltinDocs from the table, golden fixture
+- [x] docs-site, panels, skill reference
+- [x] tests (unit, lint, API SQLite+PG, frontend unit, E2E)
+- [x] suites green
 
 ## Review
 

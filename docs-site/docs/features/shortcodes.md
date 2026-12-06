@@ -371,7 +371,7 @@ A value that is not the format's input renders as it would with no format: `form
 | `age` | the same | whole years since the date: `36` | `unit`, `tz` |
 | `duration` | a number | `5400` → `1h 30m` | `unit` (`ms`, `s`, `min`, `h`, `d`), `style` (`short`, `long`, `clock`), `precision` (1 to 4 units) |
 
-- `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored.
+- `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored. A render loads at most 16 zones the server has not loaded before; a zone past that is ignored on that render and applies once a later render has loaded it.
 - `date`, `datetime`, `time` and `layout=` read a number as a Unix timestamp only when `unit` is set; without it a number renders as written, as it always has.
 - `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other formats ignore it.
 - `relative` is under 45 seconds `just now`. Its units are elapsed time: a year is 365 days and a month 30. The last unit shown is rounded, and rounding can carry into a larger unit (59.6 minutes is `1 hour ago`). The page is rendered once; the text does not tick in the browser.
