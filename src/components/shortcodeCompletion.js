@@ -195,8 +195,10 @@ function attrOption(attr) {
 // (the first ] outside quotes), so the whole opener's attributes are known.
 // openQuote is the quote the caret sits inside, if any.
 function openerRest(context, openQuote = null) {
-  const docLen = context.state.doc ? context.state.doc.length : context.pos + 2000;
-  const rest = context.state.sliceDoc(context.pos, Math.min(docLen, context.pos + 2000));
+  // To the end of the document: the scan stops at the opener's own ], and a
+  // long query before value= must not hide it.
+  const docLen = context.state.doc ? context.state.doc.length : context.pos + 65536;
+  const rest = context.state.sliceDoc(context.pos, docLen);
   // The caret sits inside an open quote: skip to its close first.
   let quote = openQuote;
   for (let i = 0; i < rest.length; i++) {
@@ -219,8 +221,11 @@ function openerRest(context, openQuote = null) {
 function openerAttrs(text) {
   // The server decodes entities in the opener before splitting attributes,
   // so value=&quot;&quot; is an empty value= there.
-  text = text.replace(/&(quot|#34|#x22|apos|#39|#x27|amp);/gi, (m, e) =>
-    ({ quot: '"', '#34': '"', '#x22': '"', apos: "'", '#39': "'", '#x27': "'", amp: '&' })[e.toLowerCase()]);
+  text = text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(quot|apos|amp));/gi, (m, dec, hex, name) => {
+    if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
+    const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
   const attrs = {};
   const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))/g;
   let m;

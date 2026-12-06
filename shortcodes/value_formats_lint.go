@@ -102,9 +102,16 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		add(tk.start, tk.end, SeverityWarning,
 			label+` format="`+format+`" is not a known format, so it is ignored`)
 	}
+	// Options as the renderer reads them (formatSpec.attr): one over
+	// maxAttrBytes is unset. [calc] has no layout, so it never activates
+	// the timestamp options.
+	opt := formatSpecFrom(tk.attrs).attr
 	_, layoutSet := tk.attrs["layout"]
+	if tk.name == "calc" {
+		layoutSet = false
+	}
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
-	if format == "duration" && strings.TrimSpace(tk.attrs["style"]) == "clock" {
+	if format == "duration" && opt("style") == "clock" {
 		delete(active, "precision") // the clock always shows h:mm:ss
 	}
 	if tk.name == "item" && tk.attrs["index"] == "true" && !isNewValueFormat(format) {
@@ -119,7 +126,7 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	if format == "" {
 		shown = "no format"
 	}
-	if layoutSet && tk.attrs["layout"] != "" && known && !active["layout"] {
+	if _, set := tk.attrs["layout"]; set && tk.attrs["layout"] != "" && tk.name != "calc" && known && !active["layout"] {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= has no effect with "+shown)
 	}
 	names := make([]string, 0, len(tk.attrs))

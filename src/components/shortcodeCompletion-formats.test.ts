@@ -82,4 +82,15 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[mrql query='type = note' value=&quot;&quot; format="`;
     expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
   });
+  it('decodes numeric entities with leading zeros', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note' value=&#034;&#034; format="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('sees value= after a long query', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql format="" query="${'name = x OR '.repeat(200)}name = y" value="count"]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
+  });
 });

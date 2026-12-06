@@ -197,7 +197,7 @@
                     </div>
                     <div id="value-formats-ref">
                         <span class="font-medium text-stone-700">Value formats</span>
-                        : <b class="text-stone-500">format</b>= on [property], [meta inline], [item] and [mrql value=]; the number formats also on [calc]. Each brings its own attributes. A value the format cannot read renders unchanged.
+                        : <b class="text-stone-500">format</b>= on [property], [meta inline], [item] and [mrql value=]; the number formats also on [calc]. Each brings its own attributes. A value the format cannot read renders unchanged; in [calc] it renders default=.
                         <br><span class="text-stone-600 ml-4">
                             Time: <span class="font-mono">date datetime time</span> (<b class="text-stone-500">tz</b>)
                             &middot; <span class="font-mono">unix</span> (<b class="text-stone-500">unit</b>=s|ms, <b class="text-stone-500">tz</b>, <b class="text-stone-500">layout</b>)

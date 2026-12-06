@@ -586,12 +586,7 @@ func calcFormat(v float64, decimals int, format string, spec formatSpec) (string
 		if decimals >= 0 {
 			// calc validated decimals= itself; hand the new format the value
 			// it read, not the spelling ("00003").
-			attrs := make(map[string]string, len(spec.Attrs))
-			for k, val := range spec.Attrs {
-				attrs[k] = val
-			}
-			attrs["decimals"] = strconv.Itoa(decimals)
-			spec.Attrs = attrs
+			spec.Decimals = &decimals
 		}
 		return applyValueFormat(reflect.ValueOf(v), spec)
 	}

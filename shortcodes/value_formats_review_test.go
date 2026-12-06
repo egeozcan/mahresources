@@ -3,6 +3,7 @@ package shortcodes
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -195,4 +196,48 @@ func TestCalcFormatEnumHasNoDuplicates(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Round-3 code review cases (pi, 2026-12-06).
+
+func TestCalcDecimalsReachTheFormatWithManyAttributes(t *testing.T) {
+	attrs := map[string]string{"expr": "1.5", "format": "currency", "decimals": "00003"}
+	for i := 0; i < 50; i++ {
+		attrs[fmt.Sprintf("x%d", i)] = "y"
+	}
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "$1.500", RenderCalcShortcode(Shortcode{Name: "calc", Attrs: attrs}, ctx))
+}
+
+func TestLowerDoesNotHideVisibleDescriptionText(t *testing.T) {
+	type described struct{ Description string }
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: described{Description: "Shown [COMMENT]Visible[/COMMENT] Tail [comment]gone[/comment]"}}
+	got := Process(context.Background(), `[property path="Description" format="lower" raw="true"]`, ctx, nil, nil)
+	assert.Equal(t, "shown [comment]visible[/comment] tail ", got)
+}
+
+func TestInvalidEpochUnitLeavesTheNumber(t *testing.T) {
+	assert.Equal(t, "2048", metaInline(t, 2048, `format="filesize" layout="2006" unit="min"`))
+}
+
+func TestTimeCapAppliesWithNewOptions(t *testing.T) {
+	long := "2024-12-06T14:03:00." + strings.Repeat("0", 50) + "Z"
+	assert.Equal(t, long, metaInline(t, long, `format="time" tz="America/New_York"`))
+	assert.Equal(t, "14:03", metaInline(t, long, `format="time"`)) // legacy, no new option
+}
+
+func TestCaseFormatsReadATypedTime(t *testing.T) {
+	e := formatEntity{CreatedAt: time.Date(2026, 2, 27, 12, 0, 0, 0, time.UTC)}
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: e}
+	assert.Equal(t, "2026-02-27t12:00:00z", Process(context.Background(), `[property path="CreatedAt" format="lower"]`, ctx, nil, nil))
+}
+
+func TestLintReadsOptionsLikeTheRenderer(t *testing.T) {
+	known := LintOptions{Known: KnownFromBuiltins()}
+	got := lintMessages(`[meta path="v" inline="true" format="duration" style="`+strings.Repeat(" ", 257)+`clock" precision="1"]`, known)
+	assert.NotContains(t, got, "precision= has no effect")
+	assert.Equal(t, "2h", metaInline(t, 5400, `format="duration" style="`+strings.Repeat(" ", 257)+`clock" precision="1"`))
+	got = lintMessages(`[calc expr="2048" format="filesize" layout="2006" unit="s" tz="UTC"]`, known)
+	assert.Contains(t, got, "unit= has no effect")
+	assert.Contains(t, got, "tz= has no effect")
 }

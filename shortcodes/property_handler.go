@@ -33,7 +33,9 @@ func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 	var text string
 	if ok {
 		spec := ctx.valueSpec(sc.Attrs)
-		if isNewValueFormat(spec.Format) && (path == "Description" || strings.HasSuffix(path, ".Description")) {
+		isDescription := path == "Description" || strings.HasSuffix(path, ".Description")
+		strippedFirst := isNewValueFormat(spec.Format) && isDescription
+		if strippedFirst {
 			// Strip the hidden comments before a format can reshape them:
 			// upper case would hide an opener from the stripper and truncate
 			// could split one.
@@ -45,7 +47,9 @@ func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 		observeFormattedProperty(ctx, field, text)
 		// A Description's template comments hide wherever it is shown, here
 		// included (and in the default MRQL cards, which read it through this).
-		if path == "Description" || strings.HasSuffix(path, ".Description") {
+		// Stripped once: after lower case, visible text such as
+		// "[COMMENT]x[/COMMENT]" would read as a comment.
+		if isDescription && !strippedFirst {
 			text = stripTemplateComments(text)
 		}
 	}
@@ -172,6 +176,10 @@ func formatPropertyValue(v reflect.Value, spec formatSpec) string {
 			if t, ok := epochTime(n, spec.attr("unit")); ok {
 				return formatTimeValue(spec.inZone(t), spec.Format, spec.Layout)
 			}
+			// Asked to read it as a timestamp and it is not one (a bad unit, a
+			// year past 9999): the number renders unchanged, never through
+			// another format.
+			return formatFieldValue(v)
 		}
 	}
 

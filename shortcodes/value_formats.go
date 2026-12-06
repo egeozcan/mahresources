@@ -28,6 +28,9 @@ type formatSpec struct {
 	Format string
 	Layout string
 	Attrs  map[string]string
+	// Decimals, when set, is the precision [calc] already validated from its
+	// decimals= attribute; it wins over reading Attrs["decimals"] again.
+	Decimals *int
 	// Now is the render's clock (relative, age); zero reads time.Now.
 	Now time.Time
 	// Untrusted makes every value shortcode ignore its free-text attributes
@@ -54,6 +57,11 @@ const aggregateTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 // parseTime is parseTimeString plus, for an MRQL scalar, the aggregate
 // spelling. The new time formats always accept it.
 func (s formatSpec) parseTime(str string) (time.Time, bool) {
+	// The new formats and the new options bound their input; the legacy
+	// formats with no new option parse as they always have.
+	if len(str) > 64 && (isNewValueFormat(s.Format) || s.attr("tz") != "" || s.attr("unit") != "") {
+		return time.Time{}, false
+	}
 	if t, ok := parseTimeString(str); ok {
 		return t, true
 	}
@@ -119,6 +127,14 @@ func (s formatSpec) attr(name string) string {
 	return strings.TrimSpace(s.Attrs[name])
 }
 
+// decimals is the fraction-digit option, 0 to 10, or def when unset.
+func (s formatSpec) decimals(def int) int {
+	if s.Decimals != nil {
+		return *s.Decimals
+	}
+	return attrInt(s, "decimals", def, 0, 10)
+}
+
 func (s formatSpec) now() time.Time {
 	if s.Now.IsZero() {
 		return time.Now()
@@ -164,7 +180,7 @@ var valueFormatAttrs = map[string]valueFormatAttr{
 	"point": {Name: "point", Type: "string", Default: ".", MaxRunes: 4, FreeText: true,
 		Description: "Decimal mark."},
 	"precision": {Name: "precision", Type: "number", Min: 1, Max: 4,
-		Description: "How many units to show: relative 1 or 2 (default 1), duration 1 to 4 (default 2). The last unit shown is rounded."},
+		Description: "How many consecutive units to show from the largest reached: relative 1 or 2 (default 1), duration 1 to 4 (default 2). The last unit shown is rounded; a zero unit inside the window is left out."},
 	"style": {Name: "style", Type: "enum", Default: "short", Enum: []string{"short", "long", "clock"},
 		Description: "short is 1h 30m, long is 1 hour, 30 minutes, clock is 1:30:00."},
 	"code": {Name: "code", Type: "string", Default: "USD", MaxRunes: 3,
@@ -722,19 +738,19 @@ const maxTextFormatBytes = 64 << 10
 func formatNumeric(n decimalNumber, s formatSpec) (string, bool) {
 	switch s.Format {
 	case "number":
-		return roundDecimal(n.text, attrInt(s, "decimals", -1, 0, 10)), true
+		return roundDecimal(n.text, s.decimals(-1)), true
 	case "grouped":
-		return groupDecimal(roundDecimal(n.text, attrInt(s, "decimals", -1, 0, 10)), s), true
+		return groupDecimal(roundDecimal(n.text, s.decimals(-1)), s), true
 	case "percent":
 		shifted := normalizeDecimal(shiftDecimal(n.text, 2))
 		if ip, _, _ := strings.Cut(strings.TrimPrefix(shifted, "-"), "."); len(ip) > 21 {
 			return "", false
 		}
-		return roundDecimal(shifted, attrInt(s, "decimals", -1, 0, 10)) + "%", true
+		return roundDecimal(shifted, s.decimals(-1)) + "%", true
 	case "currency":
 		return formatCurrency(n, s), true
 	case "compact":
-		return formatCompact(n, attrInt(s, "decimals", -1, 0, 10)), true
+		return formatCompact(n, s.decimals(-1)), true
 	case "ordinal":
 		if !n.whole() {
 			return "", false
@@ -818,7 +834,7 @@ func formatCurrency(n decimalNumber, s formatSpec) string {
 		info = currencyInfo{symbol: code + " ", minor: 2}
 	}
 	symbol := attrText(s, "symbol", info.symbol)
-	rounded := roundDecimal(n.abs(), attrInt(s, "decimals", info.minor, 0, 10))
+	rounded := roundDecimal(n.abs(), s.decimals(info.minor))
 	sign := ""
 	if n.negative() && strings.Trim(rounded, "0.") != "" {
 		sign = "-"
@@ -1130,8 +1146,10 @@ func formatYesNo(v reflect.Value, s formatSpec) (string, bool) {
 // that renders as one (a URL). Containers are not text.
 func formatScalarText(v reflect.Value) (string, bool) {
 	if v.Kind() == reflect.Struct && v.CanInterface() {
-		if _, isTime := v.Interface().(time.Time); isTime {
-			return "", false // a time is the time formats' input
+		if t, isTime := v.Interface().(time.Time); isTime {
+			// The text it renders as with no format (RFC3339), not
+			// Time.String's "2006-01-02 15:04:05 +0000 UTC".
+			return formatTimeValue(t, "", ""), true
 		}
 		if st, ok := v.Interface().(fmt.Stringer); ok {
 			return st.String(), true
