@@ -324,18 +324,18 @@ func TestPropertyDoesNotParseStringsAsTimes(t *testing.T) {
 // The JSON entry point is the one that parses, and only when a time format was
 // actually requested.
 func TestFormatJSONScalarParsesOnlyOnRequest(t *testing.T) {
-	if got := formatJSONScalar("2026-08-22T10:30:00Z", "date", ""); got != "2026-08-22" {
+	if got := formatJSONScalar("2026-08-22T10:30:00Z", formatSpec{Format: "date", Layout: ""}); got != "2026-08-22" {
 		t.Errorf(`format="date" = %q, want "2026-08-22"`, got)
 	}
-	if got := formatJSONScalar("2026-08-22T10:30:00Z", "", ""); got != "2026-08-22T10:30:00Z" {
+	if got := formatJSONScalar("2026-08-22T10:30:00Z", formatSpec{Format: "", Layout: ""}); got != "2026-08-22T10:30:00Z" {
 		t.Errorf("no format asked for = %q, want the string verbatim", got)
 	}
-	if got := formatJSONScalar("release-2026-08-22", "date", ""); got != "release-2026-08-22" {
+	if got := formatJSONScalar("release-2026-08-22", formatSpec{Format: "date", Layout: ""}); got != "release-2026-08-22" {
 		t.Errorf("unparseable string = %q, want it verbatim", got)
 	}
 	// A zone-less string is read as UTC; there is no zone in the data to do
 	// better with, so a zone-bearing layout appends Z.
-	if got := formatJSONScalar("2026-08-22 10:30:00", "", "2006-01-02T15:04:05Z07:00"); got != "2026-08-22T10:30:00Z" {
+	if got := formatJSONScalar("2026-08-22 10:30:00", formatSpec{Format: "", Layout: "2006-01-02T15:04:05Z07:00"}); got != "2026-08-22T10:30:00Z" {
 		t.Errorf("zone-less input = %q", got)
 	}
 }
@@ -347,22 +347,22 @@ func TestFormatJSONScalarParsesOnlyOnRequest(t *testing.T) {
 func TestFormatScalarValueFormatsBothEngineShapesAlike(t *testing.T) {
 	stamp := time.Date(2026, 8, 22, 10, 30, 0, 0, time.UTC)
 
-	assert.Equal(t, "2026-08-22", formatScalarValue("2026-08-22T10:30:00Z", "date", ""))
-	assert.Equal(t, "2026-08-22", formatScalarValue(stamp, "date", ""))
-	assert.Equal(t, "10:30", formatScalarValue("2026-08-22T10:30:00Z", "time", ""))
-	assert.Equal(t, "10:30", formatScalarValue(stamp, "time", ""))
-	assert.Equal(t, "Aug 22, 2026", formatScalarValue("2026-08-22", "", "Jan 2, 2006"))
-	assert.Equal(t, "Aug 22, 2026", formatScalarValue(stamp, "", "Jan 2, 2006"))
+	assert.Equal(t, "2026-08-22", formatScalarValue("2026-08-22T10:30:00Z", formatSpec{Format: "date", Layout: ""}))
+	assert.Equal(t, "2026-08-22", formatScalarValue(stamp, formatSpec{Format: "date", Layout: ""}))
+	assert.Equal(t, "10:30", formatScalarValue("2026-08-22T10:30:00Z", formatSpec{Format: "time", Layout: ""}))
+	assert.Equal(t, "10:30", formatScalarValue(stamp, formatSpec{Format: "time", Layout: ""}))
+	assert.Equal(t, "Aug 22, 2026", formatScalarValue("2026-08-22", formatSpec{Format: "", Layout: "Jan 2, 2006"}))
+	assert.Equal(t, "Aug 22, 2026", formatScalarValue(stamp, formatSpec{Format: "", Layout: "Jan 2, 2006"}))
 
 	// A string that is not a time passes through even when a time format was
 	// asked for, and nothing is parsed when no time format was asked for.
-	assert.Equal(t, "report", formatScalarValue("report", "date", ""))
-	assert.Equal(t, "2026-08-22T10:30:00Z", formatScalarValue("2026-08-22T10:30:00Z", "", ""))
+	assert.Equal(t, "report", formatScalarValue("report", formatSpec{Format: "date", Layout: ""}))
+	assert.Equal(t, "2026-08-22T10:30:00Z", formatScalarValue("2026-08-22T10:30:00Z", formatSpec{Format: "", Layout: ""}))
 
 	// The non-time formatting [mrql value=] already had is unchanged.
-	assert.Equal(t, "", formatScalarValue(nil, "", ""))
-	assert.Equal(t, "42", formatScalarValue(int64(42), "", ""))
-	assert.Equal(t, "2.0 KB", formatScalarValue(float64(2048), "filesize", ""))
+	assert.Equal(t, "", formatScalarValue(nil, formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "42", formatScalarValue(int64(42), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "2.0 KB", formatScalarValue(float64(2048), formatSpec{Format: "filesize", Layout: ""}))
 }
 
 // JSON decodes every number to float64, so "%g" put every integer-looking Meta
@@ -382,20 +382,20 @@ func TestJSONNumbersRenderInPlainDecimal(t *testing.T) {
 	assert.Equal(t, "1234567", inline)
 
 	// [mrql value=…] on an aggregate
-	assert.Equal(t, "1234567", formatScalarValue(float64(1234567), "", ""))
-	assert.Equal(t, "1234567.5", formatScalarValue(float64(1234567.5), "", ""))
+	assert.Equal(t, "1234567", formatScalarValue(float64(1234567), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1234567.5", formatScalarValue(float64(1234567.5), formatSpec{Format: "", Layout: ""}))
 
 	// Small and negative values keep their plain form too.
-	assert.Equal(t, "0", formatScalarValue(float64(0), "", ""))
-	assert.Equal(t, "-1234567", formatScalarValue(float64(-1234567), "", ""))
-	assert.Equal(t, "2.5", formatScalarValue(2.5, "", ""))
+	assert.Equal(t, "0", formatScalarValue(float64(0), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "-1234567", formatScalarValue(float64(-1234567), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "2.5", formatScalarValue(2.5, formatSpec{Format: "", Layout: ""}))
 
 	// Past the point where plain decimal is hundreds of digits, exponent form is
 	// the readable one — the same bounds encoding/json switches at.
-	assert.Equal(t, "1e+21", formatScalarValue(1e21, "", ""))
-	assert.Equal(t, "1e-07", formatScalarValue(1e-7, "", ""))
-	assert.Equal(t, "100000000000000000000", formatScalarValue(1e20, "", ""))
-	assert.Equal(t, "0.000001", formatScalarValue(1e-6, "", ""))
+	assert.Equal(t, "1e+21", formatScalarValue(1e21, formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1e-07", formatScalarValue(1e-7, formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "100000000000000000000", formatScalarValue(1e20, formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "0.000001", formatScalarValue(1e-6, formatSpec{Format: "", Layout: ""}))
 }
 
 // A float32 is formatted at its own width. Widening one to a float64 and
@@ -404,9 +404,9 @@ func TestJSONNumbersRenderInPlainDecimal(t *testing.T) {
 // live page.
 func TestFloat32FormatsAtItsOwnPrecision(t *testing.T) {
 	assert.Equal(t, "1.2", formatFieldValue(reflect.ValueOf(float32(1.2))))
-	assert.Equal(t, "1.2", formatScalarValue(float32(1.2), "", ""))
-	assert.Equal(t, "1.2", formatScalarValue(float64(1.2), "", ""))
-	assert.Equal(t, "1234567", formatScalarValue(float32(1234567), "", ""))
+	assert.Equal(t, "1.2", formatScalarValue(float32(1.2), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1.2", formatScalarValue(float64(1.2), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1234567", formatScalarValue(float32(1234567), formatSpec{Format: "", Layout: ""}))
 }
 
 // The decimal/exponent cutoff is tested at the value's own width too, not just
@@ -415,15 +415,15 @@ func TestFloat32FormatsAtItsOwnPrecision(t *testing.T) {
 // form. encoding/json compares float32(abs) for this reason, and these are the
 // boundary values on both sides at both widths.
 func TestFloatCutoffIsTestedAtTheValuesOwnWidth(t *testing.T) {
-	assert.Equal(t, "0.000001", formatScalarValue(float32(1e-6), "", ""))
-	assert.Equal(t, "0.000001", formatScalarValue(float64(1e-6), "", ""))
-	assert.Equal(t, "1e-07", formatScalarValue(float32(1e-7), "", ""))
-	assert.Equal(t, "1e-07", formatScalarValue(float64(1e-7), "", ""))
+	assert.Equal(t, "0.000001", formatScalarValue(float32(1e-6), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "0.000001", formatScalarValue(float64(1e-6), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1e-07", formatScalarValue(float32(1e-7), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1e-07", formatScalarValue(float64(1e-7), formatSpec{Format: "", Layout: ""}))
 
-	assert.Equal(t, "1e+21", formatScalarValue(float32(1e21), "", ""))
-	assert.Equal(t, "1e+21", formatScalarValue(float64(1e21), "", ""))
-	assert.Equal(t, "100000000000000000000", formatScalarValue(float32(1e20), "", ""))
-	assert.Equal(t, "100000000000000000000", formatScalarValue(float64(1e20), "", ""))
+	assert.Equal(t, "1e+21", formatScalarValue(float32(1e21), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "1e+21", formatScalarValue(float64(1e21), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "100000000000000000000", formatScalarValue(float32(1e20), formatSpec{Format: "", Layout: ""}))
+	assert.Equal(t, "100000000000000000000", formatScalarValue(float64(1e20), formatSpec{Format: "", Layout: ""}))
 }
 
 // time.Time's wall field is unexported; reaching it used to panic in Interface().

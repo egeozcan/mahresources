@@ -70,6 +70,8 @@ type shortcodeDocAttr struct {
 	Default  string   `json:"default"`
 	Enum     []string `json:"enum"`
 	Wildcard bool     `json:"wildcard"`
+	// ValueModeEnum is [mrql]'s format set with value= (the value formats).
+	ValueModeEnum []string `json:"valueModeEnum"`
 }
 
 type shortcodeDoc struct {
@@ -176,5 +178,67 @@ func TestShortcodeDocsEndpoint(t *testing.T) {
 	}
 	if !sawScopeEnum {
 		t.Errorf("mrql: expected scope attr with enum values")
+	}
+}
+
+// TestShortcodeDocsValueFormats pins the value formats on the live catalogue:
+// the full enum on [property], the number-only enum on [calc], and [mrql]'s
+// layouts with the value formats on the wire as valueModeEnum.
+func TestShortcodeDocsValueFormats(t *testing.T) {
+	tc := SetupTestEnv(t)
+	rr := tc.MakeRequest(http.MethodGet, "/v1/shortcodes/docs", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	var docs []shortcodeDoc
+	if err := json.NewDecoder(rr.Body).Decode(&docs); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	attr := func(sc, name string) *shortcodeDocAttr {
+		for i := range docs {
+			if docs[i].Name != sc {
+				continue
+			}
+			for j := range docs[i].Attrs {
+				if docs[i].Attrs[j].Name == name {
+					return &docs[i].Attrs[j]
+				}
+			}
+		}
+		t.Fatalf("[%s] has no %s attribute", sc, name)
+		return nil
+	}
+	has := func(list []string, v string) bool {
+		for _, x := range list {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+
+	prop := attr("property", "format")
+	for _, f := range []string{"date", "unix", "relative", "duration", "currency", "plural", "upper", "truncate", "host", "list"} {
+		if !has(prop.Enum, f) {
+			t.Errorf("[property] format enum lacks %q: %v", f, prop.Enum)
+		}
+	}
+	if len(prop.Enum) != 24 {
+		t.Errorf("[property] format enum has %d values, want 24: %v", len(prop.Enum), prop.Enum)
+	}
+	attr("property", "tz")
+	attr("meta", "code")
+
+	calc := attr("calc", "format")
+	if !has(calc.Enum, "currency") || has(calc.Enum, "upper") || has(calc.Enum, "list") {
+		t.Errorf("[calc] format enum should hold only number formats: %v", calc.Enum)
+	}
+
+	mrql := attr("mrql", "format")
+	if !has(mrql.Enum, "table") || has(mrql.Enum, "currency") {
+		t.Errorf("[mrql] format enum should stay the layouts: %v", mrql.Enum)
+	}
+	if !has(mrql.ValueModeEnum, "currency") || !has(mrql.ValueModeEnum, "list") {
+		t.Errorf("[mrql] valueModeEnum should hold the value formats: %v", mrql.ValueModeEnum)
 	}
 }

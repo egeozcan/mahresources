@@ -3,6 +3,7 @@ package shortcodes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -369,6 +370,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 	}
 
 	// --- Attribute and semantic checks over opener tokens ---
+	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
 	for _, tk := range tokens {
 		if tk.closing {
 			continue
@@ -418,7 +420,8 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			if tk.name == "meta" {
 				label = "[meta inline]"
 			}
-			raw := tk.attrs["raw"] == "true"
+			// [calc] has no raw= and always escapes.
+			raw := tk.attrs["raw"] == "true" && tk.name != "calc"
 			on := valueContexts[tk.start]
 			off, differs := valueContextsOff[tk.start]
 			seen := map[string]bool{}
@@ -445,6 +448,10 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					add(tk.start, tk.end, SeverityWarning, msg)
 				}
 			}
+		}
+
+		if valueFormatShortcodes[tk.name] {
+			lintValueFormat(tk, zones, add)
 		}
 
 		// Name-specific semantic checks.
@@ -545,8 +552,11 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				// layout=" " is an active layout that formats a date as one
 				// space. An attribute that does something is worth a line even
 				// when what it does is silly.
-				for _, attr := range []string{"format", "layout"} {
-					if tk.attrs[attr] != "" {
+				for _, attr := range metaInlineOnlyAttrs(tk.attrs) {
+					// format/layout keep their old non-empty test; a value-format
+					// attribute counts when present, since ellipsis="" means
+					// something.
+					if v, set := tk.attrs[attr]; v != "" || (set && attr != "format" && attr != "layout") {
 						add(tk.start, tk.end, SeverityWarning,
 							`[meta] has `+attr+`= without inline="true"; only the inline form reads it, so the formatting you asked for is ignored`)
 					}
@@ -564,7 +574,8 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			}
 			// Inline scalar mode (value=) and a block body are mutually exclusive:
 			// value= renders a single value, so the body is silently ignored.
-			if strings.TrimSpace(tk.attrs["value"]) != "" && tk.matched {
+			// The renderer's predicate: any non-empty value=, even blank.
+			if tk.attrs["value"] != "" && tk.matched {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql value=…] renders a single value and cannot have a block body; the body is ignored")
 			}
@@ -1141,8 +1152,14 @@ func lintStrayCloseTags(w *schemaWork, lm *renderMeter, input string, tokens []t
 // error here is one RenderCalcShortcode renders as its error marker, and every
 // warning a reference that has no value.
 func lintCalc(tk token, opts LintOptions, otherContext [][2]int, itemBound bool, add func(start, end int, severity, msg string)) {
-	if _, _, err := calcOptions(tk.attrs); err != nil {
+	if _, format, err := calcOptions(tk.attrs); err != nil {
 		add(tk.start, tk.end, SeverityError, "[calc] "+err.Error())
+	} else if raw, set := tk.attrs["decimals"]; set && !calcOwnFormat(format) {
+		if len(raw) > maxAttrBytes {
+			add(tk.start, tk.end, SeverityWarning, fmt.Sprintf(`[calc] decimals= is longer than %d bytes, so it is ignored`, maxAttrBytes))
+		} else if _, ok := calcDecimals(raw); !ok {
+			add(tk.start, tk.end, SeverityWarning, fmt.Sprintf(`[calc] decimals must be a whole number from 0 to %d, not %q, so it is ignored`, calcMaxDecimals, raw))
+		}
 	}
 	expr := tk.attrs["expr"]
 	if strings.TrimSpace(expr) == "" {

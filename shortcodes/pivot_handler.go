@@ -424,7 +424,7 @@ func buildPivotTable(plan pivotPlan, rows []map[string]any, truncated bool) pivo
 // pivotNumber writes a cell value as [calc] writes a number: plain decimal,
 // at most 10 fraction digits, no trailing zeros.
 func pivotNumber(f float64) string {
-	s, _ := calcFormat(f, -1, "number")
+	s, _ := calcFormat(f, -1, "number", formatSpec{})
 	return s
 }
 

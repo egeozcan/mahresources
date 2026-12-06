@@ -110,8 +110,8 @@ Renders a metadata field from the entity's `meta` JSON, using the category's Met
 | `hide-empty` | No | `false` | Hides the shortcode entirely when the value is absent or null |
 | `default` | No | -- | Text rendered in place of the empty state when the value is missing. Ignored when `hide-empty` is set (hide wins) |
 | `raw` | No | `false` | With `inline`, skips HTML escaping -- the same meaning `raw` has on `[property]` and `[item]`. No effect without `inline` |
-| `format` | No | -- | With `inline`, formats the value like `[property]`: `date` / `datetime` / `time` for timestamps, `filesize` for byte counts. No effect without `inline` |
-| `layout` | No | -- | With `inline`, a custom Go time layout (e.g. `Jan 2, 2006`). Wins over `format`. No effect without `inline` |
+| `format` | No | -- | With `inline`, reshapes the value with one of the [value formats](#value-formats) (`date`, `currency`, `relative`, `plural`, ...), which bring their own attributes. No effect without `inline` |
+| `layout` | No | -- | With `inline`, a custom Go time layout (e.g. `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix`. No effect without `inline` |
 
 ### How It Works
 
@@ -298,8 +298,8 @@ Renders a struct field value from the entity object itself (not metadata). Uses 
 | `path` | Yes | -- | Field name or dot path on the entity (e.g., `Name`, `Owner.Name`, `Tags.0.Name`) |
 | `raw` | No | `false` | Skip HTML escaping; output the value verbatim |
 | `default` | No | -- | Text rendered when the resolved value is empty |
-| `format` | No | -- | Post-processes the value: `date`, `datetime`, `time` (time fields), or `filesize` (integer byte counts) |
-| `layout` | No | -- | Custom Go time layout for time fields (e.g., `Jan 2, 2006`); wins over `format` |
+| `format` | No | -- | Reshapes the value with one of the [value formats](#value-formats), which bring their own attributes |
+| `layout` | No | -- | Custom Go time layout for time fields (e.g., `Jan 2, 2006`); wins over `date`/`datetime`/`time` and reshapes `unix` |
 
 ### How It Works
 
@@ -323,10 +323,11 @@ The shortcode never triggers database loads by design (list pages render many ca
 
 ### Formatting
 
-- `format="date"` → `2006-01-02`, `format="datetime"` → `2006-01-02 15:04`, `format="time"` → `15:04` for `time.Time` fields; non-time values pass through unchanged.
-- `layout="..."` applies a custom Go time layout and takes precedence over `format`.
+- `format="date"` → `2006-01-02`, `format="datetime"` → `2006-01-02 15:04`, `format="time"` → `15:04` for `time.Time` fields. With `unit="s"` or `unit="ms"`, a number, or a text field holding one, is read as a Unix timestamp first. Other values pass through unchanged.
+- `layout="..."` applies a custom Go time layout and takes precedence over `date`, `datetime` and `time`.
 - `format="filesize"` humanizes integer byte counts (e.g. `1.5 KB`).
-- Unknown `format` values pass the text through unchanged (never an error).
+- [Value formats](#value-formats) lists the other formats: Unix timestamps, relative times, durations, currency, plurals, text case, lists and more.
+- An unknown `format` value is ignored (never an error): the value renders as with no format, so `layout` still applies to a time field. The linter warns about it.
 
 ### Examples
 
@@ -353,6 +354,119 @@ The exception is a credential field: a note's `ShareToken` (and `TokenHash`, `Cs
 **Resource:** `ID`, `Name`, `Description`, `CreatedAt`, `UpdatedAt`, `ContentType`, `OriginalName`, `OriginalLocation`, `FileSize`, `Width`, `Height`, `Hash`, `ResourceCategoryId`, `OwnerId`, `Meta`
 
 **Note:** `ID`, `Name`, `Description`, `CreatedAt`, `UpdatedAt`, `NoteTypeId`, `OwnerId`, `StartDate`, `EndDate`, `Meta`
+
+## Value formats
+
+`format=` reshapes the one value that `[property]`, `[meta inline="true"]`, `[item]` and `[mrql value=…]` render, and the number `[calc]` computes. Each format has its own attributes, listed with it below. Formatting is not locale-aware, and the words it writes (`ago`, `hours`, `1st`, `Yes`, `more`) are English; the ones a template is likely to translate are attributes.
+
+A value that is not the format's input renders as it would with no format: `format="currency"` on the text `soon` renders `soon`. An unknown format is ignored, and the editor's linter says so. Neither ever renders an error marker on these four shortcodes, because they sit inside sentences and attributes.
+
+### Time
+
+| Format | Input | Output | Attributes |
+|--------|-------|--------|------------|
+| `date`, `datetime`, `time` | a time, or a timestamp string | `2026-08-22`, `2026-08-22 14:03`, `14:03` | `tz`; `unit` makes a number a timestamp |
+| `unix` | a Unix timestamp (number or numeric text) | `1733493780` → `2024-12-06 14:03` | `unit` (`s` or `ms`), `tz`, `layout` to reshape it |
+| `relative` | a time, a timestamp string or a Unix timestamp | `3 days ago`, `in 2 hours`, `just now` | `unit`, `precision` (1 or 2 units) |
+| `age` | the same | whole years since the date: `36` | `unit`, `tz` |
+| `duration` | a number | `5400` → `1h 30m` | `unit` (`ms`, `s`, `min`, `h`, `d`), `style` (`short`, `long`, `clock`), `precision` (1 to 4 units) |
+
+- `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. A date-only string (`2024-12-06`) is a calendar date, not an instant, so `tz` never moves it to another day. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored. A render loads at most 16 zones the server has not loaded before; a zone past that is ignored on that render. The server keeps up to 1,024 loaded zones; until that cache is full, a zone one render loaded is reused by later renders, and once it is full, a zone not in it counts toward each render's 16 again.
+- `date`, `datetime`, `time` and `layout=` read a number as a Unix timestamp only when `unit` is set; without it a number renders as written, as it always has. `unit` applies only to a number: an invalid `unit` leaves a number unchanged, and a time or date string ignores `unit`. On a number read as a timestamp (`unix`, or `unit` with a time format or `layout`), a `layout` over 256 bytes is ignored; a `layout` on a time value has no such limit, as before.
+- `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other new formats ignore it. `filesize`, an unknown format and no format keep the older rule: `layout` applies to any value that reads as a time, so `format="filesize" layout="2006"` on `2024-12-06` renders `2024`.
+- `relative` is under 45 seconds `just now`. Its units are elapsed time: a year is 365 days and a month 30. The last unit shown is rounded, and rounding can carry into a larger unit (59.6 minutes is `1 hour ago`). The page is rendered once; the text does not tick in the browser.
+- `age` compares calendar dates in UTC, or in `tz` when set. A date written without a time (`1990-02-28`) is a calendar date and is never converted. A 29 February birthday counts on 1 March in common years. A future date renders unchanged.
+- `duration` shows `precision` consecutive units (default 2) starting at the largest the length reaches, with the last rounded and carried, so a unit inside the window can be zero and is then left out (`3630` is `1h 1m`): `3599.6` at `precision="1"` is `1h`, and `7199.6` is `2h`, never `1h 60m`. `style="long"` writes `1 hour, 30 minutes`; `style="clock"` writes `1:30:00`, or `m:ss` under an hour, with days counted as hours, and ignores `precision`. Under one second the short and long styles show milliseconds (`450ms`); the clock style rounds to whole seconds (`0:00`). A negative length gets a leading `-`. Lengths past about 285,000 years render unchanged.
+
+### Numbers
+
+| Format | Output | Attributes |
+|--------|--------|------------|
+| `number` | a plain decimal: `1234567.891` | `decimals` |
+| `grouped` | `1,234,567.891` | `decimals`, `thousands`, `point` |
+| `percent` | a fraction as a percentage: `0.256` → `25.6%` | `decimals` |
+| `currency` | `1234.5` → `$1,234.50` | `code`, `symbol`, `position`, `decimals`, `thousands`, `point` |
+| `compact` | `1234` → `1.2K`, `1250000` → `1.3M`, then `B` and `T` | `decimals` (unset: 1 digit, trailing zeros dropped) |
+| `ordinal` | `1st`, `2nd`, `23rd`, `11th`, `112th` | none |
+| `plural` | `1 photo`, `3 photos` | `one`, `other`, `zero`, `thousands`, `point` |
+| `pad` | `7` → `007` with `width="3"` | `width` (default 2) |
+| `filesize` | a byte count: `1.5 KB` | none |
+
+- A number is a numeric field, a JSON number, or text of at most 64 bytes that is wholly a decimal number (`"1200"`, `"1.5e3"`, an exponent from -30 to 30), up to 21 integer digits. `percent` applies the 21-digit limit again after multiplying by 100, so `"10000000000000000000"` renders unchanged. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits. The 64-byte limit on time text and the numeric-text reading apply to the new formats; `date`, `datetime`, `time` and `filesize` keep their older input rules: `[property]` never parses a text field as a date string (with `unit`, a text field holding a number is read as a timestamp, like a numeric field), `filesize` reads numbers, not numeric text, and with no `tz` or `unit` a time string of any length is parsed; with either, a string over 64 bytes renders unchanged.
+- `decimals` is 0 to 10, rounded half away from zero. Unset, up to 10 fraction digits are kept and trailing zeros dropped.
+- `thousands` is the group separator (`none` for none) and `point` the decimal mark: `decimals="2" thousands="." point=","` gives `1.234.567,89`.
+- `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` (at most 8 characters; a longer one is ignored) replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
+
+  | Code | Symbol | Decimals | Code | Symbol | Decimals | Code | Symbol | Decimals |
+  |------|--------|----------|------|--------|----------|------|--------|----------|
+  | USD | `$` | 2 | SGD | `S$` | 2 | INR | `₹` | 2 |
+  | EUR | `€` | 2 | SEK | `SEK ` | 2 | KRW | `₩` | 0 |
+  | GBP | `£` | 2 | NOK | `NOK ` | 2 | BRL | `R$` | 2 |
+  | JPY | `¥` | 0 | DKK | `DKK ` | 2 | MXN | `MX$` | 2 |
+  | CNY | `CN¥` | 2 | PLN | `zł ` | 2 | ZAR | `R ` | 2 |
+  | CHF | `CHF ` | 2 | CZK | `Kč ` | 2 | ILS | `₪` | 2 |
+  | CAD | `CA$` | 2 | HUF | `Ft ` | 2 | THB | `฿` | 2 |
+  | AUD | `A$` | 2 | TRY | `₺` | 2 | VND | `₫` | 0 |
+  | NZD | `NZ$` | 2 | RUB | `₽` | 2 | ISK | `ISK ` | 0 |
+  | HKD | `HK$` | 2 | UAH | `₴` | 2 | KWD | `KWD ` | 3 |
+
+- `compact` rounds to `decimals` and carries; with `decimals` set it keeps trailing zeros (`1.20K`): `999950` is `1M`, not `1000K`. Past `T` the number grows (`2000T`).
+- `ordinal` and `pad` take whole numbers; `1.000` counts as one. A fraction renders unchanged.
+- `plural` writes the count as written, grouped, then `one` when the count equals 1 or -1 (`1.00 photo`) and `other` (default: `one` with an `s`) otherwise. `zero` replaces the whole text when the count equals 0 (`No photos`). Without `one` (unset, empty or blank) the count renders bare, and the linter reports the missing `one` as an error.
+- `percent` here scales the exact decimal, so `1.005` at `decimals="0"` is `101%`. `[calc]` keeps its own arithmetic, where the same value is `100%`.
+
+### Booleans and text
+
+| Format | Output | Attributes |
+|--------|--------|------------|
+| `yesno` | `true` → `Yes`, `false` → `No` | `yes`, `no` |
+| `upper` | `ada` → `ADA` | none |
+| `lower` | `ADA` → `ada` | none |
+| `title` | `ada lovelace` → `Ada Lovelace` | none |
+| `truncate` | `The quick brown fox…` | `length` (default 50), `ellipsis` (default `…`) |
+| `initials` | `Ada King Lovelace` → `AL` | `max` (1 to 4, default 2) |
+| `host` | `https://www.example.com:8080/a` → `example.com` | `www` (`strip` or `keep`) |
+| `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
+
+- `yesno` takes a boolean or the text `true`/`false` (any case, surrounding spaces allowed, 64 bytes at most). Numbers are not booleans.
+- `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` converts the first letter of each word to Unicode titlecase (`ǆ` becomes `ǅ`, not `Ǆ`), after any leading punctuation (`"ada` becomes `"Ada`), and leaves the rest as written (`McDonald` stays). A word that starts with a digit is unchanged (`3rd`).
+- `truncate` counts characters, not the ellipsis. It cuts at the last space when that keeps at least half of `length`, otherwise mid-word, but only between grapheme clusters (Unicode UAX #29 with its conjunct rule), so never between a letter and its accents, inside a joined emoji or flag, or inside an Indic conjunct. It trims trailing spaces and `,;:` before the ellipsis. `ellipsis=""` adds nothing.
+- `initials` takes the first letter of the first `max - 1` words and of the last word (`max="1"`: the first word only). Words that do not start with a letter are skipped.
+- `host` reads only absolute `http` and `https` URLs, and drops the port and a leading `www.`. It is not a validator: anything else renders unchanged.
+- `list` joins an array: a Meta array, an `[each]` element that is one, or a field such as `Tags` (each tag shows its name). `last` goes before the last item, which is the `N more` summary when `max` left items out: `max="3" last=" and "` gives `a, b, c and 2 more`. Null elements are skipped. At most 100 items are shown, and an array longer than 1,000 elements ends with a bare `more`, because the rest is not read. A shown item that is an object or an array, a shown item over 1 KB, or a joined result over 16 KB renders empty, so `default=` shows. Items past `max` are counted, not checked.
+- The text formats leave a value over 64 KB unchanged, and a value containing `⟦`, the mark of a [Privacy mode](./custom-templates.md#privacy-mode) stand-in, unchanged.
+
+### Where each shortcode takes formats
+
+| | Formats | Empty result | `raw="true"` |
+|---|---|---|---|
+| `[property]` | all | `default` | honored, except in a Description or note text with authentication on |
+| `[meta inline="true"]` | all | `hide-empty`, else `default` (whitespace counts as empty) | honored, except in a Description or note text with authentication on |
+| `[item]` | all; with `index="true"` only the new formats apply to the position (`format="ordinal"` gives `1st`, `2nd`) | `default` | honored, except in a Description or note text with authentication on |
+| `[mrql value=…]` | all | nothing (no `default`) | not supported; a failed query renders an error element, so keep it out of attributes |
+| `[calc]` | `number`, `grouped`, `percent` (its own) and the other number formats: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural`, `pad` | a result the format cannot show renders `default` | not supported |
+
+- `relative`, `age` and `[mrql value=…]` also read a time in the spelling SQLite returns for `MIN(created)` and `MAX(created)` (`2024-01-02 03:04:05.0000006-07:00`), so `format="date"` on an aggregate works on both databases. `date`, `datetime`, `time` and `layout` on `[meta]` and `[item]` do not read that spelling.
+- Output is HTML-escaped, including the text an attribute adds (`symbol`, `one`, separators). Escaping keeps a value inside a quoted HTML attribute; it does not make a `javascript:` URL, an event handler or a `style` value safe, and the linter warns on those placements.
+- With [authentication](./authentication.md) on, every one of these shortcodes in a Description or a note's text ignores `symbol`, `one`, `other`, `zero`, `thousands` and `point` and uses their defaults, so `format="plural"` there renders the bare count.
+- `[property path="Description"]` and a `[relations]` item's `GroupDescription` drop hidden `[comment]…[/comment]` text before a text format runs, so `upper` or `truncate` cannot reveal it.
+- An attribute value follows the usual [quoting](#quoting) rules. For `one`, `other`, `zero`, `more` and `unit`, an empty or blank value counts as unset; for `yes`, `no`, `symbol`, `thousands`, `point`, `sep`, `last` and `ellipsis`, `""` means an empty string.
+
+### Examples
+
+```
+Published [meta path="published_at" inline="true" format="unix" layout="Jan 2, 2006"]
+Updated [property path="UpdatedAt" format="relative"]
+Runtime: [meta path="seconds" inline="true" format="duration" style="long"]
+[meta path="price" inline="true" format="currency" code="EUR" position="after" thousands="." point=","]
+[meta path="downloads" inline="true" format="compact"] downloads
+[meta path="photo_count" inline="true" format="plural" one="photo" zero="No photos"]
+Episode [meta path="episode" inline="true" format="pad" width="3"]
+Tags: [property path="Tags" format="list" max="3" last=" and "]
+<span class="avatar" aria-hidden="true">[property path="Name" format="initials"]</span>
+Source: [meta path="source_url" inline="true" format="host"]
+Total: [calc expr="meta.qty * meta.unit_price" format="currency" code="GBP"]
+```
 
 ## `[excerpt]` -- Text Preview
 
@@ -455,11 +569,11 @@ Computes a number from values the page already holds: the entity's Meta, its num
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `expr` | Yes | -- | The expression. It never contains quotes, so either attribute quoting works. A blank `expr` renders nothing. |
-| `decimals` | No | unset | A whole number from 0 to 10. The result is rounded half away from zero to exactly that many fraction digits, keeping trailing zeros (`10` with `decimals="2"` renders `10.00`). Unset, the result is rounded to 10 fraction digits and trailing zeros are dropped, so `0.1 + 0.2` renders `0.3` and `1 / 3` renders `0.3333333333`. |
-| `format` | No | `number` | `number` is a plain decimal (`1234567.89`). `grouped` puts a `,` between every three integer digits and uses `.` as the decimal point (`1,234,567.89`); it is not locale-aware. `percent` multiplies by 100, applies `decimals` and appends `%` (`0.256` renders `25.6%`). |
-| `default` | No | empty | Text rendered, HTML-escaped, when the expression has no numeric result. |
+| `decimals` | No | unset | A whole number from 0 to 10. The result is rounded half away from zero to exactly that many fraction digits, keeping trailing zeros (`10` with `decimals="2"` renders `10.00`). Unset, `number`, `grouped` and `percent` round to 10 fraction digits and drop trailing zeros, so `0.1 + 0.2` renders `0.3` and `1 / 3` renders `0.3333333333`; `currency` defaults to the code's decimals and `compact` to one digit. Only `number`, `grouped`, `percent`, `currency` and `compact` read `decimals`; the other formats ignore it. With `number`, `grouped`, `percent` or no format an invalid value is the failure marker; with the other formats it is ignored with a lint warning. |
+| `format` | No | `number` | `number` is a plain decimal (`1234567.89`). `grouped` puts a `,` between every three integer digits and uses `.` as the decimal point (`1,234,567.89`), or the `thousands` and `point` attributes; it is not locale-aware. `percent` multiplies by 100, applies `decimals` and appends `%` (`0.256` renders `25.6%`). The number [value formats](#value-formats) also apply: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural` and `pad`, with their attributes. |
+| `default` | No | empty | Text rendered, HTML-escaped and as written, when the expression has no numeric result or the format cannot show the result (`pad` on a fraction, `unix` out of range). |
 
-There is no `raw`, `hide-empty`, `editable` or `layout`: the output is always a number or the escaped default.
+There is no `raw`, `hide-empty`, `editable` or `layout`: the output is the formatted result, HTML-escaped, or the escaped default.
 
 ### Operands
 
@@ -494,11 +608,11 @@ A missing key, `null`, a boolean, an object, an array or a non-numeric string ha
 
 The second line renders `0%` when the budget is zero or missing, instead of the default.
 
-A mistake in the template itself renders the `⚠ calc` [failure marker](#failure-markers), with the reason in its tooltip: a syntax error, an unknown name or function, a wrong argument count, an expression past the limits below, or a `decimals` or `format` value outside the lists above. The editor's linter reports the same mistakes. Template generation, which lints against the category's Meta Schema, also warns about a `meta.` key the schema does not declare.
+A mistake in the template itself renders the `⚠ calc` [failure marker](#failure-markers), with the reason in its tooltip: a syntax error, an unknown name or function, a wrong argument count, an expression past the limits below, a `format` value outside the list above, or, with `number`, `grouped`, `percent` or no format, a `decimals` value outside 0 to 10. With the other formats an invalid `decimals` is ignored with a lint warning, as on the other shortcodes. The editor's linter reports the same mistakes. Template generation, which lints against the category's Meta Schema, also warns about a `meta.` key the schema does not declare.
 
 ### Formatting and rounding
 
-The output is bare text with no wrapper element: digits, an optional leading `-`, `.`, the `,` of `grouped` and the `%` of `percent`. It never uses exponent notation, and a result that rounds to zero renders `0` (or `0.00`), never `-0`. Rounding works on the shortest decimal form of the number, so `1.005` with `decimals="2"` renders `1.01`, as written, rather than the `1.00` that binary floating point would give.
+The output is bare text with no wrapper element. With `number`, `grouped` and `percent` it holds digits, an optional leading `-`, `.`, the separators of `grouped` and the `%` of `percent`; the other formats write the text described under [value formats](#value-formats). It never uses exponent notation, and a result that rounds to zero renders `0` (or `0.00`), never `-0`. Rounding works on the shortest decimal form of the number, so `1.005` with `decimals="2"` renders `1.01`, as written, rather than the `1.00` that binary floating point would give.
 
 `[calc]` computes in double-precision floating point, which holds about 15 significant digits exactly. An integer beyond 9,007,199,254,740,992 (2^53), such as a 19-digit ID, is rounded before any arithmetic, so it does not render as stored. Store such identifiers as JSON strings and show them with `[meta]`.
 
@@ -570,8 +684,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 | `query` | Yes* | -- | MRQL query expression (e.g., `type = resource AND tags = "photos"`) |
 | `saved` | Yes* | -- | Name of a saved MRQL query to execute |
 | `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
-| `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, formats the scalar like `[property]` (`date`/`datetime`/`time`/`filesize`) |
-| `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `format` |
+| `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
+| `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `limit` | No | `20` | Maximum number of results |
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
@@ -596,7 +710,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 
 - `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated).
 - `value="<column>"` -- `Rows[0][<column>]` from an aggregated result (the same contract as `aggregate=` on `[conditional]`). A column has no meaning on a non-aggregated result and renders empty.
-- `format=` / `layout=` post-process the value exactly like `[property]` (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column).
+- `format=` / `layout=` post-process the value with the [value formats](#value-formats) (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column, `format="compact"` on a count).
 - Errors render as an inline `<span class="mrql-error">` rather than a block `<div>`, so they don't break the surrounding line.
 - A `value=` shortcode with a block body is a lint error; the body is ignored at render time.
 
@@ -1058,8 +1172,8 @@ Renders its inner content once per element of an array meta value.
 |-----------|----------|---------|-------------|
 | `path` | No | | Dot-path into the current element when it is an object, e.g. `name`. Omit to render a scalar element directly |
 | `index` | No | `false` | When `true`, renders the element's 1-based position instead of its value |
-| `format` | No | | `date`/`datetime`/`time` for time values; `filesize` for byte counts |
-| `layout` | No | | Custom Go time layout for time values (wins over `format`) |
+| `format` | No | | One of the [value formats](#value-formats). With `index="true"` only the new formats apply to the position (`format="ordinal"` gives `1st`, `2nd`); `date`, `datetime`, `time` and `filesize` leave it as is |
+| `layout` | No | | Custom Go time layout for time values; wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `default` | No | | Text rendered when the resolved value is empty |
 | `raw` | No | `false` | When `true`, output is not HTML-escaped |
 

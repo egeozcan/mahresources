@@ -80,6 +80,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-04-spreadsheet-linked-tables.md](2026-12-04-spreadsheet-linked-tables.md)
 - [2026-12-04-spreadsheet-note-block.md](2026-12-04-spreadsheet-note-block.md)
 - [2026-12-06-fork-resource-version.md](2026-12-06-fork-resource-version.md)
+- [2026-12-06-shortcode-value-formats.md](2026-12-06-shortcode-value-formats.md)
 - [2026-12-06-suggested-tags-association.md](2026-12-06-suggested-tags-association.md)
 
 ## Archive

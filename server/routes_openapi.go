@@ -2574,7 +2574,10 @@ registered by an enabled plugin. Powers editor lint, autocomplete, and hover doc
 
 Each item: {name, syntax, description, isBlock ("no"|"optional"|"required"),
 source ("builtin"|"plugin"), attrs: [{name, type, required, default, description,
-enum, wildcard}], examples: [{title, code, notes}]}.`,
+enum, valueModeEnum, wildcard}], examples: [{title, code, notes}]}. valueModeEnum,
+when present, is the closed set for the attribute when the shortcode has a
+non-empty value= ([mrql value=]'s format= takes a value format there instead of a
+result layout).`,
 		Tags:                 shortcodesTag,
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})

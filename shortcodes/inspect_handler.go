@@ -282,7 +282,7 @@ func inspectJSONSample(v any) string {
 	case map[string]any, []any, nil:
 		return ""
 	default:
-		return truncateRunes(formatJSONScalar(t, "", ""), inspectSampleRunes)
+		return truncateRunes(formatJSONScalar(t, formatSpec{}), inspectSampleRunes)
 	}
 }
 
@@ -557,5 +557,5 @@ func inspectPropertySample(f reflect.Value) string {
 	if isNilPointer(f) {
 		return "(none)"
 	}
-	return formatPropertyValue(f, "", "")
+	return formatPropertyValue(f, formatSpec{})
 }

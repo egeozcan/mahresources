@@ -120,7 +120,7 @@ export function shortcodeCompletionSource(schemaProvider) {
     if (valMatch) {
       const [, attrName, , partial] = valMatch;
       const from = context.pos - partial.length;
-      const values = valueOptionsFor(doc, attrName, schemaProvider);
+      const values = valueOptionsFor(doc, attrName, schemaProvider, () => seg + openerRest(context, valMatch[2]));
       if (!values.length) return null;
       return {
         from,
@@ -191,8 +191,243 @@ function attrOption(attr) {
   };
 }
 
-function valueOptionsFor(doc, attrName, schemaProvider) {
+// openerRest is the text after the caret up to the end of the current opener,
+// so the whole opener's attributes are known. openQuote is the quote the caret
+// sits inside, if any.
+//
+// The server's opener pattern prefers a quoted run ("…" or '…') but treats a
+// quote that never closes as a plain character, and ends at the first ]
+// outside a quoted run. The look-ahead is bounded: an opener longer than
+// OPENER_LOOKAHEAD after the caret reads as if it ended there.
+const OPENER_LOOKAHEAD = 1 << 16;
+const OPENER_CHUNK = 4096;
+function openerRest(context, openQuote = null) {
+  const docLen = context.state.doc ? context.state.doc.length : context.pos + OPENER_LOOKAHEAD;
+  const end = Math.min(docLen, context.pos + OPENER_LOOKAHEAD);
+  // Read in chunks, so text past a short opener is never copied.
+  let rest = '';
+  const grow = () => {
+    const from = context.pos + rest.length;
+    if (from >= end) return false;
+    const chunk = context.state.sliceDoc(from, Math.min(from + OPENER_CHUNK, end));
+    if (!chunk) return false;
+    rest += chunk;
+    return true;
+  };
+  // A quote with no later match is plain text; once one is missing, every
+  // later quote of that kind is too.
+  const unclosed = { '"': false, "'": false };
+  const closer = (q, from) => {
+    if (unclosed[q]) return -1;
+    let at = rest.indexOf(q, from);
+    while (at < 0) {
+      const searched = rest.length;
+      if (!grow()) {
+        unclosed[q] = true;
+        return -1;
+      }
+      at = rest.indexOf(q, Math.max(from, searched));
+    }
+    return at;
+  };
+  let i = 0;
+  if (openQuote) {
+    const at = closer(openQuote, 0);
+    if (at >= 0) i = at + 1;
+  }
+  for (;;) {
+    if (i >= rest.length && !grow()) return backtrackedOpener(rest, openQuote);
+    const ch = rest[i];
+    if (ch === '"' || ch === "'") {
+      const at = closer(ch, i + 1);
+      if (at >= 0) i = at;
+    } else if (ch === ']') {
+      return rest.slice(0, i);
+    }
+    i++;
+  }
+}
+
+// backtrackedOpener is openerRest's answer once the preferred path (every
+// quote paired with its next match) found no ]: like the server's regex, it
+// backtracks, treating a quote as plain text where pairing it leads to no ].
+// end[i] is where the opener ends when the scan reaches i outside a quote,
+// or -1; filled right to left, so the whole thing is linear.
+function backtrackedOpener(rest, openQuote) {
+  const n = rest.length;
+  const next = { '"': new Int32Array(n + 1), "'": new Int32Array(n + 1) };
+  next['"'][n] = -1;
+  next["'"][n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    next['"'][i] = rest[i] === '"' ? i : next['"'][i + 1];
+    next["'"][i] = rest[i] === "'" ? i : next["'"][i + 1];
+  }
+  const end = new Int32Array(n + 1);
+  end[n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    const ch = rest[i];
+    if (ch === ']') {
+      end[i] = i;
+    } else if (ch === '"' || ch === "'") {
+      const c = next[ch][i + 1];
+      const paired = c >= 0 ? end[c + 1] : -1;
+      end[i] = paired >= 0 ? paired : end[i + 1];
+    } else {
+      end[i] = end[i + 1];
+    }
+  }
+  let at = -1;
+  if (openQuote) {
+    const c = next[openQuote][0];
+    if (c >= 0) at = end[c + 1];
+  }
+  if (at < 0) at = end[0];
+  return at >= 0 ? rest.slice(0, at) : rest;
+}
+
+// decodeEntities decodes HTML character references with the browser's
+// parser, the same table Go's html.UnescapeString uses. < is escaped first,
+// so the text is never parsed as markup.
+let entityDecoder = null;
+function decodeEntities(text) {
+  if (!text.includes('&')) return text;
+  text = goNumericRefs(text);
+  if (typeof document === 'undefined') {
+    return text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
+      if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
+      const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    });
+  }
+  if (!entityDecoder) {
+    entityDecoder = document.implementation.createHTMLDocument('').createElement('textarea');
+  }
+  entityDecoder.innerHTML = text.replace(/</g, '&lt;');
+  return entityDecoder.value;
+}
+
+// goNumericRefs rewrites each numeric character reference the way Go's
+// html.UnescapeString reads it (unescapeEntity), as a canonical &#xN; the
+// browser decodes the same way, or as &amp;… where Go leaves it literal. Go
+// accumulates the value in an int32 that wraps (&#4294967305; is a tab),
+// refuses a reference with fewer than 3 bytes after it starts (&#9 at the
+// end), and needs a digit (&#x; still decodes, to U+FFFD). Named
+// references are left to the browser, whose table is the same.
+function goNumericRefs(text) {
+  let out = '';
+  let from = 0;
+  for (let p = text.indexOf('&#'); p >= 0; p = text.indexOf('&#', from)) {
+    out += text.slice(from, p);
+    const rest = text.length - p;
+    let i = 2;
+    let x = 0;
+    let ok = rest > 3;
+    if (ok) {
+      const hex = text[p + 2] === 'x' || text[p + 2] === 'X';
+      if (hex) i++;
+      while (p + i < text.length) {
+        const c = text[p + i];
+        i++;
+        const d = hex ? parseInt(c, 16) : c >= '0' && c <= '9' ? c.charCodeAt(0) - 48 : NaN;
+        if (!Number.isNaN(d) && (hex || c >= '0')) {
+          x = ((hex ? x * 16 : x * 10) + d) | 0;
+          continue;
+        }
+        if (c !== ';') i--;
+        break;
+      }
+      ok = i > 3;
+    }
+    if (!ok) {
+      out += '&amp;#';
+      from = p + 2;
+      continue;
+    }
+    if (!(x >= 0x80 && x <= 0x9f) && (x <= 0 || (x >= 0xd800 && x <= 0xdfff) || x > 0x10ffff)) x = 0xfffd;
+    out += `&#x${x.toString(16)};`;
+    from = p + i;
+  }
+  return out + text.slice(from);
+}
+
+// goTrimSpace trims what Go's strings.TrimSpace does: Unicode White_Space
+// (unicode.IsSpace), which differs from String.prototype.trim (no U+FEFF).
+// Index loops, not a /\s+$/ regex, which is quadratic on a long inner run.
+function isGoSpace(c) {
+  return (c >= 0x09 && c <= 0x0d) || c === 0x20 || c === 0x85 || c === 0xa0 || c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
+}
+function goTrimSpace(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isGoSpace(text.charCodeAt(start))) start++;
+  while (end > start && isGoSpace(text.charCodeAt(end - 1))) end--;
+  return text.slice(start, end);
+}
+
+// openerAttrs parses name="value", name='value' and unquoted name=value
+// pairs from an opener (the text before its ]); a quoted value is consumed whole, so value= inside a
+// query string is not an attribute. The last duplicate wins, as in the
+// server's parser.
+function openerAttrs(text) {
+  // The server trims the raw opener (Go's strings.TrimSpace, Unicode
+  // whitespace), then decodes entities (html.UnescapeString) before
+  // splitting attributes: a raw trailing NBSP is gone, value=&quot;&quot; is
+  // an empty value=, and value&equals;"count" is a value=.
+  text = decodeEntities(goTrimSpace(text));
+  // The server's grammar (shortcodes/parser.go attrPattern): a name starts
+  // with an ASCII letter, and an unquoted value runs to ASCII whitespace
+  // (RE2's \s), so an NBSP stays inside it. A failed match at a name's first
+  // letter fails for the rest of that name too, so the scan skips it whole
+  // and stays linear on a long word with no =.
+  const attrs = {};
+  const attr = /([a-zA-Z][a-zA-Z0-9_-]*)=(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r ]+))/y;
+  const nameRun = /[a-zA-Z0-9_-]+/y;
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+      attr.lastIndex = i;
+      const m = attr.exec(text);
+      if (m) {
+        attrs[m[1]] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+        i = attr.lastIndex;
+        continue;
+      }
+      nameRun.lastIndex = i;
+      nameRun.exec(text);
+      i = nameRun.lastIndex;
+      continue;
+    }
+    i++;
+  }
+  return attrs;
+}
+
+// opener returns the whole opener's text; it is read only for an attribute
+// whose choices depend on the rest of the opener (valueModeEnum).
+function valueOptionsFor(doc, attrName, schemaProvider, opener = () => '') {
   const attr = (doc.attrs || []).find((a) => a.name === attrName);
+
+  // [mrql value="…" format="…"] formats a single value, so format offers the
+  // value formats there rather than the result layouts. The renderer's rule:
+  // the last value= in the whole opener, non-empty.
+  if (attr && Array.isArray(attr.valueModeEnum) && attr.valueModeEnum.length && (openerAttrs(opener()).value || '') !== '') {
+    return attr.valueModeEnum;
+  }
+
+  // unit= is shared: a length for duration (ms, s, min, h, d), a timestamp
+  // unit (s or ms) everywhere else (another format, or layout= alone), as the
+  // renderer and lint read it.
+  if (attrName === 'unit' && attr && Array.isArray(attr.enum)) {
+    // Only [calc] trims format= on the server; elsewhere " duration " is an
+    // unknown format, so layout= reads unit as a timestamp unit.
+    const rawFormat = openerAttrs(opener()).format || '';
+    const format = doc.name === 'calc' ? goTrimSpace(rawFormat) : rawFormat;
+    if (format !== 'duration') {
+      return attr.enum.filter((u) => u === 's' || u === 'ms');
+    }
+  }
 
   // Closed enum from the registry (scope, format, boolean attrs, …).
   if (attr && Array.isArray(attr.enum) && attr.enum.length) {

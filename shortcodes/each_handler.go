@@ -258,16 +258,36 @@ func renderItemValue(sc Shortcode, elem any, index int) string {
 // renderItemValueObserved is renderItemValue for a render whose scalar-format
 // hook (WithScalarFormatObserver) rides on ctx.
 func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, index int) string {
-	if sc.Attrs["index"] == "true" {
-		return strconv.Itoa(index)
-	}
+	return renderItemValueFor(ctx, sc, elem, index, false)
+}
 
-	// An empty path is the identity here: [item] with no path= renders the
-	// element itself. formatJSONScalar, not formatPropertyValue: an [item] value
-	// came out of a Meta blob, where a timestamp is a string and every number is
-	// a float64.
-	value, _ := navigateJSONValue(elem, sc.Attrs["path"])
-	text := formatJSONScalarObserved(ctx, value, sc.Attrs["format"], sc.Attrs["layout"])
+// renderItemValueFor renders [item]. relationEdge marks a [relations] edge,
+// whose GroupDescription is the far group's raw Description.
+func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index int, relationEdge bool) string {
+	var text string
+	if sc.Attrs["index"] == "true" {
+		if !isNewValueFormat(sc.Attrs["format"]) {
+			// The legacy formats and layout= never applied to the position.
+			return strconv.Itoa(index)
+		}
+		// A new format applies to the position: [item index="true"
+		// format="ordinal"] is 1st, 2nd, 3rd. Observed like any formatted
+		// value, so a Privacy run knows the text is not entity data.
+		text = formatJSONScalarObserved(ctx, index, ctx.valueSpec(sc.Attrs))
+	} else {
+		// An empty path is the identity here: [item] with no path= renders the
+		// element itself. formatJSONScalar, not formatPropertyValue: an [item]
+		// value came out of a Meta blob, where a timestamp is a string and
+		// every number is a float64.
+		value, _ := navigateJSONValue(elem, sc.Attrs["path"])
+		spec := ctx.valueSpec(sc.Attrs)
+		if s, isString := value.(string); isString && relationEdge && sc.Attrs["path"] == "GroupDescription" && isNewValueFormat(spec.Format) {
+			// Strip the far group's hidden comments before a format can
+			// reshape them, as [property] does for a Description.
+			value = stripTemplateComments(s)
+		}
+		text = formatJSONScalarObserved(ctx, value, spec)
+	}
 
 	if text == "" {
 		if def := sc.Attrs["default"]; def != "" {

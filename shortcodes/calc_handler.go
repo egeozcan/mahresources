@@ -575,8 +575,21 @@ func calcRoundString(v float64, d int) string {
 	return out
 }
 
-// calcFormat writes v per decimals (-1: automatic) and format.
-func calcFormat(v float64, decimals int, format string) (string, bool) {
+// calcFormat writes v per decimals (-1: automatic) and format. number, grouped
+// and percent are calc's own; the other number formats of the value-format
+// table (value_formats.go) render through it with the shortcode's attributes.
+func calcFormat(v float64, decimals int, format string, spec formatSpec) (string, bool) {
+	switch format {
+	case "", "number", "grouped", "percent":
+	default:
+		spec.Format = format
+		if decimals >= 0 {
+			// calc validated decimals= itself; hand the new format the value
+			// it read, not the spelling ("00003").
+			spec.Decimals = &decimals
+		}
+		return applyValueFormat(reflect.ValueOf(v), spec)
+	}
 	suffix := ""
 	if format == "percent" {
 		v *= 100
@@ -595,51 +608,78 @@ func calcFormat(v float64, decimals int, format string) (string, bool) {
 		s = calcRoundString(v, decimals)
 	}
 	if format == "grouped" {
-		s = calcGroup(s)
+		s = groupDecimal(s, spec)
 	}
 	return s + suffix, true
 }
 
-// calcGroup puts a comma between every three integer digits of a plain
-// decimal string.
-func calcGroup(s string) string {
-	sign := ""
-	if strings.HasPrefix(s, "-") {
-		sign, s = "-", s[1:]
+// calcFormatAllowed reports a format [calc] renders: its own three and every
+// number format of the value-format table.
+func calcFormatAllowed(format string) bool {
+	switch format {
+	case "", "number", "grouped", "percent":
+		return true
 	}
-	intPart, frac, hasFrac := strings.Cut(s, ".")
-	var b strings.Builder
-	for i := range len(intPart) {
-		if i > 0 && (len(intPart)-i)%3 == 0 {
-			b.WriteByte(',')
+	f, ok := valueFormatByName[format]
+	return ok && f.Numeric
+}
+
+// calcFormatNames lists calcFormatAllowed's formats, quoted, for messages.
+func calcFormatNames() []string {
+	var names []string // "number" is in the table
+	for _, f := range valueFormats {
+		if f.Numeric {
+			names = append(names, strconv.Quote(f.Name))
 		}
-		b.WriteByte(intPart[i])
 	}
-	out := sign + b.String()
-	if hasFrac {
-		out += "." + frac
-	}
-	return out
+	return names
 }
 
 // calcOptions validates decimals= and format=. decimals is -1 when unset.
+//
+// decimals= is strict for calc's own formats (number, grouped, percent): a bad
+// value is the error marker, as it always was. For the other number formats a
+// bad value is unset, like any other bad option of theirs.
 func calcOptions(attrs map[string]string) (decimals int, format string, err error) {
+	format = strings.TrimSpace(attrs["format"])
+	if !calcFormatAllowed(format) {
+		return 0, "", fmt.Errorf(`format must be one of %s, not %q`, strings.Join(calcFormatNames(), ", "), attrs["format"])
+	}
 	decimals = -1
 	if raw, set := attrs["decimals"]; set {
-		s := strings.TrimSpace(raw)
-		n, convErr := strconv.Atoi(s)
-		if !isNumericSegment(s) || convErr != nil || n > calcMaxDecimals {
+		// The value-format option cap, as on the other shortcodes, checked
+		// before any parsing.
+		n, ok := 0, false
+		if calcOwnFormat(format) || len(raw) <= maxAttrBytes {
+			n, ok = calcDecimals(raw)
+		}
+		switch {
+		case ok:
+			decimals = n
+		case calcOwnFormat(format):
 			return 0, "", fmt.Errorf("decimals must be a whole number from 0 to %d, not %q", calcMaxDecimals, raw)
 		}
-		decimals = n
-	}
-	format = strings.TrimSpace(attrs["format"])
-	switch format {
-	case "", "number", "grouped", "percent":
-	default:
-		return 0, "", fmt.Errorf(`format must be "number", "grouped" or "percent", not %q`, attrs["format"])
 	}
 	return decimals, format, nil
+}
+
+// calcDecimals parses a decimals= value: a whole number from 0 to 10.
+func calcDecimals(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	n, err := strconv.Atoi(s)
+	if !isNumericSegment(s) || err != nil || n > calcMaxDecimals {
+		return 0, false
+	}
+	return n, true
+}
+
+// calcOwnFormat reports the formats [calc] had before the value-format table.
+func calcOwnFormat(format string) bool {
+	switch format {
+	case "", "number", "grouped", "percent":
+		return true
+	}
+	return false
 }
 
 // RenderCalcShortcode expands an inline [calc] outside an [each] element: its
@@ -668,11 +708,15 @@ func renderCalc(ctx MetaShortcodeContext, sc Shortcode, elem any, hasElem bool) 
 		return shortcodeErrorMarker("calc", detail)
 	}
 	if v, ok := (calcEnv{ctx: ctx, elem: elem, hasElem: hasElem}).eval(prog.root); ok {
-		if text, ok := calcFormat(v, decimals, format); ok {
+		spec := ctx.valueSpec(sc.Attrs)
+		spec.Layout = "" // [calc] has no layout attribute
+		if text, ok := calcFormat(v, decimals, format, spec); ok {
 			if ctx.scalarObserver != nil {
 				ctx.scalarObserver(text)
 			}
-			return text
+			// Escaped: currency symbol=, plural one= and the separators are
+			// author text, and a description's [calc] is untrusted.
+			return html.EscapeString(text)
 		}
 	}
 	return html.EscapeString(sc.Attrs["default"])

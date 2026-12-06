@@ -1572,6 +1572,8 @@ func emitsBareValue(name string, attrs map[string]string) bool {
 		return true
 	case "mrql":
 		return attrs["value"] != ""
+	case "calc":
+		return calcEmitsText(attrs)
 	}
 	return false
 }

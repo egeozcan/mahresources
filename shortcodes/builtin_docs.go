@@ -1,5 +1,7 @@
 package shortcodes
 
+import "sync"
+
 // BlockCapability describes whether a shortcode may or must use the paired
 // block form ([name]...[/name]) versus the self-closing inline form ([name ...]).
 type BlockCapability string
@@ -28,6 +30,9 @@ type DocAttr struct {
 	// Wildcard marks a prefix-matched attribute family, e.g. Name "param-"
 	// matches "param-tag", "param-since", etc.
 	Wildcard bool `json:"wildcard,omitempty"`
+	// ValueModeEnum is the closed set for this attribute when the shortcode
+	// also has value= ([mrql]'s format: the value formats instead of layouts).
+	ValueModeEnum []string `json:"valueModeEnum,omitempty"`
 }
 
 // DocExample is a usage example for a shortcode.
@@ -53,7 +58,34 @@ type BuiltinDoc struct {
 // BuiltinDocs returns machine-readable documentation for the built-in
 // shortcodes. It is the single source of truth for both the docs endpoint and
 // the linter's KnownShortcodes, so lint rules stay in sync with the docs.
+//
+// The table is built once (lint calls this per request) and each caller gets
+// its own copy, so a caller that edits the result cannot change the next one.
 func BuiltinDocs() []BuiltinDoc {
+	builtinDocsOnce.Do(func() { builtinDocsCache = withValueFormatDocs(builtinDocsBase()) })
+	return cloneBuiltinDocs(builtinDocsCache)
+}
+
+var (
+	builtinDocsOnce  sync.Once
+	builtinDocsCache []BuiltinDoc
+)
+
+func cloneBuiltinDocs(in []BuiltinDoc) []BuiltinDoc {
+	out := make([]BuiltinDoc, len(in))
+	for i, d := range in {
+		d.Attrs = append([]DocAttr(nil), d.Attrs...)
+		for j := range d.Attrs {
+			d.Attrs[j].Enum = append([]string(nil), d.Attrs[j].Enum...)
+			d.Attrs[j].ValueModeEnum = append([]string(nil), d.Attrs[j].ValueModeEnum...)
+		}
+		d.Examples = append([]DocExample(nil), d.Examples...)
+		out[i] = d
+	}
+	return out
+}
+
+func builtinDocsBase() []BuiltinDoc {
 	return []BuiltinDoc{
 		{
 			Name:        "meta",
@@ -66,7 +98,7 @@ func BuiltinDocs() []BuiltinDoc {
 				{Name: "editable", Type: "boolean", Default: "false", Description: "When true, renders an inline editor for the value. Ignored when inline is set.", Enum: []string{"true", "false"}},
 				{Name: "raw", Type: "boolean", Default: "false", Description: "With inline, skips HTML escaping — same meaning as on [property] and [item]. Do not use inside an attribute: an unescaped quote closes it early. No effect without inline.", Enum: []string{"true", "false"}},
 				{Name: "format", Type: "enum", Required: false, Description: "With inline, post-processes the value like [property]: date/datetime/time for timestamps (including RFC3339 strings, which is how a time lands in Meta), filesize for byte counts. No effect without inline.", Enum: []string{"date", "datetime", "time", "filesize"}},
-				{Name: "layout", Type: "string", Required: false, Description: "With inline, a custom Go time layout (e.g. Jan 2, 2006). Wins over format. No effect without inline."},
+				{Name: "layout", Type: "string", Required: false, Description: "With inline, a custom Go time layout (e.g. Jan 2, 2006) for a time value. Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value. No effect without inline."},
 				{Name: "hide-empty", Type: "boolean", Default: "false", Description: "When true, renders nothing if the value is empty.", Enum: []string{"true", "false"}},
 				{Name: "default", Type: "string", Required: false, Description: "Text rendered in place of the empty state when the value is missing. Ignored when hide-empty is set (hide wins)."},
 			},
@@ -125,7 +157,7 @@ func BuiltinDocs() []BuiltinDoc {
 				{Name: "raw", Type: "boolean", Default: "false", Description: "When true, output is not HTML-escaped.", Enum: []string{"true", "false"}},
 				{Name: "default", Type: "string", Required: false, Description: "Text rendered when the resolved value is empty."},
 				{Name: "format", Type: "enum", Required: false, Description: "Post-processes the value. date/datetime/time format time fields; filesize humanizes integer byte counts. Unknown values and non-matching types pass through unchanged.", Enum: []string{"date", "datetime", "time", "filesize"}},
-				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for time fields (e.g. Jan 2, 2006). Wins over format."},
+				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for time fields (e.g. Jan 2, 2006). Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value."},
 			},
 			Examples: []DocExample{
 				{Title: "Entity name", Code: `[property path="Name"]`},
@@ -156,13 +188,13 @@ func BuiltinDocs() []BuiltinDoc {
 		{
 			Name:        "calc",
 			Syntax:      `[calc expr="..."]`,
-			Description: "Computes a number from this entity's Meta (meta.<path>), its numeric fields (property.<Path>) and, at the top level of the item branch of [each] or [relations], the current element (item or item.<path>), with + - * / % and parentheses and the functions min, max, abs, round(x[, digits]) and coalesce(a, b, …). It renders the bare number, so it works in text, table cells and attributes such as <meter value=\"…\">. A Meta string counts only when it is wholly a decimal number of at most 64 bytes; a missing or non-numeric operand, division by zero or overflow gives no value, which renders the default unless coalesce catches it. A syntax error, an unknown name or a bad decimals/format renders an error marker. It never runs a query. Only Meta keys of ASCII letters, digits and _ that do not start with a digit can be referenced. Limits: 512 bytes, 128 tokens, 32 levels of nesting, 32 references.",
+			Description: "Computes a number from this entity's Meta (meta.<path>), its numeric fields (property.<Path>) and, at the top level of the item branch of [each] or [relations], the current element (item or item.<path>), with + - * / % and parentheses and the functions min, max, abs, round(x[, digits]) and coalesce(a, b, …). It renders the bare number by default, so it works in text, table cells and quoted attributes such as <meter value=\"…\">; another format can add text (1h 30m, a currency symbol, plural words, separators), HTML-escaped, so quote the attribute. A Meta string counts only when it is wholly a decimal number of at most 64 bytes; a missing or non-numeric operand, division by zero or overflow gives no value, which renders the default unless coalesce catches it. A syntax error, an unknown name, a bad format or a bad decimals with number, grouped, percent or no format renders an error marker. It never runs a query. Only Meta keys of ASCII letters, digits and _ that do not start with a digit can be referenced. Limits: 512 bytes, 128 tokens, 32 levels of nesting, 32 references.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "expr", Type: "string", Required: true, Description: "The expression, e.g. meta.qty * meta.unit_price. Names are case-sensitive; numbers are plain decimals with no exponent. An item operand has no value outside the top-level item branch of [each] or [relations], including inside another block or in [else]."},
-				{Name: "decimals", Type: "number", Description: "A whole number from 0 to 10: round half away from zero to exactly that many fraction digits, keeping trailing zeros (10 gives 10.00). Unset, the result is rounded to 10 digits and trailing zeros are dropped."},
+				{Name: "decimals", Type: "number", Description: "A whole number from 0 to 10: round half away from zero to exactly that many fraction digits, keeping trailing zeros (10 gives 10.00). Unset, number, grouped and percent round to 10 digits and drop trailing zeros; currency defaults to the code's decimals and compact to one digit. Only number, grouped, percent, currency and compact read it. An invalid value is an error marker with number, grouped, percent or no format, and is ignored with the other formats."},
 				{Name: "format", Type: "enum", Default: "number", Description: "number is a plain decimal (1234567.89); grouped puts a comma between every three integer digits (1,234,567.89, not locale-aware); percent multiplies by 100 and appends % (0.256 gives 25.6%).", Enum: []string{"number", "grouped", "percent"}},
-				{Name: "default", Type: "string", Description: "Text rendered, HTML-escaped, when the expression has no numeric result. Empty by default. Prefer words such as \"not set\" over a lone dash where the reader needs to know why the value is missing."},
+				{Name: "default", Type: "string", Description: "Text rendered, HTML-escaped and as written, when the expression has no numeric result or the format cannot show the result (pad on a fraction, unix out of range). Empty by default. Prefer words such as \"not set\" over a lone dash where the reader needs to know why the value is missing."},
 			},
 			Examples: []DocExample{
 				{Title: "Line total", Code: `[calc expr="meta.qty * meta.unit_price" decimals="2"]`},
@@ -181,7 +213,7 @@ func BuiltinDocs() []BuiltinDoc {
 				{Name: "saved", Type: "string", Required: false, Description: "Name of a saved MRQL query. Required unless query is set."},
 				{Name: "value", Type: "string", Required: false, Description: "Inline scalar mode: renders a single escaped value with no wrapper. Use \"count\" for the result count (returned rows, capped by limit) or a column name from an aggregated result. Conflicts with a block body."},
 				{Name: "format", Type: "enum", Default: "auto", Description: "Result layout, or (with value=) the scalar's format like [property]: date/datetime/time/filesize. Auto-resolves to custom templates when available.", Enum: []string{"table", "list", "compact", "custom"}},
-				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for a value= time scalar (e.g. Jan 2, 2006). Wins over format."},
+				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for a value= time scalar (e.g. Jan 2, 2006). Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value."},
 				{Name: "limit", Type: "number", Default: "20", Description: "Maximum number of results."},
 				{Name: "buckets", Type: "number", Default: "5", Description: "Bucket count for grouped (GROUP BY) results."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree to scope results to: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
@@ -268,7 +300,7 @@ func BuiltinDocs() []BuiltinDoc {
 				{Name: "path", Type: "string", Required: false, Description: "Dot-path into the current element when it is an object, e.g. name. Omit to render a scalar element directly."},
 				{Name: "index", Type: "boolean", Default: "false", Description: "When true, renders the element's 1-based position instead of its value.", Enum: []string{"true", "false"}},
 				{Name: "format", Type: "enum", Required: false, Description: "Post-processes the value (date/datetime/time for time values, filesize for byte counts). Unknown values and non-matching types pass through unchanged.", Enum: []string{"date", "datetime", "time", "filesize"}},
-				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for time values (e.g. Jan 2, 2006). Wins over format."},
+				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for time values (e.g. Jan 2, 2006). Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value."},
 				{Name: "default", Type: "string", Required: false, Description: "Text rendered when the resolved value is empty."},
 				{Name: "raw", Type: "boolean", Default: "false", Description: "When true, output is not HTML-escaped.", Enum: []string{"true", "false"}},
 			},

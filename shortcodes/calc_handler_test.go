@@ -240,7 +240,7 @@ func TestCalcAuthorErrorsRenderMarker(t *testing.T) {
 		{"expr", "1", "decimals", "11"},
 		{"expr", "1", "decimals", "-1"},
 		{"expr", "1", "decimals", "1.5"},
-		{"expr", "1", "format", "currency"},
+		{"expr", "1", "format", "bogus"},
 	} {
 		assert.True(t, isCalcMarker(RenderCalcShortcode(calcSC(attrs...), ctx)), "%v", attrs)
 	}
@@ -339,4 +339,14 @@ func TestCalcParserNamesTheReferences(t *testing.T) {
 		got = append(got, r.root+":"+r.path)
 	}
 	assert.Equal(t, []string{"meta:a.b", "property:Tags.0", "item:", "item:x", "meta:c"}, got)
+}
+
+// [calc] has no layout attribute (its docs and lint say so), so render must
+// not apply one to unix either.
+func TestCalcIgnoresLayout(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{"ts": 1733493780.0})
+	got := RenderCalcShortcode(calcSC("expr", "meta.ts", "format", "unix", "layout", "2006"), ctx)
+	if got != "2024-12-06 14:03" {
+		t.Fatalf("got %q, want the datetime spelling with layout ignored", got)
+	}
 }

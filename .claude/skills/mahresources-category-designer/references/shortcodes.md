@@ -54,7 +54,7 @@ Common attrs:
 - `inline=true` -- render the bare value instead of the element
 - `editable=true` -- inline edit button (ignored with `inline`)
 - `hide-empty=true` -- remove empty output entirely
-- with `inline`: `format=date|datetime|time|filesize`, `layout="Jan 2, 2006"`, `raw=true` (skip escaping), `default="…"`
+- with `inline`: `format=` (a [value format](#value-formats)), `layout="Jan 2, 2006"`, `raw=true` (skip escaping), `default="…"`
 
 Behavior:
 
@@ -94,15 +94,56 @@ Common attrs:
 
 - `path` -- required, case-sensitive Go struct field name
 - `raw=true` -- output unescaped HTML/text
+- `format=` -- a [value format](#value-formats); `layout="Jan 2, 2006"` for times
+- `default="…"` -- text when the value is empty
 
 Notes:
 
 - `path` is not a meta path. It is a struct field like `Name`, `Description`, `CreatedAt`, `UpdatedAt`.
 - Output is escaped unless `raw=true`.
-- Times render as RFC3339.
+- Times render as RFC3339 unless `format`/`layout` is set.
 - Slices join with `, `.
 
 Use `[property]` when the data is not in `Meta`.
+
+### Value formats
+
+`format=` on `[property]`, `[meta inline=true]`, `[item]` (also with `index=true`) and `[mrql value=…]` reshapes the value; `[calc]` takes the number ones. On those four, a value the format cannot read renders unchanged and an unknown format is ignored (the linter warns). `[calc]` differs: a result the format cannot show renders `default`, and an unknown format is the `⚠ calc` marker. Output is escaped. English words, no locale.
+
+| Format | Example | Attributes |
+|---|---|---|
+| `date` `datetime` `time` | `2026-08-22`, `2026-08-22 14:03`, `14:03` | `tz`; `unit` reads a number as a Unix timestamp |
+| `unix` | `1733493780` → `2024-12-06 14:03` | `unit=s\|ms`, `tz`, `layout` |
+| `relative` | `3 days ago`, `in 2 hours`, `just now` | `unit`, `precision=1\|2` |
+| `age` | birth date → `36` | `unit`, `tz` |
+| `duration` | `5400` → `1h 30m` | `unit=ms\|s\|min\|h\|d` (default s), `style=short\|long\|clock`, `precision=1..4` |
+| `number` `grouped` `percent` | `1,234,567.89`, `25.6%` | `decimals`; grouped: `thousands`, `point` |
+| `currency` | `$1,234.50`, `1,234.50 €` with `position=after` | `code` (30 known ISO codes, default USD), `symbol`, `position=before\|after`, `decimals`, `thousands`, `point` |
+| `compact` | `1.2K`, `3.4M` | `decimals` (default 1) |
+| `ordinal` | `1st`, `22nd`, `11th` | |
+| `plural` | `1 photo`, `3 photos` | `one` (required), `other`, `zero` (`No photos`), `thousands`, `point` |
+| `pad` | `7` → `007` | `width` (default 2) |
+| `filesize` | `1.5 KB` | |
+| `yesno` | `Yes` / `No` | `yes`, `no` |
+| `upper` `lower` `title` | `ADA`, `ada`, `Ada Lovelace` | |
+| `truncate` | `The quick brown…` | `length` (default 50), `ellipsis` |
+| `initials` | `Ada King Lovelace` → `AL` | `max=1..4` |
+| `host` | `https://www.example.com/a` → `example.com` | `www=strip\|keep` |
+| `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
+
+- `tz` is an IANA zone. Without it a time keeps its zone; a timestamp number or a string with no offset is UTC. `age` takes an instant's date in UTC unless `tz` is set, and never moves a date-only value.
+- `list` reads a Meta array, an `[each]` element that is one, or `Tags` (names). An array of objects renders empty, so `default` shows.
+- With authentication on, in a Description or note text, `symbol`, `one`, `other`, `zero`, `thousands` and `point` are ignored.
+- `[mrql value=…]` has no `default`; a failed query renders an error element, so keep it out of attributes.
+
+```html
+Published [meta path="published_at" inline="true" format="unix" layout="Jan 2, 2006"]
+Updated [property path="UpdatedAt" format="relative"]
+[meta path="price" inline="true" format="currency" code="EUR" position="after"]
+[meta path="photo_count" inline="true" format="plural" one="photo" zero="No photos"]
+[meta path="downloads" inline="true" format="compact"] downloads
+Tags: [property path="Tags" format="list" max="3" last=" and "]
+```
 
 ### `[excerpt]`
 
@@ -137,15 +178,15 @@ Attrs:
 
 - `expr` -- required. Operands `meta.<path>`, `property.<Field>` (numeric struct fields only) and, at the top level of the item branch of `[each]` or `[relations]`, `item` / `item.<path>`; numeric literals (plain decimals, no exponent); `+ - * / %`, parentheses; functions `min`, `max` (1-8 args), `abs`, `round(x[, digits])` (half away from zero, digits 0-10), `coalesce(a, b, …)` (first argument that has a value).
 - `decimals=0..10` -- fixed fraction digits, trailing zeros kept. Unset: up to 10 digits, trailing zeros dropped.
-- `format=number|grouped|percent` -- `grouped` gives `1,234.50` (not locale-aware); `percent` multiplies by 100 and appends `%`.
+- `format=number|grouped|percent` -- `grouped` gives `1,234.50` (not locale-aware; `thousands=` and `point=` change the marks); `percent` multiplies by 100 and appends `%`. The number [value formats](#value-formats) also work (`currency`, `compact`, `duration`, `plural`, `unix`, ...); a result the format cannot show renders `default`.
 - `default="…"` -- escaped text when there is no numeric result.
 
 Rules:
 
 - A Meta string counts only when it is wholly a decimal number of at most 64 bytes (`"12.50"` yes, `"12,5"` no). Missing, null, boolean, object, array, division by zero and overflow give no value, which renders `default` unless `coalesce` catches it: `coalesce(meta.discount, 0)`, `coalesce(meta.a / meta.b, 0)`.
-- Syntax errors, unknown names (`qty` without `meta.`), unknown functions, wrong arity, a bad `decimals`/`format`, or an expression past 512 bytes / 128 tokens / 32 levels / 32 references render the `⚠ calc` marker; the linter flags them.
+- Syntax errors, unknown names (`qty` without `meta.`), unknown functions, wrong arity, a bad `format`, a bad `decimals` with `number`/`grouped`/`percent`/no format (other formats ignore it with a lint warning), or an expression past 512 bytes / 128 tokens / 32 levels / 32 references render the `⚠ calc` marker; the linter flags them.
 - Only Meta keys of ASCII letters, digits and `_`, not starting with a digit, can be referenced (`meta.unit-price` is `meta.unit - price`). Design the schema with `snake_case` keys for anything `[calc]` reads.
-- Output is a bare number, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including inside nested blocks and in `[else]`), as for `[item]`.
+- Output is bare, HTML-escaped text, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including inside nested blocks and in `[else]`), as for `[item]`.
 - It never queries, so it is safe on every card of a long list, on share pages and in `CustomMRQLResult`.
 - Accessibility: label derived numbers (a `<th scope="col">` header, or "Total due: …"), give a `<meter>` an `aria-label` and fallback text, and prefer `default="not set"` over a lone dash outside tables.
 
