@@ -511,6 +511,14 @@ export const quickTagPanelMethods = {
     if (this._quickTagTogglingSlot === index) return;
     this._quickTagTogglingSlot = index;
 
+    // Normalize: RECENT entries are {id, name, ts}, QUICK entries are [{id, name}, ...].
+    // Copied now, before the wait below: the slot array is edited in place, so a tag added
+    // to it meanwhile must not join a press made before it was there.
+    const tags = (Array.isArray(slot) ? slot : [slot]).map(t => ({
+      ID: t.id ?? t.ID,
+      Name: t.name ?? t.Name,
+    }));
+
     try {
       // Decide add-vs-remove only against the current image's authoritative tags — never a
       // stale load-window snapshot of the previous image (finding #1, decision path).
@@ -522,11 +530,6 @@ export const quickTagPanelMethods = {
         }
       }
 
-      // Normalize: RECENT entries are {id, name, ts}, QUICK entries are [{id, name}, ...]
-      const tags = (Array.isArray(slot) ? slot : [slot]).map(t => ({
-        ID: t.id ?? t.ID,
-        Name: t.name ?? t.Name,
-      }));
 
       // Decide from the tags this press captured, not from slotMatchState(index), which
       // re-reads getActiveTabSlots() — a tab switch during the await above points that at a
@@ -822,7 +825,8 @@ export const quickTagPanelMethods = {
 
   onQuickTagResourceChange() {
     if (!this.quickTagPanelOpen) return;
-    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    // An open collection was closed when the navigation began (onResourceChange). One open
+    // now was opened on this image while its details loaded, and stays.
     // Deliberately NOT forced: onResourceChange has just awaited its own forced fetch, so the
     // cache entry this paints from is the one that fetch just revalidated. Forcing here would
     // fire a second request that the shared detailsAborter would let abort the first.
@@ -1088,10 +1092,11 @@ export const quickTagPanelMethods = {
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     if (this.isCollectionSlot(idx)) {
       this.openCollection(idx);
-      // Focus resting on another slot would make Enter activate THAT slot rather than apply
-      // this collection, so it moves to the slot just opened.
+      // Focus resting on another slot's controls (its button, Add tags, Clear) would make
+      // Enter activate that control rather than apply this collection, so it moves to the
+      // slot just opened.
       const focused = typeof document !== 'undefined' ? document.activeElement : null;
-      if (focused?.closest?.('[data-quick-slot]')) {
+      if (focused?.closest?.('[data-quick-slot-cell]')) {
         focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${idx}"]`));
       }
     } else {

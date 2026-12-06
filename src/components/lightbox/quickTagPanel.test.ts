@@ -214,4 +214,23 @@ describe('quickTagPanel tag collections', () => {
     other.removeTagFromSlot(0, 2);
     expect(other.expandedSlotIndex).toBeNull();
   });
+
+  it('applies the tags a press captured, not ones added to the slot while it waited', async () => {
+    const store = storeWithSlots();
+    store.toggleTabTag = quickTagPanelMethods.toggleTabTag;
+    store.quickSlots[0][0] = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }];
+    const details = { ID: 9, Tags: [] as Array<{ ID: number }> };
+    store.getCurrentItem = () => ({ id: 9 });
+    store.displayDetails = () => details;
+    let release: (v: boolean) => void = () => {};
+    store._ensureCurrentDetailsForDecision = () => new Promise<boolean>(r => { release = r; });
+    store._batchToggleTags = vi.fn().mockResolvedValue(true);
+
+    const pending = store.toggleTabTag(0);
+    store.quickSlots[0][0].push({ id: 3, name: 'c' });
+    store.resourceDetails = details;
+    release(true);
+    await pending;
+    expect(store._batchToggleTags).toHaveBeenCalledWith([{ ID: 1, Name: 'a' }, { ID: 2, Name: 'b' }], 'add');
+  });
 });

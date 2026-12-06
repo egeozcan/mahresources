@@ -860,6 +860,8 @@
                                         type="button"
                                         :data-quick-slot="idx"
                                         @click="$store.lightbox.handleSlotClick(idx)"
+                                        {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
+                                        @keydown.enter="$event.repeat && $event.preventDefault()"
                                         class="w-full h-full flex flex-col items-center justify-center gap-1 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection
                                             ? 'Collection ' + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')

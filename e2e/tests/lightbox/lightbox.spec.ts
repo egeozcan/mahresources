@@ -1858,6 +1858,17 @@ test.describe('Lightbox on Group Detail Page', () => {
     await expect(appliedChip(panel, b1.Name)).toBeVisible();
     await expect(appliedChip(panel, b2.Name)).toBeVisible();
     await expect(appliedChip(panel, a1.Name)).toBeHidden();
+
+    // Focus on another slot's Clear control: Enter still applies the collection the digit
+    // opened, and does not clear that slot.
+    await panel.getByRole('button', { name: 'Clear slot 1' }).focus();
+    await page.keyboard.press('Digit2');
+    await expect(drawer2).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drawer2).toBeHidden();
+    await expect(panel.locator('button[data-quick-slot="0"]')).toBeVisible();
+    // Every tag was already on, so this press removed them.
+    await expect(appliedChip(panel, b1.Name)).toBeHidden();
   });
 
   test('should close a collection whose slot is cleared', async ({ page, apiClient }) => {
