@@ -195,4 +195,26 @@ describe('[mrql] format= mode follows the whole opener', () => {
     text = `[meta path="v" inline="true" format="duration" unit="`;
     expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's', 'min', 'h', 'd']);
   });
+  it('decodes numeric references with Go\'s int32 wraparound and quirks', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const layouts = ['table', 'list', 'compact', 'custom'];
+    const scalars = ['date', 'currency', 'compact'];
+    const cases: [string, string[]][] = [
+      ['&#4294967305;', layouts], // wraps to 9, a tab: no value=
+      ['&#9', scalars], // Go leaves a short reference at the end literal
+      ['&#x;', scalars], // Go decodes it to U+FFFD
+      ['&#38;quot;&#38;quot;', scalars], // one decoding pass: &quot;&quot; stays text
+    ];
+    for (const [v, want] of cases) {
+      const text = `[mrql query='type = note' format="" value=${v}]`;
+      expect(labels(await completeAt(text, text.indexOf('format="') + 8)), v).toEqual(want);
+    }
+  });
+
+  it('offers timestamp units for a layout-only time', async () => {
+    const unitDocs = [{ name: 'meta', attrs: [{ name: 'layout', type: 'string' }, { name: 'unit', type: 'enum', enum: ['ms', 's', 'min', 'h', 'd'] }] }];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => unitDocs })));
+    const text = `[meta path="v" inline="true" layout="2006" unit="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's']);
+  });
 });

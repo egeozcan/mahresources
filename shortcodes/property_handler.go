@@ -170,8 +170,9 @@ func formatPropertyValue(v reflect.Value, spec formatSpec) string {
 	}
 
 	// A number is a timestamp for date/datetime/time/layout only when unit= says
-	// so: without it the number renders as it always has.
-	if spec.attr("unit") != "" && (spec.Format == "date" || spec.Format == "datetime" || spec.Format == "time" || spec.Layout != "") {
+	// so: without it the number renders as it always has. An oversized layout
+	// is unset here, so it does not select this path either.
+	if spec.attr("unit") != "" && (spec.Format == "date" || spec.Format == "datetime" || spec.Format == "time" || spec.epochLayout() != "") {
 		if n, ok := formatNumber(concrete); ok {
 			if t, ok := epochTime(n, spec.attr("unit")); ok {
 				return formatTimeValue(spec.inZone(t), spec.Format, spec.epochLayout())

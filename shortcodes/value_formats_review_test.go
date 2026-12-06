@@ -537,3 +537,37 @@ func TestYesNoHonorsProtectedText(t *testing.T) {
 	ctx := MetaShortcodeContext{EntityType: "note", EntityID: 1, Meta: raw}
 	assert.Equal(t, "true", Process(reqCtx, `[meta path="v" inline="true" format="yesno"]`, ctx, nil, nil))
 }
+
+// Round 11.
+
+func TestOversizedLayoutDoesNotSelectTimestampMode(t *testing.T) {
+	assert.Equal(t, "2.0 KB", metaInline(t, 2048, `format="filesize" unit="s" layout="`+strings.Repeat("2", 257)+`"`))
+}
+
+func TestTruncateChilluBeforeIndependentVowel(t *testing.T) {
+	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍അ", `format="truncate" length="5"`))
+	// A real consonant after the linker is still a conjunct.
+	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+}
+
+func TestCalcHelpOmitsLayout(t *testing.T) {
+	for _, d := range BuiltinDocs() {
+		for _, a := range d.Attrs {
+			if a.Name == "format" && d.Name == "calc" {
+				assert.NotContains(t, a.Description, "layout=")
+			}
+			if a.Name == "format" && d.Name == "property" {
+				assert.Contains(t, a.Description, "layout= reshapes it")
+			}
+		}
+	}
+}
+
+func TestListVisitCapIsPinned(t *testing.T) {
+	items := []any{"a"}
+	for i := 0; i < 999; i++ {
+		items = append(items, nil)
+	}
+	items = append(items, "tail")
+	assert.Equal(t, "a, more", metaInline(t, items, `format="list" more="more"`))
+}

@@ -168,11 +168,13 @@ type valueFormat struct {
 	Attrs       []string
 	// Numeric marks a format whose input is a number, which [calc] accepts.
 	Numeric bool
+	// LayoutNote is appended to the help where layout= exists (not [calc]).
+	LayoutNote string
 }
 
 var valueFormatAttrs = map[string]valueFormatAttr{
 	"unit": {Name: "unit", Type: "enum", Enum: []string{"ms", "s", "min", "h", "d"},
-		Description: "Unit of a number. As a timestamp (unix, relative, age; date/datetime/time only when set) s (default) or ms. As a length (duration) ms, s (default), min, h or d. An invalid unit leaves the value unchanged; [calc] renders its default instead."},
+		Description: "Unit of a number. As a timestamp (unix, relative, age; date/datetime/time only when set) s (default) or ms. As a length (duration) ms, s (default), min, h or d. An invalid unit leaves a number unchanged ([calc] renders its default instead); a time or date value does not read unit."},
 	"tz": {Name: "tz", Type: "string", MaxRunes: 64,
 		Description: "IANA time zone, e.g. Europe/Berlin, to show an instant in. Defaults to the value's own zone, or UTC for a timestamp number or a string without an offset; age takes an instant's date in UTC unless tz is set, and never moves a date-only value. An unknown zone is ignored."},
 	"decimals": {Name: "decimals", Type: "number", Min: 0, Max: 10,
@@ -224,7 +226,7 @@ var valueFormats = []valueFormat{
 	{Name: "date", Group: "time", Description: "A time as 2006-01-02.", Example: `[property path="CreatedAt" format="date"]`, Attrs: []string{"tz", "unit"}},
 	{Name: "datetime", Group: "time", Description: "A time as 2006-01-02 15:04.", Example: `[property path="CreatedAt" format="datetime" tz="Europe/Berlin"]`, Attrs: []string{"tz", "unit"}},
 	{Name: "time", Group: "time", Description: "A time as 15:04.", Example: `[property path="CreatedAt" format="time"]`, Attrs: []string{"tz", "unit"}},
-	{Name: "unix", Group: "time", Numeric: true, Description: "A Unix timestamp as 2006-01-02 15:04; layout= reshapes it.", Example: `[meta path="ts" inline="true" format="unix"]`, Attrs: []string{"unit", "tz"}},
+	{Name: "unix", Group: "time", Numeric: true, Description: "A Unix timestamp as 2006-01-02 15:04.", LayoutNote: "layout= reshapes it.", Example: `[meta path="ts" inline="true" format="unix"]`, Attrs: []string{"unit", "tz"}},
 	{Name: "relative", Group: "time", Numeric: true, Description: "Time from now: 3 days ago, in 2 hours, just now.", Example: `[property path="UpdatedAt" format="relative"]`, Attrs: []string{"unit", "precision"}},
 	{Name: "age", Group: "time", Numeric: true, Description: "Whole years since a date, as for a birthday.", Example: `[meta path="born" inline="true" format="age"]`, Attrs: []string{"unit", "tz"}},
 	{Name: "duration", Group: "time", Numeric: true, Description: "A length of time: 5400 is 1h 30m.", Example: `[meta path="runtime" inline="true" format="duration" style="clock"]`, Attrs: []string{"unit", "style", "precision"}},
@@ -1323,12 +1325,12 @@ func isVirama(r rune) bool {
 	return norm.NFC.PropertiesString(string(r)).CCC() == 9
 }
 
-// endsInLinker reports s ending in a virama followed only by marks and
+// endsInLinker reports s ending in a linker followed only by marks and
 // joiners: the cut may sit inside a conjunct.
 func endsInLinker(s string) bool {
 	for s != "" {
 		r, size := utf8.DecodeLastRuneInString(s)
-		if isVirama(r) {
+		if isLinker(r) {
 			return true
 		}
 		if !clusterExtender(r) {
@@ -1361,12 +1363,33 @@ func zwjJoins(before string, next rune) bool {
 	return true
 }
 
-// isConjunctConsonant approximates Indic_Conjunct_Break=Consonant (UAX #29
-// GB9c): a letter of the six scripts the rule covers. A linker joins only
-// these, never a Latin letter.
-func isConjunctConsonant(r rune) bool {
-	return unicode.IsLetter(r) && unicode.In(r, unicode.Devanagari, unicode.Bengali, unicode.Gujarati,
-		unicode.Oriya, unicode.Telugu, unicode.Malayalam)
+// inCBConsonant is Indic_Conjunct_Break=Consonant from Unicode 15.1
+// DerivedCoreProperties.txt (UAX #29 GB9c): the consonants of Devanagari,
+// Bengali, Gujarati, Oriya, Telugu and Malayalam. Not independent vowels
+// (അ) or chillus.
+var inCBConsonant = &unicode.RangeTable{R16: []unicode.Range16{
+	{0x0915, 0x0939, 1}, {0x0958, 0x095F, 1}, {0x0978, 0x097F, 1},
+	{0x0995, 0x09A8, 1}, {0x09AA, 0x09B0, 1}, {0x09B2, 0x09B2, 1}, {0x09B6, 0x09B9, 1},
+	{0x09DC, 0x09DD, 1}, {0x09DF, 0x09DF, 1}, {0x09F0, 0x09F1, 1},
+	{0x0A95, 0x0AA8, 1}, {0x0AAA, 0x0AB0, 1}, {0x0AB2, 0x0AB3, 1}, {0x0AB5, 0x0AB9, 1}, {0x0AF9, 0x0AF9, 1},
+	{0x0B15, 0x0B28, 1}, {0x0B2A, 0x0B30, 1}, {0x0B32, 0x0B33, 1}, {0x0B35, 0x0B39, 1},
+	{0x0B5C, 0x0B5D, 1}, {0x0B5F, 0x0B5F, 1}, {0x0B71, 0x0B71, 1},
+	{0x0C15, 0x0C28, 1}, {0x0C2A, 0x0C39, 1}, {0x0C58, 0x0C5A, 1},
+	{0x0D15, 0x0D3A, 1},
+}}
+
+// isConjunctConsonant reports Indic_Conjunct_Break=Consonant. A linker joins
+// only these, never a Latin letter or an independent vowel.
+func isConjunctConsonant(r rune) bool { return unicode.Is(inCBConsonant, r) }
+
+// isLinker reports Indic_Conjunct_Break=Linker: the viramas of the six GB9c
+// scripts.
+func isLinker(r rune) bool {
+	switch r {
+	case 0x094D, 0x09CD, 0x0ACD, 0x0B4D, 0x0C4D, 0x0D4D:
+		return true
+	}
+	return false
 }
 
 func isRegionalIndicator(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }

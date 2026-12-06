@@ -41,7 +41,7 @@ Where this table and later sections disagree, this table wins.
 | 4 | Exponent expansion and the float cutoff. | A numeric string is parsed exactly: mantissa digits and an exponent limited to -30..30 (else not a number), then shifted as a string. Eligibility (`< 1e21`, i.e. at most 21 integer digits), whole-number checks and `compact` suffixes are decided on the exact digits; `999999999999999999999` is a number. Floats are converted with `FormatFloat('f', -1)` first and judged the same way. |
 | 5 | Calc legacy arithmetic and errors. | `[calc]`'s `number`, `grouped`, `percent`, `decimals` validation and the ≥1e21 results keep their existing code path and output (`1.005` at 0 decimals is still `100%` in calc); only `thousands`/`point` are added to `grouped`. The value-format `percent` on the four value shortcodes scales the exact decimal (`1.005` → `101%`); the docs state the difference. New calc formats: an invalid option uses its default; an unrepresentable result renders `default=`. An untrusted `[calc]` ignores free text, so `plural` renders the bare grouped count (`3`). |
 | 6 | Extending `parseTimeString` changes legacy `[meta]`/`[item]` output. | `parseTimeString` is unchanged. The extra `2006-01-02 15:04:05.999999999-07:00` spelling is accepted only by the new time formats and by `[mrql value=]` (where it is how SQLite returns `MIN(created)`), via a `formatSpec.Aggregate` flag the MRQL call site sets. Test: the same string through `[meta inline format="date"]` still passes through; through `[mrql value=]` it formats. |
-| 7 | Lint/render mode and active-option agreement. | One resolver, `activeFormatAttrs(spec)`, used by render and lint: legacy/unknown formats with `layout=` or a time format read `tz` and `unit`; `unix` reads `layout`; other new formats ignore `layout` (lint: "layout= has no effect with format=…"). Lint's mode predicates are the renderer's own (`value != ""` untrimmed for `[mrql]`, `inline == "true"` for `[meta]`). Invalid `unit` leaves the value unchanged; invalid `tz` is ignored. `[calc]` has no `layout`. |
+| 7 | Lint/render mode and active-option agreement. | One resolver, `activeFormatAttrs(spec)`, used by render and lint: legacy/unknown formats with `layout=` or a time format read `tz` and `unit`; `unix` reads `layout`; other new formats ignore `layout` (lint: "layout= has no effect with format=…"). Lint's mode predicates are the renderer's own (`value != ""` untrimmed for `[mrql]`, `inline == "true"` for `[meta]`). Invalid `unit` leaves a number unchanged (a time or date value never reads `unit`); invalid `tz` is ignored. `[calc]` has no `layout`. |
 | 8 | `age` default zone. | UTC, for both the current civil date and an input instant; `tz=` replaces it for both. A date-only input is a civil date and is never converted. "Future" is by civil day. |
 | 9 | Time boundaries and overflow. | `relative` compares the exact `now.Sub(t)` to 45 s when it does not saturate, and whole seconds otherwise. `unix` rounds a fractional epoch half away from zero to the nanosecond (`s`) or millisecond (`ms`), negative values included. `duration` works in milliseconds with a hard limit of 9e15 ms (about 285,000 years); past it the value passes through. Rounding happens once on the millisecond total (999.6 ms → `1s`). |
 | 10 (P2) | Calc placement lint. | `emitsBareValue` treats a `[calc]` that sets any free-text attribute as a bare value, so the existing placement warnings apply to it. The P0 rationale is corrected: the sanitizer encodes brackets in user-authored attributes, so the untrusted rule is defense in depth. |
@@ -204,8 +204,35 @@ Locale-aware formatting, format chaining, formats on the `[meta]` element form, 
 - [x] BuiltinDocs from the table, golden fixture
 - [x] docs-site, panels, skill reference
 - [x] tests (unit, lint, API SQLite+PG, frontend unit, E2E)
-- [x] suites green
+- [x] suites green after implementation (62ec0b95); re-run after the code-review loop, recorded below
 
 ## Review
 
-(Filled in when the work is done: baseline ref, suites run with results, legacy behavior comparison against `master`, and intentional exceptions.)
+**Baseline.** Branch `feat/shortcode-formats` from `master` f2e25cd9.
+
+**Suites after implementation (62ec0b95).** Go SQLite `./...` (with `-timeout 60m`), Go Postgres, `npm run test:unit`, `npm run build`, E2E SQLite and Postgres, docs-site build. Results:
+
+- **Green:** everything except the cases below.
+- **Not caused by the branch:** two Postgres E2E failures. Both fail the same way on a build of f2e25cd9:
+  - the phase3-sweeps `/queries` mobile check;
+  - the cli-doctest `mr query run`, `run-by-name` and `schema` under auth.
+- **Pass when rerun:** two SQLite E2E failures (compare-multi-image at 320px, group parent) pass when their whole files run. A vitest schema-editor timing test flaked under parallel load and passed 220/220 alone.
+
+**Legacy outputs.** `date`, `datetime`, `time`, `filesize`, `layout` and calc's `number`/`grouped`/`percent` keep their master output. Tests pin each one (`value_formats_test.go`, `calc_handler_test.go`, `value_formats_review_test.go`). The exceptions are additions that only change a value when the template uses a new option:
+
+- `tz` and `unit` on the legacy formats;
+- `layout` on `unix`;
+- the aggregate time spelling for the new formats.
+
+**Code review (pi, gpt-6.2-sol:high).** Blocking findings per round: 15, 8, 6, 3, 1, 5, 5, 2, 2, 1, 3. Each round's fixes are one commit, with a regression test per finding in `value_formats_review_test.go` or `shortcodeCompletion-formats.test.ts`.
+
+**Declined, documented instead:**
+
+- The completion opener scan (`lastIndexOf('[')`) predates the branch.
+- Precision counts consecutive units (3630 s is `1h 1m`).
+- A `⟦` anywhere in a value protects it from text reshaping.
+- A blank `unit=` is unset.
+- Completion looks at most 64 KiB past the caret.
+- `WithRenderTime` with a zero time reads the real clock; only tests use it.
+- A text format may serialize an over-limit `fmt.Stringer` twice (a constant factor, bounded by the field).
+- `truncate` implements the UAX #29 rules it needs by hand rather than adding a segmentation dependency.

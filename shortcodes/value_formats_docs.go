@@ -29,6 +29,9 @@ func valueFormatSummary(numericOnly bool) string {
 			b.WriteString(" ")
 		}
 		b.WriteString(f.Name + ": " + f.Description)
+		if f.LayoutNote != "" && !numericOnly {
+			b.WriteString(" " + f.LayoutNote)
+		}
 	}
 	return b.String()
 }

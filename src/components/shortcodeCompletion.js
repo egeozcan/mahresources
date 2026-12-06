@@ -291,10 +291,10 @@ function backtrackedOpener(rest, openQuote) {
 let entityDecoder = null;
 function decodeEntities(text) {
   if (!text.includes('&')) return text;
+  text = goNumericRefs(text);
   if (typeof document === 'undefined') {
     return text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
       if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
-      if (dec !== undefined && !m.endsWith(';') && m.length < 4) return m; // &#9: Go leaves it
       const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
     });
@@ -302,10 +302,52 @@ function decodeEntities(text) {
   if (!entityDecoder) {
     entityDecoder = document.implementation.createHTMLDocument('').createElement('textarea');
   }
-  // Go's html.UnescapeString leaves a one-digit decimal reference with no ;
-  // literal (&#9, &#9x), where a browser decodes it: escape its & first.
-  entityDecoder.innerHTML = text.replace(/</g, '&lt;').replace(/&(#\d(?![\d;]))/g, '&amp;$1');
+  entityDecoder.innerHTML = text.replace(/</g, '&lt;');
   return entityDecoder.value;
+}
+
+// goNumericRefs rewrites each numeric character reference the way Go's
+// html.UnescapeString reads it (unescapeEntity), as a canonical &#xN; the
+// browser decodes the same way, or as &amp;… where Go leaves it literal. Go
+// accumulates the value in an int32 that wraps (&#4294967305; is a tab),
+// refuses a reference with fewer than 3 bytes after it starts (&#9 at the
+// end), and needs a digit (&#x; still decodes, to U+FFFD). Named
+// references are left to the browser, whose table is the same.
+function goNumericRefs(text) {
+  let out = '';
+  let from = 0;
+  for (let p = text.indexOf('&#'); p >= 0; p = text.indexOf('&#', from)) {
+    out += text.slice(from, p);
+    const rest = text.length - p;
+    let i = 2;
+    let x = 0;
+    let ok = rest > 3;
+    if (ok) {
+      const hex = text[p + 2] === 'x' || text[p + 2] === 'X';
+      if (hex) i++;
+      while (p + i < text.length) {
+        const c = text[p + i];
+        i++;
+        const d = hex ? parseInt(c, 16) : c >= '0' && c <= '9' ? c.charCodeAt(0) - 48 : NaN;
+        if (!Number.isNaN(d) && (hex || c >= '0')) {
+          x = ((hex ? x * 16 : x * 10) + d) | 0;
+          continue;
+        }
+        if (c !== ';') i--;
+        break;
+      }
+      ok = i > 3;
+    }
+    if (!ok) {
+      out += '&amp;#';
+      from = p + 2;
+      continue;
+    }
+    if (!(x >= 0x80 && x <= 0x9f) && (x <= 0 || (x >= 0xd800 && x <= 0xdfff) || x > 0x10ffff)) x = 0xfffd;
+    out += `&#x${x.toString(16)};`;
+    from = p + i;
+  }
+  return out + text.slice(from);
 }
 
 // goTrimSpace trims what Go's strings.TrimSpace does: Unicode White_Space
@@ -375,10 +417,11 @@ function valueOptionsFor(doc, attrName, schemaProvider, opener = () => '') {
   }
 
   // unit= is shared: a length for duration (ms, s, min, h, d), a timestamp
-  // unit (s or ms) for every other format, as the renderer and lint read it.
+  // unit (s or ms) everywhere else (another format, or layout= alone), as the
+  // renderer and lint read it.
   if (attrName === 'unit' && attr && Array.isArray(attr.enum)) {
     const format = (openerAttrs(opener()).format || '').trim();
-    if (format && format !== 'duration') {
+    if (format !== 'duration') {
       return attr.enum.filter((u) => u === 's' || u === 'ms');
     }
   }
