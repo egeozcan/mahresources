@@ -420,7 +420,8 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			if tk.name == "meta" {
 				label = "[meta inline]"
 			}
-			raw := tk.attrs["raw"] == "true"
+			// [calc] has no raw= and always escapes.
+			raw := tk.attrs["raw"] == "true" && tk.name != "calc"
 			on := valueContexts[tk.start]
 			off, differs := valueContextsOff[tk.start]
 			seen := map[string]bool{}

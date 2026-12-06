@@ -724,3 +724,32 @@ func TestCalcLintSkipsRejectedFormatsAndLayout(t *testing.T) {
 func TestGroupedTextFallbackIsText(t *testing.T) {
 	assert.NotEmpty(t, lintMessages(`<span data-size=[calc expr="meta.missing" format="grouped" thousands="none" default="not set"]>x</span>`, LintOptions{Known: KnownFromBuiltins()}))
 }
+
+// Round 17.
+
+func TestGroupedCommaIsNotACSSNumber(t *testing.T) {
+	known := KnownFromBuiltins()
+	assert.NotEmpty(t, Lint(`<div style="width: [calc expr='1500' format='grouped']px">x</div>`, LintOptions{Known: known}))
+	assert.NotEmpty(t, Lint(`<div style="width: [calc expr='1500' format='grouped' thousands=',']px">x</div>`, LintOptions{Known: known}))
+	assert.Empty(t, Lint(`<div style="width: [calc expr='1500' format='grouped' thousands='none']px">x</div>`, LintOptions{Known: known}))
+}
+
+func TestCalcRawIsNotReportedAsUnescaped(t *testing.T) {
+	got := lintMessages(`<a title="[calc expr='1' format='currency' symbol='x' raw='true']">x</a>`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, `unknown attribute "raw" on [calc]`)
+	assert.NotContains(t, got, "raw=")
+}
+
+func TestIndexModeIgnoresLayoutLength(t *testing.T) {
+	got := lintMessages(`[each path="xs"][item index="true" format="date" unit="s" layout="`+strings.Repeat("2", 257)+`"][/each]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotContains(t, got, "longer than")
+}
+
+func TestMRQLValueFormatWithoutValueWarns(t *testing.T) {
+	known := KnownFromBuiltins()
+	got := lintMessages(`[mrql query="type = note" format="currency"]`, LintOptions{Known: known})
+	assert.Contains(t, got, `format="currency" has no effect without value=`)
+	for _, f := range []string{"table", "list", "compact", "custom"} {
+		assert.NotContains(t, lintMessages(`[mrql query="type = note" format="`+f+`"]`, LintOptions{Known: known}), "without value=", f)
+	}
+}

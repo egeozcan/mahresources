@@ -48,7 +48,8 @@ func numericSeparators(attrs map[string]string) bool {
 
 // calcEmitsText reports a [calc] whose output can hold more than a number:
 // letters, spaces or author text. Calc's own number, percent and plain
-// grouped output stays quiet, so numeric CSS keeps linting clean.
+// grouped output without a thousands separator stays quiet, so numeric CSS
+// keeps linting clean.
 func calcEmitsText(attrs map[string]string) bool {
 	format := strings.TrimSpace(attrs["format"])
 	switch format {
@@ -62,8 +63,11 @@ func calcEmitsText(attrs map[string]string) bool {
 	case "filesize":
 		return true // 2.0 KB: a space and letters
 	case "grouped":
+		// Grouping is the point, and 1,500 is not a CSS number: only no
+		// thousands separator and a numeric fallback stay numeric.
 		def := attrs["default"]
-		return !numericSeparators(attrs) || def != "" && !calcNumericString.MatchString(def)
+		t := attrText(formatSpec{Attrs: attrs}, "thousands", ",")
+		return !numericSeparators(attrs) || !(t == "" || t == "none") || def != "" && !calcNumericString.MatchString(def)
 	case "currency":
 		// Numeric only with no symbol (symbol="" drops even an unknown
 		// code's), numeric separators and a numeric fallback.
@@ -78,6 +82,10 @@ func calcEmitsText(attrs map[string]string) bool {
 	}
 	return isNewValueFormat(format)
 }
+
+// mrqlResultLayouts are the [mrql] format= values that name a result layout
+// (renderFlat); every other value renders the default one.
+var mrqlResultLayouts = map[string]bool{"table": true, "list": true, "compact": true, "custom": true}
 
 // epochUnits are the units a number read as a timestamp takes.
 var epochUnits = map[string]bool{"s": true, "ms": true}
@@ -130,6 +138,10 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 			for _, name := range names {
 				add(tk.start, tk.end, SeverityWarning, label+" "+name+"= has no effect without value=")
 			}
+			// A value format names no result layout: the default one renders.
+			if _, isValueFormat := valueFormatByName[format]; isValueFormat && !mrqlResultLayouts[format] {
+				add(tk.start, tk.end, SeverityWarning, label+` format="`+format+`" has no effect without value=; the result renders in the default layout`)
+			}
 			return
 		}
 	}
@@ -150,7 +162,8 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		layoutSet = false
 	}
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
-	if layout := tk.attrs["layout"]; tk.name != "calc" && active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
+	indexMode := tk.name == "item" && tk.attrs["index"] == "true" && !isNewValueFormat(format)
+	if layout := tk.attrs["layout"]; tk.name != "calc" && !indexMode && active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= is longer than "+itoa(maxAttrBytes)+" bytes, so a timestamp number ignores it")
 	}
 	if layout := tk.attrs["layout"]; len(layout) > maxAttrBytes && !isNewValueFormat(format) &&
@@ -162,7 +175,7 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	if format == "duration" && opt("style") == "clock" {
 		delete(active, "precision") // the clock always shows h:mm:ss
 	}
-	if tk.name == "item" && tk.attrs["index"] == "true" && !isNewValueFormat(format) {
+	if indexMode {
 		// The position takes only the new formats; everything else is inert.
 		if format != "" && known {
 			add(tk.start, tk.end, SeverityWarning, label+` format="`+format+`" has no effect with index="true"`)
