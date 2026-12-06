@@ -190,10 +190,10 @@ func (ctx *MahresourcesContext) coScores(target uint, co, background *suggestion
 		Select("sd.tag_id AS seed_id, COUNT(*) AS n").Group("sd.tag_id")
 	q := ctx.db.Table("(?) AS pairs", pairs).
 		Joins("JOIN (?) AS tot ON tot.seed_id = pairs.seed_id", totals).
+		// Narrowed to the tags the scoped pairs found: an unscoped seed join would also
+		// walk resources the caller cannot see, costing time that reveals them.
 		Joins("JOIN (?) AS bg ON bg.id = pairs.id", ctx.tagRates(target, background.owner, background.total, candidates,
-			// Unscoped is fine: it only narrows which tags the scoped rates count.
-			ctx.db.Table("resource_tags sx").Joins("JOIN resource_tags tx ON tx.resource_id = sx.resource_id").
-				Where("sx.tag_id IN ?", co.seeds).Select("tx.tag_id")))
+			ctx.db.Table("(?) AS seen", pairs).Select("seen.id")))
 	return ctx.rankScores(q, "pairs.id", "MAX("+associationExpr("pairs.k", "tot.n", "bg.p")+")", candidates)
 }
 
