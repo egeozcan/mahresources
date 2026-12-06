@@ -374,6 +374,15 @@ function valueOptionsFor(doc, attrName, schemaProvider, opener = () => '') {
     return attr.valueModeEnum;
   }
 
+  // unit= is shared: a length for duration (ms, s, min, h, d), a timestamp
+  // unit (s or ms) for every other format, as the renderer and lint read it.
+  if (attrName === 'unit' && attr && Array.isArray(attr.enum)) {
+    const format = (openerAttrs(opener()).format || '').trim();
+    if (format && format !== 'duration') {
+      return attr.enum.filter((u) => u === 's' || u === 'ms');
+    }
+  }
+
   // Closed enum from the registry (scope, format, boolean attrs, …).
   if (attr && Array.isArray(attr.enum) && attr.enum.length) {
     return attr.enum;

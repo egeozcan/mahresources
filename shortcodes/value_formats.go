@@ -1145,7 +1145,7 @@ func formatYesNo(v reflect.Value, s formatSpec) (string, bool) {
 	case reflect.Bool:
 		b = v.Bool()
 	case reflect.String:
-		if len(v.String()) > 64 {
+		if len(v.String()) > 64 || s.protected(v.String()) {
 			return "", false
 		}
 		switch strings.ToLower(strings.TrimSpace(v.String())) {
@@ -1302,10 +1302,12 @@ func truncateText(text string, length int, ellipsis string) string {
 			next, _ := utf8.DecodeRuneInString(text[len(trimmed):])
 			before := trimmed[:len(trimmed)-size]
 			switch {
-			case endsInLinker(trimmed) && unicode.IsLetter(nextBase(text[len(trimmed):])):
+			case endsInLinker(trimmed) && isConjunctConsonant(nextBase(text[len(trimmed):])):
 				trimmed = dropLastCluster(trimmed) // half a conjunct
 			case r == 0x200D && zwjJoins(before, next):
 				trimmed = dropLastCluster(trimmed) // a dangling joiner
+			case isRegionalIndicator(r) && isRegionalIndicator(next) && trailingRegionalIndicators(trimmed)%2 == 1:
+				trimmed = before // half a flag
 			}
 		}
 		if trimmed == out {
@@ -1348,14 +1350,40 @@ func nextBase(s string) rune {
 }
 
 // zwjJoins reports whether a ZWJ that follows before joins next into one
-// character. After a virama it joins only a letter (a conjunct, क्‍ष);
+// character. After a virama it joins only a conjunct consonant (क्‍ष);
 // before anything else it completes the character (Malayalam's legacy
-// chillu ന്‍). Any other ZWJ joins what follows (an emoji sequence).
+// chillu ന്‍, even before Latin text). Any other ZWJ joins what follows (an
+// emoji sequence).
 func zwjJoins(before string, next rune) bool {
 	if r, size := utf8.DecodeLastRuneInString(before); size > 0 && isVirama(r) {
-		return unicode.IsLetter(next)
+		return isConjunctConsonant(next)
 	}
 	return true
+}
+
+// isConjunctConsonant approximates Indic_Conjunct_Break=Consonant (UAX #29
+// GB9c): a letter of the six scripts the rule covers. A linker joins only
+// these, never a Latin letter.
+func isConjunctConsonant(r rune) bool {
+	return unicode.IsLetter(r) && unicode.In(r, unicode.Devanagari, unicode.Bengali, unicode.Gujarati,
+		unicode.Oriya, unicode.Telugu, unicode.Malayalam)
+}
+
+func isRegionalIndicator(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
+
+// trailingRegionalIndicators counts the regional indicators s ends with.
+// They pair from the start of the run, so an odd count ends half a flag.
+func trailingRegionalIndicators(s string) int {
+	n := 0
+	for s != "" {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if !isRegionalIndicator(r) {
+			break
+		}
+		n++
+		s = s[:len(s)-size]
+	}
+	return n
 }
 
 // dropLastCluster removes the last character of s with its extenders, and a

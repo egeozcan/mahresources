@@ -516,3 +516,24 @@ func TestCurrencyWithoutTextIsNumericForPlacementLint(t *testing.T) {
 	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='5' format='currency' thousands='none']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
 	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='5' format='currency' symbol='' thousands='none' point=',']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
 }
+
+// Round 10.
+
+func TestTruncateConjunctNeedsAnIndicConsonant(t *testing.T) {
+	// A chillu before Latin text is complete (GB9c joins only an InCB consonant).
+	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍abc", `format="truncate" length="5"`))
+	// A flag is two regional indicators: never cut between them.
+	assert.Equal(t, "…", metaInline(t, "🇮🇸 North", `format="truncate" length="1"`))
+	assert.Equal(t, "🇮🇸…", metaInline(t, "🇮🇸🇫🇷 x", `format="truncate" length="3"`))
+}
+
+func TestCurrencyWithGroupingIsTextForPlacementLint(t *testing.T) {
+	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='1500' format='currency' symbol='']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+func TestYesNoHonorsProtectedText(t *testing.T) {
+	reqCtx := WithProtectedText(context.Background(), func(s string) bool { return s == "true" })
+	raw, _ := json.Marshal(map[string]any{"v": "true"})
+	ctx := MetaShortcodeContext{EntityType: "note", EntityID: 1, Meta: raw}
+	assert.Equal(t, "true", Process(reqCtx, `[meta path="v" inline="true" format="yesno"]`, ctx, nil, nil))
+}

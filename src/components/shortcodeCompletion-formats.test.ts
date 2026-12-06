@@ -186,4 +186,13 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[mrql query='type = note' format="" value=&#9]`;
     expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
   });
+  it('offers only timestamp units outside duration', async () => {
+    const unitDocs = [{ name: 'meta', attrs: [{ name: 'format', type: 'enum', enum: ['unix', 'duration'] }, { name: 'unit', type: 'enum', enum: ['ms', 's', 'min', 'h', 'd'] }] }];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => unitDocs })));
+    let text = `[meta path="v" inline="true" format="unix" unit="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's']);
+    _resetDocsCache();
+    text = `[meta path="v" inline="true" format="duration" unit="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's', 'min', 'h', 'd']);
+  });
 });

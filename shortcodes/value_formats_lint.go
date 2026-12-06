@@ -69,7 +69,10 @@ func calcEmitsText(attrs map[string]string) bool {
 		spec := formatSpec{Attrs: attrs}
 		_, symbolSet := attrs["symbol"]
 		def := attrs["default"]
+		// Currency groups by default, and 1,500.00 is not a CSS number.
+		t := attrText(spec, "thousands", ",")
 		return !symbolSet || strings.TrimSpace(attrText(spec, "symbol", "x")) != "" || !numericSeparators(attrs) ||
+			!(t == "" || t == "none") ||
 			def != "" && !calcNumericString.MatchString(def)
 	}
 	return isNewValueFormat(format)

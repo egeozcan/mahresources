@@ -323,11 +323,11 @@ The shortcode never triggers database loads by design (list pages render many ca
 
 ### Formatting
 
-- `format="date"` → `2006-01-02`, `format="datetime"` → `2006-01-02 15:04`, `format="time"` → `15:04` for `time.Time` fields; non-time values pass through unchanged.
+- `format="date"` → `2006-01-02`, `format="datetime"` → `2006-01-02 15:04`, `format="time"` → `15:04` for `time.Time` fields. With `unit="s"` or `unit="ms"`, a number, or a text field holding one, is read as a Unix timestamp first. Other values pass through unchanged.
 - `layout="..."` applies a custom Go time layout and takes precedence over `date`, `datetime` and `time`.
 - `format="filesize"` humanizes integer byte counts (e.g. `1.5 KB`).
 - [Value formats](#value-formats) lists the other formats: Unix timestamps, relative times, durations, currency, plurals, text case, lists and more.
-- An unknown `format` value passes the text through unchanged (never an error); the linter warns about it.
+- An unknown `format` value is ignored (never an error): the value renders as with no format, so `layout` still applies to a time field. The linter warns about it.
 
 ### Examples
 
