@@ -148,4 +148,22 @@ describe('[mrql] format= mode follows the whole opener', () => {
     expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
     expect(performance.now() - started).toBeLessThan(500);
   });
+  it('ends the opener like the server when a quote never closes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note AND name = $label' format="" param-label=O'Reilly] value=count`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('bounds the look-ahead of an unfinished opener', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql format="` + 'x'.repeat(1 << 20);
+    const caret = text.indexOf('format="') + 8;
+    let total = 0;
+    const context = {
+      pos: caret,
+      state: { doc: { length: text.length }, sliceDoc: (from: number, to: number) => { if (from >= caret) total += to - from; return text.slice(from, to); } },
+    };
+    expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toEqual(['table', 'list', 'compact', 'custom']);
+    expect(total).toBeLessThanOrEqual(1 << 16);
+  });
 });

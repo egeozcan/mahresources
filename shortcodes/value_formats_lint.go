@@ -57,7 +57,8 @@ func calcEmitsText(attrs map[string]string) bool {
 		// default, and "none" or "" writes no separator.
 		spec := formatSpec{Attrs: attrs}
 		t := attrText(spec, "thousands", ",")
-		return !(t == "," || t == "" || t == "none") || attrText(spec, "point", ".") != "."
+		p := attrText(spec, "point", ".")
+		return !(t == "," || t == "" || t == "none") || !(p == "." || p == "")
 	}
 	return isNewValueFormat(format)
 }
@@ -101,7 +102,19 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		}
 	case "mrql":
 		if tk.attrs["value"] == "" {
-			return // format= is the result layout
+			// format= is the result layout; the value-format options do
+			// nothing there.
+			names := make([]string, 0, len(tk.attrs))
+			for name := range tk.attrs {
+				if _, isFormatAttr := valueFormatAttrs[name]; isFormatAttr && !ownAttrs["mrql"][name] {
+					names = append(names, name)
+				}
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				add(tk.start, tk.end, SeverityWarning, label+" "+name+"= has no effect without value=")
+			}
+			return
 		}
 	}
 	_, known := valueFormatByName[format]
@@ -118,6 +131,9 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		layoutSet = false
 	}
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
+	if layout := tk.attrs["layout"]; active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
+		add(tk.start, tk.end, SeverityWarning, label+" layout= is longer than "+itoa(maxAttrBytes)+" bytes, so a timestamp number ignores it")
+	}
 	if format == "duration" && opt("style") == "clock" {
 		delete(active, "precision") // the clock always shows h:mm:ss
 	}
@@ -147,7 +163,9 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 			continue
 		}
 		if !active[name] {
-			if known || format == "" {
+			// An unknown format still renders (the legacy path), so its
+			// inactive options are reported too; [calc] errors instead.
+			if known || format == "" || tk.name != "calc" {
 				add(tk.start, tk.end, SeverityWarning, label+" "+name+"= has no effect with "+shown)
 			}
 			continue

@@ -191,33 +191,61 @@ function attrOption(attr) {
   };
 }
 
-// openerRest is the text after the caret up to the end of the current opener
-// (the first ] outside quotes), so the whole opener's attributes are known.
-// openQuote is the quote the caret sits inside, if any.
+// openerRest is the text after the caret up to the end of the current opener,
+// so the whole opener's attributes are known. openQuote is the quote the caret
+// sits inside, if any.
+//
+// The server's opener pattern prefers a quoted run ("…" or '…') but treats a
+// quote that never closes as a plain character, and ends at the first ]
+// outside a quoted run. The look-ahead is bounded: an opener longer than
+// OPENER_LOOKAHEAD after the caret reads as if it ended there.
+const OPENER_LOOKAHEAD = 1 << 16;
+const OPENER_CHUNK = 4096;
 function openerRest(context, openQuote = null) {
-  // Read in chunks to the end of the document: the scan stops at the
-  // opener's own ], so a long query before value= still works, and text
-  // past a short opener is never copied.
-  const docLen = context.state.doc ? context.state.doc.length : context.pos + 65536;
-  const CHUNK = 4096;
+  const docLen = context.state.doc ? context.state.doc.length : context.pos + OPENER_LOOKAHEAD;
+  const end = Math.min(docLen, context.pos + OPENER_LOOKAHEAD);
+  // Read in chunks, so text past a short opener is never copied.
   let rest = '';
-  let quote = openQuote;
-  for (let from = context.pos; from < docLen; from += CHUNK) {
-    const chunk = context.state.sliceDoc(from, Math.min(from + CHUNK, docLen));
-    if (!chunk) break;
-    for (let i = 0; i < chunk.length; i++) {
-      const ch = chunk[i];
-      if (quote) {
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === ']') {
-        return rest + chunk.slice(0, i);
-      }
-    }
+  const grow = () => {
+    const from = context.pos + rest.length;
+    if (from >= end) return false;
+    const chunk = context.state.sliceDoc(from, Math.min(from + OPENER_CHUNK, end));
+    if (!chunk) return false;
     rest += chunk;
+    return true;
+  };
+  // A quote with no later match is plain text; once one is missing, every
+  // later quote of that kind is too.
+  const unclosed = { '"': false, "'": false };
+  const closer = (q, from) => {
+    if (unclosed[q]) return -1;
+    let at = rest.indexOf(q, from);
+    while (at < 0) {
+      const searched = rest.length;
+      if (!grow()) {
+        unclosed[q] = true;
+        return -1;
+      }
+      at = rest.indexOf(q, Math.max(from, searched));
+    }
+    return at;
+  };
+  let i = 0;
+  if (openQuote) {
+    const at = closer(openQuote, 0);
+    if (at >= 0) i = at + 1;
   }
-  return rest;
+  for (;;) {
+    if (i >= rest.length && !grow()) return rest;
+    const ch = rest[i];
+    if (ch === '"' || ch === "'") {
+      const at = closer(ch, i + 1);
+      if (at >= 0) i = at;
+    } else if (ch === ']') {
+      return rest.slice(0, i);
+    }
+    i++;
+  }
 }
 
 // decodeEntities decodes HTML character references with the browser's

@@ -365,3 +365,25 @@ func TestStoredHTML_RawShortcodeStillWorksOutsideUserContent(t *testing.T) {
 		require.True(t, found, "raw in an admin template's [lazy] body still renders raw: %v", deferred)
 	})
 }
+
+// Value formats in an authenticated Description: the body text expands with
+// the untrusted defaults (free-text options such as one= are ignored), and a
+// shortcode inside an href stays literal.
+func TestStoredHTML_AuthOn_ValueFormatsInDescription(t *testing.T) {
+	tc := setupAuthEnv(t)
+	text := `Up=[property path="Name" format="upper"] Count=[property path="ID" format="plural" one="photo"] ` +
+		`<a id="vf-link" href="[property path=&quot;Name&quot; format=&quot;upper&quot;]">l</a>`
+	f := newStoredXSSFixture(t, tc, text)
+
+	descPage := adminGet(t, tc, f, fmt.Sprintf("/note?id=%d", f.descNote.ID))
+	// The page also carries the raw Description (entity JSON, the edit
+	// textarea); check the rendered copy only.
+	start := strings.Index(descPage, "Up=XSS-DESC-NOTE")
+	require.GreaterOrEqual(t, start, 0, "a value format in Description text expands under auth")
+	end := strings.Index(descPage[start:], "</p>")
+	require.Greater(t, end, 0)
+	rendered := descPage[start : start+end]
+	require.Contains(t, rendered, fmt.Sprintf("Count=%d <a", f.descNote.ID), "plural ignores one= in an untrusted source: the bare count")
+	require.NotContains(t, rendered, "photo")
+	require.Contains(t, rendered, `href="&#91;property path=&quot;Name&quot; format=&quot;upper&quot;&#93;"`, "a shortcode in an href stays literal")
+}

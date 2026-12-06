@@ -15,6 +15,8 @@ import (
 	_ "time/tzdata" // tz= must work in the Alpine image, which ships no zoneinfo
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Value formats are the format= vocabulary of the shortcodes that emit one bare
@@ -172,7 +174,7 @@ var valueFormatAttrs = map[string]valueFormatAttr{
 	"unit": {Name: "unit", Type: "enum", Enum: []string{"ms", "s", "min", "h", "d"},
 		Description: "Unit of a number. As a timestamp (unix, relative, age; date/datetime/time only when set) s (default) or ms. As a length (duration) ms, s (default), min, h or d. An invalid unit leaves the value unchanged."},
 	"tz": {Name: "tz", Type: "string", MaxRunes: 64,
-		Description: "IANA time zone, e.g. Europe/Berlin, to show an instant in. Defaults to the value's own zone, or UTC for a timestamp number or a string without an offset. An unknown zone is ignored."},
+		Description: "IANA time zone, e.g. Europe/Berlin, to show an instant in. Defaults to the value's own zone, or UTC for a timestamp number or a string without an offset; age takes an instant's date in UTC unless tz is set, and never moves a date-only value. An unknown zone is ignored."},
 	"decimals": {Name: "decimals", Type: "number", Min: 0, Max: 10,
 		Description: "Fraction digits, 0 to 10, rounded half away from zero."},
 	"thousands": {Name: "thousands", Type: "string", Default: ",", MaxRunes: 4, FreeText: true,
@@ -196,13 +198,13 @@ var valueFormatAttrs = map[string]valueFormatAttr{
 	"zero": {Name: "zero", Type: "string", MaxRunes: 128, FreeText: true,
 		Description: "Whole text for a count of 0, e.g. No photos. Unset, 0 renders as 0 photos."},
 	"width": {Name: "width", Type: "number", Default: "2", Min: 1, Max: 64,
-		Description: "Minimum number of digits; shorter numbers get leading zeros."},
+		Description: "Minimum number of digits, 1 to 64 (outside that, the default 2); shorter numbers get leading zeros."},
 	"yes": {Name: "yes", Type: "string", Default: "Yes", MaxRunes: 64,
 		Description: "Text for true."},
 	"no": {Name: "no", Type: "string", Default: "No", MaxRunes: 64,
 		Description: "Text for false."},
 	"length": {Name: "length", Type: "number", Default: "50", Min: 1, Max: 1000,
-		Description: "Maximum length in characters, not counting the ellipsis."},
+		Description: "Maximum length in characters, 1 to 1000 (outside that, the default 50), not counting the ellipsis."},
 	"ellipsis": {Name: "ellipsis", Type: "string", Default: "…", MaxRunes: 8,
 		Description: "Text appended to a cut value. May be empty."},
 	"max": {Name: "max", Type: "number", Min: 1, Max: 100,
@@ -340,6 +342,26 @@ func loadZone(name string, pass *zoneLookups) (loc *time.Location, ok, checked b
 
 // zoneLoader is time.LoadLocation; tests count its calls.
 var zoneLoader = time.LoadLocation
+
+// isDateOnly reports a YYYY-MM-DD string, a civil date with no time or zone.
+func isDateOnly(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) != 10 {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
+// epochLayout is layout= for a number read as a timestamp, a path the new
+// formats added: like their other options, one over maxAttrBytes is unset.
+// A typed time keeps the legacy, unbounded layout.
+func (s formatSpec) epochLayout() string {
+	if len(s.Layout) > maxAttrBytes {
+		return ""
+	}
+	return s.Layout
+}
 
 func (s formatSpec) inZone(t time.Time) time.Time {
 	if loc, ok, _ := loadZone(s.attr("tz"), s.zones); ok {
@@ -692,7 +714,7 @@ func applyValueFormat(v reflect.Value, s formatSpec) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return formatTimeValue(s.inZone(t), "datetime", s.Layout), true
+		return formatTimeValue(s.inZone(t), "datetime", s.epochLayout()), true
 	case "relative":
 		t, _, ok := timeInput(v, s, true)
 		if !ok {
@@ -1164,7 +1186,7 @@ func formatScalarText(v reflect.Value) (string, bool) {
 	switch v.Kind() {
 	case reflect.String, reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64:
 		return formatFieldValue(v), true
 	}
@@ -1275,7 +1297,7 @@ func truncateText(text string, length int, ellipsis string) string {
 		trimmed := strings.TrimRightFunc(out, func(r rune) bool {
 			return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
 		})
-		if r, _ := utf8.DecodeLastRuneInString(trimmed); trimmed != "" && r == 0x200D {
+		if r, size := utf8.DecodeLastRuneInString(trimmed); trimmed != "" && r == 0x200D && !afterVirama(trimmed[:len(trimmed)-size]) {
 			trimmed = dropLastCluster(trimmed)
 		}
 		if trimmed == out {
@@ -1284,6 +1306,14 @@ func truncateText(text string, length int, ellipsis string) string {
 		out = trimmed
 	}
 	return out + ellipsis
+}
+
+// afterVirama reports s ending in a virama (canonical combining class 9). A
+// ZWJ after one completes a character (Malayalam's legacy chillu ന്‍), so it
+// is not a dangling joiner.
+func afterVirama(s string) bool {
+	r, size := utf8.DecodeLastRuneInString(s)
+	return size > 0 && norm.NFC.PropertiesString(string(r)).CCC() == 9
 }
 
 // dropLastCluster removes the last character of s with its extenders, and a

@@ -174,7 +174,7 @@ func formatPropertyValue(v reflect.Value, spec formatSpec) string {
 	if spec.attr("unit") != "" && (spec.Format == "date" || spec.Format == "datetime" || spec.Format == "time" || spec.Layout != "") {
 		if n, ok := formatNumber(concrete); ok {
 			if t, ok := epochTime(n, spec.attr("unit")); ok {
-				return formatTimeValue(spec.inZone(t), spec.Format, spec.Layout)
+				return formatTimeValue(spec.inZone(t), spec.Format, spec.epochLayout())
 			}
 			// Asked to read it as a timestamp and it is not one (a bad unit, a
 			// year past 9999): the number renders unchanged, never through
@@ -329,7 +329,12 @@ func formatJSONScalar(v any, spec formatSpec) string {
 	format := spec.Format
 	if s, ok := v.(string); ok && (format == "date" || format == "datetime" || format == "time" || (spec.Layout != "" && !isNewValueFormat(format))) {
 		if t, ok := spec.parseTime(s); ok {
-			return formatTimeValue(spec.inZone(t), format, spec.Layout)
+			// A date-only string is a civil date, not an instant: tz= must
+			// not move it to another day.
+			if !isDateOnly(s) {
+				t = spec.inZone(t)
+			}
+			return formatTimeValue(t, format, spec.Layout)
 		}
 	}
 	return formatPropertyValue(reflect.ValueOf(v), spec)

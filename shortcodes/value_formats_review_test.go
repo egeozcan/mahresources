@@ -368,3 +368,101 @@ func TestDurationZeroPerStyle(t *testing.T) {
 	assert.Equal(t, "0 milliseconds", metaInline(t, 0, `format="duration" style="long"`))
 	assert.Equal(t, "0:00", metaInline(t, 0, `format="duration" style="clock"`))
 }
+
+// Round 7.
+
+func TestMrqlLayoutModeFlagsValueOptions(t *testing.T) {
+	got := lintMessages(`[mrql query="type = note" format="table" code="EUR"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "code= has no effect without value=")
+}
+
+func TestTzKeepsADateOnlyString(t *testing.T) {
+	assert.Equal(t, "2024-12-06", metaInline(t, "2024-12-06", `format="date" tz="America/New_York"`))
+	assert.Equal(t, "Dec 6, 2024", metaInline(t, "2024-12-06", `layout="Jan 2, 2006" tz="America/New_York"`))
+	assert.Equal(t, "2024-12-05", metaInline(t, "2024-12-06T03:00:00Z", `format="date" tz="America/New_York"`))
+}
+
+func TestTruncateKeepsAChilluEndingInZWJ(t *testing.T) {
+	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍ എത്തിയിരുന്നു", `format="truncate" length="5"`))
+	// An emoji sequence cut after its joiner still drops the dangling part.
+	assert.Equal(t, "ab…", metaInline(t, "ab 👨‍👩‍👧 family", `format="truncate" length="4"`))
+}
+
+func TestEpochLayoutIsBounded(t *testing.T) {
+	long := strings.Repeat("3", 4096)
+	assert.Equal(t, "1970-01-01 12:00", metaInline(t, 43200, `format="unix" layout="`+long+`"`))
+	assert.Equal(t, "1970-01-01", metaInline(t, 43200, `format="date" unit="s" layout="`+long+`"`))
+	got := lintMessages(`[meta path="v" inline="true" format="unix" layout="`+long+`"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "layout= is longer than")
+}
+
+func TestGroupedEmptyPointIsNumeric(t *testing.T) {
+	assert.Empty(t, lintMessages(`<div style="width: [calc expr='1.2' format='grouped' thousands='none' point='']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+func TestUnknownFormatStillFlagsInactiveOptions(t *testing.T) {
+	got := lintMessages(`[property path="CreatedAt" format="bogus" layout="2006" code="EUR"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "code= has no effect")
+}
+
+type uintptrCarrier struct {
+	P    uintptr
+	List []uintptr
+}
+
+func TestUintptrIsAScalarText(t *testing.T) {
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: uintptrCarrier{P: 1200, List: []uintptr{1, 2}}}
+	run := func(sc string) string { return Process(context.Background(), sc, ctx, nil, nil) }
+	assert.Equal(t, "1…", run(`[property path="P" format="truncate" length="1"]`))
+	assert.Equal(t, "1, 2", run(`[property path="List" format="list" default="none"]`))
+}
+
+func TestOutOfRangeWidthAndLengthUseDefaults(t *testing.T) {
+	assert.Equal(t, "07", metaInline(t, 7, `format="pad" width="65"`))
+	assert.Equal(t, strings.Repeat("a", 50)+"…", metaInline(t, strings.Repeat("a", 60), `format="truncate" length="1001"`))
+	assert.Equal(t, "10000000000000000000", metaInline(t, "10000000000000000000", `format="percent"`))
+}
+
+func TestDateOnlyStringNeverMovesWithTz(t *testing.T) {
+	assert.Equal(t, "2024-12-06", metaInline(t, "2024-12-06", `format="date" tz="Pacific/Kiritimati"`))
+}
+
+// Round 7: with the shared cache full, a render still loads at most
+// zoneLookupsPerPass distinct zones, and the next one is ignored.
+func TestZoneBudgetWithFullCache(t *testing.T) {
+	zoneMu.Lock()
+	saved := zoneCache
+	full := make(map[string]*time.Location, zoneCacheMax)
+	for i := 0; i < zoneCacheMax; i++ {
+		full[fmt.Sprintf("Filler/Zone%d", i)] = time.UTC
+	}
+	zoneCache = full
+	zoneMu.Unlock()
+	oldLoader := zoneLoader
+	calls := 0
+	zoneLoader = func(string) (*time.Location, error) {
+		calls++
+		return time.FixedZone("Plus1", 3600), nil
+	}
+	t.Cleanup(func() {
+		zoneLoader = oldLoader
+		zoneMu.Lock()
+		zoneCache = saved
+		zoneMu.Unlock()
+	})
+
+	e := formatEntity{CreatedAt: time.Date(2026, 2, 27, 12, 0, 0, 0, time.UTC)}
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: e}
+	var src strings.Builder
+	for i := 0; i <= zoneLookupsPerPass; i++ {
+		fmt.Fprintf(&src, `[property path="CreatedAt" format="time" tz="Test/Zone%c"]|`, 'a'+i)
+	}
+	got := strings.Split(strings.TrimSuffix(Process(context.Background(), src.String(), ctx, nil, nil), "|"), "|")
+	assert.Equal(t, zoneLookupsPerPass, calls)
+	assert.Len(t, got, zoneLookupsPerPass+1)
+	for i := 0; i < zoneLookupsPerPass; i++ {
+		assert.Equal(t, "13:00", got[i])
+	}
+	assert.Equal(t, "12:00", got[zoneLookupsPerPass])
+	assert.Len(t, zoneCache, zoneCacheMax, "a full cache does not grow")
+}
