@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"gorm.io/gorm/logger"
 	"math"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -320,15 +319,16 @@ func (r *suggestionQueryRecorder) Trace(_ context.Context, _ time.Time, sql func
 	r.queries = append(r.queries, query)
 }
 
-// explainSuggestionCounts checks the plan of every tag-aggregating query: none
-// scans resources, and a per-seed query probes sd by both key columns. Left to
-// choose, SQLite nests a scan of resource_tags inside every seed row instead,
-// which took minutes at 10000 seed matches. It returns each plan for logging.
+// explainSuggestionCounts checks the plan of every per-seed query: the seeds
+// drive through the tag index, each seed resource's tags are read through
+// idx_resource_tags_resource_tag, and neither resource_tags nor resources is
+// scanned. Without that index SQLite nests a scan of resource_tags inside every
+// seed row, which took minutes at 10000 seed matches. It returns each plan.
 func explainSuggestionCounts(t *testing.T, db *gorm.DB, queries []string) []string {
 	t.Helper()
 	var plans []string
 	for _, query := range queries {
-		if !strings.Contains(query, "resource_tags st") {
+		if !strings.Contains(query, "JOIN resource_tags st") {
 			continue
 		}
 		var plan []struct{ Detail string }
@@ -339,16 +339,9 @@ func explainSuggestionCounts(t *testing.T, db *gorm.DB, queries []string) []stri
 		}
 		joined := strings.Join(details, "\n")
 		require.NotContains(t, joined, "SCAN resources")
-		if strings.Contains(query, "resource_tags sd") {
-			require.Regexp(t, `SEARCH sd USING (COVERING )?INDEX .*\(tag_id=\? AND resource_id=\?\)`, joined)
-			require.NotContains(t, joined, "SCAN sd")
-			// st drives: its pass precedes the sd probe nested inside it.
-			st := regexp.MustCompile(`(SCAN|SEARCH) st\b`).FindStringIndex(joined)
-			require.NotNil(t, st)
-			require.Less(t, st[0], strings.Index(joined, "SEARCH sd"), "resource_tags st must drive the per-seed join")
-		} else {
-			require.Regexp(t, `SEARCH st USING (COVERING )?INDEX .*\(tag_id=\?\)`, joined)
-		}
+		require.NotRegexp(t, `SCAN (st|sd)\b`, joined)
+		require.Regexp(t, `SEARCH sd USING (COVERING )?INDEX \S+ \(tag_id=\?\)`, joined)
+		require.Regexp(t, `SEARCH st USING COVERING INDEX idx_resource_tags_resource_tag \(resource_id=\?\)`, joined)
 		plans = append(plans, joined)
 	}
 	return plans

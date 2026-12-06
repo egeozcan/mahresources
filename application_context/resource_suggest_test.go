@@ -38,6 +38,11 @@ func newSuggestTestContext(t *testing.T) *MahresourcesContext {
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	// Production builds this index before serving on SQLite; the suggestion
+	// queries are planned around it.
+	if err := models.EnsureResourceTagIndexes(db); err != nil {
+		t.Fatalf("resource tag indexes: %v", err)
+	}
 	sqlDB, _ := db.DB()
 	roDB := sqlx.NewDb(sqlDB, "sqlite3")
 	return NewMahresourcesContext(afero.NewMemMapFs(), db, roDB, &MahresourcesConfig{DbType: constants.DbTypeSqlite})

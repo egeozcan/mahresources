@@ -830,6 +830,20 @@ func main() {
 		return
 	}
 
+	// resource_tags' resource_id-leading index: CONCURRENTLY beside the server on
+	// PostgreSQL, one build at a time with the others; before serving on SQLite.
+	// Until it exists, reading a resource's tags scans the join table.
+	if db.Dialector.Name() == "postgres" {
+		resourceIndexBuilds = append(resourceIndexBuilds, func() {
+			ensureIndexesUntilBuilt("resource tag indexes", oneResourceIndexBuildAtATime(func() error {
+				return models.EnsureResourceTagIndexesOnOwnConnection(context.Config.DbDsn)
+			}), jobFilterIndexRetryInterval)
+		})
+	} else if err := models.EnsureResourceTagIndexes(db); err != nil {
+		fail("Error when creating resource tag indexes: %v", err)
+		return
+	}
+
 	// The Near tier's neighbour query reads each similarity pair direction by its
 	// effective distance. CONCURRENTLY and beside the server on Postgres; on SQLite
 	// one table scan under the writer lock, before any request is served.

@@ -41,6 +41,22 @@ got the same group-popular tags.
 - [x] SQLite and Postgres API tests, full Go suite, browser and CLI E2E.
 - [x] `docs-site/docs/api/resources.md` describes the formula, cutoff and limits.
 
+## Follow-up: resource_tags index
+
+- [x] `idx_resource_tags_resource_tag ON resource_tags (resource_id, tag_id)`, a
+  planned index set (`models/job_filter_indexes.go`): CONCURRENTLY beside the server
+  on Postgres under the resource-table build lock, before serving on SQLite.
+- [x] Suggestion queries unpinned: the seeds drive through the tag index and each
+  seed resource's tags come through the new index; background rates are counted
+  only for the tags seen with a seed or in the group; population counts use an
+  indexed `EXISTS` again.
+- [x] Timings at 100 000 resources and 20 000 tags (best of three, SQLite): a seed on
+  10 000 resources 30 ms, a seed on 5 resources 10 ms, an untagged resource in a
+  20-resource group 10 ms; about 40 to 46 ms each with the index but pinned
+  queries, about 120 ms before the index. The remaining 10 ms is counting the
+  library's tagged resources.
+- [x] Plan guard asserts the indexed shape and fails without the index.
+
 ## Review
 
 Three pi review rounds. Fixed: count-based shortlists, a failed group shortlist
@@ -55,10 +71,6 @@ Accepted and open:
   the suggestions recover it). The 0.75 discount and max-over-seeds are judgment calls.
 - Per-source shortlists are an approximation; a tag outside both and without a
   similar-resource match is never suggested even if its blended score would place it.
-- Cost is linear in `resource_tags` per request (about 120 ms at 110 000 rows, up
-  from about 70 ms), because there is no `resource_id` index. Adding one would let
-  small seeds and groups drive their own queries; it is a schema change left to
-  the user.
 - The subtree allow-list is bound three times in the co-occurrence statement, so a
   scoped principal over roughly 10 000 groups exceeds SQLite's bind limit and loses
   that signal. Inline binding of the allow-list is the codebase-wide pattern.

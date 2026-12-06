@@ -69,10 +69,10 @@ func (ctx *MahresourcesContext) suggestionResources(target uint, owner *uint, se
 		// when a small seed set matches only a fraction of a large library.
 		db = db.Where("resources.id IN (SELECT resource_id FROM resource_tags WHERE tag_id IN ?)", seeds)
 	} else {
-		// Uncorrelated: resource_tags is keyed (tag_id, resource_id) with no
-		// resource_id-leading index, so a correlated EXISTS can rescan the whole
-		// join table for every candidate resource.
-		db = db.Where("resources.id IN (SELECT resource_id FROM resource_tags)")
+		// One probe of idx_resource_tags_resource_tag per resource, so a small owner
+		// group costs its own size. Without that index SQLite rescans the join table
+		// per resource; Postgres plans EXISTS as a semi-join and needs no index.
+		db = db.Where("EXISTS (SELECT 1 FROM resource_tags WHERE resource_tags.resource_id = resources.id)")
 	}
 	return db
 }
@@ -113,13 +113,16 @@ func (ctx *MahresourcesContext) suggestionStep(step func() error) error {
 }
 
 // tagRates aggregates, per tag, the usage count c and the rate p within a
-// population of total tagged resources. resource_tags drives so the resources
-// probe is by primary key; candidates narrow it to the tag index.
-func (ctx *MahresourcesContext) tagRates(target uint, owner *uint, total int64, candidates []uint) *gorm.DB {
+// population of total tagged resources. candidates, or else among (a subquery
+// of tag ids), narrows it to the tags that can matter, so a small seed or group
+// reads those tags through the tag index instead of every tag in the population.
+func (ctx *MahresourcesContext) tagRates(target uint, owner *uint, total int64, candidates []uint, among *gorm.DB) *gorm.DB {
 	db := ctx.suggestionScope(ctx.db.Table("resource_tags bt").
-		Joins("CROSS JOIN resources").Where("resources.id = bt.resource_id"), target, owner)
+		Joins("JOIN resources ON resources.id = bt.resource_id"), target, owner)
 	if candidates != nil {
 		db = db.Where("bt.tag_id IN ?", candidates)
+	} else if among != nil {
+		db = db.Where("bt.tag_id IN (?)", among)
 	}
 	return db.Select(fmt.Sprintf("bt.tag_id AS id, COUNT(*) AS c, CAST(COUNT(*) AS DOUBLE PRECISION) / %d AS p", total)).
 		Group("bt.tag_id")
@@ -167,14 +170,13 @@ func (ctx *MahresourcesContext) rankScores(q *gorm.DB, idCol, expr string, candi
 // the background population. Pair counts and seed totals come from one statement,
 // so hits never exceed their evidence. Only tags seen with a seed are scored.
 func (ctx *MahresourcesContext) coScores(target uint, co, background *suggestionPopulation, excluded, candidates []uint) ([]tagScore, error) {
-	// resource_tags has no resource_id-leading index, so st must drive and sd be
-	// probed by both key columns. Left to choose, SQLite nests a scan of st inside
-	// every seed row (minutes at 10k seed matches); CROSS JOIN pins the order in
-	// SQLite and is an ordinary join elsewhere.
-	pairs := ctx.suggestionScope(ctx.db.Table("resource_tags st").
-		Joins("JOIN resources ON resources.id = st.resource_id").
-		Joins("CROSS JOIN resource_tags sd"), target, co.owner).
-		Where("sd.resource_id = st.resource_id AND sd.tag_id IN ?", co.seeds)
+	// The seeds drive: their resources through the tag index, then each resource's
+	// tags through idx_resource_tags_resource_tag. Without that index SQLite nests
+	// a scan of the join table inside every seed row (minutes at 10k seed matches).
+	pairs := ctx.suggestionScope(ctx.db.Table("resource_tags sd").
+		Joins("JOIN resources ON resources.id = sd.resource_id").
+		Joins("JOIN resource_tags st ON st.resource_id = sd.resource_id"), target, co.owner).
+		Where("sd.tag_id IN ?", co.seeds)
 	if len(excluded) > 0 {
 		pairs = pairs.Where("st.tag_id NOT IN ?", excluded)
 	}
@@ -188,19 +190,24 @@ func (ctx *MahresourcesContext) coScores(target uint, co, background *suggestion
 		Select("sd.tag_id AS seed_id, COUNT(*) AS n").Group("sd.tag_id")
 	q := ctx.db.Table("(?) AS pairs", pairs).
 		Joins("JOIN (?) AS tot ON tot.seed_id = pairs.seed_id", totals).
-		Joins("JOIN (?) AS bg ON bg.id = pairs.id", ctx.tagRates(target, background.owner, background.total, candidates))
+		Joins("JOIN (?) AS bg ON bg.id = pairs.id", ctx.tagRates(target, background.owner, background.total, candidates,
+			// Unscoped is fine: it only narrows which tags the scoped rates count.
+			ctx.db.Table("resource_tags sx").Joins("JOIN resource_tags tx ON tx.resource_id = sx.resource_id").
+				Where("sx.tag_id IN ?", co.seeds).Select("tx.tag_id")))
 	return ctx.rankScores(q, "pairs.id", "MAX("+associationExpr("pairs.k", "tot.n", "bg.p")+")", candidates)
 }
 
 // groupScores scores each tag the owner group uses by its association with the
 // group, against the library.
 func (ctx *MahresourcesContext) groupScores(target uint, group, library *suggestionPopulation, excluded, candidates []uint) ([]tagScore, error) {
-	inGroup := ctx.tagRates(target, group.owner, group.total, candidates)
+	inGroup := ctx.tagRates(target, group.owner, group.total, candidates, nil)
 	if len(excluded) > 0 {
 		inGroup = inGroup.Where("bt.tag_id NOT IN ?", excluded)
 	}
 	q := ctx.db.Table("(?) AS g", inGroup).
-		Joins("JOIN (?) AS lib ON lib.id = g.id", ctx.tagRates(target, nil, library.total, candidates))
+		Joins("JOIN (?) AS lib ON lib.id = g.id", ctx.tagRates(target, nil, library.total, candidates,
+			ctx.db.Table("resource_tags gx").Joins("JOIN resources rx ON rx.id = gx.resource_id").
+				Where("rx.owner_id = ?", *group.owner).Select("gx.tag_id")))
 	// MAX over a single row per id keeps the expression legal under GROUP BY.
 	expr := "MAX(" + associationExpr("g.c", fmt.Sprint(group.total), "lib.p") + ")"
 	return ctx.rankScores(q, "g.id", expr, candidates)

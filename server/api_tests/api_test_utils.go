@@ -192,6 +192,9 @@ func setupTestEnvOn(t *testing.T, db *gorm.DB, mutate func(*application_context.
 	if err := models.EnsureSimilarityDistanceIndexes(db); err != nil {
 		t.Fatalf("Failed to create similarity distance indexes: %v", err)
 	}
+	if err := models.EnsureResourceTagIndexes(db); err != nil {
+		t.Fatalf("Failed to create resource tag indexes: %v", err)
+	}
 
 	seed.AddInitialData(db)
 

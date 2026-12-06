@@ -24,6 +24,7 @@ var ThumbFileSuffix = ".thumbnail.jpg"
 // the [adjacent] sibling navigation indexes ("MRFTSSMP", the value the FTS
 // prefix build used alone before). Two such builds on one table from different
 // servers deadlock rather than wait for each other, so they share this lock.
+// The resource_tags index build takes it too, so two servers never build it at once.
 const ResourceTableIndexBuildLockKey = int64(0x4D52465453534D50)
 
 // SimilarityDuplicateMaxDistance is the largest perceptual distance that counts

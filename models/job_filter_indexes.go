@@ -380,6 +380,34 @@ func EnsureSiblingNavIndexesOnOwnConnection(dsn string) error {
 	return onOwnConnection(dsn, "sibling navigation index", EnsureSiblingNavIndexes)
 }
 
+// resourceTagIndexes give resource_tags a resource_id-leading index. Its primary
+// key is (tag_id, resource_id), so reading one resource's tags, or joining from a
+// resource to its tags, otherwise scans the whole join table: the tag preload on
+// every resource read, and the suggested-tag co-occurrence and group counts.
+var resourceTagIndexes = []plannedIndex{
+	{"idx_resource_tags_resource_tag", "resource_tags", "resource_id, tag_id"},
+}
+
+// resourceTagIndexLockKey is the PostgreSQL advisory lock one server holds while
+// it builds resourceTagIndexes. A build on resource_tags conflicts with none on
+// the resources table, but taking that lock keeps two servers from building the
+// same index at once and needs no lock of its own.
+const resourceTagIndexLockKey = constants.ResourceTableIndexBuildLockKey
+
+// EnsureResourceTagIndexes creates the resource_tags indexes that are missing,
+// the way EnsureJobFilterIndexes does: CONCURRENTLY on PostgreSQL, so a build on
+// a large join table does not block tagging, and before serving on SQLite.
+func EnsureResourceTagIndexes(db *gorm.DB) error {
+	return ensurePlannedIndexes(db, "resource tag indexes", resourceTagIndexLockKey, resourceTagIndexes)
+}
+
+// EnsureResourceTagIndexesOnOwnConnection is EnsureResourceTagIndexes on
+// PostgreSQL through a one-connection handle of its own, for the reason
+// EnsureJobFilterIndexesOnOwnConnection gives.
+func EnsureResourceTagIndexesOnOwnConnection(dsn string) error {
+	return onOwnConnection(dsn, "resource tag index", EnsureResourceTagIndexes)
+}
+
 func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 	var found []struct {
 		Valid     bool
