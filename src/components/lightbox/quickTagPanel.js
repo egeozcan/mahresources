@@ -1099,12 +1099,12 @@ export const quickTagPanelMethods = {
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     if (this.isCollectionSlot(idx)) {
       this.openCollection(idx);
-      // Focus resting on another slot's controls (its button, Add tags, Clear) or in the drawer
-      // just replaced (which stays in the DOM when the new slot shares its row) would make
-      // Enter activate that control rather than apply this collection, so it moves to the
-      // slot just opened.
+      // Enter applies the open collection only while focus is on no other control: a focused
+      // button or link takes Enter itself (another slot, Clear, the drawer just replaced,
+      // which stays in the DOM when the new slot shares its row, or the panel's Close). So
+      // focus on one moves to the slot just opened.
       const focused = typeof document !== 'undefined' ? document.activeElement : null;
-      if (focused?.closest?.('[data-quick-slot-cell], [data-collection-drawer]')) {
+      if (focused?.closest?.('button, a[href], [role="button"]')) {
         focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${idx}"]`));
       }
     } else {
