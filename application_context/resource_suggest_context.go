@@ -122,9 +122,11 @@ func (ctx *MahresourcesContext) rankScores(q *gorm.DB, idCol, expr string, candi
 	if candidates != nil {
 		q = q.Where(idCol+" IN ?", candidates)
 	} else {
-		name := "name"
+		// The aggregate, not the alias: Postgres resolves a bare name in an ORDER BY
+		// expression to the ungrouped input column.
+		name := "MIN(tn.name)"
 		if ctx.db.Dialector.Name() == "postgres" {
-			name = `name COLLATE "C"`
+			name += ` COLLATE "C"`
 		}
 		q = q.Having(fmt.Sprintf("%s > %g", expr, suggestedTagMinScore)).
 			Order("score DESC, " + name + " ASC, " + idCol + " ASC").Limit(suggestedTagsSourceLimit)
@@ -174,6 +176,112 @@ func (ctx *MahresourcesContext) groupScores(target uint, group, library *suggest
 	// MAX over a single row per id keeps the expression legal under GROUP BY.
 	expr := "MAX(" + associationExpr("g.c", fmt.Sprint(group.total), "lib.p") + ")"
 	return ctx.rankScores(q, "g.id", expr, candidates)
+}
+
+// scoreAssociations adds the co-occurrence and group signals to the candidates.
+// Each source shortlists its best scores, then scores every candidate, so a
+// candidate receives every source's contribution. A source that fails at either
+// step contributes nothing; none widens scope on failure.
+func (ctx *MahresourcesContext) scoreAssociations(target uint, owner *uint, seedIDs []uint, ensure func(uint, string) *suggestAccumulator, acc map[uint]*suggestAccumulator) {
+	// Populations: the library (every accessible tagged resource), the exact owner
+	// group, and the co-occurrence population. Co-occurrence stays in the owner
+	// group when it has local support, with the group as its background; on
+	// fallback (or ownerless) both widen to the library.
+	var library, group, co *suggestionPopulation
+	if owner != nil || len(seedIDs) > 0 {
+		if pop, err := ctx.suggestionPopulation(target, nil, nil); err == nil {
+			library = pop
+		}
+	}
+	if owner != nil {
+		if pop, err := ctx.suggestionPopulation(target, owner, nil); err == nil {
+			group = pop
+		}
+	}
+	coLocal := false
+	if len(seedIDs) > 0 {
+		pop, err := ctx.suggestionPopulation(target, owner, seedIDs)
+		coLocal = owner != nil
+		// An error must not widen scope: fallback requires a successful local count.
+		if err == nil && owner != nil && pop.total < suggestedTagLocalSupport {
+			pop, err = ctx.suggestionPopulation(target, nil, seedIDs)
+			coLocal = false
+		}
+		if err == nil {
+			co = pop
+		}
+	}
+	coBackground := library
+	if coLocal {
+		coBackground = group
+	}
+	type source struct {
+		score  func(candidates []uint) ([]tagScore, error)
+		assign func(a *suggestAccumulator, score float64)
+	}
+	var sources []source
+	if group != nil && library != nil && group.total > 0 {
+		sources = append(sources, source{
+			score:  func(c []uint) ([]tagScore, error) { return ctx.groupScores(target, group, library, seedIDs, c) },
+			assign: func(a *suggestAccumulator, s float64) { a.group = s },
+		})
+	}
+	if co != nil && coBackground != nil && co.total > 0 {
+		sources = append(sources, source{
+			score:  func(c []uint) ([]tagScore, error) { return ctx.coScores(target, co, coBackground, seedIDs, c) },
+			assign: func(a *suggestAccumulator, s float64) { a.co = s },
+		})
+	}
+
+	// Shortlists stay provisional until each source scores the whole candidate
+	// set: a source whose shortlist or fill-in fails contributes nothing at all.
+	candidates := make(map[uint]struct{}, len(acc))
+	for id := range acc {
+		candidates[id] = struct{}{}
+	}
+	shortlists := make([][]tagScore, len(sources))
+	for i, src := range sources {
+		rows, err := src.score(nil)
+		if err != nil {
+			sources[i].score = nil
+			continue
+		}
+		shortlists[i] = rows
+		for _, r := range rows {
+			candidates[r.ID] = struct{}{}
+		}
+	}
+	for i, src := range sources {
+		if src.score == nil {
+			continue
+		}
+		scored := make(map[uint]tagScore, len(shortlists[i]))
+		for _, r := range shortlists[i] {
+			scored[r.ID] = r
+		}
+		var rest []uint
+		for id := range candidates {
+			if _, ok := scored[id]; !ok {
+				rest = append(rest, id)
+			}
+		}
+		if len(rest) > 0 {
+			sort.Slice(rest, func(a, b int) bool { return rest[a] < rest[b] })
+			rows, err := src.score(rest)
+			if err != nil {
+				continue
+			}
+			for _, r := range rows {
+				scored[r.ID] = r
+			}
+		}
+		for _, r := range scored {
+			if r.Score > suggestedTagMinScore {
+				src.assign(ensure(r.ID, r.Name), r.Score)
+			}
+		}
+	}
+
 }
 
 // GetSuggestedTags combines distance-weighted neighbors, per-seed tag
@@ -231,108 +339,13 @@ func (ctx *MahresourcesContext) GetSuggestedTags(resourceId uint, limit int) ([]
 		}
 	}
 
-	// Populations: the library (every accessible tagged resource), the exact owner
-	// group, and the co-occurrence population. Co-occurrence stays in the owner
-	// group when it has local support, with the group as its background; on
-	// fallback (or ownerless) both widen to the library.
-	var library, group, co *suggestionPopulation
-	if res.OwnerId != nil || len(seedIDs) > 0 {
-		if pop, err := ctx.suggestionPopulation(resourceId, nil, nil); err == nil {
-			library = pop
-		}
-	}
-	if res.OwnerId != nil {
-		if pop, err := ctx.suggestionPopulation(resourceId, res.OwnerId, nil); err == nil {
-			group = pop
-		}
-	}
-	coLocal := false
-	if len(seedIDs) > 0 {
-		pop, err := ctx.suggestionPopulation(resourceId, res.OwnerId, seedIDs)
-		coLocal = res.OwnerId != nil
-		// An error must not widen scope: fallback requires a successful local count.
-		if err == nil && res.OwnerId != nil && pop.total < suggestedTagLocalSupport {
-			pop, err = ctx.suggestionPopulation(resourceId, nil, seedIDs)
-			coLocal = false
-		}
-		if err == nil {
-			co = pop
-		}
-	}
-	coBackground := library
-	if coLocal {
-		coBackground = group
-	}
-	type source struct {
-		score  func(candidates []uint) ([]tagScore, error)
-		assign func(a *suggestAccumulator, score float64)
-	}
-	var sources []source
-	if group != nil && library != nil && group.total > 0 {
-		sources = append(sources, source{
-			score:  func(c []uint) ([]tagScore, error) { return ctx.groupScores(resourceId, group, library, seedIDs, c) },
-			assign: func(a *suggestAccumulator, s float64) { a.group = s },
-		})
-	}
-	// Populations are counted in separate statements, so a concurrent edit can
-	// leave a background empty while the evidence is not; skip rather than divide.
-	if co != nil && coBackground != nil && co.total > 0 && coBackground.total > 0 {
-		sources = append(sources, source{
-			score:  func(c []uint) ([]tagScore, error) { return ctx.coScores(resourceId, co, coBackground, seedIDs, c) },
-			assign: func(a *suggestAccumulator, s float64) { a.co = s },
-		})
-	}
-
-	// Shortlists stay provisional until each source scores the whole candidate
-	// set: a source whose shortlist or fill-in fails contributes nothing at all.
-	candidates := make(map[uint]struct{}, len(acc))
-	for id := range acc {
-		candidates[id] = struct{}{}
-	}
-	shortlists := make([][]tagScore, len(sources))
-	for i, src := range sources {
-		rows, err := src.score(nil)
-		if err != nil {
-			sources[i].score = nil
-			continue
-		}
-		shortlists[i] = rows
-		for _, r := range rows {
-			candidates[r.ID] = struct{}{}
-		}
-	}
-	for i, src := range sources {
-		if src.score == nil {
-			continue
-		}
-		scored := make(map[uint]tagScore, len(shortlists[i]))
-		for _, r := range shortlists[i] {
-			scored[r.ID] = r
-		}
-		var rest []uint
-		for id := range candidates {
-			if _, ok := scored[id]; !ok {
-				rest = append(rest, id)
-			}
-		}
-		if len(rest) > 0 {
-			sort.Slice(rest, func(a, b int) bool { return rest[a] < rest[b] })
-			rows, err := src.score(rest)
-			if err != nil {
-				continue
-			}
-			for _, r := range rows {
-				scored[r.ID] = r
-			}
-		}
-		for _, r := range scored {
-			if r.Score > suggestedTagMinScore {
-				// A rate cannot exceed 1, but counts from separate statements can
-				// disagree under concurrent edits.
-				src.assign(ensure(r.ID, r.Name), math.Min(r.Score, 1))
-			}
-		}
-	}
+	// Every count and score reads one snapshot, so hits never exceed their evidence
+	// and no rate exceeds 1. Association evidence is advisory: if the snapshot
+	// cannot begin, the similar-resource signal still stands.
+	_ = ctx.withReadSnapshot(func(snap *MahresourcesContext) error {
+		snap.scoreAssociations(resourceId, res.OwnerId, seedIDs, ensure, acc)
+		return nil
+	})
 
 	suggestions := make([]contracts.SuggestedTag, 0, len(acc))
 	for id, a := range acc {
