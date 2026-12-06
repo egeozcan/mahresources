@@ -151,3 +151,23 @@ func TestSuggestedTags_ZeroAssociationIsNotEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+// Similar resources with thousands of distinct tags must not push the candidate
+// list past the bind limit and wipe out the co-occurrence signal.
+func TestSuggestedTags_ManySimilarTagsKeepCooccurrence(t *testing.T) {
+	ctx := newSuggestTestContext(t)
+	seed := suggestMakeTag(t, ctx, "seed")
+	paired := suggestMakeTag(t, ctx, "paired")
+	target := suggestMakeResource(t, ctx, "target", nil, seed)
+	suggestMakeResource(t, ctx, "peer", nil, seed, paired)
+	require.NoError(t, ctx.db.Exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<11000)
+  INSERT INTO tags (name) SELECT 'similar-' || n FROM seq`).Error)
+	for i := 0; i < 50; i++ {
+		r := suggestMakeResource(t, ctx, fmt.Sprint("similar", i), nil)
+		require.NoError(t, ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) SELECT ?, id FROM tags WHERE name LIKE 'similar-%' AND id % 50 = ?", r.ID, i).Error)
+		suggestLinkSimilar(t, ctx, target.ID, r.ID, 0)
+	}
+	got, err := ctx.GetSuggestedTags(target.ID, 100)
+	require.NoError(t, err)
+	require.Equal(t, []string{"cooccurrence"}, suggestionByName(t, got, "paired").Sources)
+}

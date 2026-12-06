@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -18,16 +19,18 @@ import (
 // small n, then most of p is subtracted, so a tag on nearly every resource keeps
 // only a quarter of its base rate however often it co-occurs.
 const (
-	suggestedTagsDefaultLimit      = 8
-	suggestedTagsMaxSimilar        = 50
-	suggestedTagsSourceLimit       = 20
-	suggestedTagWeightSimilar      = 0.5
-	suggestedTagWeightCooccurrence = 0.3
-	suggestedTagWeightGroup        = 0.2
-	suggestedTagSimilarityPrior    = 2.0
-	suggestedTagPopulationPrior    = 5.0
-	suggestedTagBaseRateDiscount   = 0.75
-	suggestedTagLocalSupport       = 5
+	suggestedTagsDefaultLimit = 8
+	suggestedTagsMaxSimilar   = 50
+	suggestedTagsSourceLimit  = 20
+	// Similar-resource tags that also receive co-occurrence and group scores.
+	suggestedTagsMaxSimilarCandidates = 200
+	suggestedTagWeightSimilar         = 0.5
+	suggestedTagWeightCooccurrence    = 0.3
+	suggestedTagWeightGroup           = 0.2
+	suggestedTagSimilarityPrior       = 2.0
+	suggestedTagPopulationPrior       = 5.0
+	suggestedTagBaseRateDiscount      = 0.75
+	suggestedTagLocalSupport          = 5
 	// A mathematically zero association can come back as 1e-16 from floating
 	// point; anything at or below this counts as no evidence.
 	suggestedTagMinScore = 1e-12
@@ -96,12 +99,15 @@ func (ctx *MahresourcesContext) suggestionStep(step func() error) error {
 	if ctx.db.Dialector.Name() != "postgres" {
 		return step()
 	}
-	if err := ctx.db.SavePoint("suggestion_step").Error; err != nil {
+	// Raw statements: GORM's SavePoint and RollbackTo drop the SQL error.
+	if err := ctx.db.Exec("SAVEPOINT suggestion_step").Error; err != nil {
 		return err
 	}
 	err := step()
 	if err != nil {
-		ctx.db.RollbackTo("suggestion_step")
+		if rbErr := ctx.db.Exec("ROLLBACK TO SAVEPOINT suggestion_step").Error; rbErr != nil {
+			return errors.Join(err, rbErr)
+		}
 	}
 	return err
 }
@@ -257,8 +263,24 @@ func (ctx *MahresourcesContext) scoreAssociations(target uint, owner *uint, seed
 
 	// Shortlists stay provisional until each source scores the whole candidate
 	// set: a source whose shortlist or fill-in fails contributes nothing at all.
-	candidates := make(map[uint]struct{}, len(acc))
+	// Similar resources can carry thousands of distinct tags, and the candidate
+	// list is bound in several places per statement; only the strongest join the
+	// set every source scores, the rest keep their similarity score alone.
+	candidates := make(map[uint]struct{}, suggestedTagsMaxSimilarCandidates)
+	similar := make([]uint, 0, len(acc))
 	for id := range acc {
+		similar = append(similar, id)
+	}
+	sort.Slice(similar, func(i, j int) bool {
+		if acc[similar[i]].simWeight != acc[similar[j]].simWeight {
+			return acc[similar[i]].simWeight > acc[similar[j]].simWeight
+		}
+		return similar[i] < similar[j]
+	})
+	if len(similar) > suggestedTagsMaxSimilarCandidates {
+		similar = similar[:suggestedTagsMaxSimilarCandidates]
+	}
+	for _, id := range similar {
 		candidates[id] = struct{}{}
 	}
 	shortlists := make([][]tagScore, len(sources))

@@ -415,7 +415,7 @@ func TestSuggestedTags_ManyDistinctTagsAvoidCrossProduct(t *testing.T) {
 	plans := explainSuggestionCounts(t, ctx.db, append([]string(nil), recorder.queries...))
 	require.Len(t, plans, 1)
 	for _, plan := range plans {
-		require.NotRegexp(t, `SCAN t(?:\s|$)`, plan, "do not cross every tag with every matching resource")
+		require.NotRegexp(t, `SCAN tn?(?:\s|$)`, plan, "do not cross every tag with every matching resource")
 		t.Logf("100000 resources, 20000 tags, 10000 seed matches:\n%s", plan)
 	}
 }
