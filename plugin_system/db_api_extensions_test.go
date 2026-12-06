@@ -139,6 +139,9 @@ func (stubWriter) PatchResource(uint, map[string]any) (map[string]any, error) {
 	return nil, errStubWriter
 }
 func (stubWriter) DeleteResource(uint) error { return errStubWriter }
+func (stubWriter) ForkResourceVersion(uint, uint) (map[string]any, error) {
+	return nil, errStubWriter
+}
 
 // mockWriterQuerier is a querier that can also write. Resource 1 stands in for
 // a stored row so patch can be shown to preserve what it was not asked to

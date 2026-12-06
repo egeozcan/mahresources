@@ -153,6 +153,7 @@ function init() end
 		"mah.db.create_note", "mah.db.update_note", "mah.db.patch_note", "mah.db.delete_note",
 		"mah.db.create_series", "mah.db.patch_series",
 		"mah.db.add_tags", "mah.db.remove_tags", "mah.db.add_groups", "mah.db.add_resources_to_note",
+		"mah.db.fork_resource_version",
 		// The three that are declared on EntityQuerier but are writes. They have
 		// no other behavioural assertion anywhere, and an arch rule alone left
 		// add_resource_version_from_url — fetch a URL and make it the current

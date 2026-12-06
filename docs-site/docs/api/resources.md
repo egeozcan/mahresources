@@ -945,6 +945,32 @@ curl -X POST http://localhost:8181/v1/resource/version/restore \
   -d '{"resourceId": 123, "versionId": 5, "comment": "Reverting to original"}'
 ```
 
+### Fork Version
+
+Create a new resource from a version. The new resource's only version holds that version's file, which is shared on disk rather than copied. It copies the source's name, description, meta, categories, owner, tags, groups and notes, but not its Series. The source resource is not changed.
+
+```
+POST /v1/resource/version/fork
+```
+
+#### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `resourceId` | integer | **Required.** The resource ID |
+| `versionId` | integer | **Required.** The version ID to fork. It must belong to `resourceId` |
+
+Returns the new resource. A form post with `Accept: text/html` redirects to the new resource's page. A version of another resource returns 400; a missing version, or one the caller cannot see, returns 404.
+
+#### Example
+
+```bash
+curl -X POST http://localhost:8181/v1/resource/version/fork \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"resourceId": 123, "versionId": 5}'
+```
+
 ### Delete Version
 
 Delete a specific version.

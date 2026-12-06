@@ -51,6 +51,17 @@
                        class="px-3 py-1 text-sm text-amber-700 hover:text-amber-900">
                         Download
                     </a>
+                    {# Any stored version can be forked, the current one too. A virtual v1 (ID 0) has no row to fork from. #}
+                    {% if version.ID %}
+                    <form action="/v1/resource/version/fork" method="post" class="inline">
+                        <input type="hidden" name="resourceId" value="{{ resourceId }}">
+                        <input type="hidden" name="versionId" value="{{ version.ID }}">
+                        <button type="submit" class="px-3 py-1 text-sm font-mono text-amber-700 hover:text-amber-800"
+                                aria-label="Fork version {{ version.VersionNumber }} into a new resource">
+                            Fork
+                        </button>
+                    </form>
+                    {% endif %}
                     {% if version.ID != currentVersionId %}
                     <form action="/v1/resource/version/restore" method="post" class="inline">
                         <input type="hidden" name="resourceId" value="{{ resourceId }}">

@@ -2157,6 +2157,17 @@ func (a *pluginDBAdapter) PatchSeries(id uint, opts map[string]any) (map[string]
 
 // --- EntityWriter: Resource deletion ---
 
+func (a *pluginDBAdapter) ForkResourceVersion(resourceID, versionID uint) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("fork resource version"); err != nil {
+		return nil, err
+	}
+	resource, err := a.ctx.ForkVersion(resourceID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	return resourceToMap(resource), nil
+}
+
 func (a *pluginDBAdapter) DeleteResource(id uint) error {
 	if err := a.ctx.requireWriteRole("delete resource"); err != nil {
 		return err

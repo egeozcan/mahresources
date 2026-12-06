@@ -11,6 +11,11 @@ type VersionRestoreQuery struct {
 	Comment    string `json:"comment"`
 }
 
+type VersionForkQuery struct {
+	ResourceID uint `json:"resourceId"`
+	VersionID  uint `json:"versionId"`
+}
+
 type VersionCleanupQuery struct {
 	ResourceID    uint `json:"resourceId"`
 	KeepLast      int  `json:"keepLast"`

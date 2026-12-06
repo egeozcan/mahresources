@@ -1,6 +1,6 @@
 ---
 exitCodes: 0 on success; 1 on any error
-relatedCmds: resource versions, resource version, resource version-upload
+relatedCmds: resource versions, resource version, resource version-upload, resource version-fork
 ---
 
 # Long

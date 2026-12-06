@@ -120,6 +120,34 @@ test.describe('Resource version lifecycle', () => {
     expect(versions.length).toBeGreaterThanOrEqual(3);
   });
 
+  test('version-fork creates a new resource from a version', async ({ cli }) => {
+    test.skip(!firstVersionId, 'No version ID available');
+    const before = cli.runJson<ResourceVersion[]>('resource', 'versions', String(resourceId));
+    const v1 = before.find(v => v.id === firstVersionId)!;
+
+    const fork = cli.runJson<Resource>(
+      'resource', 'version-fork',
+      '--resource-id', String(resourceId),
+      '--version-id', String(firstVersionId),
+    );
+    expect(fork.ID).not.toBe(resourceId);
+    expect(fork.Hash).toBe(v1.hash);
+
+    const forkVersions = cli.runJson<ResourceVersion[]>('resource', 'versions', String(fork.ID));
+    expect(forkVersions).toHaveLength(1);
+    expect(forkVersions[0].comment).toBe(`Forked from resource #${resourceId} version ${v1.versionNumber}`);
+
+    const after = cli.runJson<ResourceVersion[]>('resource', 'versions', String(resourceId));
+    expect(after.length).toBe(before.length);
+
+    const message = cli.runOrFail(
+      'resource', 'version-fork',
+      '--resource-id', String(resourceId),
+      '--version-id', String(firstVersionId),
+    );
+    expect(message.stdout).toMatch(/^Created resource \d+: /);
+  });
+
   test('version-delete removes a version', async ({ cli }) => {
     test.skip(!secondVersionId, 'Second version not available');
     const versionsBefore = cli.runJson<ResourceVersion[]>('resource', 'versions', String(resourceId));

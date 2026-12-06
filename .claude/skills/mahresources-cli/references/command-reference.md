@@ -24,6 +24,7 @@ Every command accepts the global flags: `--server` (env `MAHRESOURCES_URL`, defa
 | `mr resource version` | Get a specific version by ID |
 | `mr resource version-delete` | Delete a specific version |
 | `mr resource version-download` | Download a specific version file |
+| `mr resource version-fork` | Create a new resource from a version of a resource |
 | `mr resource version-restore` | Restore a resource to a previous version |
 | `mr resource version-upload` | Upload a new version of a resource |
 | `mr resource versions` | List versions of a resource |
@@ -615,7 +616,7 @@ mr resource version 17 --json | jq -r .size
 
 **Output:** Version object with id, number, size, type, comment, created
 
-**See also:** `mr resource versions`, `mr resource version-download`, `mr resource version-restore`
+**See also:** `mr resource versions`, `mr resource version-download`, `mr resource version-restore`, `mr resource version-fork`
 
 ### `mr resource version-delete`
 
@@ -704,7 +705,40 @@ mr resource version-restore --resource-id 42 --version-id 17 --comment "revert b
 mr resource version-restore --resource-id 42 --version-id 17
 ```
 
-**See also:** `mr resource versions`, `mr resource version`, `mr resource version-upload`
+**See also:** `mr resource versions`, `mr resource version`, `mr resource version-upload`, `mr resource version-fork`
+
+### `mr resource version-fork`
+
+Create a new resource from a version of a resource
+
+```
+mr resource version-fork
+```
+
+Create a new Resource from one version of an existing Resource. The new
+Resource has a single version holding that version's file; the file is
+shared on disk, not copied. It copies the source's name, description,
+meta, categories, owner, tags, groups and notes, but not its Series. The
+source Resource and its versions are not changed. Any version can be
+forked, the current one included. Both `--resource-id` and
+`--version-id` are required, and the version must belong to that
+Resource.
+
+**Flags:**
+
+- `--resource-id` (uint) **(required)** — Resource ID (required)
+- `--version-id` (uint) **(required)** — Version ID to fork (required)
+
+**Examples:**
+
+```bash
+# Fork version 17 of resource 42 into a new resource
+mr resource version-fork --resource-id 42 --version-id 17
+# Print the new resource as JSON
+mr resource version-fork --resource-id 42 --version-id 17 --json
+```
+
+**See also:** `mr resource versions`, `mr resource version`, `mr resource version-restore`
 
 ### `mr resource version-upload`
 
@@ -734,7 +768,7 @@ mr resource version-upload 42 ./photo_v2.jpg
 mr resource version-upload 42 ./photo_v2.jpg --comment "color corrected"
 ```
 
-**See also:** `mr resource versions`, `mr resource version`, `mr resource version-restore`
+**See also:** `mr resource versions`, `mr resource version`, `mr resource version-restore`, `mr resource version-fork`
 
 ### `mr resource versions`
 

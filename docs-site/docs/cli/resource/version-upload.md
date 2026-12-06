@@ -61,3 +61,4 @@ mr resource version-upload 42 ./photo_v2.jpg --comment "color corrected"
 - [`mr resource versions`](./versions.md)
 - [`mr resource version`](./version.md)
 - [`mr resource version-restore`](./version-restore.md)
+- [`mr resource version-fork`](./version-fork.md)

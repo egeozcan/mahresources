@@ -188,6 +188,7 @@ sidebar_label: CLI
 | `mr resource version` | Get a specific version by ID | [Details](./resource/version.md) |
 | `mr resource version-delete` | Delete a specific version | [Details](./resource/version-delete.md) |
 | `mr resource version-download` | Download a specific version file | [Details](./resource/version-download.md) |
+| `mr resource version-fork` | Create a new resource from a version of a resource | [Details](./resource/version-fork.md) |
 | `mr resource version-restore` | Restore a resource to a previous version | [Details](./resource/version-restore.md) |
 | `mr resource version-upload` | Upload a new version of a resource | [Details](./resource/version-upload.md) |
 | `mr resource versions` | List versions of a resource | [Details](./resource/versions.md) |

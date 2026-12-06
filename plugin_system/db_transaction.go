@@ -200,6 +200,13 @@ const (
 	// somebody's webhook or payment API.
 	whyItLeavesTheProcess = "it sends the request immediately and a rollback cannot recall it; " +
 		"make the request first, or after the transaction returns"
+
+	// whyItTakesTheUploadLock — ForkVersion holds the per-hash lock that keeps
+	// a shared file alive until its new row commits. An upload of the same bytes
+	// holds that lock while it waits for the database write lock, which an open
+	// transaction already holds, so the two would wait on each other.
+	whyItTakesTheUploadLock = "it takes the per-file lock that uploads hold while they wait for " +
+		"the database write lock this transaction holds"
 )
 
 // refusedInTransaction is the message a call that must not run inside a

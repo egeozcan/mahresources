@@ -127,6 +127,31 @@ func GetUploadVersionHandler(ctx contracts.VersionWriter, maxUploadSize func() i
 	}
 }
 
+// GetForkVersionHandler returns handler for forking a version into a new
+// resource. An HTML form post lands on the new resource.
+func GetForkVersionHandler(ctx contracts.VersionWriter) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var query query_models.VersionForkQuery
+		if err := tryFillStructValuesFromRequest(&query, r); err != nil {
+			http_utils.HandleError(err, w, r, http.StatusBadRequest)
+			return
+		}
+
+		resource, err := ctx.ForkVersion(query.ResourceID, query.VersionID)
+		if err != nil {
+			http_utils.HandleError(err, w, r, versionErrorStatus(err))
+			return
+		}
+
+		if http_utils.RedirectIfHTMLAccepted(w, r, fmt.Sprintf("/resource?id=%v", resource.ID)) {
+			return
+		}
+
+		w.Header().Set("Content-Type", constants.JSON)
+		_ = json.NewEncoder(w).Encode(resource)
+	}
+}
+
 // GetRestoreVersionHandler returns handler for restoring a version
 func GetRestoreVersionHandler(ctx contracts.VersionWriter) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {

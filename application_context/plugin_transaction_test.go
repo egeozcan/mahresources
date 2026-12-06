@@ -436,6 +436,9 @@ function init()
             local _, derr = mah.db.delete_resource(1)
             out[#out + 1] = "delete:" .. tostring(derr)
 
+            local _, ferr = mah.db.fork_resource_version(1, 1)
+            out[#out + 1] = "fork:" .. tostring(ferr)
+
             local _, _, gerr = mah.db.get_resource_data(1)
             out[#out + 1] = "getdata:" .. tostring(gerr)
 
@@ -460,6 +463,8 @@ func TestPluginTransaction_RefusesCallsThatWaitOnIO(t *testing.T) {
 		// this one is refused because the filesystem has no rollback.
 		"mah.db.delete_resource cannot run inside mah.db.transaction",
 		"restores the row but not the bytes",
+		// Refused for the lock it takes, not for I/O: see whyItTakesTheUploadLock.
+		"mah.db.fork_resource_version cannot run inside mah.db.transaction",
 		// A read, refused for the same reason as the writes that wait: it pulls
 		// bytes off a filesystem that may be remote, under the write lock.
 		"mah.db.get_resource_data cannot run inside mah.db.transaction",

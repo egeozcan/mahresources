@@ -106,6 +106,7 @@ func NewResourceCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	cmd.AddCommand(newResourceVersionUploadCmd(c, opts))
 	cmd.AddCommand(newResourceVersionDownloadCmd(c, opts))
 	cmd.AddCommand(newResourceVersionRestoreCmd(c, opts))
+	cmd.AddCommand(newResourceVersionForkCmd(c, opts))
 	cmd.AddCommand(newResourceVersionDeleteCmd(c, opts))
 	cmd.AddCommand(newResourceVersionsCleanupCmd(c, opts))
 	cmd.AddCommand(newResourceVersionsCompareCmd(c, opts))
@@ -979,6 +980,51 @@ func newResourceVersionRestoreCmd(c *client.Client, opts *output.Options) *cobra
 	cmd.Flags().UintVar(&versionID, "version-id", 0, "Version ID (required)")
 	cmd.MarkFlagRequired("version-id")
 	cmd.Flags().StringVar(&comment, "comment", "", "Restore comment")
+
+	return cmd
+}
+
+func newResourceVersionForkCmd(c *client.Client, opts *output.Options) *cobra.Command {
+	help := helptext.Load(resourcesHelpFS, "resources_help/resource_version_fork.md")
+	var resourceID, versionID uint
+
+	cmd := &cobra.Command{
+		Use:         "version-fork",
+		Short:       "Create a new resource from a version of a resource",
+		Long:        help.Long,
+		Example:     help.Example,
+		Annotations: help.Annotations,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			body := map[string]any{
+				"ResourceID": resourceID,
+				"VersionID":  versionID,
+			}
+
+			var raw json.RawMessage
+			if err := c.Post("/v1/resource/version/fork", nil, body, &raw); err != nil {
+				return err
+			}
+
+			if opts.JSON {
+				output.PrintSingle(*opts, nil, raw)
+				return nil
+			}
+			var created struct {
+				ID   uint
+				Name string
+			}
+			if err := json.Unmarshal(raw, &created); err != nil {
+				return fmt.Errorf("decoding the new resource: %w", err)
+			}
+			output.PrintMessage(fmt.Sprintf("Created resource %d: %s", created.ID, created.Name))
+			return nil
+		},
+	}
+
+	cmd.Flags().UintVar(&resourceID, "resource-id", 0, "Resource ID (required)")
+	cmd.MarkFlagRequired("resource-id")
+	cmd.Flags().UintVar(&versionID, "version-id", 0, "Version ID to fork (required)")
+	cmd.MarkFlagRequired("version-id")
 
 	return cmd
 }

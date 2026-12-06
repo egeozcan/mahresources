@@ -846,6 +846,19 @@ func registerVersionRoutes(r *openapi.Registry) {
 	})
 
 	r.Register(openapi.RouteInfo{
+		Method:               http.MethodPost,
+		Path:                 "/v1/resource/version/fork",
+		OperationID:          "forkVersion",
+		Summary:              "Fork a version into a new resource",
+		Description:          "Creates a new resource whose only version holds the chosen version's file (shared on disk, not copied). The new resource copies the source's name, description, meta, categories, owner, tags, groups and notes, but not its Series. The source is not changed. A group-limited caller's fork keeps only the groups and notes inside its subtree.",
+		Tags:                 []string{"versions"},
+		RequestType:          reflect.TypeOf(query_models.VersionForkQuery{}),
+		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
+		ResponseType:         reflect.TypeOf(models.Resource{}),
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
 		Method:      http.MethodDelete,
 		Path:        "/v1/resource/version",
 		OperationID: "deleteVersion",

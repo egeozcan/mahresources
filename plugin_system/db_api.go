@@ -103,6 +103,7 @@ type EntityWriter interface {
 	UpdateResource(id uint, opts map[string]any) (map[string]any, error)
 	PatchResource(id uint, opts map[string]any) (map[string]any, error)
 	DeleteResource(id uint) error
+	ForkResourceVersion(resourceID, versionID uint) (map[string]any, error)
 }
 
 // PluginLogger persists plugin log messages to the application log store.
@@ -1113,6 +1114,32 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 			return 2
 		}
 		L.Push(lua.LTrue)
+		return 1
+	})
+
+	// mah.db.fork_resource_version(resource_id, version_id) -> table or (nil, error)
+	setWrite("fork_resource_version", func(L *lua.LState) int {
+		w := pm.writerFor(L)
+		if w == nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("database writer not available"))
+			return 2
+		}
+		if pm.inTransaction(L) {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(refusedInTransaction("mah.db.fork_resource_version", whyItTakesTheUploadLock)))
+			return 2
+		}
+		resourceID := checkEntityID(L, 1)
+		versionID := checkEntityID(L, 2)
+		result, err := w.ForkResourceVersion(resourceID, versionID)
+		InvalidateMRQLCache(pm.luaContext(L))
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		L.Push(goToLuaTable(L, result))
 		return 1
 	})
 

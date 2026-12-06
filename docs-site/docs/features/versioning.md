@@ -205,6 +205,23 @@ The restore action:
 - Regenerates thumbnails
 - Logs the action with a default comment: "Restored from version X"
 
+## Forking a Version
+
+Forking turns one version into a new Resource and leaves the original alone.
+
+1. Navigate to the resource's detail page
+2. Open the **Versions** panel
+3. Click **Fork** on the version you want
+
+The browser opens the new Resource. It has:
+- A single version, v1, holding the forked version's file, with the comment "Forked from resource #X version N"
+- The source's name, description, meta, original name, categories, owner, tags, groups and notes
+- No Series membership, even when the source belongs to one
+
+Any version can be forked, including the current one. The file is not copied: the new Resource points at the same stored file, and the file is removed only when nothing references it any more. A user confined to a group subtree gets only the groups and notes inside that subtree on the new Resource. Guests cannot fork.
+
+Forking fires the `before_resource_create` and `after_resource_create` plugin hooks, as an upload does.
+
 ## Uploading New Versions
 
 To upload a new version:
@@ -225,7 +242,7 @@ Each unique file is stored once. Version records are small -- roughly a few hund
 
 To estimate storage needs:
 - Count unique file content (not versions)
-- Consider that restored versions reuse existing files
+- Consider that restored versions and forked Resources reuse existing files
 - Deleting versions may or may not free space depending on references
 
 ### Database Growth
@@ -259,6 +276,7 @@ Version deletion is permanent. Always use dry-run mode first to verify what will
 | `GET` | `/v1/resource/version/file?versionId={versionId}` | Download a version's file |
 | `POST` | `/v1/resource/versions?resourceId={resourceId}` | Upload a new version (multipart: `file`, `comment`) |
 | `POST` | `/v1/resource/version/restore` | Restore a previous version (`resourceId`, `versionId`, `comment`) |
+| `POST` | `/v1/resource/version/fork` | Create a new Resource from a version (`resourceId`, `versionId`) |
 | `DELETE` | `/v1/resource/version` | Delete a version (`resourceId`, `versionId`) |
 | `POST` | `/v1/resource/version/delete` | Delete a version (POST alias for DELETE) |
 | `POST` | `/v1/resource/versions/cleanup` | Cleanup old versions for a single Resource (JSON body) |

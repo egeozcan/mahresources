@@ -58,3 +58,4 @@ mr resource version-restore --resource-id 42 --version-id 17
 - [`mr resource versions`](./versions.md)
 - [`mr resource version`](./version.md)
 - [`mr resource version-upload`](./version-upload.md)
+- [`mr resource version-fork`](./version-fork.md)

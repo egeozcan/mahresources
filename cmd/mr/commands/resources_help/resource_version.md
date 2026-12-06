@@ -1,7 +1,7 @@
 ---
 outputShape: Version object with id, number, size, type, comment, created
 exitCodes: 0 on success; 1 on any error
-relatedCmds: resource versions, resource version-download, resource version-restore
+relatedCmds: resource versions, resource version-download, resource version-restore, resource version-fork
 ---
 
 # Long

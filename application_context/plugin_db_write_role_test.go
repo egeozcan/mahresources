@@ -78,6 +78,7 @@ func TestPluginDBWritersRefuseAReadOnlyPrincipal(t *testing.T) {
 				"UpdateResource": func() error { _, e := w.UpdateResource(res.ID, map[string]any{"name": "y"}); return e },
 				"PatchResource":  func() error { _, e := w.PatchResource(res.ID, map[string]any{"name": "y"}); return e },
 				"DeleteResource": func() error { return w.DeleteResource(res.ID) },
+				"ForkVersion":    func() error { _, e := w.ForkResourceVersion(res.ID, 1); return e },
 				"AddTags":        func() error { return w.AddTagsToEntity("note", note.ID, []uint{tag.ID}) },
 				"RemoveTags":     func() error { return w.RemoveTagsFromEntity("note", note.ID, []uint{tag.ID}) },
 				"AddTagsEmpty":   func() error { return w.AddTagsToEntity("note", note.ID, nil) },

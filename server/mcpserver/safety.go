@@ -258,6 +258,7 @@ var mutating = map[string]bool{
 
 	"createResource": true, "editResource": true, "editResourceDescription": true,
 	"editResourceMeta": true, "editResourceName": true, "addLocalResource": true,
+	"forkVersion":               true,
 	"bulkRecalculateDimensions": true,
 	"addRemoteResource":         true, "bulkAddGroupsToResources": true,
 	"bulkAddTagsToResources": true, "bulkRemoveTagsFromResources": true,

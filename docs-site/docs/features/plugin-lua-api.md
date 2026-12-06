@@ -863,6 +863,12 @@ Downloads the content at `url` and appends it as a new version of an existing re
 
 Returns a version table (`id`, `resource_id`, `version_number`, `content_type`, `file_size`, `hash`) on success, or `nil, error_string` on failure.
 
+```lua
+local resource, err = mah.db.fork_resource_version(resource_id, version_id)
+```
+
+Creates a new resource from one version of an existing resource, as the **Fork** button on the resource page does. The new resource's only version holds that version's file, shared rather than copied, and it copies the source's name, description, meta, categories, owner, tags, groups and notes but not its Series. Requires `db:write`. Returns the new resource table, or `nil, error_string` on failure.
+
 ### Series creation and editing
 
 ```lua
@@ -1034,7 +1040,7 @@ An after-hook announces a write that happened; inside an open transaction it has
 not happened yet.
 
 **What is refused inside a transaction.** A transaction may not do I/O, for two
-different reasons:
+different reasons, and one call is refused for a lock it takes:
 
 | Call | Refusal | Why |
 |------|---------|-----|
@@ -1047,13 +1053,19 @@ different reasons:
 | `mah.db.each_resource_json` | `nil, error` | reads the file, from a filesystem that may be remote |
 | `mah.db.delete_resource` | `nil, error` | deletes the file; a rollback restores the row but not the bytes |
 | `mah.http.get` / `post` / `request` | raises | the request is sent immediately; a rollback cannot recall it |
+| `mah.db.fork_resource_version` | `nil, error` | takes the per-file lock that uploads hold while they wait for the write lock |
 
-The first four hold the database write lock for as long as they wait, and every
-other writer in the process fails once its lock timeout expires -- which is why a
-read is on the list too. The last two are the opposite problem: neither the
-filesystem nor a webhook has a rollback. Read and fetch first, then open the
-transaction and write what you got; delete resources and fire requests outside
-one.
+The calls that wait or read hold the database write lock for as long as they
+wait, and every other writer in the process fails once its lock timeout expires
+-- which is why a read is on the list too. `delete_resource` and the
+asynchronous `mah.http` calls are the opposite problem: neither the filesystem
+nor a webhook has a rollback. Read and fetch first, then open the transaction and
+write what you got; delete resources and fire requests outside one.
+
+`fork_resource_version` does no I/O. It is refused because it takes the per-file
+lock that an upload of the same bytes holds while it waits for the write lock,
+and inside a transaction that write lock is already held, so the two would wait
+on each other. Fork outside the transaction.
 
 The asynchronous `mah.http` calls raise instead of reporting through their
 callback, unlike every other error on that surface. Their callback runs on a

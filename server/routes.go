@@ -789,6 +789,8 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 		})
 	router.Methods(http.MethodPost).Path("/v1/resource/version/restore").
 		HandlerFunc(scopedAPI(appContext, api_handlers.GetRestoreVersionHandler))
+	router.Methods(http.MethodPost).Path("/v1/resource/version/fork").
+		HandlerFunc(scopedAPI(appContext, api_handlers.GetForkVersionHandler))
 	router.Methods(http.MethodDelete).Path("/v1/resource/version").
 		HandlerFunc(scopedAPI(appContext, api_handlers.GetDeleteVersionHandler))
 	router.Methods(http.MethodPost).Path("/v1/resource/version/delete").

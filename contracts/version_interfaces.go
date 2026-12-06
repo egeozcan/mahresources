@@ -15,10 +15,11 @@ type VersionReader interface {
 	GetVersion(versionID uint) (*models.ResourceVersion, error)
 }
 
-// VersionWriter handles creating and restoring versions
+// VersionWriter handles creating, restoring and forking versions
 type VersionWriter interface {
 	UploadNewVersion(resourceID uint, file multipart.File, header *multipart.FileHeader, comment string) (*models.ResourceVersion, error)
 	RestoreVersion(resourceID, versionID uint, comment string) (*models.ResourceVersion, error)
+	ForkVersion(resourceID, versionID uint) (*models.Resource, error)
 }
 
 // VersionDeleter handles version deletion

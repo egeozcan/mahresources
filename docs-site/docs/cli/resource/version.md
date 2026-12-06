@@ -62,3 +62,4 @@ Version object with id, number, size, type, comment, created
 - [`mr resource versions`](./versions.md)
 - [`mr resource version-download`](./version-download.md)
 - [`mr resource version-restore`](./version-restore.md)
+- [`mr resource version-fork`](./version-fork.md)
