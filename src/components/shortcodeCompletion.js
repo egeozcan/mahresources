@@ -268,15 +268,31 @@ function decodeEntities(text) {
   return entityDecoder.value;
 }
 
+// goTrimSpace trims what Go's strings.TrimSpace does: Unicode White_Space
+// (unicode.IsSpace), which differs from String.prototype.trim (no U+FEFF).
+// Index loops, not a /\s+$/ regex, which is quadratic on a long inner run.
+function isGoSpace(c) {
+  return (c >= 0x09 && c <= 0x0d) || c === 0x20 || c === 0x85 || c === 0xa0 || c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
+}
+function goTrimSpace(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isGoSpace(text.charCodeAt(start))) start++;
+  while (end > start && isGoSpace(text.charCodeAt(end - 1))) end--;
+  return text.slice(start, end);
+}
+
 // openerAttrs parses name="value", name='value' and unquoted name=value
 // pairs from an opener (the text before its ]); a quoted value is consumed whole, so value= inside a
 // query string is not an attribute. The last duplicate wins, as in the
 // server's parser.
 function openerAttrs(text) {
-  // The server decodes entities in the opener (Go's html.UnescapeString)
-  // before splitting attributes, so value=&quot;&quot; is an empty value=
-  // there and value&equals;"count" is a value=.
-  text = decodeEntities(text);
+  // The server trims the raw opener (Go's strings.TrimSpace, Unicode
+  // whitespace), then decodes entities (html.UnescapeString) before
+  // splitting attributes: a raw trailing NBSP is gone, value=&quot;&quot; is
+  // an empty value=, and value&equals;"count" is a value=.
+  text = decodeEntities(goTrimSpace(text));
   // The server's grammar (shortcodes/parser.go attrPattern): a name starts
   // with an ASCII letter, and an unquoted value runs to ASCII whitespace
   // (RE2's \s), so an NBSP stays inside it. A failed match at a name's first

@@ -466,3 +466,33 @@ func TestZoneBudgetWithFullCache(t *testing.T) {
 	assert.Equal(t, "12:00", got[zoneLookupsPerPass])
 	assert.Len(t, zoneCache, zoneCacheMax, "a full cache does not grow")
 }
+
+// Round 8.
+
+func TestTruncateViramaZWJBoundaries(t *testing.T) {
+	// A ZWJ after a virama before a letter is a conjunct: never cut inside it.
+	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	// Before an emoji it ends a complete chillu: keep it, drop the emoji.
+	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍👋🏽", `format="truncate" length="6"`))
+	// A bare virama before a letter is a conjunct too.
+	assert.Equal(t, "ab…", metaInline(t, "abक्षcd", `format="truncate" length="4"`))
+}
+
+func TestMrqlResultModeFlagsLayout(t *testing.T) {
+	got := lintMessages(`[mrql query="type = note" format="table" layout="2006"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "layout= has no effect without value=")
+}
+
+func TestCalcAgeIsNumericForPlacementLint(t *testing.T) {
+	assert.Empty(t, lintMessages(`<div style="width: [calc expr='0' format='age']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='0' format='age' default='n/a']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+func TestDocumentedLegacyTimeInputRules(t *testing.T) {
+	e := formatEntity{Name: "1733493780"}
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: e}
+	assert.Equal(t, "2024-12-06", Process(context.Background(), `[property path="Name" format="date" unit="s"]`, ctx, nil, nil))
+	long := "2024-12-06T14:03:00." + strings.Repeat("0", 50) + "Z"
+	assert.Equal(t, "14:03", metaInline(t, long, `format="time"`))
+	assert.Equal(t, long, metaInline(t, long, `format="time" tz="America/New_York"`))
+}

@@ -45,9 +45,9 @@ func calcEmitsText(attrs map[string]string) bool {
 	switch format {
 	case "", "number", "percent":
 		return false
-	case "pad":
-		// A fraction renders default= as written, which can be text or
-		// carry spaces.
+	case "pad", "age":
+		// Only digits, or default= as written (pad on a fraction, age on
+		// a non-date), which can be text or carry spaces.
 		def := attrs["default"]
 		return def != "" && !calcNumericString.MatchString(def)
 	case "filesize":
@@ -106,7 +106,7 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 			// nothing there.
 			names := make([]string, 0, len(tk.attrs))
 			for name := range tk.attrs {
-				if _, isFormatAttr := valueFormatAttrs[name]; isFormatAttr && !ownAttrs["mrql"][name] {
+				if _, isFormatAttr := valueFormatAttrs[name]; isFormatAttr && !ownAttrs["mrql"][name] || name == "layout" && tk.attrs[name] != "" {
 					names = append(names, name)
 				}
 			}

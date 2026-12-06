@@ -1297,8 +1297,16 @@ func truncateText(text string, length int, ellipsis string) string {
 		trimmed := strings.TrimRightFunc(out, func(r rune) bool {
 			return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
 		})
-		if r, size := utf8.DecodeLastRuneInString(trimmed); trimmed != "" && r == 0x200D && !afterVirama(trimmed[:len(trimmed)-size]) {
-			trimmed = dropLastCluster(trimmed)
+		// trimmed is a prefix of text, so the rune after it is known.
+		if r, size := utf8.DecodeLastRuneInString(trimmed); size > 0 {
+			next, _ := utf8.DecodeRuneInString(text[len(trimmed):])
+			before := trimmed[:len(trimmed)-size]
+			switch {
+			case r == 0x200D && zwjJoins(before, next):
+				trimmed = dropLastCluster(trimmed) // a dangling joiner
+			case isVirama(r) && unicode.IsLetter(next):
+				trimmed = dropLastCluster(trimmed) // half a conjunct
+			}
 		}
 		if trimmed == out {
 			break
@@ -1308,12 +1316,20 @@ func truncateText(text string, length int, ellipsis string) string {
 	return out + ellipsis
 }
 
-// afterVirama reports s ending in a virama (canonical combining class 9). A
-// ZWJ after one completes a character (Malayalam's legacy chillu ന്‍), so it
-// is not a dangling joiner.
-func afterVirama(s string) bool {
-	r, size := utf8.DecodeLastRuneInString(s)
-	return size > 0 && norm.NFC.PropertiesString(string(r)).CCC() == 9
+// isVirama reports a virama (canonical combining class 9).
+func isVirama(r rune) bool {
+	return norm.NFC.PropertiesString(string(r)).CCC() == 9
+}
+
+// zwjJoins reports whether a ZWJ that follows before joins next into one
+// character. After a virama it joins only a letter (a conjunct, क्‍ष);
+// before anything else it completes the character (Malayalam's legacy
+// chillu ന്‍). Any other ZWJ joins what follows (an emoji sequence).
+func zwjJoins(before string, next rune) bool {
+	if r, size := utf8.DecodeLastRuneInString(before); size > 0 && isVirama(r) {
+		return unicode.IsLetter(next)
+	}
+	return true
 }
 
 // dropLastCluster removes the last character of s with its extenders, and a
@@ -1324,7 +1340,7 @@ func dropLastCluster(s string) string {
 		s = s[:len(s)-size]
 		if !clusterExtender(r) {
 			// r is a base; if a ZWJ precedes it, the sequence continues.
-			if pr, psize := utf8.DecodeLastRuneInString(s); psize > 0 && pr == 0x200D {
+			if pr, psize := utf8.DecodeLastRuneInString(s); psize > 0 && pr == 0x200D && zwjJoins(s[:len(s)-psize], r) {
 				s = s[:len(s)-psize]
 				continue
 			}

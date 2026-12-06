@@ -166,4 +166,13 @@ describe('[mrql] format= mode follows the whole opener', () => {
     expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toEqual(['table', 'list', 'compact', 'custom']);
     expect(total).toBeLessThanOrEqual(1 << 16);
   });
+  it('trims the opener like the server before decoding', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    // A raw trailing NBSP is trimmed away, so value= is unset.
+    let text = `[mrql query='type = note' format="" value=\u00a0]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+    // An encoded one is decoded after the trim, so value= is set.
+    text = `[mrql query='type = note' format="" value=&nbsp;]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
+  });
 });
