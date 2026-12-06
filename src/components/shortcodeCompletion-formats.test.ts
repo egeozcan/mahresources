@@ -135,4 +135,17 @@ describe('[mrql] format= mode follows the whole opener', () => {
     expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toEqual(['date', 'currency', 'compact']);
     expect(widest).toBeLessThan(1 << 16);
   });
+  it('reads attributes like the server: an NBSP stays inside an unquoted value', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note AND name = $label' format="" param-label=Office&nbsp;value=count]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('stays linear on an unfinished opener before a long word', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql format="` + 'x'.repeat(80000);
+    const started = performance.now();
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

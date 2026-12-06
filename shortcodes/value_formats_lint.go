@@ -53,9 +53,11 @@ func calcEmitsText(attrs map[string]string) bool {
 	case "filesize":
 		return true // 2.0 KB: a space and letters
 	case "grouped":
-		_, t := attrs["thousands"]
-		_, p := attrs["point"]
-		return t || p
+		// The effective separators: a dropped or oversized one is the
+		// default, and "none" or "" writes no separator.
+		spec := formatSpec{Attrs: attrs}
+		t := attrText(spec, "thousands", ",")
+		return !(t == "," || t == "" || t == "none") || attrText(spec, "point", ".") != "."
 	}
 	return isNewValueFormat(format)
 }
@@ -169,6 +171,9 @@ func valueFormatAttrIssue(format string, va valueFormatAttr, value string, zones
 	v := strings.TrimSpace(value)
 	switch va.Name {
 	case "unit":
+		if v == "" {
+			return "" // blank is unset, as at render: seconds
+		}
 		if format == "duration" {
 			if _, ok := durationUnits[v]; !ok {
 				return `unit must be ms, s, min, h or d for a duration, not "` + value + `"`

@@ -126,7 +126,7 @@ Shared attributes:
 | 1 | `unix` | `1733493780` → `2024-12-06 14:03`; `unit="ms"`; `tz="Europe/Berlin"` → `2024-12-06 15:03`; `layout="Jan 2, 2006"` → `Dec 6, 2024` | Fractional seconds kept to the nanosecond; years outside 1-9999 pass through. |
 | 2 | `relative` | `3 days ago`, `in 2 hours`, `just now` (\|Δ\| < 45 s), `precision="2"` → `4 days 4 hours ago` | Elapsed units: year = 365 d, month = 30 d, week, day, hour, minute. The last unit shown is rounded half-up; 44 s is `just now`, 45 s is `1 minute ago`. |
 | 3 | `age` | birthday `1990-02-28` on 2026-02-27 → `35` | Civil-date comparison (§0.10). A 29 February birthday counts on 1 March in common years. A future date passes through. |
-| 4 | `duration` | `5400` → `1h 30m`; `style="long"` → `1 hour, 30 minutes`; `style="clock"` → `1:30:00`; `450` `unit="ms"` → `450ms` | `style` `short`/`long`/`clock`; `precision` 1-4 (default 2) units from the largest present; rounded once to the last unit kept, with carry (`3599.6` at precision 1 → `1h`). Under 1 s shows ms. `clock` rounds to the second, `h:mm:ss` or `m:ss`, days folded into hours. Zero is `0ms` (`0:00` in clock); negative values get `-`, negative zero does not. |
+| 4 | `duration` | `5400` → `1h 30m`; `style="long"` → `1 hour, 30 minutes`; `style="clock"` → `1:30:00`; `450` `unit="ms"` → `450ms` | `style` `short`/`long`/`clock`; `precision` 1-4 (default 2) units from the largest present; rounded once to the last unit kept, with carry (`3599.6` at precision 1 → `1h`). Under 1 s shows ms. `clock` rounds to the second, `h:mm:ss` or `m:ss`, days folded into hours. Zero is `0ms` in short style, `0 milliseconds` in long and `0:00` in clock; negative values get `-`, negative zero does not. |
 
 ### Numbers
 

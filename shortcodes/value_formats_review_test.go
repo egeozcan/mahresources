@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
+
+	"mahresources/models"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -318,4 +321,50 @@ func TestCalcDefaultCoversUnshowableResult(t *testing.T) {
 	ctx := calcMeta(t, map[string]any{})
 	assert.Equal(t, "n/a", RenderCalcShortcode(calcSC("expr", "1.5", "format", "pad", "default", "n/a"), ctx))
 	assert.Equal(t, "n/a", RenderCalcShortcode(calcSC("expr", "99999999999 * 99999999999", "format", "unix", "default", "n/a"), ctx))
+}
+
+// Round 6.
+
+func TestDurationBlankUnitLintsLikeRender(t *testing.T) {
+	assert.Equal(t, "1h 30m", metaInline(t, 5400, `format="duration" unit=""`))
+	assert.Empty(t, lintMessages(`[meta path="v" inline="true" format="duration" unit=""]`, LintOptions{Known: KnownFromBuiltins()}))
+	assert.Empty(t, lintMessages(`[meta path="v" inline="true" format="unix" unit=" "]`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+func TestTruncateHalfCountsKeptText(t *testing.T) {
+	assert.Equal(t, "ab    c…", metaInline(t, "ab    cdxyz", `format="truncate" length="7"`))
+	assert.Equal(t, "The quick brown fox…", metaInline(t, "The quick brown fox jumps over", `format="truncate" length="20"`))
+}
+
+func TestGroupedWithoutSeparatorIsNumericForPlacementLint(t *testing.T) {
+	assert.Empty(t, lintMessages(`<div style="width: [calc expr='2000' format='grouped' thousands='none']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='2000' format='grouped' thousands=' ']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+type typedNumbers struct {
+	Ptr    uintptr
+	Bytes  [2]uint8
+	Big    int64
+	Max    uint64
+	Single float32
+	Tags   []*models.Tag
+}
+
+func TestTypedInputShapes(t *testing.T) {
+	e := typedNumbers{Ptr: 1200, Bytes: [2]uint8{1, 2}, Big: 1<<53 + 1, Max: math.MaxUint64, Single: 1.1,
+		Tags: []*models.Tag{{Name: "red"}, nil, {Name: "blue"}}}
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: e}
+	run := func(sc string) string { return Process(context.Background(), sc, ctx, nil, nil) }
+	assert.Equal(t, "1,200", run(`[property path="Ptr" format="grouped"]`))
+	assert.Equal(t, "1, 2", run(`[property path="Bytes" format="list"]`))
+	assert.Equal(t, "9,007,199,254,740,993", run(`[property path="Big" format="grouped"]`))
+	assert.Equal(t, "18,446,744,073,709,551,615", run(`[property path="Max" format="grouped"]`))
+	assert.Equal(t, "1.1", run(`[property path="Single" format="number"]`))
+	assert.Equal(t, "red, blue", run(`[property path="Tags" format="list"]`))
+}
+
+func TestDurationZeroPerStyle(t *testing.T) {
+	assert.Equal(t, "0ms", metaInline(t, 0, `format="duration"`))
+	assert.Equal(t, "0 milliseconds", metaInline(t, 0, `format="duration" style="long"`))
+	assert.Equal(t, "0:00", metaInline(t, 0, `format="duration" style="clock"`))
 }

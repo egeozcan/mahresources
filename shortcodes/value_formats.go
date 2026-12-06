@@ -393,7 +393,7 @@ func formatNumber(v reflect.Value) (decimalNumber, bool) {
 	switch v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n = decimalNumber{text: strconv.FormatInt(v.Int(), 10), f: float64(v.Int())}
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		n = decimalNumber{text: strconv.FormatUint(v.Uint(), 10), f: float64(v.Uint())}
 	case reflect.Float32, reflect.Float64:
 		bits := 64
@@ -1236,13 +1236,18 @@ func truncateText(text string, length int, ellipsis string) string {
 	next, _ := utf8.DecodeRuneInString(text[cut:])
 	if !unicode.IsSpace(next) {
 		// Prefer a word boundary that keeps at least half.
-		runeIdx := 0
+		// The half counts what survives the final trim: runes up to the
+		// last one that is not space or ,;:.
+		runeIdx, kept := 0, 0
 		best := -1
 		for i, r := range prefix {
-			if unicode.IsSpace(r) && 2*runeIdx >= length {
+			if unicode.IsSpace(r) && 2*kept >= length {
 				best = i
 			}
 			runeIdx++
+			if !unicode.IsSpace(r) && r != ',' && r != ';' && r != ':' {
+				kept = runeIdx
+			}
 		}
 		if best >= 0 {
 			prefix = prefix[:best]
@@ -1351,7 +1356,7 @@ func formatList(v reflect.Value, s formatSpec) (string, bool) {
 	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
 		return "", false
 	}
-	if v.Type().Elem().Kind() == reflect.Uint8 {
+	if v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
 		return "", false // []byte, json.RawMessage: bytes, not a list
 	}
 	sep := attrText(s, "sep", ", ")

@@ -371,7 +371,7 @@ A value that is not the format's input renders as it would with no format: `form
 | `age` | the same | whole years since the date: `36` | `unit`, `tz` |
 | `duration` | a number | `5400` → `1h 30m` | `unit` (`ms`, `s`, `min`, `h`, `d`), `style` (`short`, `long`, `clock`), `precision` (1 to 4 units) |
 
-- `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored. A render loads at most 16 zones the server has not loaded before; a zone past that is ignored on that render and applies once a later render has loaded it.
+- `tz` is an IANA zone such as `Europe/Berlin`. It converts an instant before formatting. Without it a time keeps its own zone, and a Unix timestamp or a string without an offset is read as UTC. An unknown zone is ignored. A render loads at most 16 zones the server has not loaded before; a zone past that is ignored on that render. The server keeps up to 1,024 loaded zones; until that cache is full, a zone one render loaded is reused by later renders, and once it is full, a zone not in it counts toward each render's 16 again.
 - `date`, `datetime`, `time` and `layout=` read a number as a Unix timestamp only when `unit` is set; without it a number renders as written, as it always has.
 - `layout` is a Go layout (`Jan 2, 2006`). It wins over `date`, `datetime` and `time`, and reshapes `unix`. The other new formats ignore it. `filesize`, an unknown format and no format keep the older rule: `layout` applies to any value that reads as a time, so `format="filesize" layout="2006"` on `2024-12-06` renders `2024`.
 - `relative` is under 45 seconds `just now`. Its units are elapsed time: a year is 365 days and a month 30. The last unit shown is rounded, and rounding can carry into a larger unit (59.6 minutes is `1 hour ago`). The page is rendered once; the text does not tick in the browser.
@@ -450,7 +450,7 @@ A value that is not the format's input renders as it would with no format: `form
 - Output is HTML-escaped, including the text an attribute adds (`symbol`, `one`, separators). Escaping keeps a value inside a quoted HTML attribute; it does not make a `javascript:` URL, an event handler or a `style` value safe, and the linter warns on those placements.
 - With [authentication](./authentication.md) on, every one of these shortcodes in a Description or a note's text ignores `symbol`, `one`, `other`, `zero`, `thousands` and `point` and uses their defaults, so `format="plural"` there renders the bare count.
 - `[property path="Description"]` and a `[relations]` item's `GroupDescription` drop hidden `[comment]…[/comment]` text before a text format runs, so `upper` or `truncate` cannot reveal it.
-- An attribute value follows the usual [quoting](#quoting) rules. For `one`, `other`, `zero` and `more`, an empty or blank value counts as unset; for `yes`, `no`, `symbol`, `thousands`, `point`, `sep`, `last` and `ellipsis`, `""` means an empty string.
+- An attribute value follows the usual [quoting](#quoting) rules. For `one`, `other`, `zero`, `more` and `unit`, an empty or blank value counts as unset; for `yes`, `no`, `symbol`, `thousands`, `point`, `sep`, `last` and `ellipsis`, `""` means an empty string.
 
 ### Examples
 
@@ -569,7 +569,7 @@ Computes a number from values the page already holds: the entity's Meta, its num
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `expr` | Yes | -- | The expression. It never contains quotes, so either attribute quoting works. A blank `expr` renders nothing. |
-| `decimals` | No | unset | A whole number from 0 to 10. The result is rounded half away from zero to exactly that many fraction digits, keeping trailing zeros (`10` with `decimals="2"` renders `10.00`). Unset, the result is rounded to 10 fraction digits and trailing zeros are dropped, so `0.1 + 0.2` renders `0.3` and `1 / 3` renders `0.3333333333`. |
+| `decimals` | No | unset | A whole number from 0 to 10. The result is rounded half away from zero to exactly that many fraction digits, keeping trailing zeros (`10` with `decimals="2"` renders `10.00`). Unset, `number`, `grouped` and `percent` round to 10 fraction digits and drop trailing zeros, so `0.1 + 0.2` renders `0.3` and `1 / 3` renders `0.3333333333`; the other formats use their own default (`currency` the code's decimals, `compact` one digit). With `number`, `grouped`, `percent` or no format an invalid value is the failure marker; with the other formats it is ignored with a lint warning. |
 | `format` | No | `number` | `number` is a plain decimal (`1234567.89`). `grouped` puts a `,` between every three integer digits and uses `.` as the decimal point (`1,234,567.89`), or the `thousands` and `point` attributes; it is not locale-aware. `percent` multiplies by 100, applies `decimals` and appends `%` (`0.256` renders `25.6%`). The number [value formats](#value-formats) also apply: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural` and `pad`, with their attributes. |
 | `default` | No | empty | Text rendered, HTML-escaped and as written, when the expression has no numeric result or the format cannot show the result (`pad` on a fraction, `unix` out of range). |
 

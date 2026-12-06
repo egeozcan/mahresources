@@ -241,7 +241,7 @@ function decodeEntities(text) {
 }
 
 // openerAttrs parses name="value", name='value' and unquoted name=value
-// pairs from an opener; a quoted value is consumed whole, so value= inside a
+// pairs from an opener (the text before its ]); a quoted value is consumed whole, so value= inside a
 // query string is not an attribute. The last duplicate wins, as in the
 // server's parser.
 function openerAttrs(text) {
@@ -249,11 +249,31 @@ function openerAttrs(text) {
   // before splitting attributes, so value=&quot;&quot; is an empty value=
   // there and value&equals;"count" is a value=.
   text = decodeEntities(text);
+  // The server's grammar (shortcodes/parser.go attrPattern): a name starts
+  // with an ASCII letter, and an unquoted value runs to ASCII whitespace
+  // (RE2's \s), so an NBSP stays inside it. A failed match at a name's first
+  // letter fails for the rest of that name too, so the scan skips it whole
+  // and stays linear on a long word with no =.
   const attrs = {};
-  const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))/g;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    attrs[m[1]] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+  const attr = /([a-zA-Z][a-zA-Z0-9_-]*)=(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r ]+))/y;
+  const nameRun = /[a-zA-Z0-9_-]+/y;
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+      attr.lastIndex = i;
+      const m = attr.exec(text);
+      if (m) {
+        attrs[m[1]] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+        i = attr.lastIndex;
+        continue;
+      }
+      nameRun.lastIndex = i;
+      nameRun.exec(text);
+      i = nameRun.lastIndex;
+      continue;
+    }
+    i++;
   }
   return attrs;
 }

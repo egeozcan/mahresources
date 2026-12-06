@@ -647,10 +647,11 @@ func calcOptions(attrs map[string]string) (decimals int, format string, err erro
 	}
 	decimals = -1
 	if raw, set := attrs["decimals"]; set {
-		n, ok := calcDecimals(raw)
-		if !calcOwnFormat(format) && len(raw) > maxAttrBytes {
-			// The value-format option cap, as on the other shortcodes.
-			n, ok = 0, false
+		// The value-format option cap, as on the other shortcodes, checked
+		// before any parsing.
+		n, ok := 0, false
+		if calcOwnFormat(format) || len(raw) <= maxAttrBytes {
+			n, ok = calcDecimals(raw)
 		}
 		switch {
 		case ok:
