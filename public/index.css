@@ -4029,28 +4029,6 @@ html {
     background: #e7e5e4;
 }
 
-/* Quick tag slot hold progress bar */
-.quick-tag-hold-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  height: 3px;
-  width: 0;
-  background: #d97706; /* amber-600 */
-  border-radius: 0 0 8px 8px;
-  opacity: 0;
-}
-
-.quick-tag-hold-bar.active {
-  opacity: 1;
-  animation: hold-shrink 400ms linear forwards;
-}
-
-@keyframes hold-shrink {
-  from { width: 100%; }
-  to { width: 0; }
-}
-
 /* Chip-input micro-interactions (Tier 2). Motion is gated behind prefers-reduced-motion;
    the pending dashed outline is a static style change, safe regardless. */
 .tag-pending {

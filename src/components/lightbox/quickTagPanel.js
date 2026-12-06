@@ -4,6 +4,10 @@ import { abortableFetch } from '../../index.js';
 import { focusFirstIn, focusOn, focusedElement } from '../../utils/focus.js';
 import * as userSettings from '../../userSettings.js';
 
+// Letter keys for the tags of an open collection, in order: the home row, A to L.
+const COLLECTION_KEYS = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
+const COLLECTION_DRAWER_ID = 'quick-tag-collection';
+
 const TAB_LABELS = [
   { name: 'QUICK 1', key: 'Z' },
   { name: 'QUICK 2', key: 'X' },
@@ -89,10 +93,8 @@ export const quickTagPanelState = {
   ],
   _quickTagTogglingSlot: null,
   editingSlotIndex: null,
+  // The collection (a slot holding several tags) open inline under its row, or null.
   expandedSlotIndex: null,
-  _longPressTimer: null,
-  _longPressThreshold: 400,
-  _longPressSlotIdx: null, // tracks which slot started the long press (for progress bar)
   _expandedClickOutsideHandler: null,
   recentTags: Array(9).fill(null),
   tabLabels: TAB_LABELS,
@@ -269,10 +271,7 @@ export const quickTagPanelMethods = {
 
   switchTab(tabIndex) {
     if (tabIndex < 0 || tabIndex > 4) return;
-    if (this.expandedSlotIndex !== null) {
-      this.expandedSlotIndex = null;
-      this._cancelLongPress();
-    }
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     this.activeTab = tabIndex;
     this.editingSlotIndex = null;
     this.announce(`Switched to ${TAB_LABELS[tabIndex].name} tab`);
@@ -325,8 +324,7 @@ export const quickTagPanelMethods = {
 
   closeQuickTagPanel() {
     this.editingSlotIndex = null;
-    this.expandedSlotIndex = null;
-    this._cancelLongPress();
+    this.collapseExpanded({ announce: false, restoreFocus: false });
     // The "Edit Tags" toggle is x-show'd on !quickTagPanelOpen. When focus was inside the
     // panel, hand it back there (as closeEditPanel does) instead of dropping it on <body>.
     const panel = document.querySelector('[data-quick-tag-panel]');
@@ -818,10 +816,7 @@ export const quickTagPanelMethods = {
 
   onQuickTagResourceChange() {
     if (!this.quickTagPanelOpen) return;
-    if (this.expandedSlotIndex !== null) {
-      this.expandedSlotIndex = null;
-      this._cancelLongPress();
-    }
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     // Deliberately NOT forced: onResourceChange has just awaited its own forced fetch, so the
     // cache entry this paints from is the one that fetch just revalidated. Forcing here would
     // fire a second request that the shared detailsAborter would let abort the first.
@@ -955,46 +950,97 @@ export const quickTagPanelMethods = {
     return 'max-w-[90vw]';
   },
 
-  // ==================== Slot Expansion ====================
+  // ==================== Tag Collections ====================
+  // A slot holding several tags is a collection. One click or one press of its digit opens it
+  // inline under its row; the tab bar and the other slots stay where they are. While it is
+  // open, the same digit or Enter adds all of its tags and closes it, A to L toggle its tags
+  // one at a time and leave it open, and Escape, 0 or a second click close it.
 
   isExpanded() {
     return this.expandedSlotIndex !== null;
   },
 
+  // Every tag of the open collection. Only the first nine get a letter key.
   expandedTags() {
     if (this.expandedSlotIndex === null) return [];
     const slot = this.getActiveTabSlots()[this.expandedSlotIndex];
     if (!slot) return [];
-    const tags = Array.isArray(slot) ? slot : [slot];
-    return tags.slice(0, 9);
+    return Array.isArray(slot) ? slot : [slot];
   },
 
-  collapseExpanded() {
+  collectionKeyLabel(index) {
+    return COLLECTION_KEYS[index]?.toUpperCase() ?? '';
+  },
+
+  // The row (0 top, 2 bottom) and column the open collection sits at in the numpad grid, so
+  // the drawer renders under that row with its caret under that column.
+  expandedRow() {
+    if (this.expandedSlotIndex === null) return -1;
+    return Math.floor(this._numpadOrder.indexOf(this.expandedSlotIndex) / 3);
+  },
+
+  expandedColumn() {
+    if (this.expandedSlotIndex === null) return -1;
+    return this._numpadOrder.indexOf(this.expandedSlotIndex) % 3;
+  },
+
+  // 'add' when any tag of the open collection is missing from the image, else 'remove': the
+  // same decision a slot press makes (toggleTabTag), so the button says what it will do.
+  expandedAllAction() {
+    const tags = this.expandedTags();
+    if (!tags.length) return 'add';
+    return tags.every(t => this.isTagOnResource(t.id ?? t.ID)) ? 'remove' : 'add';
+  },
+
+  isCollectionSlot(index) {
+    return this._slotTagCount(index) > 1;
+  },
+
+  openCollection(index) {
+    if (this.expandedSlotIndex === index) return;
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    this.editingSlotIndex = null;
+    this.expandedSlotIndex = index;
+    const label = this.quickTagKeyLabel(index);
+    this.announce(`Opened slot ${label}: ${this.expandedTags().length} tags. ` +
+      `Press ${label} again or Enter to apply all, A to L for single tags, Escape to close.`);
+  },
+
+  // Closes the open collection. When focus was inside the drawer, which x-if is about to
+  // remove, it goes back to the collection's slot instead of falling to <body>.
+  collapseExpanded({ announce = true, restoreFocus = true } = {}) {
     if (this.expandedSlotIndex === null) return;
+    const index = this.expandedSlotIndex;
+    const drawer = restoreFocus && typeof document !== 'undefined'
+      ? document.getElementById?.(COLLECTION_DRAWER_ID) : null;
+    const hadFocus = restoreFocus && !!drawer?.contains(document.activeElement);
     this.expandedSlotIndex = null;
-    this._cancelLongPress();
     if (this._expandedClickOutsideHandler) {
-      document.removeEventListener('click', this._expandedClickOutsideHandler, true);
+      document.removeEventListener?.('click', this._expandedClickOutsideHandler, true);
       this._expandedClickOutsideHandler = null;
     }
-    this.announce('Back to quick slots');
-  },
-
-  _expandSlot(index) {
-    this.expandedSlotIndex = index;
-    this._longPressTimer = null;
-    this._longPressSlotIdx = null;
-    const tags = this.expandedTags();
-    const label = this.quickTagKeyLabel(index);
-    this.announce(`Expanded slot ${label}: ${tags.length} tags. Press Escape to go back.`);
-  },
-
-  _cancelLongPress() {
-    if (this._longPressTimer) {
-      clearTimeout(this._longPressTimer);
-      this._longPressTimer = null;
+    if (hadFocus) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const now = focusedElement();
+        if (now && now !== document.body && document.contains(now)) return;
+        focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${index}"]`));
+      }));
     }
-    this._longPressSlotIdx = null;
+    if (announce) this.announce(`Closed slot ${this.quickTagKeyLabel(index)}`);
+  },
+
+  toggleCollection(index) {
+    if (this.expandedSlotIndex === index) this.collapseExpanded();
+    else this.openCollection(index);
+  },
+
+  // Applies the open collection as a whole (adds the missing tags, or removes them all when
+  // every one is on) and closes it.
+  applyExpandedCollection() {
+    const index = this.expandedSlotIndex;
+    if (index === null) return;
+    this.collapseExpanded({ announce: false });
+    return this.toggleTabTag(index);
   },
 
   _slotTagCount(index) {
@@ -1004,11 +1050,9 @@ export const quickTagPanelMethods = {
     return Array.isArray(slot) ? slot.length : 1;
   },
 
-  // ==================== Expanded Tag Toggle ====================
-
   async toggleExpandedTag(index) {
     const tags = this.expandedTags();
-    if (index >= tags.length) return;
+    if (index < 0 || index >= tags.length) return;
     const tag = tags[index];
     const tagObj = { ID: tag.id ?? tag.ID, Name: tag.name ?? tag.Name };
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
@@ -1024,83 +1068,41 @@ export const quickTagPanelMethods = {
     await this._batchToggleTags([tagObj], isOn ? 'remove' : 'add');
   },
 
-  // ==================== Keyboard Dispatch ====================
+  // ==================== Keyboard / Mouse Dispatch ====================
 
   handleSlotKeydown(idx, event) {
-    // Guard against key repeat — never act on held keys
-    if (event.repeat) return;
-
-    if (this.isExpanded()) {
-      // In expanded mode: toggle individual tag at this index
-      this.toggleExpandedTag(idx);
+    // Never act on held keys.
+    if (event?.repeat) return;
+    if (this.expandedSlotIndex === idx) {
+      this.applyExpandedCollection();
       return;
     }
+    // Another slot's digit closes the open collection and acts on its own slot.
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    if (this.isCollectionSlot(idx)) this.openCollection(idx);
+    else this.toggleTabTag(idx);
+  },
 
-    const tagCount = this._slotTagCount(idx);
-    if (tagCount <= 1) {
-      // Single-tag or empty: fire immediately (existing behavior)
-      this.toggleTabTag(idx);
+  handleSlotClick(idx) {
+    if (this.isCollectionSlot(idx)) {
+      this.toggleCollection(idx);
       return;
     }
-
-    // Multi-tag: start long-press timer. Cancel any press still pending on another slot
-    // first — there is only one timer, so an unreleased press would otherwise fire later
-    // and expand a slot the user is no longer holding.
-    this._cancelLongPress();
-    this._longPressSlotIdx = idx;
-    this._longPressTimer = setTimeout(() => {
-      this._expandSlot(idx);
-    }, this._longPressThreshold);
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    this.toggleTabTag(idx);
   },
 
-  handleSlotKeyup(idx) {
-    if (this.isExpanded()) return; // expansion already happened
-
-    const tagCount = this._slotTagCount(idx);
-    if (tagCount <= 1) return; // already fired on keydown
-
-    // Only the slot that started the press may end it; a release on a different slot must
-    // not claim this timer and toggle the wrong tags.
-    if (this._longPressTimer && this._longPressSlotIdx === idx) {
-      // Short press: cancel timer, fire batch toggle
-      this._cancelLongPress();
-      this.toggleTabTag(idx);
-    }
-  },
-
-  // ==================== Mouse Dispatch ====================
-
-  handleSlotMousedown(idx) {
-    if (this.isExpanded()) return; // in expanded mode, click on slot cards toggles individually
-
-    const tagCount = this._slotTagCount(idx);
-    if (tagCount <= 1) return; // single-tag: normal click handler fires
-
-    // See handleSlotKeydown: one shared timer, so drop any press still pending elsewhere.
-    this._cancelLongPress();
-    this._longPressSlotIdx = idx;
-    this._longPressTimer = setTimeout(() => {
-      this._expandSlot(idx);
-    }, this._longPressThreshold);
-  },
-
-  handleSlotMouseup(idx) {
-    if (this.isExpanded()) return;
-
-    const tagCount = this._slotTagCount(idx);
-    if (tagCount <= 1) return;
-
-    if (this._longPressTimer && this._longPressSlotIdx === idx) {
-      this._cancelLongPress();
-      this.toggleTabTag(idx);
-    }
-  },
-
-  handleSlotMouseleave(idx) {
-    // Leaving a slot cancels only its own press, not one running on another slot.
-    if (this._longPressTimer && this._longPressSlotIdx === idx) {
-      this._cancelLongPress();
-    }
+  // A to L pick the open collection's tags one at a time. Returns true when the key was used,
+  // so the caller can keep it from also reaching that letter's other binding (H opens the
+  // version history otherwise).
+  handleCollectionLetterKeydown(event) {
+    if (this.expandedSlotIndex === null || !event || event.repeat) return false;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    const index = COLLECTION_KEYS.indexOf((event.key || '').toLowerCase());
+    if (index === -1) return false;
+    event.preventDefault();
+    if (index < this.expandedTags().length) this.toggleExpandedTag(index);
+    return true;
   },
 
   _setupExpandedClickOutside() {

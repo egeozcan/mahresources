@@ -242,12 +242,13 @@ Navigation and page layout share one breakpoint, 900px.
 | Arrow Left / Arrow Right | Previous/next image (while a video has focus, they seek it instead) |
 | Page Up / Page Down | Previous/next image, also from a focused video or the tag search |
 | Space | Next image |
-| Enter | Toggle fullscreen |
+| Enter | Toggle fullscreen (adds all tags while a tag collection is open) |
 | E or F2 | Toggle info panel |
 | T | Toggle the Edit Tags panel |
 | Double-click | Toggle native resolution zoom |
 | Ctrl + Scroll | Zoom toward cursor position |
-| 1-9 | Toggle tag slot on active tab (requires the Edit Tags panel open) |
+| 1-9 | Toggle tag slot on active tab, or open a slot holding several tags (requires the Edit Tags panel open) |
+| A-L, Enter | With a tag collection open: toggle one of its tags (A-L), or add all of them (Enter) |
 | Z / X / C / V / B | Switch to QUICK 1 / QUICK 2 / QUICK 3 / QUICK 4 / RECENT tab (requires the Edit Tags panel open) |
 | R | Apply the previous image's tags (requires the Edit Tags panel open) |
 | U or Cmd/Ctrl + Z | Undo the last tag change |
@@ -330,5 +331,6 @@ Total configurable capacity: 36 slots across the four QUICK tabs.
 - Press **Z/X/C/V** to switch QUICK tabs, **B** for RECENT
 - Press **1** through **9** to toggle the tag in that slot on the active tab
 - Click a tag slot button to toggle the tag
+- A slot with several tags opens inline instead; see [Tag Collections](./managing-resources.md#tag-collections)
 - Tags are applied or removed immediately via API calls
 - Browse to the next image with arrow keys and continue tagging

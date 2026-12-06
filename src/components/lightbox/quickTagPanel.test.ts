@@ -86,3 +86,100 @@ describe('quickTagPanel settings hydration', () => {
     ]);
   });
 });
+
+describe('quickTagPanel tag collections', () => {
+  function storeWithSlots() {
+    const store = makeStore();
+    store.quickSlots[0][0] = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }, { id: 3, name: 'c' }];
+    store.quickSlots[0][1] = [{ id: 4, name: 'single' }];
+    store.activeTab = 0;
+    store.expandedSlotIndex = null;
+    store.toggleTabTag = vi.fn();
+    store.toggleExpandedTag = vi.fn();
+    return store;
+  }
+
+  beforeEach(() => {
+    (globalThis as any).document = { querySelectorAll: () => [] };
+  });
+
+  it('opens a collection on its key and applies it on the same key', () => {
+    const store = storeWithSlots();
+    store.handleSlotKeydown(0, { repeat: false });
+    expect(store.expandedSlotIndex).toBe(0);
+    expect(store.toggleTabTag).not.toHaveBeenCalled();
+
+    store.handleSlotKeydown(0, { repeat: false });
+    expect(store.expandedSlotIndex).toBeNull();
+    expect(store.toggleTabTag).toHaveBeenCalledWith(0);
+  });
+
+  it('toggles a single-tag slot at once, closing an open collection first', () => {
+    const store = storeWithSlots();
+    store.handleSlotKeydown(0, { repeat: false });
+    store.handleSlotKeydown(1, { repeat: false });
+    expect(store.expandedSlotIndex).toBeNull();
+    expect(store.toggleTabTag).toHaveBeenCalledWith(1);
+  });
+
+  it('ignores held keys', () => {
+    const store = storeWithSlots();
+    store.handleSlotKeydown(0, { repeat: true });
+    expect(store.expandedSlotIndex).toBeNull();
+  });
+
+  it('opens and closes a collection on click without applying it', () => {
+    const store = storeWithSlots();
+    store.handleSlotClick(0);
+    expect(store.expandedSlotIndex).toBe(0);
+    store.handleSlotClick(0);
+    expect(store.expandedSlotIndex).toBeNull();
+    expect(store.toggleTabTag).not.toHaveBeenCalled();
+  });
+
+  it('maps A to L onto the open collection and leaves it open', () => {
+    const store = storeWithSlots();
+    store.openCollection(0);
+    const preventDefault = vi.fn();
+    expect(store.handleCollectionLetterKeydown({ key: 's', preventDefault })).toBe(true);
+    expect(store.toggleExpandedTag).toHaveBeenCalledWith(1);
+    expect(store.expandedSlotIndex).toBe(0);
+    // A key past the collection's last tag is still swallowed, so H never opens the history.
+    expect(store.handleCollectionLetterKeydown({ key: 'h', preventDefault })).toBe(true);
+    expect(store.toggleExpandedTag).toHaveBeenCalledTimes(1);
+    // Chords and other letters pass through.
+    expect(store.handleCollectionLetterKeydown({ key: 'a', ctrlKey: true, preventDefault })).toBe(false);
+    expect(store.handleCollectionLetterKeydown({ key: 'z', preventDefault })).toBe(false);
+  });
+
+  it('leaves letters alone while no collection is open', () => {
+    const store = storeWithSlots();
+    expect(store.handleCollectionLetterKeydown({ key: 'a', preventDefault: vi.fn() })).toBe(false);
+  });
+
+  it('places the drawer under the open slot row and column', () => {
+    const store = storeWithSlots();
+    store.openCollection(0); // key 1: bottom row, first column
+    expect(store.expandedRow()).toBe(2);
+    expect(store.expandedColumn()).toBe(0);
+    store.openCollection(7); // key 8: top row, middle column
+    expect(store.expandedRow()).toBe(0);
+    expect(store.expandedColumn()).toBe(1);
+  });
+
+  it('offers to remove all once every tag of the collection is on the image', () => {
+    const store = storeWithSlots();
+    store.openCollection(0);
+    store.displayDetails = () => ({ Tags: [{ ID: 1 }, { ID: 2 }] });
+    expect(store.expandedAllAction()).toBe('add');
+    store.displayDetails = () => ({ Tags: [{ ID: 1 }, { ID: 2 }, { ID: 3 }] });
+    expect(store.expandedAllAction()).toBe('remove');
+  });
+
+  it('closes the collection on a tab switch', () => {
+    const store = storeWithSlots();
+    store.openCollection(0);
+    store.switchTab(1);
+    expect(store.expandedSlotIndex).toBeNull();
+  });
+});

@@ -1657,417 +1657,218 @@ test.describe('Lightbox on Group Detail Page', () => {
       .toEqual([configured.Name, available.Name]);
   });
 
-  test('should expand multi-tag slot on keyboard long-press and collapse on Escape', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`ExpandTag1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`ExpandTag2-${testRunId}`);
-    const tag3 = await apiClient.createTag(`ExpandTag3-${testRunId}`);
-
+  // Tag collections: a slot holding several tags opens inline, under its own row, on one
+  // click or one press of its key. The tab bar and the other slots stay in place.
+  async function openPanelWithSlots(page: any, slots: Array<Array<{ ID: number; Name: string }> | null>) {
     await page.goto(`/group?id=${ownerGroupId}`);
     await page.waitForLoadState('load');
-
-    // Seed localStorage with a multi-tag slot in slot 0 (key 1)
-    await page.evaluate(async (tags) => {
+    await page.evaluate(async (slotTags: Array<Array<{ ID: number; Name: string }> | null>) => {
+      const first = Array(9).fill(null).map((_, i) => {
+        const tags = slotTags[i];
+        return tags ? tags.map(t => ({ id: t.ID, name: t.Name })) : null;
+      });
       const data = {
         version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
+        quickSlots: [first, Array(9).fill(null), Array(9).fill(null), Array(9).fill(null)],
         recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
       };
       await fetch('/v1/account/settings/quickTags', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ value: data }),
       });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-      { id: tag3.ID, name: tag3.Name },
-    ]);
+    }, slots.map(s => (s ? s.map(t => ({ ID: t.ID, Name: t.Name })) : null)));
 
     await page.goto(`/group?id=${ownerGroupId}`);
     await page.waitForLoadState('load');
-
-    // Open lightbox
     const firstImage = page.locator('[data-lightbox-item]').first();
     await expect(firstImage).toBeVisible();
     await firstImage.click();
     const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
     await expect(lightbox).toBeVisible();
-
-    // Open quick tag panel
     await page.keyboard.press('t');
     const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
     await expect(quickTagPanel).toBeVisible();
     await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
-
-    // Blur input so canNavigate() returns true
+    // Blur the tag search so the bare-key shortcuts reach the panel.
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+    return quickTagPanel;
+  }
 
-    // Verify the multi-tag slot shows all tag names
-    const slotButtonExpand = quickTagPanel.locator('button:has(kbd):has-text("ExpandTag1")');
-    await expect(slotButtonExpand).toBeVisible();
+  function appliedChip(panel: any, name: string) {
+    return panel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("${name}")`);
+  }
 
-    // Long-press key 1 (hold for >400ms)
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
+  test('should open a collection inline on click, keep the grid in place, and close on a second click', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColClick1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColClick2-${testRunId}`);
+    const tag3 = await apiClient.createTag(`ColClick3-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2, tag3]]);
 
-    // Should be in expanded mode — back button visible
-    const backButton = quickTagPanel.locator('button:has-text("Back")');
-    await expect(backButton).toBeVisible();
+    const slotButton = panel.locator('button[data-quick-slot="0"]');
+    await expect(slotButton).toHaveAttribute('aria-expanded', 'false');
+    // The collection badge shows how many tags it holds before it is opened.
+    await expect(slotButton.locator('[data-collection-count]')).toHaveText('3');
 
-    // Should show "Slot 1 tags" label
-    await expect(quickTagPanel.locator('text=Slot 1 tags')).toBeVisible();
+    await slotButton.click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer).toBeVisible();
+    await expect(slotButton).toHaveAttribute('aria-expanded', 'true');
+    // Nothing is replaced: the tab bar and the other slots are still there.
+    await expect(panel.locator('button[role="tab"]').first()).toBeVisible();
+    await expect(panel.locator('[role="tabpanel"] [data-quick-slot-cell]')).toHaveCount(9);
+    // Each tag of the collection is its own button, keyed A, S, D...
+    await expect(drawer.getByRole('button', { name: `Add ${tag1.Name}` })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: `Add ${tag3.Name}` })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Add all 3' })).toBeVisible();
+    // Opening adds nothing.
+    await expect(appliedChip(panel, tag1.Name)).toBeHidden();
 
-    // Individual tags should be visible as separate cards
-    await expect(quickTagPanel.locator(`button:has(kbd):has-text("ExpandTag1-${testRunId}")`)).toBeVisible();
-    await expect(quickTagPanel.locator(`button:has(kbd):has-text("ExpandTag2-${testRunId}")`)).toBeVisible();
-    await expect(quickTagPanel.locator(`button:has(kbd):has-text("ExpandTag3-${testRunId}")`)).toBeVisible();
+    await slotButton.click();
+    await expect(drawer).toBeHidden();
+    await expect(slotButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(appliedChip(panel, tag1.Name)).toBeHidden();
+  });
 
-    // Tab bar should NOT be visible
-    await expect(quickTagPanel.locator('button[role="tab"]')).toBeHidden();
+  test('should open a collection on its key, then add all and close on the same key', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColKey1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColKey2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
 
-    // Press Escape to collapse
+    await page.keyboard.press('Digit1');
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer).toBeVisible();
+    await expect(appliedChip(panel, tag1.Name)).toBeHidden();
+
+    await page.keyboard.press('Digit1');
+    await expect(drawer).toBeHidden();
+    await expect(appliedChip(panel, tag1.Name)).toBeVisible();
+    await expect(appliedChip(panel, tag2.Name)).toBeVisible();
+  });
+
+  test('should add all with Enter and offer to remove all once every tag is on', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColEnter1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColEnter2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
+
+    await page.keyboard.press('Digit1');
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drawer).toBeHidden();
+    await expect(appliedChip(panel, tag1.Name)).toBeVisible();
+    await expect(appliedChip(panel, tag2.Name)).toBeVisible();
+    // Enter did not also toggle fullscreen.
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+
+    await page.keyboard.press('Digit1');
+    await expect(drawer.getByRole('button', { name: 'Remove all 2' })).toBeVisible();
+    await drawer.getByRole('button', { name: 'Remove all 2' }).click();
+    await expect(drawer).toBeHidden();
+    await expect(appliedChip(panel, tag1.Name)).toBeHidden();
+    await expect(appliedChip(panel, tag2.Name)).toBeHidden();
+  });
+
+  test('should toggle single tags with A to L and keep the collection open', async ({ page, apiClient }) => {
+    const tags = [];
+    for (let i = 1; i <= 6; i++) tags.push(await apiClient.createTag(`ColLetter${i}-${testRunId}`));
+    const panel = await openPanelWithSlots(page, [tags]);
+
+    await page.keyboard.press('Digit1');
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer).toBeVisible();
+
+    await page.keyboard.press('a');
+    await expect(appliedChip(panel, tags[0].Name)).toBeVisible();
+    await expect(appliedChip(panel, tags[1].Name)).toBeHidden();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('button', { name: `Remove ${tags[0].Name}` })).toBeVisible();
+
+    // H is the sixth tag while a collection is open, not the version history.
+    await page.keyboard.press('h');
+    await expect(appliedChip(panel, tags[5].Name)).toBeVisible();
+    expect(await page.evaluate(() => (window as any).Alpine.store('lightbox').versionPanelOpen)).toBe(false);
+
+    // Pressing a picked tag's key again takes it off.
+    await page.keyboard.press('a');
+    await expect(appliedChip(panel, tags[0].Name)).toBeHidden();
+    await expect(drawer).toBeVisible();
+
+    // Clicking a tag works the same way.
+    await drawer.getByRole('button', { name: `Add ${tags[2].Name}` }).click();
+    await expect(appliedChip(panel, tags[2].Name)).toBeVisible();
+    await expect(drawer).toBeVisible();
+  });
+
+  test('should close a collection on Escape and 0, and hand another slot key to that slot', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColClose1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColClose2-${testRunId}`);
+    const single = await apiClient.createTag(`ColCloseSingle-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2], [single]]);
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+
+    await page.keyboard.press('Digit1');
+    await expect(drawer).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    // Escape closed only the collection, not the panel or the viewer.
+    await expect(panel).toBeVisible();
 
-    // Back button should be gone
-    await expect(backButton).toBeHidden();
-
-    // Tab bar should reappear
-    await expect(quickTagPanel.locator('button[role="tab"]').first()).toBeVisible();
-  });
-
-  test('should batch-toggle multi-tag slot on short press (no expansion)', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`ShortPress1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`ShortPress2-${testRunId}`);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    await page.evaluate(async (tags) => {
-      const data = {
-        version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
-        recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
-      };
-      await fetch('/v1/account/settings/quickTags', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: data }),
-      });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-    ]);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    const firstImage = page.locator('[data-lightbox-item]').first();
-    await expect(firstImage).toBeVisible();
-    await firstImage.click();
-    const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
-    await expect(lightbox).toBeVisible();
-
-    await page.keyboard.press('t');
-    const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
-    await expect(quickTagPanel).toBeVisible();
-    await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
-    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-
-    // Quick press key 1 (tap, no hold)
     await page.keyboard.press('Digit1');
-    await page.waitForTimeout(600);
-
-    // Should NOT be in expanded mode
-    const backButton = quickTagPanel.locator('button:has-text("Back")');
-    await expect(backButton).toBeHidden();
-
-    // Tags should have been batch-toggled (both added)
-    const tagChip1 = quickTagPanel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("ShortPress1-${testRunId}")`);
-    const tagChip2 = quickTagPanel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("ShortPress2-${testRunId}")`);
-    await expect(tagChip1).toBeVisible();
-    await expect(tagChip2).toBeVisible();
-  });
-
-  test('should toggle individual tag in expanded mode', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`IndivTag1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`IndivTag2-${testRunId}`);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    await page.evaluate(async (tags) => {
-      const data = {
-        version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
-        recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
-      };
-      await fetch('/v1/account/settings/quickTags', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: data }),
-      });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-    ]);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    const firstImage = page.locator('[data-lightbox-item]').first();
-    await expect(firstImage).toBeVisible();
-    await firstImage.click();
-    const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
-    await expect(lightbox).toBeVisible();
-
-    await page.keyboard.press('t');
-    const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
-    await expect(quickTagPanel).toBeVisible();
-    await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
-    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-
-    // Long-press key 1 to expand
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
-
-    await expect(quickTagPanel.locator('button:has-text("Back")')).toBeVisible();
-
-    // Press key 1 to toggle the first tag individually
-    await page.keyboard.press('Digit1');
-    await page.waitForTimeout(600);
-
-    // First tag should now be on the resource
-    const tagChip = quickTagPanel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("IndivTag1-${testRunId}")`);
-    await expect(tagChip).toBeVisible();
-
-    // Second tag should NOT be on the resource
-    const tagChip2 = quickTagPanel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("IndivTag2-${testRunId}")`);
-    await expect(tagChip2).toBeHidden();
-
-    // Should still be in expanded mode
-    await expect(quickTagPanel.locator('button:has-text("Back")')).toBeVisible();
-  });
-
-  test('should collapse expanded slot via z key, 0 key, and back button', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`CollapseTag1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`CollapseTag2-${testRunId}`);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    await page.evaluate(async (tags) => {
-      const data = {
-        version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
-        recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
-      };
-      await fetch('/v1/account/settings/quickTags', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: data }),
-      });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-    ]);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    const firstImage = page.locator('[data-lightbox-item]').first();
-    await expect(firstImage).toBeVisible();
-    await firstImage.click();
-    const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
-    await expect(lightbox).toBeVisible();
-    await page.keyboard.press('t');
-    const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
-    await expect(quickTagPanel).toBeVisible();
-    await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
-    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-
-    const backButton = quickTagPanel.locator('button:has-text("Back")');
-
-    // Test 1: Collapse via Z key (switches to QUICK 1 tab)
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
-    await expect(backButton).toBeVisible();
-
-    await page.keyboard.press('z');
-    await expect(backButton).toBeHidden();
-    // Z switches to QUICK 1 (already on it, so tab stays the same)
-    await expect(quickTagPanel.locator('button[role="tab"][aria-selected="true"]:has-text("QUICK 1")')).toBeVisible();
-
-    // Test 2: Collapse via 0 key
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
-    await expect(backButton).toBeVisible();
-
+    await expect(drawer).toBeVisible();
     await page.keyboard.press('Digit0');
-    await expect(backButton).toBeHidden();
-
-    // Test 3: Collapse via back button click
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
-    await expect(backButton).toBeVisible();
-
-    await backButton.click();
-    await expect(backButton).toBeHidden();
-  });
-
-  test('should announce expand/collapse to screen readers', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`A11yTag1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`A11yTag2-${testRunId}`);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    await page.evaluate(async (tags) => {
-      const data = {
-        version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
-        recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
-      };
-      await fetch('/v1/account/settings/quickTags', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: data }),
-      });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-    ]);
-
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
-
-    const firstImage = page.locator('[data-lightbox-item]').first();
-    await expect(firstImage).toBeVisible();
-    await firstImage.click();
-    const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
-    await expect(lightbox).toBeVisible();
-    await page.keyboard.press('t');
-    const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
-    await expect(quickTagPanel).toBeVisible();
-    await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
+    await expect(drawer).toBeHidden();
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
 
-    // Long-press to expand
-    await page.keyboard.down('Digit1');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('Digit1');
+    // Another slot's key closes the collection and acts on its own slot.
+    await page.keyboard.press('Digit1');
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('Digit2');
+    await expect(drawer).toBeHidden();
+    await expect(appliedChip(panel, single.Name)).toBeVisible();
+    await expect(appliedChip(panel, tag1.Name)).toBeHidden();
 
-    // Check that a live region contains the expansion announcement
-    const expandAnnouncement = page.locator('[role="status"][aria-live="polite"]', { hasText: 'Expanded slot 1' });
-    await expect(expandAnnouncement).toHaveCount(1, { timeout: 5000 });
-
-    await page.keyboard.press('Escape');
-    const collapseAnnouncement = page.locator('[role="status"][aria-live="polite"]', { hasText: 'Back to quick slots' });
-    await expect(collapseAnnouncement).toHaveCount(1, { timeout: 5000 });
+    // A tab switch closes it too.
+    await page.keyboard.press('Digit1');
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('z');
+    await expect(drawer).toBeHidden();
   });
 
-  test('should have aria-description on multi-tag slot cards', async ({ page, apiClient }) => {
-    const tag1 = await apiClient.createTag(`AriaDesc1-${testRunId}`);
-    const tag2 = await apiClient.createTag(`AriaDesc2-${testRunId}`);
+  test('should announce a collection opening and closing', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColA11y1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColA11y2-${testRunId}`);
+    await openPanelWithSlots(page, [[tag1, tag2]]);
 
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
+    await page.keyboard.press('Digit1');
+    await expect(page.locator('[role="status"][aria-live="polite"]', { hasText: 'Opened slot 1: 2 tags' }))
+      .toHaveCount(1, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[role="status"][aria-live="polite"]', { hasText: 'Closed slot 1' }))
+      .toHaveCount(1, { timeout: 5000 });
+  });
 
-    await page.evaluate(async (tags) => {
-      const data = {
-        version: 3,
-        quickSlots: [
-          [
-            tags.map(t => ({ id: t.id, name: t.name })),
-            null, null, null, null, null, null, null, null,
-          ],
-          Array(9).fill(null),
-          Array(9).fill(null),
-          Array(9).fill(null),
-        ],
-        recentTags: Array(9).fill(null),
-        activeTab: 0,
-        drawerOpen: false,
-      };
-      await fetch('/v1/account/settings/quickTags', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: data }),
-      });
-    }, [
-      { id: tag1.ID, name: tag1.Name },
-      { id: tag2.ID, name: tag2.Name },
-    ]);
+  test('should describe what a collection slot does', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColDesc1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColDesc2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
 
-    await page.goto(`/group?id=${ownerGroupId}`);
-    await page.waitForLoadState('load');
+    const slotButton = panel.locator('button[data-quick-slot="0"]');
+    await expect(slotButton).toHaveAttribute('aria-controls', 'quick-tag-collection');
+    await expect(slotButton).toHaveAttribute('aria-description', 'Collection of 2 tags. Opens to pick single tags');
+  });
 
-    const firstImage = page.locator('[data-lightbox-item]').first();
-    await expect(firstImage).toBeVisible();
-    await firstImage.click();
-    const lightbox = page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]');
-    await expect(lightbox).toBeVisible();
-    await page.keyboard.press('t');
-    const quickTagPanel = lightbox.locator('[data-quick-tag-panel]');
-    await expect(quickTagPanel).toBeVisible();
-    await expect(quickTagPanel.locator('[data-tag-editor-input]')).toBeVisible({ timeout: 10000 });
+  test('should return focus to the collection slot when an open collection closes', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColFocus1-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColFocus2-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
 
-    const slotButtonAria = quickTagPanel.locator(`button:has(kbd):has-text("AriaDesc1-${testRunId}")`);
-    await expect(slotButtonAria).toHaveAttribute('aria-description', 'Hold to expand individual tags');
+    await panel.locator('button[data-quick-slot="0"]').click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await drawer.getByRole('button', { name: `Add ${tag1.Name}` }).focus();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(panel.locator('button[data-quick-slot="0"]')).toBeFocused();
   });
 
 });

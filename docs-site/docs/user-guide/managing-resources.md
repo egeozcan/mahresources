@@ -163,35 +163,31 @@ Press **T** to open the Edit Tags panel in the lightbox. This panel lets you add
 - **Amber**: Some tags are on the resource (click/press to add the missing ones)
 - **Gray**: No tags from the slot are on the resource (click/press to add all)
 
-#### Expanding Multi-Tag Slots
+#### Tag Collections
 
-When a slot contains multiple tags, you can drill into it to toggle tags individually:
+A slot holding more than one tag is a collection. It shows a badge with a stack icon and its tag count, so you can tell it from a single-tag slot before you open it.
 
-1. **Keyboard**: Hold a number key (**1-9**) for 400ms on a multi-tag slot. A progress bar at the bottom of the slot shows the hold duration.
-2. **Mouse**: Click and hold a multi-tag slot card for 400ms.
-3. A short press (tap) still toggles all tags in the slot as a batch.
+**Opening a collection**: Click it, or press its number key (**1-9**) once. It opens under its own row. The tab bar and the other slots stay where they are and stay usable.
 
-In expanded mode:
-- The tab bar is replaced with a **Back** button and "Slot N tags" label
-- Each tag from the slot appears as its own card in the 3x3 grid
-- Press **1-9** to toggle individual tags
-- Tags show **green** (on resource, press to remove) or **gray** (not on resource, press to add)
+While a collection is open:
+- **Add all**: press its number key again, or **Enter**, or click **Add all N**. This adds every tag the image is missing and closes the collection. When the image already has every tag, the button reads **Remove all N** and removes them instead.
+- **Single tags**: press **A**, **S**, **D**, **F**, **G**, **H**, **J**, **K**, **L** for the first nine tags in order, or click a tag. Each press adds the tag, or removes it if the image has it. The collection stays open, so you can pick several. A tag on the image shows a check mark.
+- **Another slot**: pressing another slot's number key closes the collection and acts on that slot.
+- **H** picks a tag, so it does not open the version history until the collection closes.
 
-**Exiting expanded mode:**
-- Press **Escape**, **0**, **Z**, **X**, **C**, **V**, or **B**
-- Click the **Back** button
-- Click outside the quick tag panel
-- Click any tab button (also switches to that tab)
+**Closing a collection**: Press **Escape** or **0**, click the collection again, click **close**, switch tabs (**Z**, **X**, **C**, **V**, **B**), or click outside the panel. Moving to another image closes it too.
 
 :::tip Keyboard shortcuts summary
 | Key | Action |
 |-----|--------|
 | **T** | Toggle Edit Tags panel |
-| **1-9** | Toggle slot (tap) or expand slot (hold) |
-| **0** | Focus tag search (or exit expanded mode) |
-| **Z/X/C/V** | Switch to QUICK 1-4 (or exit expanded mode) |
-| **B** | Switch to RECENT tab (or exit expanded mode) |
-| **Escape** | Exit expanded mode, or close lightbox |
+| **1-9** | Toggle a single-tag slot, or open a collection. Pressed again on an open collection: add all |
+| **A-L** | Toggle one tag of the open collection |
+| **Enter** | Add all tags of the open collection |
+| **0** | Focus tag search (or close the open collection) |
+| **Z/X/C/V** | Switch to QUICK 1-4 (closes the open collection) |
+| **B** | Switch to RECENT tab (closes the open collection) |
+| **Escape** | Close the open collection, or close lightbox |
 | **Browser Back** | Close lightbox and stay on the page |
 | **Browser Forward** | Reopen the lightbox on the image it was closed on |
 :::
