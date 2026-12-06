@@ -53,4 +53,29 @@ not changed.
 
 ## Review
 
-(filled in at the end)
+Built as planned. One review round (pi, gpt-6.2-sol:high) changed four things:
+
+- The version re-check moved inside the write transaction, row-locked on
+  Postgres and matched against the resource as well as the id. A merge moves a
+  loser's versions to the winner without changing their ids, so an id-only check
+  could fork a version that now belongs to a resource the caller may not see.
+- `versionErrorStatus` maps a `before_resource_create` veto to 400, as
+  `statusCodeForError` does.
+- `mr resource version-fork --quiet` prints only the new id; the help's output
+  shape names `currentVersionId`, the actual JSON key.
+- The plugin refusal states the real reason: inside `mah.db.transaction` the
+  fork's commit is a savepoint, so the per-file lock would end before the row is
+  visible.
+
+Not addressed: two server processes sharing one database and storage. The
+per-hash lock is process-local throughout the upload and delete paths, and this
+feature does not change that.
+
+The first CLI E2E version left its forks behind, and a later describe's upload
+of the same document then hit a 409. Master's copy of the spec passed 3/3, which
+pinned it on the new test; it now deletes them.
+
+Results: Go unit (SQLite) green; E2E browser + CLI 3137 passed; Postgres Go
+green; Postgres E2E has three failures, all in saved Queries. Two (the `mr query`
+doctests and the Queries viewport sweep) fail the same way on master f2e25cd9.
+The third (Query delete) timed out on `page.goto` under load and passes alone.
