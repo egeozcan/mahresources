@@ -108,7 +108,7 @@ Use `[property]` when the data is not in `Meta`.
 
 ### Value formats
 
-`format=` on `[property]`, `[meta inline=true]`, `[item]` (also with `index=true`) and `[mrql value=…]` reshapes the value; `[calc]` takes the number ones. A value the format cannot read renders unchanged; an unknown format is ignored and the linter warns. Output is escaped. English words, no locale.
+`format=` on `[property]`, `[meta inline=true]`, `[item]` (also with `index=true`) and `[mrql value=…]` reshapes the value; `[calc]` takes the number ones. On those four, a value the format cannot read renders unchanged and an unknown format is ignored (the linter warns). `[calc]` differs: a result the format cannot show renders `default`, and an unknown format is the `⚠ calc` marker. Output is escaped. English words, no locale.
 
 | Format | Example | Attributes |
 |---|---|---|
@@ -131,7 +131,7 @@ Use `[property]` when the data is not in `Meta`.
 | `host` | `https://www.example.com/a` → `example.com` | `www=strip\|keep` |
 | `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
 
-- `tz` is an IANA zone. Without it a time keeps its zone; a timestamp number or a string with no offset is UTC.
+- `tz` is an IANA zone. Without it a time keeps its zone; a timestamp number or a string with no offset is UTC. `age` takes an instant's date in UTC unless `tz` is set, and never moves a date-only value.
 - `list` reads a Meta array, an `[each]` element that is one, or `Tags` (names). An array of objects renders empty, so `default` shows.
 - With authentication on, in a Description or note text, `symbol`, `one`, `other`, `zero`, `thousands` and `point` are ignored.
 - `[mrql value=…]` has no `default`; a failed query renders an error element, so keep it out of attributes.

@@ -571,3 +571,24 @@ func TestListVisitCapIsPinned(t *testing.T) {
 	items = append(items, "tail")
 	assert.Equal(t, "a, more", metaInline(t, items, `format="list" more="more"`))
 }
+
+// Round 12.
+
+func TestTruncateGB9cNeedsConsonantsOnBothSides(t *testing.T) {
+	// ZWNJ extends the grapheme and stops the conjunct: क्‌ is whole, 3 runes.
+	assert.Equal(t, "…", metaInline(t, "क्‌षxx", `format="truncate" length="2"`))
+	// An independent vowel before the linker: no conjunct with ष.
+	assert.Equal(t, "abcअ्‍…", metaInline(t, "abcअ्‍षdef", `format="truncate" length="6"`))
+	// A consonant on both sides still joins.
+	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+}
+
+type uintptrObserved struct{ P uintptr }
+
+func TestScalarObserverSeesUintptr(t *testing.T) {
+	var seen []string
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: uintptrObserved{P: 1200}}
+	reqCtx := WithScalarFormatObserver(context.Background(), func(s string) { seen = append(seen, s) })
+	assert.Equal(t, "1,200", Process(reqCtx, `[property path="P" format="grouped"]`, ctx, nil, nil))
+	assert.NotEmpty(t, seen)
+}

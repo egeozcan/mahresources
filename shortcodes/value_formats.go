@@ -1238,7 +1238,7 @@ func titleWords(text string) string {
 // modifier.
 func clusterExtender(r rune) bool {
 	return unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Mc, r) ||
-		r == 0x200D || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0x1F3FB && r <= 0x1F3FF) || (r >= 0xE0020 && r <= 0xE007F)
+		r == 0x200D || r == 0x200C || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0x1F3FB && r <= 0x1F3FF) || (r >= 0xE0020 && r <= 0xE007F)
 }
 
 // truncateText cuts text to at most length runes, ellipsis not counted. It
@@ -1325,16 +1325,21 @@ func isVirama(r rune) bool {
 	return norm.NFC.PropertiesString(string(r)).CCC() == 9
 }
 
-// endsInLinker reports s ending in a linker followed only by marks and
-// joiners: the cut may sit inside a conjunct.
+// endsInLinker reports s ending in the left half of a GB9c conjunct: an
+// InCB consonant, then marks and linkers including at least one linker. A
+// ZWNJ stops the conjunct (it is not InCB=Extend).
 func endsInLinker(s string) bool {
+	linked := false
 	for s != "" {
 		r, size := utf8.DecodeLastRuneInString(s)
-		if isLinker(r) {
-			return true
-		}
-		if !clusterExtender(r) {
+		switch {
+		case r == 0x200C:
 			return false
+		case isLinker(r):
+			linked = true
+		case clusterExtender(r):
+		default:
+			return linked && isConjunctConsonant(r)
 		}
 		s = s[:len(s)-size]
 	}
@@ -1358,7 +1363,8 @@ func nextBase(s string) rune {
 // emoji sequence).
 func zwjJoins(before string, next rune) bool {
 	if r, size := utf8.DecodeLastRuneInString(before); size > 0 && isVirama(r) {
-		return isConjunctConsonant(next)
+		// GB9c: a consonant on both sides of the linker.
+		return endsInLinker(before) && isConjunctConsonant(next)
 	}
 	return true
 }

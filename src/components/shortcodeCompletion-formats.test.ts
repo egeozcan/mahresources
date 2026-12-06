@@ -217,4 +217,10 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[meta path="v" inline="true" layout="2006" unit="`;
     expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's']);
   });
+  it('does not trim format= outside [calc] when choosing units', async () => {
+    const unitDocs = [{ name: 'meta', attrs: [{ name: 'format', type: 'enum', enum: ['duration'] }, { name: 'unit', type: 'enum', enum: ['ms', 's', 'min', 'h', 'd'] }] }];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => unitDocs })));
+    const text = `[meta path="v" inline="true" format=" duration " layout="2006" unit="`;
+    expect(labels(await completeAt(text, text.length))).toEqual(['ms', 's']);
+  });
 });

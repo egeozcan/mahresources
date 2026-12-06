@@ -244,7 +244,7 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[calc expr="…"]</code>
-                        &mdash; compute a number from <span class="font-mono">meta.path</span>, numeric fields (<span class="font-mono">property.Field</span>) and, inside [each], <span class="font-mono">item</span> / <span class="font-mono">item.path</span>. Operators <span class="font-mono">+ - * / %</span> and parentheses; functions <span class="font-mono">min max abs round coalesce</span>. Renders bare, escaped text, so it also works in attributes. Never runs a query.
+                        &mdash; compute a number from <span class="font-mono">meta.path</span>, numeric fields (<span class="font-mono">property.Field</span>) and, inside [each], <span class="font-mono">item</span> / <span class="font-mono">item.path</span>. Operators <span class="font-mono">+ - * / %</span> and parentheses; functions <span class="font-mono">min max abs round coalesce</span>. Renders bare, escaped text, so it also works in quoted attributes. Never runs a query.
                         <br><span class="text-stone-600 ml-4">
                             <b class="text-stone-500">decimals</b>="0&ndash;10"
                             &middot; <b class="text-stone-500">format</b>="number|grouped|percent" or a number <a href="#value-formats-ref" class="underline">value format</a> (currency, compact, duration, &hellip;)
