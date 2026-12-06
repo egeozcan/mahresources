@@ -291,3 +291,31 @@ func TestBuiltinDocsCopiesAreIndependent(t *testing.T) {
 		assert.NotEqual(t, "changed", b[0].Attrs[0].Enum[0])
 	}
 }
+
+// Round 5: the 256-byte option cap holds for [calc] decimals= too.
+func TestCalcNewFormatOversizedDecimalsIsIgnored(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{})
+	padded := strings.Repeat(" ", 256) + "3"
+	assert.Equal(t, "$5.00", RenderCalcShortcode(calcSC("expr", "5", "format", "currency", "decimals", padded), ctx))
+	got := lintMessages(`[calc expr="5" format="currency" decimals="`+padded+`"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "decimals")
+}
+
+// Round 5: the fallback is emitted untrimmed, so a trailing space is text.
+func TestCalcPadDefaultWithSpaceIsText(t *testing.T) {
+	got := lintMessages(`<span data-value=[calc expr="1.5" format="pad" default="0 "]>x</span>`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotEmpty(t, got)
+}
+
+// Round 5: an oversized one= is dropped at render, so plural still lacks it.
+func TestPluralOversizedOneNeedsOne(t *testing.T) {
+	got := lintMessages(`[meta path="v" inline="true" format="plural" one="`+strings.Repeat("a", 257)+`"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "needs one=")
+}
+
+// Round 5 docs: default= covers a result the format cannot show.
+func TestCalcDefaultCoversUnshowableResult(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "n/a", RenderCalcShortcode(calcSC("expr", "1.5", "format", "pad", "default", "n/a"), ctx))
+	assert.Equal(t, "n/a", RenderCalcShortcode(calcSC("expr", "99999999999 * 99999999999", "format", "unix", "default", "n/a"), ctx))
+}

@@ -113,4 +113,26 @@ describe('[mrql] format= mode follows the whole opener', () => {
     expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toContain('currency');
     expect(widest).toBeLessThanOrEqual(caret);
   });
+  it('decodes named entities the way the server does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    // &Tab; is whitespace, so there is no value= attribute.
+    let text = `[mrql query='type = note' format="" value=&Tab;]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+    // &equals; is =, so the server reads value="count".
+    text = `[mrql query='type = note' format="" value&equals;"count"]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
+  });
+
+  it('reads only near the caret when the opener ends soon', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note' format="" value="count"]` + 'x'.repeat(1 << 20);
+    const caret = text.indexOf('format="') + 8;
+    let widest = 0;
+    const context = {
+      pos: caret,
+      state: { doc: { length: text.length }, sliceDoc: (from: number, to: number) => { widest = Math.max(widest, to - from); return text.slice(from, to); } },
+    };
+    expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toEqual(['date', 'currency', 'compact']);
+    expect(widest).toBeLessThan(1 << 16);
+  });
 });

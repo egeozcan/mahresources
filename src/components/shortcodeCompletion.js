@@ -195,23 +195,49 @@ function attrOption(attr) {
 // (the first ] outside quotes), so the whole opener's attributes are known.
 // openQuote is the quote the caret sits inside, if any.
 function openerRest(context, openQuote = null) {
-  // To the end of the document: the scan stops at the opener's own ], and a
-  // long query before value= must not hide it.
+  // Read in chunks to the end of the document: the scan stops at the
+  // opener's own ], so a long query before value= still works, and text
+  // past a short opener is never copied.
   const docLen = context.state.doc ? context.state.doc.length : context.pos + 65536;
-  const rest = context.state.sliceDoc(context.pos, docLen);
-  // The caret sits inside an open quote: skip to its close first.
+  const CHUNK = 4096;
+  let rest = '';
   let quote = openQuote;
-  for (let i = 0; i < rest.length; i++) {
-    const ch = rest[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ']') {
-      return rest.slice(0, i);
+  for (let from = context.pos; from < docLen; from += CHUNK) {
+    const chunk = context.state.sliceDoc(from, Math.min(from + CHUNK, docLen));
+    if (!chunk) break;
+    for (let i = 0; i < chunk.length; i++) {
+      const ch = chunk[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ']') {
+        return rest + chunk.slice(0, i);
+      }
     }
+    rest += chunk;
   }
   return rest;
+}
+
+// decodeEntities decodes HTML character references with the browser's
+// parser, the same table Go's html.UnescapeString uses. < is escaped first,
+// so the text is never parsed as markup.
+let entityDecoder = null;
+function decodeEntities(text) {
+  if (!text.includes('&')) return text;
+  if (typeof document === 'undefined') {
+    return text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
+      if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
+      const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    });
+  }
+  if (!entityDecoder) {
+    entityDecoder = document.implementation.createHTMLDocument('').createElement('textarea');
+  }
+  entityDecoder.innerHTML = text.replace(/</g, '&lt;');
+  return entityDecoder.value;
 }
 
 // openerAttrs parses name="value", name='value' and unquoted name=value
@@ -219,15 +245,10 @@ function openerRest(context, openQuote = null) {
 // query string is not an attribute. The last duplicate wins, as in the
 // server's parser.
 function openerAttrs(text) {
-  // The server decodes entities in the opener before splitting attributes,
-  // so value=&quot;&quot; is an empty value= there.
-  // Like Go's html.UnescapeString: numeric references may omit the ; and
-  // carry any number of leading zeros.
-  text = text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
-    if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
-    const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-  });
+  // The server decodes entities in the opener (Go's html.UnescapeString)
+  // before splitting attributes, so value=&quot;&quot; is an empty value=
+  // there and value&equals;"count" is a value=.
+  text = decodeEntities(text);
   const attrs = {};
   const re = /([\w-]+)=(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))/g;
   let m;

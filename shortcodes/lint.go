@@ -1153,7 +1153,9 @@ func lintCalc(tk token, opts LintOptions, otherContext [][2]int, itemBound bool,
 	if _, format, err := calcOptions(tk.attrs); err != nil {
 		add(tk.start, tk.end, SeverityError, "[calc] "+err.Error())
 	} else if raw, set := tk.attrs["decimals"]; set && !calcOwnFormat(format) {
-		if _, ok := calcDecimals(raw); !ok {
+		if len(raw) > maxAttrBytes {
+			add(tk.start, tk.end, SeverityWarning, fmt.Sprintf(`[calc] decimals= is longer than %d bytes, so it is ignored`, maxAttrBytes))
+		} else if _, ok := calcDecimals(raw); !ok {
 			add(tk.start, tk.end, SeverityWarning, fmt.Sprintf(`[calc] decimals must be a whole number from 0 to %d, not %q, so it is ignored`, calcMaxDecimals, raw))
 		}
 	}

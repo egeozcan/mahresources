@@ -46,8 +46,9 @@ func calcEmitsText(attrs map[string]string) bool {
 	case "", "number", "percent":
 		return false
 	case "pad":
-		// A fraction renders default=, which can be text.
-		def := strings.TrimSpace(attrs["default"])
+		// A fraction renders default= as written, which can be text or
+		// carry spaces.
+		def := attrs["default"]
 		return def != "" && !calcNumericString.MatchString(def)
 	case "filesize":
 		return true // 2.0 KB: a space and letters
@@ -153,7 +154,8 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 			add(tk.start, tk.end, SeverityWarning, label+" "+msg)
 		}
 	}
-	if format == "plural" && strings.TrimSpace(tk.attrs["one"]) == "" {
+	// The effective one=: an oversized or too-long value is dropped at render.
+	if format == "plural" && attrWord(formatSpec{Attrs: tk.attrs}, "one", "") == "" {
 		add(tk.start, tk.end, SeverityError, label+` format="plural" needs one= (the word for a count of 1, e.g. one="photo")`)
 	}
 }

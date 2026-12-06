@@ -392,7 +392,7 @@ A value that is not the format's input renders as it would with no format: `form
 | `pad` | `7` → `007` with `width="3"` | `width` (default 2) |
 | `filesize` | a byte count: `1.5 KB` | none |
 
-- A number is a numeric field, a JSON number, or text that is wholly a decimal number (`"1200"`, `"1.5e3"`, an exponent from -30 to 30), up to 21 integer digits. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits. The 64-byte limit on time text and the numeric-text reading apply to the new formats; `date`, `datetime`, `time` and `filesize` keep their older input rules: `[property]` never reads a text field as a time, and `filesize` reads numbers, not numeric text.
+- A number is a numeric field, a JSON number, or text of at most 64 bytes that is wholly a decimal number (`"1200"`, `"1.5e3"`, an exponent from -30 to 30), up to 21 integer digits. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits. The 64-byte limit on time text and the numeric-text reading apply to the new formats; `date`, `datetime`, `time` and `filesize` keep their older input rules: `[property]` never reads a text field as a time, and `filesize` reads numbers, not numeric text.
 - `decimals` is 0 to 10, rounded half away from zero. Unset, up to 10 fraction digits are kept and trailing zeros dropped.
 - `thousands` is the group separator (`none` for none) and `point` the decimal mark: `decimals="2" thousands="." point=","` gives `1.234.567,89`.
 - `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
@@ -571,7 +571,7 @@ Computes a number from values the page already holds: the entity's Meta, its num
 | `expr` | Yes | -- | The expression. It never contains quotes, so either attribute quoting works. A blank `expr` renders nothing. |
 | `decimals` | No | unset | A whole number from 0 to 10. The result is rounded half away from zero to exactly that many fraction digits, keeping trailing zeros (`10` with `decimals="2"` renders `10.00`). Unset, the result is rounded to 10 fraction digits and trailing zeros are dropped, so `0.1 + 0.2` renders `0.3` and `1 / 3` renders `0.3333333333`. |
 | `format` | No | `number` | `number` is a plain decimal (`1234567.89`). `grouped` puts a `,` between every three integer digits and uses `.` as the decimal point (`1,234,567.89`), or the `thousands` and `point` attributes; it is not locale-aware. `percent` multiplies by 100, applies `decimals` and appends `%` (`0.256` renders `25.6%`). The number [value formats](#value-formats) also apply: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural` and `pad`, with their attributes. |
-| `default` | No | empty | Text rendered, HTML-escaped, when the expression has no numeric result. |
+| `default` | No | empty | Text rendered, HTML-escaped and as written, when the expression has no numeric result or the format cannot show the result (`pad` on a fraction, `unix` out of range). |
 
 There is no `raw`, `hide-empty`, `editable` or `layout`: the output is the formatted result, HTML-escaped, or the escaped default.
 
@@ -608,7 +608,7 @@ A missing key, `null`, a boolean, an object, an array or a non-numeric string ha
 
 The second line renders `0%` when the budget is zero or missing, instead of the default.
 
-A mistake in the template itself renders the `⚠ calc` [failure marker](#failure-markers), with the reason in its tooltip: a syntax error, an unknown name or function, a wrong argument count, an expression past the limits below, or a `decimals` or `format` value outside the lists above. The editor's linter reports the same mistakes. Template generation, which lints against the category's Meta Schema, also warns about a `meta.` key the schema does not declare.
+A mistake in the template itself renders the `⚠ calc` [failure marker](#failure-markers), with the reason in its tooltip: a syntax error, an unknown name or function, a wrong argument count, an expression past the limits below, a `format` value outside the list above, or, with `number`, `grouped`, `percent` or no format, a `decimals` value outside 0 to 10. With the other formats an invalid `decimals` is ignored with a lint warning, as on the other shortcodes. The editor's linter reports the same mistakes. Template generation, which lints against the category's Meta Schema, also warns about a `meta.` key the schema does not declare.
 
 ### Formatting and rounding
 
