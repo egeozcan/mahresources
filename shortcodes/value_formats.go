@@ -122,6 +122,15 @@ func (ctx MetaShortcodeContext) valueSpec(attrs map[string]string) formatSpec {
 // option the formats read is far shorter, so a longer one is unset.
 const maxAttrBytes = 256
 
+// attrByteCap is the byte bound for one option: maxAttrBytes, or room for its
+// rune limit in 4-byte runes when that is larger (zero= allows 128 runes).
+func attrByteCap(name string) int {
+	if n := 4 * valueFormatAttrs[name].MaxRunes; n > maxAttrBytes {
+		return n
+	}
+	return maxAttrBytes
+}
+
 func (s formatSpec) attr(name string) string {
 	if s.Attrs == nil || len(s.Attrs[name]) > maxAttrBytes {
 		return ""
@@ -578,7 +587,7 @@ func attrText(s formatSpec, name, def string) string {
 		return def
 	}
 	a := valueFormatAttrs[name]
-	if len(raw) > maxAttrBytes || a.MaxRunes > 0 && utf8.RuneCountInString(raw) > a.MaxRunes {
+	if len(raw) > attrByteCap(name) || a.MaxRunes > 0 && utf8.RuneCountInString(raw) > a.MaxRunes {
 		return def
 	}
 	if a.FreeText && s.Untrusted {
@@ -1238,7 +1247,7 @@ func titleWords(text string) string {
 // modifier.
 func clusterExtender(r rune) bool {
 	return unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Mc, r) ||
-		r == 0x200D || r == 0x200C || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0x1F3FB && r <= 0x1F3FF) || (r >= 0xE0020 && r <= 0xE007F)
+		r == 0x200D || r == 0x200C || r == 0xFF9E || r == 0xFF9F || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0x1F3FB && r <= 0x1F3FF) || (r >= 0xE0020 && r <= 0xE007F)
 }
 
 // truncateText cuts text to at most length runes, ellipsis not counted. It
@@ -1337,13 +1346,21 @@ func endsInLinker(s string) bool {
 			return false
 		case isLinker(r):
 			linked = true
+		case isInCBExtend(r):
 		case clusterExtender(r):
+			return false // a spacing vowel sign (Mc) or other non-InCB extender
 		default:
 			return linked && isConjunctConsonant(r)
 		}
 		s = s[:len(s)-size]
 	}
 	return false
+}
+
+// isInCBExtend approximates Indic_Conjunct_Break=Extend: nonspacing and
+// enclosing marks and ZWJ, not spacing marks (ा) or ZWNJ.
+func isInCBExtend(r rune) bool {
+	return r == 0x200D || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r)
 }
 
 // nextBase is the first rune of s that is not a mark or a joiner.
@@ -1437,28 +1454,57 @@ func dropLastCluster(s string) string {
 // word (max 1: the first word only). Words that do not start with a letter are
 // skipped. The input is capped by maxTextFormatBytes.
 func initials(text string, max int) string {
-	var letters []rune
-	for _, w := range strings.Fields(text) {
-		r, _ := utf8.DecodeRuneInString(w)
-		if unicode.IsLetter(r) {
-			letters = append(letters, unicode.ToUpper(r))
+	// One pass, no per-word allocation: keep the first max-1 initials and
+	// the last one seen (max is at most 4).
+	var head [4]rune
+	n := 0
+	var last rune
+	extra := false // an initial past the head was seen
+	start := true
+	for _, r := range text {
+		if unicode.IsSpace(r) {
+			start = true
+			continue
 		}
-	}
-	if len(letters) > max {
-		if max == 1 {
-			letters = letters[:1]
-		} else {
-			letters = append(letters[:max-1], letters[len(letters)-1])
+		if !start {
+			continue
 		}
+		start = false
+		if !unicode.IsLetter(r) {
+			continue
+		}
+		r = unicode.ToUpper(r)
+		if n < max {
+			head[n] = r
+			n++
+			continue
+		}
+		last, extra = r, true
 	}
-	return string(letters)
+	if extra && max > 1 {
+		head[max-1] = last
+	}
+	return string(head[:n])
 }
 
 // urlHost is the host of an absolute http(s) URL, lower-cased, without port,
 // brackets or a trailing dot.
 func urlHost(text string, stripWWW bool) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(text))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+	// Parse the authority alone: the path, query and fragment can be long
+	// and escaped, and the host never depends on them.
+	text = strings.TrimSpace(text)
+	scheme, rest, found := strings.Cut(text, "://")
+	if !found || !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
+		return "", false
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		rest = rest[i+1:] // userinfo, which may be long and escaped
+	}
+	u, err := url.Parse("http://" + rest)
+	if err != nil || u.Hostname() == "" {
 		return "", false
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
@@ -1563,17 +1609,20 @@ func listElementText(e reflect.Value) (string, bool) {
 	if !e.IsValid() {
 		return "", false
 	}
-	if text, ok := formatScalarText(e); ok {
-		return text, true
-	}
 	if e.Kind() == reflect.Struct {
-		// By index, with the error: an embedded nil pointer on the way to
-		// Name would panic in FieldByName.
+		// A struct's Name comes first, as documented, even when the struct
+		// also has a String method. By index, with the error: an embedded
+		// nil pointer on the way to Name would panic in FieldByName.
 		if sf, found := e.Type().FieldByName("Name"); found {
 			if f, err := e.FieldByIndexErr(sf.Index); err == nil && f.Kind() == reflect.String && f.CanInterface() {
 				return f.String(), true
 			}
 		}
+	}
+	if text, ok := formatScalarText(e); ok {
+		return text, true
+	}
+	if e.Kind() == reflect.Struct {
 		if t, ok := e.Interface().(time.Time); ok {
 			return t.Format(time.RFC3339), true
 		}

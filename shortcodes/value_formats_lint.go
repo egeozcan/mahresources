@@ -149,6 +149,12 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	if layout := tk.attrs["layout"]; active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= is longer than "+itoa(maxAttrBytes)+" bytes, so a timestamp number ignores it")
 	}
+	if layout := tk.attrs["layout"]; len(layout) > maxAttrBytes && !isNewValueFormat(format) &&
+		format != "date" && format != "datetime" && format != "time" {
+		// The oversized layout does not select timestamp mode (epochLayout),
+		// so unit= has nothing to do.
+		delete(active, "unit")
+	}
 	if format == "duration" && opt("style") == "clock" {
 		delete(active, "precision") // the clock always shows h:mm:ss
 	}
@@ -198,8 +204,8 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 // valueFormatAttrIssue describes what is wrong with one attribute value, or
 // returns "".
 func valueFormatAttrIssue(format string, va valueFormatAttr, value string, zones *zoneLookups) string {
-	if len(value) > maxAttrBytes {
-		return va.Name + "= is longer than " + itoa(maxAttrBytes) + " bytes, so it is ignored"
+	if limit := attrByteCap(va.Name); len(value) > limit {
+		return va.Name + "= is longer than " + itoa(limit) + " bytes, so it is ignored"
 	}
 	v := strings.TrimSpace(value)
 	switch va.Name {

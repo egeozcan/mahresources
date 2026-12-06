@@ -592,3 +592,54 @@ func TestScalarObserverSeesUintptr(t *testing.T) {
 	assert.Equal(t, "1,200", Process(reqCtx, `[property path="P" format="grouped"]`, ctx, nil, nil))
 	assert.NotEmpty(t, seen)
 }
+
+// Round 13.
+
+func TestInitialsAndHostDoNotAmplify(t *testing.T) {
+	long := strings.Repeat("a ", 32768)
+	allocs := testing.AllocsPerRun(5, func() { initials(long, 2) })
+	assert.Less(t, allocs, 10.0, "initials streams: no per-word allocation")
+	assert.Equal(t, "AB", initials("ada lovelace bob", 2))
+	assert.Equal(t, "ALB", initials("ada lovelace bob", 3))
+	assert.Equal(t, "A", initials("ada lovelace bob", 1))
+
+	u := "https://user:p%61ss@Example.COM:8080/" + strings.Repeat("%61", 21800) + "?q#f"
+	var host string
+	bytes := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			host, _ = urlHost(u, true)
+		}
+	}).AllocedBytesPerOp()
+	assert.Equal(t, "example.com", host)
+	assert.Less(t, bytes, int64(4096), "host parses the authority only")
+	_, ok := urlHost("ftp://example.com/x", true)
+	assert.False(t, ok)
+}
+
+func TestTruncateHalfwidthMarkAndSpacingVowel(t *testing.T) {
+	assert.Equal(t, "abc…", metaInline(t, "abcｶﾞdef", `format="truncate" length="4"`))
+	assert.Equal(t, "abcक्ा…", metaInline(t, "abcक्ाषdef", `format="truncate" length="6"`))
+}
+
+func TestPluralZeroByteCapFollowsRunes(t *testing.T) {
+	zero := strings.Repeat("写真", 45)
+	assert.Equal(t, zero, metaInline(t, 0, `format="plural" one="photo" zero="`+zero+`"`))
+	assert.NotContains(t, lintMessages(`[meta path="v" inline="true" format="plural" one="photo" zero="`+zero+`"]`, LintOptions{Known: KnownFromBuiltins()}), "longer than")
+}
+
+func TestLintUnitInactiveWithOversizedLayout(t *testing.T) {
+	got := lintMessages(`[meta path="v" inline="true" format="filesize" unit="min" layout="`+strings.Repeat("2", 257)+`"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotContains(t, got, "unit must be")
+}
+
+type stringerRow struct{ Name string }
+
+func (stringerRow) String() string { return "debug" }
+
+type stringerRows struct{ Rows []stringerRow }
+
+func TestListPrefersName(t *testing.T) {
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: stringerRows{Rows: []stringerRow{{Name: "red"}}}}
+	assert.Equal(t, "red", Process(context.Background(), `[property path="Rows" format="list"]`, ctx, nil, nil))
+}
