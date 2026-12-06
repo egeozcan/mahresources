@@ -241,3 +241,53 @@ func TestLintReadsOptionsLikeTheRenderer(t *testing.T) {
 	assert.Contains(t, got, "unit= has no effect")
 	assert.Contains(t, got, "tz= has no effect")
 }
+
+// Round-4 code review cases (pi, 2026-12-06).
+
+func TestCalcNewFormatIgnoresBadDecimals(t *testing.T) {
+	ctx := calcMeta(t, map[string]any{})
+	assert.Equal(t, "$5.00", RenderCalcShortcode(calcSC("expr", "5", "format", "currency", "decimals", "oops"), ctx))
+	assert.True(t, isCalcMarker(RenderCalcShortcode(calcSC("expr", "5", "format", "grouped", "decimals", "oops"), ctx)))
+	got := lintMessages(`[calc expr="5" format="currency" decimals="oops"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotContains(t, got, "error:")
+	assert.Contains(t, got, "decimals")
+}
+
+func TestZeroPaddedOptionIsAccepted(t *testing.T) {
+	assert.Equal(t, "1.50", metaInline(t, 1.5, `format="number" decimals="00002"`))
+	got := lintMessages(`[meta path="n" inline="true" format="number" decimals="00002"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Empty(t, got)
+}
+
+func TestLintFlagsOversizedOptions(t *testing.T) {
+	got := lintMessages(`[meta path="v" inline="true" format="unix" unit="`+strings.Repeat(" ", 255)+`ms"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "longer than")
+}
+
+func TestCalcPadDefaultIsTextForPlacementLint(t *testing.T) {
+	got := lintMessages(`<span data-value=[calc expr="1.5" format="pad" default="not available"]>x</span>`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotEmpty(t, got)
+	assert.Empty(t, lintMessages(`<span data-value=[calc expr="1.5" format="pad" default="0"]>x</span>`, LintOptions{Known: KnownFromBuiltins()}))
+}
+
+type namedEmbed struct{ Name string }
+type rowWithNilEmbed struct{ *namedEmbed }
+type listCarrier struct{ Rows []rowWithNilEmbed }
+
+func TestListNilEmbeddedNameDoesNotPanic(t *testing.T) {
+	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: listCarrier{Rows: []rowWithNilEmbed{{}}}}
+	assert.Equal(t, "none", Process(context.Background(), `[property path="Rows" format="list" default="none"]`, ctx, nil, nil))
+}
+
+func TestBuiltinDocsCopiesAreIndependent(t *testing.T) {
+	a := BuiltinDocs()
+	a[0].Attrs[0].Name = "changed"
+	if len(a[0].Attrs[0].Enum) > 0 {
+		a[0].Attrs[0].Enum[0] = "changed"
+	}
+	b := BuiltinDocs()
+	assert.NotEqual(t, "changed", b[0].Attrs[0].Name)
+	if len(b[0].Attrs[0].Enum) > 0 {
+		assert.NotEqual(t, "changed", b[0].Attrs[0].Enum[0])
+	}
+}

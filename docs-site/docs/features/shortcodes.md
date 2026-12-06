@@ -111,7 +111,7 @@ Renders a metadata field from the entity's `meta` JSON, using the category's Met
 | `default` | No | -- | Text rendered in place of the empty state when the value is missing. Ignored when `hide-empty` is set (hide wins) |
 | `raw` | No | `false` | With `inline`, skips HTML escaping -- the same meaning `raw` has on `[property]` and `[item]`. No effect without `inline` |
 | `format` | No | -- | With `inline`, reshapes the value with one of the [value formats](#value-formats) (`date`, `currency`, `relative`, `plural`, ...), which bring their own attributes. No effect without `inline` |
-| `layout` | No | -- | With `inline`, a custom Go time layout (e.g. `Jan 2, 2006`). Wins over `format`. No effect without `inline` |
+| `layout` | No | -- | With `inline`, a custom Go time layout (e.g. `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix`. No effect without `inline` |
 
 ### How It Works
 
@@ -429,7 +429,7 @@ A value that is not the format's input renders as it would with no format: `form
 | `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
 
 - `yesno` takes a boolean or the text `true`/`false` (any case). Numbers are not booleans.
-- `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` upper-cases the first letter of each word, after any leading punctuation (`"ada` becomes `"Ada`), and leaves the rest as written (`McDonald` stays). A word that starts with a digit is unchanged (`3rd`).
+- `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` converts the first letter of each word to Unicode titlecase (`ǆ` becomes `ǅ`, not `Ǆ`), after any leading punctuation (`"ada` becomes `"Ada`), and leaves the rest as written (`McDonald` stays). A word that starts with a digit is unchanged (`3rd`).
 - `truncate` counts characters, not the ellipsis. It cuts at the last space when that keeps at least half of `length`, otherwise mid-word, but never between a letter and its accents or inside a joined emoji. It trims trailing spaces and `,;:` before the ellipsis. `ellipsis=""` adds nothing.
 - `initials` takes the first letter of the first `max - 1` words and of the last word (`max="1"`: the first word only). Words that do not start with a letter are skipped.
 - `host` reads only absolute `http` and `https` URLs, and drops the port and a leading `www.`. It is not a validator: anything else renders unchanged.
@@ -446,7 +446,7 @@ A value that is not the format's input renders as it would with no format: `form
 | `[mrql value=…]` | all | nothing (no `default`) | not supported; a failed query renders an error element, so keep it out of attributes |
 | `[calc]` | `number`, `grouped`, `percent` (its own) and the other number formats: `unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural`, `pad` | a result the format cannot show renders `default` | not supported |
 
-- The new time formats (`unix`, `relative`, `age`) and `[mrql value=…]` also read a time in the spelling SQLite returns for `MIN(created)` and `MAX(created)` (`2024-01-02 03:04:05.0000006-07:00`), so `format="date"` on an aggregate works on both databases. `date`, `datetime`, `time` and `layout` on `[meta]` and `[item]` do not read that spelling.
+- `relative`, `age` and `[mrql value=…]` also read a time in the spelling SQLite returns for `MIN(created)` and `MAX(created)` (`2024-01-02 03:04:05.0000006-07:00`), so `format="date"` on an aggregate works on both databases. `date`, `datetime`, `time` and `layout` on `[meta]` and `[item]` do not read that spelling.
 - Output is HTML-escaped, including the text an attribute adds (`symbol`, `one`, separators). Escaping keeps a value inside a quoted HTML attribute; it does not make a `javascript:` URL, an event handler or a `style` value safe, and the linter warns on those placements.
 - With [authentication](./authentication.md) on, every one of these shortcodes in a Description or a note's text ignores `symbol`, `one`, `other`, `zero`, `thousands` and `point` and uses their defaults, so `format="plural"` there renders the bare count.
 - `[property path="Description"]` and a `[relations]` item's `GroupDescription` drop hidden `[comment]…[/comment]` text before a text format runs, so `upper` or `truncate` cannot reveal it.
@@ -685,7 +685,7 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 | `saved` | Yes* | -- | Name of a saved MRQL query to execute |
 | `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
 | `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
-| `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `format` |
+| `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `limit` | No | `20` | Maximum number of results |
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
@@ -1173,7 +1173,7 @@ Renders its inner content once per element of an array meta value.
 | `path` | No | | Dot-path into the current element when it is an object, e.g. `name`. Omit to render a scalar element directly |
 | `index` | No | `false` | When `true`, renders the element's 1-based position instead of its value |
 | `format` | No | | One of the [value formats](#value-formats). With `index="true"` it formats the position (`format="ordinal"` gives `1st`, `2nd`) |
-| `layout` | No | | Custom Go time layout for time values (wins over `format`) |
+| `layout` | No | | Custom Go time layout for time values; wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `default` | No | | Text rendered when the resolved value is empty |
 | `raw` | No | `false` | When `true`, output is not HTML-escaped |
 

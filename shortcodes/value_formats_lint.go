@@ -43,8 +43,12 @@ func metaInlineOnlyAttrs(attrs map[string]string) []string {
 func calcEmitsText(attrs map[string]string) bool {
 	format := strings.TrimSpace(attrs["format"])
 	switch format {
-	case "", "number", "percent", "pad":
+	case "", "number", "percent":
 		return false
+	case "pad":
+		// A fraction renders default=, which can be text.
+		def := strings.TrimSpace(attrs["default"])
+		return def != "" && !calcNumericString.MatchString(def)
 	case "filesize":
 		return true // 2.0 KB: a space and letters
 	case "grouped":
@@ -157,6 +161,9 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 // valueFormatAttrIssue describes what is wrong with one attribute value, or
 // returns "".
 func valueFormatAttrIssue(format string, va valueFormatAttr, value string, zones *zoneLookups) string {
+	if len(value) > maxAttrBytes {
+		return va.Name + "= is longer than " + itoa(maxAttrBytes) + " bytes, so it is ignored"
+	}
 	v := strings.TrimSpace(value)
 	switch va.Name {
 	case "unit":

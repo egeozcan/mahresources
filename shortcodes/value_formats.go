@@ -535,7 +535,7 @@ func roundDecimal(s string, d int) string {
 // def.
 func attrInt(s formatSpec, name string, def, lo, hi int) int {
 	raw := s.attr(name)
-	if raw == "" || len(raw) > 4 || !isNumericSegment(raw) {
+	if raw == "" || !isNumericSegment(raw) { // s.attr caps the length
 		return def
 	}
 	n, err := strconv.Atoi(raw)
@@ -1433,8 +1433,12 @@ func listElementText(e reflect.Value) (string, bool) {
 		return text, true
 	}
 	if e.Kind() == reflect.Struct {
-		if f := e.FieldByName("Name"); f.IsValid() && f.Kind() == reflect.String && f.CanInterface() {
-			return f.String(), true
+		// By index, with the error: an embedded nil pointer on the way to
+		// Name would panic in FieldByName.
+		if sf, found := e.Type().FieldByName("Name"); found {
+			if f, err := e.FieldByIndexErr(sf.Index); err == nil && f.Kind() == reflect.String && f.CanInterface() {
+				return f.String(), true
+			}
 		}
 		if t, ok := e.Interface().(time.Time); ok {
 			return t.Format(time.RFC3339), true

@@ -636,21 +636,45 @@ func calcFormatNames() []string {
 }
 
 // calcOptions validates decimals= and format=. decimals is -1 when unset.
+//
+// decimals= is strict for calc's own formats (number, grouped, percent): a bad
+// value is the error marker, as it always was. For the other number formats a
+// bad value is unset, like any other bad option of theirs.
 func calcOptions(attrs map[string]string) (decimals int, format string, err error) {
-	decimals = -1
-	if raw, set := attrs["decimals"]; set {
-		s := strings.TrimSpace(raw)
-		n, convErr := strconv.Atoi(s)
-		if !isNumericSegment(s) || convErr != nil || n > calcMaxDecimals {
-			return 0, "", fmt.Errorf("decimals must be a whole number from 0 to %d, not %q", calcMaxDecimals, raw)
-		}
-		decimals = n
-	}
 	format = strings.TrimSpace(attrs["format"])
 	if !calcFormatAllowed(format) {
 		return 0, "", fmt.Errorf(`format must be one of %s, not %q`, strings.Join(calcFormatNames(), ", "), attrs["format"])
 	}
+	decimals = -1
+	if raw, set := attrs["decimals"]; set {
+		n, ok := calcDecimals(raw)
+		switch {
+		case ok:
+			decimals = n
+		case calcOwnFormat(format):
+			return 0, "", fmt.Errorf("decimals must be a whole number from 0 to %d, not %q", calcMaxDecimals, raw)
+		}
+	}
 	return decimals, format, nil
+}
+
+// calcDecimals parses a decimals= value: a whole number from 0 to 10.
+func calcDecimals(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	n, err := strconv.Atoi(s)
+	if !isNumericSegment(s) || err != nil || n > calcMaxDecimals {
+		return 0, false
+	}
+	return n, true
+}
+
+// calcOwnFormat reports the formats [calc] had before the value-format table.
+func calcOwnFormat(format string) bool {
+	switch format {
+	case "", "number", "grouped", "percent":
+		return true
+	}
+	return false
 }
 
 // RenderCalcShortcode expands an inline [calc] outside an [each] element: its

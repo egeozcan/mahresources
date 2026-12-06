@@ -1,5 +1,7 @@
 package shortcodes
 
+import "sync"
+
 // BlockCapability describes whether a shortcode may or must use the paired
 // block form ([name]...[/name]) versus the self-closing inline form ([name ...]).
 type BlockCapability string
@@ -56,8 +58,31 @@ type BuiltinDoc struct {
 // BuiltinDocs returns machine-readable documentation for the built-in
 // shortcodes. It is the single source of truth for both the docs endpoint and
 // the linter's KnownShortcodes, so lint rules stay in sync with the docs.
+//
+// The table is built once (lint calls this per request) and each caller gets
+// its own copy, so a caller that edits the result cannot change the next one.
 func BuiltinDocs() []BuiltinDoc {
-	return withValueFormatDocs(builtinDocsBase())
+	builtinDocsOnce.Do(func() { builtinDocsCache = withValueFormatDocs(builtinDocsBase()) })
+	return cloneBuiltinDocs(builtinDocsCache)
+}
+
+var (
+	builtinDocsOnce  sync.Once
+	builtinDocsCache []BuiltinDoc
+)
+
+func cloneBuiltinDocs(in []BuiltinDoc) []BuiltinDoc {
+	out := make([]BuiltinDoc, len(in))
+	for i, d := range in {
+		d.Attrs = append([]DocAttr(nil), d.Attrs...)
+		for j := range d.Attrs {
+			d.Attrs[j].Enum = append([]string(nil), d.Attrs[j].Enum...)
+			d.Attrs[j].ValueModeEnum = append([]string(nil), d.Attrs[j].ValueModeEnum...)
+		}
+		d.Examples = append([]DocExample(nil), d.Examples...)
+		out[i] = d
+	}
+	return out
 }
 
 func builtinDocsBase() []BuiltinDoc {

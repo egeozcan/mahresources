@@ -3,6 +3,7 @@ package shortcodes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1149,8 +1150,12 @@ func lintStrayCloseTags(w *schemaWork, lm *renderMeter, input string, tokens []t
 // error here is one RenderCalcShortcode renders as its error marker, and every
 // warning a reference that has no value.
 func lintCalc(tk token, opts LintOptions, otherContext [][2]int, itemBound bool, add func(start, end int, severity, msg string)) {
-	if _, _, err := calcOptions(tk.attrs); err != nil {
+	if _, format, err := calcOptions(tk.attrs); err != nil {
 		add(tk.start, tk.end, SeverityError, "[calc] "+err.Error())
+	} else if raw, set := tk.attrs["decimals"]; set && !calcOwnFormat(format) {
+		if _, ok := calcDecimals(raw); !ok {
+			add(tk.start, tk.end, SeverityWarning, fmt.Sprintf(`[calc] decimals must be a whole number from 0 to %d, not %q, so it is ignored`, calcMaxDecimals, raw))
+		}
 	}
 	expr := tk.attrs["expr"]
 	if strings.TrimSpace(expr) == "" {

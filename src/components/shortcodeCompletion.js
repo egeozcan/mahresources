@@ -120,7 +120,7 @@ export function shortcodeCompletionSource(schemaProvider) {
     if (valMatch) {
       const [, attrName, , partial] = valMatch;
       const from = context.pos - partial.length;
-      const values = valueOptionsFor(doc, attrName, schemaProvider, seg + openerRest(context, valMatch[2]));
+      const values = valueOptionsFor(doc, attrName, schemaProvider, () => seg + openerRest(context, valMatch[2]));
       if (!values.length) return null;
       return {
         from,
@@ -221,7 +221,9 @@ function openerRest(context, openQuote = null) {
 function openerAttrs(text) {
   // The server decodes entities in the opener before splitting attributes,
   // so value=&quot;&quot; is an empty value= there.
-  text = text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(quot|apos|amp));/gi, (m, dec, hex, name) => {
+  // Like Go's html.UnescapeString: numeric references may omit the ; and
+  // carry any number of leading zeros.
+  text = text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
     if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
     const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
@@ -235,13 +237,15 @@ function openerAttrs(text) {
   return attrs;
 }
 
-function valueOptionsFor(doc, attrName, schemaProvider, seg = '') {
+// opener returns the whole opener's text; it is read only for an attribute
+// whose choices depend on the rest of the opener (valueModeEnum).
+function valueOptionsFor(doc, attrName, schemaProvider, opener = () => '') {
   const attr = (doc.attrs || []).find((a) => a.name === attrName);
 
   // [mrql value="…" format="…"] formats a single value, so format offers the
   // value formats there rather than the result layouts. The renderer's rule:
   // the last value= in the whole opener, non-empty.
-  if (attr && Array.isArray(attr.valueModeEnum) && attr.valueModeEnum.length && (openerAttrs(seg).value || '') !== '') {
+  if (attr && Array.isArray(attr.valueModeEnum) && attr.valueModeEnum.length && (openerAttrs(opener()).value || '') !== '') {
     return attr.valueModeEnum;
   }
 

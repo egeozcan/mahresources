@@ -93,4 +93,24 @@ describe('[mrql] format= mode follows the whole opener', () => {
     const text = `[mrql format="" query="${'name = x OR '.repeat(200)}name = y" value="count"]`;
     expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
   });
+  it('decodes numeric entities without a semicolon', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    for (const v of ['&#34&#34', '&#00000034;&#00000034;']) {
+      const text = `[mrql query='type = note' value=${v} format="`;
+      expect(labels(await completeAt(text, text.length))).toEqual(['table', 'list', 'compact', 'custom']);
+    }
+  });
+
+  it('does not read past the caret for an ordinary enum', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[property path="Name" format=""]` + 'x'.repeat(1 << 20);
+    const caret = text.indexOf('format="') + 8;
+    let widest = 0;
+    const context = {
+      pos: caret,
+      state: { doc: { length: text.length }, sliceDoc: (from: number, to: number) => { widest = Math.max(widest, to - from); return text.slice(from, to); } },
+    };
+    expect(labels(await shortcodeCompletionSource(() => '{}')(context as never))).toContain('currency');
+    expect(widest).toBeLessThanOrEqual(caret);
+  });
 });
