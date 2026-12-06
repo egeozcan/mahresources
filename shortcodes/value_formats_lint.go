@@ -62,7 +62,8 @@ func calcEmitsText(attrs map[string]string) bool {
 	case "filesize":
 		return true // 2.0 KB: a space and letters
 	case "grouped":
-		return !numericSeparators(attrs)
+		def := attrs["default"]
+		return !numericSeparators(attrs) || def != "" && !calcNumericString.MatchString(def)
 	case "currency":
 		// Numeric only with no symbol (symbol="" drops even an unknown
 		// code's), numeric separators and a numeric fallback.
@@ -132,6 +133,9 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 			return
 		}
 	}
+	if tk.name == "calc" && !calcFormatAllowed(format) {
+		return // lintCalc reports the format; rendering reads no option
+	}
 	_, known := valueFormatByName[format]
 	if format != "" && !known && tk.name != "calc" {
 		add(tk.start, tk.end, SeverityWarning,
@@ -146,7 +150,7 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		layoutSet = false
 	}
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
-	if layout := tk.attrs["layout"]; active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
+	if layout := tk.attrs["layout"]; tk.name != "calc" && active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= is longer than "+itoa(maxAttrBytes)+" bytes, so a timestamp number ignores it")
 	}
 	if layout := tk.attrs["layout"]; len(layout) > maxAttrBytes && !isNewValueFormat(format) &&

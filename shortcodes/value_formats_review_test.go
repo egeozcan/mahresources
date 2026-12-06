@@ -703,3 +703,24 @@ func TestListSkipsTypedNil(t *testing.T) {
 	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: anyRows{Rows: []any{"red", map[string]string(nil), []int(nil), "blue"}}}
 	assert.Equal(t, "red, blue", Process(context.Background(), `[property path="Rows" format="list" default="none"]`, ctx, nil, nil))
 }
+
+// Round 16.
+
+func TestTruncateDoesNotScanPastTheCut(t *testing.T) {
+	text := "A." + strings.Repeat(" ", 64000) + "Z"
+	start := time.Now()
+	got := truncateText(text, 1000, "…")
+	assert.Equal(t, "A.…", got)
+	assert.Less(t, time.Since(start), 50*time.Millisecond, "grapheme-only segmentation")
+}
+
+func TestCalcLintSkipsRejectedFormatsAndLayout(t *testing.T) {
+	got := lintMessages(`[calc expr="1" format="date" tz="Nowhere/Zone1"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotContains(t, got, "tz=")
+	got = lintMessages(`[calc expr="1" format="unix" layout="`+strings.Repeat("2", 257)+`"]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.NotContains(t, got, "timestamp number ignores it")
+}
+
+func TestGroupedTextFallbackIsText(t *testing.T) {
+	assert.NotEmpty(t, lintMessages(`<span data-size=[calc expr="meta.missing" format="grouped" thousands="none" default="not set"]>x</span>`, LintOptions{Known: KnownFromBuiltins()}))
+}

@@ -199,7 +199,7 @@ var valueFormatAttrs = map[string]valueFormatAttr{
 	"code": {Name: "code", Type: "string", Default: "USD", MaxRunes: 3,
 		Description: "ISO 4217 currency code, e.g. EUR. Decides the symbol and the default decimals."},
 	"symbol": {Name: "symbol", Type: "string", MaxRunes: 8, FreeText: true,
-		Description: "Currency symbol to use instead of the code's own."},
+		Description: "Currency symbol to use instead of the code's own, at most 8 characters (a longer one is ignored)."},
 	"position": {Name: "position", Type: "enum", Default: "before", Enum: []string{"before", "after"},
 		Description: "Symbol before the amount ($5.00) or after it (5.00 €)."},
 	"one": {Name: "one", Type: "string", MaxRunes: 64, FreeText: true,
@@ -244,7 +244,7 @@ var valueFormats = []valueFormat{
 	{Name: "grouped", Group: "number", Numeric: true, Description: "Grouped thousands: 1,234,567.89.", Example: `[meta path="population" inline="true" format="grouped"]`, Attrs: []string{"decimals", "thousands", "point"}},
 	{Name: "percent", Group: "number", Numeric: true, Description: "A fraction as a percentage: 0.256 is 25.6%.", Example: `[meta path="ratio" inline="true" format="percent"]`, Attrs: []string{"decimals"}},
 	{Name: "currency", Group: "number", Numeric: true, Description: "Money: 1234.5 is $1,234.50.", Example: `[meta path="price" inline="true" format="currency" code="EUR"]`, Attrs: []string{"code", "symbol", "position", "decimals", "thousands", "point"}},
-	{Name: "compact", Group: "number", Numeric: true, Description: "Abbreviated: 1234 is 1.2K, then M, B and T.", Example: `[mrql query='type = resource' value="count" format="compact"]`, Attrs: []string{"decimals"}},
+	{Name: "compact", Group: "number", Numeric: true, Description: "Abbreviated: 1234 is 1.2K, then M, B and T.", Example: `[meta path="downloads" inline="true" format="compact"]`, Attrs: []string{"decimals"}},
 	{Name: "ordinal", Group: "number", Numeric: true, Description: "An English ordinal: 1st, 2nd, 11th.", Example: `[item index="true" format="ordinal"]`},
 	{Name: "plural", Group: "number", Numeric: true, Description: "A count with its word: 1 photo, 3 photos.", Example: `[meta path="photos" inline="true" format="plural" one="photo"]`, Attrs: []string{"one", "other", "zero", "thousands", "point"}},
 	{Name: "pad", Group: "number", Numeric: true, Description: "A whole number with leading zeros: 7 is 007 with width 3.", Example: `[meta path="episode" inline="true" format="pad" width="3"]`, Attrs: []string{"width"}},
@@ -255,7 +255,7 @@ var valueFormats = []valueFormat{
 	{Name: "truncate", Group: "text", Description: "Text cut to a length with an ellipsis, at a word boundary when one keeps at least half of it.", Example: `[property path="Name" format="truncate" length="20"]`, Attrs: []string{"length", "ellipsis"}},
 	{Name: "initials", Group: "text", Description: "Initials of a name: Ada King Lovelace is AL.", Example: `[property path="Name" format="initials"]`, Attrs: []string{"max"}},
 	{Name: "host", Group: "text", Description: "The host of an http(s) URL: example.com. Not a validator: other text renders unchanged.", Example: `[meta path="source" inline="true" format="host"]`, Attrs: []string{"www"}},
-	{Name: "list", Group: "text", Description: "An array joined into text: a, b and 3 more.", Example: `[property path="Tags" format="list" last=" and "]`, Attrs: []string{"sep", "last", "max", "more"}},
+	{Name: "list", Group: "text", Description: "An array joined into text: a, b and 3 more. An element it cannot show (an object) renders default, or nothing.", Example: `[property path="Tags" format="list" last=" and "]`, Attrs: []string{"sep", "last", "max", "more"}},
 }
 
 var valueFormatByName = func() map[string]valueFormat {
@@ -1262,7 +1262,9 @@ func truncateText(text string, length int, ellipsis string) string {
 		end, n := pos, 0
 		for {
 			var cluster string
-			cluster, _, _, state = uniseg.StepString(text[end:], state)
+			// Grapheme boundaries only: StepString also tracks word,
+			// sentence and line breaks, and rescans long runs to do so.
+			cluster, _, _, state = uniseg.FirstGraphemeClusterInString(text[end:], state)
 			end += len(cluster)
 			n += utf8.RuneCountInString(cluster)
 			// GB9c: consonant, linker, consonant is one cluster.

@@ -141,7 +141,7 @@ Published [meta path="published_at" inline="true" format="unix" layout="Jan 2, 2
 Updated [property path="UpdatedAt" format="relative"]
 [meta path="price" inline="true" format="currency" code="EUR" position="after"]
 [meta path="photo_count" inline="true" format="plural" one="photo" zero="No photos"]
-[mrql query='type = resource' value="count" format="compact"] files
+[meta path="downloads" inline="true" format="compact"] downloads
 Tags: [property path="Tags" format="list" max="3" last=" and "]
 ```
 

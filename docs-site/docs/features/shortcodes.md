@@ -395,7 +395,7 @@ A value that is not the format's input renders as it would with no format: `form
 - A number is a numeric field, a JSON number, or text of at most 64 bytes that is wholly a decimal number (`"1200"`, `"1.5e3"`, an exponent from -30 to 30), up to 21 integer digits. `percent` applies the 21-digit limit again after multiplying by 100, so `"10000000000000000000"` renders unchanged. Text is read digit for digit, so `"12345678901234567890"` groups exactly; a JSON number in Meta has already been read as a 64-bit float, which keeps about 15 significant digits. The 64-byte limit on time text and the numeric-text reading apply to the new formats; `date`, `datetime`, `time` and `filesize` keep their older input rules: `[property]` never parses a text field as a date string (with `unit`, a text field holding a number is read as a timestamp, like a numeric field), `filesize` reads numbers, not numeric text, and with no `tz` or `unit` a time string of any length is parsed; with either, a string over 64 bytes renders unchanged.
 - `decimals` is 0 to 10, rounded half away from zero. Unset, up to 10 fraction digits are kept and trailing zeros dropped.
 - `thousands` is the group separator (`none` for none) and `point` the decimal mark: `decimals="2" thousands="." point=","` gives `1.234.567,89`.
-- `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
+- `currency` takes `code` (default `USD`) and uses its symbol and decimals from this table. Another three-letter code is written before the amount with two decimals (`XYZ 1,234.50`); a `code` that is not three letters counts as unset. `symbol` (at most 8 characters; a longer one is ignored) replaces the symbol, and `symbol=""` drops it. `position="after"` writes `1,234.50 €`. An amount that rounds to zero has no minus sign.
 
   | Code | Symbol | Decimals | Code | Symbol | Decimals | Code | Symbol | Decimals |
   |------|--------|----------|------|--------|----------|------|--------|----------|
@@ -459,7 +459,7 @@ Published [meta path="published_at" inline="true" format="unix" layout="Jan 2, 2
 Updated [property path="UpdatedAt" format="relative"]
 Runtime: [meta path="seconds" inline="true" format="duration" style="long"]
 [meta path="price" inline="true" format="currency" code="EUR" position="after" thousands="." point=","]
-[mrql query='type = resource' value="count" format="compact"] files
+[meta path="downloads" inline="true" format="compact"] downloads
 [meta path="photo_count" inline="true" format="plural" one="photo" zero="No photos"]
 Episode [meta path="episode" inline="true" format="pad" width="3"]
 Tags: [property path="Tags" format="list" max="3" last=" and "]
