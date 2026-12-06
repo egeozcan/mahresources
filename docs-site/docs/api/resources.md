@@ -780,10 +780,12 @@ candidate, and the group signal needs the candidate in the group.
 
 The target resource is excluded from all evidence counts. The co-occurrence and
 group sources each shortlist their 20 highest scores above `1e-12`, excluding
-applied tags; tags from similar resources are always candidates. Every candidate is
-then scored by every available source, and only scores above `1e-12` count. A tag
-outside both shortlists and without a similar-resource match is not suggested, even
-if its blended score would place it. Ties sort by name in byte order, then ID.
+applied tags. Every tag from a similar resource is a candidate, and the 200 with the
+most similarity weight (ties by ID) join the shortlisted tags; each of those is then
+scored by every available source, and only scores above `1e-12` count. Other tags
+from similar resources keep their similarity score alone. A tag outside both
+shortlists and without a similar-resource match is not suggested, even if its
+blended score would place it. Ties sort by name in byte order, then ID.
 Missing or failed sources contribute zero without redistributing their weights;
 a failed local co-occurrence lookup does not trigger wider fallback.
 
