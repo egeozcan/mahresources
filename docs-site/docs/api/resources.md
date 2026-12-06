@@ -755,18 +755,29 @@ Get up to eight suggested tags, excluding tags already applied. Suggestions blen
   thresholds. Each tagged neighbor has weight `2^(-distance/3)`; legacy exact-dHash
   matches without a comparable distance have weight `0.25`. A candidate's score is
   its supporting weight divided by total tagged-neighbor weight plus 2.
-- **30% co-occurrence:** resources sharing any currently applied tag, counted once
-  each. Use the exact owner group when at least five other resources match;
-  otherwise use all resources the caller can access. Ownerless resources use this
-  wider population directly. The score is candidate usage divided by matching
-  resource count plus 5. Resources with no tags skip this signal.
-- **20% group popularity:** candidate usage divided by tagged resource count plus 5
-  in the exact owner group, excluding subgroups. Ownerless resources skip this signal.
+- **30% co-occurrence:** how strongly a candidate goes with each currently applied
+  tag, taking the strongest. Use the exact owner group when at least five other
+  resources carry an applied tag; otherwise use all tagged resources the caller can
+  access. Ownerless resources use this wider population directly. Resources with no
+  tags skip this signal.
+- **20% group association:** how strongly a candidate goes with the exact owner
+  group, excluding subgroups, against all tagged resources the caller can access.
+  Ownerless resources skip this signal.
+
+Both association scores compare a candidate's rate in the evidence with its rate in
+a background population. Co-occurrence evidence is the resources carrying one
+applied tag, against the tagged resources of the owner group (local) or of
+everything the caller can access (wider). Group evidence is the owner group's
+tagged resources, against everything the caller can access. With `n` evidence
+resources, `k` of them carrying the candidate, and background rate `p`, the score is
+`max(0, (k + 5p) / (n + 5) - 0.75p)`. A tag on nearly every resource therefore ranks
+below a tag specific to the evidence, while keeping a quarter of its base rate.
 
 The target resource is excluded from all evidence counts. Candidate selection takes
-up to 20 eligible tags from each of the group and co-occurrence sources, excluding
-applied tags before those limits, plus tags from similar resources. Each candidate
-receives contributions from all available sources. Ties sort by name, then ID.
+up to 20 eligible tags for each applied tag by co-occurrence count, up to 50 from
+the owner group by usage count, excluding applied tags before those limits, plus
+tags from similar resources. Each candidate receives contributions from all
+available sources. Ties sort by name, then ID.
 Missing or failed sources contribute zero without redistributing their weights;
 a failed local co-occurrence lookup does not trigger wider fallback.
 

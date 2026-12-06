@@ -34,5 +34,7 @@ func assertSuggestedTagRelevance(t *testing.T, tc *TestContext) {
 	s := got.Suggestions[0]
 	require.Equal(t, related.ID, s.ID)
 	require.Equal(t, []string{"similar", "cooccurrence", "group"}, s.Sources)
-	require.InDelta(t, .5*.5/2.5+.3/6+.2/6, s.Score, 1e-12)
+	// One peer is both the co-occurrence evidence and the whole background, so
+	// each association is (1+5)/(1+5) - .75 = .25.
+	require.InDelta(t, .5*.5/2.5+.3*.25+.2*.25, s.Score, 1e-12)
 }
