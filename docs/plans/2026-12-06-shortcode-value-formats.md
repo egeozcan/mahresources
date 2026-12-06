@@ -224,7 +224,7 @@ Locale-aware formatting, format chaining, formats on the `[meta]` element form, 
 - `layout` on `unix`;
 - the aggregate time spelling for the new formats.
 
-**Code review (pi, gpt-6.2-sol:high).** Blocking findings per round: 15, 8, 6, 3, 1, 5, 5, 2, 2, 1, 3. Each round's fixes are one commit, with a regression test per finding in `value_formats_review_test.go` or `shortcodeCompletion-formats.test.ts`.
+**Code review (pi, gpt-6.2-sol:high).** Blocking findings per round: 15, 8, 6, 3, 1, 5, 5, 2, 2, 1, 3, 1, 3, 3, 3, 1, 0. Round 17 was the first clean round, and its five P2s are fixed in ea1905b3. Each round's fixes are one commit, with a regression test per finding in `value_formats_review_test.go` or `shortcodeCompletion-formats.test.ts`.
 
 **Declined, documented instead:**
 
@@ -235,4 +235,8 @@ Locale-aware formatting, format chaining, formats on the `[meta]` element form, 
 - Completion looks at most 64 KiB past the caret.
 - `WithRenderTime` with a zero time reads the real clock; only tests use it.
 - A text format may serialize an over-limit `fmt.Stringer` twice (a constant factor, bounded by the field).
-- `truncate` implements the UAX #29 rules it needs by hand rather than adding a segmentation dependency.
+- `truncate` cuts between grapheme clusters from github.com/rivo/uniseg v0.4.7 (Unicode 15.0), plus a GB9c conjunct merge from tables generated from Unicode 15.1.0 (`shortcodes/incb_tables.go`). The hand-written rules it replaced regressed in rounds 7 to 13.
+- A source cluster that ends in a ZWJ is kept whole.
+- `unit` applies only to numbers; a time or date value ignores it.
+
+**Final suites (ea1905b3).** `npm run build`, Go SQLite `./...`, `npm run test:unit` (2744 tests), E2E SQLite (3137 passed, 1 flaky), Go Postgres and the docs-site build all pass. Postgres E2E: 3132 passed, 5 flaky, and 2 failed: the same phase3-sweeps `/queries` mobile check and cli-doctest `mr query` cases that fail on f2e25cd9.
