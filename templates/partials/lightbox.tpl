@@ -86,8 +86,9 @@
     @keydown.page-up.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.prev())"
     @keydown.page-down.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.next())"
     @keydown.space.window="$store.lightbox.isOpen && canShortcut() && ($event.preventDefault(), $store.lightbox.next())"
-    {# With a tag collection open, Enter applies all of its tags instead of toggling fullscreen. #}
-    @keydown.enter.window="$store.lightbox.isOpen && ($store.lightbox.isExpanded() ? (canCollectionEnter($event) && ($event.preventDefault(), $store.lightbox.applyExpandedCollection())) : (canShortcut() && $store.lightbox.toggleFullscreen()))"
+    {# With a tag collection open, Enter applies all of its tags instead of toggling fullscreen. A held #}
+    {# Enter toggles nothing: its repeats would flip fullscreen right after applying a collection. #}
+    @keydown.enter.window="$store.lightbox.isOpen && ($store.lightbox.isExpanded() ? (canCollectionEnter($event) && ($event.preventDefault(), $store.lightbox.applyExpandedCollection())) : (!$event.repeat && canShortcut() && $store.lightbox.toggleFullscreen()))"
     {# While a tag collection is open, A to L pick its tags, so H is not the version history then. #}
     @keydown.h.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && canPanelShortcut($event) && $store.lightbox.toggleVersionPanel()"
     @keydown.e.window="$store.lightbox.isOpen && !$event.repeat && canPanelShortcut($event) && ($store.lightbox.editPanelOpen ? $store.lightbox.closeEditPanel() : $store.lightbox.openEditPanel())"

@@ -1066,6 +1066,9 @@ export const quickTagPanelMethods = {
     if (index < 0 || index >= tags.length) return;
     const tag = tags[index];
     const tagObj = { ID: tag.id ?? tag.ID, Name: tag.name ?? tag.Name };
+    // What the button said when pressed. Before the image's tags load it says Add, and the
+    // press must not turn into a remove once they show the tag is already on.
+    const intended = this.displayDetails() && this.isTagOnResource(tagObj.ID) ? 'remove' : 'add';
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
     // load-window snapshot of the previous image (finding #1, decision path).
     if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
@@ -1076,6 +1079,10 @@ export const quickTagPanelMethods = {
       }
     }
     const isOn = this.isTagOnResource(tagObj.ID);
+    if ((intended === 'add') === isOn) {
+      this.announce(`${tagObj.Name} is already ${isOn ? 'on' : 'off'} this image`);
+      return;
+    }
     await this._batchToggleTags([tagObj], isOn ? 'remove' : 'add');
   },
 
@@ -1092,11 +1099,12 @@ export const quickTagPanelMethods = {
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     if (this.isCollectionSlot(idx)) {
       this.openCollection(idx);
-      // Focus resting on another slot's controls (its button, Add tags, Clear) would make
+      // Focus resting on another slot's controls (its button, Add tags, Clear) or in the drawer
+      // just replaced (which stays in the DOM when the new slot shares its row) would make
       // Enter activate that control rather than apply this collection, so it moves to the
       // slot just opened.
       const focused = typeof document !== 'undefined' ? document.activeElement : null;
-      if (focused?.closest?.('[data-quick-slot-cell]')) {
+      if (focused?.closest?.('[data-quick-slot-cell], [data-collection-drawer]')) {
         focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${idx}"]`));
       }
     } else {

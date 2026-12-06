@@ -1869,6 +1869,16 @@ test.describe('Lightbox on Group Detail Page', () => {
     await expect(panel.locator('button[data-quick-slot="0"]')).toBeVisible();
     // Every tag was already on, so this press removed them.
     await expect(appliedChip(panel, b1.Name)).toBeHidden();
+
+    // Focus on the open drawer's own Close button, then a digit for a slot in the same row:
+    // the drawer stays in the DOM, and Enter still applies the newly opened collection.
+    await page.keyboard.press('Digit1');
+    await panel.getByRole('button', { name: 'Close slot 1' }).focus();
+    await page.keyboard.press('Digit2');
+    await expect(drawer2).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drawer2).toBeHidden();
+    await expect(appliedChip(panel, b1.Name)).toBeVisible();
   });
 
   test('should close a collection whose slot is cleared', async ({ page, apiClient }) => {

@@ -233,4 +233,24 @@ describe('quickTagPanel tag collections', () => {
     await pending;
     expect(store._batchToggleTags).toHaveBeenCalledWith([{ ID: 1, Name: 'a' }, { ID: 2, Name: 'b' }], 'add');
   });
+
+  it('never turns a single-tag Add into a remove once the image tags load', async () => {
+    const store = storeWithSlots();
+    store.toggleExpandedTag = quickTagPanelMethods.toggleExpandedTag;
+    store.openCollection(0);
+    const details = { ID: 9, Tags: [{ ID: 1 }] };
+    store.getCurrentItem = () => ({ id: 9 });
+    store.displayDetails = () => null; // still loading: the button reads Add
+    store._ensureCurrentDetailsForDecision = async () => {
+      store.resourceDetails = details;
+      store.displayDetails = () => details;
+      return true;
+    };
+    store._batchToggleTags = vi.fn();
+    await store.toggleExpandedTag(0);
+    expect(store._batchToggleTags).not.toHaveBeenCalled();
+    // With the tags loaded the button reads Remove, and the press removes.
+    await store.toggleExpandedTag(0);
+    expect(store._batchToggleTags).toHaveBeenCalledWith([{ ID: 1, Name: 'a' }], 'remove');
+  });
 });
