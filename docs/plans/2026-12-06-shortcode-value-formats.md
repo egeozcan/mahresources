@@ -1,6 +1,27 @@
-# Plan: twenty new value formats for shortcodes (revision 1)
+# Plan: twenty new value formats for shortcodes (revision 2)
 
 > **Pitch:** Template authors can already write `format="date"` or `format="filesize"` on a value. This adds twenty more formats with their own attributes, so a Unix timestamp becomes a date, `5400` seconds becomes `1h 30m`, `1234567` becomes `1.2M` or `$1,234,567.00`, a tag list becomes `a, b and 3 more`, and a name becomes `AL`, without a plugin or a `[calc]` workaround.
+
+## 0. Changes since revision 1 (plan review round 1, pi, 15 blocking)
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 (P0) | `[calc]` returned its text unescaped; `symbol`/`one`/separators are author text and a Description's `[calc]` runs after sanitizing. | `[calc]` now escapes every successful result. On an `UntrustedSource` render it also ignores the free-text attributes (`symbol`, `one`, `other`, `zero`, `thousands`, `point`) and uses their defaults, so an untrusted `[calc]` still emits only digits, fixed symbols and fixed words, and a sanitized `href="[calc …]"` cannot become a `javascript:` URL (§2.8). |
+| 2 | Text transforms could break or reveal hidden Description comments. | `[property]` strips template comments from a `Description` value **before** a text format runs (§2.11). |
+| 3 | Unbounded work before the output meter sees it. | Hard input bounds per format (§2.12): text formats act on values up to 64 KiB and leave longer ones unchanged; `truncate` and `initials` scan a bounded prefix; `list` shows at most 100 elements, accepts only scalar or named elements, and never recurses. |
+| 4 | tz cache not bounded by the zone database. | Names must match `^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$` (no `//`, no `..`, no `Local`); one cache holds successes and failures, capped at 1024 entries, after which lookups are not cached (§2.9). |
+| 5 | Transformed Privacy Placeholders escape Draft validation. | A text format leaves any value containing `⟦` unchanged, and `list` never transforms its elements, so a Placeholder always reaches the preview exactly as issued (§2.13). Test: an issued Placeholder through `upper`/`truncate` is still found by `ContainsIssued`. |
+| 6 | MRQL scalar shapes undefined. | §2.14 lists the shapes per format. `parseTimeString` gains the `2006-01-02 15:04:05.999999999-07:00` spelling SQLite's `MIN(created)` returns. `yesno` takes only `bool` and `true`/`false` text, never `0`/`1`; `list` takes only real arrays, so an MRQL JSON string passes through. A real aggregate test on SQLite and Postgres. |
+| 7 | Float coercion changes exact integers. | Numbers travel as an exact plain-decimal string plus a float64 for magnitude decisions (§2.6). Integer kinds format with `strconv` exactly, `float32` at 32 bits, numeric strings without an exponent keep their digits. Legacy `filesize` is untouched. |
+| 8 | Dispatch precedence undefined. | Precedence matrix in §2.4. The legacy path is byte-for-byte unchanged unless a new format, `unit=` or `tz=` is set. Lint says "the format is ignored", not "renders unformatted". Newly recognized names can activate previously inert markup; acknowledged. |
+| 9 | `[calc]` contract for unrepresentable results. | §2.8: a valid expression whose result the format cannot show (roman 0, fractional ordinal) renders `default=`, as percent overflow does today. Unknown format stays the error marker. Bad new option values use the option's default at render; lint warns. `[pivot]` keeps the plain-number helper. |
+| 10 | `age` shifted a date-only birthday a day. | A date-only string is a civil date and is never converted; only instants are converted to `tz` (default UTC) before their civil date is taken (§3). |
+| 11 | Time arithmetic ranges and rounding. | §3 states them: epochs must land in years 1-9999 (checked in UTC, before `tz`); `ms` epochs round to the millisecond; `relative` computes in whole seconds with int64 (no `Duration` saturation); `duration` rounds once, to the last unit kept, then carries. |
+| 12 | Flat attribute metadata. | No format attribute is `Required`; `plural` without `one=` is a lint error from the format check. Lint runs only in the mode that formats: not on `[meta]` without `inline`, `[item index="true"]`, or `[mrql]` without `value=`. `[calc]` advertises only number-format attributes. A test pins each shortcode's advertised set. |
+| 13 | `[mrql]` modes share one enum. | `[mrql]`'s `format` enum stays the four layouts, so completion offers only those; its description lists the value formats for `value=`. Lint validates the value formats only when `value=` is set. |
+| 14 | Existing tests change. | Listed in §6: `currency` stops being calc's invalid example (now `bogus`), and direct `formatJSONScalar`/`formatScalarValue` test calls take the new spec argument. Their expected outputs are unchanged. |
+| 15 | Generation golden fixture. | `get_shortcode_docs` output grows, so `e2e/fixtures/template-run-golden.json` is regenerated with `UPDATE_GOLDEN=1` for `TestHarnessRunGoldenStream`, the diff inspected, and the browser replay run. |
+| 16-26 (P2) | Per-caller contract, `list` and tags, observer specifics, quoting, Unicode, numeric contracts, scope, clock, tzdata proof, docs drift, verification. | §2.15 (per-caller), `list` projects a struct element's `Name` (so `Tags` works), §2.13 (observer), §2.16 (quoting/empty), `truncate` keeps combining marks and ZWJ sequences whole, currency inventory published in the docs, **`mask` and `roman` replaced by `number` and `pad`, `domain` renamed `host`**, one clock per render (§2.10), tzdata proved by a dependency test, stale summaries replaced, and verification widened (§7). |
 
 ## 1. What exists today
 
@@ -13,116 +34,128 @@ Four shortcodes emit one bare value through one formatter:
 | `[item]` | `[each]`/`[relations]` element (JSON-shaped) | `formatJSONScalarObserved` (`each_handler.go:270`) |
 | `[mrql value=…]` | MRQL scalar (string on SQLite, `time.Time` on PG) | `formatJSONScalarObserved` (`mrql_handler.go:143`) |
 
-They accept `format=date|datetime|time|filesize` and `layout=`. An unknown format passes the value through unchanged, and lint says nothing about it. `[calc]` has its own strict `format=number|grouped|percent` with `decimals=` (`calc_handler.go:578-642`); an unknown value is an error marker there.
-
-The formatter's callers escape the result (unless `raw="true"` on a trusted source), the privacy-mode observer reports text made from numbers, booleans and times (`formatJSONScalarObserved`, `observeFormattedProperty`), and the render meter charges the output.
+They accept `format=date|datetime|time|filesize` and `layout=`. An unknown format passes the value through unchanged and lint says nothing. `[calc]` has its own strict `format=number|grouped|percent` with `decimals=` (`calc_handler.go:578-642`), and returned its numeric text unescaped.
 
 ## 2. Decisions
 
-1. **Formats, not new shortcodes.** Each idea is a `format=` value on the four value shortcodes above, with its own attributes. Twenty new shortcodes would each need their own value source (`path`/`field`/`item`), escaping, `default=`, `raw=`, lint and docs, all of which the four already have. A format added once works on all four.
-2. **One table drives everything.** `shortcodes/value_formats.go` holds a table `valueFormats` of `{name, attrs, inputs, description, example}`. The renderer dispatches on it, lint checks against it, and `BuiltinDocs()` builds the `format` enum and the format attributes of all four shortcodes from it, so docs, lint and autocomplete cannot drift from the code.
-3. **The formatter takes a spec.** `formatPropertyValue(v, format, layout)` and `formatJSONScalar(v, format, layout)` become `(v, spec formatSpec)`, where `formatSpec` is `{Format, Layout string; Attrs map[string]string}` built by `formatSpecFrom(sc.Attrs)`. The four call sites change one line each. `inspect_handler.go`'s two calls pass the zero spec.
-4. **Old behavior is unchanged.** `date`, `datetime`, `time`, `filesize`, `layout=` and the pass-through of unknown types keep their current output byte for byte unless a new attribute (`unit=`, `tz=`) is set. Existing tests stay green unmodified.
-5. **Non-matching input passes through**, as today: a string under `format="currency"` that is not a number renders as written. A format never renders an error marker on the four value shortcodes (they sit inside sentences and attributes); lint reports what it can see statically.
-6. **Numeric strings count as numbers** for the numeric formats, using `[calc]`'s anchored pattern `calcNumericString` and its 64-byte bound. Meta often stores `"1200"`. This is safe for `[property]` too: no existing template uses the new names, so parsing a string field only happens where an author asked for a numeric format.
-7. **English only, not locale-aware**, like `[calc] grouped`. Separators and symbols are attributes; words (`ago`, `hours`, `st`/`nd`, `Yes`/`No`, `more`) are English, and the ones a template is likely to want in another language are attributes (`yes`/`no`, `one`/`other`/`zero`, `more`, `last`).
-8. **`[calc]` gains the number-input formats** (`grouped` and `percent` keep calc's current output; `currency`, `compact`, `ordinal`, `roman`, `duration`, `plural`, `filesize` are added) by routing its result through the same formatter. Calc's strictness stays: an unknown format is still its error marker.
-9. **`tz=` needs tzdata.** The Docker runtime (`alpine:3.19`, no `tzdata` package) has no zoneinfo, so `time.LoadLocation("Europe/Berlin")` fails there today. `main.go` imports `_ "time/tzdata"` (about 450 KB of binary), which also fixes `calendar_cache.go:234` in that image. Locations are cached in a `sync.Map` keyed by name; only successful loads of names up to 64 bytes are cached, so the cache is bounded by the zone database.
-10. **Time-dependent formats read a package clock** `var formatNow = time.Now` so tests pin it. Rendering is per request (the MRQL render cache is request-scoped), so `relative` and `age` are current on each page load. A `[lazy]` body renders when it is fetched, which is also current.
+1. **Formats, not new shortcodes.** Each idea is a `format=` value on the four value shortcodes, with its own attributes. The four already have a value source, escaping, fallbacks, `raw=` and lint.
+2. **One table drives everything.** `shortcodes/value_formats.go` holds `valueFormats` (name, group, description, example, attributes, numeric) and `valueFormatAttrs`. The renderer dispatches on it, lint checks against it, and `BuiltinDocs()` builds the `format` enum and format attributes of `[property]`, `[meta]`, `[item]`, `[calc]` from it (`[mrql]` gets the attributes and a description, not the enum, §0.13).
+3. **The formatter takes a spec.** `formatPropertyValue(v, spec)` and `formatJSONScalar(v, spec)` take `formatSpec{Format, Layout, Attrs, Now, Untrusted}`, built per occurrence from `sc.Attrs` and the render.
+4. **Precedence.**
+
+   | `format=` | `layout=` | Behavior |
+   |---|---|---|
+   | empty, `date`, `datetime`, `time`, `filesize`, or unknown | any | Legacy path, unchanged. `tz=` converts a time before a legacy time format or layout; `unit=` makes a number a timestamp for `date`/`datetime`/`time`/layout. Without `tz=`/`unit=` the output is byte-for-byte today's. |
+   | `unix` | any | Number → time; `layout=` reshapes it (default `2006-01-02 15:04`). |
+   | any other new format | ignored | The format runs; a value that is not its input renders as the legacy path would with no format. |
+
+5. **Non-matching input passes through** on the four value shortcodes, as today; they sit inside sentences and attributes, so a format never renders an error marker there.
+6. **Numbers.** Accepted inputs: Go integer and float kinds, JSON `float64`, and strings matching `[calc]`'s anchored `calcNumericString` (64 bytes max). Internally a number is an exact plain-decimal string (sign, digits, optional fraction): integers via `strconv.FormatInt/FormatUint`, `float32` via `FormatFloat(f, 'f', -1, 32)`, `float64` via `-1`/64, a numeric string's own digits when it has no exponent. Values with magnitude ≥ 1e21 or NaN/Inf are not numbers for these formats. Rounding is half away from zero on that decimal string (calc's `calcRoundString` rule, generalized to a string), so `2^53+1` and `18446744073709551615` group exactly. `-0` renders `0`.
+7. **English only, not locale-aware**, like `[calc] grouped`. Separators, symbols and the words a template is likely to translate (`yes`/`no`, `one`/`other`/`zero`, `more`, `last`) are attributes.
+8. **`[calc]`.** It accepts every number format of the table besides its own three (`unix`, `relative`, `age`, `duration`, `filesize`, `currency`, `compact`, `ordinal`, `plural`, `number`, `pad`); its `number`, `grouped` (now with `thousands`/`point`) and `percent` keep their current output. Every successful result is HTML-escaped. On an `UntrustedSource` render the free-text attributes are ignored. A result the format cannot show renders `default=`. An unknown format stays the error marker; a bad option value uses the default.
+9. **`tz=` and tzdata.** The Docker runtime (`alpine:3.19`, no `tzdata` package) has no zoneinfo, so `value_formats.go` imports `_ "time/tzdata"` (~450 KB), which also fixes `calendar_cache.go:234` in that image. Name policy and cache as in §0.4. `Local` is refused: a template's output must not depend on the server's zone.
+10. **One clock per render.** `newRenderMeter` captures `time.Now()` once (or the time from `WithRenderTime(ctx, t)`, which tests use), and every formatter call in that render reads it, so a page never says "just now" and "1 minute ago" for the same instant. A `[lazy]` fetch is a new render with a new clock. The text does not tick in the browser.
+11. **Description comments.** `[property]` strips template comments from a `Description` (or `.Description`) value before a new format runs, then formats, so `upper` cannot hide a `[comment]` opener from the stripper and `truncate` cannot split one.
+12. **Bounds.** Text formats (`upper`, `lower`, `title`, `truncate`, `initials`, `host`, `pad`'s string input) apply to values up to 64 KiB and leave longer ones unchanged. `truncate` and `initials` scan only the prefix they need. `list` shows at most `max` elements (default and ceiling 100) and counts the rest without visiting them; an element is shown only when it is a scalar or a struct with a string `Name` field, otherwise the whole value passes through. Attribute text is capped by `MaxRunes` (8-128 runes), and `pad` width by 64.
+13. **Privacy mode.** A text format leaves a value containing `⟦` unchanged; `list` joins elements verbatim. The scalar observer keeps its source-type rule: text made from a number, boolean or `time.Time` is reported (so `currency` output on a preserved number is readable), text made from a string never is (`upper` on a Placeholder reports nothing). Fallback text is never reported.
+14. **Scalar shapes by format.** Time formats: `time.Time`, RFC3339 / `2006-01-02 15:04:05[.fff…][-07:00]` / `2006-01-02` strings, and numbers when the format or `unit=` reads epochs. Number formats: §2.6 (a Postgres `numeric` arrives as numeric text and is accepted). `yesno`: `bool`, `"true"`/`"false"` (any case). `list`: a real array or slice. Nil renders empty, then the caller's fallback.
+15. **Per-caller contract unchanged.** `[property]`, `[item]`: `default=` when the text is empty, `raw=` on trusted sources. `[meta inline]`: `hide-empty` wins, then `default=` when the text is whitespace. `[mrql value=]`: always escaped, no `default=`. Formats do not change these.
+16. **Attribute text.** The parser's existing quoting rules apply (an entity-encoded quote is unescaped before value extraction; last duplicate wins); the docs say so. An attribute set to the empty string is distinct from an omitted one where empty is meaningful (`ellipsis=""`, `sep=""`, `last=""`); `zero=""` and `other=""` mean unset.
 
 ## 3. The twenty formats
 
-Shared attributes, accepted by every format that reads them:
+Shared attributes:
 
-| Attribute | Applies to | Meaning |
+| Attribute | Read by | Meaning |
 |---|---|---|
-| `unit` | `unix`, `relative`, `age`, `date`, `datetime`, `time` (epoch input); `duration` (length input) | Epoch: `s` (default for `unix`/`relative`/`age`) or `ms`. Duration: `ms`, `s` (default), `min`, `h`, `d`. On `date`/`datetime`/`time`, a number is read as an epoch **only** when `unit=` is set (decision 4). |
-| `tz` | `unix`, `date`, `datetime`, `time`, `layout=`, `age` | IANA zone, e.g. `Europe/Berlin`. Converts before formatting. Default: the value's own zone (`time.Time`), UTC for an epoch or a zone-less string. Unknown zone: ignored (lint warns). |
-| `decimals` | `grouped`, `percent`, `currency`, `compact`, `duration` (seconds fraction no; see below) | Whole number 0-10. |
-| `thousands` / `point` | `grouped`, `currency`, `plural` (its count) | Group separator (default `,`; `none` for none) and decimal mark (default `.`). At most 4 runes each. |
+| `unit` | `unix`, `relative`, `age`, and `date`/`datetime`/`time` (epoch); `duration` (length) | Epoch: `s` (default) or `ms`. Length: `ms`, `s` (default), `min`, `h`, `d`. An invalid unit leaves the value unchanged. |
+| `tz` | `unix`, `age`, `date`, `datetime`, `time` | IANA zone. Converts an instant before formatting. Default: the value's own zone, UTC for an epoch or a zone-less string. |
+| `decimals` | `number`, `grouped`, `percent`, `currency`, `compact` | 0-10. Unset: `number`/`grouped`/`percent` keep up to 10 fraction digits with trailing zeros dropped; `currency` uses the code's minor units; `compact` uses 1 with trailing zeros dropped. |
+| `thousands` / `point` | `grouped`, `currency`, `plural` | Group separator (default `,`; `none` for none) and decimal mark (default `.`), 4 runes max. |
 
 ### Time and duration
 
-| # | Format | Input | Output (examples) | Own attributes |
-|---|---|---|---|---|
-| 1 | `unix` | number or numeric string, seconds since 1970 (or ms with `unit="ms"`) | `1733493780` → `2024-12-06 14:03` | `unit`, `tz`, plus `layout=` to reshape (e.g. `layout="Jan 2, 2006"`). Years outside 1-9999 pass through. |
-| 2 | `relative` | `time.Time`, timestamp string, or epoch number | `3 days ago`, `in 2 hours`, `just now` (under 45 s) | `unit`, `precision` (1 or 2 units, default 1: `2 days 4 hours ago`) |
-| 3 | `age` | same as `relative` | Whole years elapsed: birthday `1990-02-28` on `2026-02-27` → `35`. A 29 Feb birthday has its birthday on 1 Mar in common years. Future dates pass through. | `unit`, `tz` |
-| 4 | `duration` | number or numeric string | `5400` → `1h 30m`; `style="long"` → `1 hour, 30 minutes`; `style="clock"` → `1:30:00`; `450` with `unit="ms"` → `450ms` | `unit`, `style` (`short` default, `long`, `clock`), `precision` (largest units kept, 1-4, default 2; dropped units round the last kept one half-up). Units: d, h, m, s, and ms only when the whole value is under 1 s. Negative values get a leading `-`. `clock` ignores `precision` and shows `h:mm:ss`, or `m:ss` under an hour, with days folded into hours. |
+| # | Format | Output (examples) | Own attributes and rules |
+|---|---|---|---|
+| 1 | `unix` | `1733493780` → `2024-12-06 14:03`; `unit="ms"`; `tz="Europe/Berlin"` → `2024-12-06 15:03`; `layout="Jan 2, 2006"` → `Dec 6, 2024` | Fractional seconds kept to the nanosecond; years outside 1-9999 pass through. |
+| 2 | `relative` | `3 days ago`, `in 2 hours`, `just now` (\|Δ\| < 45 s), `precision="2"` → `4 days 4 hours ago` | Elapsed units: year = 365 d, month = 30 d, week, day, hour, minute. The last unit shown is rounded half-up; 44 s is `just now`, 45 s is `1 minute ago`. |
+| 3 | `age` | birthday `1990-02-28` on 2026-02-27 → `35` | Civil-date comparison (§0.10). A 29 February birthday counts on 1 March in common years. A future date passes through. |
+| 4 | `duration` | `5400` → `1h 30m`; `style="long"` → `1 hour, 30 minutes`; `style="clock"` → `1:30:00`; `450` `unit="ms"` → `450ms` | `style` `short`/`long`/`clock`; `precision` 1-4 (default 2) units from the largest present; rounded once to the last unit kept, with carry (`3599.6` at precision 1 → `1h`). Under 1 s shows ms. `clock` rounds to the second, `h:mm:ss` or `m:ss`, days folded into hours. Zero is `0ms` (`0:00` in clock); negative values get `-`, negative zero does not. |
 
 ### Numbers
 
-| # | Format | Input | Output | Own attributes |
-|---|---|---|---|---|
-| 5 | `grouped` | number | `1234567.891` → `1,234,567.891`; `decimals="2" thousands="." point=","` → `1.234.567,89` | `decimals`, `thousands`, `point`. Same as `[calc] format="grouped"`, which gains `thousands`/`point`. Unset `decimals` keeps up to 10 fraction digits, trailing zeros dropped (calc's rule). |
-| 6 | `percent` | number (a fraction) | `0.256` → `25.6%` | `decimals`. Same output as `[calc] format="percent"`. |
-| 7 | `currency` | number | `1234.5` with `code="EUR"` → `€1,234.50`; `code="JPY"` → `¥1,235`; `code="XYZ"` → `XYZ 1,234.50`; `-5` → `-$5.00` | `code` (ISO 4217, default `USD`), `symbol` (overrides the table), `position` (`before` default, `after` → `1,234.50 €`), `decimals` (default: the code's minor units from a built-in table of the ~30 common codes, else 2), `thousands`, `point`. |
-| 8 | `compact` | number | `999` → `999`, `1234` → `1.2K`, `1250000` → `1.3M`, `-4.5e9` → `-4.5B`, then `T` | `decimals` (default 1, trailing zeros dropped). Rounds half away from zero and carries (999950 → `1M`). |
-| 9 | `ordinal` | whole number | `1st`, `2nd`, `3rd`, `11th`, `112th`, `-1st` | none. A fraction passes through. |
-| 10 | `roman` | whole number 1-3999 | `14` → `XIV`, `case="lower"` → `xiv` | `case` (`upper` default, `lower`). Out of range passes through. |
-| 11 | `plural` | number | `3` with `one="photo"` → `3 photos`; `1` → `1 photo`; `0` with `zero="No photos"` → `No photos` | `one` (required, lint error without it), `other` (default `one` + `s`), `zero` (whole replacement text for 0), `thousands`/`point` for the count. 1 and -1 take `one`. |
+| # | Format | Output | Own attributes and rules |
+|---|---|---|---|
+| 5 | `number` | `1234567.891` with `decimals="2"` → `1234567.89` | `decimals`. The same as `[calc] format="number"`. |
+| 6 | `grouped` | `1234567.891` → `1,234,567.891`; `decimals="2" thousands="." point=","` → `1.234.567,89` | `decimals`, `thousands`, `point`. |
+| 7 | `percent` | `0.256` → `25.6%` | `decimals`. Same as `[calc]`. |
+| 8 | `currency` | `1234.5` → `$1,234.50`; `code="EUR"` → `€1,234.50`; `code="JPY"` → `¥1,235`; `code="XYZ"` → `XYZ 1,234.50`; `-5` → `-$5.00`; `position="after"` → `1,234.50 €` | `code` (upper-cased; default `USD`), `symbol`, `position`, `decimals`, `thousands`, `point`. The 30-code symbol/minor-unit table is published in the docs. A value that rounds to zero has no sign. |
+| 9 | `compact` | `999` → `999`, `1234` → `1.2K`, `1250000` → `1.3M`, `999950` → `1M`, `-4.5e9` → `-4.5B`, `2e15` → `2000T` | `decimals`. Rounding that reaches 1000 carries into the next suffix. |
+| 10 | `ordinal` | `1st`, `2nd`, `23rd`, `11th`, `112th`, `-1st` | Whole numbers only, computed on the exact digits. |
+| 11 | `plural` | `1` → `1 photo`, `3` → `3 photos`, `0` with `zero="No photos"` → `No photos`, `1200` → `1,200 views` | `one` (lint error without it), `other` (default `one`+`s`), `zero`, `thousands`, `point`. 1 and -1 take `one`, chosen on the exact value; the count is shown with grouping and no rounding. |
+| 12 | `pad` | `7` with `width="3"` → `007`; `-7` → `-07` | `width` (1-64, default 2). Whole numbers only; digits beyond `width` are kept. |
 
 ### Booleans and text
 
-| # | Format | Input | Output | Own attributes |
-|---|---|---|---|---|
-| 12 | `yesno` | `bool`, `"true"`/`"false"` (any case) | `Yes` / `No` | `yes`, `no` labels. Other input passes through; nil uses `default=`. |
-| 13 | `upper` | string (any scalar is formatted first) | `ada` → `ADA` | none. Unicode-aware (`strings.ToUpper`). |
-| 14 | `lower` | string | `ADA` → `ada` | none |
-| 15 | `title` | string | `ada lovelace` → `Ada Lovelace` | none. Upper-cases the first letter of each whitespace-separated word and leaves the rest as written (`McDonald` stays). |
-| 16 | `truncate` | string | `length="20"` → `The quick brown fox…` | `length` (runes, 1-1000, default 50), `ellipsis` (default `…`, may be empty). Cuts at the last whitespace inside the limit when that keeps at least half of it, else mid-word; trailing whitespace and punctuation `,;:` before the ellipsis are trimmed. Shorter text is unchanged. |
-| 17 | `initials` | string | `Ada King Lovelace` → `AL` | `max` (1-4, default 2): first letters of the first `max-1` words and the last word, upper-cased; words starting with a non-letter are skipped. |
-| 18 | `mask` | string (or number) | `DE89370400440532013000` → `••••••••••••••••••3000` | `keep` (0-64, default 4, visible runes at the end), `char` (one rune, default `•`). Presentation only: the docs say plainly that the full value is still in Meta and readable wherever Meta is. |
-| 19 | `domain` | URL string | `https://www.example.com:8080/a?b` → `example.com` | `www` (`strip` default, `keep`). A string that does not parse as an absolute URL with a host passes through. |
-| 20 | `list` | array (JSON `[]any`, Go slice) | `["a","b","c","d","e"]` with `max="3" last=" and "` → `a, b, c and 2 more` | `sep` (default `, `), `last` (separator before the last shown item, default = `sep`), `max` (1-100; items beyond are summarized), `more` (summary word, default `more`, rendered as `N more`). Elements render as they do today (`formatFieldValue`); a non-array passes through. |
+| # | Format | Output | Rules |
+|---|---|---|---|
+| 13 | `yesno` | `true` → `Yes`; `yes="Done" no="Open"` | `bool` or `true`/`false` text only. |
+| 14 | `upper` | `ada é` → `ADA É` | Go's simple case mapping (`ß` stays `ß`). Any scalar is formatted to text first. |
+| 15 | `lower` | `ADA` → `ada` | |
+| 16 | `title` | `ada mcDonald` → `Ada McDonald` | First letter of each whitespace-separated word upper-cased, the rest as written. |
+| 17 | `truncate` | `length="20"` → `The quick brown fox…` | `length` (1-1000 runes, default 50, ellipsis not counted), `ellipsis` (default `…`, may be empty). Cuts at the last whitespace when that keeps at least half the length, else mid-word; never between a base and its combining marks, variation selectors or a ZWJ sequence; trims trailing spaces and `,;:`. |
+| 18 | `initials` | `Ada King Lovelace` → `AL`; `max="3"` → `AKL`; `max="1"` → `A` | `max` 1-4, default 2: the first `max-1` words and the last word; words that do not start with a letter are skipped; one word gives one letter. |
+| 19 | `host` | `https://www.example.com:8080/a` → `example.com` | `www` (`strip` default, `keep`). Only absolute `http`/`https` URLs; the host is lower-cased, its port and trailing dot dropped; IPv6 hosts keep no brackets; IDN hosts render as written. Not a sanitizer or validator: anything else passes through unchanged. |
+| 20 | `list` | `["a","b","c","d","e"]` `max="3" last=" and "` → `a, b, c and 2 more`; `Tags` → `x, y and z` | `sep` (default `, `), `last` (before the last logical item, which is the `N more` summary when there is one; default `sep`), `max` (1-100), `more`. Nil elements are skipped and not counted. A struct element renders its `Name`. |
 
-The privacy-mode observer keeps its rule by source type: text made from a number, boolean or `time.Time` is reported; text made from a string (`upper`, `truncate`, `mask`, …) is not. A masked Placeholder passed through a text format comes out transformed, which only means the preview shows a transformed Placeholder.
+## 4. Lint (`shortcodes/value_formats_lint.go`, called from `lint.go`)
 
-## 4. Lint (`shortcodes/lint.go`)
+Runs on `[property]`, `[item]` (not `index="true"`), `[meta inline="true"]`, `[mrql value=…]`, `[calc]`:
 
-New checks on `[property]`, `[meta inline]`, `[item]`, `[mrql value=]` and `[calc]`, all warnings except where noted:
+1. Unknown `format=`: warning "format="x" is not a known format, so it is ignored" (calc keeps its error).
+2. A format attribute the active format does not read: warning "code= has no effect with format="grouped"" (or "with no format"). The shortcode's own attributes are exempt (calc's `decimals`).
+3. Bad values from the table: enum, whole-number range (`precision` 1-2 for `relative`, 1-4 for `duration`; `max` 1-4 for `initials`, 1-100 for `list`), rune caps, `unit` per format, `tz` through the same name policy and loader, `code` three ASCII letters, `char`-style one-rune rules.
+4. `format="plural"` without `one=`: error.
+5. `[meta]` without `inline`: the existing "ignored" warning covers every value-format attribute that is present, including an empty one.
 
-1. Unknown `format=` value: "`format="x"` is not a known format; the value renders unformatted". (`[calc]` keeps its error; `[mrql]` without `value=` keeps validating layouts as today.)
-2. A format attribute that the chosen format does not read: "`code=` has no effect with `format="grouped"`". Uses the table's `attrs`. Shortcode-owned attributes with the same name are exempt (`[mrql] limit` etc. do not overlap, checked by a test).
-3. Bad attribute values: `unit` outside its format's set, `tz` that `time.LoadLocation` rejects, `decimals`/`length`/`max`/`keep`/`precision` out of range or not whole, `char` not one rune, `thousands`/`point` over 4 runes, `case`/`style`/`position`/`www` outside their enums, `code` not 3 ASCII letters.
-4. `format="plural"` without `one=`: **error** (it renders nothing useful).
-5. `[meta]` without `inline="true"`: the existing "format/layout is ignored" warning extends to every format attribute.
+## 5. Docs and other surfaces
 
-## 5. Docs and the other surfaces
+- `shortcodes/builtin_docs.go` via the table (§2.2).
+- `docs-site/docs/features/shortcodes.md`: a "Value formats" section (every format, attribute, the currency table, the precedence and per-caller rules, the quoting note), linked from the five shortcodes; the stale closed lists (`date`/`datetime`/`time`/`filesize`) and the calc format text are replaced.
+- The three reference panels (`createCategory.tpl`, `createResourceCategory.tpl`, `createNoteType.tpl`): their closed format lists are replaced by a short "Value formats" block (names plus three examples, pointing to the docs).
+- `.claude/skills/mahresources-category-designer/references/shortcodes.md`: the full table.
+- Template generation reads `BuiltinDocs()`; the golden fixture is regenerated (§0.15).
 
-- `shortcodes/builtin_docs.go`: the `format` enum and format attributes of `[property]`, `[meta]`, `[item]`, `[mrql]`, `[calc]` come from the table (decision 2). `[mrql]`'s `format` enum keeps its layouts and the description says `value=` switches it to the value formats. Autocomplete, hover and lint update from it with no JS change; a `shortcodeCompletion` test pins that `format=` offers `currency`.
-- `docs-site/docs/features/shortcodes.md`: a new "Value formats" section with one table row and example per format, linked from each of the five shortcodes.
-- The three reference panels (`templates/createCategory.tpl`, `createResourceCategory.tpl`, `createNoteType.tpl`): one short "Value formats" block listing the names with three examples.
-- The category-designer skill reference (`.claude/skills/mahresources-category-designer/references/shortcodes.md`) gets the same table.
-- Template generation reads `BuiltinDocs()`, so its guide picks the formats up without a change.
+## 6. Tests (red first where they can be)
 
-## 6. Tests (red first)
-
-- `shortcodes/value_formats_test.go`: a table test per format over both entry points (struct field via `[property]`, JSON via `[meta inline]`), covering the examples above, the pass-through cases, the edge cases (0, negatives, `-0`, NaN/Inf from a numeric string, rounding carry in `compact`, `11th`-`13th`, roman 0 and 4000, Feb 29 `age`, `truncate` at exactly `length`, `initials` on one word and on emoji, `list` under/at/over `max`, `domain` with IDN host and with no scheme), and `formatNow` pinned.
-- A byte-for-byte regression test: every existing format/layout case in the current tests renders unchanged, plus `format="date"` on a number without `unit=` still passes the number through.
-- `[mrql value="count" format="compact"]` and `[item format="list"]` through the real handlers.
-- `[calc]` with each new numeric format; unknown format still the error marker.
-- Lint tests for each rule in §4, and a drift test that every table format and attribute appears in `BuiltinDocs()` for all five shortcodes and in the docs-site section.
-- Privacy: a scalar-observer test that `currency` on a number is reported and `upper` on a string is not.
-- `tz`: a test that `Europe/Berlin` loads with `ZONEINFO` pointed at an empty directory (proves the embedded tzdata).
-- E2E (`e2e/tests/`): a category whose CustomHeader uses six formats across `[property]`, `[meta inline]`, `[mrql value=]` and `[calc]`, asserted on a group display page; and the editor lint shows the unknown-format warning.
+- `shortcodes/value_formats_test.go`: every example and edge case in §3 through `[meta inline]`, the struct-field cases through `[property]` (including `[]*models.Tag`, ints near 2^53 and `math.MaxUint64`, `float32`), `[item]` in a real `[each]`, `[mrql value=]`, and `[calc]`; the clock through `WithRenderTime`.
+- Legacy: existing format tests unchanged in expectation; migrated call sites only (§0.14); `format="date"` on a number without `unit=` passes through.
+- Escaping: `[calc]` with `symbol="<img>"` escaped; untrusted `[calc]` ignores `symbol`.
+- Description comments: `[property path="Description" format="upper"]` with a paired and an unclosed `[comment]`.
+- Privacy: Placeholder through `upper`/`truncate` unchanged and `ContainsIssued`-detectable; observer reports `currency` on a number and not `upper` on a string.
+- Bounds: 100 KiB string under `upper` unchanged; `list` over 100 elements; nested element passes through.
+- tz: name policy rejects `Europe//Berlin`, `../x`, `Local`; cache cap; a test that `time/tzdata` is in the server binary's dependencies.
+- Lint: each §4 rule, plus no diagnostics in the inactive modes; a test of each shortcode's advertised attribute set.
+- API: `server/api_tests/mrql_aggregated_render_test.go` (+ PG) with `MIN(created)` under `format="date"` and a numeric aggregate under `format="grouped"`.
+- Frontend unit: `format=` completion on `[property]` offers `currency`; on `[mrql]` offers only layouts.
+- E2E: a category CustomHeader using formats across `[property]`, `[meta inline]`, `[mrql value=]` and `[calc]` inside quoted attributes and text, asserted on a group page; the editor lint shows the unknown-format warning.
 
 ## 7. Verification
 
-Before and after: `go test --tags 'json1 fts5' ./...`, `cd e2e && npm run test:with-server:all`, the Postgres Go suites (`./mrql/... ./server/api_tests/...`), and `npm run build`. `./mr docs lint` is untouched (no CLI change). Done means: every format in §3 renders its examples through all four shortcodes, old outputs are unchanged, lint reports §4, and the suites are green.
+Before (done, green) and after: `go test --tags 'json1 fts5' ./...`, `npm run test:unit`, `npm run build`, `cd e2e && npm run test:with-server:all`, `go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1`, `cd e2e && npm run test:with-server:postgres`. Done means the §3 examples render through each shortcode that can carry that input, legacy outputs are unchanged, lint reports §4, and every suite is green.
 
 ## 8. Out of scope
 
-Locale-aware formatting, format chaining (`format="upper,truncate"`), a format on the `[meta]` element form (it renders client-side), and new `[datetime]` behavior.
+Locale-aware formatting, format chaining, formats on the `[meta]` element form, new `[datetime]` behavior, masking (it would look like access control and is not).
 
 ## Checklist
 
-- [ ] value_formats.go table + formatSpec + dispatch
+- [ ] table, spec, dispatch, exact-number path
 - [ ] twenty formats
-- [ ] call sites ([property], [meta inline], [item], [mrql value=], [calc])
-- [ ] tzdata import + location cache
-- [ ] lint rules
-- [ ] BuiltinDocs from the table
-- [ ] docs-site, reference panels, skill reference
-- [ ] unit, lint, drift, privacy, E2E tests
-- [ ] suites green (SQLite, Postgres, E2E browser + CLI)
+- [ ] call sites, calc escaping and untrusted rule, Description comment order
+- [ ] render clock, tzdata, zone policy and cache
+- [ ] lint
+- [ ] BuiltinDocs from the table, golden fixture
+- [ ] docs-site, panels, skill reference
+- [ ] tests (unit, lint, API SQLite+PG, frontend unit, E2E)
+- [ ] suites green
