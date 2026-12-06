@@ -82,8 +82,28 @@ type suggestionPopulation struct {
 
 func (ctx *MahresourcesContext) suggestionPopulation(target uint, owner *uint, seeds []uint) (*suggestionPopulation, error) {
 	pop := &suggestionPopulation{owner: owner, seeds: seeds}
-	err := ctx.suggestionResources(target, owner, seeds).Count(&pop.total).Error
+	err := ctx.suggestionStep(func() error {
+		return ctx.suggestionResources(target, owner, seeds).Count(&pop.total).Error
+	})
 	return pop, err
+}
+
+// suggestionStep runs one statement of the association snapshot. A failed
+// statement aborts a Postgres transaction, so there each runs under a savepoint
+// that is rolled back on error, letting the other sources continue; SQLite
+// transactions survive a failed statement as they are.
+func (ctx *MahresourcesContext) suggestionStep(step func() error) error {
+	if ctx.db.Dialector.Name() != "postgres" {
+		return step()
+	}
+	if err := ctx.db.SavePoint("suggestion_step").Error; err != nil {
+		return err
+	}
+	err := step()
+	if err != nil {
+		ctx.db.RollbackTo("suggestion_step")
+	}
+	return err
 }
 
 // tagRates aggregates, per tag, the usage count c and the rate p within a
@@ -132,7 +152,9 @@ func (ctx *MahresourcesContext) rankScores(q *gorm.DB, idCol, expr string, candi
 			Order("score DESC, " + name + " ASC, " + idCol + " ASC").Limit(suggestedTagsSourceLimit)
 	}
 	var rows []tagScore
-	return rows, q.Select(idCol + " AS id, MIN(tn.name) AS name, " + expr + " AS score").Group(idCol).Scan(&rows).Error
+	return rows, ctx.suggestionStep(func() error {
+		return q.Select(idCol + " AS id, MIN(tn.name) AS name, " + expr + " AS score").Group(idCol).Scan(&rows).Error
+	})
 }
 
 // coScores scores each tag by its strongest association with any seed, against
