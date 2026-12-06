@@ -145,7 +145,13 @@ test.describe('Resource version lifecycle', () => {
       '--resource-id', String(resourceId),
       '--version-id', String(firstVersionId),
     );
-    expect(message.stdout).toMatch(/^Created resource \d+: /);
+    const second = message.stdout.match(/^Created resource (\d+): /);
+    expect(second).not.toBeNull();
+
+    // The forks hold the uploaded document's bytes. Left behind, a later
+    // describe's upload of the same file collides with them (409).
+    cli.runOrFail('resource', 'delete', String(fork.ID));
+    cli.runOrFail('resource', 'delete', second![1]);
   });
 
   test('version-delete removes a version', async ({ cli }) => {
