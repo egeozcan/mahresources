@@ -34,10 +34,11 @@ got the same group-popular tags.
   score is not suggested.
 - [x] Existing exact-score tests restated with the new formula; scoping, failure and
   fallback tests unchanged.
-- [x] Query plans: `resource_tags` is keyed `(tag_id, resource_id)` with no
-  `resource_id`-leading index, so the per-seed join must scan `st` once and probe
-  `sd` by both columns. The plan tests assert that order; reverting the `CROSS JOIN`
-  fails them (the unpinned plan took 80 s at 10 000 seed matches).
+- [x] Query plans: without a `resource_id`-leading index on `resource_tags` (keyed
+  `(tag_id, resource_id)`), SQLite nested a scan of the join table inside every seed
+  row (80 s at 10 000 seed matches). The first version pinned the join order with
+  `CROSS JOIN`; the follow-up below adds the index instead, and the plan tests
+  assert the indexed shape.
 - [x] SQLite and Postgres API tests, full Go suite, browser and CLI E2E.
 - [x] `docs-site/docs/api/resources.md` describes the formula, cutoff and limits.
 
@@ -59,7 +60,7 @@ got the same group-popular tags.
 
 ## Review
 
-Three pi review rounds. Fixed: count-based shortlists, a failed group shortlist
+Five pi review rounds. Fixed: count-based shortlists, a failed group shortlist
 disabling local co-occurrence, the candidate union growing with the applied-tag
 count, a correlated `EXISTS` that rescans `resource_tags` per resource, float
 residue around zero, snapshot races between count statements, and a Postgres-only
