@@ -16,7 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
+	"github.com/rivo/uniseg"
 )
 
 // Value formats are the format= vocabulary of the shortcodes that emit one bare
@@ -1242,35 +1242,40 @@ func titleWords(text string) string {
 	return b.String()
 }
 
-// clusterExtender reports a rune that belongs to the character before it: a
-// combining mark, a variation selector, a zero-width joiner, or an emoji
-// modifier.
-func clusterExtender(r rune) bool {
-	return unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Mc, r) ||
-		r == 0x200D || r == 0x200C || r == 0xFF9E || r == 0xFF9F || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0x1F3FB && r <= 0x1F3FF) || (r >= 0xE0020 && r <= 0xE007F)
-}
-
 // truncateText cuts text to at most length runes, ellipsis not counted. It
-// breaks at the last whitespace when that keeps at least half the length, never
-// inside a character's combining marks or a joined emoji, and reads only the
-// prefix it needs.
+// cuts only between grapheme clusters: UAX #29 through uniseg, plus the GB9c
+// conjunct rule of Unicode 15.1, which uniseg's Unicode 15.0 tables lack. It
+// prefers the last whitespace when that keeps at least half the length, and
+// reads only the clusters it needs.
 func truncateText(text string, length int, ellipsis string) string {
-	// Find the byte offset after length runes, and the rune that follows.
-	cut, count := 0, 0
-	for cut < len(text) && count < length {
-		_, size := utf8.DecodeRuneInString(text[cut:])
-		cut += size
-		count++
+	pos, count := 0, 0 // the clusters that fit: byte offset and rune count
+	state := -1
+	for pos < len(text) {
+		end, n := pos, 0
+		for {
+			var cluster string
+			cluster, _, _, state = uniseg.StepString(text[end:], state)
+			end += len(cluster)
+			n += utf8.RuneCountInString(cluster)
+			// GB9c: consonant, linker, consonant is one cluster.
+			next, _ := utf8.DecodeRuneInString(text[end:])
+			if end >= len(text) || !endsInLinker(text[pos:end]) || !isConjunctConsonant(next) {
+				break
+			}
+		}
+		if count+n > length {
+			break
+		}
+		pos, count = end, count+n
 	}
-	if cut >= len(text) {
+	if pos >= len(text) {
 		return text
 	}
-	prefix := text[:cut]
-	next, _ := utf8.DecodeRuneInString(text[cut:])
-	if !unicode.IsSpace(next) {
-		// Prefer a word boundary that keeps at least half.
-		// The half counts what survives the final trim: runes up to the
-		// last one that is not space or ,;:.
+	prefix := text[:pos]
+	if next, _ := utf8.DecodeRuneInString(text[pos:]); !unicode.IsSpace(next) {
+		// Prefer a word boundary that keeps at least half. The half counts
+		// what survives the final trim: runes up to the last one that is not
+		// space or ,;:.
 		runeIdx, kept := 0, 0
 		best := -1
 		for i, r := range prefix {
@@ -1284,71 +1289,25 @@ func truncateText(text string, length int, ellipsis string) string {
 		}
 		if best >= 0 {
 			prefix = prefix[:best]
-		} else {
-			// Mid-word: back off over anything that extends the previous
-			// character, and over a ZWJ-joined sequence.
-			for {
-				r, size := utf8.DecodeRuneInString(text[len(prefix):])
-				if size == 0 || !clusterExtender(r) {
-					break
-				}
-				// The rune after the cut extends the last kept one: drop the
-				// last kept character and its extenders.
-				prefix = dropLastCluster(prefix)
-				if prefix == "" {
-					break
-				}
-			}
 		}
 	}
-	// Trim trailing space and ,;: and never end on a joiner, which would
-	// leave it dangling; each can expose the other.
-	out := prefix
-	for {
-		trimmed := strings.TrimRightFunc(out, func(r rune) bool {
-			return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
-		})
-		// trimmed is a prefix of text, so the rune after it is known.
-		if r, size := utf8.DecodeLastRuneInString(trimmed); size > 0 {
-			next, _ := utf8.DecodeRuneInString(text[len(trimmed):])
-			before := trimmed[:len(trimmed)-size]
-			switch {
-			case endsInLinker(trimmed) && isConjunctConsonant(nextBase(text[len(trimmed):])):
-				trimmed = dropLastCluster(trimmed) // half a conjunct
-			case r == 0x200D && zwjJoins(before, next):
-				trimmed = dropLastCluster(trimmed) // a dangling joiner
-			case isRegionalIndicator(r) && isRegionalIndicator(next) && trailingRegionalIndicators(trimmed)%2 == 1:
-				trimmed = before // half a flag
-			}
-		}
-		if trimmed == out {
-			break
-		}
-		out = trimmed
-	}
+	out := strings.TrimRightFunc(prefix, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ',' || r == ';' || r == ':'
+	})
 	return out + ellipsis
 }
 
-// isVirama reports a virama (canonical combining class 9).
-func isVirama(r rune) bool {
-	return norm.NFC.PropertiesString(string(r)).CCC() == 9
-}
-
 // endsInLinker reports s ending in the left half of a GB9c conjunct: an
-// InCB consonant, then marks and linkers including at least one linker. A
-// ZWNJ stops the conjunct (it is not InCB=Extend).
+// InCB consonant, then InCB extenders and linkers, at least one a linker. A
+// ZWNJ or a spacing vowel sign stops it.
 func endsInLinker(s string) bool {
 	linked := false
 	for s != "" {
 		r, size := utf8.DecodeLastRuneInString(s)
 		switch {
-		case r == 0x200C:
-			return false
 		case isLinker(r):
 			linked = true
 		case isInCBExtend(r):
-		case clusterExtender(r):
-			return false // a spacing vowel sign (Mc) or other non-InCB extender
 		default:
 			return linked && isConjunctConsonant(r)
 		}
@@ -1361,29 +1320,6 @@ func endsInLinker(s string) bool {
 // enclosing marks and ZWJ, not spacing marks (ा) or ZWNJ.
 func isInCBExtend(r rune) bool {
 	return r == 0x200D || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r)
-}
-
-// nextBase is the first rune of s that is not a mark or a joiner.
-func nextBase(s string) rune {
-	for _, r := range s {
-		if !clusterExtender(r) {
-			return r
-		}
-	}
-	return 0
-}
-
-// zwjJoins reports whether a ZWJ that follows before joins next into one
-// character. After a virama it joins only a conjunct consonant (क्‍ष);
-// before anything else it completes the character (Malayalam's legacy
-// chillu ന്‍, even before Latin text). Any other ZWJ joins what follows (an
-// emoji sequence).
-func zwjJoins(before string, next rune) bool {
-	if r, size := utf8.DecodeLastRuneInString(before); size > 0 && isVirama(r) {
-		// GB9c: a consonant on both sides of the linker.
-		return endsInLinker(before) && isConjunctConsonant(next)
-	}
-	return true
 }
 
 // inCBConsonant is Indic_Conjunct_Break=Consonant from Unicode 15.1
@@ -1413,41 +1349,6 @@ func isLinker(r rune) bool {
 		return true
 	}
 	return false
-}
-
-func isRegionalIndicator(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
-
-// trailingRegionalIndicators counts the regional indicators s ends with.
-// They pair from the start of the run, so an odd count ends half a flag.
-func trailingRegionalIndicators(s string) int {
-	n := 0
-	for s != "" {
-		r, size := utf8.DecodeLastRuneInString(s)
-		if !isRegionalIndicator(r) {
-			break
-		}
-		n++
-		s = s[:len(s)-size]
-	}
-	return n
-}
-
-// dropLastCluster removes the last character of s with its extenders, and a
-// joined sequence ending in a ZWJ.
-func dropLastCluster(s string) string {
-	for s != "" {
-		r, size := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-size]
-		if !clusterExtender(r) {
-			// r is a base; if a ZWJ precedes it, the sequence continues.
-			if pr, psize := utf8.DecodeLastRuneInString(s); psize > 0 && pr == 0x200D && zwjJoins(s[:len(s)-psize], r) {
-				s = s[:len(s)-psize]
-				continue
-			}
-			return s
-		}
-	}
-	return s
 }
 
 // initials takes the first letter of the first max-1 words and of the last
@@ -1490,20 +1391,31 @@ func initials(text string, max int) string {
 // urlHost is the host of an absolute http(s) URL, lower-cased, without port,
 // brackets or a trailing dot.
 func urlHost(text string, stripWWW bool) (string, bool) {
-	// Parse the authority alone: the path, query and fragment can be long
-	// and escaped, and the host never depends on them.
+	// Accept exactly what url.Parse accepts, but parse only the authority:
+	// the path and fragment can be long and escaped, and the host never
+	// depends on them. Their only url.Parse failures are checked here
+	// without allocating: a control byte, and a bad %-escape (the query is
+	// never validated).
 	text = strings.TrimSpace(text)
 	scheme, rest, found := strings.Cut(text, "://")
-	if !found || !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
+	if !found || !asciiEqualFold(scheme, "http") && !asciiEqualFold(scheme, "https") {
 		return "", false
 	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < 0x20 || text[i] == 0x7f {
+			return "", false
+		}
+	}
+	authority, tail := rest, ""
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		rest = rest[:i]
+		authority, tail = rest[:i], rest[i:]
 	}
-	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
-		rest = rest[i+1:] // userinfo, which may be long and escaped
+	beforeFrag, frag, _ := strings.Cut(tail, "#")
+	path, _, _ := strings.Cut(beforeFrag, "?")
+	if !validPercentEscapes(path) || !validPercentEscapes(frag) {
+		return "", false
 	}
-	u, err := url.Parse("http://" + rest)
+	u, err := url.Parse("http://" + authority)
 	if err != nil || u.Hostname() == "" {
 		return "", false
 	}
@@ -1515,6 +1427,20 @@ func urlHost(text string, stripWWW bool) (string, bool) {
 		return "", false
 	}
 	return host, true
+}
+
+// validPercentEscapes reports every % followed by two hex digits.
+func validPercentEscapes(s string) bool {
+	isHex := func(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' }
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' {
+			if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+				return false
+			}
+			i += 2
+		}
+	}
+	return true
 }
 
 const (

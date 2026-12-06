@@ -428,9 +428,9 @@ A value that is not the format's input renders as it would with no format: `form
 | `host` | `https://www.example.com:8080/a` → `example.com` | `www` (`strip` or `keep`) |
 | `list` | `a, b and 3 more` | `sep`, `last`, `max`, `more` |
 
-- `yesno` takes a boolean or the text `true`/`false` (any case). Numbers are not booleans.
+- `yesno` takes a boolean or the text `true`/`false` (any case, surrounding spaces allowed, 64 bytes at most). Numbers are not booleans.
 - `upper` and `lower` use simple case mapping (`ß` stays `ß`). `title` converts the first letter of each word to Unicode titlecase (`ǆ` becomes `ǅ`, not `Ǆ`), after any leading punctuation (`"ada` becomes `"Ada`), and leaves the rest as written (`McDonald` stays). A word that starts with a digit is unchanged (`3rd`).
-- `truncate` counts characters, not the ellipsis. It cuts at the last space when that keeps at least half of `length`, otherwise mid-word, but never between a letter and its accents or inside a joined emoji. It trims trailing spaces and `,;:` before the ellipsis. `ellipsis=""` adds nothing.
+- `truncate` counts characters, not the ellipsis. It cuts at the last space when that keeps at least half of `length`, otherwise mid-word, but only between grapheme clusters (Unicode UAX #29 with its conjunct rule), so never between a letter and its accents, inside a joined emoji or flag, or inside an Indic conjunct. It trims trailing spaces and `,;:` before the ellipsis. `ellipsis=""` adds nothing.
 - `initials` takes the first letter of the first `max - 1` words and of the last word (`max="1"`: the first word only). Words that do not start with a letter are skipped.
 - `host` reads only absolute `http` and `https` URLs, and drops the port and a leading `www.`. It is not a validator: anything else renders unchanged.
 - `list` joins an array: a Meta array, an `[each]` element that is one, or a field such as `Tags` (each tag shows its name). `last` goes before the last item, which is the `N more` summary when `max` left items out: `max="3" last=" and "` gives `a, b, c and 2 more`. Null elements are skipped. At most 100 items are shown, and an array longer than 1,000 elements ends with a bare `more`, because the rest is not read. A shown item that is an object or an array, a shown item over 1 KB, or a joined result over 16 KB renders empty, so `default=` shows. Items past `max` are counted, not checked.
@@ -1172,7 +1172,7 @@ Renders its inner content once per element of an array meta value.
 |-----------|----------|---------|-------------|
 | `path` | No | | Dot-path into the current element when it is an object, e.g. `name`. Omit to render a scalar element directly |
 | `index` | No | `false` | When `true`, renders the element's 1-based position instead of its value |
-| `format` | No | | One of the [value formats](#value-formats). With `index="true"` it formats the position (`format="ordinal"` gives `1st`, `2nd`) |
+| `format` | No | | One of the [value formats](#value-formats). With `index="true"` only the new formats apply to the position (`format="ordinal"` gives `1st`, `2nd`); `date`, `datetime`, `time` and `filesize` leave it as is |
 | `layout` | No | | Custom Go time layout for time values; wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `default` | No | | Text rendered when the resolved value is empty |
 | `raw` | No | `false` | When `true`, output is not HTML-escaped |

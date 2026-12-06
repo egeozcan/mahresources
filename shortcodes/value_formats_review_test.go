@@ -151,7 +151,9 @@ func TestCalcFilesizeIsTextForPlacementLint(t *testing.T) {
 
 func TestTruncateHalfIsNotFloored(t *testing.T) {
 	assert.Equal(t, "ab cd…", metaInline(t, "ab cdef", `format="truncate" length="5"`))
-	assert.Equal(t, "ab…", metaInline(t, "ab👩‍ cd", `format="truncate" length="4"`))
+	// 👩 and its ZWJ are one grapheme cluster (UAX #29); the source ends it
+	// there, so the cut keeps it whole.
+	assert.Equal(t, "ab👩\u200d…", metaInline(t, "ab👩‍ cd", `format="truncate" length="4"`))
 }
 
 func TestCompactKeepsRequestedDecimals(t *testing.T) {
@@ -642,4 +644,33 @@ type stringerRows struct{ Rows []stringerRow }
 func TestListPrefersName(t *testing.T) {
 	ctx := MetaShortcodeContext{EntityType: "group", EntityID: 1, Entity: stringerRows{Rows: []stringerRow{{Name: "red"}}}}
 	assert.Equal(t, "red", Process(context.Background(), `[property path="Rows" format="list"]`, ctx, nil, nil))
+}
+
+// Round 14.
+
+func TestTruncateUsesGraphemeClusters(t *testing.T) {
+	// Thai SpacingMark (U+0E33 is Lo but a grapheme SpacingMark).
+	assert.Equal(t, "…", metaInline(t, "น้ำดื่ม", `format="truncate" length="2"`))
+	// A mark between the virama and ZWJ: the chillu is still complete.
+	assert.Equal(t, "അവന്॑‍…", metaInline(t, "അവന്॑‍ abc", `format="truncate" length="6"`))
+	// Earlier rounds' cases still hold.
+	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	assert.Equal(t, "abcक्ा…", metaInline(t, "abcक्ाषdef", `format="truncate" length="6"`))
+	assert.Equal(t, "🇮🇸…", metaInline(t, "🇮🇸🇫🇷 x", `format="truncate" length="3"`))
+}
+
+func TestHostKeepsURLParseAcceptance(t *testing.T) {
+	for _, in := range []string{"httpſ://example.com/a", "https://bad user@example.com/a", "https://example.com/100%", "https://example.com/a#%zz", "https://example.com/\x01"} {
+		_, ok := urlHost(in, true)
+		assert.False(t, ok, in)
+	}
+	for in, want := range map[string]string{
+		"HTTPS://Example.com/a?q=%zz":               "example.com", // the query is not validated
+		"https://www.example.com:8080/a/b%20c#frag": "example.com",
+		"https://user:pw@example.com/":              "example.com",
+	} {
+		got, ok := urlHost(in, true)
+		assert.True(t, ok, in)
+		assert.Equal(t, want, got, in)
+	}
 }
