@@ -37,6 +37,15 @@ func metaInlineOnlyAttrs(attrs map[string]string) []string {
 	return out
 }
 
+// numericSeparators reports effective separators that keep a number numeric:
+// a dropped or oversized one is the default, and "none" or "" writes none.
+func numericSeparators(attrs map[string]string) bool {
+	spec := formatSpec{Attrs: attrs}
+	t := attrText(spec, "thousands", ",")
+	p := attrText(spec, "point", ".")
+	return (t == "," || t == "" || t == "none") && (p == "." || p == "")
+}
+
 // calcEmitsText reports a [calc] whose output can hold more than a number:
 // letters, spaces or author text. Calc's own number, percent and plain
 // grouped output stays quiet, so numeric CSS keeps linting clean.
@@ -53,12 +62,15 @@ func calcEmitsText(attrs map[string]string) bool {
 	case "filesize":
 		return true // 2.0 KB: a space and letters
 	case "grouped":
-		// The effective separators: a dropped or oversized one is the
-		// default, and "none" or "" writes no separator.
+		return !numericSeparators(attrs)
+	case "currency":
+		// Numeric only with no symbol (symbol="" drops even an unknown
+		// code's), numeric separators and a numeric fallback.
 		spec := formatSpec{Attrs: attrs}
-		t := attrText(spec, "thousands", ",")
-		p := attrText(spec, "point", ".")
-		return !(t == "," || t == "" || t == "none") || !(p == "." || p == "")
+		_, symbolSet := attrs["symbol"]
+		def := attrs["default"]
+		return !symbolSet || strings.TrimSpace(attrText(spec, "symbol", "x")) != "" || !numericSeparators(attrs) ||
+			def != "" && !calcNumericString.MatchString(def)
 	}
 	return isNewValueFormat(format)
 }

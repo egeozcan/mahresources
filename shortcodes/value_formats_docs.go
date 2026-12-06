@@ -66,7 +66,7 @@ func withValueFormatDocs(docs []BuiltinDoc) []BuiltinDoc {
 					prefix = "With inline only. "
 				}
 				a.Enum = valueFormatNames(false)
-				a.Description = prefix + "Post-processes the value. A value that is not the format's input, and an unknown format, render unchanged. " + valueFormatSummary(false)
+				a.Description = prefix + "Post-processes the value. A value that is not the format's input renders unchanged. An unknown format is ignored: the value renders as with no format, so layout= still applies. " + valueFormatSummary(false)
 			}
 		}
 		for _, f := range valueFormats {

@@ -175,4 +175,15 @@ describe('[mrql] format= mode follows the whole opener', () => {
     text = `[mrql query='type = note' format="" value=&nbsp;]`;
     expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
   });
+  it('backtracks a quote pairing that never reaches a ], as the server does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note AND name = $label' format="" param-label=O'Reilly] David's value=count`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['table', 'list', 'compact', 'custom']);
+  });
+
+  it('leaves a one-digit decimal reference without ; literal, as Go does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => docs })));
+    const text = `[mrql query='type = note' format="" value=&#9]`;
+    expect(labels(await completeAt(text, text.indexOf('format="') + 8))).toEqual(['date', 'currency', 'compact']);
+  });
 });

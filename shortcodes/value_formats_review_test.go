@@ -496,3 +496,23 @@ func TestDocumentedLegacyTimeInputRules(t *testing.T) {
 	assert.Equal(t, "14:03", metaInline(t, long, `format="time"`))
 	assert.Equal(t, long, metaInline(t, long, `format="time" tz="America/New_York"`))
 }
+
+// Round 9.
+
+func TestTruncateConjunctWithInterveningMark(t *testing.T) {
+	assert.Equal(t, "ab…", metaInline(t, "abक्‍॑षcd", `format="truncate" length="6"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्॑षcd", `format="truncate" length="5"`))
+	// A chillu before a space still survives.
+	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍ എത്തി", `format="truncate" length="5"`))
+}
+
+func TestMrqlBlankValueWithBodyIsAnError(t *testing.T) {
+	got := lintMessages(`[mrql query='type = note' value=" " format="currency"]Ignored[/mrql]`, LintOptions{Known: KnownFromBuiltins()})
+	assert.Contains(t, got, "cannot have a block body")
+}
+
+func TestCurrencyWithoutTextIsNumericForPlacementLint(t *testing.T) {
+	assert.Empty(t, lintMessages(`<div style="width: [calc expr='5' format='currency' symbol='' thousands='none']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='5' format='currency' thousands='none']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+	assert.NotEmpty(t, lintMessages(`<div style="width: [calc expr='5' format='currency' symbol='' thousands='none' point=',']px">x</div>`, LintOptions{Known: KnownFromBuiltins()}))
+}

@@ -573,7 +573,8 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			}
 			// Inline scalar mode (value=) and a block body are mutually exclusive:
 			// value= renders a single value, so the body is silently ignored.
-			if strings.TrimSpace(tk.attrs["value"]) != "" && tk.matched {
+			// The renderer's predicate: any non-empty value=, even blank.
+			if tk.attrs["value"] != "" && tk.matched {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql value=…] renders a single value and cannot have a block body; the body is ignored")
 			}

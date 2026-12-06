@@ -172,7 +172,7 @@ type valueFormat struct {
 
 var valueFormatAttrs = map[string]valueFormatAttr{
 	"unit": {Name: "unit", Type: "enum", Enum: []string{"ms", "s", "min", "h", "d"},
-		Description: "Unit of a number. As a timestamp (unix, relative, age; date/datetime/time only when set) s (default) or ms. As a length (duration) ms, s (default), min, h or d. An invalid unit leaves the value unchanged."},
+		Description: "Unit of a number. As a timestamp (unix, relative, age; date/datetime/time only when set) s (default) or ms. As a length (duration) ms, s (default), min, h or d. An invalid unit leaves the value unchanged; [calc] renders its default instead."},
 	"tz": {Name: "tz", Type: "string", MaxRunes: 64,
 		Description: "IANA time zone, e.g. Europe/Berlin, to show an instant in. Defaults to the value's own zone, or UTC for a timestamp number or a string without an offset; age takes an instant's date in UTC unless tz is set, and never moves a date-only value. An unknown zone is ignored."},
 	"decimals": {Name: "decimals", Type: "number", Min: 0, Max: 10,
@@ -1302,10 +1302,10 @@ func truncateText(text string, length int, ellipsis string) string {
 			next, _ := utf8.DecodeRuneInString(text[len(trimmed):])
 			before := trimmed[:len(trimmed)-size]
 			switch {
+			case endsInLinker(trimmed) && unicode.IsLetter(nextBase(text[len(trimmed):])):
+				trimmed = dropLastCluster(trimmed) // half a conjunct
 			case r == 0x200D && zwjJoins(before, next):
 				trimmed = dropLastCluster(trimmed) // a dangling joiner
-			case isVirama(r) && unicode.IsLetter(next):
-				trimmed = dropLastCluster(trimmed) // half a conjunct
 			}
 		}
 		if trimmed == out {
@@ -1319,6 +1319,32 @@ func truncateText(text string, length int, ellipsis string) string {
 // isVirama reports a virama (canonical combining class 9).
 func isVirama(r rune) bool {
 	return norm.NFC.PropertiesString(string(r)).CCC() == 9
+}
+
+// endsInLinker reports s ending in a virama followed only by marks and
+// joiners: the cut may sit inside a conjunct.
+func endsInLinker(s string) bool {
+	for s != "" {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if isVirama(r) {
+			return true
+		}
+		if !clusterExtender(r) {
+			return false
+		}
+		s = s[:len(s)-size]
+	}
+	return false
+}
+
+// nextBase is the first rune of s that is not a mark or a joiner.
+func nextBase(s string) rune {
+	for _, r := range s {
+		if !clusterExtender(r) {
+			return r
+		}
+	}
+	return 0
 }
 
 // zwjJoins reports whether a ZWJ that follows before joins next into one

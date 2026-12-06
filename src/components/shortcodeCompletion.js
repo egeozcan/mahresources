@@ -236,7 +236,7 @@ function openerRest(context, openQuote = null) {
     if (at >= 0) i = at + 1;
   }
   for (;;) {
-    if (i >= rest.length && !grow()) return rest;
+    if (i >= rest.length && !grow()) return backtrackedOpener(rest, openQuote);
     const ch = rest[i];
     if (ch === '"' || ch === "'") {
       const at = closer(ch, i + 1);
@@ -248,6 +248,43 @@ function openerRest(context, openQuote = null) {
   }
 }
 
+// backtrackedOpener is openerRest's answer once the preferred path (every
+// quote paired with its next match) found no ]: like the server's regex, it
+// backtracks, treating a quote as plain text where pairing it leads to no ].
+// end[i] is where the opener ends when the scan reaches i outside a quote,
+// or -1; filled right to left, so the whole thing is linear.
+function backtrackedOpener(rest, openQuote) {
+  const n = rest.length;
+  const next = { '"': new Int32Array(n + 1), "'": new Int32Array(n + 1) };
+  next['"'][n] = -1;
+  next["'"][n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    next['"'][i] = rest[i] === '"' ? i : next['"'][i + 1];
+    next["'"][i] = rest[i] === "'" ? i : next["'"][i + 1];
+  }
+  const end = new Int32Array(n + 1);
+  end[n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    const ch = rest[i];
+    if (ch === ']') {
+      end[i] = i;
+    } else if (ch === '"' || ch === "'") {
+      const c = next[ch][i + 1];
+      const paired = c >= 0 ? end[c + 1] : -1;
+      end[i] = paired >= 0 ? paired : end[i + 1];
+    } else {
+      end[i] = end[i + 1];
+    }
+  }
+  let at = -1;
+  if (openQuote) {
+    const c = next[openQuote][0];
+    if (c >= 0) at = end[c + 1];
+  }
+  if (at < 0) at = end[0];
+  return at >= 0 ? rest.slice(0, at) : rest;
+}
+
 // decodeEntities decodes HTML character references with the browser's
 // parser, the same table Go's html.UnescapeString uses. < is escaped first,
 // so the text is never parsed as markup.
@@ -257,6 +294,7 @@ function decodeEntities(text) {
   if (typeof document === 'undefined') {
     return text.replace(/&(?:#0*(\d{1,8})|#x0*([0-9a-f]{1,7}));?|&(quot|apos|amp);/gi, (m, dec, hex, name) => {
       if (name) return { quot: '"', apos: "'", amp: '&' }[name.toLowerCase()];
+      if (dec !== undefined && !m.endsWith(';') && m.length < 4) return m; // &#9: Go leaves it
       const code = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
     });
@@ -264,7 +302,9 @@ function decodeEntities(text) {
   if (!entityDecoder) {
     entityDecoder = document.implementation.createHTMLDocument('').createElement('textarea');
   }
-  entityDecoder.innerHTML = text.replace(/</g, '&lt;');
+  // Go's html.UnescapeString leaves a one-digit decimal reference with no ;
+  // literal (&#9, &#9x), where a browser decodes it: escape its & first.
+  entityDecoder.innerHTML = text.replace(/</g, '&lt;').replace(/&(#\d(?![\d;]))/g, '&amp;$1');
   return entityDecoder.value;
 }
 

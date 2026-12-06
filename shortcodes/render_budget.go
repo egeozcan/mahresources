@@ -168,7 +168,8 @@ func newRenderMeter(ctx context.Context) *renderMeter {
 type renderTimeKey struct{}
 
 // WithRenderTime fixes the clock a render's time formats (relative, age) read.
-// Without it a render reads time.Now() once, when it starts.
+// Without it, or with a zero t, a render reads time.Now() once, when it
+// starts. Tests use it; there is no production caller.
 func WithRenderTime(ctx context.Context, t time.Time) context.Context {
 	return context.WithValue(ctx, renderTimeKey{}, t)
 }
