@@ -870,12 +870,14 @@
                                         :aria-expanded="isCollection ? String(isOpen) : null"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
                                         :aria-description="isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags' : null"
+                                        {# The tile prints only what fits; hovering it lists every name. #}
+                                        :title="tagNames()"
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"
                                         :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null"
                                     >
                                         <kbd class="text-sm font-mono text-stone-500" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
                                         <span class="text-xs font-semibold max-w-full text-center leading-tight"
-                                              :class="isCollection ? 'line-clamp-1' : 'line-clamp-2'" x-text="tagNames()"></span>
+                                              :class="isCollection ? 'line-clamp-1' : 'line-clamp-2'" x-text="isCollection ? $store.lightbox.slotTitle(tags) : tagNames()"></span>
                                         {# A collection says so before it is opened: a stack, its tag count and #}
                                         {# a chevron that turns while it is open. #}
                                         <template x-if="isCollection">
@@ -960,6 +962,13 @@
                           </button>
                         </div>
 
+                        {# Names of one family share their leading words; they are printed once here, #}
+                        {# so each button below can show the part that tells its tag apart. #}
+                        <p x-show="$store.lightbox.expandedNameParts().prefix"
+                           data-collection-prefix
+                           class="-mt-1 text-sm font-semibold text-amber-200 break-words"
+                           x-text="$store.lightbox.expandedNameParts().prefix"></p>
+
                         <button type="button"
                                 @click="$store.lightbox.applyExpandedCollection()"
                                 class="min-h-11 w-full rounded-lg px-3 flex items-center justify-between gap-2 text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-offset-stone-800"
@@ -985,10 +994,12 @@
                             <li x-data="{
                                 get isOn() { return $store.lightbox.isTagOnResource(tag.id ?? tag.ID) },
                                 get name() { return tag.name ?? tag.Name },
+                                get part() { return $store.lightbox.expandedNameParts().parts[cIdx] ?? { shared: '', tail: this.name } },
                             }">
                               <button type="button"
                                       @click="$store.lightbox.toggleExpandedTag(cIdx)"
-                                      class="w-full min-h-11 rounded-lg border px-3 flex items-center justify-between gap-2 text-sm font-semibold text-left transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                      :title="name"
+                                      class="w-full min-h-11 rounded-lg border px-3 py-1 flex items-center justify-between gap-2 text-sm font-semibold text-left transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
                                       :class="isOn
                                           ? 'border-green-600/60 bg-green-900/30 text-green-200 hover:border-red-600/60 hover:bg-red-900/30 hover:text-red-200'
                                           : 'border-stone-700 bg-stone-900 text-stone-200 hover:border-amber-700 hover:bg-amber-900/20 hover:text-amber-200'"
@@ -997,7 +1008,12 @@
                                       :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null">
                                 <span class="inline-flex min-w-0 items-center gap-1.5">
                                   <svg x-show="isOn" class="w-3.5 h-3.5 shrink-0 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"></path></svg>
-                                  <span class="truncate" x-text="name"></span>
+                                  {# The start this tag shares with a sibling sits small and faded above, and is cut #}
+                                  {# first; the tail, unique in the collection, wraps under it rather than being cut. #}
+                                  <span class="flex min-w-0 flex-col" data-collection-tag-label>
+                                    <span x-show="part.shared" class="truncate text-[11px] font-normal leading-tight opacity-60" data-collection-tag-shared x-text="part.shared"></span>
+                                    <span class="line-clamp-2 break-words leading-tight" data-collection-tag-tail x-text="part.tail"></span>
+                                  </span>
                                 </span>
                                 <kbd x-show="$store.lightbox.collectionKeyLabel(cIdx)"
                                      class="shrink-0 rounded border border-b-2 border-stone-600 px-1.5 font-mono text-xs text-stone-300"

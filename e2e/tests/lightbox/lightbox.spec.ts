@@ -1730,6 +1730,64 @@ test.describe('Lightbox on Group Detail Page', () => {
     await expect(appliedChip(panel, tag1.Name)).toBeHidden();
   });
 
+  test('should print the words a collection\'s tags share once and label each tag by the rest', async ({ page, apiClient }) => {
+    const family = `Kamera Ölçeği ${testRunId}:`;
+    const near = await apiClient.createTag(`${family} Yakın`);
+    const far = await apiClient.createTag(`${family} Uzak Plan`);
+    const panel = await openPanelWithSlots(page, [[near, far]]);
+
+    const slotButton = panel.locator('button[data-quick-slot="0"]');
+    // The tile names the family rather than a cut-off list of near-identical names.
+    await expect(slotButton).toContainText(`Kamera Ölçeği ${testRunId}`);
+    await expect(slotButton).not.toContainText('Yakın');
+
+    await slotButton.click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer.locator('[data-collection-prefix]')).toHaveText(`Kamera Ölçeği ${testRunId}`);
+    await expect(drawer.locator('[data-collection-tag-tail]')).toHaveText(['Yakın', 'Uzak Plan']);
+    // The buttons still carry each tag's full name for assistive tech and as a tooltip.
+    const nearButton = drawer.getByRole('button', { name: `Add ${near.Name}` });
+    await expect(nearButton).toHaveAttribute('title', near.Name);
+    await expect(drawer.getByRole('button', { name: `Add ${far.Name}` })).toBeVisible();
+  });
+
+  test('should show no shared heading when a collection\'s names share no whole words', async ({ page, apiClient }) => {
+    const tag1 = await apiClient.createTag(`ColPrefixA-${testRunId}`);
+    const tag2 = await apiClient.createTag(`ColPrefixB-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[tag1, tag2]]);
+    await panel.locator('button[data-quick-slot="0"]').click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    await expect(drawer.locator('[data-collection-prefix]')).toBeHidden();
+    // A long unbroken run they share still fades, so the letter that differs leads.
+    await expect(drawer.locator('[data-collection-tag-shared]').first()).toHaveText('ColPrefix');
+    await expect(drawer.locator('[data-collection-tag-tail]')).toHaveText([`A-${testRunId}`, `B-${testRunId}`]);
+  });
+
+  test('should keep what tells a collection\'s tags apart in view, even beside a tag named like a tail', async ({ page, apiClient }) => {
+    // A short id keeps the names button-sized, so the check that tails are never cut means something.
+    const id = testRunId.toString(36).slice(-4);
+    const vase = await apiClient.createTag(`Kamera Önü Vazo${id}`);
+    const door = await apiClient.createTag(`Kamera Önü Kapı${id}`);
+    const bareVase = await apiClient.createTag(`Vazo${id}`);
+    const bareDoor = await apiClient.createTag(`Kapı${id}`);
+    const panel = await openPanelWithSlots(page, [[vase, door, bareVase, bareDoor]]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await panel.locator('button[data-quick-slot="0"]').click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    // No common prefix, so no heading. Each button fades the start it shares with a sibling,
+    // but "Vazo…" alone would read like the bare Vazo tag, so that tail keeps "Önü" too.
+    await expect(drawer.locator('[data-collection-prefix]')).toBeHidden();
+    await expect(drawer.locator('[data-collection-tag-tail]')).toHaveText([
+      `Önü Vazo${id}`, `Önü Kapı${id}`, bareVase.Name, bareDoor.Name,
+    ]);
+    await expect(drawer.locator('[data-collection-tag-shared]').first()).toHaveText('Kamera');
+    // The tail is never the part that gets cut: it wraps and is shown whole on every button.
+    for (const tail of await drawer.locator('[data-collection-tag-tail]').all()) {
+      expect(await tail.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    }
+    await expect(drawer.getByRole('button', { name: `Add ${vase.Name}` })).toHaveAttribute('title', vase.Name);
+  });
+
   test('should open a collection on its key, then add all and close on the same key', async ({ page, apiClient }) => {
     const tag1 = await apiClient.createTag(`ColKey1-${testRunId}`);
     const tag2 = await apiClient.createTag(`ColKey2-${testRunId}`);

@@ -8,7 +8,7 @@ const userSettingsMock = vi.hoisted(() => ({
 
 vi.mock('../../userSettings.js', () => userSettingsMock);
 
-import { quickTagPanelMethods, quickTagPanelState } from './quickTagPanel.js';
+import { quickTagPanelMethods, quickTagPanelState, splitAgainstSiblings, splitSharedPrefix } from './quickTagPanel.js';
 
 function emptySlots() {
   return [
@@ -252,5 +252,101 @@ describe('quickTagPanel tag collections', () => {
     // With the tags loaded the button reads Remove, and the press removes.
     await store.toggleExpandedTag(0);
     expect(store._batchToggleTags).toHaveBeenCalledWith([{ ID: 1, Name: 'a' }], 'remove');
+  });
+});
+
+describe('splitSharedPrefix', () => {
+  it('lifts the leading words every name shares', () => {
+    expect(splitSharedPrefix(['Kamera Ölçeği: Yakın', 'Kamera Ölçeği: Uzak Plan', 'Kamera Ölçeği: Orta']))
+      .toEqual({ prefix: 'Kamera Ölçeği', rests: ['Yakın', 'Uzak Plan', 'Orta'] });
+  });
+
+  it('cuts only at a word boundary', () => {
+    expect(splitSharedPrefix(['Camera wide', 'Camera wider shot']))
+      .toEqual({ prefix: 'Camera', rests: ['wide', 'wider shot'] });
+    expect(splitSharedPrefix(['ColClick1-x', 'ColClick2-x']))
+      .toEqual({ prefix: '', rests: ['ColClick1-x', 'ColClick2-x'] });
+    expect(splitSharedPrefix(['shot/close-up', 'shot/close-in']))
+      .toEqual({ prefix: 'shot', rests: ['close-up', 'close-in'] });
+  });
+
+  it('never leaves a name with nothing of its own', () => {
+    expect(splitSharedPrefix(['Cat', 'Cat food']))
+      .toEqual({ prefix: '', rests: ['Cat', 'Cat food'] });
+    expect(splitSharedPrefix(['Cat:', 'Cat: food']))
+      .toEqual({ prefix: '', rests: ['Cat:', 'Cat: food'] });
+  });
+
+  it('leaves a single name or names with nothing in common alone', () => {
+    expect(splitSharedPrefix(['Solo tag'])).toEqual({ prefix: '', rests: ['Solo tag'] });
+    expect(splitSharedPrefix(['red', 'blue'])).toEqual({ prefix: '', rests: ['red', 'blue'] });
+    expect(splitSharedPrefix([])).toEqual({ prefix: '', rests: [] });
+  });
+});
+
+describe('splitSharedPrefix separators', () => {
+  it('treats a spaced dash as a boundary but not a bare hyphen', () => {
+    expect(splitSharedPrefix(['Shot - wide', 'Shot - close-up']))
+      .toEqual({ prefix: 'Shot', rests: ['wide', 'close-up'] });
+    expect(splitSharedPrefix(['close-up', 'close-in']))
+      .toEqual({ prefix: '', rests: ['close-up', 'close-in'] });
+  });
+});
+
+describe('splitAgainstSiblings', () => {
+  it('splits each name where it parts from its closest sibling, at a word', () => {
+    expect(splitAgainstSiblings(['Kamera Ölçeği Yakın Plan', 'Kamera Ölçeği Uzak Plan', 'Kamera Açısı Alt'])).toEqual([
+      { shared: 'Kamera Ölçeği', tail: 'Yakın Plan' },
+      { shared: 'Kamera Ölçeği', tail: 'Uzak Plan' },
+      { shared: 'Kamera', tail: 'Açısı Alt' },
+    ]);
+  });
+
+  it('keeps a non-space separator on the shared side', () => {
+    expect(splitAgainstSiblings(['shot/wide', 'shot/close'])).toEqual([
+      { shared: 'shot/', tail: 'wide' },
+      { shared: 'shot/', tail: 'close' },
+    ]);
+  });
+
+  it('falls back to the letter where long names with no word break part', () => {
+    expect(splitAgainstSiblings(['KameraÖlçeğiYakın', 'KameraÖlçeğiUzak'])).toEqual([
+      { shared: 'KameraÖlçeği', tail: 'Yakın' },
+      { shared: 'KameraÖlçeği', tail: 'Uzak' },
+    ]);
+  });
+
+  it('leaves names that part early, or have no sibling, whole', () => {
+    expect(splitAgainstSiblings(['Uzak', 'Uzun', 'Solo'])).toEqual([
+      { shared: '', tail: 'Uzak' },
+      { shared: '', tail: 'Uzun' },
+      { shared: '', tail: 'Solo' },
+    ]);
+  });
+
+  it('never leaves a name with nothing of its own', () => {
+    expect(splitAgainstSiblings(['Cat', 'Cat food'])).toEqual([
+      { shared: '', tail: 'Cat' },
+      { shared: 'Cat', tail: 'food' },
+    ]);
+  });
+});
+
+describe('splitAgainstSiblings uniqueness', () => {
+  it('never shows a part that another tag of the collection could also show', () => {
+    expect(splitAgainstSiblings(['Kamera Önü Vazo', 'Kamera Önü Kapı', 'Vazo', 'Kapı'])).toEqual([
+      { shared: 'Kamera', tail: 'Önü Vazo' },
+      { shared: 'Kamera', tail: 'Önü Kapı' },
+      { shared: '', tail: 'Vazo' },
+      { shared: '', tail: 'Kapı' },
+    ]);
+  });
+
+  it('gives back the whole name when no shorter part is unique', () => {
+    expect(splitAgainstSiblings(['KameraÖlçeğiYakın', 'KameraÖlçeğiUzak', 'Yakın'])).toEqual([
+      { shared: '', tail: 'KameraÖlçeğiYakın' },
+      { shared: 'KameraÖlçeği', tail: 'Uzak' },
+      { shared: '', tail: 'Yakın' },
+    ]);
   });
 });

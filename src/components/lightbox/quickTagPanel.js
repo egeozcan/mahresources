@@ -6,6 +6,82 @@ import * as userSettings from '../../userSettings.js';
 
 // Letter keys for the tags of an open collection, in order: the home row, A to L.
 const COLLECTION_KEYS = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
+
+// Tags in a collection are often one family ("Kamera Ölçeği: Yakın", "Kamera Ölçeği: Uzak"),
+// so their names only differ past the width a slot or a drawer button can show. This lifts
+// the leading words every name shares, so the drawer can print them once as its heading and
+// give each button only the part that tells it apart. It cuts only after a separator, and
+// never so far that a name is left with nothing of its own. A bare hyphen joins a compound
+// ("close-up") rather than separating words, so it is no boundary; " - " still is, by its spaces.
+const NAME_SEPARATOR = /[\s:/\\|>·•–—_.,;]/u;
+const LEADING_SEPARATORS = /^[\s:/\\|>·•–—_.,;-]+/u;
+const TRAILING_SEPARATORS = /[\s:/\\|>·•–—_.,;-]+$/u;
+
+const isSeparator = c => c !== undefined && NAME_SEPARATOR.test(c);
+
+// A word starts at cut when a separator comes right before it and something of its own after.
+function isWordStart(name, cut) {
+  return cut > 0 && cut < name.length && isSeparator(name[cut - 1]) && !isSeparator(name[cut]);
+}
+
+function wordStartAtOrBefore(name, pos) {
+  let cut = Math.min(pos, name.length - 1);
+  while (cut > 0 && !isWordStart(name, cut)) cut--;
+  return cut;
+}
+
+function isWordSuffixOf(text, name) {
+  if (name === text) return true;
+  return name.endsWith(text) && isSeparator(name[name.length - text.length - 1]);
+}
+
+// A long run of letters two names share with no word break in it still counts as shared.
+const MIN_UNBROKEN_SHARE = 4;
+
+// Splits each name of a collection into the start it shares with its closest sibling and the
+// tail that tells it apart. The drawer fades the shared start and lets it give way first, so
+// the tail is what stays readable on a narrow button. Every tail is unique in the collection:
+// one that would read the same as another tag ("Kamera Önü Vazo" beside "Vazo") grows a word
+// to the left until it does not, up to the whole name.
+export function splitAgainstSiblings(names) {
+  return names.map((name, i) => {
+    let overlap = 0;
+    names.forEach((other, j) => {
+      if (j === i) return;
+      let k = 0;
+      while (k < name.length && k < other.length && name[k] === other[k]) k++;
+      overlap = Math.max(overlap, k);
+    });
+    // Where a sibling ends on a separator ("Cat" beside "Cat food"), the tail starts past it.
+    let cut = overlap;
+    while (cut < name.length && isSeparator(name[cut])) cut++;
+    if (!isWordStart(name, cut)) {
+      const wordCut = wordStartAtOrBefore(name, cut);
+      cut = wordCut > 0 || overlap < MIN_UNBROKEN_SHARE || overlap >= name.length ? wordCut : overlap;
+    }
+    const others = names.filter((_, j) => j !== i);
+    while (cut > 0 && others.some(other => isWordSuffixOf(name.slice(cut), other))) {
+      cut = wordStartAtOrBefore(name, cut - 1);
+    }
+    if (cut === 0) return { shared: '', tail: name };
+    return { shared: name.slice(0, cut).trimEnd(), tail: name.slice(cut) };
+  });
+}
+
+export function splitSharedPrefix(names) {
+  const none = { prefix: '', rests: names.slice() };
+  if (names.length < 2) return none;
+  const first = names[0];
+  let end = 0;
+  while (end < first.length && names.every(n => n[end] === first[end])) end++;
+  for (; end > 0; end--) {
+    if (!NAME_SEPARATOR.test(first[end - 1])) continue;
+    const prefix = first.slice(0, end).replace(TRAILING_SEPARATORS, '');
+    const rests = names.map(n => n.slice(end).replace(LEADING_SEPARATORS, ''));
+    if (prefix && rests.every(Boolean)) return { prefix, rests };
+  }
+  return none;
+}
 const COLLECTION_DRAWER_ID = 'quick-tag-collection';
 
 const TAB_LABELS = [
@@ -976,6 +1052,21 @@ export const quickTagPanelMethods = {
     const slot = this.getActiveTabSlots()[this.expandedSlotIndex];
     if (!slot) return [];
     return Array.isArray(slot) ? slot : [slot];
+  },
+
+  // The open collection's shared leading words and each tag's own remainder (see
+  // splitSharedPrefix; the prefix is '' when the names share no whole words), and each
+  // remainder split against its siblings for the drawer buttons (see splitAgainstSiblings).
+  expandedNameParts() {
+    const { prefix, rests } = splitSharedPrefix(this.expandedTags().map(t => t.name ?? t.Name ?? ''));
+    return { prefix, rests, parts: splitAgainstSiblings(rests) };
+  },
+
+  // What a slot tile prints: a collection whose names share leading words shows just those,
+  // since its badge already counts the tags; anything else lists every name.
+  slotTitle(tags) {
+    const names = tags.map(t => t.name ?? t.Name ?? '');
+    return splitSharedPrefix(names).prefix || names.join(', ');
   },
 
   collectionKeyLabel(index) {
