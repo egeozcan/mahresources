@@ -547,7 +547,7 @@ export const quickTagPanelMethods = {
     if (displaced) {
       this.announce(`Swapped slot ${from.index + 1} ${from.tab === to.tab ? 'and' : 'with'} ${where(to)}`);
     } else {
-      this.announce(`Moved ${this.slotTitle(moving)} to ${where(to)}`);
+      this.announce(`Moved ${this.slotTitle(Array.isArray(moving) ? moving : [moving])} to ${where(to)}`);
     }
     this._markSlotsLanded(to, displaced ? from : null);
     return result;

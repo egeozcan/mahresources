@@ -248,7 +248,7 @@ Navigation and page layout share one breakpoint, 900px.
 | Double-click | Toggle native resolution zoom |
 | Ctrl + Scroll | Zoom toward cursor position |
 | 1-9 | Toggle tag slot on active tab, or open a slot holding several tags (requires the Edit Tags panel open) |
-| Alt + arrow | With a QUICK slot focused: move it to the next slot that way, swapping with a filled one |
+| Alt + arrow | With a filled QUICK slot's button focused: move it to the next slot that way, swapping with a filled one |
 | A-L, Enter | With a tag collection open: toggle one of its tags (A-L), or add all of them (Enter) |
 | Z / X / C / V / B | Switch to QUICK 1 / QUICK 2 / QUICK 3 / QUICK 4 / RECENT tab (requires the Edit Tags panel open) |
 | R | Apply the previous image's tags (requires the Edit Tags panel open) |
@@ -345,7 +345,7 @@ A QUICK slot, with one tag or several, can move to another slot or another QUICK
 - **Drag** a slot onto another slot. An empty slot shows **Move here**, a filled one shows **Swap**.
 - **Drag** a slot onto another QUICK tab to put it in that tab's first free slot. When the tab is full, the slot swaps with its slot 9. The tab shows where the slot will land, for example **→ slot 3**.
 - **Hold** a dragged slot over a QUICK tab for a moment to open that tab, then drop it on the slot you want.
-- **Alt + arrow key** with a slot focused moves it one slot in that direction on the number-pad grid. Focus follows the slot. At the edge of the grid, Alt + Left stays the browser's Back.
+- **Alt + arrow key** with a filled slot's button focused moves it one slot in that direction on the number-pad grid. Focus follows the slot. When there is no slot that way, the key is left to the browser, so on the left column Alt + Left is still the browser's Back.
 - **Move to**, in the slot editor (the **+** on a slot), moves the slot without dragging: pick a slot number, or another QUICK tab.
 
 Where a browser cannot drag, as on many touch screens, use **Move to**.
