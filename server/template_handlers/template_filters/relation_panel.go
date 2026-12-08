@@ -227,6 +227,11 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 				rev = outByKey[panelKey{other.ID, *back}]
 			}
 		}
+		if rev != nil && rev.ID == r.ID {
+			// A self-edge of a self-reverse type swaps to its own key; it is not a
+			// separate reverse row.
+			rev = nil
+		}
 		out := RelationRow{Subject: r, Reverse: rev, Other: other, TypeHasReverse: r.RelationType.BackRelationId != nil, ReverseHasText: hasOwnText(rev)}
 		if isOutgoing {
 			out.Sentence = RelationSentence(g, other, r.RelationType)
@@ -248,20 +253,6 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	}
 	if !reverse {
 		incoming = nil
-	} else if forward {
-		// A self-edge (g -> g, only possible through import or legacy data) is the
-		// same DB row in both preloads. With Outgoing on it is listed there and left
-		// out of Incoming entirely (not rendered, not counted, not a folded reverse),
-		// so the page has one id="relation-N" for it. Incoming.HasRaw stays true,
-		// since See all lists the row under that direction. The reverse lookup above
-		// already indexed it.
-		kept := incoming[:0:0]
-		for _, r := range incoming {
-			if r.FromGroup.ID != g.ID {
-				kept = append(kept, r)
-			}
-		}
-		incoming = kept
 	}
 	sortRows(outgoing, true)
 	sortRows(incoming, false)
@@ -276,14 +267,24 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	panel.Outgoing.Total, panel.Outgoing.Shown = len(outgoing), len(shownOut)
 
 	if forward && reverse {
+		// A self-edge (g -> g, only possible through import or legacy data) is the
+		// same DB row in both preloads. Incoming drops it only when Outgoing
+		// actually rendered it (so the page has one id="relation-N" for it); past
+		// the Outgoing cap it stays in Incoming. Such rows are neither counted nor
+		// Paired. Incoming.HasRaw stays true either way.
 		folded := map[uint]bool{}
+		rendered := map[uint]bool{}
 		for _, r := range panel.Outgoing.Rows {
+			rendered[r.Subject.ID] = true
 			if r.Reverse != nil {
 				folded[r.Reverse.ID] = true
 			}
 		}
 		kept := incoming[:0:0]
 		for _, r := range incoming {
+			if rendered[r.ID] {
+				continue
+			}
 			if folded[r.ID] {
 				panel.Incoming.Paired++
 			} else {
@@ -298,6 +299,18 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	}
 	panel.Incoming.Total, panel.Incoming.Shown = len(incoming), len(shownIn)
 	panel.Count = panel.Outgoing.Total + panel.Incoming.Total
+	if forward && reverse {
+		// A self-edge past the Outgoing cap is listed in both totals but is one relation.
+		inOut := map[uint]bool{}
+		for _, r := range outgoing {
+			inOut[r.ID] = true
+		}
+		for _, r := range incoming {
+			if inOut[r.ID] {
+				panel.Count--
+			}
+		}
+	}
 	return panel
 }
 

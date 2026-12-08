@@ -1283,3 +1283,39 @@ func TestGroupPageRendersAStoredSelfEdgeOnce(t *testing.T) {
 		t.Error("the ordinary outgoing row is missing")
 	}
 }
+
+// R6-41: a stored self-edge of a self-reverse type is not its own reverse, so
+// neither the detail nor the edit page links or promises a separate reverse row.
+func TestRelationPagesDoNotPresentASelfEdgeAsItsOwnReverse(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	knows := &models.GroupRelationType{Name: "knows", FromCategoryId: &w.person.ID, ToCategoryId: &w.person.ID}
+	if err := tc.DB.Create(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	knows.BackRelationId = &knows.ID
+	if err := tc.DB.Save(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	self := &models.GroupRelation{FromGroupId: &w.alice.ID, ToGroupId: &w.alice.ID, RelationTypeId: &knows.ID}
+	if err := tc.DB.Create(self).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/relation.json?id=%d", "/relation/edit?id=%d"} {
+		if _, present := getJSON(t, tc, fmt.Sprintf(path, self.ID))["reverse"]; present {
+			t.Errorf("GET %s: JSON has a reverse for a self-edge", path)
+		}
+	}
+	for _, path := range []string{"/relation?id=%d", "/relation/edit?id=%d"} {
+		rr := tc.requestWithAccept(http.MethodGet, fmt.Sprintf(path, self.ID), "text/html", "")
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, rr.Code)
+		}
+		body := rr.Body.String()
+		for _, bad := range []string{"Open reverse relation", "Edit reverse", "keeps its own name and description"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("GET %s: HTML contains %q for a self-edge", path, bad)
+			}
+		}
+	}
+}

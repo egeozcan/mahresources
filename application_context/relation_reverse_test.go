@@ -501,3 +501,26 @@ func TestGetRelationDoesNotReadCategories(t *testing.T) {
 		t.Error("control: GetRelationForDisplay did not read categories")
 	}
 }
+
+// R6-41: a stored self-edge of a self-reverse type swaps to its own key, so the
+// lookup would return the subject itself as its reverse. It is not a reverse.
+func TestGetRelationReverses_SelfEdgeIsNotItsOwnReverse(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	w := newReverseWorld(t, ctx)
+	knows := &models.GroupRelationType{Name: "knows", FromCategoryId: &w.person.ID, ToCategoryId: &w.person.ID}
+	if err := ctx.db.Create(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	knows.BackRelationId = &knows.ID
+	if err := ctx.db.Save(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	self := w.edge(t, w.alice, w.alice, knows)
+	got, err := ctx.GetRelationReverses([]*models.GroupRelation{self})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got[self.ID]; r != nil {
+		t.Errorf("self-edge %d got reverse %d, want none", self.ID, r.ID)
+	}
+}

@@ -777,7 +777,9 @@ func (ctx *MahresourcesContext) GetRelationReverses(subjects []*models.GroupRela
 			}
 		}
 		for _, w := range chunk {
-			if r := byKey[w.key]; r != nil {
+			// A self-edge of a self-reverse type swaps to its own key: the same row
+			// is not a separate reverse.
+			if r := byKey[w.key]; r != nil && r.ID != w.subject.ID {
 				reverses[w.subject.ID] = r
 			}
 		}

@@ -195,6 +195,10 @@ test.describe('Relations list', () => {
     await page.goto(`/relations?FromGroupId=${x.alice}`);
     const link = row(page, x.rel.worksAt).locator('.relation-row__paired a');
     await expect(link).toHaveAttribute('href', `/relation?id=${reverse}`);
+    // Name: the visible "paired with" label first, the reverse sentence last.
+    // (The sr-only span is its own box, so the browser may put a space before its comma.)
+    const reverseSentence = `${x.names.acme} ${x.types.employs} ${x.names.alice}`;
+    await expect(link).toHaveAccessibleName(new RegExp(`^paired with: ${x.types.employs} ?, ${reverseSentence}$`));
     await expect(row(page, x.rel.worksAt).locator('.relation-row__reverse-text')).toBeVisible();
     await expect(row(page, x.rel.worksAt).locator('.relation-row__reverse-text')).toContainText('Full time', { useInnerText: true });
     // The linked label is a 24px-high target at 320px (WCAG 2.5.8), outside the text clamp.

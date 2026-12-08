@@ -526,3 +526,53 @@ func TestBuildRelationPanel_SelfEdgeShowsInIncomingWhenOnlyIncomingIsOn(t *testi
 		t.Errorf("incoming-only = %+v", p)
 	}
 }
+
+// R6-40: the self-edge sits just past the Outgoing cap, so Outgoing does not
+// render it. It must then stay in Incoming (the only place the page lists it)
+// instead of vanishing from both sections.
+func TestBuildRelationPanel_SelfEdgePastOutgoingCapStaysInIncoming(t *testing.T) {
+	f := newPanelFixture()
+	for i := 0; i < 50; i++ {
+		far := &models.Group{ID: uint(100 + i), Name: fmt.Sprintf("Far %03d", i)}
+		f.add(f.rel(f.alice, far, f.knows))
+	}
+	// "works at" sorts after "knows", so the self-edge is Outgoing row 51.
+	self := f.rel(f.alice, f.alice, f.worksAt)
+	f.alice.Relationships = append(f.alice.Relationships, self)
+	f.alice.BackRelations = append(f.alice.BackRelations, self)
+
+	p := BuildRelationPanel(f.alice, true, true, 50)
+	if p.Outgoing.Total != 51 || p.Outgoing.Shown != 50 {
+		t.Fatalf("outgoing total/shown = %d/%d, want 51/50", p.Outgoing.Total, p.Outgoing.Shown)
+	}
+	for _, r := range p.Outgoing.Rows {
+		if r.Subject == self {
+			t.Fatal("the self-edge is inside the Outgoing cap; the fixture does not exercise the bug")
+		}
+	}
+	if len(p.Incoming.Rows) != 1 || p.Incoming.Rows[0].Subject != self || p.Incoming.Total != 1 || p.Incoming.Shown != 1 || p.Incoming.Paired != 0 {
+		t.Errorf("incoming = %+v, want the self-edge listed once", p.Incoming)
+	}
+	if p.Count != 51 {
+		t.Errorf("Count = %d, want 51 (50 shown outgoing + the self-edge incoming)", p.Count)
+	}
+}
+
+// R6-41: a self-reverse type on a self-edge resolves to the same row; that is
+// not a separate reverse.
+func TestBuildRelationPanel_SelfEdgeIsNotItsOwnReverse(t *testing.T) {
+	for _, dirs := range [][2]bool{{true, true}, {true, false}, {false, true}} {
+		f := newPanelFixture()
+		self := f.rel(f.alice, f.alice, f.knows) // knows is its own reverse type
+		f.alice.Relationships = append(f.alice.Relationships, self)
+		f.alice.BackRelations = append(f.alice.BackRelations, self)
+		p := BuildRelationPanel(f.alice, dirs[0], dirs[1], 50)
+		rows := append(append([]RelationRow{}, p.Outgoing.Rows...), p.Incoming.Rows...)
+		if len(rows) != 1 {
+			t.Fatalf("dirs %v: %d rows, want 1", dirs, len(rows))
+		}
+		if rows[0].Reverse != nil || rows[0].ReverseSentence != "" || rows[0].ReverseHasText {
+			t.Errorf("dirs %v: row presents the stored self-edge as its own reverse: %+v", dirs, rows[0])
+		}
+	}
+}
