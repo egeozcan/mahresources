@@ -120,7 +120,7 @@ Acme Corp (Company)
 
 ### Viewing Relations
 
-A relation reads as a sentence, From, type, To: "Alice Moreau works at Acme Robotics". The group page panel, the `/relations` list and the relation, relation type and relation form pages draw it that way, with the arrow always pointing from the From group to the To group.
+A relation reads as a sentence, From, type, To: "Alice Moreau works at Acme Robotics". The group page panel, the `/relations` list, the relation page and the relation edit form draw it that way, with the arrow always pointing from the From group to the To group. The relation type pages draw the same line with the type's From and To categories in place of groups. The create forms show no sentence; they ask for the fields in sentence order.
 
 On a group page, the **Relations** panel has two sections:
 
@@ -145,7 +145,7 @@ The edit form shows the relation as a sentence and changes only its name and des
 
 ### Relation Type Pages
 
-The Relation Types list shows each type as a sentence of its From category, the type name and its To category, with "reverse: employs" when it has a reverse type. The type's page has a **Shape** panel with the same line, the reverse type (or "No reverse type"), the number of relations of the type and, when the reverse type is a different type, of the reverse type, a link to see the type's relations in `/relations`, and for editors an **Add relation of this type** button when both categories are set. The counts are shown only to accounts that are not confined to a group subtree. The delete confirmation says the type's relations are deleted too; for an editor who is not confined to a subtree it also gives the number of relations that go with the type and with its reverse type (the reverse type itself is kept).
+The Relation Types list shows each type as a sentence of its From category, the type name and its To category, with "reverse: employs" when it has a reverse type. The type's page has a **Shape** panel with the same line, the reverse type (or "No reverse type"), the number of relations of the type and, when the reverse type is a different type, of the reverse type, a link to see the type's relations in `/relations`, and for editors an **Add relation of this type** button when both categories are set. The counts are shown only to accounts that are not confined to a group subtree. The delete confirmation says the type's relations are deleted too; for an editor who is not confined to a subtree it also gives the number of relations that go with the type and, when the reverse type is a different type, with that reverse type, which is itself kept. A type that is its own reverse, such as "knows", has only the one count.
 
 ### Showing Relations in Templates
 

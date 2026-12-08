@@ -4,6 +4,7 @@ package application_context
 
 import (
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,8 +15,8 @@ import (
 	"mahresources/models/query_models"
 )
 
-// holdAfterLockedRead registers a callback that, right after the first read of
-// table made once armed (the edit's locked read, which holds the row lock from
+// holdAfterLockedRead registers a callback that, right after the first locking
+// read (FOR UPDATE) of table made once armed (the edit's locked read, which holds the row lock from
 // here until its transaction commits), runs during and waits for it to return
 // before the read does. The edit under test therefore holds the lock for exactly
 // as long as during takes, with no sleep standing in for the interleave.
@@ -25,7 +26,7 @@ func holdAfterLockedRead(t *testing.T, ctx *MahresourcesContext, table string, d
 	var armed atomic.Bool
 	name := "test:hold_after_locked_read_" + t.Name()
 	if err := ctx.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
-		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && fired.CompareAndSwap(false, true) {
+		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && strings.Contains(tx.Statement.SQL.String(), "FOR UPDATE") && fired.CompareAndSwap(false, true) {
 			during()
 		}
 	}); err != nil {

@@ -87,10 +87,15 @@ describe('selector form parameters', () => {
             expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' }, scopeFor(form))).toEqual({});
         });
 
-        test('a scope element outside any form keeps the document behaviour', () => {
+        test('a scope element outside any form reads nothing, not the document', () => {
             controls.RelationSideFrom = [{ value: '3' }];
             const scope = { closest: () => null } as unknown as Element;
-            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' }, scope)).toEqual({ RelationSide: '3' });
+            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' }, scope)).toEqual({});
+        });
+
+        test('without a scope element the document behaviour is kept', () => {
+            controls.RelationSideFrom = [{ value: '3' }];
+            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' })).toEqual({ RelationSide: '3' });
         });
     });
 });

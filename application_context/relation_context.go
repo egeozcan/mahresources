@@ -3,7 +3,9 @@ package application_context
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -57,6 +59,72 @@ func lockedFirst(tx *gorm.DB, dst any, id uint) error {
 		read = tx.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	return read.First(dst, id).Error
+}
+
+// errRelationTypeLinksMoved reports that the back-relation links of a type changed
+// between the unlocked read that chose which type rows to lock and the locked read:
+// the transaction holds the wrong set of locks and is rerun from its first read.
+var errRelationTypeLinksMoved = errors.New("relation type links changed while locking")
+
+// lockRelationTypeRows takes FOR UPDATE on the given relation type rows in
+// ascending id order (duplicates and zero ids skipped), one row at a time. Every
+// writer that touches the edges of a type and the type rows around it (a type
+// edit, a type delete, the category-delete cascade) takes its type-row locks here,
+// before the first edge statement, so two of them that share a type row queue on
+// the lowest shared id instead of each holding the row the other needs next: the
+// edit used to hold a type row and wait on edges the delete had already locked,
+// while the delete held those edges and waited on the type row (40P01). A row that
+// no longer exists is skipped. SQLite serialises write transactions and rejects
+// the clause.
+func lockRelationTypeRows(tx *gorm.DB, ids ...uint) error {
+	if tx.Dialector.Name() != "postgres" {
+		return nil
+	}
+	set := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if id != 0 {
+			set[id] = struct{}{}
+		}
+	}
+	ordered := make([]uint, 0, len(set))
+	for id := range set {
+		ordered = append(ordered, id)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+	for _, id := range ordered {
+		var locked []uint
+		if err := tx.Model(&models.GroupRelationType{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", id).Pluck("id", &locked).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func derefID(id *uint) uint {
+	if id == nil {
+		return 0
+	}
+	return *id
+}
+
+// retryRelationTypeWrite runs a type write (edit or delete) through
+// retryOnLockContention and also reruns it when its lock set turned out stale or
+// Postgres chose it as a deadlock victim. The ordered locking above should keep
+// the latter from happening; 40P01 aborts a transaction that did nothing wrong, so
+// it is retried rather than reported as a failed edit.
+func retryRelationTypeWrite(write func() error) error {
+	var err error
+	for attempt := 0; attempt < relationWriteAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 25 * time.Millisecond)
+		}
+		err = retryOnLockContention(relationWriteAttempts, write)
+		if err == nil || (!errors.Is(err, errRelationTypeLinksMoved) && !isDeadlockError(err)) {
+			return err
+		}
+	}
+	return err
 }
 
 // EditRelation writes a relation as the plugin and CLI callers always have: the
@@ -436,11 +504,24 @@ func (ctx *MahresourcesContext) EditRelationTypeWithOptions(query *query_models.
 	// Retried on lock contention: the transaction reads the row first, so on SQLite
 	// a commit landing before its write fails promoting it (SQLITE_BUSY_SNAPSHOT
 	// never reaches the busy handler); a retry re-reads and applies the options to the new row.
-	err := retryOnLockContention(relationWriteAttempts, func() error {
+	err := retryRelationTypeWrite(func() error {
 		relationType = models.GroupRelationType{}
 		return ctx.db.Transaction(func(tx *gorm.DB) error {
+			// The type and its back relation are locked together, lowest id first,
+			// before any edge is touched (see lockRelationTypeRows). The unlocked
+			// probe only names the rows; the locked read below is the one that counts.
+			var probe models.GroupRelationType
+			if err := tx.Select("id", "back_relation_id").First(&probe, query.Id).Error; err != nil {
+				return err
+			}
+			if err := lockRelationTypeRows(tx, probe.ID, derefID(probe.BackRelationId)); err != nil {
+				return err
+			}
 			if err := lockedFirst(tx, &relationType, query.Id); err != nil {
 				return err
+			}
+			if derefID(relationType.BackRelationId) != derefID(probe.BackRelationId) {
+				return errRelationTypeLinksMoved
 			}
 
 			if query.Name != "" {
@@ -766,45 +847,76 @@ func (ctx *MahresourcesContext) DeleteRelationshipType(relationshipTypeId uint) 
 	// cascades back rather than leaving them committed.
 	var relationType models.GroupRelationType
 	var relationTypeName string
-	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&relationType, relationshipTypeId).Error; err != nil {
-			return err
-		}
-		relationTypeName = relationType.Name
+	err := retryRelationTypeWrite(func() error {
+		return ctx.db.Transaction(func(tx *gorm.DB) error {
+			relationType = models.GroupRelationType{}
+			if err := tx.First(&relationType, relationshipTypeId).Error; err != nil {
+				return err
+			}
+			relationTypeName = relationType.Name
 
-		// Delete GroupRelation records of the back-relation type (orphaned mirrors
-		// whose forward relations will be deleted). Must happen before clearing
-		// BackRelationId so we still know which type to clean up.
-		if relationType.BackRelationId != nil && *relationType.BackRelationId != relationshipTypeId {
-			if err := tx.Where("relation_type_id = ?", *relationType.BackRelationId).
+			// Lock every type row this delete writes or whose edges it sweeps (the
+			// type, its back relation, the types pointing back at it) lowest id first,
+			// before the first edge statement: an edit of any of them takes its type
+			// rows before its edges, so taking edges first here is a lock-order
+			// inversion. The unlocked reads only choose the set; it is re-checked
+			// under the locks.
+			var referencing []uint
+			if err := tx.Model(&models.GroupRelationType{}).Where("back_relation_id = ?", relationshipTypeId).
+				Pluck("id", &referencing).Error; err != nil {
+				return err
+			}
+			if err := lockRelationTypeRows(tx, append([]uint{relationshipTypeId, derefID(relationType.BackRelationId)}, referencing...)...); err != nil {
+				return err
+			}
+			var locked models.GroupRelationType
+			if err := lockedFirst(tx, &locked, relationshipTypeId); err != nil {
+				return err
+			}
+			var after []uint
+			if err := tx.Model(&models.GroupRelationType{}).Where("back_relation_id = ?", relationshipTypeId).
+				Pluck("id", &after).Error; err != nil {
+				return err
+			}
+			if derefID(locked.BackRelationId) != derefID(relationType.BackRelationId) || !sameIDs(referencing, after) {
+				return errRelationTypeLinksMoved
+			}
+			relationType = locked
+
+			// Delete GroupRelation records of the back-relation type (orphaned mirrors
+			// whose forward relations will be deleted). Must happen before clearing
+			// BackRelationId so we still know which type to clean up.
+			if relationType.BackRelationId != nil && *relationType.BackRelationId != relationshipTypeId {
+				if err := tx.Where("relation_type_id = ?", *relationType.BackRelationId).
+					Delete(&models.GroupRelation{}).Error; err != nil {
+					return err
+				}
+			}
+
+			// Clear BackRelationId on any relation type that references this one,
+			// since SQLite FK constraints (OnDelete:SET NULL) don't fire reliably.
+			if err := tx.Model(&models.GroupRelationType{}).
+				Where("back_relation_id = ?", relationshipTypeId).
+				Update("back_relation_id", nil).Error; err != nil {
+				return err
+			}
+
+			// Clear our own BackRelationId to avoid circular FK issues during deletion
+			if relationType.BackRelationId != nil {
+				if err := tx.Model(&relationType).Update("back_relation_id", nil).Error; err != nil {
+					return err
+				}
+			}
+
+			// Explicitly delete GroupRelation records that reference this type,
+			// since SQLite FK cascades (OnDelete:CASCADE) don't fire reliably.
+			if err := tx.Where("relation_type_id = ?", relationshipTypeId).
 				Delete(&models.GroupRelation{}).Error; err != nil {
 				return err
 			}
-		}
 
-		// Clear BackRelationId on any relation type that references this one,
-		// since SQLite FK constraints (OnDelete:SET NULL) don't fire reliably.
-		if err := tx.Model(&models.GroupRelationType{}).
-			Where("back_relation_id = ?", relationshipTypeId).
-			Update("back_relation_id", nil).Error; err != nil {
-			return err
-		}
-
-		// Clear our own BackRelationId to avoid circular FK issues during deletion
-		if relationType.BackRelationId != nil {
-			if err := tx.Model(&relationType).Update("back_relation_id", nil).Error; err != nil {
-				return err
-			}
-		}
-
-		// Explicitly delete GroupRelation records that reference this type,
-		// since SQLite FK cascades (OnDelete:CASCADE) don't fire reliably.
-		if err := tx.Where("relation_type_id = ?", relationshipTypeId).
-			Delete(&models.GroupRelation{}).Error; err != nil {
-			return err
-		}
-
-		return tx.Select(clause.Associations).Delete(&relationType).Error
+			return tx.Select(clause.Associations).Delete(&relationType).Error
+		})
 	})
 	if err != nil {
 		return err
@@ -832,4 +944,24 @@ func categoryNameFor(tx *gorm.DB, id *uint, into *models.Category) string {
 		return fmt.Sprintf("#%d", *id)
 	}
 	return fmt.Sprintf("%q", into.Name)
+}
+
+// sameIDs reports whether a and b hold the same ids, ignoring order.
+func sameIDs(a, b []uint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[uint]int, len(a))
+	for _, id := range a {
+		seen[id]++
+	}
+	for _, id := range b {
+		seen[id]--
+	}
+	for _, n := range seen {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
 }

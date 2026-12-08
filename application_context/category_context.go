@@ -303,6 +303,19 @@ func (ctx *MahresourcesContext) DeleteCategory(categoryId uint) error {
 			return err
 		}
 		if len(relTypeIDs) > 0 {
+			// Lock every type row this cascade deletes or rewrites (the types and
+			// the ones pointing back at them) lowest id first, before the first edge
+			// statement. An edit of a type locks its type rows before its edges, so
+			// deleting the edges first and the rows after inverts that order.
+			var referencing []uint
+			if err := tx.Model(&models.GroupRelationType{}).
+				Where("back_relation_id IN ?", relTypeIDs).
+				Pluck("id", &referencing).Error; err != nil {
+				return err
+			}
+			if err := lockRelationTypeRows(tx, append(append([]uint{}, relTypeIDs...), referencing...)...); err != nil {
+				return err
+			}
 			// Delete GroupRelation records whose RelationTypeId references these types
 			if err := tx.Where("relation_type_id IN ?", relTypeIDs).
 				Delete(&models.GroupRelation{}).Error; err != nil {

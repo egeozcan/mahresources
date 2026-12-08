@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -721,17 +722,22 @@ func postJSONBody(tc *TestContext, target string, payload map[string]any) (code 
 }
 
 // commitBeforeFirstReadOf runs commit once, right before the first read of table
-// made once armed: the point between the handler's decoding and the writer's locked
-// read of the row. A writer that decided about an omitted field from anything read
-// earlier would restore what commit replaced. (A competing write from inside the
-// locked read would deadlock on Postgres and hit SQLITE_BUSY on SQLite, so the
-// lock-held interleave has its own Postgres test in application_context.)
+// made once armed from inside a transaction: the writer's own read of the row,
+// after the handler has decoded the request. A read made outside a transaction
+// (a handler prefetch) does not fire it, and sees the row as it was before commit,
+// so a writer that decided about an omitted field from such a read would restore
+// what commit replaced. The competing write runs on another connection before the
+// locked read, so it never waits on a lock the transaction holds; the lock-held
+// interleave has its own Postgres test in application_context.
 func commitBeforeFirstReadOf(t *testing.T, db *gorm.DB, table string, commit func()) (arm func(), fired *atomic.Bool) {
 	t.Helper()
 	fired = &atomic.Bool{}
 	var armed atomic.Bool
 	name := fmt.Sprintf("test:commit_before_first_read_%s", t.Name())
 	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(*sql.Tx); !inTx {
+			return
+		}
 		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && fired.CompareAndSwap(false, true) {
 			commit()
 		}
@@ -1039,6 +1045,12 @@ func TestEditResponsesCarryThePersistedRow(t *testing.T) {
 					Where("id = ?", target.id).Take(&stored).Error; err != nil {
 					t.Fatal(err)
 				}
+				// Storage must hold the submitted values: an edit that only advanced
+				// UpdatedAt and returned the unchanged row would satisfy every
+				// response-versus-storage comparison below.
+				if stored.Name != "persisted" || stored.Description != "persisted text" {
+					t.Errorf("stored name/description %q/%q, want the submitted persisted/persisted text", stored.Name, stored.Description)
+				}
 				if resp.Name != stored.Name || resp.Description != stored.Description {
 					t.Errorf("response name/description %q/%q, stored %q/%q", resp.Name, resp.Description, stored.Name, stored.Description)
 				}
@@ -1148,3 +1160,45 @@ func TestFailedPartialEditRedirectOmitsUnsentFields(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// R6-22: a JSON body's description-preservation follows the base contract: only
+// the exact key "Description" counts as sent. A lowercase "description" (which
+// encoding/json still decodes into the field) as null or "" keeps the stored
+// text; the canonical key as null or "" clears it; an omitted key keeps it.
+func TestJSONDescriptionPresenceIsAnExactKeyMatch(t *testing.T) {
+	cases := []struct {
+		name    string
+		fields  map[string]any
+		cleared bool
+	}{
+		{"omitted", map[string]any{}, false},
+		{"lowercase null", map[string]any{"description": nil}, false},
+		{"lowercase empty", map[string]any{"description": ""}, false},
+		{"canonical null", map[string]any{"Description": nil}, true},
+		{"canonical empty", map[string]any{"Description": ""}, true},
+	}
+	for _, entity := range []string{"relationType", "relation"} {
+		for _, c := range cases {
+			t.Run(entity+"/"+c.name, func(t *testing.T) {
+				tc := SetupTestEnv(t)
+				w := buildRelUX(t, tc)
+				target := relEditTargets(t, tc, w)[entity]
+				target.setDescription("kept text")
+				fields := map[string]any{"Name": "renamed"}
+				for k, v := range c.fields {
+					fields[k] = v
+				}
+				if code, body := sendEdit(tc, "json", target, fields); code != http.StatusOK {
+					t.Fatalf("edit = %d %s", code, body)
+				}
+				want := "kept text"
+				if c.cleared {
+					want = ""
+				}
+				if _, d := target.stored(); d != want {
+					t.Errorf("stored description = %q, want %q", d, want)
+				}
+			})
+		}
+	}
+}

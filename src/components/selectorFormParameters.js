@@ -16,13 +16,17 @@ import { selectorRegistry } from '../selector/selectorRegistry';
  *    request rather than sent empty.
  * Narrowing never clears or invalidates a selection the user already made.
  *
- * Without `scopeEl`, or when it is not inside a form, the old document-level behaviour is kept
- * for any other caller: every control with that name is visited and the last one wins. That
- * includes the empty companion control a selector renders, so such a caller is never narrowed.
+ * A `scopeEl` that is not inside a form contributes nothing: it never falls back to the
+ * document, where another form's controls could narrow it.
+ *
+ * Without `scopeEl` the old document-level behaviour is kept for any other caller: every control
+ * with that name is visited and the last one wins. That includes the empty companion control a
+ * selector renders, so such a caller is never narrowed.
  */
 export function selectorFormParameters(mapping, scopeEl) {
     const form = scopeEl && typeof scopeEl.closest === 'function' ? scopeEl.closest('form') : null;
     const parameters = {};
+    if (scopeEl && !form) return parameters;
 
     for (const [parameter, controlName] of Object.entries(mapping)) {
         if (!form) {

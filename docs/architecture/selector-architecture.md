@@ -58,8 +58,8 @@ Guidance:
   element is in: a name that belongs to a selector field in that form (`selectorRegistry.get`)
   contributes the first selected item's ID as a string, or `''` with no selection, so a dependent
   search narrows while a value is picked and widens when it is removed; any other name contributes
-  the first matching input's value, and a name that matches nothing is omitted. Without `scopeEl`
-  it keeps the old document-level lookup, where the last control of a name wins, including a
+  the first matching input's value, and a name that matches nothing is omitted. A `scopeEl` that
+  is not inside a form contributes nothing. Without `scopeEl` it keeps the old document-level lookup, where the last control of a name wins, including a
   selector's empty companion control, so such a caller is never narrowed. The relation form uses the
   scoped form (`docs/plans/2026-12-08-relations-ux.md`, Design 3). Array values produce repeated query parameters (for example, two `Categories`
   values); null and undefined values are omitted.

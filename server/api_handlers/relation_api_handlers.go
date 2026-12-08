@@ -16,16 +16,13 @@ import (
 )
 
 // fieldWasSent reports whether the request carried field: for a JSON body from
-// the keys it held (sentFields, matched like encoding/json does, ignoring case),
-// for a form from its posted keys.
+// the keys it held (sentFields, matched by the exact key, as the write contract
+// has always been: a lowercase "description" decodes into the field but does not
+// count as sent, so it never clears a stored description), for a form from its
+// posted keys.
 func fieldWasSent(sentFields map[string]bool, request *http.Request, field string) bool {
 	if sentFields != nil {
-		for k := range sentFields {
-			if strings.EqualFold(k, field) {
-				return true
-			}
-		}
-		return false
+		return sentFields[field]
 	}
 	return formHasField(request, field)
 }
