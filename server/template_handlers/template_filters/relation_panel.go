@@ -1,0 +1,327 @@
+package template_filters
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/flosch/pongo2/v4"
+
+	"mahresources/models"
+	"mahresources/shortcodes"
+)
+
+// RelationPanel is the group page's Relations section: the group's outgoing and
+// incoming relations as sentences, a mirrored pair shown once.
+type RelationPanel struct {
+	// Count is Outgoing.Total + Incoming.Total: the rows after folding and before
+	// the display caps. It is not a distinct-fact count.
+	Count              int
+	Outgoing, Incoming RelationSection
+}
+
+// RelationSection is one direction of the panel.
+type RelationSection struct {
+	Enabled bool // the section config shows this direction
+	// Total is the rows after folding; Shown is how many are rendered (the cap);
+	// Paired is how many incoming rows were folded into an outgoing row.
+	Total, Shown, Paired int
+	HasRaw               bool // the direction's preload is non-empty (offers "See all")
+	Rows                 []RelationRow
+}
+
+// RelationRow is one rendered relation. Every control on the row targets Subject.
+type RelationRow struct {
+	Subject         *models.GroupRelation
+	Reverse         *models.GroupRelation // the subject's reverse row (R1); nil when none exists
+	Other           *models.Group         // the far group
+	Sentence        string                // "Alice Moreau works at Acme Robotics"
+	ReverseSentence string                // "" when Reverse is nil
+	TypeHasReverse  bool
+	// ReverseHasText is true when Reverse has a Name, or a Description that is
+	// non-empty once [comment] regions are stripped and whitespace trimmed.
+	ReverseHasText bool
+	// DeleteConfirm is the literal text of the row's delete confirmation.
+	DeleteConfirm string
+}
+
+// RelationListRow is one /relations row, resolved in Go because Pongo cannot index
+// a map[uint]. Subject is the DB row the row's controls target.
+type RelationListRow struct {
+	Subject         *models.GroupRelation
+	Reverse         *models.GroupRelation
+	Sentence        string
+	ReverseSentence string
+	TypeHasReverse  bool
+	ReverseHasText  bool
+	DeleteConfirm   string
+}
+
+// RelationSentence reads a relation in order: From, type, To. A missing group or
+// type reads "unknown group" / "unknown type", the wording accessible names and
+// confirm texts use.
+func RelationSentence(from, to *models.Group, typ *models.GroupRelationType) string {
+	name := func(g *models.Group) string {
+		if g == nil {
+			return "unknown group"
+		}
+		return g.Name
+	}
+	typeName := "unknown type"
+	if typ != nil {
+		typeName = typ.Name
+	}
+	return name(from) + " " + typeName + " " + name(to)
+}
+
+// RelationDeleteConfirm is the confirm text of deleting one relation row. The
+// reverse row is deleted with it (DeleteRelationship), so the text names it when
+// it exists and says "if any" when the type promises one that was not found.
+func RelationDeleteConfirm(sentence, reverseSentence string, typeHasReverse bool) string {
+	switch {
+	case reverseSentence != "":
+		return fmt.Sprintf("Delete %q? This also deletes its reverse, %q.", sentence, reverseSentence)
+	case typeHasReverse:
+		return fmt.Sprintf("Delete %q? Its reverse, if any, is deleted too.", sentence)
+	default:
+		return fmt.Sprintf("Delete %q?", sentence)
+	}
+}
+
+// RelationTypeDeleteConfirm is the confirm text of deleting a relation type. With
+// counted set (the viewer is an editor and the principal is unscoped, so the
+// counts exist) it names how many relations go with the type, and with a reverse
+// type distinct from this one, how many of that type go too; the reverse type
+// itself is kept, as DeleteRelationshipType does. Without counts it says only
+// that the relations are deleted.
+func RelationTypeDeleteConfirm(t *models.GroupRelationType, count, reverseCount int64, counted bool) string {
+	if !counted {
+		return fmt.Sprintf("Delete the relation type %q and its relations?", t.Name)
+	}
+	hasOtherReverse := t.BackRelationId != nil && *t.BackRelationId != t.ID
+	if !hasOtherReverse {
+		reverseCount = 0
+	}
+	if count == 0 && reverseCount == 0 {
+		return fmt.Sprintf("Delete the relation type %q?", t.Name)
+	}
+	plural := func(n int64) string {
+		if n == 1 {
+			return "1 relation"
+		}
+		return fmt.Sprintf("%d relations", n)
+	}
+	verb := func(n int64) string {
+		if n == 1 {
+			return "is"
+		}
+		return "are"
+	}
+	text := fmt.Sprintf("Delete the relation type %q? Its %s %s deleted too", t.Name, plural(count), verb(count))
+	if hasOtherReverse {
+		reverseName := "its reverse type"
+		if t.BackRelation != nil {
+			reverseName = fmt.Sprintf("its reverse type %q", t.BackRelation.Name)
+		}
+		text += fmt.Sprintf(", and so %s the %s of %s; the reverse type itself is kept", verb(reverseCount), plural(reverseCount), reverseName)
+	}
+	return text + "."
+}
+
+func hasOwnText(r *models.GroupRelation) bool {
+	if r == nil {
+		return false
+	}
+	return r.Name != "" || strings.TrimSpace(shortcodes.StripTemplateComments(r.Description)) != ""
+}
+
+type panelKey struct{ far, typ uint }
+
+// BuildRelationPanel builds the panel for g from its preloaded Relationships
+// (g -> X, with ToGroup and RelationType) and BackRelations (X -> g, with
+// FromGroup and RelationType). forward and reverse are the section config's
+// flags; limit caps the rows rendered per direction.
+//
+// A pair is two DB rows: S (g -> X, type T) and, when T has a reverse type B, the
+// row X -> g of type B. The reverse lookup runs in both directions whatever the
+// flags say, each direction indexed once by (far group, type), so a row can name
+// its pair even when the other direction is hidden. Folding happens only with
+// both directions on, and removes an incoming row only when it is the reverse of
+// a rendered outgoing row (the rule is directional, like DeleteRelationship).
+func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) RelationPanel {
+	var panel RelationPanel
+	panel.Outgoing.Enabled, panel.Incoming.Enabled = forward, reverse
+	if g == nil {
+		return panel
+	}
+	panel.Outgoing.HasRaw = len(g.Relationships) > 0
+	panel.Incoming.HasRaw = len(g.BackRelations) > 0
+
+	// Rows with a nil far group or type are skipped (and not counted): they would
+	// dereference nil, and FK cascades make them unexpected.
+	var outgoing, incoming []*models.GroupRelation
+	outByKey := map[panelKey]*models.GroupRelation{}
+	inByKey := map[panelKey]*models.GroupRelation{}
+	for _, r := range g.Relationships {
+		if r != nil && r.ToGroup != nil && r.RelationType != nil {
+			outgoing = append(outgoing, r)
+			outByKey[panelKey{r.ToGroup.ID, r.RelationType.ID}] = r
+		}
+	}
+	for _, r := range g.BackRelations {
+		if r != nil && r.FromGroup != nil && r.RelationType != nil {
+			incoming = append(incoming, r)
+			inByKey[panelKey{r.FromGroup.ID, r.RelationType.ID}] = r
+		}
+	}
+
+	far := func(r *models.GroupRelation, isOutgoing bool) *models.Group {
+		if isOutgoing {
+			return r.ToGroup
+		}
+		return r.FromGroup
+	}
+	less := func(rows []*models.GroupRelation, isOutgoing bool) func(i, j int) bool {
+		return func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			if x, y := strings.ToLower(a.RelationType.Name), strings.ToLower(b.RelationType.Name); x != y {
+				return x < y
+			}
+			if x, y := strings.ToLower(far(a, isOutgoing).Name), strings.ToLower(far(b, isOutgoing).Name); x != y {
+				return x < y
+			}
+			return a.ID < b.ID
+		}
+	}
+	row := func(r *models.GroupRelation, isOutgoing bool) RelationRow {
+		other := far(r, isOutgoing)
+		var rev *models.GroupRelation
+		if back := r.RelationType.BackRelationId; back != nil {
+			if isOutgoing {
+				rev = inByKey[panelKey{other.ID, *back}]
+			} else {
+				rev = outByKey[panelKey{other.ID, *back}]
+			}
+		}
+		out := RelationRow{Subject: r, Reverse: rev, Other: other, TypeHasReverse: r.RelationType.BackRelationId != nil, ReverseHasText: hasOwnText(rev)}
+		if isOutgoing {
+			out.Sentence = RelationSentence(g, other, r.RelationType)
+			if rev != nil {
+				out.ReverseSentence = RelationSentence(other, g, rev.RelationType)
+			}
+		} else {
+			out.Sentence = RelationSentence(other, g, r.RelationType)
+			if rev != nil {
+				out.ReverseSentence = RelationSentence(g, other, rev.RelationType)
+			}
+		}
+		out.DeleteConfirm = RelationDeleteConfirm(out.Sentence, out.ReverseSentence, out.TypeHasReverse)
+		return out
+	}
+
+	if !forward {
+		outgoing = nil
+	}
+	if !reverse {
+		incoming = nil
+	}
+	sort.SliceStable(outgoing, less(outgoing, true))
+	sort.SliceStable(incoming, less(incoming, false))
+
+	if limit < 0 {
+		limit = 0
+	}
+	shownOut := outgoing[:min(limit, len(outgoing))]
+	for _, r := range shownOut {
+		panel.Outgoing.Rows = append(panel.Outgoing.Rows, row(r, true))
+	}
+	panel.Outgoing.Total, panel.Outgoing.Shown = len(outgoing), len(shownOut)
+
+	if forward && reverse {
+		folded := map[uint]bool{}
+		for _, r := range panel.Outgoing.Rows {
+			if r.Reverse != nil {
+				folded[r.Reverse.ID] = true
+			}
+		}
+		kept := incoming[:0:0]
+		for _, r := range incoming {
+			if folded[r.ID] {
+				panel.Incoming.Paired++
+			} else {
+				kept = append(kept, r)
+			}
+		}
+		incoming = kept
+	}
+	shownIn := incoming[:min(limit, len(incoming))]
+	for _, r := range shownIn {
+		panel.Incoming.Rows = append(panel.Incoming.Rows, row(r, false))
+	}
+	panel.Incoming.Total, panel.Incoming.Shown = len(incoming), len(shownIn)
+	panel.Count = panel.Outgoing.Total + panel.Incoming.Total
+	return panel
+}
+
+func relationPanelFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+	var group *models.Group
+	switch g := in.Interface().(type) {
+	case *models.Group:
+		group = g
+	case models.Group:
+		group = &g
+	}
+	var cfg models.GroupRelationsConfig
+	switch c := param.Interface().(type) {
+	case models.GroupRelationsConfig:
+		cfg = c
+	case *models.GroupRelationsConfig:
+		if c != nil {
+			cfg = *c
+		}
+	default:
+		return nil, &pongo2.Error{Sender: "filter:relationPanel", OrigError: fmt.Errorf("relationPanel needs the relations section config, got %T", param.Interface())}
+	}
+	return pongo2.AsValue(BuildRelationPanel(group, cfg.ForwardRelations, cfg.ReverseRelations, 50)), nil
+}
+
+// relationListRowsFilter resolves each /relations row's reverse row and sentences:
+// relations|relationListRows:reverses, with reverses the provider's
+// map[subject ID]*GroupRelation.
+func relationListRowsFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+	relations, _ := in.Interface().([]*models.GroupRelation)
+	reverses, _ := param.Interface().(map[uint]*models.GroupRelation)
+	rows := make([]RelationListRow, 0, len(relations))
+	for _, r := range relations {
+		if r == nil {
+			continue
+		}
+		rev := reverses[r.ID]
+		row := RelationListRow{
+			Subject:        r,
+			Reverse:        rev,
+			Sentence:       RelationSentence(r.FromGroup, r.ToGroup, r.RelationType),
+			TypeHasReverse: r.RelationType != nil && r.RelationType.BackRelationId != nil,
+			ReverseHasText: hasOwnText(rev),
+		}
+		if rev != nil {
+			// The reverse row's endpoints are the subject's, swapped (R1), so its
+			// groups are the subject's loaded ones: the reverse row itself carries none.
+			row.ReverseSentence = RelationSentence(r.ToGroup, r.FromGroup, rev.RelationType)
+		}
+		row.DeleteConfirm = RelationDeleteConfirm(row.Sentence, row.ReverseSentence, row.TypeHasReverse)
+		rows = append(rows, row)
+	}
+	return pongo2.AsValue(rows), nil
+}
+
+func init() {
+	for name, fn := range map[string]pongo2.FilterFunction{
+		"relationPanel":    relationPanelFilter,
+		"relationListRows": relationListRowsFilter,
+	} {
+		if err := pongo2.RegisterFilter(name, fn); err != nil {
+			fmt.Println("error when registering "+name+" filter", err)
+		}
+	}
+}

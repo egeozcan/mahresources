@@ -42,6 +42,9 @@ func TestRelationIncomingIndexIsNotBuiltByPostgresStartupMigration(t *testing.T)
 	if ctx.db.Migrator().HasIndex(&models.GroupRelation{}, "idx__group_relations__to_group_id") {
 		t.Error("the incoming relation index must not be built synchronously by EnsureSupplementalIndexes on Postgres")
 	}
+	if ctx.db.Migrator().HasIndex(&models.GroupRelation{}, "idx__group_relations__relation_type_id") {
+		t.Error("the relation type index must not be built synchronously by EnsureSupplementalIndexes on Postgres")
+	}
 }
 
 func TestRelationIncomingIndexBuildAllowsPostgresWrites(t *testing.T) {
@@ -104,6 +107,33 @@ func TestRelationIncomingIndexBuildAllowsPostgresWrites(t *testing.T) {
 		WHERE indexrelid = 'idx__group_relations__to_group_id'::regclass`).Scan(&valid).Error; err != nil || !valid {
 		t.Fatalf("index missing or invalid: %v (valid: %v)", err, valid)
 	}
+	// The type index is in the same planned list, so the same build covers it:
+	// valid, plain (not unique), and on relation_type_id alone.
+	var typeIndex string
+	if err := ctx.db.Raw(`SELECT pg_get_indexdef(indexrelid) FROM pg_index
+		WHERE indexrelid = 'idx__group_relations__relation_type_id'::regclass AND indisvalid AND NOT indisunique`).Scan(&typeIndex).Error; err != nil || typeIndex == "" {
+		t.Fatalf("type index missing or invalid: %v", err)
+	}
+	if !strings.Contains(typeIndex, "(relation_type_id)") {
+		t.Errorf("type index definition = %q, want it on (relation_type_id)", typeIndex)
+	}
+}
+
+func TestRelationReverses_Postgres(t *testing.T) {
+	runRelationReversesPresentAndAbsent(t, newMassEditPGContext(t))
+	runRelationReversesSharedBackType(t, newMassEditPGContext(t))
+	runRelationReversesQueryShape(t, newMassEditPGContext(t))
+	runRelationReversesChunking(t, newMassEditPGContext(t))
+	runRelationReversesNilEndpointSkippedAndErrorsPropagate(t, newMassEditPGContext(t))
+}
+
+// The count is correct before the type index exists; the index only makes it fast.
+func TestRelationTypeCountsCorrectBeforeTheIndexExists_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	if ctx.db.Migrator().HasIndex(&models.GroupRelation{}, "idx__group_relations__relation_type_id") {
+		t.Fatal("precondition: the type index must not exist yet")
+	}
+	runRelationTypeCounts(t, ctx)
 }
 
 func TestRelationsForTemplateUsesAnIndexPerDirection_Postgres(t *testing.T) {

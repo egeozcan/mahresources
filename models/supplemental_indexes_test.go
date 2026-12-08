@@ -80,4 +80,15 @@ func TestEnsureSupplementalIndexesAddsIncomingRelationIndex(t *testing.T) {
 	if !slices.Contains(names, "idx__group_relations__to_group_id") {
 		t.Fatalf("group_relations indexes = %v, want idx__group_relations__to_group_id", names)
 	}
+	// The per-type relation counts lead with the type, which unique_rel does not.
+	if !slices.Contains(names, "idx__group_relations__relation_type_id") {
+		t.Fatalf("group_relations indexes = %v, want idx__group_relations__relation_type_id", names)
+	}
+	var typeColumns []string
+	if err := db.Raw("SELECT name FROM pragma_index_info('idx__group_relations__relation_type_id') ORDER BY seqno").Scan(&typeColumns).Error; err != nil {
+		t.Fatalf("index columns: %v", err)
+	}
+	if !slices.Equal(typeColumns, []string{"relation_type_id"}) {
+		t.Fatalf("type index columns = %v, want [relation_type_id]", typeColumns)
+	}
 }

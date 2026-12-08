@@ -1,0 +1,606 @@
+package api_tests
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"gorm.io/gorm"
+
+	"mahresources/application_context"
+	"mahresources/models"
+)
+
+// relUX is the Person/Company graph the relations UX tests read: Alice works at
+// Acme (auto-created reverse: Acme employs Alice), Acme sponsors Alice (a type
+// with no reverse), and Loner has no category.
+type relUX struct {
+	person, company            *models.Category
+	worksAt, employs, sponsors *models.GroupRelationType
+	alice, acme, loner         *models.Group
+	forward, reverse, oneWay   *models.GroupRelation
+}
+
+func buildRelUX(t *testing.T, tc *TestContext) *relUX {
+	t.Helper()
+	w := &relUX{}
+	mk := func(v any) {
+		t.Helper()
+		if err := tc.DB.Create(v).Error; err != nil {
+			t.Fatalf("create %T: %v", v, err)
+		}
+	}
+	// The test environment seeds some default categories; reuse them by name.
+	w.person, w.company = &models.Category{Name: "Person"}, &models.Category{Name: "Company"}
+	for _, c := range []*models.Category{w.person, w.company} {
+		if err := tc.DB.Where("name = ?", c.Name).FirstOrCreate(c).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.worksAt = &models.GroupRelationType{Name: "works at", FromCategoryId: &w.person.ID, ToCategoryId: &w.company.ID}
+	w.employs = &models.GroupRelationType{Name: "employs", FromCategoryId: &w.company.ID, ToCategoryId: &w.person.ID}
+	w.sponsors = &models.GroupRelationType{Name: "sponsors", FromCategoryId: &w.company.ID, ToCategoryId: &w.person.ID}
+	mk(w.worksAt)
+	mk(w.employs)
+	mk(w.sponsors)
+	w.worksAt.BackRelationId, w.employs.BackRelationId = &w.employs.ID, &w.worksAt.ID
+	for _, rt := range []*models.GroupRelationType{w.worksAt, w.employs} {
+		if err := tc.DB.Save(rt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.alice = &models.Group{Name: "Alice Moreau", CategoryId: &w.person.ID}
+	w.acme = &models.Group{Name: "Acme Robotics", CategoryId: &w.company.ID}
+	w.loner = &models.Group{Name: "Loner"}
+	mk(w.alice)
+	mk(w.acme)
+	mk(w.loner)
+	edge := func(from, to *models.Group, typ *models.GroupRelationType, name string) *models.GroupRelation {
+		r := &models.GroupRelation{Name: name, FromGroupId: &from.ID, ToGroupId: &to.ID, RelationTypeId: &typ.ID}
+		mk(r)
+		return r
+	}
+	w.forward = edge(w.alice, w.acme, w.worksAt, "Since 2021")
+	w.reverse = edge(w.acme, w.alice, w.employs, "")
+	w.oneWay = edge(w.acme, w.alice, w.sponsors, "")
+	return w
+}
+
+func getJSON(t *testing.T, tc *TestContext, path string) map[string]any {
+	t.Helper()
+	rr := tc.requestWithAccept(http.MethodGet, path, "application/json", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d: %s", path, rr.Code, rr.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("GET %s: %v\n%s", path, err, rr.Body.String())
+	}
+	return out
+}
+
+func sub(t *testing.T, m map[string]any, path ...string) any {
+	t.Helper()
+	var cur any = m
+	for _, p := range path {
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = obj[p]
+	}
+	return cur
+}
+
+// failOnce makes the next update of group_relations fail, and reports whether it fired.
+func failNextRelationUpdate(t *testing.T, db *gorm.DB) *atomic.Bool {
+	t.Helper()
+	fired := &atomic.Bool{}
+	name := fmt.Sprintf("test:fail_relation_update_%s", t.Name())
+	if err := db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "group_relations" && fired.CompareAndSwap(false, true) {
+			_ = tx.AddError(errors.New("forced relation write failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove(name) })
+	return fired
+}
+
+func postForm(tc *TestContext, target, accept string, form url.Values) (code int, location, body string) {
+	rr := tc.requestWithAccept(http.MethodPost, target, accept, form.Encode())
+	return rr.Code, rr.Header().Get("Location"), rr.Body.String()
+}
+
+func TestRelationEditFailureReturnsToTheEditFormWithTheTypedValues(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	fired := failNextRelationUpdate(t, tc.DB)
+
+	redirect := fmt.Sprintf("/group?id=%d#relation-%d", w.alice.ID, w.forward.ID)
+	code, location, _ := postForm(tc, "/v1/relation?redirect="+url.QueryEscape(redirect), browserAccept, url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"typed name"}, "Description": {"typed description"},
+	})
+	if !fired.Load() {
+		t.Fatal("the forced update failure never fired: the test would pass for the wrong reason")
+	}
+	if code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", code)
+	}
+	loc, err := url.Parse(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != "/relation/edit" {
+		t.Fatalf("an edit failure went to %q, want /relation/edit (it used to open the create form)", loc.Path)
+	}
+	q := loc.Query()
+	if q.Get("id") != fmt.Sprint(w.forward.ID) || q.Get("Name") != "typed name" || q.Get("Description") != "typed description" ||
+		!strings.Contains(q.Get("Error"), "forced relation write failure") || q.Get("redirect") != redirect {
+		t.Errorf("edit URL query = %v", q)
+	}
+
+	// Following the redirect renders the edit form with the typed values, not the saved ones.
+	rr := tc.requestWithAccept(http.MethodGet, location, browserAccept, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d", location, rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"typed name", "typed description", "forced relation write failure"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the edit form does not show %q", want)
+		}
+	}
+	if strings.Contains(body, "Since 2021") {
+		t.Error("the edit form shows the saved name beside the typed one")
+	}
+	// Positive control: without Error the saved values show.
+	rr = tc.requestWithAccept(http.MethodGet, fmt.Sprintf("/relation/edit?id=%d", w.forward.ID), browserAccept, "")
+	if !strings.Contains(rr.Body.String(), "Since 2021") {
+		t.Error("the plain edit form lost the saved name")
+	}
+}
+
+func TestRelationCreateFailureKeepsTodaysURLAndAddsASafeRedirect(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	dup := url.Values{
+		"FromGroupId": {fmt.Sprint(w.alice.ID)}, "ToGroupId": {fmt.Sprint(w.acme.ID)},
+		"GroupRelationTypeId": {fmt.Sprint(w.worksAt.ID)}, "Name": {"dup"}, "Description": {"d"},
+	}
+
+	_, plain, _ := postForm(tc, "/v1/relation", browserAccept, dup)
+	loc, _ := url.Parse(plain)
+	if loc.Path != "/relation/new" || loc.Query().Get("Error") == "" || loc.Query().Get("Name") != "dup" || loc.Query().Has("redirect") {
+		t.Errorf("create failure without redirect: %s", plain)
+	}
+
+	target := fmt.Sprintf("/group?id=%d#relations", w.alice.ID)
+	_, withRedirect, _ := postForm(tc, "/v1/relation?redirect="+url.QueryEscape(target), browserAccept, dup)
+	loc, _ = url.Parse(withRedirect)
+	if loc.Path != "/relation/new" || loc.Query().Get("redirect") != target {
+		t.Errorf("create failure with redirect: %s", withRedirect)
+	}
+
+	for _, unsafe := range []string{"//evil.example/x", "https://evil.example/x", `/\evil.example`} {
+		_, got, _ := postForm(tc, "/v1/relation?redirect="+url.QueryEscape(unsafe), browserAccept, dup)
+		l, _ := url.Parse(got)
+		if l.Query().Has("redirect") || strings.Contains(got, "evil.example") {
+			t.Errorf("unsafe redirect %q reached the error URL: %s", unsafe, got)
+		}
+	}
+}
+
+func TestRelationWriteErrorsForJSONClientsAreUnchanged(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	failNextRelationUpdate(t, tc.DB)
+	code, location, body := postForm(tc, "/v1/relation?redirect="+url.QueryEscape("/group?id=1"), "application/json", url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"x"},
+	})
+	if code != http.StatusBadRequest || location != "" || !strings.Contains(body, "forced relation write failure") {
+		t.Errorf("JSON edit failure: %d %q %s", code, location, body)
+	}
+	code, location, body = postForm(tc, "/v1/relation", "application/json", url.Values{
+		"FromGroupId": {fmt.Sprint(w.alice.ID)}, "ToGroupId": {fmt.Sprint(w.acme.ID)}, "GroupRelationTypeId": {fmt.Sprint(w.worksAt.ID)},
+	})
+	if code != http.StatusBadRequest || location != "" || body == "" {
+		t.Errorf("JSON create failure: %d %q %s", code, location, body)
+	}
+}
+
+// A safe explicit redirect wins before the Accept check; without one only HTML
+// requests are redirected. The relation UX relies on both halves.
+func TestRelationWriteRedirectNegotiationIsPinned(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	target := fmt.Sprintf("/group?id=%d#relations", w.alice.ID)
+
+	code, location, _ := postForm(tc, "/v1/relation?redirect="+url.QueryEscape(target), "application/json", url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"renamed"},
+	})
+	if code != http.StatusSeeOther || location != target {
+		t.Errorf("JSON request with a safe redirect: %d %q, want 303 to %q", code, location, target)
+	}
+	code, location, body := postForm(tc, "/v1/relation", "application/json", url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"renamed again"},
+	})
+	if code != http.StatusOK || location != "" || !strings.Contains(body, "renamed again") {
+		t.Errorf("JSON request without a redirect: %d %q %s", code, location, body)
+	}
+	code, location, _ = postForm(tc, "/v1/relation", browserAccept, url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"renamed by form"},
+	})
+	if code != http.StatusSeeOther || location != fmt.Sprintf("/relation?id=%d", w.forward.ID) {
+		t.Errorf("HTML request without a redirect: %d %q", code, location)
+	}
+}
+
+func TestRelationTemplateJSONDeltas(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	id := func(r *models.GroupRelation) string { return fmt.Sprint(r.ID) }
+
+	// /relation.json
+	detail := getJSON(t, tc, "/relation.json?id="+id(w.forward))
+	if sub(t, detail, "relation", "FromGroup", "Category", "Name") != "Person" || sub(t, detail, "relation", "ToGroup", "Category", "Name") != "Company" {
+		t.Errorf("relation lacks the endpoint categories: %v", detail["relation"])
+	}
+	if sub(t, detail, "relation", "RelationType", "FromCategory", "Name") != "Person" || sub(t, detail, "relation", "RelationType", "ToCategory", "Name") != "Company" {
+		t.Errorf("relation.RelationType lacks its categories")
+	}
+	if sub(t, detail, "mainEntity", "FromGroup", "Category", "Name") != "Person" {
+		t.Error("mainEntity (the same pointer) lacks the nested categories")
+	}
+	if sub(t, detail, "reverse", "ID") != float64(w.reverse.ID) {
+		t.Errorf("reverse = %v, want row %d", detail["reverse"], w.reverse.ID)
+	}
+	wantConfirm := `Delete "Alice Moreau works at Acme Robotics"? This also deletes its reverse, "Acme Robotics employs Alice Moreau".`
+	if got := sub(t, detail, "deleteAction", "Confirm"); got != wantConfirm {
+		t.Errorf("deleteAction.Confirm = %q, want %q", got, wantConfirm)
+	}
+	oneWay := getJSON(t, tc, "/relation.json?id="+id(w.oneWay))
+	if _, present := oneWay["reverse"]; present {
+		t.Error("a relation with no reverse type still has a reverse key")
+	}
+	if got := sub(t, oneWay, "deleteAction", "Confirm"); got != `Delete "Acme Robotics sponsors Alice Moreau"?` {
+		t.Errorf("one-way confirm = %q", got)
+	}
+	// A reverse type with the row missing says "if any".
+	if err := tc.DB.Delete(&models.GroupRelation{}, w.reverse.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	orphan := getJSON(t, tc, "/relation.json?id="+id(w.forward))
+	if _, present := orphan["reverse"]; present {
+		t.Error("reverse present although the reverse row is gone")
+	}
+	if got := sub(t, orphan, "deleteAction", "Confirm"); got != `Delete "Alice Moreau works at Acme Robotics"? Its reverse, if any, is deleted too.` {
+		t.Errorf("confirm without a reverse row = %q", got)
+	}
+	w.reverse = &models.GroupRelation{FromGroupId: &w.acme.ID, ToGroupId: &w.alice.ID, RelationTypeId: &w.employs.ID}
+	if err := tc.DB.Create(w.reverse).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// /relation/edit.json
+	edit := getJSON(t, tc, "/relation/edit?id="+id(w.forward))
+	if _, present := edit["mainEntity"]; present {
+		t.Error("the edit JSON gained a mainEntity")
+	}
+	if sub(t, edit, "relation", "FromGroup", "Category", "Name") != "Person" {
+		t.Error("edit relation lacks the nested categories")
+	}
+	if sub(t, edit, "reverse", "ID") != float64(w.reverse.ID) {
+		t.Errorf("edit reverse = %v", edit["reverse"])
+	}
+	if edit["formAction"] != "/v1/relation" || edit["cancelUrl"] != "/relation?id="+id(w.forward) {
+		t.Errorf("edit formAction/cancelUrl = %v / %v", edit["formAction"], edit["cancelUrl"])
+	}
+	back := fmt.Sprintf("/group?id=%d#relation-%d", w.alice.ID, w.forward.ID)
+	withBack := getJSON(t, tc, "/relation/edit?id="+id(w.forward)+"&redirect="+url.QueryEscape(back))
+	if withBack["formAction"] != "/v1/relation?redirect="+url.QueryEscape(back) || withBack["cancelUrl"] != back {
+		t.Errorf("edit with redirect: formAction %v cancelUrl %v", withBack["formAction"], withBack["cancelUrl"])
+	}
+	unsafe := getJSON(t, tc, "/relation/edit?id="+id(w.forward)+"&redirect="+url.QueryEscape("//evil.example"))
+	if unsafe["formAction"] != "/v1/relation" || unsafe["cancelUrl"] != "/relation?id="+id(w.forward) {
+		t.Errorf("an unsafe redirect changed the form: %v / %v", unsafe["formAction"], unsafe["cancelUrl"])
+	}
+	// Error present: the typed values replace the saved ones, an empty value counts.
+	typed := getJSON(t, tc, "/relation/edit?id="+id(w.forward)+"&Name=typed&Description=&Error=boom")
+	if sub(t, typed, "relation", "Name") != "typed" || sub(t, typed, "relation", "Description") != "" {
+		t.Errorf("edit with Error: relation = %v", typed["relation"])
+	}
+	saved := getJSON(t, tc, "/relation/edit?id="+id(w.forward)+"&Name=typed")
+	if sub(t, saved, "relation", "Name") != "Since 2021" {
+		t.Errorf("without Error the query values must not replace the saved ones: %v", saved["relation"])
+	}
+	noReverse := getJSON(t, tc, "/relation/edit?id="+id(w.oneWay))
+	if _, present := noReverse["reverse"]; present {
+		t.Error("edit JSON has a reverse key for a one-way relation")
+	}
+
+	// /relation/new.json
+	created := getJSON(t, tc, "/relation/new")
+	if created["formAction"] != "/v1/relation" || created["cancelUrl"] != "/relations" {
+		t.Errorf("new formAction/cancelUrl = %v / %v", created["formAction"], created["cancelUrl"])
+	}
+	if list, ok := created["uncategorisedGroups"].([]any); !ok || len(list) != 0 {
+		t.Errorf("uncategorisedGroups = %#v, want an empty list", created["uncategorisedGroups"])
+	}
+	prefilled := getJSON(t, tc, fmt.Sprintf("/relation/new?FromGroupId=%d&ToGroupId=%d&redirect=%s", w.loner.ID, w.alice.ID, url.QueryEscape(back)))
+	list, _ := prefilled["uncategorisedGroups"].([]any)
+	if len(list) != 1 || sub(t, map[string]any{"g": list[0]}, "g", "Name") != "Loner" {
+		t.Errorf("uncategorisedGroups = %#v, want only Loner", prefilled["uncategorisedGroups"])
+	}
+	if prefilled["cancelUrl"] != back || prefilled["formAction"] != "/v1/relation?redirect="+url.QueryEscape(back) {
+		t.Errorf("new with redirect: %v / %v", prefilled["formAction"], prefilled["cancelUrl"])
+	}
+
+	// /relations.json
+	list2 := getJSON(t, tc, "/relations.json")
+	rels, _ := list2["relations"].([]any)
+	if len(rels) != 3 {
+		t.Fatalf("relations = %d", len(rels))
+	}
+	for _, r := range rels {
+		m := r.(map[string]any)
+		if m["ID"] == float64(w.forward.ID) && sub(t, m, "RelationType", "BackRelation", "Name") != "employs" {
+			t.Errorf("relation row lacks RelationType.BackRelation: %v", m["RelationType"])
+		}
+	}
+	reverses, ok := list2["reverses"].(map[string]any)
+	if !ok || sub(t, reverses, fmt.Sprint(w.forward.ID), "ID") != float64(w.reverse.ID) || sub(t, reverses, fmt.Sprint(w.reverse.ID), "ID") != float64(w.forward.ID) {
+		t.Errorf("reverses = %#v", list2["reverses"])
+	}
+	if _, has := reverses[fmt.Sprint(w.oneWay.ID)]; has {
+		t.Error("reverses has an entry for a one-way relation")
+	}
+}
+
+func TestRelationTypeTemplateJSONDeltas(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	tid := func(rt *models.GroupRelationType) string { return fmt.Sprint(rt.ID) }
+
+	list := getJSON(t, tc, "/relationTypes.json")
+	types, _ := list["relationTypes"].([]any)
+	seen := 0
+	for _, x := range types {
+		m := x.(map[string]any)
+		if n, _ := m["Name"].(string); n != "works at" && n != "employs" && n != "sponsors" {
+			continue
+		}
+		seen++
+		if m["FromCategory"] == nil || m["ToCategory"] == nil {
+			t.Errorf("%v: categories missing", m["Name"])
+		}
+		if m["Name"] == "works at" && sub(t, m, "BackRelation", "Name") != "employs" {
+			t.Errorf("works at: BackRelation = %v", m["BackRelation"])
+		}
+		if m["Name"] == "sponsors" && m["BackRelation"] != nil {
+			t.Errorf("sponsors: BackRelation = %v", m["BackRelation"])
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("saw %d of the 3 test types in %d listed", seen, len(types))
+	}
+
+	detail := getJSON(t, tc, "/relationType.json?id="+tid(w.worksAt))
+	if sub(t, detail, "relationType", "BackRelation", "FromCategory", "Name") != "Company" || sub(t, detail, "mainEntity", "BackRelation", "ToCategory", "Name") != "Person" {
+		t.Errorf("type detail lacks the reverse type's categories")
+	}
+	if detail["relationCount"] != float64(1) || detail["reverseRelationCount"] != float64(1) {
+		t.Errorf("counts = %v / %v, want 1 / 1", detail["relationCount"], detail["reverseRelationCount"])
+	}
+	want := `Delete the relation type "works at"? Its 1 relation is deleted too, and so is the 1 relation of its reverse type "employs"; the reverse type itself is kept.`
+	if got := sub(t, detail, "deleteAction", "Confirm"); got != want {
+		t.Errorf("confirm = %q\nwant      %q", got, want)
+	}
+	oneWay := getJSON(t, tc, "/relationType.json?id="+tid(w.sponsors))
+	if oneWay["relationCount"] != float64(1) {
+		t.Errorf("sponsors relationCount = %v", oneWay["relationCount"])
+	}
+	if _, present := oneWay["reverseRelationCount"]; present {
+		t.Error("a type with no reverse has reverseRelationCount")
+	}
+	if got := sub(t, oneWay, "deleteAction", "Confirm"); got != `Delete the relation type "sponsors"? Its 1 relation is deleted too.` {
+		t.Errorf("one-way confirm = %q", got)
+	}
+
+	// A self-reverse type has no separate reverse count.
+	knows := &models.GroupRelationType{Name: "knows", FromCategoryId: &w.person.ID, ToCategoryId: &w.person.ID}
+	if err := tc.DB.Create(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	knows.BackRelationId = &knows.ID
+	if err := tc.DB.Save(knows).Error; err != nil {
+		t.Fatal(err)
+	}
+	self := getJSON(t, tc, "/relationType.json?id="+tid(knows))
+	if _, present := self["reverseRelationCount"]; present || self["relationCount"] != float64(0) {
+		t.Errorf("self-reverse counts: %v / %v", self["relationCount"], self["reverseRelationCount"])
+	}
+
+	edit := getJSON(t, tc, "/relationType/edit.json?id="+tid(w.worksAt))
+	if sub(t, edit, "relationType", "BackRelation", "FromCategory", "Name") != "Company" {
+		t.Error("type edit lacks the reverse type's categories")
+	}
+}
+
+func TestRelationTypeCountsAndConfirmFollowTheViewer(t *testing.T) {
+	tc := setupAuthEnv(t)
+	w := buildRelUX(t, tc)
+	f := buildScopingFixture(t, tc) // scoped user bearer, subtree root f.rootID
+	editor := cmpBearer(t, tc, &application_context.UserInput{Username: "relEditor", Password: "password1", Role: models.RoleEditor})
+	// A plain user with no scope group is unscoped but not an editor.
+	user := cmpBearer(t, tc, &application_context.UserInput{Username: "relUser", Password: "password1", Role: models.RoleUser})
+
+	get := func(bearer string) map[string]any {
+		rr := doReq(tc, http.MethodGet, fmt.Sprintf("/relationType.json?id=%d", w.worksAt.ID), map[string]string{"Authorization": bearer, "Accept": "application/json"}, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	uncounted := `Delete the relation type "works at" and its relations?`
+	counted := `Delete the relation type "works at"? Its 1 relation is deleted too, and so is the 1 relation of its reverse type "employs"; the reverse type itself is kept.`
+
+	ed := get(editor)
+	if ed["relationCount"] != float64(1) || sub(t, ed, "deleteAction", "Confirm") != counted {
+		t.Errorf("editor: count %v confirm %v", ed["relationCount"], sub(t, ed, "deleteAction", "Confirm"))
+	}
+	u := get(user)
+	if u["relationCount"] != float64(1) {
+		t.Errorf("unscoped user: relationCount = %v, want present", u["relationCount"])
+	}
+	if sub(t, u, "deleteAction", "Confirm") != uncounted {
+		t.Errorf("a non-editor got %v", sub(t, u, "deleteAction", "Confirm"))
+	}
+	sc := get(f.bearer)
+	if _, present := sc["relationCount"]; present {
+		t.Error("a scoped principal got relationCount")
+	}
+	if _, present := sc["reverseRelationCount"]; present {
+		t.Error("a scoped principal got reverseRelationCount")
+	}
+	if sub(t, sc, "deleteAction", "Confirm") != uncounted {
+		t.Errorf("scoped confirm = %v", sub(t, sc, "deleteAction", "Confirm"))
+	}
+}
+
+// A scoped principal reads a pair whose two groups are in its subtree, and never
+// an edge with an endpoint outside it. The reverse lookup carries no subtree
+// predicate, so this pins that it cannot reveal anything the page did not show.
+func TestRelationPagesForAScopedPrincipal(t *testing.T) {
+	tc := setupAuthEnv(t)
+	f := buildScopingFixture(t, tc)
+	person, company := &models.Category{Name: "P"}, &models.Category{Name: "C"}
+	for _, c := range []*models.Category{person, company} {
+		if err := tc.DB.Create(c).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	worksAt := &models.GroupRelationType{Name: "scoped-works-at", FromCategoryId: &person.ID, ToCategoryId: &company.ID}
+	employs := &models.GroupRelationType{Name: "scoped-employs", FromCategoryId: &company.ID, ToCategoryId: &person.ID}
+	for _, rt := range []*models.GroupRelationType{worksAt, employs} {
+		if err := tc.DB.Create(rt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	worksAt.BackRelationId, employs.BackRelationId = &employs.ID, &worksAt.ID
+	for _, rt := range []*models.GroupRelationType{worksAt, employs} {
+		if err := tc.DB.Save(rt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	edge := func(from, to uint, typ *models.GroupRelationType, name string) *models.GroupRelation {
+		r := &models.GroupRelation{Name: name, FromGroupId: &from, ToGroupId: &to, RelationTypeId: &typ.ID}
+		if err := tc.DB.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	// In scope: root -> child and the reverse child -> root.
+	fwd := edge(f.rootID, f.childID, worksAt, "in-scope-forward")
+	rev := edge(f.childID, f.rootID, employs, "in-scope-reverse")
+	// Across the boundary: child -> outside, with its reverse outside -> child.
+	out := edge(f.childID, f.outsideID, worksAt, "hidden-forward-name")
+	outRev := edge(f.outsideID, f.childID, employs, "hidden-reverse-name")
+	headers := map[string]string{"Authorization": f.bearer, "Accept": "application/json"}
+	read := func(path string) (int, string) {
+		rr := doReq(tc, http.MethodGet, path, headers, nil, nil)
+		return rr.Code, rr.Body.String()
+	}
+
+	code, body := read("/relations.json")
+	if code != http.StatusOK {
+		t.Fatalf("/relations.json = %d", code)
+	}
+	var list struct {
+		Relations []map[string]any `json:"relations"`
+		Reverses  map[string]map[string]any
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Reverses[fmt.Sprint(fwd.ID)]["ID"] != float64(rev.ID) || list.Reverses[fmt.Sprint(rev.ID)]["ID"] != float64(fwd.ID) {
+		t.Errorf("the in-scope pair lost its reverse lookup: %v", list.Reverses)
+	}
+	for _, leak := range []string{"hidden-forward-name", "hidden-reverse-name"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("/relations.json leaks %q", leak)
+		}
+	}
+	if len(list.Relations) != 2 {
+		t.Errorf("/relations.json lists %d relations, want the 2 inside the subtree", len(list.Relations))
+	}
+	for _, r := range list.Relations {
+		if r["ID"] == float64(out.ID) || r["ID"] == float64(outRev.ID) {
+			t.Errorf("/relations.json lists the cross-boundary row %v", r["ID"])
+		}
+	}
+	for _, id := range []uint{out.ID, outRev.ID} {
+		if _, has := list.Reverses[fmt.Sprint(id)]; has {
+			t.Errorf("reverses has an entry for the out-of-scope row %d", id)
+		}
+	}
+
+	code, body = read(fmt.Sprintf("/relation.json?id=%d", fwd.ID))
+	if code != http.StatusOK || !strings.Contains(body, "in-scope-reverse") {
+		t.Errorf("/relation.json for the in-scope pair: %d, reverse present = %v", code, strings.Contains(body, "in-scope-reverse"))
+	}
+	code, body = read(fmt.Sprintf("/relation.json?id=%d", out.ID))
+	if code == http.StatusOK || strings.Contains(body, "hidden-") {
+		t.Errorf("/relation.json for a cross-boundary edge: %d %s", code, body)
+	}
+	// The HTML pages carry the same guarantees.
+	htmlHeaders := map[string]string{"Authorization": f.bearer, "Accept": browserAccept}
+	rr := doReq(tc, http.MethodGet, "/relations", htmlHeaders, nil, nil)
+	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "hidden-") {
+		t.Errorf("/relations HTML: %d leaks=%v", rr.Code, strings.Contains(rr.Body.String(), "hidden-"))
+	}
+	rr = doReq(tc, http.MethodGet, fmt.Sprintf("/relation?id=%d", fwd.ID), htmlHeaders, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Errorf("/relation HTML for the in-scope pair = %d", rr.Code)
+	}
+}
+
+// /v1 payloads are unchanged: the shape readers belong to the template providers.
+func TestV1RelationTypesShapeIsUnchanged(t *testing.T) {
+	tc := SetupTestEnv(t)
+	buildRelUX(t, tc)
+	rr := tc.MakeRequest(http.MethodGet, "/v1/relationTypes", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d", rr.Code)
+	}
+	var types []map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &types); err != nil {
+		t.Fatal(err)
+	}
+	if len(types) < 3 {
+		t.Fatalf("types = %d", len(types))
+	}
+	for _, m := range types {
+		for _, key := range []string{"FromCategory", "ToCategory", "BackRelation"} {
+			if m[key] != nil {
+				t.Errorf("/v1/relationTypes: %v.%s = %v, want null (it is a template-only preload)", m["Name"], key, m[key])
+			}
+		}
+	}
+	// Positive control: the template route does carry them.
+	shaped := getJSON(t, tc, "/relationTypes.json")
+	first := shaped["relationTypes"].([]any)[0].(map[string]any)
+	if first["FromCategory"] == nil {
+		t.Error("control: the template list has no FromCategory")
+	}
+}

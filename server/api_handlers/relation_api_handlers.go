@@ -165,12 +165,28 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 
 		if err != nil {
 			if http_utils.RequestAcceptsHTML(request) {
-				backUrl := fmt.Sprintf(
-					"/relation/new?FromGroupId=%v&ToGroupId=%v&GroupRelationTypeId=%v&Name=%v&Description=%v&Error=%v",
-					editor.FromGroupId, editor.ToGroupId, editor.GroupRelationTypeId,
-					url.QueryEscape(editor.Name), url.QueryEscape(editor.Description),
-					url.QueryEscape(err.Error()),
-				)
+				// An edit goes back to the edit form (the create form has no ID to
+				// edit), a create to the create form. Both keep what was typed and,
+				// when the request carried a safe redirect, pass it on so the retry
+				// still returns to the page the user came from.
+				var backUrl string
+				if editor.Id != 0 {
+					backUrl = fmt.Sprintf(
+						"/relation/edit?id=%v&Name=%v&Description=%v&Error=%v",
+						editor.Id, url.QueryEscape(editor.Name), url.QueryEscape(editor.Description),
+						url.QueryEscape(err.Error()),
+					)
+				} else {
+					backUrl = fmt.Sprintf(
+						"/relation/new?FromGroupId=%v&ToGroupId=%v&GroupRelationTypeId=%v&Name=%v&Description=%v&Error=%v",
+						editor.FromGroupId, editor.ToGroupId, editor.GroupRelationTypeId,
+						url.QueryEscape(editor.Name), url.QueryEscape(editor.Description),
+						url.QueryEscape(err.Error()),
+					)
+				}
+				if redirect := http_utils.GetQueryParameter(request, "redirect", ""); redirect != "" && http_utils.IsSafeLocalPath(redirect) {
+					backUrl += "&redirect=" + url.QueryEscape(redirect)
+				}
 				http.Redirect(writer, request, backUrl, http.StatusSeeOther)
 				return
 			}

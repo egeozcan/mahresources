@@ -196,6 +196,10 @@ type RelationPageContext interface {
 	GetRelationTypes(offset int, maxResults int, query *query_models.RelationshipTypeQuery) ([]*models.GroupRelationType, error)
 	GetRelationTypesCount(query *query_models.RelationshipTypeQuery) (int64, error)
 	GetRelationTypesWithIds(ids *[]uint) ([]*models.GroupRelationType, error)
+	GetRelationTypesWithShape(offset int, maxResults int, query *query_models.RelationshipTypeQuery) ([]*models.GroupRelationType, error)
+	GetRelationTypeCounts(typeIDs []uint) (map[uint]int64, bool, error)
+	GetRelationReverses(subjects []*models.GroupRelation) (map[uint]*models.GroupRelation, error)
+	AuthEnabled() bool
 	GetGroupsWithIds(ids *[]uint) ([]*models.Group, error)
 	GetCategoriesWithIds(ids *[]uint, limit int) ([]models.Category, error)
 }

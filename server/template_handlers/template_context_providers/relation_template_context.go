@@ -3,13 +3,48 @@ package template_context_providers
 import (
 	"fmt"
 	"github.com/flosch/pongo2/v4"
+	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
+	"mahresources/server/template_handlers/template_filters"
 	"net/http"
+	"net/url"
+	"strings"
 )
+
+// relationFormTarget is where a relation create or edit form posts and where its
+// Cancel goes. With a safe local `redirect` in the query the form posts to
+// /v1/relation?redirect=<it> (the handler redirects there on success and on
+// failure) and Cancel goes there too; otherwise cancel is "" and the caller keeps
+// formCancelURL's answer.
+func relationFormTarget(request *http.Request) (formAction, cancel string) {
+	redirect := request.URL.Query().Get("redirect")
+	if redirect != "" && http_utils.IsSafeLocalPath(redirect) {
+		return "/v1/relation?redirect=" + url.QueryEscape(redirect), redirect
+	}
+	return "/v1/relation", ""
+}
+
+// viewerIsEditor mirrors the menu gate (`not authEnabled or currentUser.CanEditorWrite`):
+// relation and relation-type writes are editor-only.
+func viewerIsEditor(context RelationPageContext, request *http.Request) bool {
+	return !context.AuthEnabled() || auth.PrincipalFromContext(request.Context()).CanEditorWrite()
+}
+
+// queryValue reads a form value the edit failure redirect carries, under either
+// spelling of its key.
+func queryValue(request *http.Request, key string) (string, bool) {
+	q := request.URL.Query()
+	for _, k := range []string{key, strings.ToLower(key[:1]) + key[1:]} {
+		if q.Has(k) {
+			return q.Get(k), true
+		}
+	}
+	return "", false
+}
 
 func RelationTypeListContextProvider(context RelationPageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
@@ -35,7 +70,7 @@ func RelationTypeListContextProvider(context RelationPageContext) func(request *
 			return addErrContext(err, baseContext)
 		}
 
-		relationTypes, err := context.GetRelationTypes(int(offset), constants.MaxResultsPerPage, &query)
+		relationTypes, err := context.GetRelationTypesWithShape(int(offset), constants.MaxResultsPerPage, &query)
 
 		if err != nil {
 			return addErrContext(err, baseContext)
@@ -89,7 +124,29 @@ func RelationTypeContextProvider(context RelationPageContext) func(request *http
 			return addErrContext(err, baseContext)
 		}
 
-		return pongo2.Context{
+		// Counts exist only for an unscoped principal (a scoped one would need the
+		// subtree's IDs bound into the count). reverseRelationCount only for a
+		// reverse type that is a different row.
+		typeIDs := []uint{relationType.ID}
+		hasOtherReverse := relationType.BackRelationId != nil && *relationType.BackRelationId != relationType.ID
+		if hasOtherReverse {
+			typeIDs = append(typeIDs, *relationType.BackRelationId)
+		}
+		counts, counted, err := context.GetRelationTypeCounts(typeIDs)
+
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
+		var count, reverseCount int64
+		if counted {
+			count = counts[relationType.ID]
+			if hasOtherReverse {
+				reverseCount = counts[*relationType.BackRelationId]
+			}
+		}
+
+		tplContext := pongo2.Context{
 			"pageTitle":    "Relation Type: " + relationType.Name,
 			"prefix":       "Relation Type",
 			"relationType": relationType,
@@ -100,10 +157,20 @@ func RelationTypeContextProvider(context RelationPageContext) func(request *http
 			"deleteAction": template_entities.Entry{
 				Name: "Delete",
 				Url:  fmt.Sprintf("/v1/relationType/delete?Id=%v", relationType.ID),
+				// The counts are shown to editors only: they are who can delete.
+				Confirm: template_filters.RelationTypeDeleteConfirm(relationType, count, reverseCount, counted && viewerIsEditor(context, request)),
 			},
 			"mainEntity":     relationType,
 			"mainEntityType": "relationType",
 		}.Update(baseContext)
+		if counted {
+			tplContext["relationCount"] = count
+			if hasOtherReverse {
+				tplContext["reverseRelationCount"] = reverseCount
+			}
+		}
+
+		return tplContext
 	}
 }
 
@@ -196,10 +263,19 @@ func RelationListContextProvider(context RelationPageContext) func(request *http
 			return addErrContext(err, baseContext)
 		}
 
+		// One lookup per page, for the "paired with" line. An error is the page's
+		// error: rendering "no reverse row" for a failed read would be wrong.
+		reverses, err := context.GetRelationReverses(relations)
+
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
 		return pongo2.Context{
 			"pageTitle":  "Relations",
 			"pagination": pagination,
 			"relations":  relations,
+			"reverses":   reverses,
 			"fromTypes":  fromTypes,
 			"fromGroups": fromGroups,
 			"toGroups":   toGroups,
@@ -239,17 +315,31 @@ func RelationContextProvider(context RelationPageContext) func(request *http.Req
 			return addErrContext(err, baseContext)
 		}
 
+		reverses, err := context.GetRelationReverses([]*models.GroupRelation{relation})
+
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
 		link := fmt.Sprintf("/v1/relation/delete?Id=%v", relation.ID)
 		pageTitle := fmt.Sprintf("Relation from %v to %v", relation.FromGroup.Name, relation.ToGroup.Name)
+		reverse := reverses[relation.ID]
+		sentence := template_filters.RelationSentence(relation.FromGroup, relation.ToGroup, relation.RelationType)
+		var reverseSentence string
+		if reverse != nil {
+			reverseSentence = template_filters.RelationSentence(relation.ToGroup, relation.FromGroup, reverse.RelationType)
+		}
+		typeHasReverse := relation.RelationType != nil && relation.RelationType.BackRelationId != nil
 
-		return pongo2.Context{
+		tplContext := pongo2.Context{
 			"pageTitle": pageTitle,
 			"relation":  relation,
 			"groupFrom": groupFrom,
 			"groupTo":   groupTo,
 			"deleteAction": template_entities.Entry{
-				Name: "Delete",
-				Url:  link,
+				Name:    "Delete",
+				Url:     link,
+				Confirm: template_filters.RelationDeleteConfirm(sentence, reverseSentence, typeHasReverse),
 			},
 			"action": template_entities.Entry{
 				Name: "Edit",
@@ -258,7 +348,29 @@ func RelationContextProvider(context RelationPageContext) func(request *http.Req
 			"mainEntity":     relation,
 			"mainEntityType": "relation",
 		}.Update(baseContext)
+		if reverse != nil {
+			tplContext["reverse"] = reverse
+		}
+
+		return tplContext
 	}
+}
+
+func applyRelationFormTarget(tplContext pongo2.Context, request *http.Request) {
+	formAction, cancel := relationFormTarget(request)
+	tplContext["formAction"] = formAction
+	if cancel != "" {
+		tplContext["cancelUrl"] = cancel
+	}
+}
+
+func appendUncategorised(into, groups []*models.Group) []*models.Group {
+	for _, g := range groups {
+		if g != nil && g.CategoryId == nil {
+			into = append(into, g)
+		}
+	}
+	return into
 }
 
 func RelationCreateContextProvider(context RelationPageContext) func(request *http.Request) pongo2.Context {
@@ -267,6 +379,7 @@ func RelationCreateContextProvider(context RelationPageContext) func(request *ht
 		tplContext := pongo2.Context{
 			"pageTitle": "Create Relation",
 		}.Update(baseContext)
+		applyRelationFormTarget(tplContext, request)
 
 		var query query_models.GroupRelationshipQuery
 		err := decoder.Decode(&query, request.URL.Query())
@@ -286,6 +399,10 @@ func RelationCreateContextProvider(context RelationPageContext) func(request *ht
 			tplContext["relationType"] = relationType
 		}
 
+		// A prefilled group with no category can be in no relation (a type needs
+		// categories on both ends); the form says so instead of offering no types.
+		uncategorised := []*models.Group{}
+
 		if query.FromGroupId != 0 {
 			ids := []uint{query.FromGroupId}
 			fromGroup, err := context.GetGroupsWithIds(&ids)
@@ -295,6 +412,7 @@ func RelationCreateContextProvider(context RelationPageContext) func(request *ht
 			}
 
 			tplContext["fromGroup"] = fromGroup
+			uncategorised = appendUncategorised(uncategorised, fromGroup)
 		}
 
 		if query.ToGroupId != 0 {
@@ -306,7 +424,10 @@ func RelationCreateContextProvider(context RelationPageContext) func(request *ht
 			}
 
 			tplContext["toGroup"] = toGroup
+			uncategorised = appendUncategorised(uncategorised, toGroup)
 		}
+
+		tplContext["uncategorisedGroups"] = uncategorised
 
 		if query.Name != "" || query.Description != "" {
 			tplContext["relation"] = &models.GroupRelation{
@@ -339,7 +460,31 @@ func RelationEditContextProvider(context RelationPageContext) func(request *http
 			return addErrContext(err, baseContext)
 		}
 
-		tplContext["relation"] = relation
+		// After a failed save the form shows what the user typed, not the saved
+		// values; an empty typed value counts.
+		if request.URL.Query().Get("Error") != "" {
+			typed := *relation
+			if name, ok := queryValue(request, "Name"); ok {
+				typed.Name = name
+			}
+			if description, ok := queryValue(request, "Description"); ok {
+				typed.Description = description
+			}
+			tplContext["relation"] = &typed
+		} else {
+			tplContext["relation"] = relation
+		}
+		applyRelationFormTarget(tplContext, request)
+
+		reverses, err := context.GetRelationReverses([]*models.GroupRelation{relation})
+
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
+		if reverse := reverses[relation.ID]; reverse != nil {
+			tplContext["reverse"] = reverse
+		}
 
 		return tplContext
 	}

@@ -215,7 +215,12 @@ func relationEndpoints(db *gorm.DB, fromGroupId, toGroupId, relationTypeId uint,
 func (ctx *MahresourcesContext) GetRelation(id uint) (*models.GroupRelation, error) {
 	var relation models.GroupRelation
 
-	if err := ctx.db.Preload(clause.Associations, pageLimit).First(&relation, id).Error; err != nil {
+	if err := ctx.db.Preload(clause.Associations, pageLimit).
+		Preload("FromGroup.Category").
+		Preload("ToGroup.Category").
+		Preload("RelationType.FromCategory").
+		Preload("RelationType.ToCategory").
+		First(&relation, id).Error; err != nil {
 		return nil, err
 	}
 	// group_relations is not owner-scoped, so a scoped principal could otherwise
@@ -233,9 +238,12 @@ func (ctx *MahresourcesContext) GetRelation(id uint) (*models.GroupRelation, err
 
 func (ctx *MahresourcesContext) GetRelationType(id uint) (*models.GroupRelationType, error) {
 	var relationType models.GroupRelationType
-	ctx.db.Preload(clause.Associations, pageLimit).First(&relationType, id)
+	err := ctx.db.Preload(clause.Associations, pageLimit).
+		Preload("BackRelation.FromCategory").
+		Preload("BackRelation.ToCategory").
+		First(&relationType, id).Error
 
-	return &relationType, ctx.db.Preload(clause.Associations, pageLimit).First(&relationType, id).Error
+	return &relationType, err
 }
 
 func (ctx *MahresourcesContext) AddRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error) {
@@ -424,6 +432,144 @@ func (ctx *MahresourcesContext) GetRelationTypes(offset int, maxResults int, que
 	return groupRelationTypes, ctx.db.Scopes(database_scopes.RelationTypeQuery(query, ctx.listVisibility())).Limit(maxResults).Offset(offset).Find(&groupRelationTypes).Error
 }
 
+// GetRelationTypesWithShape is GetRelationTypes plus the categories and reverse
+// type the template list shows as "Person -> Company". It is a separate reader so
+// /v1/relationTypes keeps its payload.
+func (ctx *MahresourcesContext) GetRelationTypesWithShape(offset int, maxResults int, query *query_models.RelationshipTypeQuery) ([]*models.GroupRelationType, error) {
+	var groupRelationTypes []*models.GroupRelationType
+
+	return groupRelationTypes, ctx.db.Scopes(database_scopes.RelationTypeQuery(query, ctx.listVisibility())).
+		Preload("FromCategory").Preload("ToCategory").Preload("BackRelation").
+		Limit(maxResults).Offset(offset).Find(&groupRelationTypes).Error
+}
+
+// GetRelationTypeCounts counts the relations of each given type. ok is false,
+// with no query run, for a scoped principal: group_relations is not mapped by the
+// scope callback, so a count would need scopeRelationQuery's subtree ID list bound
+// twice, and an unscoped total would count edges the principal may not see. A type
+// with no relations is present with 0.
+func (ctx *MahresourcesContext) GetRelationTypeCounts(typeIDs []uint) (map[uint]int64, bool, error) {
+	if ctx.isScopedPrincipal() {
+		return nil, false, nil
+	}
+	counts := make(map[uint]int64, len(typeIDs))
+	unique := make([]uint, 0, len(typeIDs))
+	for _, id := range typeIDs {
+		if _, seen := counts[id]; !seen {
+			counts[id] = 0
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) == 0 {
+		return counts, true, nil
+	}
+	var rows []struct {
+		RelationTypeId uint
+		N              int64
+	}
+	if err := ctx.db.Model(&models.GroupRelation{}).
+		Select("relation_type_id, COUNT(*) AS n").
+		Where("relation_type_id IN ?", unique).
+		Group("relation_type_id").
+		Scan(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	for _, row := range rows {
+		counts[row.RelationTypeId] = row.N
+	}
+	return counts, true, nil
+}
+
+// relationReverseChunk is how many subjects one edge query looks up: three binds
+// each, so a chunk stays far below either driver's limit.
+const relationReverseChunk = 50
+
+type relationEdgeKey struct{ from, to, typ uint }
+
+// GetRelationReverses finds, for each subject A -> B of a type with a reverse
+// type, the row B -> A of that reverse type (the row DeleteRelationship also
+// deletes), keyed by subject ID. Subjects without both endpoints, without a type,
+// or whose type has no reverse are absent from the map, as are subjects whose
+// reverse row does not exist.
+//
+// Callers pass subjects they read through a scoped path (GetRelation,
+// GetRelations). The query matches exactly the subject's two endpoints swapped, so
+// it cannot reveal a group the caller has not already been shown, and it carries
+// no subtree predicate, which would bind the subtree's IDs once per column.
+// A subject whose RelationType is not loaded has its type read first, in one query.
+func (ctx *MahresourcesContext) GetRelationReverses(subjects []*models.GroupRelation) (map[uint]*models.GroupRelation, error) {
+	reverses := make(map[uint]*models.GroupRelation)
+
+	var missing []uint
+	seen := map[uint]bool{}
+	for _, s := range subjects {
+		if s == nil || s.FromGroupId == nil || s.ToGroupId == nil || s.RelationTypeId == nil || s.RelationType != nil {
+			continue
+		}
+		if !seen[*s.RelationTypeId] {
+			seen[*s.RelationTypeId] = true
+			missing = append(missing, *s.RelationTypeId)
+		}
+	}
+	backOf := map[uint]*uint{}
+	if len(missing) > 0 {
+		var types []models.GroupRelationType
+		if err := ctx.db.Select("id", "back_relation_id").Where("id IN ?", missing).Find(&types).Error; err != nil {
+			return nil, err
+		}
+		for _, rt := range types {
+			backOf[rt.ID] = rt.BackRelationId
+		}
+	}
+
+	type eligible struct {
+		subject *models.GroupRelation
+		key     relationEdgeKey
+	}
+	var wanted []eligible
+	for _, s := range subjects {
+		if s == nil || s.FromGroupId == nil || s.ToGroupId == nil || s.RelationTypeId == nil {
+			continue
+		}
+		var back *uint
+		if s.RelationType != nil {
+			back = s.RelationType.BackRelationId
+		} else {
+			back = backOf[*s.RelationTypeId]
+		}
+		if back == nil {
+			continue
+		}
+		wanted = append(wanted, eligible{s, relationEdgeKey{*s.ToGroupId, *s.FromGroupId, *back}})
+	}
+
+	for start := 0; start < len(wanted); start += relationReverseChunk {
+		chunk := wanted[start:min(start+relationReverseChunk, len(wanted))]
+		clauses := make([]string, len(chunk))
+		args := make([]any, 0, len(chunk)*3)
+		for i, w := range chunk {
+			clauses[i] = "(from_group_id = ? AND to_group_id = ? AND relation_type_id = ?)"
+			args = append(args, w.key.from, w.key.to, w.key.typ)
+		}
+		var rows []*models.GroupRelation
+		if err := ctx.db.Preload("RelationType").Where(strings.Join(clauses, " OR "), args...).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		byKey := make(map[relationEdgeKey]*models.GroupRelation, len(rows))
+		for _, r := range rows {
+			if r.FromGroupId != nil && r.ToGroupId != nil && r.RelationTypeId != nil {
+				byKey[relationEdgeKey{*r.FromGroupId, *r.ToGroupId, *r.RelationTypeId}] = r
+			}
+		}
+		for _, w := range chunk {
+			if r := byKey[w.key]; r != nil {
+				reverses[w.subject.ID] = r
+			}
+		}
+	}
+	return reverses, nil
+}
+
 func (ctx *MahresourcesContext) GetRelationTypesCount(query *query_models.RelationshipTypeQuery) (int64, error) {
 	var relationType models.GroupRelationType
 	var count int64
@@ -439,6 +585,7 @@ func (ctx *MahresourcesContext) GetRelations(offset int, maxResults int, query *
 		return []*models.GroupRelation{}, nil
 	}
 	return groupRelations, db.Preload(clause.Associations, pageLimit).
+		Preload("RelationType.BackRelation").
 		Preload("FromGroup.Category").
 		Preload("ToGroup.Category").
 		Limit(maxResults).Offset(offset).Find(&groupRelations).Error
