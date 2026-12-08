@@ -503,6 +503,25 @@ test.describe('Relations panel on the group page', () => {
     for (const l of await panelLinks.all()) await expectActionable(l);
   });
 
+  test('320px: the far-group link and a linked "paired with" line are actionable', async ({ page, apiClient }) => {
+    // A separate seed: this one gives the reverse row text, so the paired line renders as a link.
+    const x = await seedAlice(apiClient);
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    await editRelationText(page.request, reverse, { name: 'Employment', description: 'Full time' });
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(`/group?id=${x.alice}`);
+    await expect(relationsPanel(page)).toHaveAttribute('open', '');
+    const row = relationRow(page, x.rel.worksAt);
+    const far = row.locator('.relation-line__side[data-side="to"] a.relation-line__name');
+    const paired = row.locator('.relation-row__paired a');
+    await expect(far).toHaveCount(1);
+    await expect(far).toHaveAttribute('href', `/group?id=${x.acme}`);
+    await expect(paired).toHaveCount(1);
+    await expectActionable(far);
+    await expectActionable(paired);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test('row actions switch at 32rem on the panel itself: stacked 44px targets below, beside the content above', async ({ page, apiClient }) => {
     const x = await seedAlice(apiClient);
     await page.setViewportSize({ width: 1400, height: 900 });

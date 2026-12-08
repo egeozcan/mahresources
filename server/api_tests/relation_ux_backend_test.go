@@ -1259,3 +1259,27 @@ func TestJSONDescriptionPresenceIsAnExactKeyMatch(t *testing.T) {
 		}
 	}
 }
+
+// An imported or legacy self-edge is one row in both of the group's preloads. The
+// group page lists it once (under Outgoing), so its anchor id is unique.
+func TestGroupPageRendersAStoredSelfEdgeOnce(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	self := &models.GroupRelation{Name: "self", FromGroupId: &w.alice.ID, ToGroupId: &w.alice.ID, RelationTypeId: &w.worksAt.ID}
+	if err := tc.DB.Create(self).Error; err != nil {
+		t.Fatal(err)
+	}
+	rr := tc.requestWithAccept(http.MethodGet, fmt.Sprintf("/group?id=%d", w.alice.ID), "text/html", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /group = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	anchor := fmt.Sprintf(`id="relation-%d"`, self.ID)
+	if n := strings.Count(body, anchor); n != 1 {
+		t.Errorf("%d elements with %s, want exactly 1", n, anchor)
+	}
+	// The other rows are still there.
+	if !strings.Contains(body, fmt.Sprintf(`id="relation-%d"`, w.forward.ID)) {
+		t.Error("the ordinary outgoing row is missing")
+	}
+}

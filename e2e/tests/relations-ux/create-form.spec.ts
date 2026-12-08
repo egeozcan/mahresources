@@ -49,12 +49,13 @@ test.describe('Create relation form', () => {
   let typeFromPerson: string;
   let typeFromPersonId: number;
   let typeFromCompany: string;
+  let typeFromCompanyId: number;
   test.beforeAll(async ({ apiClient }) => {
     s = await seedAlice(apiClient);
     typeFromPerson = `rux-fp-${s.stamp}`;
     typeFromCompany = `rux-fc-${s.stamp}`;
     typeFromPersonId = (await apiClient.createRelationType({ name: typeFromPerson, fromCategoryId: s.person, toCategoryId: s.company })).ID;
-    await apiClient.createRelationType({ name: typeFromCompany, fromCategoryId: s.company, toCategoryId: s.person });
+    typeFromCompanyId = (await apiClient.createRelationType({ name: typeFromCompany, fromCategoryId: s.company, toCategoryId: s.person })).ID;
   });
 
   test('fields are in sentence order, with placeholders and the Type help wired to the combobox', async ({ page }) => {
@@ -174,14 +175,19 @@ test.describe('Create relation form', () => {
     expect((await listed(page, 'To Group', 'Alice Moreau')).some((t) => t.includes(s.stamp))).toBe(true);
   });
 
-  test('narrowing never clears a selection already made', async ({ page }) => {
-    await page.goto('/relation/new');
-    await pick(page, 'Type', typeFromCompany, typeFromCompany);
-    await pick(page, 'From Group', s.names.acme, s.stamp);
-    await pick(page, 'To Group', s.names.alice, s.stamp);
+  test('narrowing never clears a selection already made, even an incompatible one', async ({ page }) => {
+    // typeFromCompany needs a Company From group; Alice (a Person) is incompatible with it.
+    await page.goto(`/relation/new?FromGroupId=${s.alice}&GroupRelationTypeId=${typeFromCompanyId}`);
+    await expect(page.locator('input[name="FromGroupId"]:not([value=""])')).toHaveValue(`${s.alice}`);
     await expect(page.locator('input[name="GroupRelationTypeId"]:not([value=""])')).toHaveCount(1);
-    await expect(page.locator('input[name="FromGroupId"]:not([value=""])')).toHaveValue(`${s.acme}`);
-    await expect(page.locator('input[name="ToGroupId"]:not([value=""])')).toHaveValue(`${s.alice}`);
+    // Change the opposite endpoint: pick a To group (a Person fits typeFromCompany's To side).
+    await pick(page, 'To Group', s.names.bob, s.stamp);
+    await expect(page.locator('input[name="ToGroupId"]:not([value=""])')).toHaveValue(`${s.bob}`);
+    // The incompatible From group and the Type are both still selected.
+    await expect(page.locator('input[name="FromGroupId"]:not([value=""])')).toHaveValue(`${s.alice}`);
+    await expect(page.locator('input[name="GroupRelationTypeId"]:not([value=""])')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: new RegExp(`^Remove ${typeFromCompany}`) })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: new RegExp(`^Remove ${s.names.alice}`) })).toHaveCount(1);
   });
 
   test('a prefilled uncategorised group gets the notice, with an Edit link for an editor', async ({ page, request }) => {

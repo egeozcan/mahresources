@@ -248,6 +248,20 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	}
 	if !reverse {
 		incoming = nil
+	} else if forward {
+		// A self-edge (g -> g, only possible through import or legacy data) is the
+		// same DB row in both preloads. With Outgoing on it is listed there and left
+		// out of Incoming entirely (not rendered, not counted, not a folded reverse),
+		// so the page has one id="relation-N" for it. Incoming.HasRaw stays true,
+		// since See all lists the row under that direction. The reverse lookup above
+		// already indexed it.
+		kept := incoming[:0:0]
+		for _, r := range incoming {
+			if r.FromGroup.ID != g.ID {
+				kept = append(kept, r)
+			}
+		}
+		incoming = kept
 	}
 	sortRows(outgoing, true)
 	sortRows(incoming, false)

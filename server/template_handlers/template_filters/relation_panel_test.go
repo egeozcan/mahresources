@@ -481,3 +481,48 @@ func TestRelationFiltersRenderThroughPongo(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", out, want)
 	}
 }
+
+// A self-edge (reachable through import) is one row in both preloads. With
+// Outgoing on it is listed once there and left out of Incoming entirely.
+func TestBuildRelationPanel_SelfEdgeAppearsOnceWhenBothDirectionsAreOn(t *testing.T) {
+	f := newPanelFixture()
+	self := f.rel(f.alice, f.alice, f.knows)
+	f.alice.Relationships = append(f.alice.Relationships, self)
+	f.alice.BackRelations = append(f.alice.BackRelations, self)
+	other := f.add(f.rel(f.cara, f.alice, f.knows))
+
+	p := BuildRelationPanel(f.alice, true, true, 50)
+	if len(p.Outgoing.Rows) != 1 || p.Outgoing.Rows[0].Subject != self || p.Outgoing.Total != 1 {
+		t.Fatalf("outgoing = %+v, want the self-edge once", p.Outgoing)
+	}
+	if len(p.Incoming.Rows) != 1 || p.Incoming.Rows[0].Subject != other || p.Incoming.Total != 1 || p.Incoming.Shown != 1 || p.Incoming.Paired != 0 {
+		t.Errorf("incoming = %+v, want only the other row", p.Incoming)
+	}
+	if p.Count != 2 {
+		t.Errorf("Count = %d, want 2", p.Count)
+	}
+	if !p.Incoming.HasRaw {
+		t.Error("Incoming.HasRaw = false, want true: See all lists the row under that direction")
+	}
+
+	// Only the only incoming row being the self-edge: Incoming is empty but See all stays.
+	g := newPanelFixture()
+	s2 := g.rel(g.alice, g.alice, g.knows)
+	g.alice.Relationships = append(g.alice.Relationships, s2)
+	g.alice.BackRelations = append(g.alice.BackRelations, s2)
+	q := BuildRelationPanel(g.alice, true, true, 50)
+	if q.Incoming.Total != 0 || len(q.Incoming.Rows) != 0 || !q.Incoming.HasRaw || q.Count != 1 {
+		t.Errorf("self-edge only: %+v", q)
+	}
+}
+
+func TestBuildRelationPanel_SelfEdgeShowsInIncomingWhenOnlyIncomingIsOn(t *testing.T) {
+	f := newPanelFixture()
+	self := f.rel(f.alice, f.alice, f.knows)
+	f.alice.Relationships = append(f.alice.Relationships, self)
+	f.alice.BackRelations = append(f.alice.BackRelations, self)
+	p := BuildRelationPanel(f.alice, false, true, 50)
+	if len(p.Incoming.Rows) != 1 || p.Incoming.Rows[0].Subject != self || p.Incoming.Total != 1 || len(p.Outgoing.Rows) != 0 {
+		t.Errorf("incoming-only = %+v", p)
+	}
+}
