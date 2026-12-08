@@ -260,6 +260,28 @@ func TestBuildRelationPanel_FlagStates(t *testing.T) {
 	}
 }
 
+// With both directions off nothing is built: the panel keeps only what "See all"
+// needs, and no section carries rows, totals or a count.
+func TestBuildRelationPanel_BothDirectionsOffBuildsNothing(t *testing.T) {
+	f := newPanelFixture()
+	f.seed()
+	p := BuildRelationPanel(f.alice, false, false, 50)
+	if p.Outgoing.Enabled || p.Incoming.Enabled {
+		t.Errorf("Enabled = %v %v", p.Outgoing.Enabled, p.Incoming.Enabled)
+	}
+	if !p.Outgoing.HasRaw || !p.Incoming.HasRaw {
+		t.Errorf("HasRaw = %v %v", p.Outgoing.HasRaw, p.Incoming.HasRaw)
+	}
+	for name, sec := range map[string]RelationSection{"outgoing": p.Outgoing, "incoming": p.Incoming} {
+		if sec.Rows != nil || sec.Total != 0 || sec.Shown != 0 || sec.Paired != 0 {
+			t.Errorf("%s section was built: %+v", name, sec)
+		}
+	}
+	if p.Count != 0 {
+		t.Errorf("Count = %d", p.Count)
+	}
+}
+
 func TestBuildRelationPanel_ReverseOnlyStillFindsPairs(t *testing.T) {
 	f := newPanelFixture()
 	worksAt, employs := f.seed()

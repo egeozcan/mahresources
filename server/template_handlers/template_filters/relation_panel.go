@@ -163,6 +163,10 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	}
 	panel.Outgoing.HasRaw = len(g.Relationships) > 0
 	panel.Incoming.HasRaw = len(g.BackRelations) > 0
+	if !forward && !reverse {
+		// Neither list is shown, so nothing is indexed, sorted or folded.
+		return panel
+	}
 
 	// Rows with a nil far group or type are skipped (and not counted): they would
 	// dereference nil, and FK cascades make them unexpected.

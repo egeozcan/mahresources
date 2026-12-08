@@ -2665,6 +2665,8 @@ a.relation-line__name:hover {
 .relation-row__summary {
     margin-top: 0.25rem;
     min-width: 0;
+    /* A custom summary can hold an unbroken link label; wrap it inside the row. */
+    overflow-wrap: anywhere;
 }
 
 .relation-row__controls {

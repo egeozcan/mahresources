@@ -52,6 +52,32 @@ async function open(page: Page, url: string) {
 }
 
 test.describe('Panel summary slot', () => {
+  test('a long unbroken link in a relation row summary wraps inside the row at 320px', async ({ apiClient, page }) => {
+    const stamp = Date.now();
+    const long = `L${'x'.repeat(191)}`;
+    const cat = await apiClient.createCategory(`PS Long ${stamp}`, 'long link', {
+      CustomPanelSummary: `<a data-probe="long" href="/groups">${long}</a>`,
+    });
+    const other = await apiClient.createGroup({ name: `PS LongOther ${stamp}`, categoryId: cat.ID });
+    const home = await apiClient.createGroup({ name: `PS LongHome ${stamp}`, categoryId: cat.ID });
+    const type = await apiClient.createRelationType({ name: `PS Long ${stamp}`, fromCategoryId: cat.ID, toCategoryId: cat.ID });
+    await apiClient.createRelation({ fromGroupId: home.ID, toGroupId: other.ID, relationTypeId: type.ID });
+    await page.setViewportSize({ width: 320, height: 700 });
+    await open(page, `/group?id=${home.ID}`);
+    const row = page.locator('details#relations li.relation-row').first();
+    const link = row.locator('.relation-row__summary a[data-probe="long"]');
+    await expect(link).toHaveText(long);
+    const [rowBox, linkBox] = [await row.boundingBox(), await link.boundingBox()];
+    expect(linkBox!.width, 'the link is no wider than its row').toBeLessThanOrEqual(rowBox!.width + 1);
+    expect(linkBox!.x + linkBox!.width, 'the link ends inside the viewport').toBeLessThanOrEqual(320);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+    // Its focus outline is not pushed off the page either.
+    await link.focus();
+    const after = (await link.boundingBox())!;
+    expect(after.x).toBeGreaterThanOrEqual(0);
+    expect(after.x + after.width).toBeLessThanOrEqual(320);
+  });
+
   test('group cards: panels on detail pages use it, every other surface keeps the summary', async ({ apiClient, page }) => {
     const stamp = Date.now();
     const cssMarker = `pps-css-${stamp}`;

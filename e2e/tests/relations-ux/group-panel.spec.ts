@@ -7,11 +7,9 @@ import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, confirmMessage, dismissConfirm, expectNoConfirm } from '../../helpers/confirm-dialog';
 import {
   seedAlice, relationsPanel, relationRow, reverseRowId, editRelationText, setSectionConfig,
-  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, type AliceSeed,
+  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, expectReturnLanding, expectReturnToSummary, type AliceSeed,
 } from '../../helpers/relations-ux';
 
-const activeId = (page: import('@playwright/test').Page) => page.evaluate(() => document.activeElement?.id ?? '');
-const activeTag = (page: import('@playwright/test').Page) => page.evaluate(() => document.activeElement?.tagName ?? '');
 
 test.describe('Relations panel on the group page', () => {
   let s: AliceSeed;
@@ -142,39 +140,7 @@ test.describe('Relations panel on the group page', () => {
     }
   });
 
-  test('a delayed stylesheet does not pull focus back after the user moved on', async ({ page, apiClient }) => {
-    const x = await seedAlice(apiClient);
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    await page.route('https://fonts.googleapis.com/**', async (route) => { await held; await route.abort(); });
-    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'domcontentloaded' });
-    const add = relationsPanel(page).getByRole('link', { name: /^Add outgoing/ });
-    await expect(add).toBeVisible();
-    await add.focus();
-    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim().startsWith('Add outgoing') ?? false)).toBe(true);
-    release();
-    await page.waitForLoadState('load');
-    // Give the load handler a turn to run, then check where focus is.
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
-    expect(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')).toMatch(/^Add outgoing/);
-    // Enter opens the form instead of toggling the panel.
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/relation\/new\?FromGroupId=/);
-  });
-
-  test('an untouched #relations return still focuses the summary after a delayed stylesheet', async ({ page, apiClient }) => {
-    const x = await seedAlice(apiClient);
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    await page.route('https://fonts.googleapis.com/**', async (route) => { await held; await route.abort(); });
-    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'domcontentloaded' });
-    await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    release();
-    await page.waitForLoadState('load');
-    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
-  });
-
-  test('scrolling by wheel before a delayed stylesheet lands keeps the scroll position and focus where they are', async ({ page, apiClient }) => {
+  test('a user scroll before the page finishes loading is not overridden', async ({ page, apiClient }) => {
     const x = await seedAlice(apiClient);
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -191,7 +157,26 @@ test.describe('Relations panel on the group page', () => {
     await page.waitForLoadState('load');
     await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
     expect(await page.evaluate(() => window.scrollY), 'the scroll position the reader chose').toBe(0);
-    expect(await activeTag(page)).not.toBe('SUMMARY');
+  });
+
+  test('closing the panel and scrolling to the top before the bundle attaches is not undone by it', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const release = await holdMainBundle(page);
+    await page.setViewportSize({ width: 900, height: 400 });
+    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'commit' });
+    const panel = relationsPanel(page);
+    await expect(panel).toHaveAttribute('open', '');
+    // The reader closes the native disclosure and scrolls to the top with the wheel.
+    await panel.locator(':scope > summary').click();
+    await expect(panel).not.toHaveAttribute('open', '');
+    await page.mouse.move(450, 200);
+    await page.mouse.wheel(0, -100000);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    release();
+    await page.waitForLoadState('load');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    await expect(panel).not.toHaveAttribute('open', '');
+    expect(await page.evaluate(() => window.scrollY), 'scrollY stays near the top').toBeLessThan(20);
   });
 
   test('the four flag states', async ({ page, apiClient }) => {
@@ -303,8 +288,8 @@ test.describe('Relations panel on the group page', () => {
     await expect(page).toHaveURL(new RegExp(`/group\\?id=${x.alice}#relations$`));
     await expect(relationRow(page, x.rel.worksAt)).toHaveCount(0);
     await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    // The panel's summary takes focus: the row that had it is gone.
-    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
+    // The row that had focus is gone: the panel's summary is in view.
+    await expectReturnToSummary(page);
     // The pair went together: Acme's employs row is not in Incoming either.
     await expect(relationsPanel(page).locator('.relation-panel__count')).toHaveText('3 relations');
   });
@@ -358,7 +343,7 @@ test.describe('Relations panel on the group page', () => {
     await dismissConfirm(page);
   });
 
-  test('return paths: #relations and #relation-id open the panel and focus the target', async ({ page, apiClient }) => {
+  test('return paths: #relations and #relation-id open the panel and leave the browser at the target', async ({ page, apiClient }) => {
     const x = await seedAlice(apiClient);
     // A collapsed panel opens for a row fragment.
     await setSectionConfig(apiClient, x.person, `RUX Person ${x.stamp}`, { state: 'collapsed', forwardRelations: true, reverseRelations: true });
@@ -367,20 +352,17 @@ test.describe('Relations panel on the group page', () => {
     await page.goto('about:blank');
     await page.goto(`/group?id=${x.alice}#relation-${x.rel.knowsBob}`);
     await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    await expect.poll(() => activeId(page)).toBe(`relation-${x.rel.knowsBob}`);
-    await expect(relationRow(page, x.rel.knowsBob)).toBeInViewport();
+    await expectReturnLanding(page, `relation-${x.rel.knowsBob}`);
 
     // A fragment-only change is not a navigation; start each load from a blank page.
     await page.goto('about:blank');
     await page.goto(`/group?id=${x.alice}#relations`);
-    await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
+    await expectReturnLanding(page, 'relations');
 
     // A row that no longer exists falls back to the summary.
     await page.goto('about:blank');
     await page.goto(`/group?id=${x.alice}#relation-99999999`);
-    await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
+    await expectReturnToSummary(page);
 
     // Deleting the last relation leaves the opened panel on its empty text.
     const cat = (await apiClient.createCategory(`RUX Last ${x.stamp}`)).ID;
@@ -395,7 +377,7 @@ test.describe('Relations panel on the group page', () => {
     await expect(page).toHaveURL(new RegExp(`#relations$`));
     await expect(relationsPanel(page)).toHaveAttribute('open', '');
     await expect(relationsPanel(page)).toContainText('No outgoing relations.');
-    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
+    await expectReturnToSummary(page);
   });
 
   test('a pair whose subject is past the cap keeps its incoming row', async ({ page, apiClient }) => {

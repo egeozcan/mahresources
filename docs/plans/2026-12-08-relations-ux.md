@@ -196,16 +196,19 @@ as today (out of scope, above).
 - Group page targets: Add outgoing/incoming and Delete → `/group?id=G#relations`; Edit →
   `/group?id=G#relation-<subject>` (the edited row keeps its position: sorting does not use Name or
   Description).
-- `#relations` is the `<details>`'s id, `#relation-<id>` a row's id (`tabindex="-1"`). A small
-  `x-init` on the `<details>` handles both on load, inside a `try`/`catch` that leaves the page as
-  the browser rendered it on any error: when the fragment names the panel or an element inside it,
-  it sets `open`, scrolls the target into view and focuses it. For `#relations`, and for a
-  `#relation-<id>` that no longer exists, the focus target is the panel's `<summary>` (natively
-  focusable; a `<details>` itself does not take focus). Its scope is this panel only; no other
-  ancestor is opened. Without JavaScript the browser's own fragment scroll applies. `:target` rows
-  get an amber 2px outline (forced colours keep outlines) and `scroll-margin-top`; no animation.
-  After deleting the last relation the panel opens on its empty-state text, which is the
-  confirmation. Tests assert the settled `document.activeElement`, not only `open`.
+- `#relations` is the `<details>`'s id, `#relation-<id>` a row's id (`tabindex="-1"`). An inline
+  `<script>`, the last child of the `<details>`, runs while the page is parsed (before the deferred
+  bundle and before the panel can be used): when the fragment is `#relations` or `#relation-<id>`
+  it sets `open`, and when a `#relation-<id>` no longer exists in the panel it scrolls the
+  `<summary>` into view. It moves no focus and installs no listeners. Scrolling and focus are the
+  browser's native fragment navigation: it scrolls to the target unless the user already
+  scrolled, applies `:target`, and makes the target the sequential focus navigation starting
+  point, so Tab continues from the edited row. (Rounds 1, 4 and 5 of the code review each found a
+  way a load-time scripted focus move overrode the user; v8's `x-init` design was dropped for
+  this one.) `:target` rows get an amber 2px outline (forced colours keep outlines) and
+  `scroll-margin-top`; no animation. After deleting the last relation the panel opens on its
+  empty-state text, which is the confirmation. Tests assert the panel is open, the target
+  matches `:target` and is in view, and Tab lands inside the target row.
 - `/relations` row actions: `redirect=<enc current path and query>`, so the user returns to the
   same filtered page at its top; there is no row anchor (an edited row may no longer match the
   filter). Existing provider behaviour then applies: a page past the end of a non-empty result
@@ -303,7 +306,7 @@ Reuse what exists: `detail-panel` / `detail-collapsible`, `card-badge--category`
      College friends · Met at KTH
 ```
 
-- `<details id="relations" class="detail-collapsible" x-data x-init="…">`; the summary text stays
+- `<details id="relations" class="detail-collapsible">` with the R6 script as its last child; the summary text stays
   exactly "Relations" (`section-config.spec.ts` uses `summary:text-is("Relations")`).
 - Each subsection is a `<section aria-labelledby>` with `h2.detail-panel-title` "Outgoing (3)" /
   "Incoming (1)" (the `Total`), the level today's panel titles use.
@@ -510,8 +513,8 @@ Create Relation
 - Headings: group page h1 → h2 Outgoing/Incoming; detail h1 → h2 sentence → h3 From/To → h4 card
   titles; the sidebar keeps its `sideTitle.tpl` h2s. Lists use `role="list"` because bullets are
   stripped.
-- No live regions. The only scripted focus move is the return-path one (R6), to the row or panel
-  the user acted on.
+- No live regions and no scripted focus moves on page load; the return path (R6) relies on
+  native fragment navigation.
 - Forced colours: focus keeps the transparent outline (agents.md); `:target` uses an outline.
 
 ## Checklist
@@ -566,7 +569,7 @@ Create Relation
       `relationPanel` filter, providers, templates, CSS in `public/index.css` next to
       `.relation-groups`, `deleteButton.tpl` params and `confirmAction`'s `literal` option,
       `group.tpl`'s `noRelationBadge`, autocompleter `help`,
-      `selectorFormParameters.js`, the panel's `x-init`.
+      `selectorFormParameters.js`, the panel's return-path script.
 - [ ] 6. Migrate pinned tests, keeping a positive control in each:
       `relation.spec.ts` (Name asserted on h1);
       `relation-list-from-to-order.spec.ts` (`article.relation-card` → `li.relation-card`;

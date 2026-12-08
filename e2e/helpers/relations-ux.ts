@@ -282,3 +282,37 @@ export async function expectControlsBreakpoint(list: Locator): Promise<void> {
     expect(m.controlsTop, `${rem}rem: controls beside the content, not wrapped`).toBeLessThan(m.mainBottom - 1);
   }
 }
+
+/**
+ * Where a return to the group page's Relations panel lands (plan R6). The page
+ * does no focus work of its own: the browser's fragment navigation scrolls to
+ * the target, applies :target and sets the sequential focus navigation starting
+ * point there. So this checks the panel is open, `targetId` is the :target and in
+ * view, and that Tab continues from it: the first focus lands on the first
+ * focusable element inside the target (or on the next focusable element in
+ * document order when the target holds none).
+ */
+export async function expectReturnLanding(page: Page, targetId: string): Promise<void> {
+  const panel = page.locator('details#relations');
+  await expect(panel).toHaveAttribute('open', '');
+  const target = page.locator(`[id="${targetId}"]`);
+  await expect(target).toHaveCount(1);
+  await expect.poll(() => target.evaluate((el) => el.matches(':target'))).toBe(true);
+  await expect(target).toBeInViewport();
+  await page.keyboard.press('Tab');
+  const landed = await page.evaluate((id) => {
+    const el = document.getElementById(id)!;
+    const active = document.activeElement as HTMLElement | null;
+    const selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+    const first = el.querySelector(selector);
+    return { inside: !!active && el.contains(active), isFirst: !!first && first === active };
+  }, targetId);
+  expect(landed.inside, 'Tab from the return target lands inside it').toBe(true);
+  expect(landed.isFirst, 'Tab lands on its first focusable element').toBe(true);
+}
+
+/** A return whose row is gone: the panel is open and its summary is in view. */
+export async function expectReturnToSummary(page: Page): Promise<void> {
+  await expect(page.locator('details#relations')).toHaveAttribute('open', '');
+  await expect(page.locator('details#relations > summary')).toBeInViewport();
+}

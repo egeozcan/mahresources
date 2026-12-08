@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
-import { seedAlice, relationsPanel, expectActionable, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, relationsPanel, expectActionable, expectReturnLanding, type AliceSeed } from '../../helpers/relations-ux';
 
 /** The options of one combobox's own list (the other pickers keep stale, hidden ones). */
 async function comboOptions(page: Page, combo: string) {
@@ -212,7 +212,7 @@ test.describe('Create relation form', () => {
     await expect(page.getByTestId('form-cancel')).toHaveAttribute('href', '/relations');
   });
 
-  test('Add outgoing from the group page: Save lands on the opened panel with the summary focused', async ({ page, apiClient }) => {
+  test('Add outgoing from the group page: Save lands on the opened panel', async ({ page, apiClient }) => {
     const dave = (await apiClient.createGroup({ name: `Dave ${s.stamp}`, categoryId: s.person })).ID;
     await page.goto(`/group?id=${s.alice}`);
     await relationsPanel(page).getByRole('link', { name: /^Add outgoing/ }).click();
@@ -224,8 +224,7 @@ test.describe('Create relation form', () => {
     await expect(page).toHaveURL(new RegExp(`/group\\?id=${s.alice}#relations$`));
     await expect(relationsPanel(page)).toHaveAttribute('open', '');
     await expect(relationsPanel(page)).toContainText(`Dave ${s.stamp}`);
-    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('SUMMARY');
-    expect(await page.evaluate(() => !!document.activeElement?.closest('details#relations'))).toBe(true);
+    await expectReturnLanding(page, 'relations');
     void dave;
   });
 
@@ -239,7 +238,7 @@ test.describe('Create relation form', () => {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/group\\?id=${s.alice}#relations$`));
     await expect(relationsPanel(page).locator('section[data-direction="incoming"]')).toContainText(`Erin ${s.stamp}`);
-    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('SUMMARY');
+    await expectReturnLanding(page, 'relations');
     void erin;
   });
 
@@ -276,5 +275,16 @@ test.describe('Create relation form', () => {
     await expectActionable(page.getByRole('combobox', { name: 'Type', exact: true }));
     await expectActionable(page.getByRole('textbox', { name: 'Name', exact: true }));
     await expectActionable(page.getByRole('button', { name: 'Save', exact: true }));
+    // The group pickers, their Browse buttons and Cancel too.
+    await expectActionable(page.getByRole('combobox', { name: 'From Group', exact: true }));
+    await expectActionable(page.getByRole('combobox', { name: 'To Group', exact: true }));
+    for (const name of ['Browse From Group', 'Browse To Group', 'Browse Type']) {
+      await expectActionable(page.getByRole('button', { name, exact: true }));
+    }
+    await expectActionable(page.getByTestId('form-cancel'));
+    // The prefilled state: the selected chip's remove button is actionable as well.
+    const chipRemove = page.getByRole('button', { name: new RegExp(`^Remove ${s.names.alice}`) });
+    await expect(chipRemove).toHaveCount(1);
+    await expectActionable(chipRemove);
   });
 });

@@ -101,6 +101,15 @@ test.describe('Confirm dialog with a long message', () => {
     await expect(region).toHaveAttribute('tabindex', '0');
     await expect(region).toHaveAttribute('role', 'region');
     await expect(region).toHaveAccessibleName(/./);
+    // The region is a tab stop only while the message overflows, and the dialog's own
+    // ResizeObserver decides that on every layout change. Tab only once the layout has
+    // stopped moving: the same overflowing geometry on two consecutive frames, with the
+    // tab stop still there.
+    await expect.poll(() => region.evaluate((el) => new Promise<boolean>((resolve) => {
+      const read = () => `${el.scrollHeight}x${el.clientHeight}x${el.getAttribute('tabindex')}`;
+      const first = read();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(read() === first && el.scrollHeight > el.clientHeight + 1 && el.getAttribute('tabindex') === '0')));
+    }))).toBe(true);
     await expect(dialog.getByRole('button').first()).toBeFocused();
     // Cancel -> Confirm -> the scroll region.
     await page.keyboard.press('Tab');
@@ -109,11 +118,13 @@ test.describe('Confirm dialog with a long message', () => {
     await expect(region).toBeFocused();
     expect(await region.evaluate((el) => el.scrollTop)).toBe(0);
     await expect(region).toHaveCSS('box-shadow', /rgb/);
-    for (let i = 0; i < 80; i++) {
+    // PageDown scrolls with an animation, so read the position by polling rather than
+    // assuming it moved by the time the key press returns.
+    await expect.poll(async () => {
       await page.keyboard.press('PageDown');
-      if (await region.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)) break;
-    }
-    expect(await region.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)).toBe(true);
+      return region.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+    }, { timeout: 20000, intervals: [50] }).toBe(true);
+    await expect(region).toBeFocused();
     // Focus is still contained.
     await page.keyboard.press('Tab');
     await expect(dialog.getByRole('button').first()).toBeFocused();

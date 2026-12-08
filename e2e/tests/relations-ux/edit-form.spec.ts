@@ -5,7 +5,7 @@
  * Plan: docs/plans/2026-12-08-relations-ux.md (Design 4, R6).
  */
 import { test, expect } from '../../fixtures/base.fixture';
-import { seedAlice, relationRow, relationsPanel, reverseRowId, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, expectReturnLanding, relationRow, relationsPanel, reverseRowId, type AliceSeed } from '../../helpers/relations-ux';
 
 test.describe('Edit relation form', () => {
   let s: AliceSeed;
@@ -40,7 +40,7 @@ test.describe('Edit relation form', () => {
       .toHaveAttribute('href', `/relation/edit?id=${reverse}&redirect=${encodeURIComponent(back)}`);
   });
 
-  test('Edit from the group page: Save returns to the edited row with focus; Cancel does too', async ({ page }) => {
+  test('Edit from the group page: Save returns to the edited row; Cancel does too', async ({ page }) => {
     await page.goto(`/group?id=${s.alice}`);
     await relationRow(page, s.rel.knowsBob).getByRole('link', { name: /^Edit/ }).click();
     await expect(page).toHaveURL(/\/relation\/edit\?id=\d+&redirect=/);
@@ -49,13 +49,13 @@ test.describe('Edit relation form', () => {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/group\\?id=${s.alice}#relation-${s.rel.knowsBob}$`));
     await expect(relationsPanel(page)).toHaveAttribute('open', '');
-    await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? '')).toBe(`relation-${s.rel.knowsBob}`);
+    await expectReturnLanding(page, `relation-${s.rel.knowsBob}`);
     await expect(relationRow(page, s.rel.knowsBob)).toContainText('Since the hackathon');
 
     await relationRow(page, s.rel.knowsBob).getByRole('link', { name: /^Edit/ }).click();
     await page.getByTestId('form-cancel').click();
     await expect(page).toHaveURL(new RegExp(`/group\\?id=${s.alice}#relation-${s.rel.knowsBob}$`));
-    await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? '')).toBe(`relation-${s.rel.knowsBob}`);
+    await expectReturnLanding(page, `relation-${s.rel.knowsBob}`);
   });
 
   test('without a redirect, Cancel goes to the relation and Save keeps today\'s landing', async ({ page }) => {
