@@ -371,3 +371,101 @@ describe('splitAgainstSiblings uniqueness', () => {
     ]);
   });
 });
+
+describe('quickTagPanel moving slots', () => {
+  const A = [{ id: 1, name: 'a' }];
+  const B = [{ id: 2, name: 'b' }, { id: 3, name: 'c' }];
+
+  function storeWithSlots() {
+    const store = makeStore();
+    store._quickTagsReady = true;
+    store.quickSlots[0][0] = A.map(t => ({ ...t }));
+    store.quickSlots[0][4] = B.map(t => ({ ...t }));
+    store.activeTab = 0;
+    return store;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (globalThis as any).document = { querySelectorAll: () => [] };
+  });
+
+  it('moves a slot onto an empty one, leaving its old place empty', () => {
+    const store = storeWithSlots();
+    expect(store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 0, index: 8 })).toBe('moved');
+    expect(store.quickSlots[0][0]).toBeNull();
+    expect(store.quickSlots[0][8]).toEqual(A);
+    expect(userSettingsMock.set).toHaveBeenCalledTimes(1);
+    expect(store.announce).toHaveBeenCalledWith('Moved a to slot 9');
+  });
+
+  it('swaps two filled slots', () => {
+    const store = storeWithSlots();
+    expect(store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 0, index: 4 })).toBe('swapped');
+    expect(store.quickSlots[0][0]).toEqual(B);
+    expect(store.quickSlots[0][4]).toEqual(A);
+    expect(store.announce).toHaveBeenCalledWith('Swapped slot 1 and slot 5');
+  });
+
+  it('moves across panels', () => {
+    const store = storeWithSlots();
+    store.quickSlots[1][2] = [{ id: 9, name: 'z' }];
+    expect(store.moveQuickSlot({ tab: 0, index: 4 }, { tab: 1, index: 2 })).toBe('swapped');
+    expect(store.quickSlots[0][4]).toEqual([{ id: 9, name: 'z' }]);
+    expect(store.quickSlots[1][2]).toEqual(B);
+    expect(store.announce).toHaveBeenCalledWith('Swapped slot 5 with QUICK 2 slot 3');
+  });
+
+  it('does nothing for the same slot, an empty source, or the RECENT tab', () => {
+    const store = storeWithSlots();
+    expect(store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 0, index: 0 })).toBeNull();
+    expect(store.moveQuickSlot({ tab: 0, index: 1 }, { tab: 0, index: 2 })).toBeNull();
+    expect(store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 4, index: 2 })).toBeNull();
+    expect(store.quickSlots[0][0]).toEqual(A);
+    expect(userSettingsMock.set).not.toHaveBeenCalled();
+  });
+
+  it('drops onto a panel at its first free slot', () => {
+    const store = storeWithSlots();
+    store.quickSlots[1][0] = [{ id: 9, name: 'z' }];
+    expect(store.panelDropIndex(1)).toBe(1);
+    expect(store.moveQuickSlotToPanel({ tab: 0, index: 4 }, 1)).toBe('moved');
+    expect(store.quickSlots[1][1]).toEqual(B);
+    expect(store.quickSlots[0][4]).toBeNull();
+  });
+
+  it('swaps with the last slot of a full panel', () => {
+    const store = storeWithSlots();
+    store.quickSlots[2] = Array(9).fill(null).map((_, i) => [{ id: 100 + i, name: `t${i}` }]);
+    expect(store.panelDropIndex(2)).toBe(8);
+    expect(store.moveQuickSlotToPanel({ tab: 0, index: 0 }, 2)).toBe('swapped');
+    expect(store.quickSlots[2][8]).toEqual(A);
+    expect(store.quickSlots[0][0]).toEqual([{ id: 108, name: 't8' }]);
+  });
+
+  it('refuses to drop a slot onto its own panel', () => {
+    const store = storeWithSlots();
+    expect(store.moveQuickSlotToPanel({ tab: 0, index: 0 }, 0)).toBeNull();
+    expect(store.quickSlots[0][0]).toEqual(A);
+  });
+
+  it('closes an open collection or editor on a slot that moves', () => {
+    const store = storeWithSlots();
+    store.expandedSlotIndex = 4;
+    store.moveQuickSlot({ tab: 0, index: 4 }, { tab: 0, index: 7 });
+    expect(store.expandedSlotIndex).toBeNull();
+    store.editingSlotIndex = 7;
+    store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 0, index: 7 });
+    expect(store.editingSlotIndex).toBeNull();
+  });
+
+  it('moves with the arrow keys in numpad layout', () => {
+    const store = storeWithSlots();
+    // Slot 1 (index 0) sits bottom-left; up is slot 4 (index 3), right is slot 2 (index 1).
+    expect(store.slotIndexInDirection(0, 'up')).toBe(3);
+    expect(store.slotIndexInDirection(0, 'right')).toBe(1);
+    expect(store.slotIndexInDirection(0, 'down')).toBeNull();
+    expect(store.slotIndexInDirection(0, 'left')).toBeNull();
+    expect(store.slotIndexInDirection(6, 'up')).toBeNull();
+  });
+});

@@ -172,6 +172,13 @@ export const quickTagPanelState = {
   // The collection (a slot holding several tags) open inline under its row, or null.
   expandedSlotIndex: null,
   _expandedClickOutsideHandler: null,
+  // A QUICK slot being dragged ({ tab, index }), the slot or tab under it, the slots a move
+  // just filled (pulsed once), and the pending hover-to-open of another panel's tab.
+  slotDrag: null,
+  slotDropTarget: null,
+  slotLanded: [],
+  _slotLandedTimer: null,
+  _tabSpring: null,
   recentTags: Array(9).fill(null),
   tabLabels: TAB_LABELS,
   // Gate persistence until the server-backed settings have hydrated the store, so a
@@ -491,6 +498,227 @@ export const quickTagPanelMethods = {
     this.quickSlots = [...this.quickSlots];
     if (this.expandedSlotIndex === index) this.collapseExpanded({ announce: false });
     this._saveQuickTagsToStorage({ slot: [tabIdx, index] });
+  },
+
+  // ==================== Moving Slots ====================
+  // A QUICK slot (one tag or a collection) moves by dragging, or by Alt + arrow / Alt + Z X C V
+  // on its button. Onto an empty slot it moves; onto a filled one the two trade places, so
+  // nothing is ever lost. Dropped on a panel's tab, it takes that panel's first free slot, or
+  // trades places with its last slot when the panel is full.
+
+  // Where a slot dropped on panel `tab` lands: its first free slot, or the last one when full.
+  panelDropIndex(tab) {
+    const free = this.quickSlots[tab]?.indexOf(null) ?? -1;
+    return free === -1 ? 8 : free;
+  },
+
+  // from/to are { tab, index } with tab 0-3. Returns 'moved', 'swapped', or null when nothing
+  // changed (same slot, an empty source, a tab that is not a QUICK panel).
+  moveQuickSlot(from, to) {
+    const valid = p => p && Number.isInteger(p.tab) && p.tab >= 0 && p.tab < 4
+      && Number.isInteger(p.index) && p.index >= 0 && p.index < 9;
+    if (!valid(from) || !valid(to)) return null;
+    if (from.tab === to.tab && from.index === to.index) return null;
+    const moving = this.quickSlots[from.tab][from.index];
+    if (!moving) return null;
+    const displaced = this.quickSlots[to.tab][to.index];
+
+    // An open collection or editor on either slot would now describe the other slot's tags.
+    const onActive = p => p.tab === this.activeTab;
+    const touches = i => (onActive(from) && i === from.index) || (onActive(to) && i === to.index);
+    if (this.expandedSlotIndex !== null && touches(this.expandedSlotIndex)) {
+      this.collapseExpanded({ announce: false, restoreFocus: false });
+    }
+    if (this.editingSlotIndex !== null && touches(this.editingSlotIndex)) this.editingSlotIndex = null;
+
+    this.quickSlots[to.tab][to.index] = moving;
+    this.quickSlots[from.tab][from.index] = displaced ?? null;
+    this.quickSlots = [...this.quickSlots];
+    if (!this._quickTagsReady) this._markPendingQuickTagEdit({ slot: [from.tab, from.index] });
+    this._saveQuickTagsToStorage({ slot: [to.tab, to.index] });
+
+    const where = p => (p.tab === from.tab ? '' : `${TAB_LABELS[p.tab].name} `) + `slot ${p.index + 1}`;
+    const result = displaced ? 'swapped' : 'moved';
+    if (displaced) {
+      this.announce(`Swapped slot ${from.index + 1} ${from.tab === to.tab ? 'and' : 'with'} ${where(to)}`);
+    } else {
+      this.announce(`Moved ${this.slotTitle(moving)} to ${where(to)}`);
+    }
+    this._markSlotsLanded(to, displaced ? from : null);
+    return result;
+  },
+
+  moveQuickSlotToPanel(from, tab) {
+    if (!from || tab === from.tab || tab < 0 || tab >= 4) return null;
+    return this.moveQuickSlot(from, { tab, index: this.panelDropIndex(tab) });
+  },
+
+  // The slot next to `index` in the numpad grid (7 8 9 / 4 5 6 / 1 2 3), or null at an edge.
+  slotIndexInDirection(index, direction) {
+    const pos = this._numpadOrder.indexOf(index);
+    if (pos === -1) return null;
+    const row = Math.floor(pos / 3);
+    const col = pos % 3;
+    const [dr, dc] = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] }[direction] ?? [0, 0];
+    const r = row + dr;
+    const c = col + dc;
+    if ((dr === 0 && dc === 0) || r < 0 || r > 2 || c < 0 || c > 2) return null;
+    return this._numpadOrder[r * 3 + c];
+  },
+
+  // Alt + arrow moves the focused slot to its neighbour; Alt + Z, X, C or V sends it to that
+  // panel (by key position, since Alt + a letter types another character on a Mac). Focus
+  // follows the slot within the panel, and stays on the slot's place when it leaves for another.
+  handleSlotMoveKeydown(index, event) {
+    if (!event?.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return false;
+    if (!this.isQuickTab()) return false;
+    const from = { tab: this.activeTab, index };
+    const arrow = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
+    const panel = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(event.code);
+    if (!arrow && panel === -1) return false;
+    // Handled here only: Alt + X still reads as "x" off a Mac, which would also switch tabs.
+    event.preventDefault();
+    event.stopPropagation();
+    let focusIndex = index;
+    if (arrow) {
+      const to = this.slotIndexInDirection(index, arrow);
+      if (to === null) return true;
+      if (!this.moveQuickSlot(from, { tab: from.tab, index: to })) return true;
+      focusIndex = to;
+    } else {
+      if (panel === from.tab) return true;
+      this.moveQuickSlotToPanel(from, panel);
+    }
+    requestAnimationFrame(() => {
+      const root = document.querySelector('[data-quick-tag-panel]');
+      focusOn(root?.querySelector(`[data-quick-slot="${focusIndex}"]`)
+        ?? root?.querySelector(`[data-quick-slot-empty="${focusIndex}"]`));
+    });
+    return true;
+  },
+
+  // ---- Dragging ----
+  // The drag lives in the store, not in dataTransfer, so every slot and tab can tell while it
+  // is under the pointer what a drop would do, and say so before the button is let go.
+
+  startSlotDrag(index, event) {
+    if (!this.isQuickTab() || !this.getActiveTabSlots()[index]) {
+      event?.preventDefault();
+      return;
+    }
+    this.slotDrag = { tab: this.activeTab, index };
+    this.slotDropTarget = null;
+    const dt = event?.dataTransfer;
+    if (dt) {
+      dt.effectAllowed = 'move';
+      dt.setData('text/plain', this.slotTitle(this.getActiveTabSlots()[index]));
+      const tile = event.currentTarget;
+      if (tile?.getBoundingClientRect && dt.setDragImage) {
+        const r = tile.getBoundingClientRect();
+        dt.setDragImage(tile, event.clientX - r.left, event.clientY - r.top);
+      }
+    }
+  },
+
+  isDraggingSlot(index) {
+    return !!this.slotDrag && this.slotDrag.tab === this.activeTab && this.slotDrag.index === index;
+  },
+
+  // What dropping on slot `index` of the open panel would do: 'move', 'swap', or null.
+  slotDropAction(index) {
+    if (!this.slotDrag || !this.isQuickTab() || this.isDraggingSlot(index)) return null;
+    return this.getActiveTabSlots()[index] ? 'swap' : 'move';
+  },
+
+  // What dropping on panel tab `tab` would do, and where: { action, index } or null.
+  panelDropPreview(tab) {
+    if (!this.slotDrag || tab >= 4 || tab === this.slotDrag.tab) return null;
+    const index = this.panelDropIndex(tab);
+    return { action: this.quickSlots[tab][index] ? 'swap' : 'move', index };
+  },
+
+  slotDragOver(target, event) {
+    if (!this.slotDrag) return;
+    const ok = target.kind === 'slot' ? this.slotDropAction(target.index) : this.panelDropPreview(target.tab);
+    // Hovering a panel's tab opens it after a moment, so the slot can be dropped on a chosen
+    // slot there; dropping on the tab itself takes the panel's next free slot at once.
+    if (target.kind === 'tab') this._armTabSpring(target.tab);
+    if (!ok) {
+      if (this.slotDropTarget) this.slotDropTarget = null;
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const same = this.slotDropTarget && this.slotDropTarget.kind === target.kind
+      && this.slotDropTarget.index === target.index && this.slotDropTarget.tab === target.tab;
+    if (!same) this.slotDropTarget = target;
+  },
+
+  // Every dragenter and dragover in the window, after the slot's or tab's own: one that no slot or tab took
+  // clears the target, and one off the tabs stops a pending tab from opening. Not dragleave,
+  // which also fires on moving between a target's own children.
+  slotDragOverAnywhere(event) {
+    if (!this.slotDrag) return;
+    if (!event.target?.closest?.('[data-quick-tab]')) this._disarmTabSpring();
+    if (!event.defaultPrevented && this.slotDropTarget) this.slotDropTarget = null;
+  },
+
+  isSlotDropTarget(index) {
+    return this.slotDropTarget?.kind === 'slot' && this.slotDropTarget.index === index;
+  },
+
+  isTabDropTarget(tab) {
+    return this.slotDropTarget?.kind === 'tab' && this.slotDropTarget.tab === tab;
+  },
+
+  dropOnSlot(index, event) {
+    const from = this.slotDrag;
+    if (!from) return;
+    event?.preventDefault();
+    this.endSlotDrag();
+    this.moveQuickSlot(from, { tab: this.activeTab, index });
+  },
+
+  dropOnTab(tab, event) {
+    const from = this.slotDrag;
+    if (!from) return;
+    event?.preventDefault();
+    this.endSlotDrag();
+    this.moveQuickSlotToPanel(from, tab);
+  },
+
+  endSlotDrag() {
+    this.slotDrag = null;
+    this.slotDropTarget = null;
+    this._disarmTabSpring();
+  },
+
+  _armTabSpring(tab) {
+    if (tab === this.activeTab || tab >= 4) return this._disarmTabSpring();
+    if (this._tabSpring?.tab === tab) return;
+    this._disarmTabSpring();
+    const timer = setTimeout(() => {
+      this._tabSpring = null;
+      if (this.slotDrag) this.switchTab(tab);
+    }, 600);
+    this._tabSpring = { tab, timer };
+  },
+
+  _disarmTabSpring() {
+    if (!this._tabSpring) return;
+    clearTimeout(this._tabSpring.timer);
+    this._tabSpring = null;
+  },
+
+  // The slots a move just filled pulse once, so the eye finds where things went.
+  _markSlotsLanded(...places) {
+    this.slotLanded = places.filter(Boolean).map(p => `${p.tab}:${p.index}`);
+    clearTimeout(this._slotLandedTimer);
+    this._slotLandedTimer = setTimeout(() => { this.slotLanded = []; }, 700);
+  },
+
+  hasSlotLanded(index) {
+    return this.slotLanded.includes(`${this.activeTab}:${index}`);
   },
 
   // ==================== Recent Tags ====================
