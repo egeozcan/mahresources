@@ -3,7 +3,7 @@ import path from 'path';
 
 // Moving quick-tag slots: drag a slot onto another slot (move, or swap when filled), onto
 // another QUICK panel's tab (first free slot, or swap with the last when full), or hold it
-// over a tab to open that panel and drop on a chosen slot. Alt + arrows and Alt + arrows move
+// over a tab to open that panel and drop on a chosen slot. Alt + arrows move
 // within a panel from the keyboard, and the slot editor's Move controls do all of it with clicks.
 
 type Tag = { ID: number; Name: string };
@@ -226,5 +226,21 @@ test.describe('Quick-tag slot moving', () => {
       .getByRole('button', { name: 'Move to QUICK 3, slot 1' }).click();
     await expect(panel.locator('[data-quick-slot-empty="4"]')).toBeFocused();
     await expect.poll(async () => (await savedSlotNames(page, 2))[0]).toEqual([a.Name]);
+  });
+
+  test('Alt + a digit neither moves a slot nor tags the image', async ({ page }) => {
+    const [a, b] = tags;
+    const panel = await openPanel(page, [[[a], [b]]]);
+
+    await panel.locator('button[data-quick-slot="0"]').focus();
+    await page.keyboard.press('Alt+Digit2');
+    // A negative: give any tag write time to land before reading the image's tags.
+    await page.waitForTimeout(500);
+    const tagNames = await page.evaluate(async (id: number) => {
+      const res = await fetch(`/v1/resource?id=${id}`, { headers: { Accept: 'application/json' } });
+      return ((await res.json()).Tags ?? []).map((t: any) => t.Name);
+    }, resourceIds[0]);
+    expect(tagNames).not.toContain(b.Name);
+    await expect(panel.locator('button[data-quick-slot="0"]')).toContainText(a.Name);
   });
 });

@@ -47,8 +47,9 @@
             // A bare letter/digit must not fire as part of a browser chord: Cmd/Ctrl+R
             // re-applied the previous image's tags on every page reload, and Ctrl+U undid a
             // tag change on view-source. The bindings that ARE chords (the meta/ctrl+z undo)
-            // pass no event, so they still work.
-            if (event && (event.metaKey || event.ctrlKey)) return false;
+            // pass no event, so they still work. Alt too: Alt + 2 is a browser tab switch on Linux,
+            // and with a slot focused, Alt chords move slots; neither may tag the image.
+            if (event && (event.metaKey || event.ctrlKey || event.altKey)) return false;
             const el = document.activeElement;
             if (!el) return true;
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false;
