@@ -1875,9 +1875,21 @@ test.describe('Lightbox on Group Detail Page', () => {
     await panel.locator('button[data-quick-slot="0"]').click();
     const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
     await expect(drawer.locator('[data-collection-prefix]')).toBeHidden();
-    // A long unbroken run they share still fades, so the letter that differs leads.
+    // A capital after a small letter is a word break, so the shared "ColPrefix" still fades.
     await expect(drawer.locator('[data-collection-tag-shared]').first()).toHaveText('ColPrefix');
     await expect(drawer.locator('[data-collection-tag-tail]')).toHaveText([`A-${testRunId}`, `B-${testRunId}`]);
+  });
+
+  test('should never fade part of a word two tags only share letters of', async ({ page, apiClient }) => {
+    const id = testRunId.toString(36).slice(-4);
+    const chair = await apiClient.createTag(`Koltuk ${id}`);
+    const backwards = await apiClient.createTag(`Koltuğa / Sandalyeye Ters Oturma ${id}`);
+    const panel = await openPanelWithSlots(page, [[chair, backwards]]);
+    await panel.locator('button[data-quick-slot="0"]').click();
+    const drawer = panel.getByRole('region', { name: 'Slot 1 tags' });
+    // "Koltu" is no word of either name, so each button shows its whole name, nothing faded.
+    await expect(drawer.locator('[data-collection-tag-tail]')).toHaveText([chair.Name, backwards.Name]);
+    await expect(drawer.locator('[data-collection-tag-shared]:visible')).toHaveCount(0);
   });
 
   test('should keep what tells a collection\'s tags apart in view, even beside a tag named like a tail', async ({ page, apiClient }) => {

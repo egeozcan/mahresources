@@ -330,10 +330,31 @@ describe('splitAgainstSiblings', () => {
     ]);
   });
 
-  it('falls back to the letter where long names with no word break part', () => {
+  it('treats a capital after a small letter as a word break in names with no spaces', () => {
     expect(splitAgainstSiblings(['KameraÖlçeğiYakın', 'KameraÖlçeğiUzak'])).toEqual([
       { shared: 'KameraÖlçeği', tail: 'Yakın' },
       { shared: 'KameraÖlçeği', tail: 'Uzak' },
+    ]);
+  });
+
+  it('treats a digit after a letter as a word break', () => {
+    expect(splitAgainstSiblings(['ColKey1-x', 'ColKey2-x'])).toEqual([
+      { shared: 'ColKey', tail: '1-x' },
+      { shared: 'ColKey', tail: '2-x' },
+    ]);
+  });
+
+  it('never cuts inside a word, however many letters two names share', () => {
+    // Turkish suffixes change the end of a stem ("Koltuk", "Koltuğa"), so a letter-level cut
+    // would print a stray "Koltu" over "k" and over "ğa / ...".
+    expect(splitAgainstSiblings(['Koltuk', 'Koltuğa / Sandalyeye Ters Oturma', 'Sandalye / Tabure'])).toEqual([
+      { shared: '', tail: 'Koltuk' },
+      { shared: '', tail: 'Koltuğa / Sandalyeye Ters Oturma' },
+      { shared: '', tail: 'Sandalye / Tabure' },
+    ]);
+    expect(splitAgainstSiblings(['Bacaklar Açık', 'Bacak Bacak Üstüne'])).toEqual([
+      { shared: '', tail: 'Bacaklar Açık' },
+      { shared: '', tail: 'Bacak Bacak Üstüne' },
     ]);
   });
 
@@ -363,9 +384,9 @@ describe('splitAgainstSiblings uniqueness', () => {
     ]);
   });
 
-  it('gives back the whole name when no shorter part is unique', () => {
+  it('grows a tail to the next word break when the shorter one reads like another tag', () => {
     expect(splitAgainstSiblings(['KameraÖlçeğiYakın', 'KameraÖlçeğiUzak', 'Yakın'])).toEqual([
-      { shared: '', tail: 'KameraÖlçeğiYakın' },
+      { shared: 'Kamera', tail: 'ÖlçeğiYakın' },
       { shared: 'KameraÖlçeği', tail: 'Uzak' },
       { shared: '', tail: 'Yakın' },
     ]);
