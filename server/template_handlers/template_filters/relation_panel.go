@@ -192,16 +192,29 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 		}
 		return r.FromGroup
 	}
-	less := func(rows []*models.GroupRelation, isOutgoing bool) func(i, j int) bool {
-		return func(i, j int) bool {
-			a, b := rows[i], rows[j]
-			if x, y := strings.ToLower(a.RelationType.Name), strings.ToLower(b.RelationType.Name); x != y {
-				return x < y
+	// sortRows orders rows by type name, far group name, then ID. The lowercase
+	// names are computed once per row, not once per comparison.
+	sortRows := func(rows []*models.GroupRelation, isOutgoing bool) {
+		type keyed struct {
+			r            *models.GroupRelation
+			typ, farName string
+		}
+		keys := make([]keyed, len(rows))
+		for i, r := range rows {
+			keys[i] = keyed{r, strings.ToLower(r.RelationType.Name), strings.ToLower(far(r, isOutgoing).Name)}
+		}
+		sort.SliceStable(keys, func(i, j int) bool {
+			a, b := keys[i], keys[j]
+			if a.typ != b.typ {
+				return a.typ < b.typ
 			}
-			if x, y := strings.ToLower(far(a, isOutgoing).Name), strings.ToLower(far(b, isOutgoing).Name); x != y {
-				return x < y
+			if a.farName != b.farName {
+				return a.farName < b.farName
 			}
-			return a.ID < b.ID
+			return a.r.ID < b.r.ID
+		})
+		for i := range keys {
+			rows[i] = keys[i].r
 		}
 	}
 	row := func(r *models.GroupRelation, isOutgoing bool) RelationRow {
@@ -236,8 +249,8 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	if !reverse {
 		incoming = nil
 	}
-	sort.SliceStable(outgoing, less(outgoing, true))
-	sort.SliceStable(incoming, less(incoming, false))
+	sortRows(outgoing, true)
+	sortRows(incoming, false)
 
 	if limit < 0 {
 		limit = 0

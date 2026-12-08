@@ -2,7 +2,6 @@ package api_handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mahresources/constants"
@@ -15,8 +14,22 @@ import (
 	"strconv"
 	"strings"
 
-	"gorm.io/gorm"
 )
+
+// fieldWasSent reports whether the request carried field: for a JSON body from
+// the keys it held (sentFields, matched like encoding/json does, ignoring case),
+// for a form from its posted keys.
+func fieldWasSent(sentFields map[string]bool, request *http.Request, field string) bool {
+	if sentFields != nil {
+		for k := range sentFields {
+			if strings.EqualFold(k, field) {
+				return true
+			}
+		}
+		return false
+	}
+	return formHasField(request, field)
+}
 
 func GetAddGroupRelationTypeHandler(ctx contracts.RelationshipWriter) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
@@ -77,30 +90,13 @@ func GetEditGroupRelationTypeHandler(ctx contracts.RelationshipWriter) func(writ
 			}
 		}
 
-		// Pre-populate unset fields from the existing relation type so partial
-		// updates don't clear them. For JSON, use sentFields to distinguish
-		// absent vs explicitly empty. For form-encoded, use formHasField.
-		if editor.Id != 0 {
-			fieldWasSent := func(field string) bool {
-				if sentFields != nil {
-					return sentFields[field]
-				}
-				return formHasField(request, field)
-			}
-			if editor.Description == "" && !fieldWasSent("Description") {
-				existing, getErr := effectiveCtx.GetRelationTypeDescription(editor.Id)
-				if getErr != nil && !errors.Is(getErr, gorm.ErrRecordNotFound) {
-					// Writing now would store an empty description over the real one.
-					http_utils.HandleError(getErr, writer, request, http.StatusInternalServerError)
-					return
-				}
-				if getErr == nil {
-					editor.Description = existing
-				}
-			}
+		// An omitted field stays out of the UPDATE (the writer is told which fields
+		// were sent), so a rename cannot restore a description read earlier.
+		sent := query_models.EditedFields{
+			Name:        fieldWasSent(sentFields, request, "Name"),
+			Description: fieldWasSent(sentFields, request, "Description"),
 		}
-
-		relationType, err := effectiveCtx.EditRelationType(&editor)
+		relationType, err := effectiveCtx.EditRelationTypeFields(&editor, sent)
 
 		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
@@ -151,29 +147,13 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 		var err error
 
 		if editor.Id != 0 {
-			// Pre-populate unset fields from the existing relation so partial
-			// updates don't clear them. For JSON, use sentFields to distinguish
-			// absent vs explicitly empty. For form-encoded, use formHasField.
-			fieldWasSent := func(field string) bool {
-				if sentFields != nil {
-					return sentFields[field]
-				}
-				return formHasField(request, field)
+			// An omitted field stays out of the UPDATE (the writer is told which
+			// fields were sent); a sent empty Name clears the name.
+			sent := query_models.EditedFields{
+				Name:        fieldWasSent(sentFields, request, "Name"),
+				Description: fieldWasSent(sentFields, request, "Description"),
 			}
-			// Read only when the description was omitted, and then only the
-			// description (same scope check as GetRelation, no preloads).
-			if editor.Description == "" && !fieldWasSent("Description") {
-				existing, getErr := effectiveCtx.GetRelationDescription(editor.Id)
-				if getErr != nil && !errors.Is(getErr, gorm.ErrRecordNotFound) {
-					// Writing now would store an empty description over the real one.
-					http_utils.HandleError(getErr, writer, request, http.StatusInternalServerError)
-					return
-				}
-				if getErr == nil {
-					editor.Description = existing
-				}
-			}
-			relation, err = effectiveCtx.EditRelation(editor)
+			relation, err = effectiveCtx.EditRelationFields(editor, sent)
 		} else {
 			relation, err = effectiveCtx.AddRelation(editor.FromGroupId, editor.ToGroupId, editor.GroupRelationTypeId, editor.Name, editor.Description)
 		}

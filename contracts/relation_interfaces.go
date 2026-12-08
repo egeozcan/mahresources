@@ -10,9 +10,9 @@ type RelationshipWriter interface {
 	AddRelation(fromGroupId, toGroupId, relationTypeId uint, name, description string) (*models.GroupRelation, error)
 	AddRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error)
 	EditRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error)
+	EditRelationFields(query query_models.GroupRelationshipQuery, sent query_models.EditedFields) (*models.GroupRelation, error)
+	EditRelationTypeFields(query *query_models.RelationshipTypeEditorQuery, sent query_models.EditedFields) (*models.GroupRelationType, error)
 	GetRelation(id uint) (*models.GroupRelation, error)
-	GetRelationDescription(id uint) (string, error)
-	GetRelationTypeDescription(id uint) (string, error)
 	GetRelationType(id uint) (*models.GroupRelationType, error)
 }
 

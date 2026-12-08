@@ -64,6 +64,23 @@ test.describe('Edit relation form', () => {
     await expect(page.locator('form[action="/v1/relation"]')).toHaveCount(1);
   });
 
+  test('clearing the Name and saving leaves an unnamed relation with the generated heading', async ({ page, apiClient }) => {
+    const types = (await (await page.request.get('/relationTypes.json?Name=' + encodeURIComponent(s.types.knows))).json()).relationTypes as Array<{ ID: number; FromCategory?: { ID: number } }>;
+    const knowsId = types.find((x) => x.FromCategory?.ID === s.person)!.ID;
+    const r = await apiClient.createRelation({ fromGroupId: s.cara, toGroupId: s.bob, relationTypeId: knowsId, name: 'Temp name to clear' });
+    await page.goto(`/relation/edit?id=${r.ID}`);
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    await expect(name).toHaveValue('Temp name to clear');
+    await name.fill('');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page).toHaveURL(new RegExp(`/relation\\?id=${r.ID}`));
+    const h1 = page.getByRole('heading', { level: 1 });
+    await expect(h1).toContainText(`Relation from ${s.names.cara} to ${s.names.bob}`);
+    await expect(h1).not.toContainText("Temp name to clear");
+    await expect(page).not.toHaveTitle(/Temp name to clear/);
+    await expect(page.locator('body')).not.toContainText('Temp name to clear');
+  });
+
   test('a failed edit comes back to the edit form with the typed values and the error', async ({ page }) => {
     // The error URL the handler redirects to is the edit form, never the create form.
     await page.goto(`/relation/edit?id=${s.rel.caraKnows}&Name=Typed%20name&Description=Typed%20text&Error=boom&redirect=${encodeURIComponent('/relations')}`);

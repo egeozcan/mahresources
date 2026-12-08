@@ -118,6 +118,18 @@ test.describe('Confirm dialog with a long message', () => {
     await expect(region).toBeFocused();
     expect(await region.evaluate((el) => el.scrollTop)).toBe(0);
     await expect(region).toHaveCSS('box-shadow', /rgb/);
+    // Forced colours remove the inset box-shadow ring, so the outline is the only indicator.
+    // It must be painted (not none, 2px or more) and sit inside the region's own box, or the
+    // dialog's overflow clipping hides it.
+    await page.emulateMedia({ forcedColors: 'active' });
+    const outline = await region.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth), offset: parseFloat(cs.outlineOffset) };
+    });
+    expect(outline.style).not.toBe('none');
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+    expect(outline.offset).toBeLessThan(0);
+    await page.emulateMedia({ forcedColors: 'none' });
     // PageDown scrolls with an animation, so read the position by polling rather than
     // assuming it moved by the time the key press returns.
     await expect.poll(async () => {

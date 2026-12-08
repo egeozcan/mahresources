@@ -707,27 +707,6 @@ func TestRelationTypeNameOnlyEditKeepsDescriptionWhenAReadFails(t *testing.T) {
 	}
 }
 
-// failFirstReadOf fails exactly one read of table, the first one made after the
-// returned arm is called, and reports whether it fired. A name-only edit makes the
-// description preservation read before the writer's own lookup, so a one-shot
-// fault lands on the preservation read alone: the writer's later lookup of the
-// same table succeeds, and only the handler's error check can stop the write.
-func failFirstReadOf(t *testing.T, db *gorm.DB, table string, failure error) (arm func(), fired *atomic.Bool) {
-	t.Helper()
-	fired = &atomic.Bool{}
-	var armed atomic.Bool
-	name := fmt.Sprintf("test:fail_first_read_%s", t.Name())
-	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-		if armed.Load() && tx.Statement.Table == table && fired.CompareAndSwap(false, true) {
-			_ = tx.AddError(failure)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
-	return func() { armed.Store(true) }, fired
-}
-
 // postJSONBody sends a real JSON-body request (Content-Type application/json),
 // unlike postForm, whose form body only asks for a JSON answer.
 func postJSONBody(tc *TestContext, target string, payload map[string]any) (code int, body string) {
@@ -740,74 +719,213 @@ func postJSONBody(tc *TestContext, target string, payload map[string]any) (code 
 	return rr.Code, rr.Body.String()
 }
 
-// A name-only edit that cannot read the description it is meant to keep must
-// fail, not write an empty description over the real one.
-func TestNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
+// commitAfterFirstReadOf runs commit once, right after the first read of table made
+// once armed: the point between an edit's read of the row and its write. A writer
+// that carried that read into its UPDATE would restore what commit replaced.
+func commitAfterFirstReadOf(t *testing.T, db *gorm.DB, table string, commit func()) (arm func(), fired *atomic.Bool) {
+	t.Helper()
+	fired = &atomic.Bool{}
+	var armed atomic.Bool
+	name := fmt.Sprintf("test:commit_after_first_read_%s", t.Name())
+	if err := db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && fired.CompareAndSwap(false, true) {
+			commit()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	return func() { armed.Store(true) }, fired
+}
+
+type relEditTarget struct {
+	path, idKey    string
+	id             uint
+	table          string
+	setDescription func(string)
+	stored         func() (name, description string)
+}
+
+func relEditTargets(t *testing.T, tc *TestContext, w *relUX) map[string]relEditTarget {
+	t.Helper()
+	return map[string]relEditTarget{
+		"relationType": {
+			path: "/v1/relationType/edit", idKey: "Id", id: w.worksAt.ID, table: "group_relation_types",
+			setDescription: func(d string) {
+				if err := tc.DB.Model(&models.GroupRelationType{}).Where("id = ?", w.worksAt.ID).Update("description", d).Error; err != nil {
+					t.Error(err)
+				}
+			},
+			stored: func() (string, string) {
+				var rt models.GroupRelationType
+				if err := tc.DB.First(&rt, w.worksAt.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				return rt.Name, rt.Description
+			},
+		},
+		"relation": {
+			path: "/v1/relation", idKey: "ID", id: w.forward.ID, table: "group_relations",
+			setDescription: func(d string) {
+				if err := tc.DB.Model(&models.GroupRelation{}).Where("id = ?", w.forward.ID).Update("description", d).Error; err != nil {
+					t.Error(err)
+				}
+			},
+			stored: func() (string, string) {
+				var r models.GroupRelation
+				if err := tc.DB.First(&r, w.forward.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				return r.Name, r.Description
+			},
+		},
+	}
+}
+
+func sendEdit(tc *TestContext, transport string, target relEditTarget, fields map[string]any) (int, string) {
+	if transport == "json" {
+		payload := map[string]any{target.idKey: target.id}
+		for k, v := range fields {
+			payload[k] = v
+		}
+		return postJSONBody(tc, target.path, payload)
+	}
+	form := url.Values{target.idKey: {fmt.Sprint(target.id)}}
+	for k, v := range fields {
+		form.Set(k, fmt.Sprint(v))
+	}
+	code, _, body := postForm(tc, target.path, "application/json", form)
+	return code, body
+}
+
+// A name-only edit must not write the description at all. A description update
+// that commits after the edit's own read of the row must survive the rename, on
+// both endpoints and both transports.
+func TestNameOnlyEditDoesNotOverwriteAConcurrentDescriptionUpdate(t *testing.T) {
 	for _, entity := range []string{"relationType", "relation"} {
 		for _, transport := range []string{"form", "json"} {
 			t.Run(entity+"/"+transport, func(t *testing.T) {
 				tc := SetupTestEnv(t)
 				w := buildRelUX(t, tc)
+				target := relEditTargets(t, tc, w)[entity]
+				target.setDescription("old text")
 
-				var target, table, idKey string
-				var id uint
-				var readStored func() (name, description string)
-				if entity == "relationType" {
-					target, table, idKey, id = "/v1/relationType/edit", "group_relation_types", "Id", w.worksAt.ID
-					if err := tc.DB.Model(w.worksAt).Update("description", "kept text").Error; err != nil {
-						t.Fatal(err)
-					}
-					readStored = func() (string, string) {
-						var rt models.GroupRelationType
-						if err := tc.DB.First(&rt, id).Error; err != nil {
-							t.Fatal(err)
-						}
-						return rt.Name, rt.Description
-					}
-				} else {
-					target, table, idKey, id = "/v1/relation", "group_relations", "ID", w.forward.ID
-					if err := tc.DB.Model(w.forward).Update("description", "kept text").Error; err != nil {
-						t.Fatal(err)
-					}
-					readStored = func() (string, string) {
-						var r models.GroupRelation
-						if err := tc.DB.First(&r, id).Error; err != nil {
-							t.Fatal(err)
-						}
-						return r.Name, r.Description
-					}
-				}
-				originalName, _ := readStored()
-
-				failure := errors.New("forced preservation read failure")
-				arm, fired := failFirstReadOf(t, tc.DB, table, failure)
+				arm, fired := commitAfterFirstReadOf(t, tc.DB, target.table, func() { target.setDescription("newer text") })
 				arm()
-
-				var code int
-				var body string
-				if transport == "json" {
-					code, body = postJSONBody(tc, target, map[string]any{idKey: id, "Name": "renamed"})
-				} else {
-					code, _, body = postForm(tc, target, "application/json", url.Values{
-						idKey: {fmt.Sprint(id)}, "Name": {"renamed"},
-					})
-				}
-
+				code, body := sendEdit(tc, transport, target, map[string]any{"Name": "renamed"})
 				if !fired.Load() {
-					t.Fatal("the injected read failure never fired: the test would pass for the wrong reason")
+					t.Fatal("the competing write never ran: the test would pass for the wrong reason")
 				}
-				if code != http.StatusInternalServerError {
-					t.Errorf("status = %d, want 500 (body %s)", code, body)
+				if code != http.StatusOK {
+					t.Fatalf("status = %d, body %s", code, body)
 				}
-				var payload map[string]string
-				if err := json.Unmarshal([]byte(body), &payload); err != nil || payload["error"] != failure.Error() {
-					t.Errorf("body = %q, want {\"error\":%q}", body, failure.Error())
+				name, description := target.stored()
+				if name != "renamed" {
+					t.Errorf("name = %q, want renamed", name)
 				}
-				name, description := readStored()
-				if name != originalName || description != "kept text" {
-					t.Errorf("stored row = %q / %q, want %q / %q untouched", name, description, originalName, "kept text")
+				if description != "newer text" {
+					t.Errorf("description = %q, want the concurrent update %q", description, "newer text")
 				}
 			})
 		}
+	}
+}
+
+// An omitted Description is kept; a sent empty one clears it.
+func TestEditKeepsAnOmittedDescriptionAndClearsASentEmptyOne(t *testing.T) {
+	for _, entity := range []string{"relationType", "relation"} {
+		for _, transport := range []string{"form", "json"} {
+			t.Run(entity+"/"+transport, func(t *testing.T) {
+				tc := SetupTestEnv(t)
+				w := buildRelUX(t, tc)
+				target := relEditTargets(t, tc, w)[entity]
+				target.setDescription("kept text")
+
+				if code, body := sendEdit(tc, transport, target, map[string]any{"Name": "renamed"}); code != http.StatusOK {
+					t.Fatalf("name-only edit = %d %s", code, body)
+				}
+				if _, d := target.stored(); d != "kept text" {
+					t.Errorf("omitted description became %q, want kept text", d)
+				}
+				if code, body := sendEdit(tc, transport, target, map[string]any{"Name": "renamed", "Description": ""}); code != http.StatusOK {
+					t.Fatalf("clearing edit = %d %s", code, body)
+				}
+				if _, d := target.stored(); d != "" {
+					t.Errorf("sent empty description left %q, want it cleared", d)
+				}
+			})
+		}
+	}
+}
+
+// A form that posts an empty Name clears a relation's optional name and the detail
+// page shows the unnamed heading; a JSON body without Name keeps it.
+func TestRelationNameClearedByFormKeptWhenOmittedInJSON(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	if err := tc.DB.Model(&models.GroupRelation{}).Where("id = ?", w.forward.ID).Update("name", "since 2019").Error; err != nil {
+		t.Fatal(err)
+	}
+	storedName := func() string {
+		var r models.GroupRelation
+		if err := tc.DB.First(&r, w.forward.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return r.Name
+	}
+
+	if code, body := postJSONBody(tc, "/v1/relation", map[string]any{"ID": w.forward.ID, "Description": "d"}); code != http.StatusOK {
+		t.Fatalf("json edit without Name = %d %s", code, body)
+	}
+	if got := storedName(); got != "since 2019" {
+		t.Fatalf("a JSON body without Name changed the name to %q", got)
+	}
+
+	code, _, body := postForm(tc, "/v1/relation", "text/html", url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {""}, "Description": {"d"},
+	})
+	if code != http.StatusSeeOther && code != http.StatusFound && code != http.StatusOK {
+		t.Fatalf("form edit with an empty Name = %d %s", code, body)
+	}
+	if got := storedName(); got != "" {
+		t.Fatalf("name after a form edit with an empty Name = %q, want it cleared", got)
+	}
+
+	rr := tc.requestWithAccept(http.MethodGet, fmt.Sprintf("/relation?id=%d", w.forward.ID), "text/html", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("detail page = %d", rr.Code)
+	}
+	want := "Relation from Alice Moreau to Acme Robotics"
+	if !strings.Contains(rr.Body.String(), want) {
+		t.Errorf("detail page has no unnamed heading %q", want)
+	}
+}
+
+// "Add relation of this type" needs both categories. The API refuses a type
+// without them, so a legacy row with one null category is written directly.
+func TestAddOfTypeLinkNeedsBothCategories(t *testing.T) {
+	tc := setupAuthEnv(t)
+	w := buildRelUX(t, tc)
+	editor := cmpBearer(t, tc, &application_context.UserInput{Username: "relEditor", Password: "password1", Role: models.RoleEditor})
+	legacy := &models.GroupRelationType{Name: "legacy link", FromCategoryId: &w.person.ID, ToCategoryId: &w.company.ID}
+	if err := tc.DB.Create(legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.DB.Model(&models.GroupRelationType{}).Where("id = ?", legacy.ID).Update("to_category_id", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	page := func(id uint) string {
+		rr := doReq(tc, http.MethodGet, fmt.Sprintf("/relationType?id=%d", id), map[string]string{"Authorization": editor, "Accept": "text/html"}, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+		}
+		return rr.Body.String()
+	}
+	const add = "Add relation of this type"
+	if body := page(legacy.ID); strings.Contains(body, add) || !strings.Contains(body, "(no category)") {
+		t.Errorf("legacy type: has Add link %v, shows (no category) %v", strings.Contains(body, add), strings.Contains(body, "(no category)"))
+	}
+	if body := page(w.worksAt.ID); !strings.Contains(body, add) {
+		t.Error("a complete type lost its Add link")
 	}
 }

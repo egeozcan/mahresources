@@ -47,7 +47,20 @@ func (ctx *MahresourcesContext) relationInScope(relation *models.GroupRelation) 
 	return visible[*relation.FromGroupId] && visible[*relation.ToGroupId]
 }
 
+// EditRelation writes a relation as the plugin and CLI callers always have: the
+// name only when non-empty, the description always (an empty one clears it).
 func (ctx *MahresourcesContext) EditRelation(query query_models.GroupRelationshipQuery) (*models.GroupRelation, error) {
+	if err := ctx.requireEditorRole("editing a relation"); err != nil {
+		return nil, err
+	}
+	return ctx.EditRelationFields(query, query_models.EditedFields{Name: query.Name != "", Description: true})
+}
+
+// EditRelationFields updates only the columns the caller sent. An omitted field is
+// left out of the UPDATE rather than rewritten from a value read earlier, so a
+// competing change to it that commits first is not undone. A sent empty Name
+// clears the name; a sent empty Description clears the description.
+func (ctx *MahresourcesContext) EditRelationFields(query query_models.GroupRelationshipQuery, sent query_models.EditedFields) (*models.GroupRelation, error) {
 	if err := ctx.requireEditorRole("editing a relation"); err != nil {
 		return nil, err
 	}
@@ -65,13 +78,19 @@ func (ctx *MahresourcesContext) EditRelation(query query_models.GroupRelationshi
 		return nil, gorm.ErrRecordNotFound
 	}
 
-	if query.Name != "" {
+	updates := map[string]any{}
+	if sent.Name {
+		updates["name"] = query.Name
 		relation.Name = query.Name
 	}
-	relation.Description = query.Description
-
-	if err := ctx.db.Save(relation).Error; err != nil {
-		return nil, err
+	if sent.Description {
+		updates["description"] = query.Description
+		relation.Description = query.Description
+	}
+	if len(updates) > 0 {
+		if err := ctx.db.Model(&models.GroupRelation{}).Where("id = ?", relation.ID).Updates(updates).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	ctx.Logger().Info(models.LogActionUpdate, "relation", &relation.ID, relation.Name, "Updated relation", nil)
@@ -247,37 +266,6 @@ func (ctx *MahresourcesContext) getRelation(id uint, query *gorm.DB) (*models.Gr
 	return &relation, nil
 }
 
-// GetRelationDescription reads only the description of a relation, for the
-// partial-update path that keeps it when the caller omitted it. It runs the same
-// scope check as GetRelation (both endpoints visible, else not found) without the
-// association preloads the caller would not use.
-func (ctx *MahresourcesContext) GetRelationDescription(id uint) (string, error) {
-	var relation models.GroupRelation
-	if err := ctx.db.Select("id", "description", "from_group_id", "to_group_id").First(&relation, id).Error; err != nil {
-		return "", err
-	}
-	if ctx.isScopedPrincipal() {
-		fromVisible := relation.FromGroupId != nil && ctx.GroupVisible(*relation.FromGroupId)
-		toVisible := relation.ToGroupId != nil && ctx.GroupVisible(*relation.ToGroupId)
-		if !fromVisible || !toVisible {
-			return "", gorm.ErrRecordNotFound
-		}
-	}
-	return relation.Description, nil
-}
-
-// GetRelationTypeDescription reads only the description of a relation type, for
-// the partial-update path that keeps it when the caller omitted it. It carries
-// none of GetRelationType's preloads, so a fault in a display-only preload cannot
-// fail the read that a write depends on.
-func (ctx *MahresourcesContext) GetRelationTypeDescription(id uint) (string, error) {
-	var relationType models.GroupRelationType
-	if err := ctx.db.Select("id", "description").First(&relationType, id).Error; err != nil {
-		return "", err
-	}
-	return relationType.Description, nil
-}
-
 func (ctx *MahresourcesContext) GetRelationType(id uint) (*models.GroupRelationType, error) {
 	var relationType models.GroupRelationType
 	err := ctx.db.Preload(clause.Associations, pageLimit).First(&relationType, id).Error
@@ -398,7 +386,19 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 	return &relationType, err
 }
 
+// EditRelationType writes a relation type as the plugin and CLI callers always
+// have: the description always (an empty one clears it).
 func (ctx *MahresourcesContext) EditRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error) {
+	if err := ctx.requireEditorRole("editing a relation type"); err != nil {
+		return nil, err
+	}
+	return ctx.EditRelationTypeFields(query, query_models.EditedFields{Name: true, Description: true})
+}
+
+// EditRelationTypeFields updates only the columns the caller sent: an omitted
+// Description is left out of the UPDATE, so a competing change to it that commits
+// first is not undone. A name is only ever applied when non-empty, sent or not.
+func (ctx *MahresourcesContext) EditRelationTypeFields(query *query_models.RelationshipTypeEditorQuery, sent query_models.EditedFields) (*models.GroupRelationType, error) {
 	if err := ctx.requireEditorRole("editing a relation type"); err != nil {
 		return nil, err
 	}
@@ -410,65 +410,81 @@ func (ctx *MahresourcesContext) EditRelationType(query *query_models.Relationshi
 
 	var relationType = models.GroupRelationType{}
 
-	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&relationType, query.Id).Error; err != nil {
-			return err
-		}
-
-		if query.Name != "" {
-			relationType.Name = query.Name
-		}
-		relationType.Description = query.Description
-		if query.FromCategory != 0 {
-			relationType.FromCategoryId = &query.FromCategory
-		}
-		if query.ToCategory != 0 {
-			relationType.ToCategoryId = &query.ToCategory
-		}
-
-		// Enforce self-referential invariant: FromCategory must equal ToCategory
-		if relationType.BackRelationId != nil && *relationType.BackRelationId == relationType.ID {
-			if relationType.FromCategoryId != nil && relationType.ToCategoryId != nil &&
-				*relationType.FromCategoryId != *relationType.ToCategoryId {
-				return errors.New("self-referential relation types require FromCategory == ToCategory")
-			}
-		}
-
-		// Delete GroupRelation records whose groups no longer match the updated category constraints
-		if query.FromCategory != 0 {
-			if err := tx.Where("relation_type_id = ? AND from_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
-				relationType.ID, query.FromCategory).Delete(&models.GroupRelation{}).Error; err != nil {
+	// Retried on lock contention: the transaction reads the row first, so on SQLite
+	// a commit landing before its write fails promoting it (SQLITE_BUSY_SNAPSHOT
+	// never reaches the busy handler); a retry re-reads and writes only its fields.
+	err := retryOnLockContention(relationWriteAttempts, func() error {
+		relationType = models.GroupRelationType{}
+		return ctx.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.First(&relationType, query.Id).Error; err != nil {
 				return err
 			}
-		}
-		if query.ToCategory != 0 {
-			if err := tx.Where("relation_type_id = ? AND to_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
-				relationType.ID, query.ToCategory).Delete(&models.GroupRelation{}).Error; err != nil {
-				return err
-			}
-		}
 
-		// Also clean up back-relation records if this type has a back-relation
-		if relationType.BackRelationId != nil {
+			updates := map[string]any{}
+			if sent.Name && query.Name != "" {
+				relationType.Name = query.Name
+				updates["name"] = query.Name
+			}
+			if sent.Description {
+				relationType.Description = query.Description
+				updates["description"] = query.Description
+			}
 			if query.FromCategory != 0 {
-				// Forward relations with wrong from_group category were deleted.
-				// Their back-relations have those same groups as to_group.
-				if err := tx.Where("relation_type_id = ? AND to_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
-					*relationType.BackRelationId, query.FromCategory).Delete(&models.GroupRelation{}).Error; err != nil {
+				relationType.FromCategoryId = &query.FromCategory
+				updates["from_category_id"] = query.FromCategory
+			}
+			if query.ToCategory != 0 {
+				relationType.ToCategoryId = &query.ToCategory
+				updates["to_category_id"] = query.ToCategory
+			}
+
+			// Enforce self-referential invariant: FromCategory must equal ToCategory
+			if relationType.BackRelationId != nil && *relationType.BackRelationId == relationType.ID {
+				if relationType.FromCategoryId != nil && relationType.ToCategoryId != nil &&
+					*relationType.FromCategoryId != *relationType.ToCategoryId {
+					return errors.New("self-referential relation types require FromCategory == ToCategory")
+				}
+			}
+
+			// Delete GroupRelation records whose groups no longer match the updated category constraints
+			if query.FromCategory != 0 {
+				if err := tx.Where("relation_type_id = ? AND from_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
+					relationType.ID, query.FromCategory).Delete(&models.GroupRelation{}).Error; err != nil {
 					return err
 				}
 			}
 			if query.ToCategory != 0 {
-				// Forward relations with wrong to_group category were deleted.
-				// Their back-relations have those same groups as from_group.
-				if err := tx.Where("relation_type_id = ? AND from_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
-					*relationType.BackRelationId, query.ToCategory).Delete(&models.GroupRelation{}).Error; err != nil {
+				if err := tx.Where("relation_type_id = ? AND to_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
+					relationType.ID, query.ToCategory).Delete(&models.GroupRelation{}).Error; err != nil {
 					return err
 				}
 			}
-		}
 
-		return tx.Save(&relationType).Error
+			// Also clean up back-relation records if this type has a back-relation
+			if relationType.BackRelationId != nil {
+				if query.FromCategory != 0 {
+					// Forward relations with wrong from_group category were deleted.
+					// Their back-relations have those same groups as to_group.
+					if err := tx.Where("relation_type_id = ? AND to_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
+						*relationType.BackRelationId, query.FromCategory).Delete(&models.GroupRelation{}).Error; err != nil {
+						return err
+					}
+				}
+				if query.ToCategory != 0 {
+					// Forward relations with wrong to_group category were deleted.
+					// Their back-relations have those same groups as from_group.
+					if err := tx.Where("relation_type_id = ? AND from_group_id IN (SELECT id FROM groups WHERE category_id IS NULL OR category_id != ?)",
+						*relationType.BackRelationId, query.ToCategory).Delete(&models.GroupRelation{}).Error; err != nil {
+						return err
+					}
+				}
+			}
+
+			if len(updates) == 0 {
+				return nil
+			}
+			return tx.Model(&models.GroupRelationType{}).Where("id = ?", relationType.ID).Updates(updates).Error
+		})
 	})
 
 	if err == nil {

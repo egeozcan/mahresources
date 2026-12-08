@@ -42,7 +42,7 @@
                 {# max-h-full of the overlay's padded box: a long user-authored name (a relation type, a group) scrolls inside #}
                 {# this block while the buttons below stay in view. wrap-anywhere lets an unbroken token break. #}
                 {# data-confirm-scroll: _mount makes this a labelled, focusable region only while it overflows, so a keyboard reader can scroll the whole message; a short message adds no tab stop. #}
-                <div data-confirm-scroll class="px-5 pt-5 pb-3 min-h-0 overflow-y-auto wrap-anywhere focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-stone-600">
+                <div data-confirm-scroll class="px-5 pt-5 pb-3 min-h-0 overflow-y-auto wrap-anywhere focus:outline-hidden focus:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-stone-600">
                     <h2 id="confirm-dialog-title" class="text-lg font-medium font-mono text-stone-900"
                         x-text="$store.confirmDialog.title"></h2>
                     <p id="confirm-dialog-message" class="mt-2 text-sm text-stone-700"

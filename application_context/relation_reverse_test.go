@@ -471,42 +471,6 @@ func TestGetRelationTypesWithShape(t *testing.T) {
 	}
 }
 
-func TestGetRelationDescription(t *testing.T) {
-	ctx := createTestContextWithPlugins(t, t.TempDir())
-	w := newReverseWorld(t, ctx)
-	forward := w.edge(t, w.alice, w.acme, w.worksAt)
-	if err := ctx.db.Model(forward).Update("description", "kept text").Error; err != nil {
-		t.Fatal(err)
-	}
-
-	c := countStatements(t, ctx.db)
-	got, err := ctx.GetRelationDescription(forward.ID)
-	if err != nil || got != "kept text" {
-		t.Fatalf("got %q, %v", got, err)
-	}
-	if c.n("group_relations") != 1 || c.n("group_relation_types") != 0 || c.n("groups") != 0 {
-		t.Errorf("statements: relations=%d types=%d groups=%d, want 1/0/0",
-			c.n("group_relations"), c.n("group_relation_types"), c.n("groups"))
-	}
-	if _, err := ctx.GetRelationDescription(999999); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Errorf("missing relation: %v", err)
-	}
-
-	// A scoped principal gets not-found for a relation with an endpoint outside
-	// its subtree, exactly as GetRelation does.
-	scope := &models.Group{Name: "desc-scope"}
-	if err := ctx.db.Create(scope).Error; err != nil {
-		t.Fatal(err)
-	}
-	principal := accountPrincipal(t, ctx, "desc-scoped", models.RoleEditor, &scope.ID)
-	if _, err := ctx.WithPrincipal(principal).GetRelationDescription(forward.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Errorf("scoped read of an out-of-scope relation: %v, want not found", err)
-	}
-	if _, err := ctx.WithPrincipal(principal).GetRelation(forward.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Errorf("control: GetRelation scoped: %v", err)
-	}
-}
-
 // PatchGroupRelation preserves what it was not given with GetRelation, so that
 // reader must not read the categories table: a fault in a display-only preload
 // would fail a name-only patch that never shows a category. GetRelationForDisplay

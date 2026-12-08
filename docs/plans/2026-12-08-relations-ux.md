@@ -203,7 +203,10 @@ as today (out of scope, above).
   `<summary>` into view. It moves no focus and installs no listeners. Scrolling and focus are the
   browser's native fragment navigation: it scrolls to the target unless the user already
   scrolled, applies `:target`, and makes the target the sequential focus navigation starting
-  point, so Tab continues from the edited row. (Rounds 1, 4 and 5 of the code review each found a
+  point, so Tab continues from the edited row. A browser can still apply its own pending fragment
+  scroll later in the load (WebKit does so after the bundle when the user scrolled away first);
+  that is native behaviour the app does not control, and the E2E suite has no WebKit project.
+  (Rounds 1, 4 and 5 of the code review each found a
   way a load-time scripted focus move overrode the user; v8's `x-init` design was dropped for
   this one.) `:target` rows get an amber 2px outline (forced colours keep outlines) and
   `scroll-margin-top`; no animation. After deleting the last relation the panel opens on its
@@ -229,10 +232,10 @@ as today (out of scope, above).
 | Surface | Change |
 |---|---|
 | Group panel | none |
-| Detail, edit | `GetRelation` also preloads `FromGroup.Category`, `ToGroup.Category`, `RelationType.FromCategory`, `RelationType.ToCategory`; `GetRelationReverses` for the reverse row |
+| Detail, edit | a display-only reader `GetRelationForDisplay` preloads `FromGroup.Category`, `ToGroup.Category`, `RelationType.FromCategory`, `RelationType.ToCategory` for the template providers; `GetRelation` keeps its base preloads, so REST, CLI and plugin reads do not pay for them; `GetRelationReverses` for the reverse row |
 | `/relations` | `GetRelations` also preloads `RelationType.BackRelation`; one `GetRelationReverses` call per page |
 | Type list | new `GetRelationTypesWithShape(offset, limit, query)`: the same scope, plus `FromCategory`, `ToCategory`, `BackRelation`; used only by the template provider, so `/v1/relationTypes` is unchanged |
-| Type detail | `GetRelationType` already loads its direct associations; it also preloads `BackRelation.FromCategory`, `BackRelation.ToCategory`. Counts via a new `GetRelationTypeCounts(typeIDs []uint) (map[uint]int64, bool, error)`: when `isScopedPrincipal()` is true it returns `ok=false` without querying (so no subtree bind list, which `GetRelationsCount`'s `scopeRelationQuery` would add twice); otherwise one `SELECT relation_type_id, COUNT(*) … WHERE relation_type_id IN ? GROUP BY relation_type_id` for the type and, when different, its reverse type. A type-leading index `idx__group_relations__relation_type_id` joins `relationIncomingIndexes` in `models/supplemental_indexes.go` (`unique_rel` leads with `from_group_id`), so it is built the same way as `idx__group_relations__to_group_id`: at startup on SQLite, and concurrently on its own connection after startup on Postgres. The count is correct before the index exists, only slower |
+| Type detail | a display-only reader `GetRelationTypeForDisplay` adds `BackRelation.FromCategory`, `BackRelation.ToCategory` to the direct associations `GetRelationType` loads; `GetRelationType` is unchanged. Counts via a new `GetRelationTypeCounts(typeIDs []uint) (map[uint]int64, bool, error)`: when `isScopedPrincipal()` is true it returns `ok=false` without querying (so no subtree bind list, which `GetRelationsCount`'s `scopeRelationQuery` would add twice); otherwise one `SELECT relation_type_id, COUNT(*) … WHERE relation_type_id IN ? GROUP BY relation_type_id` for the type and, when different, its reverse type. A type-leading index `idx__group_relations__relation_type_id` joins `relationIncomingIndexes` in `models/supplemental_indexes.go` (`unique_rel` leads with `from_group_id`), so it is built the same way as `idx__group_relations__to_group_id`: at startup on SQLite, and concurrently on its own connection after startup on Postgres. The count is correct before the index exists, only slower |
 
 New provider readers go on the narrow `RelationPageContext` interface
 (`template_context_providers/context_interfaces.go`), not the API contracts.
@@ -536,8 +539,10 @@ Create Relation
       edit (context line, reverse note, Edit reverse only for editors);
       every row control's accessible name starts with its visible text; the delete confirm dialog
       shows a name containing `{count}` and an emoji literally;
-      the focus target after Add, Edit, last-row Delete and a missing `#relation-<id>` is asserted
-      through `document.activeElement`;
+      the return after Add, Edit, last-row Delete and a missing `#relation-<id>` is asserted as R6
+      describes: the panel is open, the target matches `:target` and is in view (the `<summary>`
+      for a missing row), and Tab lands inside the target row; no test expects a scripted focus
+      move;
       detail (sentence h2, heading order, sidebar reverse row and the no-reverse text);
       list (rows, paired lines, actions return to the same filtered page; deleting the only row on
       the last page of a filter returns to the previous page with filters; deleting the only match
@@ -631,8 +636,8 @@ Create Relation
 
 A separate plan, in this order: type options decorated with their categories; client-side stale
 Type detection after a group changes; the live create preview; post-action notices (today the
-return focus and `:target` outline are the only feedback after Edit, by intent); hiding title-bar
-Edit/Delete from roles that cannot use them; relation counts on type list cards.
+native fragment return and the `:target` outline are the only feedback after Edit, by intent);
+hiding title-bar Edit/Delete from roles that cannot use them; relation counts on type list cards.
 
 ## Review log
 

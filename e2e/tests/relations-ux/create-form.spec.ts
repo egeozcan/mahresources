@@ -84,6 +84,20 @@ test.describe('Create relation form', () => {
     await expect(form.locator('input[type="hidden"][name="RelationSideTo"]')).toHaveValue('1');
   });
 
+  test('a rejected submit with Type empty puts the error id first in the Type description', async ({ page }) => {
+    await page.goto(`/relation/new?FromGroupId=${s.alice}&ToGroupId=${s.acme}`);
+    const type = page.getByRole('combobox', { name: 'Type', exact: true });
+    const id = await type.getAttribute('id');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(type).toHaveAttribute('aria-invalid', 'true');
+    const error = page.locator(`#${id}-error`);
+    await expect(error).toBeVisible();
+    await expect(error).not.toBeEmpty();
+    await expect(type).toHaveAttribute('aria-describedby', `${id}-error ${id}-required ${id}-help`);
+    await expect(page.locator(`#${id}-required`)).toHaveCount(1);
+    await expect(page.locator(`#${id}-help`)).toHaveCount(1);
+  });
+
   test('picking a From group narrows Type; removing it widens Type again', async ({ page }) => {
     await page.goto('/relation/new');
     const both = await listed(page, 'Type', `rux-f`);
