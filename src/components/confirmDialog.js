@@ -78,7 +78,7 @@ export function registerConfirmDialogStore(Alpine) {
          * of a bug here must be that nothing happens, never that something is
          * destroyed without being confirmed.
          */
-        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null } = {}) {
+        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null, opener = null } = {}) {
             if (this.isOpen) return Promise.resolve(false);
 
             this.destructive = destructive !== false;
@@ -93,7 +93,11 @@ export function registerConfirmDialogStore(Alpine) {
             // not from a click, so `captureTrigger` has no `currentTarget` to read.
             // After a click on a submit button that button is the active element,
             // which is exactly the control to come back to.
-            this._opener = focusedElement();
+            //
+            // An explicit `opener` wins: WebKit does not focus a button on a
+            // pointer click, so the active element is <body> there and Cancel
+            // would strand focus. A submit handler passes SubmitEvent.submitter.
+            this._opener = opener?.nodeType === 1 ? opener : focusedElement();
             this._fallback = fallbackFocus;
             this.isOpen = true;
 

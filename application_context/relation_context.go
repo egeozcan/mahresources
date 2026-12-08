@@ -213,14 +213,25 @@ func relationEndpoints(db *gorm.DB, fromGroupId, toGroupId, relationTypeId uint,
 }
 
 func (ctx *MahresourcesContext) GetRelation(id uint) (*models.GroupRelation, error) {
-	var relation models.GroupRelation
+	return ctx.getRelation(id, ctx.db.Preload(clause.Associations, pageLimit))
+}
 
-	if err := ctx.db.Preload(clause.Associations, pageLimit).
+// GetRelationForDisplay is GetRelation plus the categories the relation pages
+// show: each endpoint group's category and the type's from/to categories. It is
+// a separate reader so GetRelation, which plugin patches and other writers call,
+// does not run display-only queries a fault in could fail a write.
+func (ctx *MahresourcesContext) GetRelationForDisplay(id uint) (*models.GroupRelation, error) {
+	return ctx.getRelation(id, ctx.db.Preload(clause.Associations, pageLimit).
 		Preload("FromGroup.Category").
 		Preload("ToGroup.Category").
 		Preload("RelationType.FromCategory").
-		Preload("RelationType.ToCategory").
-		First(&relation, id).Error; err != nil {
+		Preload("RelationType.ToCategory"))
+}
+
+func (ctx *MahresourcesContext) getRelation(id uint, query *gorm.DB) (*models.GroupRelation, error) {
+	var relation models.GroupRelation
+
+	if err := query.First(&relation, id).Error; err != nil {
 		return nil, err
 	}
 	// group_relations is not owner-scoped, so a scoped principal could otherwise
@@ -268,6 +279,16 @@ func (ctx *MahresourcesContext) GetRelationTypeDescription(id uint) (string, err
 }
 
 func (ctx *MahresourcesContext) GetRelationType(id uint) (*models.GroupRelationType, error) {
+	var relationType models.GroupRelationType
+	err := ctx.db.Preload(clause.Associations, pageLimit).First(&relationType, id).Error
+
+	return &relationType, err
+}
+
+// GetRelationTypeForDisplay is GetRelationType plus the categories of the reverse
+// type, which the relation-type pages show. A separate reader for the same reason
+// as GetRelationForDisplay: writers keep the narrower GetRelationType.
+func (ctx *MahresourcesContext) GetRelationTypeForDisplay(id uint) (*models.GroupRelationType, error) {
 	var relationType models.GroupRelationType
 	err := ctx.db.Preload(clause.Associations, pageLimit).
 		Preload("BackRelation.FromCategory").

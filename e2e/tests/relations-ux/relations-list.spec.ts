@@ -5,7 +5,7 @@
  */
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, dismissConfirm } from '../../helpers/confirm-dialog';
-import { seedAlice, expectNamesStartWithVisibleText, editRelationText, reverseRowId, expectFocusRingUnclipped, expectActionable, setShowDescriptions, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, expectNamesStartWithVisibleText, editRelationText, reverseRowId, expectFocusRingUnclipped, expectActionable, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, type AliceSeed } from '../../helpers/relations-ux';
 
 const row = (page: import('@playwright/test').Page, id: number) =>
   page.locator('ul.relation-list > li.relation-row').filter({ has: page.locator(`a[href="/relation?id=${id}"]`) }).first();
@@ -86,6 +86,48 @@ test.describe('Relations list', () => {
     await expect(page.locator('ul.relation-list > li')).toHaveCount(2);
   });
 
+  test('row Delete is disabled until the bundle attaches: a click before it deletes nothing, Shift bypasses after it', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const release = await holdMainBundle(page);
+    await page.goto(`/relations?FromGroupId=${x.alice}`, { waitUntil: 'commit' });
+    const del = row(page, x.rel.worksAt).locator('input[type="submit"]');
+    await expect(del).toBeVisible();
+    await expect(del).toBeDisabled();
+    await expect(del).toHaveValue('Delete');
+    expect(Number(await del.evaluate((e) => getComputedStyle(e).opacity))).toBeGreaterThanOrEqual(0.5);
+    await pressAtCentre(page, del);
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(new RegExp(`/relations\\?FromGroupId=${x.alice}$`));
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    const listed = ((await (await page.request.get(`/relations.json?FromGroupId=${x.alice}`)).json()).relations as Array<{ ID: number }>).map((r) => r.ID);
+    expect(listed).toContain(x.rel.worksAt);
+    expect(reverse).toBeGreaterThan(0);
+    release();
+    await expect(del).toBeEnabled();
+    // confirmAction tracks Shift through document keydown. The key event is dispatched rather
+    // than pressed: a real Shift held during a mouse click makes the browser open the
+    // submission in a new window, which is the browser's behaviour and not the bypass.
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })));
+    await del.click();
+    await expect(row(page, x.rel.worksAt)).toHaveCount(0);
+    await expect(page.locator('[role="alertdialog"]')).toBeHidden();
+  });
+
+  test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+    test('row Delete stays disabled and a click deletes nothing', async ({ page, apiClient }) => {
+      const x = await seedAlice(apiClient);
+      await page.goto(`/relations?FromGroupId=${x.alice}`);
+      const del = row(page, x.rel.worksAt).locator('input[type="submit"]');
+      await expect(del).toBeDisabled();
+      await pressAtCentre(page, del);
+      await page.waitForTimeout(500);
+      await expect(page).toHaveURL(new RegExp(`/relations\\?FromGroupId=${x.alice}$`));
+      const listed = ((await (await page.request.get(`/relations.json?FromGroupId=${x.alice}`)).json()).relations as Array<{ ID: number }>).map((r) => r.ID);
+      expect(listed).toContain(x.rel.worksAt);
+    });
+  });
+
   test('deleting the only row on the last page goes to the previous page with the filter kept', async ({ page, apiClient }) => {
     const stamp = Date.now();
     const cat = (await apiClient.createCategory(`RUX Page ${stamp}`)).ID;
@@ -130,6 +172,10 @@ test.describe('Relations list', () => {
     await expect(link).toHaveAttribute('href', `/relation?id=${reverse}`);
     await expect(row(page, x.rel.worksAt).locator('.relation-row__reverse-text')).toBeVisible();
     await expect(row(page, x.rel.worksAt).locator('.relation-row__reverse-text')).toContainText('Full time', { useInnerText: true });
+    // The linked label is a 24px-high target at 320px (WCAG 2.5.8), outside the text clamp.
+    await page.setViewportSize({ width: 320, height: 800 });
+    const box = (await link.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(24);
   });
 
   test('the paired line keeps its preview and tooltip in step with the descriptions setting, and strips [comment]', async ({ page, apiClient }) => {
@@ -140,6 +186,7 @@ test.describe('Relations list', () => {
     const text = row(page, x.rel.worksAt).locator('.relation-row__reverse-text');
     await expect(text).toContainText('Employment', { useInnerText: true });
     await expect(text).toContainText('Visible', { useInnerText: true });
+    await expectTextPainted(text, 'Visible');
     await expect(text).not.toContainText('hidden note', { useInnerText: true });
     await expect(text).toHaveAttribute('title', 'Employment: Visible part');
     await setShowDescriptions(page, false);
@@ -147,6 +194,8 @@ test.describe('Relations list', () => {
     await expect(text).toContainText('Employment', { useInnerText: true });
     await expect(text).toHaveAttribute('title', 'Employment');
     await setShowDescriptions(page, true);
+    await expect(text).toContainText('Visible', { useInnerText: true });
+    await expectTextPainted(text, 'Visible');
     await expect(text).toHaveAttribute('title', 'Employment: Visible part');
   });
 
@@ -198,30 +247,7 @@ test.describe('Relations list', () => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`/relations?FromGroupId=${s.alice}`);
     const list = page.locator('ul.relation-list');
-    const first = list.locator('> li').first();
-    await expect(first).toBeVisible();
-    const measure = async () => first.evaluate((li) => {
-      const r = (e: Element) => e.getBoundingClientRect();
-      const main = li.querySelector('.relation-row__main')!;
-      const controls = li.querySelector('.relation-row__controls')!;
-      const buttons = Array.from(li.querySelectorAll('.relation-row__action, input[type="submit"]')).map((b) => ({ w: r(b).width, h: r(b).height }));
-      return { mainBottom: r(main).bottom, mainTop: r(main).top, controlsTop: r(controls).top, buttons };
-    });
-    // Widths on both sides of the 32rem switch, including the 28rem-32rem band the old rule missed.
-    for (const rem of [20, 28.5, 31.5]) {
-      await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
-      const m = await measure();
-      expect(m.controlsTop, `${rem}rem: controls under the content`).toBeGreaterThanOrEqual(m.mainBottom - 1);
-      expect(m.buttons.length).toBeGreaterThanOrEqual(3);
-      for (const b of m.buttons) expect(b.h, `${rem}rem: 44px tall`).toBeGreaterThanOrEqual(44);
-      const widths = m.buttons.map((b) => b.w);
-      expect(Math.max(...widths) - Math.min(...widths), `${rem}rem: equal widths ${widths}`).toBeLessThanOrEqual(1);
-    }
-    for (const rem of [32.5, 40]) {
-      await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
-      const m = await measure();
-      expect(m.controlsTop, `${rem}rem: controls beside the content, not wrapped`).toBeLessThan(m.mainBottom - 1);
-    }
+    await expectControlsBreakpoint(list);
   });
 
   test('short link labels are 24x24px targets (A, B, n)', async ({ page, apiClient }) => {

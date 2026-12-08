@@ -204,3 +204,81 @@ export async function overflowingBoxes(page: Page, rootSelector = 'body'): Promi
     return out;
   }, rootSelector);
 }
+
+
+/**
+ * Hold the JS bundle (main.js) until the returned function is called, so a page
+ * is parsed and painted with no Alpine, no confirmAction and no dialog store.
+ */
+export async function holdMainBundle(page: Page): Promise<() => void> {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/public/dist/main.js*', async (route) => { await held; await route.continue(); });
+  return release;
+}
+
+/** Click the middle of a control with the mouse, whatever its state: a disabled control must swallow the click. */
+export async function pressAtCentre(page: Page, control: Locator): Promise<void> {
+  const box = (await control.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+/**
+ * The text node containing `needle` inside `el` is painted: its Range has a
+ * real size and lies inside the element's own (clipping) box. A wrapper can be
+ * visible, and the text still fully clipped away.
+ */
+export async function expectTextPainted(el: Locator, needle: string): Promise<void> {
+  const m = await el.evaluate((root, n) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if ((node.textContent ?? '').includes(n)) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const t = range.getBoundingClientRect();
+        const c = root.getBoundingClientRect();
+        return { found: true, w: t.width, h: t.height, dl: t.left - c.left, dt: t.top - c.top, dr: c.right - t.right, db: c.bottom - t.bottom };
+      }
+    }
+    return { found: false } as const;
+  }, needle);
+  expect(m.found, `a text node containing "${needle}"`).toBe(true);
+  if (!m.found) return;
+  expect(m.w, `"${needle}" has width`).toBeGreaterThan(0);
+  expect(m.h, `"${needle}" has height`).toBeGreaterThan(0);
+  for (const [side, d] of [['left', m.dl], ['top', m.dt], ['right', m.dr], ['bottom', m.db]] as const) {
+    expect(d, `"${needle}" fits inside the clamp on the ${side}`).toBeGreaterThanOrEqual(-0.5);
+  }
+}
+
+/**
+ * Row controls on both sides of the 32rem container switch: stacked as equal-width
+ * 44px targets under the content below it, beside the content above it.
+ * `list` is the ul.relation-list (the container) of either surface.
+ */
+export async function expectControlsBreakpoint(list: Locator): Promise<void> {
+  const first = list.locator('> li').first();
+  await expect(first).toBeVisible();
+  const measure = async () => first.evaluate((li) => {
+    const r = (e: Element) => e.getBoundingClientRect();
+    const main = li.querySelector('.relation-row__main')!;
+    const controls = li.querySelector('.relation-row__controls')!;
+    const buttons = Array.from(li.querySelectorAll('.relation-row__action, input[type="submit"]')).map((b) => ({ w: r(b).width, h: r(b).height }));
+    return { mainBottom: r(main).bottom, controlsTop: r(controls).top, buttons };
+  });
+  for (const rem of [20, 28.5, 31.5]) {
+    await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
+    const m = await measure();
+    expect(m.controlsTop, `${rem}rem: controls under the content`).toBeGreaterThanOrEqual(m.mainBottom - 1);
+    expect(m.buttons.length).toBeGreaterThanOrEqual(3);
+    for (const b of m.buttons) expect(b.h, `${rem}rem: 44px tall`).toBeGreaterThanOrEqual(44);
+    const widths = m.buttons.map((b) => b.w);
+    expect(Math.max(...widths) - Math.min(...widths), `${rem}rem: equal widths ${widths}`).toBeLessThanOrEqual(1);
+  }
+  for (const rem of [32.5, 40]) {
+    await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
+    const m = await measure();
+    expect(m.controlsTop, `${rem}rem: controls beside the content, not wrapped`).toBeLessThan(m.mainBottom - 1);
+  }
+}

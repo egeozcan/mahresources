@@ -47,6 +47,7 @@ let currentSelectionSize = 0;
 // Module scope, because installAlpine closes over it and is defined outside the
 // describe block.
 let confirmSpy: ReturnType<typeof vi.fn>;
+let lastAskOptions: Record<string, unknown> | undefined;
 
 /**
  * Install the two stores the component reads: bulkSelection for {count}/{s}, and
@@ -62,7 +63,7 @@ function installAlpine(size: number) {
                 return { selectedIds: new Set(Array.from({ length: currentSelectionSize }, (_, i) => i + 1)) };
             }
             if (name === 'confirmDialog') {
-                return { ask: (message: string) => confirmSpy(message) };
+                return { ask: (message: string, options?: Record<string, unknown>) => { lastAskOptions = options; return confirmSpy(message); } };
             }
             return undefined;
         },
@@ -236,5 +237,27 @@ describe('confirmAction message handling', () => {
             await c.events['@submit'].call(c, submitEvent(form));
             expect(confirmSpy).toHaveBeenLastCalledWith('Are you sure you want to delete?');
         }
+    });
+
+    test('the submit event\'s submitter is passed as the dialog opener; a submit without one passes null', async () => {
+        const form = fakeForm();
+        const c = mountOn(confirmAction({ literal: true }), form);
+        const submitter = { nodeType: 1 };
+        await c.events['@submit'].call(c, { ...submitEvent(form), submitter });
+        expect(lastAskOptions?.opener).toBe(submitter);
+
+        await c.events['@submit'].call(c, submitEvent(form));
+        expect(lastAskOptions?.opener).toBeNull();
+    });
+
+    test('init enables a control rendered disabled until the handler exists, and leaves other disabled controls alone', () => {
+        const pending = { disabled: true, removeAttribute: vi.fn() };
+        const form = fakeForm() as unknown as { querySelectorAll: (s: string) => unknown[] };
+        const seen: string[] = [];
+        form.querySelectorAll = (sel: string) => { seen.push(sel); return [pending]; };
+        mountOn(confirmAction({ literal: true }), form as unknown as HTMLFormElement);
+        expect(seen).toEqual(['[data-enable-on-confirm-init]']);
+        expect(pending.disabled).toBe(false);
+        expect(pending.removeAttribute).toHaveBeenCalledWith('data-enable-on-confirm-init');
     });
 });

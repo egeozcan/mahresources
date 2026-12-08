@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -706,70 +707,107 @@ func TestRelationTypeNameOnlyEditKeepsDescriptionWhenAReadFails(t *testing.T) {
 	}
 }
 
-func TestRelationTypeNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
-	tc := SetupTestEnv(t)
-	w := buildRelUX(t, tc)
-	if err := tc.DB.Model(w.worksAt).Update("description", "kept text").Error; err != nil {
-		t.Fatal(err)
-	}
-	name := "test:fail_relation_type_read"
-	armed := &atomic.Bool{}
-	if err := tc.DB.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-		if armed.Load() && tx.Statement.Table == "group_relation_types" {
-			_ = tx.AddError(errors.New("forced relation type read failure"))
+// failFirstReadOf fails exactly one read of table, the first one made after the
+// returned arm is called, and reports whether it fired. A name-only edit makes the
+// description preservation read before the writer's own lookup, so a one-shot
+// fault lands on the preservation read alone: the writer's later lookup of the
+// same table succeeds, and only the handler's error check can stop the write.
+func failFirstReadOf(t *testing.T, db *gorm.DB, table string, failure error) (arm func(), fired *atomic.Bool) {
+	t.Helper()
+	fired = &atomic.Bool{}
+	var armed atomic.Bool
+	name := fmt.Sprintf("test:fail_first_read_%s", t.Name())
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == table && fired.CompareAndSwap(false, true) {
+			_ = tx.AddError(failure)
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
-	armed.Store(true)
-
-	code, _, _ := postForm(tc, "/v1/relationType/edit", "application/json", url.Values{
-		"Id": {fmt.Sprint(w.worksAt.ID)}, "Name": {"works for"},
-	})
-	armed.Store(false)
-	if code == http.StatusOK {
-		t.Errorf("edit succeeded although the preservation read failed")
-	}
-	var rt models.GroupRelationType
-	if err := tc.DB.First(&rt, w.worksAt.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if rt.Description != "kept text" || rt.Name != "works at" {
-		t.Errorf("stored row = %q / %q, want it untouched", rt.Name, rt.Description)
-	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	return func() { armed.Store(true) }, fired
 }
 
-func TestRelationNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
-	tc := SetupTestEnv(t)
-	w := buildRelUX(t, tc)
-	if err := tc.DB.Model(w.forward).Update("description", "kept text").Error; err != nil {
-		t.Fatal(err)
-	}
-	name := "test:fail_relation_read"
-	armed := &atomic.Bool{}
-	if err := tc.DB.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-		if armed.Load() && tx.Statement.Table == "group_relations" {
-			_ = tx.AddError(errors.New("forced relation read failure"))
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
-	armed.Store(true)
+// postJSONBody sends a real JSON-body request (Content-Type application/json),
+// unlike postForm, whose form body only asks for a JSON answer.
+func postJSONBody(tc *TestContext, target string, payload map[string]any) (code int, body string) {
+	raw, _ := json.Marshal(payload)
+	req, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	rr := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr, req)
+	return rr.Code, rr.Body.String()
+}
 
-	code, _, _ := postForm(tc, "/v1/relation", "application/json", url.Values{
-		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"renamed"},
-	})
-	armed.Store(false)
-	if code == http.StatusOK {
-		t.Errorf("edit succeeded although the preservation read failed")
-	}
-	var r models.GroupRelation
-	if err := tc.DB.First(&r, w.forward.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if r.Description != "kept text" {
-		t.Errorf("stored description = %q, want %q", r.Description, "kept text")
+// A name-only edit that cannot read the description it is meant to keep must
+// fail, not write an empty description over the real one.
+func TestNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
+	for _, entity := range []string{"relationType", "relation"} {
+		for _, transport := range []string{"form", "json"} {
+			t.Run(entity+"/"+transport, func(t *testing.T) {
+				tc := SetupTestEnv(t)
+				w := buildRelUX(t, tc)
+
+				var target, table, idKey string
+				var id uint
+				var readStored func() (name, description string)
+				if entity == "relationType" {
+					target, table, idKey, id = "/v1/relationType/edit", "group_relation_types", "Id", w.worksAt.ID
+					if err := tc.DB.Model(w.worksAt).Update("description", "kept text").Error; err != nil {
+						t.Fatal(err)
+					}
+					readStored = func() (string, string) {
+						var rt models.GroupRelationType
+						if err := tc.DB.First(&rt, id).Error; err != nil {
+							t.Fatal(err)
+						}
+						return rt.Name, rt.Description
+					}
+				} else {
+					target, table, idKey, id = "/v1/relation", "group_relations", "ID", w.forward.ID
+					if err := tc.DB.Model(w.forward).Update("description", "kept text").Error; err != nil {
+						t.Fatal(err)
+					}
+					readStored = func() (string, string) {
+						var r models.GroupRelation
+						if err := tc.DB.First(&r, id).Error; err != nil {
+							t.Fatal(err)
+						}
+						return r.Name, r.Description
+					}
+				}
+				originalName, _ := readStored()
+
+				failure := errors.New("forced preservation read failure")
+				arm, fired := failFirstReadOf(t, tc.DB, table, failure)
+				arm()
+
+				var code int
+				var body string
+				if transport == "json" {
+					code, body = postJSONBody(tc, target, map[string]any{idKey: id, "Name": "renamed"})
+				} else {
+					code, _, body = postForm(tc, target, "application/json", url.Values{
+						idKey: {fmt.Sprint(id)}, "Name": {"renamed"},
+					})
+				}
+
+				if !fired.Load() {
+					t.Fatal("the injected read failure never fired: the test would pass for the wrong reason")
+				}
+				if code != http.StatusInternalServerError {
+					t.Errorf("status = %d, want 500 (body %s)", code, body)
+				}
+				var payload map[string]string
+				if err := json.Unmarshal([]byte(body), &payload); err != nil || payload["error"] != failure.Error() {
+					t.Errorf("body = %q, want {\"error\":%q}", body, failure.Error())
+				}
+				name, description := readStored()
+				if name != originalName || description != "kept text" {
+					t.Errorf("stored row = %q / %q, want %q / %q untouched", name, description, originalName, "kept text")
+				}
+			})
+		}
 	}
 }

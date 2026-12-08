@@ -392,16 +392,27 @@ func TestRelationReaders_Preloads(t *testing.T) {
 	w := newReverseWorld(t, ctx)
 	forward := w.edge(t, w.alice, w.acme, w.worksAt)
 
-	rel, err := ctx.GetRelation(forward.ID)
+	rel, err := ctx.GetRelationForDisplay(forward.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rel.FromGroup == nil || rel.FromGroup.Category == nil || rel.FromGroup.Category.Name != "Person" ||
 		rel.ToGroup == nil || rel.ToGroup.Category == nil || rel.ToGroup.Category.Name != "Company" {
-		t.Errorf("GetRelation did not preload the endpoint categories: %+v / %+v", rel.FromGroup, rel.ToGroup)
+		t.Errorf("GetRelationForDisplay did not preload the endpoint categories: %+v / %+v", rel.FromGroup, rel.ToGroup)
 	}
 	if rel.RelationType == nil || rel.RelationType.FromCategory == nil || rel.RelationType.ToCategory == nil {
-		t.Errorf("GetRelation did not preload the type's categories: %+v", rel.RelationType)
+		t.Errorf("GetRelationForDisplay did not preload the type's categories: %+v", rel.RelationType)
+	}
+
+	// The writer-facing reader keeps its narrow preload set: plugin patches call
+	// it, and a display-only preload must not be able to fail them.
+	plain, err := ctx.GetRelation(forward.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.FromGroup == nil || plain.FromGroup.Category != nil || plain.ToGroup == nil || plain.ToGroup.Category != nil ||
+		plain.RelationType == nil || plain.RelationType.FromCategory != nil || plain.RelationType.ToCategory != nil {
+		t.Errorf("GetRelation ran display-only preloads: %+v / %+v / %+v", plain.FromGroup, plain.ToGroup, plain.RelationType)
 	}
 
 	rels, err := ctx.GetRelations(0, 10, &query_models.GroupRelationshipQuery{})
@@ -412,12 +423,20 @@ func TestRelationReaders_Preloads(t *testing.T) {
 		t.Errorf("GetRelations did not preload RelationType.BackRelation: %+v", rels[0].RelationType)
 	}
 
-	typ, err := ctx.GetRelationType(w.worksAt.ID)
+	typ, err := ctx.GetRelationTypeForDisplay(w.worksAt.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if typ.BackRelation == nil || typ.BackRelation.FromCategory == nil || typ.BackRelation.ToCategory == nil {
-		t.Errorf("GetRelationType did not preload the reverse type's categories: %+v", typ.BackRelation)
+		t.Errorf("GetRelationTypeForDisplay did not preload the reverse type's categories: %+v", typ.BackRelation)
+	}
+
+	plainType, err := ctx.GetRelationType(w.worksAt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plainType.BackRelation == nil || plainType.BackRelation.FromCategory != nil || plainType.BackRelation.ToCategory != nil {
+		t.Errorf("GetRelationType ran display-only preloads: %+v", plainType.BackRelation)
 	}
 }
 
@@ -485,5 +504,36 @@ func TestGetRelationDescription(t *testing.T) {
 	}
 	if _, err := ctx.WithPrincipal(principal).GetRelation(forward.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("control: GetRelation scoped: %v", err)
+	}
+}
+
+// PatchGroupRelation preserves what it was not given with GetRelation, so that
+// reader must not read the categories table: a fault in a display-only preload
+// would fail a name-only patch that never shows a category. GetRelationForDisplay
+// does read it, which is the control that the fault is armed. (GetRelationType
+// keeps the categories its Associations preload always loaded; the nested
+// BackRelation ones are covered in TestRelationReaders_Preloads.)
+func TestGetRelationDoesNotReadCategories(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	w := newReverseWorld(t, ctx)
+	forward := w.edge(t, w.alice, w.acme, w.worksAt)
+
+	var armed atomic.Bool
+	name := "test:fail_category_reads_" + t.Name()
+	if err := ctx.db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == "categories" {
+			_ = tx.AddError(errors.New("forced category read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(name) })
+	armed.Store(true)
+
+	if _, err := ctx.GetRelation(forward.ID); err != nil {
+		t.Errorf("GetRelation read categories: %v", err)
+	}
+	if _, err := ctx.GetRelationForDisplay(forward.ID); err == nil {
+		t.Error("control: GetRelationForDisplay did not read categories")
 	}
 }

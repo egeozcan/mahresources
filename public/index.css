@@ -2647,6 +2647,10 @@ a.relation-line__name:hover {
 }
 
 .relation-row__paired a {
+    /* A 24px-high hit box (WCAG 2.5.8), outside the reverse-text clamp. */
+    display: inline-block;
+    min-height: 1.5rem;
+    vertical-align: middle;
     color: #92400e;
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -2689,6 +2693,17 @@ a.relation-line__name:hover {
     position: relative;
     margin: 0;
     padding: 0;
+}
+
+/* Until confirmAction attaches (or with JavaScript off) the row Delete is
+   disabled. It stays a visible Delete button, just dimmed and inert: no hover
+   fill, no pointer cursor. */
+.relation-row__controls input[type="submit"]:disabled,
+.relation-row__controls input[type="submit"]:disabled:hover {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background-color: #fff;
+    color: #b91c1c;
 }
 
 .relation-row__controls form::before {

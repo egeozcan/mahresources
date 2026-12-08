@@ -72,6 +72,16 @@ test.describe('Edit relation form', () => {
     await expect(page.getByRole('combobox')).toHaveCount(0);
   });
 
+  test('a failed edit keeps a description that starts with newlines, and a plain one round-trips unchanged', async ({ page }) => {
+    const description = page.locator('textarea[name="Description"]');
+    await page.goto(`/relation/edit?id=${s.rel.caraKnows}&Name=Typed&Description=${encodeURIComponent('\n\nTyped description\nsecond line')}&Error=boom`);
+    await expect(description).toHaveValue('\n\nTyped description\nsecond line');
+    await page.goto(`/relation/edit?id=${s.rel.caraKnows}&Name=Typed&Description=${encodeURIComponent('Typed description')}&Error=boom`);
+    await expect(description).toHaveValue('Typed description');
+    await page.goto(`/relation/edit?id=${s.rel.caraKnows}&Name=Typed&Description=${encodeURIComponent('line one\nline two\n')}&Error=boom`);
+    await expect(description).toHaveValue('line one\nline two\n');
+  });
+
   test('at 320px the edit form does not scroll sideways', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto(`/relation/edit?id=${s.rel.worksAt}`);

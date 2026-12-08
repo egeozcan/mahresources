@@ -4,10 +4,10 @@
  * Plan: docs/plans/2026-12-08-relations-ux.md (R3, R4, R6, Design 1).
  */
 import { test, expect } from '../../fixtures/base.fixture';
-import { acceptConfirm, confirmMessage, dismissConfirm } from '../../helpers/confirm-dialog';
+import { acceptConfirm, confirmMessage, dismissConfirm, expectNoConfirm } from '../../helpers/confirm-dialog';
 import {
   seedAlice, relationsPanel, relationRow, reverseRowId, editRelationText, setSectionConfig,
-  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, type AliceSeed,
+  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, type AliceSeed,
 } from '../../helpers/relations-ux';
 
 const activeId = (page: import('@playwright/test').Page) => page.evaluate(() => document.activeElement?.id ?? '');
@@ -80,11 +80,13 @@ test.describe('Relations panel on the group page', () => {
     await expect(text).toBeVisible();
     await expect(text).toContainText('Employment', { useInnerText: true });
     await expect(text).toContainText('Full time', { useInnerText: true });
+    await expectTextPainted(text, 'Full time');
     // The reverse description follows [comment] stripping.
     await editRelationText(page.request, reverse, { description: 'Visible[comment]hidden note[/comment] part' });
     await page.goto(`/group?id=${s.alice}`);
     const t2 = relationRow(page, s.rel.worksAt).locator('.relation-row__reverse-text');
     await expect(t2).toContainText('Visible', { useInnerText: true });
+    await expectTextPainted(t2, 'Visible');
     await expect(t2).not.toContainText('hidden note', { useInnerText: true });
     // The tooltip carries the Name and the stripped description.
     await expect(t2).toHaveAttribute('title', 'Employment: Visible part');
@@ -95,9 +97,14 @@ test.describe('Relations panel on the group page', () => {
     await expect(t2).toHaveAttribute('title', 'Employment');
     await setShowDescriptions(page, true);
     await expect(t2).toContainText('Visible', { useInnerText: true });
+    await expectTextPainted(t2, 'Visible');
     await expect(t2).toHaveAttribute('title', 'Employment: Visible part');
     await setShowDescriptions(page, false);
     await expect(relationRow(page, s.rel.worksAt).locator('.relation-row__paired a')).toBeVisible();
+    // The linked label is a 24px-high target at 320px (WCAG 2.5.8), outside the text clamp.
+    await page.setViewportSize({ width: 320, height: 800 });
+    const box = (await relationRow(page, s.rel.worksAt).locator('.relation-row__paired a').boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(24);
   });
 
   test('a comment-only description leaves no dangling separator or tooltip colon', async ({ page, apiClient }) => {
@@ -165,6 +172,26 @@ test.describe('Relations panel on the group page', () => {
     release();
     await page.waitForLoadState('load');
     await expect.poll(() => activeTag(page)).toBe('SUMMARY');
+  });
+
+  test('scrolling by wheel before a delayed stylesheet lands keeps the scroll position and focus where they are', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('https://fonts.googleapis.com/**', async (route) => { await held; await route.abort(); });
+    await page.setViewportSize({ width: 900, height: 400 });
+    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'domcontentloaded' });
+    await expect(relationsPanel(page)).toHaveAttribute('open', '');
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    // A real wheel gesture away from the fragment.
+    await page.mouse.move(450, 200);
+    await page.mouse.wheel(0, -100000);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    release();
+    await page.waitForLoadState('load');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    expect(await page.evaluate(() => window.scrollY), 'the scroll position the reader chose').toBe(0);
+    expect(await activeTag(page)).not.toBe('SUMMARY');
   });
 
   test('the four flag states', async ({ page, apiClient }) => {
@@ -280,6 +307,36 @@ test.describe('Relations panel on the group page', () => {
     await expect.poll(() => activeTag(page)).toBe('SUMMARY');
     // The pair went together: Acme's employs row is not in Incoming either.
     await expect(relationsPanel(page).locator('.relation-panel__count')).toHaveText('3 relations');
+  });
+
+  test('row Delete is disabled until the bundle attaches: a click before it deletes nothing, Shift bypasses after it', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const release = await holdMainBundle(page);
+    await page.goto(`/group?id=${x.alice}`, { waitUntil: 'commit' });
+    const del = relationRow(page, x.rel.worksAt).locator('input[type="submit"]');
+    await expect(del).toBeVisible();
+    await expect(del).toBeDisabled();
+    // Still a Delete button: its value shows and it is painted.
+    await expect(del).toHaveValue('Delete');
+    expect(Number(await del.evaluate((e) => getComputedStyle(e).opacity))).toBeGreaterThanOrEqual(0.5);
+    await pressAtCentre(page, del);
+    await page.waitForTimeout(500);
+    expect(page.url()).toBe(new URL(`/group?id=${x.alice}`, page.url()).toString());
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    const listed = ((await (await page.request.get(`/relations.json?FromGroupId=${x.alice}`)).json()).relations as Array<{ ID: number }>).map((r) => r.ID);
+    expect(listed).toContain(x.rel.worksAt);
+    expect(reverse).toBeGreaterThan(0);
+    release();
+    await expect(del).toBeEnabled();
+    // The intentional Shift bypass still works once the handler is attached.
+    // confirmAction tracks Shift through document keydown. The key event is dispatched rather
+    // than pressed: a real Shift held during a mouse click makes the browser open the
+    // submission in a new window, which is the browser's behaviour and not the bypass.
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })));
+    await del.click();
+    await expect(page).toHaveURL(new RegExp(`/group\\?id=${x.alice}#relations$`));
+    await expect(relationRow(page, x.rel.worksAt)).toHaveCount(0);
+    await expectNoConfirm(page);
   });
 
   test('a confirm that contains {count} and an emoji is shown literally', async ({ page, apiClient }) => {
@@ -437,5 +494,12 @@ test.describe('Relations panel on the group page', () => {
     for (let i = 0; i < 3; i++) await expectActionable(controls.nth(i));
     const panelLinks = relationsPanel(page).locator('.detail-panel-actions a');
     for (const l of await panelLinks.all()) await expectActionable(l);
+  });
+
+  test('row actions switch at 32rem on the panel itself: stacked 44px targets below, beside the content above', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`/group?id=${x.alice}`);
+    await expectControlsBreakpoint(relationsPanel(page).locator('section[data-direction="outgoing"] ul.relation-list'));
   });
 });

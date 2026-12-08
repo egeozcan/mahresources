@@ -106,6 +106,13 @@ export function confirmAction(options = {}) {
             if (selectionGuard) {
                 this.initSelectionRequired(this.$el);
             }
+            // A control rendered disabled until this handler exists (a native POST
+            // form must not delete before the confirmation is attached) is enabled
+            // here, and only here.
+            this._formEl?.querySelectorAll?.('[data-enable-on-confirm-init]').forEach((control) => {
+                control.disabled = false;
+                control.removeAttribute('data-enable-on-confirm-init');
+            });
         },
         destroy() {
             document.removeEventListener('keydown', this._onKeyDown);
@@ -156,7 +163,13 @@ export function confirmAction(options = {}) {
                 this._awaiting = true;
                 let confirmed = false;
                 try {
-                    confirmed = await askToConfirm(this.confirmMessage(form));
+                    // SubmitEvent.submitter is the control that was activated. Safari
+                    // and WebKit do not focus a button on a pointer click, so the
+                    // active element is <body> there; the submitter is the one
+                    // answer that is right in every browser. A requestSubmit()
+                    // without an argument has none, and the dialog falls back to
+                    // the active element.
+                    confirmed = await askToConfirm(this.confirmMessage(form), { opener: e.submitter || null });
                 } finally {
                     this._awaiting = false;
                 }

@@ -5,7 +5,10 @@
 {# not escapejs, which mangles characters outside the BMP) and tells             #}
 {# confirmAction not to resolve {count}/{s}/{winner} in it: a name may contain   #}
 {# them. `quiet` is the low-emphasis row variant (red text on white, filled on   #}
-{# hover and focus); `ariaLabel` must start with the visible value.              #}
+{# hover and focus). A quiet control renders disabled and confirmAction's init     #}
+{# enables it, so a click before the bundle runs cannot POST a delete with no    #}
+{# dialog (R4-1); without JavaScript it stays disabled. `ariaLabel` must start     #}
+{# with the visible value.              #}
 <form method="post" x-data="confirmAction({% if confirmLiteral %}{ literal: true }{% elif confirmMessage %}{ message: '{{ confirmMessage|escapejs }}' }{% endif %})"{% if confirmLiteral and confirmMessage %} data-confirm-message="{{ confirmMessage }}"{% endif %} x-bind="events" action="{{ action }}">
     <input type="submit" class="
     inline-flex justify-center
@@ -19,6 +22,7 @@
     focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-red-600"
     value="{% if text %}{{ text }}{% else %}Delete{% endif %}"
     {% if ariaLabel %}aria-label="{{ ariaLabel }}"{% endif %}
+    {% if quiet %}disabled data-enable-on-confirm-init{% endif %}
     >
     {% if id %}
     <input type="hidden" name="id" value="{{ id }}">

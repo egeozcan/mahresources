@@ -118,7 +118,7 @@ func RelationTypeContextProvider(context RelationPageContext) func(request *http
 			return addErrContext(err, baseContext)
 		}
 
-		relationType, err := context.GetRelationType(query.ID)
+		relationType, err := context.GetRelationTypeForDisplay(query.ID)
 
 		if err != nil {
 			return addErrContext(err, baseContext)
@@ -194,7 +194,7 @@ func RelationTypeEditContextProvider(context RelationPageContext) func(request *
 			return addErrContext(err, baseContext)
 		}
 
-		relationType, err := context.GetRelationType(query.ID)
+		relationType, err := context.GetRelationTypeForDisplay(query.ID)
 
 		if err != nil {
 			return addErrContext(err, baseContext)
@@ -207,6 +207,18 @@ func RelationTypeEditContextProvider(context RelationPageContext) func(request *
 
 		return tplContext
 	}
+}
+
+// canonicalRelationsReturnURL is the return target for a row's Edit and Delete:
+// the full /relations page with the query the client asked for. A request for
+// the .body fragment or the .json variant carries the same query, but sending a
+// save or delete back to the fragment would land on bare HTML, and the fragment
+// skips the out-of-range page correction the full page applies.
+func canonicalRelationsReturnURL(request *http.Request) string {
+	target := *request.URL
+	target.Path = strings.TrimSuffix(strings.TrimSuffix(target.Path, ".body"), ".json")
+	target.RawPath = ""
+	return target.RequestURI()
 }
 
 func RelationListContextProvider(context RelationPageContext) func(request *http.Request) pongo2.Context {
@@ -279,7 +291,7 @@ func RelationListContextProvider(context RelationPageContext) func(request *http
 			// scheme and host in URL.String(), and the safe-local redirect check
 			// rejects that, which dropped the filter on Delete and sent Edit's
 			// Save to the detail page.
-			"returnUrl":  request.URL.RequestURI(),
+			"returnUrl":  canonicalRelationsReturnURL(request),
 			"pagination": pagination,
 			"relations":  relations,
 			"reverses":   reverses,
@@ -304,7 +316,7 @@ func RelationContextProvider(context RelationPageContext) func(request *http.Req
 			return addErrContext(err, baseContext)
 		}
 
-		relation, err := context.GetRelation(query.ID)
+		relation, err := context.GetRelationForDisplay(query.ID)
 
 		if err != nil {
 			return addErrContext(err, baseContext)
@@ -461,7 +473,7 @@ func RelationEditContextProvider(context RelationPageContext) func(request *http
 			return addErrContext(err, baseContext)
 		}
 
-		relation, err := context.GetRelation(query.ID)
+		relation, err := context.GetRelationForDisplay(query.ID)
 
 		if err != nil {
 			return addErrContext(err, baseContext)

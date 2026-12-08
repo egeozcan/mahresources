@@ -189,10 +189,10 @@ type SearchPageContext interface {
 // RelationPageContext serves the relation and relation-type pages.
 type RelationPageContext interface {
 	GetGroup(id uint) (*models.Group, error)
-	GetRelation(id uint) (*models.GroupRelation, error)
+	GetRelationForDisplay(id uint) (*models.GroupRelation, error)
 	GetRelations(offset int, maxResults int, query *query_models.GroupRelationshipQuery) ([]*models.GroupRelation, error)
 	GetRelationsCount(query *query_models.GroupRelationshipQuery) (int64, error)
-	GetRelationType(id uint) (*models.GroupRelationType, error)
+	GetRelationTypeForDisplay(id uint) (*models.GroupRelationType, error)
 	GetRelationTypes(offset int, maxResults int, query *query_models.RelationshipTypeQuery) ([]*models.GroupRelationType, error)
 	GetRelationTypesCount(query *query_models.RelationshipTypeQuery) (int64, error)
 	GetRelationTypesWithIds(ids *[]uint) ([]*models.GroupRelationType, error)
