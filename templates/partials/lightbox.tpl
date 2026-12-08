@@ -935,7 +935,7 @@
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
-                                        {# Alt + arrows move the slot within the panel, Alt + 1 to 4 send it to QUICK 1 to 4. #}
+                                        {# Alt + arrows move the slot within the panel; the editor's Move controls reach other panels. #}
                                         @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
                                         class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection
@@ -944,7 +944,7 @@
                                         :aria-expanded="isCollection ? String(isOpen) : null"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
                                         :aria-description="(isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags. ' : '')
-                                            + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it, Alt with 1 to 4 sends it to that quick panel' : '')"
+                                            + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it' : '')"
                                         {# The tile prints only what fits; hovering it lists every name. #}
                                         :title="tagNames()"
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"

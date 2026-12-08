@@ -502,8 +502,8 @@ export const quickTagPanelMethods = {
   },
 
   // ==================== Moving Slots ====================
-  // A QUICK slot (one tag or a collection) moves by dragging, by Alt + arrow / Alt + 1-4 on its
-  // button, or from the Move controls in its editor. Onto an empty slot it moves; onto a filled one the two trade places, so
+  // A QUICK slot (one tag or a collection) moves by dragging, by Alt + arrow on its button, or
+  // from the Move controls in its editor (which is also the keyboard's way to another panel). Onto an empty slot it moves; onto a filled one the two trade places, so
   // nothing is ever lost. Dropped on a panel's tab, it takes that panel's first free slot, or
   // trades places with its last slot when the panel is full.
 
@@ -571,33 +571,23 @@ export const quickTagPanelMethods = {
     return this._numpadOrder[r * 3 + c];
   },
 
-  // Alt + arrow moves the focused slot to its neighbour; Alt + 1 to 4 sends it to QUICK 1 to 4.
-  // Digits, not the tabs' Z X C V: with Alt, a Mac types another character, and only the digit
-  // row keeps its key codes on every layout (QWERTZ swaps Z and Y). Focus follows the slot
-  // within the panel, and stays on the slot's place when it leaves for another.
+  // Alt + arrow moves the focused slot to its neighbour, and focus follows it. There is no chord
+  // for another panel: Alt + a letter types another character on a Mac (and QWERTZ swaps Z and
+  // Y), and Alt + a digit is the browser's tab switch on Linux. The editor's Move controls do it.
   handleSlotMoveKeydown(index, event) {
     if (!event?.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (!this.isQuickTab()) return false;
     const from = { tab: this.activeTab, index };
     const arrow = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
-    const panel = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(event.code);
-    if (!arrow && panel === -1) return false;
-    // Handled here only: Alt + 1 still reads as "1" off a Mac, which would also toggle slot 1, and
+    if (!arrow) return false;
     // Alt + Left is the browser's Back. A held key is swallowed too, and moves nothing more.
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return true;
-    let focusIndex = index;
-    if (arrow) {
-      const to = this.slotIndexInDirection(index, arrow);
-      if (to === null) return true;
-      if (!this.moveQuickSlot(from, { tab: from.tab, index: to })) return true;
-      focusIndex = to;
-    } else {
-      if (panel === from.tab) return true;
-      this.moveQuickSlotToPanel(from, panel);
-    }
-    this._focusSlot(focusIndex);
+    const to = this.slotIndexInDirection(index, arrow);
+    if (to === null) return true;
+    if (!this.moveQuickSlot(from, { tab: from.tab, index: to })) return true;
+    this._focusSlot(to);
     return true;
   },
 

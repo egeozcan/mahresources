@@ -468,19 +468,12 @@ describe('quickTagPanel moving slots', () => {
     expect(userSettingsMock.set).not.toHaveBeenCalled();
   });
 
-  it('sends a slot to a panel on Alt + 1 to 4, by the digit key whatever it types', () => {
-    (globalThis as any).requestAnimationFrame = () => 0;
-    const key = (k: string, code: string) => ({ altKey: true, key: k, code, preventDefault: vi.fn(), stopPropagation: vi.fn() });
-    // A Mac types "™" for Option + 2.
+  it('leaves Alt + a digit to the browser, where it switches tabs on Linux', () => {
     const store = storeWithSlots();
-    const event = key('™', 'Digit2');
-    expect(store.handleSlotMoveKeydown(0, event)).toBe(true);
-    expect(event.stopPropagation).toHaveBeenCalled();
-    expect(store.quickSlots[1][0]).toEqual(A);
-    // Its own panel's digit moves nothing; a letter is left alone.
-    expect(store.handleSlotMoveKeydown(4, key('1', 'Digit1'))).toBe(true);
-    expect(store.quickSlots[0][4]).toEqual(B);
-    expect(store.handleSlotMoveKeydown(4, key('x', 'KeyX'))).toBe(false);
+    const event = { altKey: true, key: '2', code: 'Digit2', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    expect(store.handleSlotMoveKeydown(0, event)).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(store.quickSlots[0][0]).toEqual(A);
   });
 
   it('swallows a held Alt + arrow without moving again', () => {
