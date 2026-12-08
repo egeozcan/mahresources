@@ -1229,6 +1229,42 @@
                                 </div>
                               </div>
                             </div>
+                            {# Moving without dragging: pick the slot or panel it goes to. A filled slot trades places. #}
+                            <div x-show="tags.length" data-slot-move class="flex flex-col gap-2 border-t border-stone-700 pt-3">
+                              <span class="font-mono text-xs tracking-wide text-stone-400" aria-hidden="true">MOVE TO</span>
+                              <div class="flex items-start gap-3">
+                                <div role="group" aria-label="Move to slot" class="grid grid-cols-3 gap-1 shrink-0">
+                                  <template x-for="pos in [0, 1, 2, 3, 4, 5, 6, 7, 8]" :key="pos">
+                                    <button type="button"
+                                            x-data="{ get target() { return $store.lightbox.numpadIndex(pos) } }"
+                                            :data-slot-move-to="target"
+                                            @click="$store.lightbox.moveEditingSlot({ slot: target })"
+                                            :disabled="target === idx"
+                                            class="w-7 h-7 rounded font-mono text-xs focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :class="target === idx
+                                                ? 'bg-amber-500 text-stone-950 cursor-default'
+                                                : ($store.lightbox.getActiveTabSlots()[target]
+                                                    ? 'bg-stone-700 text-stone-200 hover:bg-amber-900/40 hover:text-amber-200'
+                                                    : 'border border-dashed border-stone-600 text-stone-500 hover:border-amber-600 hover:text-amber-200')"
+                                            :aria-label="target === idx ? 'Slot ' + (target + 1) + ', this slot'
+                                                : ($store.lightbox.getActiveTabSlots()[target] ? 'Swap with slot ' + (target + 1) : 'Move to slot ' + (target + 1))"
+                                            x-text="target + 1"></button>
+                                  </template>
+                                </div>
+                                <div role="group" aria-label="Move to panel" class="flex flex-wrap gap-1">
+                                  <template x-for="(tab, tIdx) in $store.lightbox.tabLabels.slice(0, 4)" :key="tIdx">
+                                    <button type="button"
+                                            x-show="tIdx !== $store.lightbox.activeTab"
+                                            :data-slot-move-panel="tIdx"
+                                            @click="$store.lightbox.moveEditingSlot({ panel: tIdx })"
+                                            class="min-h-7 px-2 rounded border border-stone-600 font-mono text-xs text-stone-300 hover:border-amber-600 hover:text-amber-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :aria-label="'Move to ' + tab.name + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
+                                                + ($store.lightbox.quickSlots[tIdx][$store.lightbox.panelDropIndex(tIdx)] ? ' (swap)' : '')"
+                                            x-text="tab.name"></button>
+                                  </template>
+                                </div>
+                              </div>
+                            </div>
                           </div>
                       </div>
                     </template>

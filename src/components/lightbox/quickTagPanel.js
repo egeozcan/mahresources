@@ -519,6 +519,11 @@ export const quickTagPanelMethods = {
       && Number.isInteger(p.index) && p.index >= 0 && p.index < 9;
     if (!valid(from) || !valid(to)) return null;
     if (from.tab === to.tab && from.index === to.index) return null;
+    // Before the saved slots load, a move could only be replayed onto them as two additions.
+    if (!this._quickTagsReady) {
+      this.announce('Quick tags are still loading. Try again in a moment.');
+      return null;
+    }
     const moving = this.quickSlots[from.tab][from.index];
     if (!moving) return null;
     const displaced = this.quickSlots[to.tab][to.index];
@@ -534,7 +539,6 @@ export const quickTagPanelMethods = {
     this.quickSlots[to.tab][to.index] = moving;
     this.quickSlots[from.tab][from.index] = displaced ?? null;
     this.quickSlots = [...this.quickSlots];
-    if (!this._quickTagsReady) this._markPendingQuickTagEdit({ slot: [from.tab, from.index] });
     this._saveQuickTagsToStorage({ slot: [to.tab, to.index] });
 
     const where = p => (p.tab === from.tab ? '' : `${TAB_LABELS[p.tab].name} `) + `slot ${p.index + 1}`;
@@ -570,15 +574,21 @@ export const quickTagPanelMethods = {
   // panel (by key position, since Alt + a letter types another character on a Mac). Focus
   // follows the slot within the panel, and stays on the slot's place when it leaves for another.
   handleSlotMoveKeydown(index, event) {
-    if (!event?.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return false;
+    if (!event?.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (!this.isQuickTab()) return false;
     const from = { tab: this.activeTab, index };
     const arrow = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
-    const panel = ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(event.code);
+    // The letter typed, as the tab keys read it (QWERTZ puts Z where QWERTY has Y). A Mac types
+    // another character with Alt, so there the key's position stands in.
+    const letter = (event.key || '').toLowerCase();
+    const panel = /^[a-z]$/.test(letter) ? 'zxcv'.indexOf(letter)
+      : ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(event.code);
     if (!arrow && panel === -1) return false;
-    // Handled here only: Alt + X still reads as "x" off a Mac, which would also switch tabs.
+    // Handled here only: Alt + X still reads as "x" off a Mac, which would also switch tabs, and
+    // Alt + Left is the browser's Back. A held key is swallowed too, and moves nothing more.
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return true;
     let focusIndex = index;
     if (arrow) {
       const to = this.slotIndexInDirection(index, arrow);
@@ -589,12 +599,36 @@ export const quickTagPanelMethods = {
       if (panel === from.tab) return true;
       this.moveQuickSlotToPanel(from, panel);
     }
+    this._focusSlot(focusIndex);
+    return true;
+  },
+
+  // Focus a slot of the open panel (its main button, or the empty tile) once it has re-rendered,
+  // scrolled into view: a move can put it below the fold. Returns nothing; best effort.
+  _focusSlot(index, { addButton = false } = {}) {
     requestAnimationFrame(() => {
       const root = document.querySelector('[data-quick-tag-panel]');
-      focusOn(root?.querySelector(`[data-quick-slot="${focusIndex}"]`)
-        ?? root?.querySelector(`[data-quick-slot-empty="${focusIndex}"]`));
+      const el = (addButton && root?.querySelector(`[data-quick-slot-add="${index}"]`))
+        || root?.querySelector(`[data-quick-slot="${index}"]`)
+        || root?.querySelector(`[data-quick-slot-empty="${index}"]`);
+      if (focusOn(el)) el.scrollIntoView({ block: 'nearest' });
     });
-    return true;
+  },
+
+  // The slot editor's Move controls, the way to move a slot without dragging or a keyboard:
+  // to another slot of this panel (`slot`), or to another panel (`panel`, same rule as a drop on
+  // its tab). The editor closes, and focus goes to the slot's Add button where it landed, or
+  // back to its old place when it left the panel.
+  moveEditingSlot({ slot = null, panel = null }) {
+    const index = this.editingSlotIndex;
+    if (index === null || !this.isQuickTab()) return;
+    const from = { tab: this.activeTab, index };
+    const result = panel !== null
+      ? this.moveQuickSlotToPanel(from, panel)
+      : this.moveQuickSlot(from, { tab: from.tab, index: slot });
+    if (!result) return;
+    this.editingSlotIndex = null;
+    this._focusSlot(panel !== null ? index : slot, { addButton: true });
   },
 
   // ---- Dragging ----
@@ -608,6 +642,10 @@ export const quickTagPanelMethods = {
     }
     this.slotDrag = { tab: this.activeTab, index };
     this.slotDropTarget = null;
+    // A plain listener, not Alpine's: when a held-over tab opens its panel the source tile can be
+    // removed, Alpine drops its handlers with it, and a dragend then reaches neither them nor the
+    // window. One on the node itself still hears it.
+    event?.currentTarget?.addEventListener?.('dragend', () => this.endSlotDrag(), { once: true });
     const dt = event?.dataTransfer;
     if (dt) {
       dt.effectAllowed = 'move';

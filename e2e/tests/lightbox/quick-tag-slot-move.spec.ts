@@ -188,9 +188,37 @@ test.describe('Quick-tag slot moving', () => {
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
 
+    // Held, the browser's Back stays swallowed: the viewer stays open.
+    await page.keyboard.down('Alt');
+    for (let i = 0; i < 3; i++) await page.keyboard.down('ArrowLeft');
+    await page.keyboard.up('ArrowLeft');
+    await page.keyboard.up('Alt');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
+
     await page.keyboard.press('Alt+KeyX');
     await expect(panel.locator('[data-quick-slot-empty="3"]')).toBeFocused();
     await expect(panel.locator('[data-quick-tab="0"]')).toHaveAttribute('aria-selected', 'true');
     await expect.poll(async () => (await savedSlotNames(page, 1))[0]).toEqual([a.Name]);
+  });
+
+  test('the slot editor moves a slot without dragging, to a slot or another panel', async ({ page }) => {
+    const [a, b] = tags;
+    const panel = await openPanel(page, [[[a], null, null, null, [b]]]);
+
+    await panel.getByRole('button', { name: 'Add tags to slot 1' }).click();
+    const editor = panel.getByRole('group', { name: 'Edit slot 1' });
+    await expect(editor.getByRole('button', { name: 'Slot 1, this slot' })).toBeDisabled();
+    await editor.getByRole('button', { name: 'Swap with slot 5' }).click();
+    await expect(editor).toBeHidden();
+    await expect(panel.locator('button[data-quick-slot="4"]')).toContainText(a.Name);
+    await expect(panel.locator('button[data-quick-slot="0"]')).toContainText(b.Name);
+    await expect(panel.getByRole('button', { name: 'Add tags to slot 5' })).toBeFocused();
+
+    await panel.getByRole('button', { name: 'Add tags to slot 5' }).click();
+    await panel.getByRole('group', { name: 'Edit slot 5' })
+      .getByRole('button', { name: 'Move to QUICK 3, slot 1' }).click();
+    await expect(panel.locator('[data-quick-slot-empty="4"]')).toBeFocused();
+    await expect.poll(async () => (await savedSlotNames(page, 2))[0]).toEqual([a.Name]);
   });
 });

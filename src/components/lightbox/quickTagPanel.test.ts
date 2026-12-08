@@ -459,6 +459,39 @@ describe('quickTagPanel moving slots', () => {
     expect(store.editingSlotIndex).toBeNull();
   });
 
+  it('refuses to move before the saved slots load, so the move is never replayed as a merge', () => {
+    const store = storeWithSlots();
+    store._quickTagsReady = false;
+    expect(store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 0, index: 4 })).toBeNull();
+    expect(store.quickSlots[0][0]).toEqual(A);
+    expect(store._quickTagsDirtySlots).toEqual([]);
+    expect(userSettingsMock.set).not.toHaveBeenCalled();
+  });
+
+  it('reads Alt + a panel letter as typed, and by position when Alt types another character', () => {
+    (globalThis as any).requestAnimationFrame = () => 0;
+    const key = (k: string, code: string) => ({ altKey: true, key: k, code, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    // QWERTZ: the key labelled Z sends code KeyY but types "z".
+    let store = storeWithSlots();
+    store.activeTab = 1;
+    store.quickSlots[1][0] = [{ id: 7, name: 'q' }];
+    store.handleSlotMoveKeydown(0, key('z', 'KeyY'));
+    expect(store.quickSlots[0][1]).toEqual([{ id: 7, name: 'q' }]);
+    // A Mac types "≈" for Alt + X.
+    store = storeWithSlots();
+    store.handleSlotMoveKeydown(0, key('≈', 'KeyX'));
+    expect(store.quickSlots[1][0]).toEqual(A);
+  });
+
+  it('swallows a held Alt + arrow without moving again', () => {
+    (globalThis as any).requestAnimationFrame = () => 0;
+    const store = storeWithSlots();
+    const event = { altKey: true, key: 'ArrowLeft', code: 'ArrowLeft', repeat: true, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    expect(store.handleSlotMoveKeydown(1, event)).toBe(true);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(store.quickSlots[0][0]).toEqual(A);
+  });
+
   it('moves with the arrow keys in numpad layout', () => {
     const store = storeWithSlots();
     // Slot 1 (index 0) sits bottom-left; up is slot 4 (index 3), right is slot 2 (index 1).
