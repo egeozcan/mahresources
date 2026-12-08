@@ -129,6 +129,27 @@ test.describe('Quick-tag slot moving', () => {
       .toEqual([[b.Name, c.Name], null, null, null, [a.Name], null, null, null, null]);
   });
 
+  test('a drag survives the pointer events some browsers send while dragging', async ({ page }) => {
+    const [a, b] = tags;
+    const panel = await openPanel(page, [[[a], null, null, null, [b]]]);
+
+    await pickUp(page, tile(panel, 0));
+    await hoverOver(page, tile(panel, 4));
+    await expect(cell(panel, 4).locator('[data-quick-slot-drop-hint]')).toHaveText('Swap');
+    // Chromium and Firefox on macOS keep sending pointer moves during a native drag.
+    await page.evaluate(() => {
+      for (let i = 0; i < 3; i++) {
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10 + i, clientY: 10 }));
+      }
+    });
+    await expect(tile(panel, 0)).toHaveClass(/opacity-35/);
+    await expect(panel.locator('[data-quick-tab="1"]')).toHaveClass(/outline-dashed/);
+    await hoverOver(page, tile(panel, 4));
+    await page.mouse.up();
+
+    await expect(panel.locator('button[data-quick-slot="4"]')).toContainText(a.Name);
+  });
+
   test('dropping a slot on another panel tab puts it in that panel\'s first free slot', async ({ page }) => {
     const [a, b] = tags;
     const panel = await openPanel(page, [[[a]], [[b]]]);
