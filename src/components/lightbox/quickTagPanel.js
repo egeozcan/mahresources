@@ -1,7 +1,7 @@
 // src/components/lightbox/quickTagPanel.js
 
 import { abortableFetch } from '../../index.js';
-import { focusFirstIn, focusOn, focusedElement } from '../../utils/focus.js';
+import { FOCUSABLE_IN_CONTAINER, focusFirstIn, focusOn, focusedElement } from '../../utils/focus.js';
 import * as userSettings from '../../userSettings.js';
 
 // Letter keys for the tags of an open collection, in order: the home row, A to L.
@@ -1128,6 +1128,59 @@ export const quickTagPanelMethods = {
       }));
     }
     if (announce) this.announce(`Closed slot ${this.quickTagKeyLabel(index)}`);
+  },
+
+  // ==================== Slot Editor ====================
+  // A QUICK slot's tags are edited in a drawer under the slot's row, full panel width, like an
+  // open collection. Both use that spot, so opening one closes the other.
+
+  startEditingSlot(index) {
+    if (!this.isQuickTab()) return;
+    if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false, restoreFocus: false });
+    this.editingSlotIndex = index;
+  },
+
+  // From the keyboard (Escape, Done), focus goes back to the control that opened the editor
+  // instead of falling to <body> as the drawer is removed: a filled slot's Add button (its main
+  // button would change the image's tags on the next Enter), or an empty slot's tile.
+  stopEditingSlot({ restoreFocus = false } = {}) {
+    if (this.editingSlotIndex === null) return;
+    const index = this.editingSlotIndex;
+    this.editingSlotIndex = null;
+    if (!restoreFocus) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      // Not when a Tab pressed in between has already put focus on a control. Focus parked on a
+      // container (a click on the drawer's text leaves it on the dialog) still comes back.
+      const now = focusedElement();
+      if (now && document.contains(now) && now.matches(FOCUSABLE_IN_CONTAINER)) return;
+      const panel = document.querySelector('[data-quick-tag-panel]');
+      const opener = panel?.querySelector(`[data-quick-slot-add="${index}"]`)
+        ?? panel?.querySelector(`[data-quick-slot-empty="${index}"]`);
+      if (focusOn(opener)) opener.scrollIntoView({ block: 'nearest' });
+    }));
+  },
+
+  // Escape while the slot editor is open, when focus is in it or parked on no control (a click
+  // on its text leaves focus on the viewer dialog). A field elsewhere keeps its own Escape: the
+  // tag search's "Add tag?" prompt, the Info panel's name.
+  handleSlotEditorEscape(event, editor) {
+    const focused = focusedElement();
+    const parked = !focused || focused === document.body || !focused.matches(FOCUSABLE_IN_CONTAINER);
+    if (!parked && !editor.contains(focused)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    this.stopEditingSlot({ restoreFocus: true });
+    return true;
+  },
+
+  editingRow() {
+    if (this.editingSlotIndex === null || !this.isQuickTab()) return -1;
+    return Math.floor(this._numpadOrder.indexOf(this.editingSlotIndex) / 3);
+  },
+
+  editingColumn() {
+    if (this.editingSlotIndex === null) return -1;
+    return this._numpadOrder.indexOf(this.editingSlotIndex) % 3;
   },
 
   toggleCollection(index) {

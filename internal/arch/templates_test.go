@@ -1001,7 +1001,7 @@ var soleActionControls = []struct {
 	},
 	{
 		"templates/partials/lightbox.tpl",
-		`$store.lightbox.editingSlotIndex = idx`,
+		`$store.lightbox.startEditingSlot(idx)`,
 		"the lightbox quick-tag Add",
 	},
 	{
