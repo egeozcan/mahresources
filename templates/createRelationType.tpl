@@ -7,7 +7,7 @@
     <div class="relation-form-context space-y-2">
         <p class="text-sm">{% include "/partials/relationLine.tpl" with from=relationType.FromCategory to=relationType.ToCategory type=relationType kind="type" endpointLinks=true %}</p>
         {% if relationType.BackRelation %}
-        <p class="text-sm text-stone-600">Reverse type: <a class="text-amber-700 hover:text-amber-900 underline" href="/relationType?id={{ relationType.BackRelation.ID }}">{{ relationType.BackRelation.Name }}</a></p>
+        <p class="text-sm text-stone-600 wrap-anywhere">Reverse type: <a class="text-amber-700 hover:text-amber-900 underline" href="/relationType?id={{ relationType.BackRelation.ID }}">{{ relationType.BackRelation.Name }}</a></p>
         {% else %}
         <p class="text-sm text-stone-600">No reverse type.</p>
         {% endif %}

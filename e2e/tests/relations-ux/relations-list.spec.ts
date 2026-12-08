@@ -193,4 +193,52 @@ test.describe('Relations list', () => {
     await page.locator('ul.relation-list > li').first().scrollIntoViewIfNeeded();
     for (const c of await first.locator('a, input[type="submit"]').all()) await expectActionable(c);
   });
+
+  test('row actions: stacked as equal-width 44px targets below 32rem, one line beside the content above it', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`/relations?FromGroupId=${s.alice}`);
+    const list = page.locator('ul.relation-list');
+    const first = list.locator('> li').first();
+    await expect(first).toBeVisible();
+    const measure = async () => first.evaluate((li) => {
+      const r = (e: Element) => e.getBoundingClientRect();
+      const main = li.querySelector('.relation-row__main')!;
+      const controls = li.querySelector('.relation-row__controls')!;
+      const buttons = Array.from(li.querySelectorAll('.relation-row__action, input[type="submit"]')).map((b) => ({ w: r(b).width, h: r(b).height }));
+      return { mainBottom: r(main).bottom, mainTop: r(main).top, controlsTop: r(controls).top, buttons };
+    });
+    // Widths on both sides of the 32rem switch, including the 28rem-32rem band the old rule missed.
+    for (const rem of [20, 28.5, 31.5]) {
+      await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
+      const m = await measure();
+      expect(m.controlsTop, `${rem}rem: controls under the content`).toBeGreaterThanOrEqual(m.mainBottom - 1);
+      expect(m.buttons.length).toBeGreaterThanOrEqual(3);
+      for (const b of m.buttons) expect(b.h, `${rem}rem: 44px tall`).toBeGreaterThanOrEqual(44);
+      const widths = m.buttons.map((b) => b.w);
+      expect(Math.max(...widths) - Math.min(...widths), `${rem}rem: equal widths ${widths}`).toBeLessThanOrEqual(1);
+    }
+    for (const rem of [32.5, 40]) {
+      await list.evaluate((el, w) => { (el as HTMLElement).style.width = `${w}rem`; }, rem);
+      const m = await measure();
+      expect(m.controlsTop, `${rem}rem: controls beside the content, not wrapped`).toBeLessThan(m.mainBottom - 1);
+    }
+  });
+
+  test('short link labels are 24x24px targets (A, B, n)', async ({ page, apiClient }) => {
+    const stamp = Math.random().toString(36).slice(2, 6);
+    const cat = (await apiClient.createCategory(`Short ${stamp}`)).ID;
+    const a = (await apiClient.createGroup({ name: 'A', categoryId: cat })).ID;
+    const b = (await apiClient.createGroup({ name: 'B', categoryId: cat })).ID;
+    const t = await apiClient.createRelationType({ name: 'r', fromCategoryId: cat, toCategoryId: cat });
+    const rel = await apiClient.createRelation({ name: 'n', fromGroupId: a, toGroupId: b, relationTypeId: t.ID });
+    await page.goto(`/relations?GroupRelationTypeId=${t.ID}`);
+    const li = page.locator('ul.relation-list > li').first();
+    await expect(li).toBeVisible();
+    for (const link of [li.getByRole('link', { name: 'A', exact: true }), li.getByRole('link', { name: 'B', exact: true }), li.getByRole('link', { name: 'n', exact: true })]) {
+      const box = (await link.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(24);
+      expect(box.height).toBeGreaterThanOrEqual(24);
+    }
+    void rel;
+  });
 });

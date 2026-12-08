@@ -47,12 +47,13 @@ async function removeChip(page: Page, name: string): Promise<void> {
 test.describe('Create relation form', () => {
   let s: AliceSeed;
   let typeFromPerson: string;
+  let typeFromPersonId: number;
   let typeFromCompany: string;
   test.beforeAll(async ({ apiClient }) => {
     s = await seedAlice(apiClient);
     typeFromPerson = `rux-fp-${s.stamp}`;
     typeFromCompany = `rux-fc-${s.stamp}`;
-    await apiClient.createRelationType({ name: typeFromPerson, fromCategoryId: s.person, toCategoryId: s.company });
+    typeFromPersonId = (await apiClient.createRelationType({ name: typeFromPerson, fromCategoryId: s.person, toCategoryId: s.company })).ID;
     await apiClient.createRelationType({ name: typeFromCompany, fromCategoryId: s.company, toCategoryId: s.person });
   });
 
@@ -229,16 +230,19 @@ test.describe('Create relation form', () => {
     await pick(page, 'Type', typeFromPerson, typeFromPerson);
     await pick(page, 'To Group', `Stale To ${s.stamp}`, s.stamp);
     await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Keep this name');
+    await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Keep this description too');
     // The From group moves to another category while the form is open.
     const moved = await page.request.post('/v1/group', { form: { ID: String(from), name: `Stale From ${s.stamp}`, categoryId: String(s.project) } });
     expect(moved.ok()).toBe(true);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page).toHaveURL(/\/relation\/new\?/);
-    await expect(page.locator('body')).toContainText(/category mismatch/i);
+    // The message names the changed From group, the type, and the category the type requires.
+    await expect(page.locator('body')).toContainText(`category mismatch: "Stale From ${s.stamp}" is the From group and relation type "${typeFromPerson}" requires its From group to be in category "RUX Person ${s.stamp}"`);
     await expect(page.locator(`input[name="FromGroupId"][value="${from}"]`)).toHaveCount(1);
     await expect(page.locator(`input[name="ToGroupId"][value="${to}"]`)).toHaveCount(1);
-    await expect(page.locator('input[name="GroupRelationTypeId"]:not([value=""])')).toHaveCount(1);
+    await expect(page.locator(`input[name="GroupRelationTypeId"][value="${typeFromPersonId}"]`)).toHaveCount(1);
     await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Keep this name');
+    await expect(page.locator('textarea[name="Description"]')).toHaveValue('Keep this description too');
   });
 
   test('at 320px the form does not scroll sideways', async ({ page }) => {

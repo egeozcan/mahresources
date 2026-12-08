@@ -255,6 +255,18 @@ func (ctx *MahresourcesContext) GetRelationDescription(id uint) (string, error) 
 	return relation.Description, nil
 }
 
+// GetRelationTypeDescription reads only the description of a relation type, for
+// the partial-update path that keeps it when the caller omitted it. It carries
+// none of GetRelationType's preloads, so a fault in a display-only preload cannot
+// fail the read that a write depends on.
+func (ctx *MahresourcesContext) GetRelationTypeDescription(id uint) (string, error) {
+	var relationType models.GroupRelationType
+	if err := ctx.db.Select("id", "description").First(&relationType, id).Error; err != nil {
+		return "", err
+	}
+	return relationType.Description, nil
+}
+
 func (ctx *MahresourcesContext) GetRelationType(id uint) (*models.GroupRelationType, error) {
 	var relationType models.GroupRelationType
 	err := ctx.db.Preload(clause.Associations, pageLimit).

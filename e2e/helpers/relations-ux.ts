@@ -160,3 +160,46 @@ export async function setShowDescriptions(page: Page, show: boolean): Promise<vo
     (window as any).Alpine.store('savedSetting').localSettings.showDescriptions = v;
   }, show);
 }
+
+/**
+ * Every visible box fits inside its own container, not just the document. The
+ * site clips overflow-x on the page, so a document-width assertion passes even
+ * when a long name is laid out far wider than its heading. Returns the offenders
+ * ("tag.class: right edge vs container's").
+ */
+export async function overflowingBoxes(page: Page, rootSelector = 'body'): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const out: string[] = [];
+    const root = document.querySelector(sel)!;
+    const vw = window.innerWidth;
+    for (const el of Array.from(root.querySelectorAll('*')) as HTMLElement[]) {
+      if (el.closest('.sr-only, [hidden], template, svg, script, style, [x-cloak]')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.display === 'inline' || cs.position === 'fixed' || cs.position === 'absolute') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      // The page title (and the title bar around it) is the app-wide heading
+      // partial, and the group cards on the relation detail page are the group
+      // card component: neither is a relation surface, so neither is checked here.
+      if (el.closest('#page-title, .card-meta, article.card') || el.contains(document.getElementById('page-title'))) continue;
+      const tag = `${el.tagName.toLowerCase()}.${String(el.className).replace(/\s+/g, ' ').slice(0, 60)}`;
+      // Text spilling out of its own box (the box fits; its content does not).
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && cs.overflowX === 'visible') {
+        out.push(`${tag}: content ${el.scrollWidth}px in a ${el.clientWidth}px box`);
+      }
+      if (r.right > vw + 1 || r.left < -1) out.push(`${tag}: ${Math.round(r.left)}..${Math.round(r.right)} outside the ${vw}px viewport`);
+      const p = el.parentElement;
+      if (p && p !== document.body) {
+        const pcs = getComputedStyle(p);
+        if (pcs.display !== 'inline' && pcs.position !== 'fixed') {
+          const pr = p.getBoundingClientRect();
+          const padR = parseFloat(pcs.paddingRight) || 0;
+          if (pr.width > 0 && r.right > pr.right - padR + 1.5 && pcs.overflowX === 'visible') {
+            out.push(`${tag}: right ${Math.round(r.right)} past its parent's content edge ${Math.round(pr.right - padR)}`);
+          }
+        }
+      }
+    }
+    return out;
+  }, rootSelector);
+}

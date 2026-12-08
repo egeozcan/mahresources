@@ -283,6 +283,18 @@ func TestRelationTemplateJSONDeltas(t *testing.T) {
 	if got := sub(t, orphan, "deleteAction", "Confirm"); got != `Delete "Alice Moreau works at Acme Robotics"? Its reverse, if any, is deleted too.` {
 		t.Errorf("confirm without a reverse row = %q", got)
 	}
+	// The sidebar says so, and links to no reverse relation.
+	orphanRR := tc.requestWithAccept(http.MethodGet, "/relation?id="+id(w.forward), "text/html", "")
+	if orphanRR.Code != http.StatusOK {
+		t.Fatalf("GET /relation (orphan) = %d: %s", orphanRR.Code, orphanRR.Body.String())
+	}
+	orphanHTML := orphanRR.Body.String()
+	if !strings.Contains(orphanHTML, "This relation has no reverse row.") {
+		t.Error("the sidebar lacks the missing-reverse-row fallback text")
+	}
+	if strings.Contains(orphanHTML, "Open reverse relation") {
+		t.Error("the sidebar links to a reverse relation although the row is gone")
+	}
 	w.reverse = &models.GroupRelation{FromGroupId: &w.acme.ID, ToGroupId: &w.alice.ID, RelationTypeId: &w.employs.ID}
 	if err := tc.DB.Create(w.reverse).Error; err != nil {
 		t.Fatal(err)
@@ -631,5 +643,124 @@ func TestV1RelationTypesShapeIsUnchanged(t *testing.T) {
 	first := shaped["relationTypes"].([]any)[0].(map[string]any)
 	if first["FromCategory"] == nil {
 		t.Error("control: the template list has no FromCategory")
+	}
+}
+
+// failCategoryReads makes every read of the categories table fail while the
+// returned flag is armed. A relation type's shape preloads (BackRelation.FromCategory
+// and friends) are the only reads of that table on a name-only edit, so this
+// breaks the description preservation read when it carries those preloads.
+func failCategoryReads(t *testing.T, db *gorm.DB) (arm func(), fired *atomic.Bool) {
+	t.Helper()
+	fired = &atomic.Bool{}
+	var armed atomic.Bool
+	name := fmt.Sprintf("test:fail_category_reads_%s", t.Name())
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == "categories" {
+			fired.Store(true)
+			_ = tx.AddError(errors.New("forced category read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	return func() { armed.Store(true) }, fired
+}
+
+func TestRelationTypeNameOnlyEditKeepsDescriptionWhenAReadFails(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	if err := tc.DB.Model(w.worksAt).Update("description", "kept text").Error; err != nil {
+		t.Fatal(err)
+	}
+	stored := func() string {
+		var rt models.GroupRelationType
+		if err := tc.DB.First(&rt, w.worksAt.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rt.Description
+	}
+
+	arm, fired := failCategoryReads(t, tc.DB)
+	arm()
+	code, _, body := postForm(tc, "/v1/relationType/edit", "application/json", url.Values{
+		"Id": {fmt.Sprint(w.worksAt.ID)}, "Name": {"works for"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("name-only edit = %d %s: a shape-preload fault must not break the write", code, body)
+	}
+	if fired.Load() {
+		t.Error("the edit path read the categories table: the preservation read still carries shape preloads")
+	}
+	if got := stored(); got != "kept text" {
+		t.Errorf("stored description = %q, want %q", got, "kept text")
+	}
+}
+
+func TestRelationTypeNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	if err := tc.DB.Model(w.worksAt).Update("description", "kept text").Error; err != nil {
+		t.Fatal(err)
+	}
+	name := "test:fail_relation_type_read"
+	armed := &atomic.Bool{}
+	if err := tc.DB.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == "group_relation_types" {
+			_ = tx.AddError(errors.New("forced relation type read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
+	armed.Store(true)
+
+	code, _, _ := postForm(tc, "/v1/relationType/edit", "application/json", url.Values{
+		"Id": {fmt.Sprint(w.worksAt.ID)}, "Name": {"works for"},
+	})
+	armed.Store(false)
+	if code == http.StatusOK {
+		t.Errorf("edit succeeded although the preservation read failed")
+	}
+	var rt models.GroupRelationType
+	if err := tc.DB.First(&rt, w.worksAt.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rt.Description != "kept text" || rt.Name != "works at" {
+		t.Errorf("stored row = %q / %q, want it untouched", rt.Name, rt.Description)
+	}
+}
+
+func TestRelationNameOnlyEditAbortsWhenThePreservationReadFails(t *testing.T) {
+	tc := SetupTestEnv(t)
+	w := buildRelUX(t, tc)
+	if err := tc.DB.Model(w.forward).Update("description", "kept text").Error; err != nil {
+		t.Fatal(err)
+	}
+	name := "test:fail_relation_read"
+	armed := &atomic.Bool{}
+	if err := tc.DB.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if armed.Load() && tx.Statement.Table == "group_relations" {
+			_ = tx.AddError(errors.New("forced relation read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
+	armed.Store(true)
+
+	code, _, _ := postForm(tc, "/v1/relation", "application/json", url.Values{
+		"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"renamed"},
+	})
+	armed.Store(false)
+	if code == http.StatusOK {
+		t.Errorf("edit succeeded although the preservation read failed")
+	}
+	var r models.GroupRelation
+	if err := tc.DB.First(&r, w.forward.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if r.Description != "kept text" {
+		t.Errorf("stored description = %q, want %q", r.Description, "kept text")
 	}
 }

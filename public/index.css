@@ -2436,13 +2436,27 @@ html {
     font-weight: 600;
     color: #1c1917;
     overflow-wrap: anywhere;
+    /* A flex item: without this its automatic minimum is the whole unbroken name. */
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* The type card's heading holds a sentence, not a clamped title: a long name
+   wraps over as many lines as it needs instead of being cut at two. */
+.relation-type-card .card-title {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
 }
 
 a.relation-line__name {
     /* A 24px-tall target (WCAG 2.5.8): a type line puts two category links side by side. */
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     min-height: 1.5rem;
+    min-width: 1.5rem;
     color: #92400e;
     text-decoration: underline;
     text-decoration-color: #d6d3d1;
@@ -2471,6 +2485,11 @@ a.relation-line__name:hover {
 .relation-line__type .card-badge {
     padding-top: 0;
     padding-bottom: 0;
+    /* Block, so the text is the badge's own and wraps at any character; as an
+       inline-flex box its text is an anonymous flex item that kept the whole
+       unbroken name as its minimum and spilled out of the pill. */
+    display: block;
+    min-width: 0;
 }
 
 .relation-line__rule {
@@ -2521,7 +2540,10 @@ a.relation-line__name:hover {
 
 .relation-row {
     display: flex;
-    flex-wrap: wrap;
+    /* One line while the controls fit beside the content; the container query
+       below stacks them, and is the only place the row wraps, so the stacking and
+       the 44px targets switch together. */
+    flex-wrap: nowrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.25rem 1rem;
@@ -2545,7 +2567,7 @@ a.relation-line__name:hover {
 }
 
 .relation-row__main {
-    flex: 1 1 16rem;
+    flex: 1 1 0;
     min-width: 0;
 }
 
@@ -2569,7 +2591,12 @@ a.relation-line__name:hover {
 
 .relation-row__name {
     flex: 0 1 auto;
-    min-width: 0;
+    /* A short Name ("n") is still a 24x24px target (WCAG 2.5.8). */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
     max-width: 100%;
 }
 
@@ -2633,9 +2660,20 @@ a.relation-line__name:hover {
     flex: 0 0 auto;
 }
 
+/* The divider before Delete sits in the gap between Edit and Delete, so it takes
+   no part of Delete's width. */
 .relation-row__controls form {
-    margin: 0 0 0 0.5rem;
-    padding-left: 1rem;
+    position: relative;
+    margin: 0;
+    padding: 0;
+}
+
+.relation-row__controls form::before {
+    content: "";
+    position: absolute;
+    top: 0.125rem;
+    bottom: 0.125rem;
+    left: -0.25rem;
     border-left: 1px solid #d6d3d1;
 }
 
@@ -2673,20 +2711,39 @@ a.relation-line__name:hover {
         line-clamp: 2;
         white-space: normal;
     }
+}
 
-    /* The controls become an equal-width row under the content, 44px tall. */
+/* Below 32rem the content and the controls no longer share a line (the content
+   needs about 16rem and the three controls about 14rem): the controls become an
+   equal-width row under the content, each 44px tall. One query holds the
+   wrapping and the sizes, so a row never wraps without the larger targets. */
+@container (max-width: 32rem) {
+    .relation-row {
+        flex-wrap: wrap;
+    }
+
+    .relation-row__main {
+        flex: 1 1 100%;
+    }
+
+    /* A grid, not flex-grow from a zero basis: a flex item's padding and border sit
+       outside that basis, so the links (padded) came out wider than Delete. */
     .relation-row__controls {
         flex: 1 1 100%;
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
     }
 
     .relation-row__controls > *,
     .relation-row__controls form {
-        flex: 1 1 0;
+        min-width: 0;
     }
 
-    .relation-row__controls form {
-        margin-left: 0;
-        padding-left: 0.5rem;
+    .relation-row__controls form::before {
+        /* The gap is the same 0.5rem; the divider stays centred in it. */
+        top: 0.25rem;
+        bottom: 0.25rem;
     }
 
     .relation-row__controls .relation-row__action,

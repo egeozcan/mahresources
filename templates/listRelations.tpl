@@ -3,7 +3,7 @@
 {% block body %}
     <div class="items-container">
         {% if relations %}
-        {% with rows=relations|relationListRows:reverses canEdit=(not authEnabled or currentUser.CanEditorWrite) back=url|urlencode %}
+        {% with rows=relations|relationListRows:reverses canEdit=(not authEnabled or currentUser.CanEditorWrite) back=returnUrl|urlencode %}
         {% if reverses %}<p class="relation-list-note text-sm text-stone-600 mb-3">A relation and its reverse are listed as separate rows when both match the current filters.</p>{% endif %}
         <ul class="relation-list" role="list">
             {% for row in rows %}

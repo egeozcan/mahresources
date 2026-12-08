@@ -104,7 +104,7 @@ Example: "John Smith" --[works at]--> "Acme Corp"
 4. Optionally add a name and a description
 5. Click **Save**. You return to the group's Relations panel
 
-A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type; the form says so and links to the group's edit page.
+A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type. When the form is opened with such a group filled in, it says so; editors also get an **Edit <group name>** link to the group's edit page, and other viewers are told to ask an editor to set a category.
 
 ### Viewing Relations
 
@@ -122,13 +122,15 @@ Deleting a relation also deletes its reverse, and the confirmation says so (when
 Define relation types before creating relations:
 
 1. Navigate to **Relation Types** and click **Add**
-2. Enter:
-   - **Name** - Describes the relationship (e.g., "works at", "parent of")
-   - **Description** (optional) - Details about this relation type
+2. Enter, in this order:
    - **From Category** (required) - The category the source group must have
+   - **Name** (required) - Describes the relationship (e.g., "works at", "parent of")
    - **To Category** (required) - The category the target group must have
-   - **Reverse Relation Name** (optional) - If a relation type with that name and the categories swapped already exists, it is linked as the reverse (e.g., "employed by" as the reverse of "works at"); otherwise a new one is created. The save is refused when the existing type is already linked to another relation type.
+   - **Reverse Relation Name** (optional) - How the relation reads from the To side (e.g., "employs" for "works at"). If a relation type with that name and the categories swapped already exists, it is linked as the reverse; otherwise a new one is created. The save is refused when the existing type is already linked to another relation type. The same name as the type, with the same category on both sides, makes a two-way type such as "knows". Leave it empty for a one-way type.
+   - **Description** (optional) - Details about this relation type
 3. Click **Save**
+
+When you edit a type, the form shows it as a sentence with its reverse type (or "No reverse type") and changes only the name and description. The categories and the reverse type can't be changed there.
 
 ## Merging Groups
 

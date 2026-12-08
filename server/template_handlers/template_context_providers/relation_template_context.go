@@ -272,7 +272,14 @@ func RelationListContextProvider(context RelationPageContext) func(request *http
 		}
 
 		return pongo2.Context{
-			"pageTitle":  "Relations",
+			"pageTitle": "Relations",
+			// Where a row's Edit and Delete return to: the filtered list as the
+			// client asked for it. RequestURI, not URL.String(): an absolute-form
+			// request line ("GET http://host/relations?... HTTP/1.1") keeps its
+			// scheme and host in URL.String(), and the safe-local redirect check
+			// rejects that, which dropped the filter on Delete and sent Edit's
+			// Save to the detail page.
+			"returnUrl":  request.URL.RequestURI(),
 			"pagination": pagination,
 			"relations":  relations,
 			"reverses":   reverses,

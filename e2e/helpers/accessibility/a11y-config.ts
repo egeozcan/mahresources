@@ -71,6 +71,9 @@ export const DYNAMIC_PAGES = [
   { path: '/group?id={groupId}', name: 'Group detail', requiredData: ['groupId'] },
   // A group with outgoing, incoming and a paired relation: the Relations panel's rows.
   { path: '/group?id={relationHubId}', name: 'Group detail with relation rows', requiredData: ['relationHubId'] },
+  // One-character group and relation names: the smallest links in the relation rows (target size).
+  { path: '/group?id={relationShortGroupId}', name: 'Group detail with one-character relation links', requiredData: ['relationShortGroupId'] },
+  { path: '/relations?GroupRelationTypeId={relationShortTypeId}', name: 'Relations list with one-character links', requiredData: ['relationShortTypeId'] },
   { path: '/tag?id={tagId}', name: 'Tag detail', requiredData: ['tagId'] },
   { path: '/category?id={categoryId}', name: 'Category detail', requiredData: ['categoryId'] },
   { path: '/query?id={queryId}', name: 'Query detail', requiredData: ['queryId'] },
@@ -200,6 +203,9 @@ export interface A11yTestData {
   relationId: number;
   /** A group with an outgoing, an incoming and a paired relation (the group page's relation rows). */
   relationHubId: number;
+  /** Group "A" with an outgoing relation named "n" to group "B", of the type "r": one-character links. */
+  relationShortGroupId: number;
+  relationShortTypeId: number;
   userId: number;
 }
 
@@ -221,6 +227,8 @@ export function buildPath(pathTemplate: string, data: Partial<A11yTestData>): st
     '{queryId}': 'queryId',
     '{relationId}': 'relationId',
     '{relationHubId}': 'relationHubId',
+    '{relationShortGroupId}': 'relationShortGroupId',
+    '{relationShortTypeId}': 'relationShortTypeId',
     '{userId}': 'userId',
   };
 

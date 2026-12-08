@@ -29,8 +29,8 @@
     <div class="sidebar-group">
         {% include "/partials/sideTitle.tpl" with title="Type" %}
         {% if relation.RelationType %}
-        <p class="mb-1"><a class="card-badge card-badge--relation" href="/relationType?id={{ relation.RelationType.ID }}">{{ relation.RelationType.Name }}</a></p>
-        <p class="text-sm text-stone-700">{% if relation.RelationType.FromCategory %}{{ relation.RelationType.FromCategory.Name }}{% else %}(no category){% endif %} &rarr; {% if relation.RelationType.ToCategory %}{{ relation.RelationType.ToCategory.Name }}{% else %}(no category){% endif %}</p>
+        <p class="mb-1 wrap-anywhere"><a class="card-badge card-badge--relation" href="/relationType?id={{ relation.RelationType.ID }}">{{ relation.RelationType.Name }}</a></p>
+        <p class="text-sm text-stone-700 wrap-anywhere">{% if relation.RelationType.FromCategory %}{{ relation.RelationType.FromCategory.Name }}{% else %}(no category){% endif %} &rarr; {% if relation.RelationType.ToCategory %}{{ relation.RelationType.ToCategory.Name }}{% else %}(no category){% endif %}</p>
         {% else %}
         <p class="text-sm text-stone-600">(missing type)</p>
         {% endif %}

@@ -107,6 +107,27 @@ test.describe('Bug 1 - Heading level skip in seeAll and displaySeries', () => {
     await expect(page.locator('details#relations section[data-direction] h2.detail-panel-title')).toHaveCount(2);
     await expect(page.locator('details#relations li.relation-row')).toHaveCount(3);
   });
+
+  test('one-character relation links are visible 24x24px targets and axe finds no target-size violation', async ({ page, checkA11y, a11yTestData }) => {
+    // The group page's panel reads the open group as "this group" and shows the Name as text; /relations links all three.
+    const pages: Array<[string, string[]]> = [
+      [`/group?id=${a11yTestData.relationShortGroupId}`, ['B']],
+      [`/relations?GroupRelationTypeId=${a11yTestData.relationShortTypeId}`, ['A', 'B', 'n']],
+    ];
+    for (const [url, links] of pages) {
+      await page.goto(url);
+      await page.waitForLoadState('load');
+      const row = page.locator('li.relation-row').first();
+      await expect(row).toBeVisible();
+      for (const name of links) {
+        const box = await row.getByRole('link', { name, exact: true }).first().boundingBox();
+        expect(box, `${url}: link ${name}`).not.toBeNull();
+        expect(box!.width, `${url}: ${name} width`).toBeGreaterThanOrEqual(24);
+        expect(box!.height, `${url}: ${name} height`).toBeGreaterThanOrEqual(24);
+      }
+      await checkA11y();
+    }
+  });
 });
 
 // ──────────────────────────────────────────────────────────────────────
