@@ -522,10 +522,10 @@ Create Relation
 
 ## Checklist
 
-- [ ] 0. Baseline on the untouched worktree. Go suite: green. Browser + CLI E2E: 3147 passed, 2
+- [x] 0. Baseline on the untouched worktree. Go suite: green. Browser + CLI E2E: 3147 passed, 2
       flaky (`paste-upload.spec.ts:210`, `resource-reduction.spec.ts:801`), 5 skipped. a11y E2E
       and Postgres: run before step 5.
-- [ ] 1. E2E specs, red against the baseline build:
+- [x] 1. E2E specs, red against the baseline build:
       group panel (Alice's seed numbers from R3; paired line and its link rule; incoming wording;
       the four flag states; all-paired Incoming; uncategorised group as editor and as guest; editor
       sees Edit/Delete/Add and the `user` role and a guest do not; Add, Edit and Delete land on the
@@ -552,10 +552,10 @@ Create Relation
       a computed-style check that a category's CSS reaches its slot inside a relation row;
       the 28rem sentence layout and the 32rem controls layout in both the panel and the list.
       The a11y fixture gains a group with outgoing, incoming and a pair.
-- [ ] 2. Go: `BuildRelationPanel` table tests (seed case; self-reverse type; back type with no
+- [x] 2. Go: `BuildRelationPanel` table tests (seed case; self-reverse type; back type with no
       reverse row; reverse row with its own text; shared back type; incoming row whose own type
       points back; each flag state; subject past the cap; nil far group/type; ordering).
-- [ ] 3. Go: `GetRelationReverses` (present, absent, no back type, shared back type, zero
+- [x] 3. Go: `GetRelationReverses` (present, absent, no back type, shared back type, zero
       eligible subjects runs no edge query, and inputs already known ineligible (no back type
       on preloaded types) run no query at all, 51 subjects in two chunks, a subject with a nil endpoint
       skipped, types not preloaded, a forced query error is returned (not an empty map), every
@@ -563,19 +563,19 @@ Create Relation
       `GetRelationTypeCounts` (unscoped counts for a type and its reverse type, scoped principal
       returns `ok=false` with no query); a scoped HTML and `.json` test of `/relation` and `/relations` with an in-scope pair
       (positive) and an edge with an outside endpoint (absent, as today).
-- [ ] 4. Go: `GetAddRelationHandler` HTML error branch (edit failure, forced by a test-only
+- [x] 4. Go: `GetAddRelationHandler` HTML error branch (edit failure, forced by a test-only
       GORM update callback on `group_relations` that returns an error once, → edit URL with
       values, `Error` and `redirect`, and following the 303 renders the edit form with the typed
       values and the error; create failure → today's URL plus
       `redirect`; unsafe `redirect` dropped; JSON errors unchanged); `redirect` negotiation pinned
       for a JSON request with and without an explicit safe target.
-- [ ] 5. Implementation: R7 loading and the `RelationTypeId` index, `GetRelationReverses`,
+- [x] 5. Implementation: R7 loading and the `RelationTypeId` index, `GetRelationReverses`,
       `GetRelationTypeCounts`, `GetRelationTypesWithShape`, the
       `relationPanel` filter, providers, templates, CSS in `public/index.css` next to
       `.relation-groups`, `deleteButton.tpl` params and `confirmAction`'s `literal` option,
       `group.tpl`'s `noRelationBadge`, autocompleter `help`,
       `selectorFormParameters.js`, the panel's return-path script.
-- [ ] 6. Migrate pinned tests, keeping a positive control in each:
+- [x] 6. Migrate pinned tests, keeping a positive control in each:
       `relation.spec.ts` (Name asserted on h1);
       `relation-list-from-to-order.spec.ts` (`article.relation-card` → `li.relation-card`;
       `.relation-groups article` → `.relation-line__side`; same order assertion);
@@ -603,12 +603,12 @@ Create Relation
       `models/supplemental_indexes_test.go` and `relation_template_context_pg_test.go` also pin the
       type index's columns, its absence during Postgres startup, its validity after the concurrent
       build, and a correct count before it exists.
-- [ ] 7. Docs: `concepts/relationships.md`, `user-guide/organizing-with-groups.md`,
+- [x] 7. Docs: `concepts/relationships.md`, `user-guide/organizing-with-groups.md`,
       `features/custom-templates.md`, `features/shortcodes.md`,
       `docs/architecture/selector-architecture.md` (the `selectorFormParameters` bullet); retake
       `relation-list.png` and `relation-types.png`.
-- [ ] 8. `./docs/plans/generate-index.sh` (with this plan's approval).
-- [ ] 9. Verification, then pi review rounds until one has no P0/P1.
+- [x] 8. `./docs/plans/generate-index.sh` (with this plan's approval).
+- [x] 9. Verification, then pi review rounds until one has no P0/P1.
 
 ## Verification
 
@@ -638,6 +638,22 @@ A separate plan, in this order: type options decorated with their categories; cl
 Type detection after a group changes; the live create preview; post-action notices (today the
 native fragment return and the `:target` outline are the only feedback after Edit, by intent);
 hiding title-bar Edit/Delete from roles that cannot use them; relation counts on type list cards.
+
+Found during the code review and left for separate changes:
+
+- The Resource Reduction bulk panel's target size (`resource-reduction-entry.spec.ts:303`) fails
+  on 1cc0a266 too. A fix in this branch broke click-outside dismissal and was reverted.
+- A failed edit whose description is several KB long redirects with a long URL that a server can
+  reject (431). Reaching it needs a write fault, since edits have no user-reachable validation
+  error.
+- `DeleteCategory` picks its relation type IDs before taking any lock, so an edit that re-points
+  a type at the category in between is not covered by the lock order.
+- The test for a type edit racing a reverse-type delete passes without the lock order, because
+  the delete is the deadlock victim and is retried.
+- Pre-existing on 1cc0a266, recorded and not fixed here: `concepts/relationships.md` documents
+  `relationTypeId` for a JSON create, but only `groupRelationTypeId` is accepted; a plugin patch
+  (`plugin_db_adapter.go`) reads omitted fields before calling the writer, so a concurrent
+  description update can be lost.
 
 ## Review log
 
@@ -685,4 +701,28 @@ hiding title-bar Edit/Delete from roles that cannot use them; relation counts on
 
 ## Review
 
-_Filled in at the end._
+Code review: pi (`openai/gpt-6.2-sol:high`) over 11 rounds against 1cc0a266, each round's fixes
+made by fresh subagents and committed per round. P0+P1 per round:
+3, 1, 2, 1, 3, 3, 5, 2, 1, 1, 0. The cheap P2s of the clean round were then fixed.
+
+- Rounds 1, 4 and 5 each found a way the scripted return focus overrode the user. Round 5
+  replaced it with native fragment navigation (R6), and the return path had no further blocking
+  finding.
+- Round 6 found two bugs that were already on 1cc0a266 (a rename could restore an older
+  description; a form could not clear a relation's name). The first fix, a partial-column UPDATE,
+  caused the five blockers of round 7. The edit writers were redesigned: one transaction reads
+  the row under a lock (FOR NO KEY UPDATE on Postgres), applies the handler's
+  `RelationEditOptions` and saves the whole row. Rounds 8 to 10 found Postgres lock-order
+  deadlocks in that design; relation type rows are now locked in ascending id order in the type
+  edit, type delete and category delete, and every writer in such a cycle retries 40P01. The
+  remaining cycles need a foreign key the app's schema does not create.
+- From round 9, bugs that already exist on 1cc0a266 and are unrelated to this change are listed
+  under Follow-ups instead of being fixed.
+- Final verification after rebasing onto master 534346b2: Go suite (SQLite) and the Postgres
+  `application_context`, `api_tests` and `mrql` suites pass; 2,802 JS unit tests and the CSS scan
+  pass; browser + CLI E2E 3,262 passed, 2 flaky (paste upload, project-management plugin), 5
+  skipped; accessibility E2E 313 passed; Postgres E2E 3,263 passed, 2 failed, 4 skipped. The two
+  Postgres failures (`mr query` doctests, the Queries viewport sweep) fail on master 534346b2 too.
+- Declined: R6-5 (huge failed-edit redirect, needs a write fault), R6-17 (an ID-only type edit
+  takes the writer lock, as on 1cc0a266), the lock-order part of R6-34 (FK-only), and R6-4 as
+  code (WebKit's own pending fragment scroll; documented in R6).
