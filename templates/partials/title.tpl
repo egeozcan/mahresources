@@ -26,7 +26,7 @@
         {# 141 is downstream of this: the inline-edit input is width:100% of its   #}
         {# host, and the host can be no wider than this heading.                   #}
         <h1 id="page-title" class="flex flex-col items-start gap-1 flex-1 min-w-0 basis-full sm:basis-0 text-2xl font-bold leading-7 text-stone-900 sm:text-3xl">
-            {% if prefix %}<small class="break-words px-2 text-xs leading-5 font-semibold font-mono rounded-full bg-amber-100 text-amber-700">{{ prefix }}</small>{% endif %}
+            {% if prefix %}<small class="wrap-anywhere max-w-full px-2 text-xs leading-5 font-semibold font-mono rounded-full bg-amber-100 text-amber-700">{{ prefix }}</small>{% endif %}
             {% if mainEntityType && mainEntity %}
                 {# Finding 64/59: an entity whose Name is empty — a relation, because #}
                 {# the create form does not require one — left this <h1> holding only #}
@@ -77,7 +77,7 @@
         </a>
         {% endif %}
         {% if deleteAction %}
-            {% include "/partials/form/deleteButton.tpl" with action=deleteAction.Url text=deleteAction.Name id=deleteAction.ID confirmMessage=deleteAction.Confirm %}
+            {% include "/partials/form/deleteButton.tpl" with action=deleteAction.Url text=deleteAction.Name id=deleteAction.ID confirmMessage=deleteAction.Confirm confirmLiteral=true %}
         {% endif %}
     </div>
 </section>

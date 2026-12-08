@@ -52,6 +52,32 @@ async function open(page: Page, url: string) {
 }
 
 test.describe('Panel summary slot', () => {
+  test('a long unbroken link in a relation row summary wraps inside the row at 320px', async ({ apiClient, page }) => {
+    const stamp = Date.now();
+    const long = `L${'x'.repeat(191)}`;
+    const cat = await apiClient.createCategory(`PS Long ${stamp}`, 'long link', {
+      CustomPanelSummary: `<a data-probe="long" href="/groups">${long}</a>`,
+    });
+    const other = await apiClient.createGroup({ name: `PS LongOther ${stamp}`, categoryId: cat.ID });
+    const home = await apiClient.createGroup({ name: `PS LongHome ${stamp}`, categoryId: cat.ID });
+    const type = await apiClient.createRelationType({ name: `PS Long ${stamp}`, fromCategoryId: cat.ID, toCategoryId: cat.ID });
+    await apiClient.createRelation({ fromGroupId: home.ID, toGroupId: other.ID, relationTypeId: type.ID });
+    await page.setViewportSize({ width: 320, height: 700 });
+    await open(page, `/group?id=${home.ID}`);
+    const row = page.locator('details#relations li.relation-row').first();
+    const link = row.locator('.relation-row__summary a[data-probe="long"]');
+    await expect(link).toHaveText(long);
+    const [rowBox, linkBox] = [await row.boundingBox(), await link.boundingBox()];
+    expect(linkBox!.width, 'the link is no wider than its row').toBeLessThanOrEqual(rowBox!.width + 1);
+    expect(linkBox!.x + linkBox!.width, 'the link ends inside the viewport').toBeLessThanOrEqual(320);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+    // Its focus outline is not pushed off the page either.
+    await link.focus();
+    const after = (await link.boundingBox())!;
+    expect(after.x).toBeGreaterThanOrEqual(0);
+    expect(after.x + after.width).toBeLessThanOrEqual(320);
+  });
+
   test('group cards: panels on detail pages use it, every other surface keeps the summary', async ({ apiClient, page }) => {
     const stamp = Date.now();
     const cssMarker = `pps-css-${stamp}`;
@@ -79,6 +105,19 @@ test.describe('Panel summary slot', () => {
     const forward = await apiClient.createRelation({ fromGroupId: parent.ID, toGroupId: child.ID, relationTypeId: outbound.ID });
     await apiClient.createRelation({ fromGroupId: related.ID, toGroupId: parent.ID, relationTypeId: inbound.ID });
 
+    // A category that only a relation row shows, so its companion CSS cannot
+    // reach the page through another card.
+    const relCssMarker = `pps-rel-css-${stamp}`;
+    const relOnlyCat = await apiClient.createCategory(`PS RelOnly ${stamp}`, 'relation row only', {
+      CustomSummary: SUMMARY,
+      CustomPanelSummary: PANEL,
+      CustomPanelSummaryCSS: `.${relCssMarker} { color: rgb(4, 5, 6); }`,
+    });
+    const relOnlyName = `PS RelOnlyGroup ${stamp}`;
+    const relOnly = await apiClient.createGroup({ name: relOnlyName, categoryId: relOnlyCat.ID });
+    const relOnlyType = await apiClient.createRelationType({ name: `PS RelOnly ${stamp}`, fromCategoryId: plain.ID, toCategoryId: relOnlyCat.ID });
+    await apiClient.createRelation({ fromGroupId: parent.ID, toGroupId: relOnly.ID, relationTypeId: relOnlyType.ID });
+
     const note = await apiClient.createNote({ name: `PS Note ${stamp}`, ownerId: child.ID, groups: [child.ID] });
 
     // The parent's detail page: every panel shows the panel slot, bound to the
@@ -86,14 +125,21 @@ test.describe('Panel summary slot', () => {
     await open(page, `/group?id=${parent.ID}`);
     await expectPanelSlot(card(panel(page, 'Sub-Groups'), childName), childName);
     await expectPanelSlot(card(panel(page, 'Related Groups'), relatedName), relatedName);
-    await expectPanelSlot(card(panel(page, 'Relations'), childName), childName);
-    await expectPanelSlot(card(panel(page, 'Reverse Relations'), relatedName), relatedName);
+    // Relations are rows, not cards: Outgoing and Incoming rows of the Relations panel.
+    const relationRows = page.locator('details#relations li.relation-row');
+    await expectPanelSlot(relationRows.filter({ hasText: childName }), childName);
+    await expectPanelSlot(relationRows.filter({ hasText: relatedName }), relatedName);
     await expectSummarySlot(card(panel(page, 'Sub-Groups'), fallbackName), fallbackName);
     // The companion CSS reaches a page that shows the card only inside a panel.
     // Read textContent: Playwright's text matching skips <style> contents.
     const css = page.locator(`style[data-mr-custom-css="group:${cat.ID}"]`);
     await expect(css).toHaveCount(1);
     expect(await css.evaluate((el) => el.textContent)).toContain(cssMarker);
+    // ...including a category whose group appears only as a relation row.
+    await expectPanelSlot(relationRows.filter({ hasText: relOnlyName }), relOnlyName);
+    const relCss = page.locator(`style[data-mr-custom-css="group:${relOnlyCat.ID}"]`);
+    await expect(relCss).toHaveCount(1);
+    expect(await relCss.evaluate((el) => el.textContent)).toContain(relCssMarker);
 
     // A note's detail page carries both kinds of card: the owner card in the
     // sidebar keeps the summary, the Groups panel uses the panel slot.

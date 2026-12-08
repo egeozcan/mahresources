@@ -33,7 +33,7 @@
                     <a href="/group?id={{ entity.ID }}" title="{{ entity.GetName() }}">{{ entity.GetName() }}</a>
                 </h{{ cardHeadingLevel|default:2 }}>
 
-                {% if relation %}
+                {% if relation and not noRelationBadge %}
                     <a href="/relation?id={{ relation.ID }}" class="card-badge card-badge--relation mt-1">
                         {{ relation.RelationType.Name }}
                     </a>

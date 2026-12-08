@@ -57,6 +57,12 @@ export function confirmAction(options = {}) {
         // sure?" with nothing selected is a scare with no action behind it, and
         // accepting it navigated the page to a raw API URL.
         requireSelection = null,
+        // The message is the exact text to show: read from `data-confirm-message`
+        // like any attribute-carried message, but never run through
+        // resolvePlaceholders. A relation or tag Name may legitimately contain
+        // "{count}", and a literal confirm must print it as written. An empty
+        // attribute keeps the default message.
+        literal = false,
     } = typeof options === 'string' ? { message: options } : (options || {});
 
     const selectionGuard = requireSelection
@@ -100,6 +106,13 @@ export function confirmAction(options = {}) {
             if (selectionGuard) {
                 this.initSelectionRequired(this.$el);
             }
+            // A control rendered disabled until this handler exists (a native POST
+            // form must not delete before the confirmation is attached) is enabled
+            // here, and only here.
+            this._formEl?.querySelectorAll?.('[data-enable-on-confirm-init]').forEach((control) => {
+                control.disabled = false;
+                control.removeAttribute('data-enable-on-confirm-init');
+            });
         },
         destroy() {
             document.removeEventListener('keydown', this._onKeyDown);
@@ -110,6 +123,7 @@ export function confirmAction(options = {}) {
         },
         /** The message a reader is actually shown, with the numbers filled in. */
         confirmMessage(form) {
+            if (literal) return this.message;
             return resolvePlaceholders(this.message, form || this._formEl);
         },
         events: {
@@ -149,7 +163,13 @@ export function confirmAction(options = {}) {
                 this._awaiting = true;
                 let confirmed = false;
                 try {
-                    confirmed = await askToConfirm(this.confirmMessage(form));
+                    // SubmitEvent.submitter is the control that was activated. Safari
+                    // and WebKit do not focus a button on a pointer click, so the
+                    // active element is <body> there; the submitter is the one
+                    // answer that is right in every browser. A requestSubmit()
+                    // without an argument has none, and the dialog falls back to
+                    // the active element.
+                    confirmed = await askToConfirm(this.confirmMessage(form), { opener: e.submitter || null });
                 } finally {
                     this._awaiting = false;
                 }

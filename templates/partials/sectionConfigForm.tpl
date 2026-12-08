@@ -143,6 +143,7 @@
                         Reverse Relations
                     </label>
                 </div>
+                <p class="text-xs text-stone-600">Shown as Outgoing and Incoming on the group page.</p>
             </div>
         </div>
     </template>

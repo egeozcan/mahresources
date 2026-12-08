@@ -10,6 +10,9 @@ import { test, expect } from '../../fixtures/base.fixture';
  * entity.FromGroup. These partials were designed for the group detail page
  * (where they show the "other" group), but on the relations list page they
  * result in swapped from/to display.
+ *
+ * The list now renders each relation as a sentence (partials/relationLine.tpl):
+ * a From side, the type, a To side, in that DOM order.
  */
 test.describe('Relation list page from/to group order', () => {
   let categoryId: number;
@@ -66,25 +69,24 @@ test.describe('Relation list page from/to group order', () => {
     await page.goto('/relations');
     await page.waitForLoadState('load');
 
-    // Find the relation card
-    const relationCard = page.locator('article.relation-card', {
+    // Find the relation row: a relation line with a From side and a To side.
+    const relationRow = page.locator('li.relation-card', {
       hasText: `TestRel ${testRunId}`,
     });
-    await expect(relationCard).toBeVisible();
+    await expect(relationRow).toBeVisible();
 
-    // The relation card has two group sub-articles inside .relation-groups
-    // The first article (left side) should show the FROM group (SourceGroup)
-    // The second article (right side) should show the TO group (TargetGroup)
-    const groupArticles = relationCard.locator('.relation-groups article');
-    await expect(groupArticles).toHaveCount(2);
+    const sides = relationRow.locator('.relation-line__side');
+    await expect(sides).toHaveCount(2);
 
-    const leftGroup = groupArticles.nth(0);
-    const rightGroup = groupArticles.nth(1);
+    // The FROM group (SourceGroup) reads first, the TO group (TargetGroup) after the type.
+    await expect(sides.nth(0)).toHaveAttribute('data-side', 'from');
+    await expect(sides.nth(0)).toContainText(fromGroupName);
+    await expect(sides.nth(1)).toHaveAttribute('data-side', 'to');
+    await expect(sides.nth(1)).toContainText(toGroupName);
 
-    // The FROM group (SourceGroup) should be on the LEFT
-    await expect(leftGroup).toContainText(fromGroupName);
-    // The TO group (TargetGroup) should be on the RIGHT
-    await expect(rightGroup).toContainText(toGroupName);
+    // Positive control: the check can fail. The names are not swapped between sides.
+    await expect(sides.nth(0)).not.toContainText(toGroupName);
+    await expect(sides.nth(1)).not.toContainText(fromGroupName);
   });
 
   test.afterAll(async ({ apiClient }) => {

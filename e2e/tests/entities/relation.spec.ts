@@ -65,8 +65,11 @@ test.describe('Relation CRUD Operations', () => {
       name: `Updated Relation ${testRunId}`,
       description: 'Updated description',
     });
-    // The relation name is displayed in a subtitle h2 in the main content section
-    await expect(page.locator('main h2').first()).toContainText(`Updated Relation ${testRunId}`);
+    // The Name is the page's h1; the h2 below it is the relation read as a sentence.
+    await expect(page.locator('h1#page-title')).toContainText(`Updated Relation ${testRunId}`);
+    await expect(page.locator('main h2.relation-sentence')).toContainText(`Person ${testRunId}`);
+    await expect(page.locator('main h2.relation-sentence')).toContainText(`Company ${testRunId}`);
+    await expect(page.locator('main h2.relation-sentence')).not.toContainText(`Updated Relation ${testRunId}`);
   });
 
   test('should list the relation', async ({ relationPage }) => {

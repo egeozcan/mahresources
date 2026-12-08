@@ -136,6 +136,37 @@ async function createTestData(baseURL: string): Promise<A11yTestData & { cleanup
   });
   createdIds.relationId = relation.ID;
 
+  // 9. A group whose Relations panel has an outgoing row, an incoming row and a
+  // mirrored pair (two DB rows shown as one, with the reverse named on its line).
+  const pairType = await client.createRelationType({
+    name: `A11y Pair ${uniqueSuffix}`,
+    fromCategoryId: category.ID,
+    toCategoryId: category.ID,
+    reverseName: `A11y Pair Back ${uniqueSuffix}`,
+  });
+  createdIds.pairTypeId = pairType.ID;
+  const hub = await client.createGroup({
+    name: `A11y Relation Hub ${uniqueSuffix}`,
+    categoryId: category.ID,
+  });
+  createdIds.relationHubId = hub.ID;
+  const hubRelations = [
+    await client.createRelation({ fromGroupId: hub.ID, toGroupId: group2.ID, relationTypeId: relationType.ID, name: 'Hub outgoing' }),
+    await client.createRelation({ fromGroupId: group1.ID, toGroupId: hub.ID, relationTypeId: relationType.ID, description: 'Hub incoming' }),
+    await client.createRelation({ fromGroupId: hub.ID, toGroupId: group1.ID, relationTypeId: pairType.ID }),
+  ];
+
+  // 10. Single-letter names: a one-character group link and a one-character
+  // relation Name link are the smallest targets the relation rows can hold
+  // (WCAG 2.5.8 target size, minimum 24x24px).
+  const shortType = await client.createRelationType({ name: 'r', fromCategoryId: category.ID, toCategoryId: category.ID });
+  createdIds.shortTypeId = shortType.ID;
+  const shortA = await client.createGroup({ name: 'A', categoryId: category.ID });
+  const shortB = await client.createGroup({ name: 'B', categoryId: category.ID });
+  createdIds.shortAId = shortA.ID;
+  createdIds.shortBId = shortB.ID;
+  const shortRelation = await client.createRelation({ name: 'n', fromGroupId: shortA.ID, toGroupId: shortB.ID, relationTypeId: shortType.ID });
+
   // The user id for /admin/users/edit (product decision 107). Read, not created:
   // the root-admin invariant guarantees at least one enabled admin exists on every
   // boot, and creating a throwaway account here would need a delete in cleanup that
@@ -162,8 +193,25 @@ async function createTestData(baseURL: string): Promise<A11yTestData & { cleanup
     noteId: note.ID,
     queryId: query.ID,
     relationId: relation.ID,
+    relationHubId: hub.ID,
+    relationShortGroupId: shortA.ID,
+    relationShortTypeId: shortType.ID,
     cleanup: async () => {
       // Delete in reverse dependency order
+      try { await client.deleteRelation(shortRelation.ID); } catch { /* ignore cleanup errors */ }
+      for (const id of [createdIds.shortAId, createdIds.shortBId]) {
+        try { if (id) await client.deleteGroup(id); } catch { /* ignore cleanup errors */ }
+      }
+      try { if (createdIds.shortTypeId) await client.deleteRelationType(createdIds.shortTypeId); } catch { /* ignore cleanup errors */ }
+      for (const r of hubRelations) {
+        try { await client.deleteRelation(r.ID); } catch { /* ignore cleanup errors */ }
+      }
+      try {
+        if (createdIds.relationHubId) await client.deleteGroup(createdIds.relationHubId);
+      } catch { /* ignore cleanup errors */ }
+      try {
+        if (createdIds.pairTypeId) await client.deleteRelationType(createdIds.pairTypeId);
+      } catch { /* ignore cleanup errors */ }
       try {
         if (createdIds.relationId) await client.deleteRelation(createdIds.relationId);
       } catch { /* ignore cleanup errors */ }

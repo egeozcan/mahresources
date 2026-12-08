@@ -92,6 +92,58 @@ test.describe('Bug 1 - Heading level skip in seeAll and displaySeries', () => {
     await page.waitForLoadState('load');
     const levels = await getVisibleHeadingLevels(page);
     expectNoHeadingSkips(levels, '/relation detail');
+    // The page's own order: h1, the sentence h2, then the From/To h3 labels each
+    // followed by its card's h4 title. (The sidebar's h2s come before main.)
+    const main = await page.locator('main h2, main h3, main h4').evaluateAll((els) => els.map((e) => e.tagName));
+    expect(main).toEqual(['H2', 'H3', 'H4', 'H3', 'H4']);
+    // Positive control: the skip check fires on an h2 -> h4 jump.
+    expect(() => expectNoHeadingSkips([1, 2, 4], 'control')).toThrow();
+  });
+
+  test('group detail relation rows keep the heading order: h2 Outgoing/Incoming under the h1', async ({ page, a11yTestData }) => {
+    await page.goto(`/group?id=${a11yTestData.relationHubId}`);
+    await page.waitForLoadState('load');
+    expectNoHeadingSkips(await getVisibleHeadingLevels(page), '/group detail with relations');
+    await expect(page.locator('details#relations section[data-direction] h2.detail-panel-title')).toHaveCount(2);
+    await expect(page.locator('details#relations li.relation-row')).toHaveCount(3);
+  });
+
+  test('one-character relation links are visible 24x24px targets and axe finds no target-size violation', async ({ page, checkA11y, a11yTestData }) => {
+    // The group page's panel reads the open group as "this group" and shows the Name as text; /relations links all three.
+    const pages: Array<[string, string[]]> = [
+      [`/group?id=${a11yTestData.relationShortGroupId}`, ['B']],
+      [`/relations?GroupRelationTypeId=${a11yTestData.relationShortTypeId}`, ['A', 'B', 'n']],
+    ];
+    for (const [url, links] of pages) {
+      await page.goto(url);
+      await page.waitForLoadState('load');
+      const row = page.locator('li.relation-row').first();
+      await expect(row).toBeVisible();
+      for (const name of links) {
+        const box = await row.getByRole('link', { name, exact: true }).first().boundingBox();
+        expect(box, `${url}: link ${name}`).not.toBeNull();
+        expect(box!.width, `${url}: ${name} width`).toBeGreaterThanOrEqual(24);
+        expect(box!.height, `${url}: ${name} height`).toBeGreaterThanOrEqual(24);
+      }
+      await checkA11y();
+    }
+  });
+
+  test('the linked one-character type pill is a 24x24px target at 320px and axe finds no target-size violation', async ({ page, checkA11y, a11yTestData }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(`/relations?GroupRelationTypeId=${a11yTestData.relationShortTypeId}`);
+    await page.waitForLoadState('load');
+    const row = page.locator('li.relation-row').first();
+    await expect(row).toBeVisible();
+    for (const name of ['A', 'B', 'r']) {
+      const link = row.getByRole('link', { name, exact: true }).first();
+      await expect(link, `link ${name}`).toBeVisible();
+      const box = await link.boundingBox();
+      expect(box, `link ${name}`).not.toBeNull();
+      expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(24);
+      expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(24);
+    }
+    await checkA11y();
   });
 });
 

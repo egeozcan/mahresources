@@ -279,52 +279,71 @@ func (ctx *MahresourcesContext) DeleteCategory(categoryId uint) error {
 	// Without this, a failure midway (e.g. when deleting relation types)
 	// would leave the database in an inconsistent state where groups have
 	// already lost their category_id but the category still exists.
-	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Take the carrier lock first, like a save does, so a delete cannot
-		// interleave with a save that is recording a revision.
-		var locked models.Category
-		if err := lockTemplateCarrier(tx, &locked, categoryId); err != nil {
-			return err
-		}
-
-		// Do NOT use Select(clause.Associations) — Category's only association is
-		// Groups, and deleting a category must SET NULL on groups (not cascade-delete them).
-		// Explicitly clear CategoryId since SQLite FK constraints don't fire reliably.
-		if err := tx.Model(&models.Group{}).Where("category_id = ?", categoryId).Update("category_id", nil).Error; err != nil {
-			return err
-		}
-
-		// Cascade-delete GroupRelationType records that reference this category
-		// (FromCategoryId or ToCategoryId). SQLite FK cascades don't fire reliably.
-		var relTypeIDs []uint
-		if err := tx.Model(&models.GroupRelationType{}).
-			Where("from_category_id = ? OR to_category_id = ?", categoryId, categoryId).
-			Pluck("id", &relTypeIDs).Error; err != nil {
-			return err
-		}
-		if len(relTypeIDs) > 0 {
-			// Delete GroupRelation records whose RelationTypeId references these types
-			if err := tx.Where("relation_type_id IN ?", relTypeIDs).
-				Delete(&models.GroupRelation{}).Error; err != nil {
+	// Retried like a relation type delete: with a foreign key from the edge table
+	// to the type table (installed outside the app), a concurrent create of a
+	// reverse edge can make Postgres pick this transaction as a deadlock victim.
+	// The whole transaction reruns; everything after it runs once, on success.
+	err := retryRelationTypeWrite(func() error {
+		return ctx.db.Transaction(func(tx *gorm.DB) error {
+			// Take the carrier lock first, like a save does, so a delete cannot
+			// interleave with a save that is recording a revision.
+			var locked models.Category
+			if err := lockTemplateCarrier(tx, &locked, categoryId); err != nil {
 				return err
 			}
-			// Clear BackRelationId on any GroupRelationType that points to one of these
+
+			// Do NOT use Select(clause.Associations) — Category's only association is
+			// Groups, and deleting a category must SET NULL on groups (not cascade-delete them).
+			// Explicitly clear CategoryId since SQLite FK constraints don't fire reliably.
+			if err := tx.Model(&models.Group{}).Where("category_id = ?", categoryId).Update("category_id", nil).Error; err != nil {
+				return err
+			}
+
+			// Cascade-delete GroupRelationType records that reference this category
+			// (FromCategoryId or ToCategoryId). SQLite FK cascades don't fire reliably.
+			var relTypeIDs []uint
 			if err := tx.Model(&models.GroupRelationType{}).
-				Where("back_relation_id IN ?", relTypeIDs).
-				Update("back_relation_id", nil).Error; err != nil {
+				Where("from_category_id = ? OR to_category_id = ?", categoryId, categoryId).
+				Pluck("id", &relTypeIDs).Error; err != nil {
 				return err
 			}
-			// Delete the GroupRelationType records themselves
-			if err := tx.Where("id IN ?", relTypeIDs).
-				Delete(&models.GroupRelationType{}).Error; err != nil {
-				return err
+			if len(relTypeIDs) > 0 {
+				// Lock every type row this cascade deletes or rewrites (the types and
+				// the ones pointing back at them) lowest id first, before the first edge
+				// statement. An edit of a type locks its type rows before its edges, so
+				// deleting the edges first and the rows after inverts that order.
+				var referencing []uint
+				if err := tx.Model(&models.GroupRelationType{}).
+					Where("back_relation_id IN ?", relTypeIDs).
+					Pluck("id", &referencing).Error; err != nil {
+					return err
+				}
+				if err := lockRelationTypeRowsMixed(tx, relTypeIDs, relationRowLockEdit, referencing...); err != nil {
+					return err
+				}
+				// Delete GroupRelation records whose RelationTypeId references these types
+				if err := tx.Where("relation_type_id IN ?", relTypeIDs).
+					Delete(&models.GroupRelation{}).Error; err != nil {
+					return err
+				}
+				// Clear BackRelationId on any GroupRelationType that points to one of these
+				if err := tx.Model(&models.GroupRelationType{}).
+					Where("back_relation_id IN ?", relTypeIDs).
+					Update("back_relation_id", nil).Error; err != nil {
+					return err
+				}
+				// Delete the GroupRelationType records themselves
+				if err := tx.Where("id IN ?", relTypeIDs).
+					Delete(&models.GroupRelationType{}).Error; err != nil {
+					return err
+				}
 			}
-		}
 
-		if err := models.DeleteTemplateRevisions(tx, models.TemplateCarrierCategory, categoryId); err != nil {
-			return err
-		}
-		return tx.Delete(&category).Error
+			if err := models.DeleteTemplateRevisions(tx, models.TemplateCarrierCategory, categoryId); err != nil {
+				return err
+			}
+			return tx.Delete(&category).Error
+		})
 	})
 
 	if err == nil {

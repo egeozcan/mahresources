@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { selectorFormParameters } from './selectorFormParameters.js';
+import { selectorRegistry } from '../selector/selectorRegistry';
 
 const controls: Record<string, Array<{ value: string }>> = {};
 
@@ -42,5 +43,59 @@ describe('selector form parameters', () => {
             RelationTypeId: 'GroupRelationTypeId',
             RelationSide: 'RelationSideFrom',
         })).toEqual({ RelationSide: '0' });
+    });
+
+    describe('scoped to the form of scopeEl', () => {
+        function makeForm(inputs: Record<string, string>) {
+            const form = {} as any;
+            form.querySelector = (query: string) => {
+                const name = query.replace('input[name="', '').replace('"]', '');
+                return name in inputs ? { value: inputs[name] } : null;
+            };
+            return form;
+        }
+        const scopeFor = (form: unknown) => ({ closest: (sel: string) => (sel === 'form' ? form : null) }) as unknown as Element;
+
+        test('a selector field contributes its first selected ID as a string, and widens when empty', () => {
+            const form = makeForm({});
+            const ids: number[] = [7, 9];
+            const stop = selectorRegistry.register(form, 'FromGroupId', {
+                getRawValues: () => ids.map((ID) => ({ ID })),
+                replaceRawValues: () => {},
+                replaceByKeys: () => {},
+                resolveExactLabels: async () => true,
+            });
+            const read = () => selectorFormParameters({ ForFromGroup: 'FromGroupId' }, scopeFor(form));
+
+            expect(read()).toEqual({ ForFromGroup: '7' });
+            ids.length = 0;
+            expect(read()).toEqual({ ForFromGroup: '' });
+            stop();
+        });
+
+        test('a plain input contributes its value and an absent control is omitted', () => {
+            const form = makeForm({ RelationSideFrom: '0' });
+            expect(selectorFormParameters({
+                RelationSide: 'RelationSideFrom',
+                RelationTypeId: 'GroupRelationTypeId',
+            }, scopeFor(form))).toEqual({ RelationSide: '0' });
+        });
+
+        test('controls outside the scoped form are never read', () => {
+            controls.RelationSideFrom = [{ value: 'outside' }];
+            const form = makeForm({});
+            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' }, scopeFor(form))).toEqual({});
+        });
+
+        test('a scope element outside any form reads nothing, not the document', () => {
+            controls.RelationSideFrom = [{ value: '3' }];
+            const scope = { closest: () => null } as unknown as Element;
+            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' }, scope)).toEqual({});
+        });
+
+        test('without a scope element the document behaviour is kept', () => {
+            controls.RelationSideFrom = [{ value: '3' }];
+            expect(selectorFormParameters({ RelationSide: 'RelationSideFrom' })).toEqual({ RelationSide: '3' });
+        });
     });
 });

@@ -1303,7 +1303,7 @@ The visibility filter uses the same group scope as other reads on the page and i
 
 ### Hiding the built-in panel
 
-A group page already shows Relations and Reverse Relations panels. When a category shows its relations through `[relations]`, turn the built-in ones off under **Section Visibility** in the category form, or in its [section configuration](./custom-templates.md#section-configuration): `{"relations": {"state": "off"}}`, or `forwardRelations` / `reverseRelations` set to `false`.
+A group page already shows a Relations panel, with Outgoing and Incoming sections. When a category shows its relations through `[relations]`, turn the built-in panel off under **Section Visibility** in the category form, or in its [section configuration](./custom-templates.md#section-configuration): `{"relations": {"state": "off"}}`. Setting both `forwardRelations` and `reverseRelations` to `false` is not the same: the panel stays and says "This category's section settings hide both relation lists." With one of them `false`, the panel shows only the other section.
 
 ### Where it renders
 

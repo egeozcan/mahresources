@@ -37,6 +37,14 @@ const DEFAULT_CANCEL_LABEL = 'Cancel';
 // voice control, or at a glance.
 const DISTINCT_CANCEL_LABEL = 'Go back';
 
+// Outside the store on purpose: Alpine wraps store objects in a reactive proxy,
+// and a native ResizeObserver reached through one throws "Illegal invocation".
+let scrollWatch = null;
+function stopScrollWatch() {
+    scrollWatch?.disconnect();
+    scrollWatch = null;
+}
+
 export function registerConfirmDialogStore(Alpine) {
     Alpine.store('confirmDialog', {
         isOpen: false,
@@ -70,7 +78,7 @@ export function registerConfirmDialogStore(Alpine) {
          * of a bug here must be that nothing happens, never that something is
          * destroyed without being confirmed.
          */
-        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null } = {}) {
+        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null, opener = null } = {}) {
             if (this.isOpen) return Promise.resolve(false);
 
             this.destructive = destructive !== false;
@@ -85,7 +93,11 @@ export function registerConfirmDialogStore(Alpine) {
             // not from a click, so `captureTrigger` has no `currentTarget` to read.
             // After a click on a submit button that button is the active element,
             // which is exactly the control to come back to.
-            this._opener = focusedElement();
+            //
+            // An explicit `opener` wins: WebKit does not focus a button on a
+            // pointer click, so the active element is <body> there and Cancel
+            // would strand focus. A submit handler passes SubmitEvent.submitter.
+            this._opener = opener?.nodeType === 1 ? opener : focusedElement();
             this._fallback = fallbackFocus;
             this.isOpen = true;
 
@@ -114,6 +126,7 @@ export function registerConfirmDialogStore(Alpine) {
             this._fallback = null;
             this._containment?.stop();
             this._containment = null;
+            stopScrollWatch();
             this._releaseInert();
 
             // Restore focus only once Alpine has torn the dialog down.
@@ -142,6 +155,39 @@ export function registerConfirmDialogStore(Alpine) {
             this._containment?.stop();
             this._containment = containFocus(dialogRoot);
             dialogRoot?.querySelector('[autofocus]')?.focus();
+            this._watchScroll(dialogRoot);
+        },
+
+        /**
+         * Keep the message area keyboard-scrollable. A long user-authored name
+         * makes it overflow and scroll with a pointer, but an element that only
+         * scrolls is not a tab stop, so a keyboard reader could not reach the end
+         * of a warning before confirming. While it overflows it becomes a labelled
+         * region with tabindex 0 (containFocus visits it, after Confirm); when
+         * nothing overflows it is left alone, so a short message adds no stop.
+         * Observed, not measured once: x-text fills the message after _mount runs,
+         * and a resize or rotation changes whether it overflows.
+         */
+        _watchScroll(dialogRoot) {
+            stopScrollWatch();
+            const region = dialogRoot?.querySelector('[data-confirm-scroll]');
+            if (!region) return;
+            const sync = () => {
+                if (region.scrollHeight > region.clientHeight + 1) {
+                    region.setAttribute('tabindex', '0');
+                    region.setAttribute('role', 'region');
+                    region.setAttribute('aria-labelledby', 'confirm-dialog-title');
+                } else {
+                    region.removeAttribute('tabindex');
+                    region.removeAttribute('role');
+                    region.removeAttribute('aria-labelledby');
+                }
+            };
+            sync();
+            if (typeof ResizeObserver !== 'function') return;
+            scrollWatch = new ResizeObserver(sync);
+            scrollWatch.observe(region);
+            for (const child of region.children) scrollWatch.observe(child);
         },
 
         /**

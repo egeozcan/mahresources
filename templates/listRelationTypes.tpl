@@ -5,8 +5,9 @@
         {% for relationType in relationTypes %}
             <article class="card relation-type-card">
                 <h2 class="card-title card-title--simple">
-                    <a href="/relationType?id={{ relationType.ID }}">{{ relationType.Name }}</a>
+                    {% include "/partials/relationLine.tpl" with from=relationType.FromCategory to=relationType.ToCategory type=relationType kind="type" typeLink=true %}
                 </h2>
+                {% if relationType.BackRelation %}<p class="relation-type-card__reverse wrap-anywhere text-sm text-stone-600">reverse: {{ relationType.BackRelation.Name }}</p>{% endif %}
                 {% if relationType.Description %}
                 <div class="card-description">
                     {% include "/partials/description.tpl" with description=relationType.Description preview=true %}

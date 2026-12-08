@@ -207,6 +207,31 @@ describe('focus returns to the control that opened the dialog', () => {
         expect(opener.focus).toHaveBeenCalled();
     });
 
+    test('an explicit opener (SubmitEvent.submitter) wins over the active element, which is <body> in WebKit after a click', async () => {
+        const body = { children: [] };
+        vi.stubGlobal('document', { activeElement: body, body, documentElement: {} });
+        const submitter = { nodeType: 1, isConnected: true, focus: vi.fn(), matches: () => true };
+
+        const answer = store.ask('Delete?', { opener: submitter });
+        store.cancel();
+        await answer;
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(submitter.focus).toHaveBeenCalled();
+    });
+
+    test('without an opener the active element is still the fallback', async () => {
+        const active = { nodeType: 1, isConnected: true, focus: vi.fn(), matches: () => true };
+        vi.stubGlobal('document', { activeElement: active, body: { children: [] }, documentElement: {} });
+
+        const answer = store.ask('Delete?', { opener: null });
+        store.cancel();
+        await answer;
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(active.focus).toHaveBeenCalled();
+    });
+
     test('an opener detached by a re-render is not focused, and nothing throws', async () => {
         const opener = { isConnected: false, focus: vi.fn(), matches: () => true };
         const body = { children: [] };

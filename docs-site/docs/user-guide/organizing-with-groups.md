@@ -99,35 +99,38 @@ Example: "John Smith" --[works at]--> "Acme Corp"
 ### Creating Relations
 
 1. Navigate to a group's detail page
-2. In the **Relations** section, click **New**
-3. Select:
-   - **Type** - The relation type
-   - **From Group** - Source (may be pre-filled)
-   - **To Group** - Target
-4. Optionally add name and description
-5. Click **Save**
+2. In the **Relations** panel, click **Add outgoing** (this group is the From group) or **Add incoming** (this group is the To group). These buttons are for editors and appear only when the group has a category
+3. The form lists **From Group**, **Type** and **To Group** in that order. The group you came from is filled in. Choose the rest: the lists narrow each other, so Type shows only types that fit the chosen groups' categories
+4. Optionally add a name and a description
+5. Click **Save**. You return to the group's Relations panel
+
+A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type. When the form is opened with such a group filled in, it says so; editors also get an **Edit** link named after the group (for example **Edit Alice Moreau**), which goes to the group's edit page, and other viewers are told to ask an editor to set a category.
 
 ### Viewing Relations
 
-On a group's detail page, the **Relations** section shows:
+On a group's detail page, the **Relations** panel shows:
 
-- **Relations** - Outgoing relations (this group -> others)
-- **Reverse Relations** - Incoming relations (others -> this group)
+- **Outgoing** - Relations from this group to others
+- **Incoming** - Relations from others to this group
 
-Each relation links to the connected group.
+Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When both sections are shown and an outgoing row's type has a reverse type, the incoming row of that reverse type between the same two groups is shown once, with the outgoing row: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones (only reverses of outgoing rows that are shown, up to 50 per section, are folded). **See all** opens the full list on `/relations`, filtered to that direction; it appears only when the group has a relation in that direction.
+
+Deleting a relation also deletes its reverse, and the confirmation says so (when the type has a reverse type).
 
 ### Relation Types
 
 Define relation types before creating relations:
 
 1. Navigate to **Relation Types** and click **Add**
-2. Enter:
-   - **Name** - Describes the relationship (e.g., "works at", "parent of")
-   - **Description** (optional) - Details about this relation type
+2. Enter, in this order:
    - **From Category** (required) - The category the source group must have
+   - **Name** (required) - Describes the relationship (e.g., "works at", "parent of")
    - **To Category** (required) - The category the target group must have
-   - **Reverse Relation Name** (optional) - If a relation type with that name and the categories swapped already exists, it is linked as the reverse (e.g., "employed by" as the reverse of "works at"); otherwise a new one is created. The save is refused when the existing type is already linked to another relation type.
+   - **Reverse Relation Name** (optional) - How the relation reads from the To side (e.g., "employs" for "works at"). If a relation type with that name and the categories swapped already exists, it is linked as the reverse; otherwise a new one is created. The save is refused when the existing type is already linked to another relation type. The same name as the type, with the same category on both sides, makes a two-way type such as "knows". Leave it empty for a one-way type.
+   - **Description** (optional) - Details about this relation type
 3. Click **Save**
+
+When you edit a type, the form shows it as a sentence with its reverse type (or "No reverse type") and changes only the name and description. The categories and the reverse type can't be changed there.
 
 ## Merging Groups
 

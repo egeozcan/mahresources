@@ -1,8 +1,8 @@
 import { test, expect, getWorkerBaseUrl } from '../../fixtures/base.fixture';
 
 /**
- * Bug: When creating a relation fails with a validation error (e.g. "both
- * groups and the relation type must have categories assigned"), the server
+ * Bug: When creating a relation fails with a validation error (the round trip
+ * below uses a duplicate relation), the server
  * redirects back to /relation/new with FromGroupId, ToGroupId, and
  * GroupRelationTypeId preserved in the URL query parameters. However, the
  * Name and Description text fields are NOT included in the redirect URL,
@@ -15,94 +15,86 @@ import { test, expect, getWorkerBaseUrl } from '../../fixtures/base.fixture';
 test.describe('Relation creation error preserves Name field', () => {
   let groupAId: number;
   let groupBId: number;
+  let nocatId: number;
+  let dupFromName: string;
+  let dupToName: string;
+  let dupTypeName: string;
 
-  test.beforeAll(async ({ request }) => {
+  test.beforeAll(async ({ request, apiClient }) => {
     const baseUrl = getWorkerBaseUrl();
     const runId = Date.now();
 
-    // Create two groups WITHOUT categories via direct API calls.
-    // The apiClient.createGroup helper requires categoryId, but we need
-    // uncategorized groups to trigger "must have categories assigned" error.
+    // An uncategorised group, made through the API directly: apiClient.createGroup
+    // requires a category.
     const resA = await request.post(`${baseUrl}/v1/group`, {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       data: `name=NoCatGroupA-${runId}&Description=Group+without+category`,
     });
-    const gA = await resA.json();
-    groupAId = gA.ID;
+    nocatId = (await resA.json()).ID;
 
-    const resB = await request.post(`${baseUrl}/v1/group`, {
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      data: `name=NoCatGroupB-${runId}&Description=Group+without+category`,
-    });
-    const gB = await resB.json();
-    groupBId = gB.ID;
+    // A duplicate relation is a failure reachable after valid picks, which the
+    // form's narrowing no longer lets an uncategorised group reach.
+    const cat = await apiClient.createCategory(`DupCat ${runId}`);
+    dupFromName = `DupFrom ${runId}`;
+    dupToName = `DupTo ${runId}`;
+    dupTypeName = `dup type ${runId}`;
+    groupAId = (await apiClient.createGroup({ name: dupFromName, categoryId: cat.ID })).ID;
+    groupBId = (await apiClient.createGroup({ name: dupToName, categoryId: cat.ID })).ID;
+    const type = await apiClient.createRelationType({ name: dupTypeName, fromCategoryId: cat.ID, toCategoryId: cat.ID });
+    await apiClient.createRelation({ fromGroupId: groupAId, toGroupId: groupBId, relationTypeId: type.ID });
   });
 
-  test('Name field should be preserved after relation creation error', async ({
+  test('an uncategorised prefill is explained instead of failing late', async ({ page }) => {
+    await page.goto(`/relation/new?FromGroupId=${nocatId}`);
+    await expect(page.locator('.relation-form-notice')).toContainText('has no category, so no relation type fits it.');
+    // With the From group picked, the Type picker lists nothing for it.
+    const typeInput = page.getByRole('combobox', { name: 'Type', exact: true });
+    const answered = page.waitForResponse((r) => r.url().includes('/v1/relationTypes') && r.url().includes(`ForFromGroup=${nocatId}`));
+    await typeInput.fill('dup');
+    // The search was narrowed by the prefilled group, and nothing fits it.
+    expect(await (await answered).json()).toEqual([]);
+    await expect(page.getByRole('option')).toHaveCount(0);
+  });
+
+  test('Name and Description are preserved after a relation creation error', async ({
     page,
   }) => {
-    // Navigate to the create relation page pre-populated with the "from" group
-    await page.goto(`/relation/new?FromGroupId=${groupAId}`);
+    await page.goto('/relation/new');
     await page.waitForLoadState('load');
 
-    // Fill in the Name field
-    const nameInput = page.getByRole('textbox', { name: 'Name' });
-    await nameInput.fill('My Important Relation');
+    const pick = async (combo: string, query: string, hasText: string) => {
+      const input = page.getByRole('combobox', { name: combo, exact: true });
+      await input.fill(query);
+      const id = await input.getAttribute('id');
+      await page.locator(`[role="option"][id^="${id}-result-"]`).filter({ hasText }).first().click();
+    };
+    await pick('From Group', dupFromName, dupFromName);
+    await pick('Type', dupTypeName, dupTypeName);
+    await pick('To Group', dupToName, dupToName);
 
-    // Fill in the Description field
+    const nameInput = page.getByRole('textbox', { name: 'Name', exact: true });
+    await nameInput.fill('My Important Relation');
     const descInput = page.getByRole('textbox', { name: 'Description' });
     await descInput.fill('Detailed description of this relation');
 
-    // Select a relation type via the autocomplete
-    const typeInput = page.getByRole('combobox', { name: 'Type' });
-    await typeInput.fill('Addr');
-    await page
-      .getByRole('option')
-      .filter({ hasText: 'Address' })
-      .first()
-      .click();
-
-    // Select the "To Group" via the autocomplete
-    const toGroupInput = page.getByRole('combobox', { name: 'To Group' });
-    await toGroupInput.fill('NoCatGroup');
-    await page
-      .getByRole('option')
-      .filter({ hasText: 'NoCatGroupB' })
-      .first()
-      .click();
-
-    // Submit the form - should fail because groups have no categories
+    // Submit the form: the same relation already exists, so the save fails.
     await page.getByRole('button', { name: 'Save' }).click();
-
-    // Wait for the redirect back to the form with the error
     await page.waitForURL(/relation\/new.*Error=/);
 
-    // The error message should be visible
-    await expect(page.getByText(/must have categories/)).toBeVisible();
-
-    // BUG: The Name field should still contain the user's input.
-    // Currently the redirect URL does not include Name/Description params,
-    // so these values are lost on page reload.
+    // The Name field should still contain the user's input.
     await expect(nameInput).toHaveValue('My Important Relation');
-
-    // The Description field should also be preserved (a markdown editor, so
-    // its text rather than an input value)
-    await expect(descInput).toHaveText(
-      'Detailed description of this relation'
-    );
+    // The Description field too (a markdown editor, so its text rather than an input value).
+    await expect(descInput).toHaveText('Detailed description of this relation');
   });
 
   test.afterAll(async ({ request }) => {
     const baseUrl = getWorkerBaseUrl();
-    try {
-      await request.delete(`${baseUrl}/v1/group?id=${groupAId}`);
-    } catch {
-      /* ignore */
-    }
-    try {
-      await request.delete(`${baseUrl}/v1/group?id=${groupBId}`);
-    } catch {
-      /* ignore */
+    for (const id of [groupAId, groupBId, nocatId]) {
+      try {
+        await request.delete(`${baseUrl}/v1/group?id=${id}`);
+      } catch {
+        /* ignore */
+      }
     }
   });
 });

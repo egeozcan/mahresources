@@ -402,34 +402,34 @@
     },
     "relation-list.png": {
       "page": "/relations",
-      "description": "Relations page showing typed relationships between groups (e.g., Family -> Travel 2025 via Address)",
+      "description": "Relations list showing each relation as a sentence (From group, type, To group) with its paired reverse row, Details/Edit/Delete actions",
       "seedDependencies": [
         "groups",
         "relations",
         "relation-types"
       ],
-      "seedDetails": "Relation between Family (Person) and Travel 2025 (Location) via Address relation type",
+      "seedDetails": "Person/Company/Project groups (Alice Moreau, Bob Tanaka, Cara Lindqvist, Acme Robotics, Nordic Ventures, Project Orion); types works at/employs, contributes to/has contributor, sponsors/sponsored by, knows; 8 relations, 6 of them with auto-created reverse rows",
       "viewport": {
         "width": 1200,
         "height": 800
       },
       "interactions": [],
-      "capturedDate": "2026-08-25"
+      "capturedDate": "2026-12-08"
     },
     "relation-types.png": {
       "page": "/relationTypes",
-      "description": "Relation types listing showing Address (Person->Location) and Employer (Person->Business) types",
+      "description": "Relation types listing showing each type as From category, type, To category with its reverse type",
       "seedDependencies": [
         "relation-types",
         "categories"
       ],
-      "seedDetails": "2 default relation types: Address (Person->Location), Employer (Person->Business)",
+      "seedDetails": "Default types Address and Employer plus works at/employs, contributes to/has contributor, sponsors/sponsored by, knows",
       "viewport": {
         "width": 1200,
         "height": 800
       },
       "interactions": [],
-      "capturedDate": "2026-08-25"
+      "capturedDate": "2026-12-08"
     },
     "timeline-view.png": {
       "page": "/resources/timeline",

@@ -38,9 +38,11 @@ func EnsureSupplementalIndexes(db *gorm.DB) error {
 	return nil
 }
 
-// unique_rel leads with from_group_id; the reverse lookup needs its own index.
+// unique_rel leads with from_group_id; the reverse lookup needs its own index,
+// and the per-type relation counts need one leading with relation_type_id.
 var relationIncomingIndexes = []plannedIndex{
 	{"idx__group_relations__to_group_id", "group_relations", "to_group_id"},
+	{"idx__group_relations__relation_type_id", "group_relations", "relation_type_id"},
 }
 
 const relationIncomingIndexLockKey = int64(0x4D5252454C494458)

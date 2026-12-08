@@ -64,8 +64,13 @@ test.describe('Relation detail page headings and category badge links', () => {
     const response = await request.get(`${baseURL}/relation?id=${relationId}`);
     const html = await response.text();
 
-    // The raw HTML should NOT contain <h3 ... >...</h4>
-    expect(html).not.toMatch(/<h3[^>]*>.*?<\/h4>/s);
+    // The raw HTML should NOT contain an <h3> closed by </h4>. Bounded to the
+    // heading's own closing tag: a correct </h3> followed by a card's <h4> must not
+    // match, or this would fire on the cards' h4 titles.
+    expect(html).not.toMatch(/<h3[^>]*>(?:(?!<\/h3>).)*?<\/h4>/s);
+    // Positive control: the same pattern does fire on a mismatched pair.
+    expect('<h3 class="x">From</h4>').toMatch(/<h3[^>]*>(?:(?!<\/h3>).)*?<\/h4>/s);
+    expect('<h3 class="x">From</h3><h4>Alice</h4>').not.toMatch(/<h3[^>]*>(?:(?!<\/h3>).)*?<\/h4>/s);
 
     // It should contain properly matched <h3>...</h3> for the group titles
     expect(html).toMatch(/<h3 class="sidebar-group-title">From Group<\/h3>/);
@@ -75,10 +80,18 @@ test.describe('Relation detail page headings and category badge links', () => {
     await page.goto(`/relation?id=${relationId}`);
     await page.waitForLoadState('load');
 
-    const headings = page.locator('h3.sidebar-group-title');
+    // The From/To headings in the content area (the sidebar's own h2s are not these).
+    const headings = page.locator('main h3.sidebar-group-title');
     await expect(headings).toHaveCount(2);
     await expect(headings.nth(0)).toContainText('From Group');
     await expect(headings.nth(1)).toContainText('To Group');
+
+    // The cards' own titles sit one level below them.
+    const cardTitles = page.locator('main article.card h4.card-title');
+    await expect(cardTitles).toHaveCount(2);
+    await expect(cardTitles.nth(0)).toContainText(`RelDetailFrom ${testRunId}`);
+    await expect(cardTitles.nth(1)).toContainText(`RelDetailTo ${testRunId}`);
+    await expect(page.locator('main article.card h2.card-title')).toHaveCount(0);
   });
 
   test('category badge links should point to /groups, not /relation', async ({
@@ -87,10 +100,11 @@ test.describe('Relation detail page headings and category badge links', () => {
     await page.goto(`/relation?id=${relationId}`);
     await page.waitForLoadState('load');
 
-    // Find category badge links within the group cards
-    const categoryBadges = page.locator('a.card-badge--category');
+    // Find category badge links within the From and To cards (the sentence's chips
+    // are plain text).
+    const categoryBadges = page.locator('main article.card a.card-badge--category');
     const count = await categoryBadges.count();
-    expect(count).toBeGreaterThanOrEqual(2);
+    expect(count).toBe(2);
 
     for (let i = 0; i < count; i++) {
       const href = await categoryBadges.nth(i).getAttribute('href');

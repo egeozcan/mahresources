@@ -93,6 +93,7 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 				"pluginBulkActions":   true,
 				"mrqlBulkActions":     true,
 				"jobsPanelRenderedAt": true, // the Jobs drawer's page-render clock, for the HTML page only
+				"returnUrl":           true, // the HTML list's Edit/Delete return target
 				"compareSlotView":     true, // a multi-image comparison's pickers and table rows; `slots` is its JSON
 			}, context)); err != nil {
 				fmt.Println(err)

@@ -5,28 +5,32 @@
 {% include "/partials/subtitle.tpl" with title=relationType.Name alternativeTitle="RelationType" %}
 {% include "/partials/description.tpl" with description=relationType.Description descriptionEntity=relationType descriptionEditUrl="/v1/relationType/editDescription" descriptionEditId=relationType.ID %}
 
-<div class="detail-panel">
+{% with canEdit=(not authEnabled or currentUser.CanEditorWrite) counted=relationCount|default_if_none:"none" %}
+<div class="detail-panel relation-shape">
     <div class="detail-panel-header">
-        <h3 class="detail-panel-title">Category Flow</h3>
+        <h3 class="detail-panel-title">Shape</h3>
     </div>
-    <div class="detail-panel-body">
-        <div class="flex content-center gap-4 items-center">
-            <a href="/category?id={{ relationType.FromCategory.ID }}">{{ relationType.FromCategory.Name }}</a>
-            <svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12l-18 12v-24z"/></svg>
-            <a href="/category?id={{ relationType.ToCategory.ID }}">{{ relationType.ToCategory.Name }}</a>
-        </div>
-
+    <div class="detail-panel-body space-y-2">
+        <p>{% include "/partials/relationLine.tpl" with from=relationType.FromCategory to=relationType.ToCategory type=relationType kind="type" endpointLinks=true %}</p>
         {% if relationType.BackRelation %}
-        <div class="mt-3">
-            <strong>Reverse: </strong>
-            <div class="inline-flex content-center gap-4 items-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12l-18 12v-24z"/></svg>
-                <a href="/relationType?id={{ relationType.BackRelation.ID }}">{{ relationType.BackRelation.Name }}</a>
-            </div>
-        </div>
+        <p class="text-sm text-stone-600">Reverse type:</p>
+        <p>{% include "/partials/relationLine.tpl" with from=relationType.BackRelation.FromCategory to=relationType.BackRelation.ToCategory type=relationType.BackRelation kind="type" endpointLinks=true typeLink=true %}</p>
+        {% else %}
+        <p class="text-sm text-stone-600">No reverse type</p>
         {% endif %}
+        {% if counted != "none" %}
+        <p class="relation-shape__count text-sm font-mono">{{ relationCount }} relation{{ relationCount|pluralize }}</p>
+        {% if reverseRelationCount|default_if_none:"none" != "none" %}
+        <p class="relation-shape__reverse-count text-sm font-mono text-stone-600">{{ reverseRelationCount }} relation{{ reverseRelationCount|pluralize }} of its reverse type</p>
+        {% endif %}
+        {% endif %}
+        <p class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            <a class="text-amber-700 hover:text-amber-900 underline" href="/relations?GroupRelationTypeId={{ relationType.ID }}">See relations of this type<span aria-hidden="true"> &rarr;</span></a>
+            {% if canEdit and relationType.FromCategory and relationType.ToCategory %}<a class="text-amber-700 hover:text-amber-900 underline" href="/relation/new?GroupRelationTypeId={{ relationType.ID }}">Add relation of this type</a>{% endif %}
+        </p>
     </div>
 </div>
+{% endwith %}
 
 {% endblock %}
 

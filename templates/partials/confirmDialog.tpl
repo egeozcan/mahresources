@@ -34,12 +34,15 @@
             {# every Tab on the page. _mount keeps focus in with containFocus instead,  #}
             {# and the store owns the focus return.                                     #}
             <div x-init="$store.confirmDialog._mount($el)"
-                 class="relative bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden ring-1 ring-black/5"
+                 class="relative flex flex-col max-h-full bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden ring-1 ring-black/5"
                  role="alertdialog"
                  aria-modal="true"
                  aria-labelledby="confirm-dialog-title"
                  aria-describedby="confirm-dialog-message">
-                <div class="px-5 pt-5 pb-3">
+                {# max-h-full of the overlay's padded box: a long user-authored name (a relation type, a group) scrolls inside #}
+                {# this block while the buttons below stay in view. wrap-anywhere lets an unbroken token break. #}
+                {# data-confirm-scroll: _mount makes this a labelled, focusable region only while it overflows, so a keyboard reader can scroll the whole message; a short message adds no tab stop. #}
+                <div data-confirm-scroll class="px-5 pt-5 pb-3 min-h-0 overflow-y-auto wrap-anywhere focus:outline-hidden focus:-outline-offset-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-stone-600">
                     <h2 id="confirm-dialog-title" class="text-lg font-medium font-mono text-stone-900"
                         x-text="$store.confirmDialog.title"></h2>
                     <p id="confirm-dialog-message" class="mt-2 text-sm text-stone-700"
@@ -48,7 +51,7 @@
                 {# Cancel first in the DOM and carrying autofocus, so the destructive    #}
                 {# button is never the default target: a reader who confirms by reflex   #}
                 {# on Enter must not destroy anything.                                   #}
-                <div class="flex justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
+                <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
                     <button type="button"
                             autofocus
                             @click="$store.confirmDialog.cancel()"

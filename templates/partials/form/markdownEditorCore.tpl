@@ -2,6 +2,7 @@
 {# with field_id= name= value= title= [label_id=] [aria_label=] [described_by=] [has_preview=] [inline=true] #}
 {# The textarea is the submitted value; markdownEditor.js mounts CodeMirror over it and writes every edit back. #}
 {% include "/partials/form/markdownToolbar.tpl" with toolbar_label=title has_preview=has_preview %}
+{# The newline after the opening tag's > is the template's own: an HTML parser drops exactly one newline right after <textarea>, so a value that begins with a newline keeps it. #}
 <textarea
         x-ref="source"
         id="{{ field_id }}"
@@ -14,7 +15,8 @@
         {# Sized like the mounted editor (markdownEditor.js theme), so the swap does not move the page. #}
         style="field-sizing: content; min-height: calc(9rem + 2px); max-height: 60vh; font-size: 0.875rem; line-height: 1.5; padding: 0.5rem 0.75rem;"
         class="shadow-sm block w-full focus:ring-amber-600 focus:border-amber-600 border-stone-300 rounded-md font-sans"
->{{ value }}</textarea>
+>
+{{ value }}</textarea>
 {# Shown by markdownEditor.js itself, in the same task that hides the textarea and moves focus. #}
 <div x-ref="mdContainer" hidden data-markdown-editor
      class="border border-stone-300 rounded-md overflow-hidden max-w-full bg-white"></div>
