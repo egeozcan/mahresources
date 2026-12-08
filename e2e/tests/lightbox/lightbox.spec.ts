@@ -2103,7 +2103,7 @@ test.describe('Lightbox on Group Detail Page', () => {
 
     const slotButton = panel.locator('button[data-quick-slot="0"]');
     await expect(slotButton).toHaveAttribute('aria-controls', 'quick-tag-collection');
-    await expect(slotButton).toHaveAttribute('aria-description', 'Collection of 2 tags. Opens to pick single tags');
+    await expect(slotButton).toHaveAttribute('aria-description', 'Collection of 2 tags. Opens to pick single tags. Alt with an arrow key moves it');
   });
 
   test('should return focus to the collection slot when an open collection closes', async ({ page, apiClient }) => {

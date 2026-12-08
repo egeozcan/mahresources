@@ -47,8 +47,9 @@
             // A bare letter/digit must not fire as part of a browser chord: Cmd/Ctrl+R
             // re-applied the previous image's tags on every page reload, and Ctrl+U undid a
             // tag change on view-source. The bindings that ARE chords (the meta/ctrl+z undo)
-            // pass no event, so they still work.
-            if (event && (event.metaKey || event.ctrlKey)) return false;
+            // pass no event, so they still work. Alt too: Alt + 2 is a browser tab switch on Linux,
+            // and with a slot focused, Alt chords move slots; neither may tag the image.
+            if (event && (event.metaKey || event.ctrlKey || event.altKey)) return false;
             const el = document.activeElement;
             if (!el) return true;
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false;
@@ -570,6 +571,14 @@
         :class="$store.lightbox.editPanelOpen ? 'md:w-[320px]' : 'md:w-[400px]'"
         @click.stop
         x-effect="$store.lightbox._setupExpandedClickOutside()"
+        {# A slot dragged while its panel's tab opens is replaced under the drag, and its own dragend #}
+        {# goes with it. The window still hears the drag end, and pointer events only resume after it. #}
+        @dragend.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
+        @dragenter.window="$store.lightbox.slotDragOverAnywhere($event)"
+        @dragover.window="$store.lightbox.slotDragOverAnywhere($event)"
+        {# A held Alt + arrow between a keyboard move and focus reaching the moved slot lands on <body>. #}
+        @keydown.window="$store.lightbox._slotFocusPending && $event.altKey && $event.key.startsWith('Arrow') && $event.preventDefault()"
+        @pointermove.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
         @focusout="$store.lightbox.isExpanded() && $nextTick(() => { if (!$el.contains(document.activeElement)) $store.lightbox.collapseExpanded(); })"
     >
         <!-- Panel header -->
@@ -822,17 +831,30 @@
             <!-- Tab bar. It stays while a collection is open. -->
             <div class="flex" role="tablist" aria-label="Tag slot tabs">
               <template x-for="(tab, tIdx) in $store.lightbox.tabLabels" :key="tIdx">
+                  {# While a slot is dragged, another QUICK panel's tab takes it (its first free slot, or #}
+                  {# a swap with its last when full) and says where; held over, the tab opens. #}
                   <button
                       @click="$store.lightbox.switchTab(tIdx)"
+                      @dragenter="$store.lightbox.slotDragOver({ kind: 'tab', tab: tIdx }, $event)"
+                      @dragover="$store.lightbox.slotDragOver({ kind: 'tab', tab: tIdx }, $event)"
+                      @drop="$store.lightbox.dropOnTab(tIdx, $event)"
+                      :data-quick-tab="tIdx"
                       role="tab"
                       :aria-selected="$store.lightbox.activeTab === tIdx"
-                      class="flex-1 flex flex-col items-center py-1.5 rounded-lg text-xs font-mono transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
-                      :class="$store.lightbox.activeTab === tIdx
-                          ? 'bg-stone-700 text-white'
-                          : 'text-stone-400 hover:bg-stone-800 hover:text-stone-300'"
+                      class="relative overflow-hidden flex-1 flex flex-col items-center py-1.5 rounded-lg text-xs font-mono transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                      :class="$store.lightbox.isTabDropTarget(tIdx)
+                          ? 'bg-amber-500/20 text-amber-200 ring-2 ring-amber-400'
+                          : ($store.lightbox.activeTab === tIdx
+                              ? 'bg-stone-700 text-white'
+                              : 'text-stone-400 hover:bg-stone-800 hover:text-stone-300')
+                            + ($store.lightbox.panelDropPreview(tIdx) ? ' outline-1 outline-dashed -outline-offset-2 outline-amber-700/70' : '')"
                   >
                       <span x-text="tab.name" class="font-semibold tracking-wide"></span>
-                      <kbd class="text-[10px] opacity-60" x-text="'(' + tab.key + ')'"></kbd>
+                      <kbd x-show="!$store.lightbox.isTabDropTarget(tIdx)" class="text-[10px] opacity-60" x-text="'(' + tab.key + ')'"></kbd>
+                      <span x-show="$store.lightbox.isTabDropTarget(tIdx)" data-quick-tab-drop-preview class="text-[10px] font-semibold"
+                            x-text="(($store.lightbox.panelDropPreview(tIdx) || {}).action === 'swap' ? '\u21C4 slot ' : '\u2192 slot ') + ((($store.lightbox.panelDropPreview(tIdx) || {}).index ?? 0) + 1)"></span>
+                      <span x-show="$store.lightbox._tabSpring && $store.lightbox._tabSpring.tab === tIdx"
+                            class="quick-tab-spring absolute bottom-0 left-0 h-0.5 bg-amber-400" aria-hidden="true"></span>
                   </button>
               </template>
             </div>
@@ -848,8 +870,11 @@
                     <div class="grid grid-cols-3 gap-2">
                     <template x-for="col in [0, 1, 2]" :key="col">
                         <div data-quick-slot-cell
-                             class="transition-opacity motion-reduce:transition-none"
-                             :class="$store.lightbox.isExpanded() && !isOpen ? 'opacity-60 hover:opacity-100 focus-within:opacity-100' : ''"
+                             class="relative transition-opacity motion-reduce:transition-none"
+                             :class="$store.lightbox.isExpanded() && !isOpen && !$store.lightbox.slotDrag ? 'opacity-60 hover:opacity-100 focus-within:opacity-100' : ''"
+                             @dragenter="$store.lightbox.slotDragOver({ kind: 'slot', index: idx }, $event)"
+                             @dragover="$store.lightbox.slotDragOver({ kind: 'slot', index: idx }, $event)"
+                             @drop="$store.lightbox.dropOnSlot(idx, $event)"
                              x-data="{
                             get idx() { return $store.lightbox.numpadIndex(row * 3 + col) },
                             get slot() { return $store.lightbox.getActiveTabSlots()[this.idx] },
@@ -862,8 +887,17 @@
                             get isEditing() { return $store.lightbox.editingSlotIndex === this.idx && $store.lightbox.isQuickTab() },
                             get isCollection() { return this.tags.length > 1 },
                             get isOpen() { return $store.lightbox.expandedSlotIndex === this.idx },
+                            get dropAction() { return $store.lightbox.isSlotDropTarget(this.idx) ? $store.lightbox.slotDropAction(this.idx) : null },
                             tagNames() { return this.tags.map(t => t.name ?? t.Name).join(', ') },
                         }">
+                            {# What letting go here would do, over the slot it would do it to. #}
+                            <div x-show="dropAction" x-cloak data-quick-slot-drop-hint
+                                 class="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-amber-400 bg-stone-950/75 text-amber-200 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold uppercase tracking-wide"
+                                 aria-hidden="true">
+                                <svg x-show="dropAction === 'swap'" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"></path><path d="M3 8h14"></path><path d="m17 20 4-4-4-4"></path><path d="M21 16H7"></path></svg>
+                                <svg x-show="dropAction === 'move'" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
+                                <span x-text="dropAction === 'swap' ? 'Swap' : 'Move here'"></span>
+                            </div>
                             <!-- EDITING MODE: the tile marks the slot; the editor opens under the row. -->
                             {# mousedown.prevent keeps focus in the editor, so its focusout does not close #}
                             {# it under the pointer and turn this click into one on the slot behind it.   #}
@@ -880,8 +914,16 @@
 
                             <!-- DISPLAY MODE: filled slot -->
                             <template x-if="!isEditing && tags.length > 0">
-                                <div class="group relative w-full aspect-[4/3] rounded-lg transition-colors"
+                                {# Draggable on QUICK tabs: dropped on another slot it moves there, or the two trade places. #}
+                                <div class="group relative w-full aspect-[4/3] rounded-lg transition-[color,background-color,border-color,opacity] motion-reduce:transition-none"
+                                    :draggable="$store.lightbox.isQuickTab() ? 'true' : 'false'"
+                                    @dragstart="$store.lightbox.startSlotDrag(idx, $event)"
+                                    @dragend="$store.lightbox.endSlotDrag()"
+                                    :data-quick-slot-tile="idx"
                                     :class="{
+                                        'cursor-grab active:cursor-grabbing': $store.lightbox.isQuickTab(),
+                                        'opacity-35 border-dashed!': $store.lightbox.isDraggingSlot(idx),
+                                        'quick-slot-landed': $store.lightbox.hasSlotLanded(idx),
                                         'bg-green-900/30 border-2 border-green-600/60 text-green-300 hover:bg-red-900/30 hover:border-red-600/60 hover:text-red-300': matchState === 'all',
                                         'bg-amber-900/20 border-2 border-amber-600/50 text-amber-300 hover:bg-green-900/30 hover:border-green-600/60 hover:text-green-300': matchState === 'some',
                                         'bg-stone-800 border border-stone-700 text-stone-300 hover:bg-amber-900/20 hover:border-amber-700 hover:text-amber-300': matchState === 'none',
@@ -894,13 +936,16 @@
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
-                                        class="w-full h-full flex flex-col items-center justify-center gap-1 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
+                                        {# Alt + arrows move the slot within the panel; the Move controls of the editor reach other panels. #}
+                                        @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
+                                        class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection
                                             ? 'Collection ' + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')
                                             : (matchState === 'all' ? 'Remove ' : 'Add ') + tagNames()"
                                         :aria-expanded="isCollection ? String(isOpen) : null"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
-                                        :aria-description="isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags' : null"
+                                        :aria-description="(isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags. ' : '')
+                                            + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it' : '')"
                                         {# The tile prints only what fits; hovering it lists every name. #}
                                         :title="tagNames()"
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"
@@ -961,6 +1006,7 @@
                                 <button type="button"
                                         :data-quick-slot-empty="idx"
                                         class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 hover:border-stone-500 flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                        :class="$store.lightbox.slotDrag && !dropAction ? 'border-stone-500' : ''"
                                         @click="$store.lightbox.startEditingSlot(idx)"
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
                                         :aria-label="'Slot ' + $store.lightbox.quickTagKeyLabel(idx) + ', click to assign'">
@@ -1182,6 +1228,42 @@
                                     >
                                       <span x-text="tag.Name"></span>
                                     </div>
+                                  </template>
+                                </div>
+                              </div>
+                            </div>
+                            {# Moving without dragging: pick the slot or panel it goes to. A filled slot trades places. #}
+                            <div x-show="tags.length" data-slot-move class="flex flex-col gap-2 border-t border-stone-700 pt-3">
+                              <span class="font-mono text-xs tracking-wide text-stone-400" aria-hidden="true">MOVE TO</span>
+                              <div class="flex items-start gap-3">
+                                <div role="group" aria-label="Move to slot" class="grid grid-cols-3 gap-1 shrink-0">
+                                  <template x-for="pos in [0, 1, 2, 3, 4, 5, 6, 7, 8]" :key="pos">
+                                    <button type="button"
+                                            x-data="{ get target() { return $store.lightbox.numpadIndex(pos) } }"
+                                            :data-slot-move-to="target"
+                                            @click="$store.lightbox.moveEditingSlot({ slot: target })"
+                                            :disabled="target === idx"
+                                            class="w-7 h-7 rounded font-mono text-xs focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :class="target === idx
+                                                ? 'bg-amber-500 text-stone-950 cursor-default'
+                                                : ($store.lightbox.getActiveTabSlots()[target]
+                                                    ? 'bg-stone-700 text-stone-200 hover:bg-amber-900/40 hover:text-amber-200'
+                                                    : 'border border-dashed border-stone-600 text-stone-400 hover:border-amber-600 hover:text-amber-200')"
+                                            :aria-label="target === idx ? 'Slot ' + (target + 1) + ', this slot'
+                                                : ($store.lightbox.getActiveTabSlots()[target] ? 'Swap with slot ' + (target + 1) : 'Move to slot ' + (target + 1))"
+                                            x-text="target + 1"></button>
+                                  </template>
+                                </div>
+                                <div role="group" aria-label="Move to panel" class="flex flex-wrap gap-1">
+                                  <template x-for="(tab, tIdx) in $store.lightbox.tabLabels.slice(0, 4)" :key="tIdx">
+                                    <button type="button"
+                                            x-show="tIdx !== $store.lightbox.activeTab"
+                                            :data-slot-move-panel="tIdx"
+                                            @click="$store.lightbox.moveEditingSlot({ panel: tIdx })"
+                                            class="min-h-7 px-2 rounded border border-stone-600 font-mono text-xs text-stone-300 hover:border-amber-600 hover:text-amber-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :aria-label="'Move to ' + tab.name + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
+                                                + ($store.lightbox.quickSlots[tIdx][$store.lightbox.panelDropIndex(tIdx)] ? ' (swap)' : '')"
+                                            x-text="tab.name"></button>
                                   </template>
                                 </div>
                               </div>

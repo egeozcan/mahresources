@@ -4045,6 +4045,32 @@ html {
   }
 }
 
+/* Lightbox quick-tag slots: the bar that fills while a dragged slot is held over another panel's
+   tab (it opens when full), and the pulse on the slots a move just filled. */
+.quick-tab-spring {
+  width: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .quick-tab-spring {
+    animation: quick-tab-spring 600ms linear;
+  }
+  .quick-slot-landed {
+    animation: quick-slot-landed 600ms ease-out;
+  }
+}
+
+@keyframes quick-tab-spring {
+  from { width: 0; }
+  to { width: 100%; }
+}
+
+@keyframes quick-slot-landed {
+  0% { transform: scale(0.9); box-shadow: 0 0 0 0 rgb(251 191 36 / 0.7); }
+  45% { transform: scale(1.04); }
+  100% { transform: scale(1); box-shadow: 0 0 0 10px rgb(251 191 36 / 0); }
+}
+
 @keyframes tagpop {
   from { transform: scale(0.82); }
   to { transform: scale(1); }
