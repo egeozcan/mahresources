@@ -99,7 +99,7 @@ Example: "John Smith" --[works at]--> "Acme Corp"
 ### Creating Relations
 
 1. Navigate to a group's detail page
-2. In the **Relations** panel, click **Add outgoing** (this group is the From group) or **Add incoming** (this group is the To group)
+2. In the **Relations** panel, click **Add outgoing** (this group is the From group) or **Add incoming** (this group is the To group). These buttons are for editors and appear only when the group has a category
 3. The form lists **From Group**, **Type** and **To Group** in that order. The group you came from is filled in. Choose the rest: the lists narrow each other, so Type shows only types that fit the chosen groups' categories
 4. Optionally add a name and a description
 5. Click **Save**. You return to the group's Relations panel
@@ -113,9 +113,9 @@ On a group's detail page, the **Relations** panel shows:
 - **Outgoing** - Relations from this group to others
 - **Incoming** - Relations from others to this group
 
-Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When a relation and its reverse both exist, the panel shows them once: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones. **See all** opens the full list on `/relations`.
+Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When a relation and its reverse both exist and both sections are shown, the panel shows them once: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones (only reverses of outgoing rows that are shown, up to 50 per section, are folded). **See all** opens the full list on `/relations`, filtered to that direction; it appears only when the group has a relation in that direction.
 
-Deleting a relation also deletes its reverse, and the confirmation says so.
+Deleting a relation also deletes its reverse, and the confirmation says so (when the type has a reverse type).
 
 ### Relation Types
 

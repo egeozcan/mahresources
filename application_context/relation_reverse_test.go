@@ -80,17 +80,26 @@ func countStatements(t *testing.T, db *gorm.DB) *stmtCounter {
 	}
 	c.failOn.Store("")
 	name := fmt.Sprintf("test:count_queries_%d", stmtCounterSeq.Add(1))
-	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+	// Scan runs through the Row chain, not Query, so both are observed: a count
+	// issued with Scan must show up here.
+	observe := func(tx *gorm.DB) {
 		if n, ok := c.byTable[tx.Statement.Table]; ok {
 			n.Add(1)
 		}
 		if f, _ := c.failOn.Load().(string); f != "" && tx.Statement.Table == f {
 			_ = tx.AddError(errors.New("forced query failure"))
 		}
-	}); err != nil {
+	}
+	if err := db.Callback().Query().Before("gorm:query").Register(name, observe); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	if err := db.Callback().Row().Before("gorm:row").Register(name, observe); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = db.Callback().Query().Remove(name)
+		_ = db.Callback().Row().Remove(name)
+	})
 	return c
 }
 
@@ -365,9 +374,14 @@ func TestGetRelationTypeCounts_ScopedPrincipalGetsNoCountsAndNoQuery(t *testing.
 	if c.n("group_relations") != 0 {
 		t.Errorf("a scoped principal's count ran %d queries on group_relations", c.n("group_relations"))
 	}
-	// Positive control: the same call from an unscoped context counts.
+	// Positive control: the same call from an unscoped context counts, and the
+	// observer sees exactly the one count statement (so it can see Scan at all).
+	c.reset()
 	if counts, ok, _ := ctx.GetRelationTypeCounts([]uint{w.worksAt.ID}); !ok || counts[w.worksAt.ID] != 1 {
 		t.Errorf("unscoped control: %v %v", counts, ok)
+	}
+	if c.n("group_relations") != 1 {
+		t.Errorf("the unscoped count recorded %d statements on group_relations, want 1", c.n("group_relations"))
 	}
 }
 
@@ -435,5 +449,41 @@ func TestGetRelationTypesWithShape(t *testing.T) {
 		if rt.FromCategory != nil || rt.ToCategory != nil || rt.BackRelation != nil {
 			t.Errorf("%s: GetRelationTypes now preloads associations", rt.Name)
 		}
+	}
+}
+
+func TestGetRelationDescription(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	w := newReverseWorld(t, ctx)
+	forward := w.edge(t, w.alice, w.acme, w.worksAt)
+	if err := ctx.db.Model(forward).Update("description", "kept text").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	c := countStatements(t, ctx.db)
+	got, err := ctx.GetRelationDescription(forward.ID)
+	if err != nil || got != "kept text" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if c.n("group_relations") != 1 || c.n("group_relation_types") != 0 || c.n("groups") != 0 {
+		t.Errorf("statements: relations=%d types=%d groups=%d, want 1/0/0",
+			c.n("group_relations"), c.n("group_relation_types"), c.n("groups"))
+	}
+	if _, err := ctx.GetRelationDescription(999999); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("missing relation: %v", err)
+	}
+
+	// A scoped principal gets not-found for a relation with an endpoint outside
+	// its subtree, exactly as GetRelation does.
+	scope := &models.Group{Name: "desc-scope"}
+	if err := ctx.db.Create(scope).Error; err != nil {
+		t.Fatal(err)
+	}
+	principal := accountPrincipal(t, ctx, "desc-scoped", models.RoleEditor, &scope.ID)
+	if _, err := ctx.WithPrincipal(principal).GetRelationDescription(forward.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("scoped read of an out-of-scope relation: %v, want not found", err)
+	}
+	if _, err := ctx.WithPrincipal(principal).GetRelation(forward.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("control: GetRelation scoped: %v", err)
 	}
 }

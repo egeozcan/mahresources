@@ -6,7 +6,7 @@
  */
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, confirmMessage, dismissConfirm } from '../../helpers/confirm-dialog';
-import { seedAlice, reverseRowId, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, reverseRowId, expectActionable, type AliceSeed } from '../../helpers/relations-ux';
 
 test.describe('Relation detail page', () => {
   let s: AliceSeed;
@@ -94,5 +94,9 @@ test.describe('Relation detail page', () => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`/relation?id=${s.rel.worksAt}`);
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+    // Not covered or clipped: the page's links and buttons pass actionability checks.
+    const title = page.locator('section.title');
+    for (const c of await title.locator('a, input[type="submit"], button').all()) await expectActionable(c);
+    for (const c of await page.locator('.relation-line a:visible').all()) await expectActionable(c);
   });
 });

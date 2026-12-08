@@ -146,16 +146,17 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 			// Pre-populate unset fields from the existing relation so partial
 			// updates don't clear them. For JSON, use sentFields to distinguish
 			// absent vs explicitly empty. For form-encoded, use formHasField.
-			existing, getErr := effectiveCtx.GetRelation(editor.Id)
-			if getErr == nil {
-				fieldWasSent := func(field string) bool {
-					if sentFields != nil {
-						return sentFields[field]
-					}
-					return formHasField(request, field)
+			fieldWasSent := func(field string) bool {
+				if sentFields != nil {
+					return sentFields[field]
 				}
-				if editor.Description == "" && !fieldWasSent("Description") {
-					editor.Description = existing.Description
+				return formHasField(request, field)
+			}
+			// Read only when the description was omitted, and then only the
+			// description (same scope check as GetRelation, no preloads).
+			if editor.Description == "" && !fieldWasSent("Description") {
+				if existing, getErr := effectiveCtx.GetRelationDescription(editor.Id); getErr == nil {
+					editor.Description = existing
 				}
 			}
 			relation, err = effectiveCtx.EditRelation(editor)

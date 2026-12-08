@@ -566,12 +566,41 @@ func TestRelationPagesForAScopedPrincipal(t *testing.T) {
 	// The HTML pages carry the same guarantees.
 	htmlHeaders := map[string]string{"Authorization": f.bearer, "Accept": browserAccept}
 	rr := doReq(tc, http.MethodGet, "/relations", htmlHeaders, nil, nil)
-	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "hidden-") {
-		t.Errorf("/relations HTML: %d leaks=%v", rr.Code, strings.Contains(rr.Body.String(), "hidden-"))
+	listHTML := rr.Body.String()
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/relations HTML = %d", rr.Code)
+	}
+	if strings.Contains(listHTML, "hidden-") {
+		t.Error("/relations HTML leaks a cross-boundary relation name")
+	}
+	// Positive controls: the in-scope pair renders, so the negative check above
+	// cannot pass on an empty page.
+	for _, want := range []string{"in-scope-forward", "in-scope-reverse", "scoped-works-at", "scoped-employs",
+		fmt.Sprintf("/relation?id=%d", fwd.ID), fmt.Sprintf("/relation?id=%d", rev.ID)} {
+		if !strings.Contains(listHTML, want) {
+			t.Errorf("/relations HTML lacks %q for the in-scope pair", want)
+		}
 	}
 	rr = doReq(tc, http.MethodGet, fmt.Sprintf("/relation?id=%d", fwd.ID), htmlHeaders, nil, nil)
+	detailHTML := rr.Body.String()
 	if rr.Code != http.StatusOK {
-		t.Errorf("/relation HTML for the in-scope pair = %d", rr.Code)
+		t.Fatalf("/relation HTML for the in-scope pair = %d", rr.Code)
+	}
+	for _, want := range []string{"in-scope-forward", "scoped-works-at", fmt.Sprintf("/relation?id=%d", rev.ID)} {
+		if !strings.Contains(detailHTML, want) {
+			t.Errorf("/relation HTML for the in-scope pair lacks %q", want)
+		}
+	}
+	for _, id := range []uint{out.ID, outRev.ID} {
+		rr = doReq(tc, http.MethodGet, fmt.Sprintf("/relation?id=%d", id), htmlHeaders, nil, nil)
+		if rr.Code != http.StatusNotFound {
+			t.Errorf("/relation HTML for the cross-boundary edge %d = %d, want 404", id, rr.Code)
+		}
+		for _, leak := range []string{"hidden-", "scoped-works-at", "scoped-employs", fmt.Sprintf("/relation?id=%d", fwd.ID)} {
+			if strings.Contains(rr.Body.String(), leak) {
+				t.Errorf("/relation HTML for the cross-boundary edge %d contains %q", id, leak)
+			}
+		}
 	}
 }
 

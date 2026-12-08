@@ -10,9 +10,12 @@
             <li class="relation-row relation-card">
                 <div class="relation-row__main">
                     {% include "/partials/relationLine.tpl" with from=row.Subject.FromGroup to=row.Subject.ToGroup type=row.Subject.RelationType endpointLinks=true typeLink=true %}
-                    {% if row.Subject.Name or row.Subject.Description %}
-                    <div class="relation-row__text">{% if row.Subject.Name %}<a class="font-semibold text-amber-800 hover:text-amber-900 underline" href="/relation?id={{ row.Subject.ID }}">{{ row.Subject.Name }}</a>{% endif %}{% if row.Subject.Name and row.Subject.Description %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% if row.Subject.Description %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}{% endif %}</div>
+                    {# The Name (a link) sits outside the clamp; only the noninteractive description preview is clamped. Separators follow the stripped description, so a comment-only one leaves no " · ". #}
+                    {% with visibleDescription=row.Subject.Description|strip_template_comments %}
+                    {% if row.Subject.Name or visibleDescription|wordcount %}
+                    <div class="relation-row__text">{% if row.Subject.Name %}<a class="relation-row__name font-semibold text-amber-800 hover:text-amber-900 underline" href="/relation?id={{ row.Subject.ID }}">{{ row.Subject.Name }}</a>{% endif %}{% if visibleDescription|wordcount %}<span class="relation-row__desc">{% if row.Subject.Name %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}</span>{% endif %}</div>
                     {% endif %}
+                    {% endwith %}
                     {% if row.Reverse %}
                     {% include "/partials/relationPairedLine.tpl" %}
                     {% endif %}

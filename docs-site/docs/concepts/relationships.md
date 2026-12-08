@@ -120,32 +120,32 @@ Acme Corp (Company)
 
 ### Viewing Relations
 
-A relation reads as a sentence, From, type, To: "Alice Moreau works at Acme Robotics". Every list that shows relations draws it that way, with the arrow always pointing from the From group to the To group.
+A relation reads as a sentence, From, type, To: "Alice Moreau works at Acme Robotics". The group page panel, the `/relations` list and the relation, relation type and relation form pages draw it that way, with the arrow always pointing from the From group to the To group.
 
 On a group page, the **Relations** panel has two sections:
 
 - **Outgoing** (from this group): the relations where this group is the From group.
 - **Incoming** (to this group): the relations where this group is the To group.
 
-Each section lists up to 50 rows sorted by type name, then the other group's name. A row shows the sentence with this group as "this group", the relation's name and description when it has them, **Details**, and for editors **Edit** and **Delete**. Each section header has **See all**, which opens `/relations` filtered to that direction, and for editors an **Add outgoing** or **Add incoming** button that opens the create form with this group filled in. Add, Edit and Delete return to the panel (the edited row for Edit).
+Each section lists up to 50 rows sorted by type name, then the other group's name. A row shows the sentence with this group as "this group", the relation's name and description when it has them, and **Details**. **Edit** and **Delete** appear only for editors (with authentication off, for everyone). Each section header has **See all** when the group has at least one relation in that direction (an empty direction has none); it opens `/relations` filtered to that direction. Editors also get an **Add outgoing** or **Add incoming** button that opens the create form with this group filled in, but only when the group has a category. For a group without a category, editors see a note with a link to edit the group instead. Add, Edit and Delete return to the panel (the edited row for Edit).
 
-A relation whose type has a reverse type is stored as two rows (A works at B, B employs A). When both sections are shown, the panel lists such a pair once: the outgoing row says "paired with: employs", and the incoming section says how many of its rows are folded into outgoing ones. The pairing follows the type's reverse only, so an incoming row is folded only when an outgoing row's type points back at it. If the paired row has a name or description of its own, "paired with" links to it and shows that text. With the **Forward Relations** or **Reverse Relations** section setting off, that direction is not shown and nothing is folded.
+A relation whose type has a reverse type is stored as two rows (A works at B, B employs A). When both sections are shown, the panel lists such a pair once: the outgoing row says "paired with: employs", and the incoming section says how many of its rows are folded into outgoing ones. An incoming row is folded only when it is the reverse of an outgoing row that is shown, so with more than 50 outgoing rows the incoming reverse of an outgoing row past the cap stays in the incoming list. The pairing follows the type's reverse only: an outgoing row's type must point back at the incoming row's type. If the paired row has a name or description of its own, "paired with" links to it and shows that text. With the **Forward Relations** or **Reverse Relations** section setting off, that direction is not shown and nothing is folded; a row in the remaining direction can still show its "paired with" line.
 
-Deleting a relation deletes its reverse row too, and the confirmation names both.
+Deleting a relation deletes its reverse row too. The confirmation names both when the reverse row exists, and says "its reverse, if any" when the type has a reverse type but no reverse row was found.
 
-The `/relations` page lists every row, including both halves of a pair, one row per relation with the same sentence, paired line, Details, Edit and Delete. When a row on the page has a reverse row, a note above the list says reverse rows are listed separately. Edit and Delete return to the same filtered page.
+The `/relations` page lists every row, including both halves of a pair, one row per relation with the same sentence, paired line and Details. Edit and Delete appear only for editors. When a row on the page has a reverse row, a note above the list says reverse rows are listed separately. Edit and Delete return to the same filtered page.
 
 ### Creating and Editing Relations in the App
 
 The create form asks for **From Group**, **Type**, **To Group**, then **Name** and **Description**. The three pickers narrow each other: once a From or To group is chosen, the Type list shows only types whose category fits it, and once a Type is chosen, each group list shows only groups in that side's category. Removing a selection widens the lists again. A group with no category fits no type; when the form is opened with such a group filled in, it says so and offers editors a link to edit the group. A type with a reverse type also creates the reverse relation.
 
-Choosing a Type before a group, or changing a group's category while the form is open, can leave a combination the server rejects. Save then returns the form with every field kept and a message naming the side and the categories that do not match.
+Choosing a Type before a group, or changing a group's category while the form is open, can leave a combination the server rejects. Save then returns the form with every field kept and an error message. The message names each mismatched group, which side it is on (From or To), the relation type, and the category the type requires for that side, for example `category mismatch: "Bob" is the To group and relation type "works at" requires its To group to be in category Company`. If both sides do not match, the message has one such clause for each, separated by a semicolon. If either group or the type has no category, the message is "both groups and the relation type must have categories assigned".
 
 The edit form shows the relation as a sentence and changes only its name and description: the type and the groups cannot be changed, so to relate different groups delete the relation and create a new one. If the relation has a reverse row, the form says it keeps its own name and description and offers editors an **Edit reverse** link.
 
 ### Relation Type Pages
 
-The Relation Types list shows each type as `Person -- works at -> Company`, with "reverse: employs" when it has a reverse type. The type's page has a **Shape** panel with the same line, the reverse type, the number of relations of the type and of its reverse type, a link to see them in `/relations`, and for editors an **Add relation of this type** button when both categories are set. The counts are shown only to accounts that are not confined to a group subtree. The delete confirmation names the relations that go with the type.
+The Relation Types list shows each type as a sentence of its From category, the type name and its To category, with "reverse: employs" when it has a reverse type. The type's page has a **Shape** panel with the same line, the reverse type (or "No reverse type"), the number of relations of the type and, when the reverse type is a different type, of the reverse type, a link to see the type's relations in `/relations`, and for editors an **Add relation of this type** button when both categories are set. The counts are shown only to accounts that are not confined to a group subtree. The delete confirmation says the type's relations are deleted too; for an editor who is not confined to a subtree it also gives the number of relations that go with the type and with its reverse type (the reverse type itself is kept).
 
 ### Showing Relations in Templates
 

@@ -6,9 +6,11 @@
         {% else %}
         {% include "/partials/relationLine.tpl" with from=row.Other to=group type=row.Subject.RelationType self="to" endpointLinks=true %}
         {% endif %}
-        {% if row.Subject.Name or row.Subject.Description %}
-        <div class="relation-row__text">{% if row.Subject.Name %}<strong>{{ row.Subject.Name }}</strong>{% endif %}{% if row.Subject.Name and row.Subject.Description %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% if row.Subject.Description %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}{% endif %}</div>
+        {% with visibleDescription=row.Subject.Description|strip_template_comments %}
+        {% if row.Subject.Name or visibleDescription|wordcount %}
+        <div class="relation-row__text">{% if row.Subject.Name %}<strong class="relation-row__name">{{ row.Subject.Name }}</strong>{% endif %}{% if visibleDescription|wordcount %}<span class="relation-row__desc">{% if row.Subject.Name %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}</span>{% endif %}</div>
         {% endif %}
+        {% endwith %}
         {% if row.Reverse %}
         {% include "/partials/relationPairedLine.tpl" %}
         {% endif %}

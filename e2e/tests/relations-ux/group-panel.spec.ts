@@ -7,7 +7,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, confirmMessage, dismissConfirm } from '../../helpers/confirm-dialog';
 import {
   seedAlice, relationsPanel, relationRow, reverseRowId, editRelationText, setSectionConfig,
-  expectNamesStartWithVisibleText, visibleText, type AliceSeed,
+  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, type AliceSeed,
 } from '../../helpers/relations-ux';
 
 const activeId = (page: import('@playwright/test').Page) => page.evaluate(() => document.activeElement?.id ?? '');
@@ -86,12 +86,85 @@ test.describe('Relations panel on the group page', () => {
     const t2 = relationRow(page, s.rel.worksAt).locator('.relation-row__reverse-text');
     await expect(t2).toContainText('Visible', { useInnerText: true });
     await expect(t2).not.toContainText('hidden note', { useInnerText: true });
+    // The tooltip carries the Name and the stripped description.
+    await expect(t2).toHaveAttribute('title', 'Employment: Visible part');
     // Hide descriptions through the user setting: the description text goes, the link stays.
-    await page.evaluate(() => {
-      (window as any).Alpine.store('savedSetting').localSettings.showDescriptions = false;
-    });
+    await setShowDescriptions(page, false);
     await expect(t2).not.toContainText('Visible', { useInnerText: true });
+    await expect(t2).toContainText('Employment', { useInnerText: true });
+    await expect(t2).toHaveAttribute('title', 'Employment');
+    await setShowDescriptions(page, true);
+    await expect(t2).toContainText('Visible', { useInnerText: true });
+    await expect(t2).toHaveAttribute('title', 'Employment: Visible part');
+    await setShowDescriptions(page, false);
     await expect(relationRow(page, s.rel.worksAt).locator('.relation-row__paired a')).toBeVisible();
+  });
+
+  test('a comment-only description leaves no dangling separator or tooltip colon', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    await editRelationText(page.request, reverse, { name: 'Employment', description: '[comment]only a note[/comment]' });
+    await editRelationText(page.request, x.rel.worksAt, { name: 'Tenure', description: '[comment]only a note[/comment]' });
+    await page.goto(`/group?id=${x.alice}`);
+    const r = relationRow(page, x.rel.worksAt);
+    expect((await r.locator('.relation-row__text').innerText()).trim()).toBe('Tenure');
+    const text = r.locator('.relation-row__reverse-text');
+    await expect(text).toHaveAttribute('title', 'Employment');
+    expect((await text.innerText()).trim()).toBe('· \u201cEmployment\u201d');
+  });
+
+  test('nothing focusable sits inside a clamped box, and a long Name keeps its full height at 320px', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const long = 'Longname'.repeat(14);
+    await editRelationText(page.request, x.rel.caraKnows, { name: long, description: 'A fairly long description that goes on and on '.repeat(6) });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/group?id=${x.alice}`);
+    const r = relationRow(page, x.rel.caraKnows);
+    await expect(r.locator('.relation-row__text strong')).toHaveText(long);
+    const box = await r.locator('.relation-row__text strong').boundingBox();
+    expect(box!.height).toBeGreaterThan(36);
+    for (const c of await r.locator('a, button, input, [tabindex]').all()) {
+      const inClamp = await c.evaluate((el) => {
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          const cs = getComputedStyle(p);
+          if (cs.overflowY !== 'visible' && p.matches('.relation-row *')) return true;
+        }
+        return false;
+      });
+      expect(inClamp, 'a control inside an overflow-clipping box').toBe(false);
+    }
+  });
+
+  test('a delayed stylesheet does not pull focus back after the user moved on', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('https://fonts.googleapis.com/**', async (route) => { await held; await route.abort(); });
+    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'domcontentloaded' });
+    const add = relationsPanel(page).getByRole('link', { name: /^Add outgoing/ });
+    await expect(add).toBeVisible();
+    await add.focus();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent?.trim().startsWith('Add outgoing') ?? false)).toBe(true);
+    release();
+    await page.waitForLoadState('load');
+    // Give the load handler a turn to run, then check where focus is.
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+    expect(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')).toMatch(/^Add outgoing/);
+    // Enter opens the form instead of toggling the panel.
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/relation\/new\?FromGroupId=/);
+  });
+
+  test('an untouched #relations return still focuses the summary after a delayed stylesheet', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('https://fonts.googleapis.com/**', async (route) => { await held; await route.abort(); });
+    await page.goto(`/group?id=${x.alice}#relations`, { waitUntil: 'domcontentloaded' });
+    await expect(relationsPanel(page)).toHaveAttribute('open', '');
+    release();
+    await page.waitForLoadState('load');
+    await expect.poll(() => activeTag(page)).toBe('SUMMARY');
   });
 
   test('the four flag states', async ({ page, apiClient }) => {
@@ -360,5 +433,9 @@ test.describe('Relations panel on the group page', () => {
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(320);
     }
+    // Not covered or clipped either: Playwright's actionability checks pass.
+    for (let i = 0; i < 3; i++) await expectActionable(controls.nth(i));
+    const panelLinks = relationsPanel(page).locator('.detail-panel-actions a');
+    for (const l of await panelLinks.all()) await expectActionable(l);
   });
 });

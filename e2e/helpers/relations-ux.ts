@@ -125,3 +125,38 @@ export async function expectNamesStartWithVisibleText(controls: Locator): Promis
   }
   return n;
 }
+
+/**
+ * Focus a control and assert that no overflow-clipping ancestor cuts it or its
+ * 2px focus ring (a line clamp or an overflow: hidden box around a focusable
+ * element hides the ring and the text).
+ */
+export async function expectFocusRingUnclipped(control: Locator): Promise<void> {
+  await control.focus();
+  const clippedBy = await control.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const bad: string[] = [];
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const pr = p.getBoundingClientRect();
+      if (r.top - 2 < pr.top - 0.5 || r.bottom + 2 > pr.bottom + 0.5 || r.left - 2 < pr.left - 0.5 || r.right + 2 > pr.right + 0.5) {
+        bad.push(`${p.tagName.toLowerCase()}.${p.className}`);
+      }
+    }
+    return bad;
+  });
+  expect(clippedBy, 'ancestors that clip the focused control or its ring').toEqual([]);
+}
+
+/** The control is not covered or clipped: Playwright's actionability checks pass without clicking. */
+export async function expectActionable(control: Locator): Promise<void> {
+  await control.click({ trial: true, timeout: 5000 });
+}
+
+/** Show or hide descriptions through the user setting, as the Settings page does. */
+export async function setShowDescriptions(page: Page, show: boolean): Promise<void> {
+  await page.evaluate((v) => {
+    (window as any).Alpine.store('savedSetting').localSettings.showDescriptions = v;
+  }, show);
+}

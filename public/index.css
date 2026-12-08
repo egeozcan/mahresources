@@ -2558,8 +2558,24 @@ a.relation-line__name:hover {
     overflow-wrap: anywhere;
 }
 
-/* Name and description stay short in a row: two lines, then an ellipsis. */
+/* Name and description stay short in a row. The Name (a link on /relations) is
+   laid out in full so its focus ring and text are never cut; only the
+   noninteractive description preview is clamped, to two lines. */
 .relation-row__text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+}
+
+.relation-row__name {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.relation-row__desc {
+    flex: 1 1 8rem;
+    min-width: 0;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -2567,12 +2583,12 @@ a.relation-line__name:hover {
     overflow: hidden;
 }
 
-.relation-row__text .description {
+.relation-row__desc .description {
     display: inline;
 }
 
-.relation-row__text [data-description-display],
-.relation-row__text .description-preview-content {
+.relation-row__desc [data-description-display],
+.relation-row__desc .description-preview-content {
     display: inline;
 }
 

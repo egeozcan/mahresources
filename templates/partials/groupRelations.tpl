@@ -3,19 +3,35 @@
 {% with canEdit=(not authEnabled or currentUser.CanEditorWrite) %}
 <details id="relations" class="detail-collapsible mb-6"{% if sc.Relations.State == "open" %} open{% elif sc.Relations.State == "collapsed" %}{% elif group.Relationships || group.BackRelations %} open{% endif %}
     x-data
-    {# Return path. A fragment of #relations or #relation-<id> opens this panel, scrolls the target into view and focuses it; a row that no longer exists, and the panel itself, focus the <summary> (a <details> does not take focus). The focus waits for the load event because the browser's own fragment scroll runs after DOMContentLoaded and unfocuses a target it cannot focus. Any error leaves the page as the browser rendered it. #}
+    {# Return path. A fragment of #relations or #relation-<id> opens this panel, scrolls the target into view and focuses it; a row that no longer exists, and the panel itself, focus the <summary> (a <details> does not take focus). The focus waits for the load event because the browser's own fragment scroll runs after DOMContentLoaded and unfocuses a target it cannot focus. Until then the move is cancelled by the user's first pointer press, key press or focus change, and skipped if focus already sits on a control, so a late stylesheet never steals focus from someone already navigating. Any error leaves the page as the browser rendered it. #}
     x-init="(() => { try {
         const el = $el;
         const hash = window.location.hash;
         if (hash !== '#relations' && !/^#relation-[0-9]+$/.test(hash)) return;
         el.open = true;
-        const focusTarget = () => { try {
+        const resolveTarget = () => {
             const found = hash === '#relations' ? null : document.getElementById(hash.slice(1));
-            const target = found && el.contains(found) ? found : el.querySelector(':scope > summary');
+            return found && el.contains(found) ? found : el.querySelector(':scope > summary');
+        };
+        const cancel = (e) => {
+            if (e && e.type === 'focusin') {
+                if (e.target === resolveTarget() || e.target === document.body || e.target === document.documentElement) return;
+            }
+            window.removeEventListener('load', focusTarget);
+            for (const type of ['pointerdown', 'keydown', 'focusin']) document.removeEventListener(type, cancel, true);
+        };
+        const focusTarget = () => { try {
+            const target = resolveTarget();
+            const active = document.activeElement;
+            const moved = active && active !== document.body && active !== document.documentElement && active !== target;
+            cancel();
+            if (moved) return;
             target.scrollIntoView({ block: 'start' });
             target.focus({ preventScroll: true });
         } catch (e) {} };
-        if (document.readyState === 'complete') focusTarget(); else window.addEventListener('load', focusTarget, { once: true });
+        if (document.readyState === 'complete') { focusTarget(); return; }
+        window.addEventListener('load', focusTarget, { once: true });
+        for (const type of ['pointerdown', 'keydown', 'focusin']) document.addEventListener(type, cancel, true);
     } catch (e) {} })()">
     <summary>Relations</summary>
     <div class="detail-panel-body">

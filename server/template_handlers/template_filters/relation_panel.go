@@ -80,11 +80,11 @@ func RelationSentence(from, to *models.Group, typ *models.GroupRelationType) str
 func RelationDeleteConfirm(sentence, reverseSentence string, typeHasReverse bool) string {
 	switch {
 	case reverseSentence != "":
-		return fmt.Sprintf("Delete %q? This also deletes its reverse, %q.", sentence, reverseSentence)
+		return `Delete "` + sentence + `"? This also deletes its reverse, "` + reverseSentence + `".`
 	case typeHasReverse:
-		return fmt.Sprintf("Delete %q? Its reverse, if any, is deleted too.", sentence)
+		return `Delete "` + sentence + `"? Its reverse, if any, is deleted too.`
 	default:
-		return fmt.Sprintf("Delete %q?", sentence)
+		return `Delete "` + sentence + `"?`
 	}
 }
 
@@ -96,14 +96,21 @@ func RelationDeleteConfirm(sentence, reverseSentence string, typeHasReverse bool
 // that the relations are deleted.
 func RelationTypeDeleteConfirm(t *models.GroupRelationType, count, reverseCount int64, counted bool) string {
 	if !counted {
-		return fmt.Sprintf("Delete the relation type %q and its relations?", t.Name)
+		return `Delete the relation type "` + t.Name + `" and its relations?`
 	}
 	hasOtherReverse := t.BackRelationId != nil && *t.BackRelationId != t.ID
 	if !hasOtherReverse {
 		reverseCount = 0
 	}
 	if count == 0 && reverseCount == 0 {
-		return fmt.Sprintf("Delete the relation type %q?", t.Name)
+		if !hasOtherReverse {
+			return `Delete the relation type "` + t.Name + `"? It has no relations.`
+		}
+		reverseName := "its reverse type"
+		if t.BackRelation != nil {
+			reverseName += ` "` + t.BackRelation.Name + `"`
+		}
+		return `Delete the relation type "` + t.Name + `"? Neither it nor ` + reverseName + " has relations; the reverse type itself is kept."
 	}
 	plural := func(n int64) string {
 		if n == 1 {
@@ -117,11 +124,11 @@ func RelationTypeDeleteConfirm(t *models.GroupRelationType, count, reverseCount 
 		}
 		return "are"
 	}
-	text := fmt.Sprintf("Delete the relation type %q? Its %s %s deleted too", t.Name, plural(count), verb(count))
+	text := `Delete the relation type "` + t.Name + `"? Its ` + plural(count) + " " + verb(count) + " deleted too"
 	if hasOtherReverse {
 		reverseName := "its reverse type"
 		if t.BackRelation != nil {
-			reverseName = fmt.Sprintf("its reverse type %q", t.BackRelation.Name)
+			reverseName = `its reverse type "` + t.BackRelation.Name + `"`
 		}
 		text += fmt.Sprintf(", and so %s the %s of %s; the reverse type itself is kept", verb(reverseCount), plural(reverseCount), reverseName)
 	}

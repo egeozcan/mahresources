@@ -61,7 +61,9 @@ categories, and post-action notices. v3 specified the preview and notices; each 
 findings (prefill replay, layout roles, token redirects, a new route's scope). The app has no
 post-redirect notice pattern to reuse. Until then a stale or mismatched selection is caught by the
 server on Save, and the existing error round-trip keeps every field and shows `relationEndpoints`'
-message, which names the mismatched side and both categories ("category mismatch: …"). The
+message, which names each mismatched group, its side, the relation type and the category the type
+requires for that side ("category mismatch: …"), or says both groups and the type must have
+categories assigned when one has none. The
 follow-up's first items are type options decorated with their categories (same-named types are
 indistinguishable when Type is picked first) and stale-type detection; see "Follow-ups".
 

@@ -5,7 +5,7 @@
  */
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, dismissConfirm } from '../../helpers/confirm-dialog';
-import { seedAlice, expectNamesStartWithVisibleText, editRelationText, reverseRowId, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, expectNamesStartWithVisibleText, editRelationText, reverseRowId, expectFocusRingUnclipped, expectActionable, setShowDescriptions, type AliceSeed } from '../../helpers/relations-ux';
 
 const row = (page: import('@playwright/test').Page, id: number) =>
   page.locator('ul.relation-list > li.relation-row').filter({ has: page.locator(`a[href="/relation?id=${id}"]`) }).first();
@@ -132,6 +132,53 @@ test.describe('Relations list', () => {
     await expect(row(page, x.rel.worksAt).locator('.relation-row__reverse-text')).toContainText('Full time', { useInnerText: true });
   });
 
+  test('the paired line keeps its preview and tooltip in step with the descriptions setting, and strips [comment]', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    await editRelationText(page.request, reverse, { name: 'Employment', description: 'Visible[comment]hidden note[/comment] part' });
+    await page.goto(`/relations?FromGroupId=${x.alice}`);
+    const text = row(page, x.rel.worksAt).locator('.relation-row__reverse-text');
+    await expect(text).toContainText('Employment', { useInnerText: true });
+    await expect(text).toContainText('Visible', { useInnerText: true });
+    await expect(text).not.toContainText('hidden note', { useInnerText: true });
+    await expect(text).toHaveAttribute('title', 'Employment: Visible part');
+    await setShowDescriptions(page, false);
+    await expect(text).not.toContainText('Visible', { useInnerText: true });
+    await expect(text).toContainText('Employment', { useInnerText: true });
+    await expect(text).toHaveAttribute('title', 'Employment');
+    await setShowDescriptions(page, true);
+    await expect(text).toHaveAttribute('title', 'Employment: Visible part');
+  });
+
+  test('a comment-only description leaves no dangling separator or tooltip colon', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    await editRelationText(page.request, reverse, { name: 'Employment', description: '[comment]only a note[/comment]' });
+    await editRelationText(page.request, x.rel.worksAt, { name: 'Tenure', description: '[comment]only a note[/comment]' });
+    await page.goto(`/relations?FromGroupId=${x.alice}`);
+    const r = row(page, x.rel.worksAt);
+    await expect(r.locator('.relation-row__text')).toBeVisible();
+    expect((await r.locator('.relation-row__text').innerText()).trim()).toBe('Tenure');
+    const text = r.locator('.relation-row__reverse-text');
+    await expect(text).toHaveAttribute('title', 'Employment');
+    expect((await text.innerText()).trim()).toBe('· \u201cEmployment\u201d');
+  });
+
+  test('a long Name link keeps its text and focus ring outside the description clamp, at 320px', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const long = 'Longname'.repeat(14);
+    await editRelationText(page.request, x.rel.worksAt, { name: long, description: 'A fairly long description that goes on and on '.repeat(6) });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/relations?FromGroupId=${x.alice}`);
+    const link = row(page, x.rel.worksAt).getByRole('link', { name: long, exact: true });
+    await expectFocusRingUnclipped(link);
+    // The whole name is laid out, not cut to the clamp's height.
+    const box = await link.boundingBox();
+    expect(box!.height).toBeGreaterThan(36);
+    await expect(link).toBeInViewport();
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test('the layout changes below 28rem and nothing scrolls sideways at 320px', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`/relations?FromGroupId=${s.alice}`);
@@ -141,5 +188,9 @@ test.describe('Relations list', () => {
     const fromBox = await page.locator('ul.relation-list > li').first().locator('.relation-line__side[data-side="from"]').boundingBox();
     // The type takes its own line, below the From side.
     expect(typeBox!.y).toBeGreaterThanOrEqual(fromBox!.y + fromBox!.height - 1);
+    // Nothing is covered or clipped: the row's links and buttons pass Playwright's actionability checks.
+    const first = page.locator('ul.relation-list > li').first();
+    await page.locator('ul.relation-list > li').first().scrollIntoViewIfNeeded();
+    for (const c of await first.locator('a, input[type="submit"]').all()) await expectActionable(c);
   });
 });

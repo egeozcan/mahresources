@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
-import { seedAlice, relationsPanel, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, relationsPanel, expectActionable, type AliceSeed } from '../../helpers/relations-ux';
 
 /** The options of one combobox's own list (the other pickers keep stale, hidden ones). */
 async function comboOptions(page: Page, combo: string) {
@@ -247,5 +247,9 @@ test.describe('Create relation form', () => {
     await expect(page.getByRole('combobox', { name: 'Type', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    // Not covered or clipped: the form's controls pass actionability checks.
+    await expectActionable(page.getByRole('combobox', { name: 'Type', exact: true }));
+    await expectActionable(page.getByRole('textbox', { name: 'Name', exact: true }));
+    await expectActionable(page.getByRole('button', { name: 'Save', exact: true }));
   });
 });

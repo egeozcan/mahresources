@@ -371,6 +371,19 @@ func TestRelationSentenceFallbacks(t *testing.T) {
 	}
 }
 
+func TestRelationDeleteConfirmKeepsNamesVerbatim(t *testing.T) {
+	name := "Bar \"Quotes\" 👩‍💻 {count}"
+	if got, want := RelationDeleteConfirm(name+" r X", "X rr "+name, true), `Delete "`+name+` r X"? This also deletes its reverse, "X rr `+name+`".`; got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if got, want := RelationDeleteConfirm(name, "", true), `Delete "`+name+`"? Its reverse, if any, is deleted too.`; got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if got, want := RelationDeleteConfirm(name, "", false), `Delete "`+name+`"?`; got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
 func TestRelationTypeDeleteConfirm(t *testing.T) {
 	works := &models.GroupRelationType{ID: 1, Name: "works at", BackRelationId: u(2), BackRelation: &models.GroupRelationType{ID: 2, Name: "employs"}}
 	cases := []struct {
@@ -390,7 +403,15 @@ func TestRelationTypeDeleteConfirm(t *testing.T) {
 		{"self reverse counted", &models.GroupRelationType{ID: 5, Name: "knows", BackRelationId: u(5)}, 2, 2, true,
 			`Delete the relation type "knows"? Its 2 relations are deleted too.`},
 		{"zero relations", &models.GroupRelationType{ID: 6, Name: "unused"}, 0, 0, true,
-			`Delete the relation type "unused"?`},
+			`Delete the relation type "unused"? It has no relations.`},
+		{"zero relations with a different reverse", works, 0, 0, true,
+			`Delete the relation type "works at"? Neither it nor its reverse type "employs" has relations; the reverse type itself is kept.`},
+		{"zero own, counted reverse", works, 0, 3, true,
+			`Delete the relation type "works at"? Its 0 relations are deleted too, and so are the 3 relations of its reverse type "employs"; the reverse type itself is kept.`},
+		{"zero relations self reverse", &models.GroupRelationType{ID: 5, Name: "knows", BackRelationId: u(5)}, 0, 0, true,
+			`Delete the relation type "knows"? It has no relations.`},
+		{"verbatim quotes and emoji", &models.GroupRelationType{ID: 7, Name: "Bar \"Quotes\" 👩‍💻 {count}"}, 4, 0, true,
+			`Delete the relation type "Bar "Quotes" 👩‍💻 {count}"? Its 4 relations are deleted too.`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

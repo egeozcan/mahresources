@@ -11,6 +11,7 @@ type RelationshipWriter interface {
 	AddRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error)
 	EditRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error)
 	GetRelation(id uint) (*models.GroupRelation, error)
+	GetRelationDescription(id uint) (string, error)
 	GetRelationType(id uint) (*models.GroupRelationType, error)
 }
 

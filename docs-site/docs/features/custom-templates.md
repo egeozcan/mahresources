@@ -328,7 +328,7 @@ The hover card is delivered as an HTML fragment and initialised with `Alpine.ini
 
 ## CustomPanelSummary
 
-A card shown inside another entity's detail page renders `CustomPanelSummary` in place of `CustomSummary`. The rest of the card (title, avatar, badges, description, tags and plugin actions) is unchanged. These are the panels that count:
+A card shown inside another entity's detail page renders `CustomPanelSummary` in place of `CustomSummary`. The rest of the card (title, avatar, badges, description, tags and plugin actions) is unchanged, with one exception: rows of a group page's Relations panel are not cards, and keep only the far group's name (a link to its group page, inside the relation sentence), its category chip and the slot (see the note on relation rows further down this page). These are the panels that count:
 
 - on a group: Own Entities (Notes, Sub-Groups, Resources), Related Entities (Related Groups, Related Resources, Related Notes), and the Relations panel's Outgoing and Incoming rows,
 - on a note: Groups and Resources,
@@ -595,7 +595,7 @@ Each card uses its own category or note type, including mixed-category lists and
 
 CustomSummary, CustomPanelSummary and CustomAvatar remain visible when built-in card sections are hidden. Selection controls, entity titles, relation descriptions and plugin actions remain available. Table rows, timeline entries, hover cards, the lightbox, custom MRQL templates and public shares retain their separate rendering behavior.
 
-Rows of the group page's Relations panel are not cards. They have no card wrapper, avatar, timestamps, group link, category chip link or plugin card actions, so CSS written against `.group-card` or `.card-*` does not apply to them. A row's summary slot renders inside `.relation-row__summary` within `.relation-row`; use those two classes as hooks. The category's `CustomCSS` is still emitted for the far group's category.
+Rows of the group page's Relations panel are not cards. They have no card wrapper, avatar, timestamps, external URL link or plugin card actions, so CSS written against `.group-card` or `.card-*` on a card wrapper does not apply to them. The far group's name still links to its group page, and its category shows as a plain chip beside the name (not a link). A row's summary slot renders inside `.relation-row__summary` within `.relation-row`; use those two classes as hooks. The category's `CustomCSS` is still emitted for the far group's category.
 
 To replace the built-in group or resource description with your own card layout, uncheck **Description** in **Section Visibility** and put this in **Custom Summary**:
 

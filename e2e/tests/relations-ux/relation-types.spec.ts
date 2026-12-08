@@ -6,7 +6,7 @@
  */
 import { test, expect } from '../../fixtures/base.fixture';
 import { dismissConfirm } from '../../helpers/confirm-dialog';
-import { seedAlice, type AliceSeed } from '../../helpers/relations-ux';
+import { seedAlice, expectActionable, type AliceSeed } from '../../helpers/relations-ux';
 
 test.describe('Relation type pages', () => {
   let s: AliceSeed;
@@ -93,5 +93,8 @@ test.describe('Relation type pages', () => {
     await page.goto(`/relationType?id=${worksAtId}`);
     await expect(page.getByRole('heading', { name: 'Shape', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true);
+    // Not covered or clipped: the page's links and buttons pass actionability checks.
+    const main = page.locator('section.title, .detail-panel, .items-container').locator('a, input[type="submit"], button');
+    for (const c of await main.all()) await expectActionable(c);
   });
 });

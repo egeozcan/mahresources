@@ -236,6 +236,25 @@ func (ctx *MahresourcesContext) GetRelation(id uint) (*models.GroupRelation, err
 	return &relation, nil
 }
 
+// GetRelationDescription reads only the description of a relation, for the
+// partial-update path that keeps it when the caller omitted it. It runs the same
+// scope check as GetRelation (both endpoints visible, else not found) without the
+// association preloads the caller would not use.
+func (ctx *MahresourcesContext) GetRelationDescription(id uint) (string, error) {
+	var relation models.GroupRelation
+	if err := ctx.db.Select("id", "description", "from_group_id", "to_group_id").First(&relation, id).Error; err != nil {
+		return "", err
+	}
+	if ctx.isScopedPrincipal() {
+		fromVisible := relation.FromGroupId != nil && ctx.GroupVisible(*relation.FromGroupId)
+		toVisible := relation.ToGroupId != nil && ctx.GroupVisible(*relation.ToGroupId)
+		if !fromVisible || !toVisible {
+			return "", gorm.ErrRecordNotFound
+		}
+	}
+	return relation.Description, nil
+}
+
 func (ctx *MahresourcesContext) GetRelationType(id uint) (*models.GroupRelationType, error) {
 	var relationType models.GroupRelationType
 	err := ctx.db.Preload(clause.Associations, pageLimit).
