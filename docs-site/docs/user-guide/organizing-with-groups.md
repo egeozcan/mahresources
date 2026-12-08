@@ -113,7 +113,7 @@ On a group's detail page, the **Relations** panel shows:
 - **Outgoing** - Relations from this group to others
 - **Incoming** - Relations from others to this group
 
-Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When a relation and its reverse both exist and both sections are shown, the panel shows them once: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones (only reverses of outgoing rows that are shown, up to 50 per section, are folded). **See all** opens the full list on `/relations`, filtered to that direction; it appears only when the group has a relation in that direction.
+Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When both sections are shown and an outgoing row's type has a reverse type, the incoming row of that reverse type between the same two groups is shown once, with the outgoing row: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones (only reverses of outgoing rows that are shown, up to 50 per section, are folded). **See all** opens the full list on `/relations`, filtered to that direction; it appears only when the group has a relation in that direction.
 
 Deleting a relation also deletes its reverse, and the confirmation says so (when the type has a reverse type).
 

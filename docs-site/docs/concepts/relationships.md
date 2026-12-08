@@ -133,7 +133,7 @@ Creating a relation whose type has a reverse type also creates the reverse row, 
 
 Deleting a relation deletes its reverse row too. The confirmation names both when the reverse row exists, and says "its reverse, if any" when the type has a reverse type but no reverse row was found.
 
-The `/relations` page lists every row, including both halves of a pair, one row per relation with the same sentence, paired line and Details. Edit and Delete appear only for editors. When a row on the page has a reverse row, a note above the list says reverse rows are listed separately. Edit and Delete return to the list with the same filters and page. If a delete empties that page, the list moves to the last page that still has rows; if no row matches the filters any more, it stays on the same address and shows the empty list.
+The `/relations` page lists every row, including both halves of a pair, one row per relation with the same sentence, paired line and Details. Edit and Delete appear only for editors. When a row on the page has a reverse row, a note above the list says reverse rows are listed separately. Edit and Delete return to the list with the same filters and page. If the page is left empty (after a delete, or after an edit that makes a row stop matching a Name or Description filter), the list moves to the last page that still has rows; if no row matches the filters any more, it stays on the same address and shows the empty list.
 
 ### Creating and Editing Relations in the App
 

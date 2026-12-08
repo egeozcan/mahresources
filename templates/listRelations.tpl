@@ -13,7 +13,7 @@
                     {# The Name (a link) sits outside the clamp; only the noninteractive description preview is clamped. Separators follow the stripped description, so a comment-only one leaves no " · ". #}
                     {% with visibleDescription=row.Subject.Description|strip_template_comments %}
                     {% if row.Subject.Name or visibleDescription|wordcount %}
-                    <div class="relation-row__text">{% if row.Subject.Name %}<a class="relation-row__name font-semibold text-amber-800 hover:text-amber-900 underline" href="/relation?id={{ row.Subject.ID }}">{{ row.Subject.Name }}</a>{% endif %}{% if visibleDescription|wordcount %}<span class="relation-row__desc">{% if row.Subject.Name %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}</span>{% endif %}</div>
+                    <div class="relation-row__text">{% if row.Subject.Name %}<a class="relation-row__name font-semibold text-amber-800 hover:text-amber-900 underline" href="/relation?id={{ row.Subject.ID }}">{{ row.Subject.Name }}</a>{% endif %}{% if visibleDescription|wordcount %}<div class="relation-row__desc">{% if row.Subject.Name %}<span x-data x-show="$store.savedSetting.localSettings.showDescriptions ?? true" aria-hidden="true"> · </span>{% endif %}{% include "/partials/description.tpl" with description=row.Subject.Description descriptionEntity=row.Subject preview=true %}</div>{% endif %}</div>
                     {% endif %}
                     {% endwith %}
                     {% if row.Reverse %}

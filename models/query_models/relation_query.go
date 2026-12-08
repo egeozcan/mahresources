@@ -29,10 +29,14 @@ type RelationshipTypeEditorQuery struct {
 	ReverseName  string
 }
 
-// EditedFields says which of a relation's or relation type's optional text fields
-// the caller sent, so an omitted one is left out of the UPDATE instead of being
-// rewritten from a stale read.
-type EditedFields struct {
-	Name        bool
-	Description bool
+// RelationEditOptions carries the omitted-field decisions of an edit to the writer,
+// which applies them to the row it reads under its own lock.
+type RelationEditOptions struct {
+	// KeepDescription leaves the stored description as it is instead of writing
+	// the query's (empty) one: the request did not send a Description.
+	KeepDescription bool
+	// ClearName (relations only) sets the name to "" when the query's Name is
+	// empty: an HTML form posted an empty Name. Without it an empty Name keeps
+	// the stored one.
+	ClearName bool
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -719,15 +720,18 @@ func postJSONBody(tc *TestContext, target string, payload map[string]any) (code 
 	return rr.Code, rr.Body.String()
 }
 
-// commitAfterFirstReadOf runs commit once, right after the first read of table made
-// once armed: the point between an edit's read of the row and its write. A writer
-// that carried that read into its UPDATE would restore what commit replaced.
-func commitAfterFirstReadOf(t *testing.T, db *gorm.DB, table string, commit func()) (arm func(), fired *atomic.Bool) {
+// commitBeforeFirstReadOf runs commit once, right before the first read of table
+// made once armed: the point between the handler's decoding and the writer's locked
+// read of the row. A writer that decided about an omitted field from anything read
+// earlier would restore what commit replaced. (A competing write from inside the
+// locked read would deadlock on Postgres and hit SQLITE_BUSY on SQLite, so the
+// lock-held interleave has its own Postgres test in application_context.)
+func commitBeforeFirstReadOf(t *testing.T, db *gorm.DB, table string, commit func()) (arm func(), fired *atomic.Bool) {
 	t.Helper()
 	fired = &atomic.Bool{}
 	var armed atomic.Bool
-	name := fmt.Sprintf("test:commit_after_first_read_%s", t.Name())
-	if err := db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+	name := fmt.Sprintf("test:commit_before_first_read_%s", t.Name())
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
 		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && fired.CompareAndSwap(false, true) {
 			commit()
 		}
@@ -798,9 +802,9 @@ func sendEdit(tc *TestContext, transport string, target relEditTarget, fields ma
 	return code, body
 }
 
-// A name-only edit must not write the description at all. A description update
-// that commits after the edit's own read of the row must survive the rename, on
-// both endpoints and both transports.
+// A name-only edit keeps the description of the row the writer reads: a description
+// update committed before that locked read survives the rename, on both endpoints
+// and both transports.
 func TestNameOnlyEditDoesNotOverwriteAConcurrentDescriptionUpdate(t *testing.T) {
 	for _, entity := range []string{"relationType", "relation"} {
 		for _, transport := range []string{"form", "json"} {
@@ -810,7 +814,7 @@ func TestNameOnlyEditDoesNotOverwriteAConcurrentDescriptionUpdate(t *testing.T) 
 				target := relEditTargets(t, tc, w)[entity]
 				target.setDescription("old text")
 
-				arm, fired := commitAfterFirstReadOf(t, tc.DB, target.table, func() { target.setDescription("newer text") })
+				arm, fired := commitBeforeFirstReadOf(t, tc.DB, target.table, func() { target.setDescription("newer text") })
 				arm()
 				code, body := sendEdit(tc, transport, target, map[string]any{"Name": "renamed"})
 				if !fired.Load() {
@@ -929,3 +933,218 @@ func TestAddOfTypeLinkNeedsBothCategories(t *testing.T) {
 		t.Error("a complete type lost its Add link")
 	}
 }
+
+// requestNoBody sends a request with no Content-Type and no body, the shape that
+// makes the decoder read ID, Name and Description from the URL query.
+func requestNoBody(tc *TestContext, target string) (int, string) {
+	req, _ := http.NewRequest(http.MethodPost, target, nil)
+	req.Header.Set("Accept", "application/json")
+	rr := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr, req)
+	return rr.Code, rr.Body.String()
+}
+
+// R6-13: an edit whose fields are all in the URL (no body content type) saves them,
+// a Description included, on both routes.
+func TestQueryOnlyEditsAreSaved(t *testing.T) {
+	for _, entity := range []string{"relationType", "relation"} {
+		t.Run(entity, func(t *testing.T) {
+			tc := SetupTestEnv(t)
+			w := buildRelUX(t, tc)
+			target := relEditTargets(t, tc, w)[entity]
+			target.setDescription("old text")
+
+			q := url.Values{target.idKey: {fmt.Sprint(target.id)}, "Name": {"from the url"}, "Description": {"url text"}}
+			if code, body := requestNoBody(tc, target.path+"?"+q.Encode()); code != http.StatusOK {
+				t.Fatalf("query-only edit = %d %s", code, body)
+			}
+			name, description := target.stored()
+			if name != "from the url" || description != "url text" {
+				t.Errorf("stored name %q, description %q; want the URL's values", name, description)
+			}
+
+			// Without a Description in the URL it is kept, as on every other transport.
+			q = url.Values{target.idKey: {fmt.Sprint(target.id)}, "Name": {"second"}}
+			if code, body := requestNoBody(tc, target.path+"?"+q.Encode()); code != http.StatusOK {
+				t.Fatalf("query-only name edit = %d %s", code, body)
+			}
+			if name, description = target.stored(); name != "second" || description != "url text" {
+				t.Errorf("stored name %q, description %q; want second and the kept url text", name, description)
+			}
+		})
+	}
+}
+
+// R6-11: JSON never clears a relation's name: omitted, null and "" all keep it. A
+// form that posts an empty Name does clear it (TestRelationNameClearedByFormKeptWhenOmittedInJSON).
+func TestJSONNameOmittedNullOrEmptyKeepsTheRelationName(t *testing.T) {
+	cases := map[string]map[string]any{
+		"omitted": {"Description": "d"},
+		"null":    {"Name": nil, "Description": "d"},
+		"empty":   {"Name": "", "Description": "d"},
+	}
+	for label, extra := range cases {
+		t.Run(label, func(t *testing.T) {
+			tc := SetupTestEnv(t)
+			w := buildRelUX(t, tc)
+			payload := map[string]any{"ID": w.forward.ID}
+			for k, v := range extra {
+				payload[k] = v
+			}
+			if code, body := postJSONBody(tc, "/v1/relation", payload); code != http.StatusOK {
+				t.Fatalf("edit = %d %s", code, body)
+			}
+			var r models.GroupRelation
+			if err := tc.DB.First(&r, w.forward.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if r.Name != "Since 2021" || r.Description != "d" {
+				t.Errorf("stored name %q, description %q; want the name kept and the description written", r.Name, r.Description)
+			}
+		})
+	}
+}
+
+// R6-14: the response carries the persisted row (fields and UpdatedAt), not the
+// record as it was before the update.
+func TestEditResponsesCarryThePersistedRow(t *testing.T) {
+	for _, entity := range []string{"relationType", "relation"} {
+		for _, transport := range []string{"form", "json"} {
+			t.Run(entity+"/"+transport, func(t *testing.T) {
+				tc := SetupTestEnv(t)
+				w := buildRelUX(t, tc)
+				target := relEditTargets(t, tc, w)[entity]
+				old := time.Now().Add(-48 * time.Hour).UTC()
+				table := map[string]any{"relationType": &models.GroupRelationType{}, "relation": &models.GroupRelation{}}[entity]
+				if err := tc.DB.Model(table).Where("id = ?", target.id).UpdateColumn("updated_at", old).Error; err != nil {
+					t.Fatal(err)
+				}
+
+				code, body := sendEdit(tc, transport, target, map[string]any{"Name": "persisted", "Description": "persisted text"})
+				if code != http.StatusOK {
+					t.Fatalf("edit = %d %s", code, body)
+				}
+				var resp struct {
+					Name, Description string
+					UpdatedAt         time.Time
+				}
+				if err := json.Unmarshal([]byte(body), &resp); err != nil {
+					t.Fatal(err)
+				}
+				var stored struct {
+					Name, Description string
+					UpdatedAt         time.Time
+				}
+				if err := tc.DB.Table(map[string]string{"relationType": "group_relation_types", "relation": "group_relations"}[entity]).
+					Where("id = ?", target.id).Take(&stored).Error; err != nil {
+					t.Fatal(err)
+				}
+				if resp.Name != stored.Name || resp.Description != stored.Description {
+					t.Errorf("response name/description %q/%q, stored %q/%q", resp.Name, resp.Description, stored.Name, stored.Description)
+				}
+				if !resp.UpdatedAt.After(old.Add(time.Hour)) {
+					t.Errorf("response UpdatedAt %v was not advanced past the pre-edit %v", resp.UpdatedAt, old)
+				}
+				if d := resp.UpdatedAt.Sub(stored.UpdatedAt); d > time.Millisecond || d < -time.Millisecond {
+					t.Errorf("response UpdatedAt %v differs from the stored %v", resp.UpdatedAt, stored.UpdatedAt)
+				}
+			})
+		}
+	}
+}
+
+// R6-15: a row deleted before the writer's locked read is not found, and the edit
+// does not recreate it (Save would insert a row it did not find).
+func TestEditOfAJustDeletedRowIsRefusedAndDoesNotRecreateIt(t *testing.T) {
+	for _, entity := range []string{"relationType", "relation"} {
+		t.Run(entity, func(t *testing.T) {
+			tc := SetupTestEnv(t)
+			w := buildRelUX(t, tc)
+			target := relEditTargets(t, tc, w)[entity]
+			table := map[string]string{"relationType": "group_relation_types", "relation": "group_relations"}[entity]
+			remove := func() {
+				if entity == "relationType" {
+					if err := tc.DB.Exec("DELETE FROM group_relations WHERE relation_type_id = ?", target.id).Error; err != nil {
+						t.Error(err)
+					}
+					// The reverse type points back at this one.
+					_ = tc.DB.Exec("UPDATE group_relation_types SET back_relation_id = NULL WHERE back_relation_id = ?", target.id).Error
+				}
+				if err := tc.DB.Exec("DELETE FROM "+table+" WHERE id = ?", target.id).Error; err != nil {
+					t.Error(err)
+				}
+			}
+			arm, fired := commitBeforeFirstReadOf(t, tc.DB, table, remove)
+			arm()
+			code, body := sendEdit(tc, "json", target, map[string]any{"Name": "ghost", "Description": "ghost"})
+			if !fired.Load() {
+				t.Fatal("the delete never ran: the test would pass for the wrong reason")
+			}
+			if code == http.StatusOK {
+				t.Fatalf("edit of a deleted row answered 200 %s", body)
+			}
+			var n int64
+			if err := tc.DB.Table(table).Where("id = ?", target.id).Count(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			if n != 0 {
+				t.Errorf("the edit recreated the deleted row")
+			}
+		})
+	}
+}
+
+// R6-16: a failed partial HTML edit sends back only the fields it carried, so the
+// retry form shows the saved value for an omitted one instead of a blank.
+func TestFailedPartialEditRedirectOmitsUnsentFields(t *testing.T) {
+	cases := []struct {
+		label    string
+		form     func(id uint) url.Values
+		wantName *string
+		wantDesc *string
+	}{
+		{"description only", func(id uint) url.Values { return url.Values{"ID": {fmt.Sprint(id)}, "Description": {"d"}} }, nil, ptr("d")},
+		{"name only", func(id uint) url.Values { return url.Values{"ID": {fmt.Sprint(id)}, "Name": {"n"}} }, ptr("n"), nil},
+		{"sent empty name", func(id uint) url.Values {
+			return url.Values{"ID": {fmt.Sprint(id)}, "Name": {""}, "Description": {"d"}}
+		}, ptr(""), ptr("d")},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			tc := SetupTestEnv(t)
+			w := buildRelUX(t, tc)
+			fired := failNextRelationUpdate(t, tc.DB)
+			code, location, _ := postForm(tc, "/v1/relation", browserAccept, c.form(w.forward.ID))
+			if !fired.Load() || code != http.StatusSeeOther {
+				t.Fatalf("fired=%v code=%d", fired.Load(), code)
+			}
+			loc, err := url.Parse(location)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := loc.Query()
+			check := func(key string, want *string) {
+				if want == nil {
+					if q.Has(key) {
+						t.Errorf("redirect carries an unsent %s=%q", key, q.Get(key))
+					}
+				} else if !q.Has(key) || q.Get(key) != *want {
+					t.Errorf("redirect %s = %q (present %v), want %q", key, q.Get(key), q.Has(key), *want)
+				}
+			}
+			check("Name", c.wantName)
+			check("Description", c.wantDesc)
+
+			// The retry form shows the saved value for an absent key.
+			rr := tc.requestWithAccept(http.MethodGet, location, browserAccept, "")
+			if rr.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d", location, rr.Code)
+			}
+			if c.wantName == nil && !strings.Contains(rr.Body.String(), "Since 2021") {
+				t.Error("the retry form lost the saved name that the request did not send")
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

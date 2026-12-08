@@ -47,55 +47,74 @@ func (ctx *MahresourcesContext) relationInScope(relation *models.GroupRelation) 
 	return visible[*relation.FromGroupId] && visible[*relation.ToGroupId]
 }
 
+// lockedFirst reads the row with id into dst inside tx. On Postgres the read locks
+// the row (FOR UPDATE) until the transaction ends, so a competing writer waits for
+// the edit's Save instead of being overwritten by it, and a delete waits too. SQLite
+// serialises write transactions already and rejects the clause.
+func lockedFirst(tx *gorm.DB, dst any, id uint) error {
+	read := tx
+	if tx.Dialector.Name() == "postgres" {
+		read = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	return read.First(dst, id).Error
+}
+
 // EditRelation writes a relation as the plugin and CLI callers always have: the
 // name only when non-empty, the description always (an empty one clears it).
 func (ctx *MahresourcesContext) EditRelation(query query_models.GroupRelationshipQuery) (*models.GroupRelation, error) {
 	if err := ctx.requireEditorRole("editing a relation"); err != nil {
 		return nil, err
 	}
-	return ctx.EditRelationFields(query, query_models.EditedFields{Name: query.Name != "", Description: true})
+	return ctx.EditRelationWithOptions(query, query_models.RelationEditOptions{})
 }
 
-// EditRelationFields updates only the columns the caller sent. An omitted field is
-// left out of the UPDATE rather than rewritten from a value read earlier, so a
-// competing change to it that commits first is not undone. A sent empty Name
-// clears the name; a sent empty Description clears the description.
-func (ctx *MahresourcesContext) EditRelationFields(query query_models.GroupRelationshipQuery, sent query_models.EditedFields) (*models.GroupRelation, error) {
+// EditRelationWithOptions is EditRelation with the omitted-field decisions the HTTP
+// layer makes. The row is read under a lock inside the write transaction and the
+// options are applied to that locked read, so KeepDescription keeps the description
+// as it is at commit time, not as an earlier read saw it. The returned relation is
+// the row as saved. A relation that does not exist (or is deleted before the read)
+// is gorm.ErrRecordNotFound and nothing is written.
+func (ctx *MahresourcesContext) EditRelationWithOptions(query query_models.GroupRelationshipQuery, opts query_models.RelationEditOptions) (*models.GroupRelation, error) {
 	if err := ctx.requireEditorRole("editing a relation"); err != nil {
 		return nil, err
 	}
 
-	var relation = &models.GroupRelation{ID: query.Id}
+	var relation models.GroupRelation
+	// Retried on lock contention: on SQLite a commit landing between the read and
+	// the write fails the promotion (SQLITE_BUSY_SNAPSHOT never reaches the busy
+	// handler); the retry re-reads the new row and applies the options to it.
+	err := retryOnLockContention(relationWriteAttempts, func() error {
+		relation = models.GroupRelation{}
+		return ctx.db.Transaction(func(tx *gorm.DB) error {
+			if err := lockedFirst(tx, &relation, query.Id); err != nil {
+				return err
+			}
 
-	if err := ctx.db.First(relation).Error; err != nil {
+			// gorm.ErrRecordNotFound rather than a distinct "forbidden", matching what
+			// GetRelation already answers: an out-of-scope group reads as absent, so a
+			// different answer here would be an oracle for which relation ids exist.
+			if !ctx.relationInScope(&relation) {
+				return gorm.ErrRecordNotFound
+			}
+
+			if query.Name != "" {
+				relation.Name = query.Name
+			} else if opts.ClearName {
+				relation.Name = ""
+			}
+			if !opts.KeepDescription {
+				relation.Description = query.Description
+			}
+			return tx.Save(&relation).Error
+		})
+	})
+	if err != nil {
 		return nil, err
-	}
-
-	// gorm.ErrRecordNotFound rather than a distinct "forbidden", matching what
-	// GetRelation already answers: an out-of-scope group reads as absent, so a
-	// different answer here would be an oracle for which relation ids exist.
-	if !ctx.relationInScope(relation) {
-		return nil, gorm.ErrRecordNotFound
-	}
-
-	updates := map[string]any{}
-	if sent.Name {
-		updates["name"] = query.Name
-		relation.Name = query.Name
-	}
-	if sent.Description {
-		updates["description"] = query.Description
-		relation.Description = query.Description
-	}
-	if len(updates) > 0 {
-		if err := ctx.db.Model(&models.GroupRelation{}).Where("id = ?", relation.ID).Updates(updates).Error; err != nil {
-			return nil, err
-		}
 	}
 
 	ctx.Logger().Info(models.LogActionUpdate, "relation", &relation.ID, relation.Name, "Updated relation", nil)
 
-	return relation, nil
+	return &relation, nil
 }
 
 func (ctx *MahresourcesContext) AddRelation(fromGroupId, toGroupId, relationTypeId uint, name, description string) (*models.GroupRelation, error) {
@@ -387,18 +406,22 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 }
 
 // EditRelationType writes a relation type as the plugin and CLI callers always
-// have: the description always (an empty one clears it).
+// have: the name only when non-empty, the description always (an empty one clears it).
 func (ctx *MahresourcesContext) EditRelationType(query *query_models.RelationshipTypeEditorQuery) (*models.GroupRelationType, error) {
 	if err := ctx.requireEditorRole("editing a relation type"); err != nil {
 		return nil, err
 	}
-	return ctx.EditRelationTypeFields(query, query_models.EditedFields{Name: true, Description: true})
+	return ctx.EditRelationTypeWithOptions(query, query_models.RelationEditOptions{})
 }
 
-// EditRelationTypeFields updates only the columns the caller sent: an omitted
-// Description is left out of the UPDATE, so a competing change to it that commits
-// first is not undone. A name is only ever applied when non-empty, sent or not.
-func (ctx *MahresourcesContext) EditRelationTypeFields(query *query_models.RelationshipTypeEditorQuery, sent query_models.EditedFields) (*models.GroupRelationType, error) {
+// EditRelationTypeWithOptions is EditRelationType with the omitted-description
+// decision the HTTP layer makes (ClearName does not apply: a type's name is never
+// cleared). The row is read under a lock inside the write transaction, the options,
+// the self-reverse check and the edge cleanup all run on that locked read, and the
+// whole row is saved there, so two concurrent edits serialise instead of each
+// writing columns validated against a row the other has since changed. The returned
+// type is the row as saved; a type deleted before the read is gorm.ErrRecordNotFound.
+func (ctx *MahresourcesContext) EditRelationTypeWithOptions(query *query_models.RelationshipTypeEditorQuery, opts query_models.RelationEditOptions) (*models.GroupRelationType, error) {
 	if err := ctx.requireEditorRole("editing a relation type"); err != nil {
 		return nil, err
 	}
@@ -412,30 +435,25 @@ func (ctx *MahresourcesContext) EditRelationTypeFields(query *query_models.Relat
 
 	// Retried on lock contention: the transaction reads the row first, so on SQLite
 	// a commit landing before its write fails promoting it (SQLITE_BUSY_SNAPSHOT
-	// never reaches the busy handler); a retry re-reads and writes only its fields.
+	// never reaches the busy handler); a retry re-reads and applies the options to the new row.
 	err := retryOnLockContention(relationWriteAttempts, func() error {
 		relationType = models.GroupRelationType{}
 		return ctx.db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.First(&relationType, query.Id).Error; err != nil {
+			if err := lockedFirst(tx, &relationType, query.Id); err != nil {
 				return err
 			}
 
-			updates := map[string]any{}
-			if sent.Name && query.Name != "" {
+			if query.Name != "" {
 				relationType.Name = query.Name
-				updates["name"] = query.Name
 			}
-			if sent.Description {
+			if !opts.KeepDescription {
 				relationType.Description = query.Description
-				updates["description"] = query.Description
 			}
 			if query.FromCategory != 0 {
 				relationType.FromCategoryId = &query.FromCategory
-				updates["from_category_id"] = query.FromCategory
 			}
 			if query.ToCategory != 0 {
 				relationType.ToCategoryId = &query.ToCategory
-				updates["to_category_id"] = query.ToCategory
 			}
 
 			// Enforce self-referential invariant: FromCategory must equal ToCategory
@@ -480,18 +498,16 @@ func (ctx *MahresourcesContext) EditRelationTypeFields(query *query_models.Relat
 				}
 			}
 
-			if len(updates) == 0 {
-				return nil
-			}
-			return tx.Model(&models.GroupRelationType{}).Where("id = ?", relationType.ID).Updates(updates).Error
+			return tx.Save(&relationType).Error
 		})
 	})
 
-	if err == nil {
-		ctx.Logger().Info(models.LogActionUpdate, "relationType", &relationType.ID, relationType.Name, "Updated relation type", nil)
-		ctx.InvalidateSearchCacheByType(EntityTypeRelationType)
+	if err != nil {
+		return nil, err
 	}
-	return &relationType, err
+	ctx.Logger().Info(models.LogActionUpdate, "relationType", &relationType.ID, relationType.Name, "Updated relation type", nil)
+	ctx.InvalidateSearchCacheByType(EntityTypeRelationType)
+	return &relationType, nil
 }
 
 func (ctx *MahresourcesContext) GetRelationTypes(offset int, maxResults int, query *query_models.RelationshipTypeQuery) ([]*models.GroupRelationType, error) {

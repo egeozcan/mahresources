@@ -102,5 +102,10 @@ test.describe('Relation detail page', () => {
     const title = page.locator('section.title');
     for (const c of await title.locator('a, input[type="submit"], button').all()) await expectActionable(c);
     for (const c of await page.locator('.relation-line a:visible').all()) await expectActionable(c);
+    // The sidebar is collapsed at this width: open the disclosure, then its links must be actionable too.
+    await page.locator('#sidebar-disclosure > summary').click();
+    const sidebar = page.locator('aside.sidebar');
+    await expectActionable(sidebar.locator('a.card-badge--relation').first());
+    await expectActionable(sidebar.getByRole('link', { name: 'Open reverse relation' }));
   });
 });

@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
 )
 
 // fieldWasSent reports whether the request carried field: for a JSON body from
@@ -90,13 +89,12 @@ func GetEditGroupRelationTypeHandler(ctx contracts.RelationshipWriter) func(writ
 			}
 		}
 
-		// An omitted field stays out of the UPDATE (the writer is told which fields
-		// were sent), so a rename cannot restore a description read earlier.
-		sent := query_models.EditedFields{
-			Name:        fieldWasSent(sentFields, request, "Name"),
-			Description: fieldWasSent(sentFields, request, "Description"),
+		// The writer decides about an omitted description on the row it reads under
+		// its own lock; the handler only reports whether one was sent.
+		opts := query_models.RelationEditOptions{
+			KeepDescription: editor.Description == "" && !fieldWasSent(sentFields, request, "Description"),
 		}
-		relationType, err := effectiveCtx.EditRelationTypeFields(&editor, sent)
+		relationType, err := effectiveCtx.EditRelationTypeWithOptions(&editor, opts)
 
 		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
@@ -147,13 +145,14 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 		var err error
 
 		if editor.Id != 0 {
-			// An omitted field stays out of the UPDATE (the writer is told which
-			// fields were sent); a sent empty Name clears the name.
-			sent := query_models.EditedFields{
-				Name:        fieldWasSent(sentFields, request, "Name"),
-				Description: fieldWasSent(sentFields, request, "Description"),
+			// The writer applies these to the row it reads under its own lock. Only
+			// an HTML form (no sentFields) that posted an empty Name clears the
+			// name; JSON keeps it whether Name is omitted, null or "".
+			opts := query_models.RelationEditOptions{
+				KeepDescription: editor.Description == "" && !fieldWasSent(sentFields, request, "Description"),
+				ClearName:       sentFields == nil && editor.Name == "" && formHasField(request, "Name"),
 			}
-			relation, err = effectiveCtx.EditRelationFields(editor, sent)
+			relation, err = effectiveCtx.EditRelationWithOptions(editor, opts)
 		} else {
 			relation, err = effectiveCtx.AddRelation(editor.FromGroupId, editor.ToGroupId, editor.GroupRelationTypeId, editor.Name, editor.Description)
 		}
@@ -166,11 +165,16 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 				// still returns to the page the user came from.
 				var backUrl string
 				if editor.Id != 0 {
-					backUrl = fmt.Sprintf(
-						"/relation/edit?id=%v&Name=%v&Description=%v&Error=%v",
-						editor.Id, url.QueryEscape(editor.Name), url.QueryEscape(editor.Description),
-						url.QueryEscape(err.Error()),
-					)
+					// A field the request did not send stays out of the URL, so the
+					// retry form shows its saved value instead of a blank.
+					backUrl = fmt.Sprintf("/relation/edit?id=%v", editor.Id)
+					if editor.Name != "" || fieldWasSent(sentFields, request, "Name") {
+						backUrl += "&Name=" + url.QueryEscape(editor.Name)
+					}
+					if editor.Description != "" || fieldWasSent(sentFields, request, "Description") {
+						backUrl += "&Description=" + url.QueryEscape(editor.Description)
+					}
+					backUrl += "&Error=" + url.QueryEscape(err.Error())
 				} else {
 					backUrl = fmt.Sprintf(
 						"/relation/new?FromGroupId=%v&ToGroupId=%v&GroupRelationTypeId=%v&Name=%v&Description=%v&Error=%v",
