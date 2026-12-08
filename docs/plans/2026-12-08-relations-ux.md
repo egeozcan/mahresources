@@ -1,7 +1,7 @@
 # Relations UX: read relations as sentences, act on them where you see them
 
 Branch `feat/relations-ux`, worktree `../mahresources-relations-ux`, base `master` 1cc0a266.
-Plan v7. Review rounds and what each changed are in "Review log".
+Plan v8 (approved: consistency 9.0, UI/UX 9.0). Review rounds and what each changed are in "Review log".
 
 ## Problem
 
@@ -124,7 +124,9 @@ endpoint of every row is G itself.
    nil dereference). Skipped rows are not counted.
 2. **Reverse lookup (independent of the flags).** For every outgoing row S, its reverse row is
    searched in `BackRelations`; for every incoming row S (X → G, type T), its reverse key (G → X,
-   `T.BackRelationId`) is searched in `Relationships`. The match is attached as `Reverse`.
+   `T.BackRelationId`) is searched in `Relationships`. The match is attached as `Reverse`. Each
+   direction is indexed once in a map keyed by (far group ID, type ID) before matching, so the
+   step is linear in the preloaded rows (which are not capped).
 3. Outgoing = forward ? Relationships : ∅; Incoming = reverse ? BackRelations : ∅. Both sorted by
    type name, then far group name, then relation ID.
 4. Outgoing renders its first 50 rows.
@@ -268,14 +270,17 @@ Reuse what exists: `detail-panel` / `detail-collapsible`, `card-badge--category`
 - `self` replaces that side with muted "this group" marked `aria-hidden="true"`, followed by an
   sr-only span with the group's name, so a screen reader hears "Alice Moreau works at …" (not a
   link).
-- A nil group (legacy rows) renders the text "(missing group)" on that side, not a link; the row is
-  kept.
+- A nil group (legacy rows) renders the text "(missing group)" on that side, and a nil type
+  "(missing type)", neither a link; the row is kept. Inside accessible names (control sr-only text,
+  confirm text) they read "unknown group" / "unknown type". Every surface using the line inherits
+  this, including the edit form.
 - DOM order is From, type, To. A category chip follows its group as a parenthetical
   (`<span class="sr-only">(</span>Person<span class="sr-only">)</span>`), so a screen reader says
   "Alice Moreau (Person) works at Acme Robotics (Company)". The arrow SVG is `aria-hidden`.
 - Each side is `<span class="relation-line__side" data-side="from|to">`.
 - Layout: inline flex with wrap, names `overflow-wrap: anywhere`. Inside the panel and list
-  (`container-type: inline-size` on the list), below 28rem the type and arrow take their own line
+  (`container-type: inline-size` on each subsection's `<ul>` in the panel and on the
+  `.relation-list`), below 28rem the type and arrow take their own line
   between the sides; standalone lines (detail h2, sidebar, edit form, type pages) just wrap.
 
 ### 1. Group page relations panel (`partials/groupRelations.tpl`)
@@ -315,10 +320,12 @@ Reuse what exists: `detail-panel` / `detail-collapsible`, `card-badge--category`
     class="relation-row__reverse-text">` with the reverse row's Name in quotes and its
     Description as `description|strip_template_comments` plain text (the same filter
     `description.tpl`'s preview uses) inside an inner span with the same `x-show` on
-    `showDescriptions`. Only the trailing span is clamped to one line with an ellipsis and carries
-    the full text as `title`; the link's focus ring is outside the clamp. An E2E asserts a short
-    reverse description is visible (not merely present) before checking comment stripping and
-    descriptions switched off;
+    `showDescriptions`. The fragment carries its own `x-data` root so the `x-show` works on
+    `/relations` too (which has no row-level Alpine root); its `title` is bound to include the
+    description only while `showDescriptions` is on. Only the trailing span is clamped, to one
+    line (two below 28rem), with an ellipsis; the link's focus ring is outside the clamp. E2E on
+    both surfaces asserts a short reverse description is visible (not merely present), then that
+    text and tooltip follow comment stripping and descriptions switched off;
   - the far group's `CustomPanelSummary` (else `CustomSummary`) inside the same `{% card_entity %}`
     / `data-entity` + `x-data` binding `group.tpl` uses, plus `{% custom_css %}`;
   - controls, right-aligned (below 28rem an equal-width row under the content): "Details", for
@@ -346,7 +353,8 @@ Reuse what exists: `detail-panel` / `detail-collapsible`, `card-badge--category`
     unchanged.
   - Height target, measured on the seeded Alice rows at default settings with no custom
     summary: a row with sentence, name/description and paired line is at most 96 px at 1400 px and
-    150 px at 390 px (the old cards were about 190 px); the screenshots report measured heights.
+    150 px at 390 px (the old cards were about 190 px), asserted in E2E with a 10% tolerance and
+    reported with the screenshots.
     Long names and custom summaries grow rows; they never clip controls or focus rings.
 - Relation rows drop what the old cards showed beyond that: avatar, timestamps, URL link, category
   chip link and group-card plugin actions. The summary slot, its Alpine `entity` binding and the
@@ -441,7 +449,8 @@ Create Relation
 - **Prefilled uncategorised groups.** When `FromGroupId` or `ToGroupId` prefills a loaded group
   without a category, the provider lists it in `uncategorisedGroups`, and the form shows an info
   notice (stone/amber, not the error style) above the pickers: "Alice Moreau has no category, so no
-  relation type fits it." plus, for editors, "Edit Alice Moreau" → `/group/edit?id=`. Both groups
+  relation type fits it." followed in the same `<p>` by, for editors, "Edit Alice Moreau" →
+  `/group/edit?id=`, and for others "Ask an editor to set one." Both groups
   are named when both lack one. A prefilled ID that does not load (missing or outside the subtree)
   is not prefilled, as today.
 - Same-group picks stay a server-side error ("cannot relate to self"), as today.
@@ -466,6 +475,7 @@ Create Relation
   row's directional reverse (R1); an asymmetric row may have none.
 - When any rendered row has a reverse row, a plain muted `<p>` before the `<ul>` (no live region):
   "A relation and its reverse are listed as separate rows when both match the current filters."
+  E2E covers a page with no reverse rows, where it is absent.
 - A relation with a nil type (legacy rows) shows "(missing type)" as plain text in the line and in
   the control names, and no `/relationType` link.
 - The list no longer renders group cards, so their slots, avatars and group-card plugin actions are
@@ -528,7 +538,8 @@ Create Relation
       shows the empty state);
       type pages (shape, counts, add-of-type link rules, delete confirm per role, create order and
       help);
-      a computed-style check that a category's CSS reaches its slot inside a relation row.
+      a computed-style check that a category's CSS reaches its slot inside a relation row;
+      the 28rem layout change in both the panel and the list at 390 px.
       The a11y fixture gains a group with outgoing, incoming and a pair.
 - [ ] 2. Go: `BuildRelationPanel` table tests (seed case; self-reverse type; back type with no
       reverse row; reverse row with its own text; shared back type; incoming row whose own type
@@ -574,7 +585,13 @@ Create Relation
       `08-a11y-labels-tables-forms-svgs.spec.ts` (list arrow check scoped to `.relation-line svg`
       with a seeded relation and a non-zero count first; the type-detail check keeps its own
       positive control on the Shape panel);
-      `08-a11y-seven-fixes.spec.ts` heading checks extended to the new detail order.
+      `08-a11y-seven-fixes.spec.ts` heading checks extended to the new detail order;
+      `ws14_long_tail_test.go`'s `confirmMessageFor` helper reads the HTML-decoded
+      `data-confirm-message` for literal confirms and keeps its JS-string branch for the
+      unchanged forms (the category confirm tests use it);
+      `models/supplemental_indexes_test.go` and `relation_template_context_pg_test.go` also pin the
+      type index's columns, its absence during Postgres startup, its validity after the concurrent
+      build, and a correct count before it exists.
 - [ ] 7. Docs: `concepts/relationships.md`, `user-guide/organizing-with-groups.md`,
       `features/custom-templates.md`, `features/shortcodes.md`,
       `docs/architecture/selector-architecture.md` (the `selectorFormParameters` bullet); retake
@@ -643,6 +660,11 @@ Edit/Delete from roles that cannot use them; relation counts on type list cards.
   `title.tpl`, resolves `/relations` rows in a Go filter, clamps only the paired line's trailing
   text, rewrites the list orientation sentence for filtered pages, adds the "(missing type)"
   fallback, makes the stale-Type E2E change a category through the API, and extends Follow-ups.
+- **Round 7** (9.0, 9.0): approved. v8 adds the remaining refinements: per-direction maps for the
+  panel's reverse matching, the panel's query containers, the paired fragment's own Alpine root and
+  setting-aware tooltip, two-line clamp below 28rem, the shared "(missing type)" fallback and
+  "unknown group/type" in accessible names, the `confirmMessageFor` and index-test migrations, a
+  height assertion, and the orientation sentence's absent case.
 - **Declined**: undo after delete (no undo pattern in the app; the confirm dialog names what is
   deleted); pair-once `/relations` (rows stay DB rows); overflow menus (always-visible text actions
   are more accessible; at narrow widths they become an equal-width row); per-type collapsing (the
