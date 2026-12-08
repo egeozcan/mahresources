@@ -1699,6 +1699,123 @@ test.describe('Lightbox on Group Detail Page', () => {
     return panel.locator(`.flex.flex-wrap.gap-2 span.inline-flex:has-text("${name}")`);
   }
 
+  test('slot editor opens full width under its row, in place of an open collection', async ({ page, apiClient }) => {
+    const a = await apiClient.createTag(`EditorA-${testRunId}`);
+    const b = await apiClient.createTag(`EditorB-${testRunId}`);
+    const c = await apiClient.createTag(`EditorC-${testRunId}`);
+    const panel = await openPanelWithSlots(page, [[a, b]]);
+
+    await panel.locator('button[data-quick-slot="0"]').click();
+    await expect(panel.locator('[data-collection-drawer]')).toBeVisible();
+
+    // Editing the slot takes the drawer's place instead of opening beside it.
+    await panel.locator('button[aria-label="Add tags to slot 1"]').click();
+    await expect(panel.locator('[data-collection-drawer]')).toHaveCount(0);
+    const editor = panel.locator('[data-slot-editor]');
+    await expect(editor).toBeVisible();
+    const input = editor.locator('input[aria-label="Add tag to slot 1"]');
+    await expect(input).toBeFocused();
+
+    // The editor spans the slot grid, not one third of it.
+    const grid = await panel.locator('[role="tabpanel"]').boundingBox();
+    const field = await input.boundingBox();
+    expect(field!.width).toBeGreaterThan(grid!.width * 0.6);
+
+    await expect(editor.getByRole('button', { name: `Remove ${a.Name} from slot` })).toBeVisible();
+    await expect(editor.getByRole('button', { name: `Remove ${b.Name} from slot` })).toBeVisible();
+
+    await input.fill(`EditorC-${testRunId}`);
+    const option = panel.locator('div[role="option"]').filter({ hasText: c.Name });
+    await expect(option).toBeVisible({ timeout: 10000 });
+    expect((await option.boundingBox())!.width).toBeGreaterThan(grid!.width * 0.6);
+    await option.click();
+    await expect(editor.getByRole('button', { name: `Remove ${c.Name} from slot` })).toBeVisible();
+
+    // A tag taken out of the slot can be found again at once.
+    await editor.getByRole('button', { name: `Remove ${a.Name} from slot` }).click();
+    await expect(editor.getByRole('button', { name: `Remove ${a.Name} from slot` })).toHaveCount(0);
+    await input.fill(`EditorA-${testRunId}`);
+    await expect(panel.locator('div[role="option"]').filter({ hasText: a.Name })).toBeVisible({ timeout: 10000 });
+    await input.fill('');
+
+    // Holding Backspace in the empty search removes one tag, not the whole slot.
+    await input.press('Backspace');
+    await input.dispatchEvent('keydown', { key: 'Backspace', repeat: true, bubbles: true });
+    await expect(editor.getByRole('button', { name: /^Remove .* from slot$/ })).toHaveCount(1);
+
+    // A held Enter does not pick a suggestion.
+    await input.fill(`EditorA-${testRunId}`);
+    await expect(panel.locator('div[role="option"][aria-selected="true"]').filter({ hasText: a.Name })).toBeVisible({ timeout: 10000 });
+    await input.dispatchEvent('keydown', { key: 'Enter', repeat: true, bubbles: true });
+    await page.waitForTimeout(300);
+    await expect(editor.getByRole('button', { name: /^Remove .* from slot$/ })).toHaveCount(1);
+    await input.fill('');
+
+    // Escape still closes only the editor when a click in it left focus on the dialog.
+    await editor.locator('span', { hasText: /^SLOT 1/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]')).toBeVisible();
+    await expect(panel.locator('button[aria-label="Add tags to slot 1"]')).toBeFocused();
+    await panel.locator('button[aria-label="Add tags to slot 1"]').click();
+
+    // A click elsewhere in the panel closes the editor.
+    await panel.locator('h2', { hasText: 'Edit Tags' }).click();
+    await expect(editor).toHaveCount(0);
+
+    // Escape closes it and puts focus back on the control that opened it.
+    await panel.locator('button[aria-label="Add tags to slot 1"]').click();
+    await editor.locator('input[aria-label="Add tag to slot 1"]').press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(panel.locator('button[aria-label="Add tags to slot 1"]')).toBeFocused();
+
+    // An empty slot is a button: Enter opens its editor from the keyboard.
+    await panel.locator('[data-quick-slot-empty="1"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(editor.locator('input[aria-label="Add tag to slot 2"]')).toBeFocused();
+    // Clicking the next slot moves the editor there instead of closing it.
+    await panel.locator('[data-quick-slot-empty="2"]').click();
+    await expect(editor).toHaveCount(1);
+    await expect(editor.locator('input[aria-label="Add tag to slot 3"]')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(panel.locator('[data-quick-slot-empty="2"]')).toBeFocused();
+
+    // A top-row slot's editor opens under the top row, above the rows below it.
+    await panel.locator('[data-quick-slot-empty="7"]').click();
+    const topEditor = await editor.boundingBox();
+    const middleRow = await panel.locator('[data-quick-slot-empty="4"]').boundingBox();
+    expect(topEditor!.y + topEditor!.height).toBeLessThan(middleRow!.y);
+
+    // A suggestion picked where the list overlaps the slots below adds its tag and keeps the
+    // editor open.
+    const topInput = editor.locator('input[aria-label="Add tag to slot 8"]');
+    await topInput.fill(`EditorA-${testRunId}`);
+    const pick = panel.locator('div[role="option"]').filter({ hasText: a.Name });
+    await expect(pick).toBeVisible({ timeout: 10000 });
+    const pickBox = (await pick.boundingBox())!;
+    await page.mouse.move(pickBox.x + pickBox.width / 2, pickBox.y + pickBox.height / 2);
+    await page.mouse.down();
+    await expect(editor.getByRole('button', { name: `Remove ${a.Name} from slot` })).toBeVisible();
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    await expect(editor).toHaveCount(1);
+
+    // Shift+Tab out of the editor closes it, even from focus a click parked on the dialog.
+    await editor.locator('span', { hasText: /^SLOT 8/ }).click();
+    await page.keyboard.press('Shift+Tab');
+    await expect(editor).toHaveCount(0);
+    await expect(page.locator('[role="dialog"][x-show="$store.lightbox.isOpen"]')).toBeVisible();
+
+    await expect
+      .poll(async () => {
+        const res = await page.request.get('/v1/account/settings');
+        const body = await res.json();
+        return (body?.quickTags?.quickSlots?.[0]?.[0] || []).map((t: { name: string }) => t.name);
+      })
+      .toEqual([b.Name]);
+  });
+
   test('should open a collection inline on click, keep the grid in place, and close on a second click', async ({ page, apiClient }) => {
     const tag1 = await apiClient.createTag(`ColClick1-${testRunId}`);
     const tag2 = await apiClient.createTag(`ColClick2-${testRunId}`);

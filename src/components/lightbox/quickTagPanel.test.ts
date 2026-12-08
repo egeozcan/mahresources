@@ -177,6 +177,27 @@ describe('quickTagPanel tag collections', () => {
     expect(store.expandedAllAction()).toBe('remove');
   });
 
+  it('opens the slot editor in place of an open collection, under the slot row', () => {
+    const store = storeWithSlots();
+    store.openCollection(0);
+    store.startEditingSlot(7); // key 8: top row, middle column
+    expect(store.expandedSlotIndex).toBeNull();
+    expect(store.editingSlotIndex).toBe(7);
+    expect(store.editingRow()).toBe(0);
+    expect(store.editingColumn()).toBe(1);
+
+    store.openCollection(0);
+    expect(store.editingSlotIndex).toBeNull();
+    expect(store.editingRow()).toBe(-1);
+  });
+
+  it('opens no slot editor outside the QUICK tabs', () => {
+    const store = storeWithSlots();
+    store.activeTab = 4;
+    store.startEditingSlot(0);
+    expect(store.editingSlotIndex).toBeNull();
+  });
+
   it('closes the collection on a tab switch', () => {
     const store = storeWithSlots();
     store.openCollection(0);

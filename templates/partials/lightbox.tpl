@@ -864,70 +864,17 @@
                             get isOpen() { return $store.lightbox.expandedSlotIndex === this.idx },
                             tagNames() { return this.tags.map(t => t.name ?? t.Name).join(', ') },
                         }">
-                            <!-- EDITING MODE: pills + autocomplete -->
+                            <!-- EDITING MODE: the tile marks the slot; the editor opens under the row. -->
+                            {# mousedown.prevent keeps focus in the editor, so its focusout does not close #}
+                            {# it under the pointer and turn this click into one on the slot behind it.   #}
                             <template x-if="isEditing">
-                                <div class="w-full min-h-[4.5rem] rounded-lg border-2 border-stone-500 bg-stone-800 p-2 flex flex-col gap-1.5"
-                                     @click.outside="!$store.entityPicker.isOpen && ($store.lightbox.editingSlotIndex = null)"
-                                     @keydown.escape.stop="$store.lightbox.editingSlotIndex = null"
-                                     @focusout="$nextTick(() => { if (!$store.entityPicker.isOpen && !$el.contains(document.activeElement)) $store.lightbox.editingSlotIndex = null })">
-                                    <kbd class="text-xs font-mono text-stone-500 self-center" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
-                                    <!-- Tag pills -->
-                                    <div class="flex flex-wrap gap-1">
-                                        <template x-for="t in tags" :key="t.id">
-                                            <span class="inline-flex items-center gap-0.5 bg-stone-700 text-stone-200 rounded px-1.5 py-0.5 text-xs">
-                                                <span x-text="t.name" class="truncate max-w-[6rem]"></span>
-                                                <button
-                                                    @click.stop="$store.lightbox.removeTagFromSlot(idx, t.id)"
-                                                    class="remove-target hover:text-red-400 focus:outline-hidden focus:text-red-400"
-                                                    :aria-label="'Remove ' + t.name + ' from slot'"
-                                                >&times;</button>
-                                            </span>
-                                        </template>
-                                    </div>
-                                    <!-- Autocomplete for adding more tags (seed with existing slot tags to exclude them) -->
-                                    <div x-data="multiEntitySelector({
-                                             entity: 'tag',
-                                             tagSuggestions: { usage: 'resource' },
-                                             selected: tags.map(t => ({ID: t.id, Name: t.name})),
-                                             onChange: (change) =>
-                                                 change.added.forEach(option => $store.lightbox.addTagToSlot(idx, option.raw))
-                                         })">
-                                        <div class="relative">
-                                            <div class="flex items-center gap-1">
-                                            <input
-                                                x-ref="autocompleter"
-                                                type="text"
-                                                x-bind="inputEvents"
-                                                x-init="$nextTick(() => $el.focus())"
-                                                class="w-full min-w-0 px-1.5 py-1 bg-stone-900/50 border border-stone-600 rounded text-xs text-white placeholder-stone-500 focus:outline-hidden focus:ring-1 focus:ring-stone-400"
-                                                placeholder="Add tag..."
-                                                :aria-label="'Add tag to slot ' + $store.lightbox.quickTagKeyLabel(idx)"
-                                                autocomplete="off"
-                                                role="combobox"
-                                                aria-autocomplete="list"
-                                                :aria-expanded="dropdownActive && (results.length > 0 || createCandidate)"
-                                            >
-                                            {% include "/partials/form/entityBrowseButton.tpl" %}
-                                            </div>
-                                            <div x-ref="dropdown" popover
-                                                 class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
-                                                 role="listbox">
-                                                <template x-for="(tag, rIndex) in results" :key="tag.ID">
-                                                    <div
-                                                        @mousedown.prevent="setActiveIndex(rIndex); selectResult(tag)"
-                                                        {# mousemove, not mouseover: a list opening under a resting pointer gets a hover update with no movement, which must not take the active option from the keyboard. #}
-                                                        @mousemove="setActiveIndex(rIndex)"
-                                                        role="option"
-                                                        :aria-selected="rIndex === selectedIndex"
-                                                        class="px-3 py-2 cursor-pointer text-sm"
-                                                        :class="rIndex === selectedIndex ? 'bg-amber-700 text-white' : 'text-stone-300 hover:bg-stone-700'"
-                                                    >
-                                                        <span x-text="tag.Name"></span>
-                                                    </div>
-                                                </template>
-                                            </div>
-                                        </div>
-                                    </div>
+                                <div class="w-full aspect-[4/3] rounded-lg border-2 border-amber-500 bg-amber-900/20 text-amber-200 flex flex-col items-center justify-center gap-1 cursor-pointer"
+                                     data-quick-slot-editing
+                                     aria-hidden="true"
+                                     @mousedown.prevent
+                                     @click="$store.lightbox.stopEditingSlot({ restoreFocus: true })">
+                                    <kbd class="text-sm font-mono text-amber-300" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
+                                    <span class="text-[10px] font-mono uppercase tracking-wide">editing</span>
                                 </div>
                             </template>
 
@@ -979,8 +926,12 @@
                                     {# could not be configured at all. .touch-reachable owns the opacity.  #}
                                     <template x-if="$store.lightbox.isQuickTab()">
                                         <button
-                                            @click.stop="$store.lightbox.editingSlotIndex = idx"
-                                            class="touch-reachable absolute top-1 left-1 p-0.5 hover:bg-white/10 rounded-full focus:outline-hidden focus:ring-1 focus:ring-white"
+                                            @click.stop="$store.lightbox.startEditingSlot(idx)"
+                                            :data-quick-slot-add="idx"
+                                            {# A held Enter would close the editor from Done, land here, and open it again. #}
+                                            @keydown.enter="$event.repeat && $event.preventDefault()"
+                                            {# scroll-mt clears the sticky panel header when focus comes back here from the editor. #}
+                                            class="touch-reachable absolute top-1 left-1 p-0.5 hover:bg-white/10 rounded-full scroll-mt-28 focus:outline-hidden focus:ring-1 focus:ring-white"
                                             :aria-label="'Add tags to slot ' + $store.lightbox.quickTagKeyLabel(idx)"
                                         >
                                             <svg class="w-3 h-3 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1006,15 +957,21 @@
                             </template>
 
                             <!-- EMPTY SLOT -->
-                            <template x-if="!isEditing && tags.length === 0">
-                                <div class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 flex flex-col items-center justify-center gap-1"
-                                     :class="{ 'cursor-pointer hover:border-stone-500': $store.lightbox.isQuickTab() }"
-                                     @click="$store.lightbox.isQuickTab() && ($store.lightbox.editingSlotIndex = idx)">
+                            <template x-if="!isEditing && tags.length === 0 && $store.lightbox.isQuickTab()">
+                                <button type="button"
+                                        :data-quick-slot-empty="idx"
+                                        class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 hover:border-stone-500 flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                        @click="$store.lightbox.startEditingSlot(idx)"
+                                        @keydown.enter="$event.repeat && $event.preventDefault()"
+                                        :aria-label="'Slot ' + $store.lightbox.quickTagKeyLabel(idx) + ', click to assign'">
                                     <kbd class="text-sm font-mono text-stone-600" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
-                                    <!-- Empty label for non-QUICK tabs -->
-                                    <span x-show="!$store.lightbox.isQuickTab()" x-cloak class="text-[10px] text-stone-600 italic">empty</span>
-                                    <!-- Assign hint for QUICK tabs -->
-                                    <span x-show="$store.lightbox.isQuickTab()" x-cloak class="text-[10px] text-stone-500 italic">click to assign</span>
+                                    <span class="text-[10px] text-stone-500 italic">click to assign</span>
+                                </button>
+                            </template>
+                            <template x-if="!isEditing && tags.length === 0 && !$store.lightbox.isQuickTab()">
+                                <div class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 flex flex-col items-center justify-center gap-1">
+                                    <kbd class="text-sm font-mono text-stone-600" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
+                                    <span class="text-[10px] text-stone-600 italic">empty</span>
                                 </div>
                             </template>
                         </div>
@@ -1107,6 +1064,129 @@
                             </li>
                           </template>
                         </ul>
+                      </div>
+                    </template>
+
+                    <!-- The slot editor, under its row: full width, so names and results have room. -->
+                    {# Keyed on the slot, so moving to another slot starts a fresh editor whose #}
+                    {# search takes focus again, and every handler below knows which slot it serves. #}
+                    <template x-for="idx in ($store.lightbox.editingRow() === row ? [$store.lightbox.editingSlotIndex] : [])" :key="idx">
+                      <div id="quick-tag-slot-editor"
+                           data-slot-editor
+                           role="group"
+                           :aria-label="'Edit slot ' + $store.lightbox.quickTagKeyLabel(idx)"
+                           class="relative mt-1 rounded-xl border border-amber-500 bg-stone-800 p-3"
+                           {# Under the bottom row it opens below the fold; bring all of it into view. #}
+                           x-init="$nextTick(() => $el.scrollIntoView({ block: 'nearest' }))"
+                           x-data="{ hadFocus: false }"
+                           @focusin="hadFocus = true"
+                           {# A click anywhere else closes it, once the click is done, so nothing moves under the pointer. #}
+                           {# Capture on the window: the panel stops click bubbling. The Browse dialog (its backdrop #}
+                           {# included) is part of editing, and the editing tile hands focus back itself. #}
+                           @click.window.capture="!$el.contains($event.target) && !$store.entityPicker.isOpen && !$event.target.closest?.('[aria-labelledby=entity-picker-title], [data-quick-slot-editing]') && $store.lightbox.editingSlotIndex === idx && $store.lightbox.stopEditingSlot()"
+                           {# On the window in capture: ahead of the search field's own Escape, and of the viewer's when a click #}
+                           {# in here left focus on the dialog. handleSlotEditorEscape leaves fields elsewhere their Escape. #}
+                           @keydown.escape.window.capture="$store.lightbox.editingSlotIndex === idx && !$store.entityPicker.isOpen && $store.lightbox.handleSlotEditorEscape($event, $el)"
+                           {# Tabbing to anything outside closes it, from in here or from focus a click parked on the dialog. #}
+                           {# Focus a click moves is not :focus-visible, and is left to the click. Not before it has had focus: #}
+                           {# the tile that opened it is replaced, and the viewer rescues that focus before the search takes it. #}
+                           @focusin.window="hadFocus && $store.lightbox.editingSlotIndex === idx && !$store.entityPicker.isOpen && !$el.contains($event.target) && $event.target.matches?.(':focus-visible') && $store.lightbox.stopEditingSlot()">
+                        {# Same caret arithmetic as the collection drawer above. #}
+                        <div aria-hidden="true"
+                             class="absolute -top-[7px] w-3 h-3 rotate-45 border-l border-t border-amber-500 bg-stone-800"
+                             :style="{ left: 'calc((100% - 1rem) / 6 * ' + (2 * $store.lightbox.editingColumn() + 1) + ' + ' + (0.5 * $store.lightbox.editingColumn()) + 'rem - 6px)' }"></div>
+                          <div class="flex flex-col gap-3"
+                               x-data="{
+                                   get tags() {
+                                       const s = $store.lightbox.getActiveTabSlots()[idx];
+                                       return s ? (Array.isArray(s) ? s : [s]) : [];
+                                   },
+                               }">
+                            <div class="flex items-center justify-between gap-2">
+                              <span class="font-mono text-xs tracking-wide text-stone-400" aria-hidden="true"
+                                    x-text="'SLOT ' + $store.lightbox.quickTagKeyLabel(idx) + ' · ' + (tags.length === 1 ? '1 TAG' : tags.length + ' TAGS')"></span>
+                              <button type="button"
+                                      @click="$store.lightbox.stopEditingSlot({ restoreFocus: true })"
+                                      class="inline-flex items-center gap-1.5 min-h-7 px-1 rounded font-mono text-xs text-stone-400 hover:text-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                      aria-keyshortcuts="Escape">
+                                <kbd class="rounded border border-b-2 border-stone-600 px-1 text-stone-300" aria-hidden="true">Esc</kbd>
+                                done
+                              </button>
+                            </div>
+                            {# The selector owns which tags it excludes, so a chip's remove goes through #}
+                            {# it: the slot loses the tag and the search offers it again at once. #}
+                            <div class="flex flex-col gap-3"
+                                 x-data="multiEntitySelector({
+                                     entity: 'tag',
+                                     tagSuggestions: { usage: 'resource' },
+                                     selected: tags.map(t => ({ID: t.id, Name: t.name})),
+                                     onChange: (change) => {
+                                         change.added.forEach(option => $store.lightbox.addTagToSlot(idx, option.raw));
+                                         change.removed.forEach(option => $store.lightbox.removeTagFromSlot(idx, option.raw.ID));
+                                     },
+                                 })"
+                                 {# The slot is the source of truth: tags that land while this is open (settings #}
+                                 {# hydrating late) join the selection, so their chips can be removed too. #}
+                                 x-effect="_replaceSelection(tags.map(t => ({ID: t.id, Name: t.name})))"
+                                 {# Held keys: Backspace in the empty search removes the last tag, and one still clearing the query #}
+                                 {# must not empty the slot; an Enter held since it opened the editor must not pick a suggestion. #}
+                                 @keydown.capture="$event.repeat && ($event.key === 'Enter' || ($event.key === 'Backspace' && !$event.target.value)) && ($event.preventDefault(), $event.stopPropagation())">
+                              <ul x-show="tags.length" role="list" class="flex flex-wrap gap-1.5" aria-label="Tags in this slot">
+                                <template x-for="t in tags" :key="t.id">
+                                  <li class="inline-flex max-w-full items-center gap-1 rounded-md bg-stone-700 py-1 pl-2 pr-1 text-sm text-stone-100">
+                                    <span class="truncate" x-text="t.name" :title="t.name"></span>
+                                    <button type="button"
+                                            {# Focus moves to the search first: the chip goes, and focus on it would leave the editor, which closes it. #}
+                                            @click.stop="$refs.autocompleter.focus(); removeItem({ ID: t.id, Name: t.name })"
+                                            class="remove-target shrink-0 rounded px-1 leading-none text-stone-400 hover:bg-stone-600 hover:text-red-300 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :aria-label="'Remove ' + t.name + ' from slot'">&times;</button>
+                                  </li>
+                                </template>
+                              </ul>
+                              <p x-show="!tags.length" class="text-xs text-stone-400">
+                                Pick tags for this slot. Two or more make it a collection.
+                              </p>
+                              <div class="relative">
+                                <div class="flex items-center gap-1">
+                                <input
+                                    x-ref="autocompleter"
+                                    type="text"
+                                    x-bind="inputEvents"
+                                    x-init="$nextTick(() => $el.focus())"
+                                    class="w-full min-w-0 px-3 py-2 bg-stone-900 border border-stone-600 rounded-md text-sm text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent"
+                                    placeholder="Add tag..."
+                                    :aria-label="'Add tag to slot ' + $store.lightbox.quickTagKeyLabel(idx)"
+                                    autocomplete="off"
+                                    role="combobox"
+                                    aria-autocomplete="list"
+                                    aria-controls="quick-tag-slot-listbox"
+                                    :aria-activedescendant="selectedIndex >= 0 ? 'quick-tag-slot-result-' + selectedIndex : null"
+                                    :aria-expanded="dropdownActive && results.length > 0"
+                                >
+                                {% include "/partials/form/entityBrowseButton.tpl" %}
+                                </div>
+                                <div x-ref="dropdown" popover
+                                     id="quick-tag-slot-listbox"
+                                     class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
+                                     role="listbox">
+                                  <template x-for="(tag, rIndex) in results" :key="tag.ID">
+                                    <div
+                                        @mousedown.prevent="setActiveIndex(rIndex); selectResult(tag)"
+                                        {# mousemove, not mouseover: a list opening under a resting pointer gets a hover update with no movement, which must not take the active option from the keyboard. #}
+                                        @mousemove="setActiveIndex(rIndex)"
+                                        :id="'quick-tag-slot-result-' + rIndex"
+                                        role="option"
+                                        :aria-selected="rIndex === selectedIndex"
+                                        class="px-3 py-2 cursor-pointer text-sm"
+                                        :class="rIndex === selectedIndex ? 'bg-amber-700 text-white' : 'text-stone-300 hover:bg-stone-700'"
+                                    >
+                                      <span x-text="tag.Name"></span>
+                                    </div>
+                                  </template>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                       </div>
                     </template>
                   </div>
