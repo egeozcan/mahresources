@@ -19,9 +19,22 @@ const TRAILING_SEPARATORS = /[\s:/\\|>·•–—_.,;-]+$/u;
 
 const isSeparator = c => c !== undefined && NAME_SEPARATOR.test(c);
 
-// A word starts at cut when a separator comes right before it and something of its own after.
+// A word starts at cut when something of its own begins there and the name breaks right
+// before it: after a separator ("Kamera Ölçeği"), at a capital after a small letter
+// ("KameraÖlçeği"), or at a digit after a letter ("Take2"). Nothing else counts, so a cut
+// never lands inside a word, where a suffix would be torn off its stem ("Koltu" over "k").
+const LOWER = /\p{Ll}/u;
+const UPPER = /\p{Lu}/u;
+const LETTER = /\p{L}/u;
+const DIGIT = /\p{Nd}/u;
+
 function isWordStart(name, cut) {
-  return cut > 0 && cut < name.length && isSeparator(name[cut - 1]) && !isSeparator(name[cut]);
+  if (cut <= 0 || cut >= name.length || isSeparator(name[cut])) return false;
+  const before = name[cut - 1];
+  const at = name[cut];
+  return isSeparator(before)
+    || (LOWER.test(before) && UPPER.test(at))
+    || (LETTER.test(before) && DIGIT.test(at));
 }
 
 function wordStartAtOrBefore(name, pos) {
@@ -30,19 +43,22 @@ function wordStartAtOrBefore(name, pos) {
   return cut;
 }
 
-function isWordSuffixOf(text, name) {
-  if (name === text) return true;
-  return name.endsWith(text) && isSeparator(name[name.length - text.length - 1]);
+// A shared start only counts up to a point where both names break: "Bacak" is no word that
+// "Bacaklar" shares with "Bacak Bacak Üstüne".
+function breaksAt(name, k) {
+  return k === name.length || isSeparator(name[k]) || isSeparator(name[k - 1]) || isWordStart(name, k);
 }
 
-// A long run of letters two names share with no word break in it still counts as shared.
-const MIN_UNBROKEN_SHARE = 4;
+function isWordSuffixOf(text, name) {
+  if (name === text) return true;
+  return name.endsWith(text) && isWordStart(name, name.length - text.length);
+}
 
 // Splits each name of a collection into the start it shares with its closest sibling and the
-// tail that tells it apart. The drawer fades the shared start and lets it give way first, so
-// the tail is what stays readable on a narrow button. Every tail is unique in the collection:
-// one that would read the same as another tag ("Kamera Önü Vazo" beside "Vazo") grows a word
-// to the left until it does not, up to the whole name.
+// tail that tells it apart, cutting only at a word start. The drawer fades the shared start and
+// lets it give way first, so the tail is what stays readable on a narrow button. Every tail is
+// unique in the collection: one that would read the same as another tag ("Kamera Önü Vazo"
+// beside "Vazo") grows a word to the left until it does not, up to the whole name.
 export function splitAgainstSiblings(names) {
   return names.map((name, i) => {
     let overlap = 0;
@@ -50,15 +66,13 @@ export function splitAgainstSiblings(names) {
       if (j === i) return;
       let k = 0;
       while (k < name.length && k < other.length && name[k] === other[k]) k++;
+      while (k > 0 && !(breaksAt(name, k) && breaksAt(other, k))) k--;
       overlap = Math.max(overlap, k);
     });
     // Where a sibling ends on a separator ("Cat" beside "Cat food"), the tail starts past it.
     let cut = overlap;
     while (cut < name.length && isSeparator(name[cut])) cut++;
-    if (!isWordStart(name, cut)) {
-      const wordCut = wordStartAtOrBefore(name, cut);
-      cut = wordCut > 0 || overlap < MIN_UNBROKEN_SHARE || overlap >= name.length ? wordCut : overlap;
-    }
+    if (!isWordStart(name, cut)) cut = wordStartAtOrBefore(name, cut);
     const others = names.filter((_, j) => j !== i);
     while (cut > 0 && others.some(other => isWordSuffixOf(name.slice(cut), other))) {
       cut = wordStartAtOrBefore(name, cut - 1);
