@@ -139,6 +139,27 @@ test.describe('Create relation form', () => {
     expect(narrowed.some((t) => t.includes(typeFromCompany))).toBe(false);
   });
 
+  test('a Type selected through Browse narrows both group pickers, and removing it widens them', async ({ page }) => {
+    await page.goto('/relation/new');
+    await page.getByRole('button', { name: 'Browse Type', exact: true }).click();
+    const picker = page.locator('[aria-labelledby="entity-picker-title"]');
+    await picker.getByRole('textbox', { name: 'Name', exact: true }).fill(typeFromPerson);
+    await picker.locator(`[data-picker-id="${typeFromPersonId}"]`).getByRole('radio').check();
+    await picker.getByRole('button', { name: 'Confirm selection', exact: true }).click();
+    await expect(page.locator(`input[name="GroupRelationTypeId"][value="${typeFromPersonId}"]`)).toHaveCount(1);
+
+    // Person -> Company: a Company is not a From group, and a Person is not a To group.
+    expect((await listed(page, 'From Group', 'Acme Robotics')).filter((t) => t.includes(s.stamp))).toEqual([]);
+    expect((await listed(page, 'From Group', 'Alice Moreau')).some((t) => t.includes(s.stamp))).toBe(true);
+    expect((await listed(page, 'To Group', 'Alice Moreau')).filter((t) => t.includes(s.stamp))).toEqual([]);
+    expect((await listed(page, 'To Group', 'Acme Robotics')).some((t) => t.includes(s.stamp))).toBe(true);
+
+    await removeChip(page, typeFromPerson);
+    await expect(page.locator(`input[name="GroupRelationTypeId"][value="${typeFromPersonId}"]`)).toHaveCount(0);
+    expect((await listed(page, 'From Group', 'Acme Robotics')).some((t) => t.includes(s.stamp))).toBe(true);
+    expect((await listed(page, 'To Group', 'Alice Moreau')).some((t) => t.includes(s.stamp))).toBe(true);
+  });
+
   test('narrowing never clears a selection already made', async ({ page }) => {
     await page.goto('/relation/new');
     await pick(page, 'Type', typeFromCompany, typeFromCompany);

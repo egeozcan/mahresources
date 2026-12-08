@@ -104,7 +104,7 @@ Example: "John Smith" --[works at]--> "Acme Corp"
 4. Optionally add a name and a description
 5. Click **Save**. You return to the group's Relations panel
 
-A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type. When the form is opened with such a group filled in, it says so; editors also get an **Edit <group name>** link to the group's edit page, and other viewers are told to ask an editor to set a category.
+A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type. When the form is opened with such a group filled in, it says so; editors also get an **Edit** link named after the group (for example **Edit Alice Moreau**), which goes to the group's edit page, and other viewers are told to ask an editor to set a category.
 
 ### Viewing Relations
 

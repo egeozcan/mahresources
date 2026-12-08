@@ -48,7 +48,11 @@ test.describe('Relation detail page', () => {
     await expect(typeH2).toHaveCount(1);
     const typeBlock = typeH2.locator('xpath=..');
     await expect(typeBlock.locator('a.card-badge--relation')).toHaveText(s.types.worksAt);
-    await expect(typeBlock).toContainText(`RUX Person ${s.stamp} → RUX Company ${s.stamp}`);
+    // Direction is readable text ("to") with the visual arrow hidden from assistive technology.
+    await expect(typeBlock).toContainText(`RUX Person ${s.stamp} to`);
+    await expect(typeBlock).toContainText(`RUX Company ${s.stamp}`);
+    await expect(typeBlock.locator('span.sr-only', { hasText: /^to$/ })).toHaveCount(1);
+    await expect(typeBlock.locator('span[aria-hidden="true"]', { hasText: '→' })).toHaveCount(1);
 
     const reverseId = await reverseRowId(page.request, s.alice, s.acme);
     const revH2 = page.locator('h2.sidebar-group-title', { hasText: /^\s*Reverse row\s*$/ });

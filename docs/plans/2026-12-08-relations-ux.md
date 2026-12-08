@@ -330,8 +330,9 @@ Reuse what exists: `detail-panel` / `detail-collapsible`, `card-badge--category`
     text and tooltip follow comment stripping and descriptions switched off;
   - the far group's `CustomPanelSummary` (else `CustomSummary`) inside the same `{% card_entity %}`
     / `data-entity` + `x-data` binding `group.tpl` uses, plus `{% custom_css %}`;
-  - controls, right-aligned (below 28rem an equal-width row under the content): "Details", for
-    editors "Edit" and, after a 1px divider and 1rem gap, "Delete". Each has the visible word
+  - controls, right-aligned; below a 32rem row width (the controls breakpoint, separate from the
+    28rem sentence breakpoint above) an equal-width row of 44 px targets under the content:
+    "Details", for editors "Edit" and, after a 1px divider drawn in the gap, "Delete". Each has the visible word
     followed by `<span class="sr-only">` text naming the sentence ("Edit<span class="sr-only">
     relation: Alice Moreau works at Acme Robotics</span>"), so the accessible name starts with the
     visible label (WCAG 2.5.3); the same for the paired link, whose link text is only "paired
@@ -541,7 +542,7 @@ Create Relation
       type pages (shape, counts, add-of-type link rules, delete confirm per role, create order and
       help);
       a computed-style check that a category's CSS reaches its slot inside a relation row;
-      the 28rem layout change in both the panel and the list at 390 px.
+      the 28rem sentence layout and the 32rem controls layout in both the panel and the list.
       The a11y fixture gains a group with outgoing, incoming and a pair.
 - [ ] 2. Go: `BuildRelationPanel` table tests (seed case; self-reverse type; back type with no
       reverse row; reverse row with its own text; shared back type; incoming row whose own type

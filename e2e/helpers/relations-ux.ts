@@ -181,7 +181,8 @@ export async function overflowingBoxes(page: Page, rootSelector = 'body'): Promi
       // The page title (and the title bar around it) is the app-wide heading
       // partial, and the group cards on the relation detail page are the group
       // card component: neither is a relation surface, so neither is checked here.
-      if (el.closest('#page-title, .card-meta, article.card') || el.contains(document.getElementById('page-title'))) continue;
+      // Relation-type list cards are one, so only group cards are excluded.
+      if (el.closest('#page-title, .card-meta, article.group-card') || el.contains(document.getElementById('page-title'))) continue;
       const tag = `${el.tagName.toLowerCase()}.${String(el.className).replace(/\s+/g, ' ').slice(0, 60)}`;
       // Text spilling out of its own box (the box fits; its content does not).
       if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && cs.overflowX === 'visible') {

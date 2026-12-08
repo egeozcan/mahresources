@@ -128,6 +128,23 @@ test.describe('Bug 1 - Heading level skip in seeAll and displaySeries', () => {
       await checkA11y();
     }
   });
+
+  test('the linked one-character type pill is a 24x24px target at 320px and axe finds no target-size violation', async ({ page, checkA11y, a11yTestData }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(`/relations?GroupRelationTypeId=${a11yTestData.relationShortTypeId}`);
+    await page.waitForLoadState('load');
+    const row = page.locator('li.relation-row').first();
+    await expect(row).toBeVisible();
+    for (const name of ['A', 'B', 'r']) {
+      const link = row.getByRole('link', { name, exact: true }).first();
+      await expect(link, `link ${name}`).toBeVisible();
+      const box = await link.boundingBox();
+      expect(box, `link ${name}`).not.toBeNull();
+      expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(24);
+      expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(24);
+    }
+    await checkA11y();
+  });
 });
 
 // ──────────────────────────────────────────────────────────────────────

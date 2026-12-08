@@ -2492,6 +2492,16 @@ a.relation-line__name:hover {
     min-width: 0;
 }
 
+/* A linked pill is a link target: 24x24px floor (WCAG 2.5.8). Only the link
+   gets it; a plain badge keeps its size. A line-height of the floor centres the
+   text without turning the block into a flex box, so a long name still wraps. */
+.relation-line__type a.card-badge {
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    line-height: 1.5rem;
+    text-align: center;
+}
+
 .relation-line__rule {
     display: inline-block;
     width: 0.75rem;

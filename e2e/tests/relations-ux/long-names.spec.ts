@@ -26,22 +26,28 @@ test.describe('Long names stay inside their containers', () => {
     ids = { fromCat, toCat, typeId: t.ID, relId: rel.ID, revId: rev, from, to, nocat };
   });
 
-  const pages: Array<[string, () => string]> = [
-    ['relation type list', () => `/relationTypes?FromCategory=${ids.fromCat}`],
-    ['relation type detail', () => `/relationType?id=${ids.typeId}`],
-    ['relation type edit form', () => `/relationType/edit?id=${ids.typeId}`],
-    ['relation detail', () => `/relation?id=${ids.relId}`],
-    ['relation edit form', () => `/relation/edit?id=${ids.relId}`],
-    ['relation create form with an uncategorised group', () => `/relation/new?FromGroupId=${ids.nocat}`],
-    ['relations list', () => `/relations?FromGroupId=${ids.from}`],
-    ['group page panel', () => `/group?id=${ids.from}`],
+  // [name, url, the row or card under test: asserted visible before measuring]
+  const pages: Array<[string, () => string, string]> = [
+    ['relation type list', () => `/relationTypes?FromCategory=${ids.fromCat}`, 'article.relation-type-card'],
+    ['relation type detail', () => `/relationType?id=${ids.typeId}`, 'main .relation-line'],
+    ['relation type edit form', () => `/relationType/edit?id=${ids.typeId}`, 'form'],
+    ['relation detail', () => `/relation?id=${ids.relId}`, 'h2.relation-sentence .relation-line'],
+    ['relation edit form', () => `/relation/edit?id=${ids.relId}`, 'form'],
+    ['relation create form with an uncategorised group', () => `/relation/new?FromGroupId=${ids.nocat}`, 'form'],
+    ['relations list', () => `/relations?FromGroupId=${ids.from}`, 'li.relation-row'],
+    ['group page panel', () => `/group?id=${ids.from}`, 'details#relations li.relation-row'],
   ];
-  for (const [name, url] of pages) {
+  for (const [name, url, subject] of pages) {
     test(`${name}: no box is laid out wider than its container at 320px`, async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 800 });
       await page.goto(url());
       await page.locator('main, body').first().waitFor();
-      if (name === 'group page panel') await page.locator('details#relations > summary').click();
+      if (name === 'group page panel') {
+        // The panel may already be open; toggling it would close it before measuring.
+        const panel = page.locator('details#relations');
+        if (!(await panel.evaluate((el) => (el as HTMLDetailsElement).open))) await panel.locator('> summary').click();
+      }
+      await expect(page.locator(subject).first(), `${name}: the surface under test is on the page`).toBeVisible();
       expect(await overflowingBoxes(page)).toEqual([]);
     });
   }
@@ -80,6 +86,55 @@ test.describe('Confirm dialog with a long message', () => {
     const title = dialog.locator('#confirm-dialog-title');
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     for (const b of await dialog.getByRole('button').all()) await expect(b).toBeInViewport({ ratio: 1 });
+    await dismissConfirm(page);
+  });
+
+  test('a keyboard reader can scroll a long warning to its end; initial focus stays on Cancel (320x700)', async ({ page, apiClient }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const cat = (await apiClient.createCategory(`Ck ${Date.now()}`)).ID;
+    const t = await apiClient.createRelationType({ name: ('wordy '.repeat(400)).trim(), fromCategoryId: cat, toCategoryId: cat });
+    await page.goto(`/relationType?id=${t.ID}`);
+    await page.locator('section.title input[type="submit"][value="Delete"]').first().click();
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    const region = dialog.locator('[data-confirm-scroll]');
+    await expect(region).toHaveAttribute('tabindex', '0');
+    await expect(region).toHaveAttribute('role', 'region');
+    await expect(region).toHaveAccessibleName(/./);
+    await expect(dialog.getByRole('button').first()).toBeFocused();
+    // Cancel -> Confirm -> the scroll region.
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button').nth(1)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(region).toBeFocused();
+    expect(await region.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(region).toHaveCSS('box-shadow', /rgb/);
+    for (let i = 0; i < 80; i++) {
+      await page.keyboard.press('PageDown');
+      if (await region.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)) break;
+    }
+    expect(await region.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1)).toBe(true);
+    // Focus is still contained.
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button').first()).toBeFocused();
+    await dismissConfirm(page);
+  });
+
+  test('a short message adds no tab stop', async ({ page, apiClient }) => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const cat = (await apiClient.createCategory(`Cs ${Date.now()}`)).ID;
+    const t = await apiClient.createRelationType({ name: `short-${Date.now()}`, fromCategoryId: cat, toCategoryId: cat });
+    await page.goto(`/relationType?id=${t.ID}`);
+    await page.locator('section.title input[type="submit"][value="Delete"]').first().click();
+    const dialog = confirmDialog(page);
+    await expect(dialog).toBeVisible();
+    const region = dialog.locator('[data-confirm-scroll]');
+    await expect(region).not.toHaveAttribute('tabindex', /.*/);
+    await expect(region).not.toHaveAttribute('role', /.*/);
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button').nth(1)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button').first()).toBeFocused();
     await dismissConfirm(page);
   });
 });

@@ -356,6 +356,15 @@ func TestRelationTemplateJSONDeltas(t *testing.T) {
 
 	// /relations.json
 	list2 := getJSON(t, tc, "/relations.json")
+	// returnUrl is the HTML list's Edit/Delete return target; it is not part of
+	// the JSON contract.
+	if _, has := list2["returnUrl"]; has {
+		t.Errorf("/relations.json carries returnUrl: %v", list2["returnUrl"])
+	}
+	listHTML := doReq(tc, http.MethodGet, "/relations?page=1", map[string]string{"Accept": browserAccept}, nil, nil).Body.String()
+	if !strings.Contains(listHTML, "redirect="+url.QueryEscape("/relations?page=1")) {
+		t.Errorf("/relations HTML lost the RequestURI-based return target")
+	}
 	rels, _ := list2["relations"].([]any)
 	if len(rels) != 3 {
 		t.Fatalf("relations = %d", len(rels))
