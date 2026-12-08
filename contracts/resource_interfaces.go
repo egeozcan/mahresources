@@ -67,6 +67,9 @@ type ResourceMediaProcessor interface {
 	// resource the crop was saved as.
 	CropResourceToNewResource(httpContext context.Context, resourceId uint, x, y, width, height int, comment string) (*models.Resource, error)
 	TrimVideo(httpContext context.Context, resourceId uint, start, end, comment string) error
+	// SaveVideoFrameAsResource stores a frame the client captured from a video
+	// as a new image resource, leaving the video untouched.
+	SaveVideoFrameAsResource(resourceId uint, timeSeconds float64, frame io.Reader, comment string) (*models.Resource, error)
 	RecalculateResourceDimensions(query *query_models.EntityIdQuery) error
 	SetResourceDimensions(resourceId uint, width, height uint) error
 }

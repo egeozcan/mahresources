@@ -1830,6 +1830,26 @@ func registerResourceRoutes(r *openapi.Registry) {
 
 	r.Register(openapi.RouteInfo{
 		Method:              http.MethodPost,
+		Path:                "/v1/resources/frame",
+		OperationID:         "saveResourceVideoFrame",
+		Summary:             "Save a frame captured from a video as a new image resource",
+		Description:         "The caller sends the frame's pixels (PNG or JPEG) and its position in the video in seconds. The video is not changed. The new resource takes the video's owner, tags, resource category and the groups the caller can see, and is named after the video and the timestamp.",
+		Tags:                []string{"resources"},
+		RequestType:         reflect.TypeOf(query_models.SaveVideoFrameQuery{}),
+		HasFileUpload:       true,
+		FileFieldName:       "frame",
+		RequestContentTypes: []openapi.ContentType{openapi.ContentTypeMultipart},
+		ResponseType:        cropResponseType,
+		ErrorResponses: map[int]string{
+			http.StatusBadRequest:          "Missing id or time, the frame is not a PNG or JPEG image, or the resource is not a video",
+			http.StatusNotFound:            "Resource not found",
+			http.StatusConflict:            "A resource with identical content already exists; existingId names it",
+			http.StatusInternalServerError: "Internal server error",
+		},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:              http.MethodPost,
 		Path:                "/v1/resources/trim",
 		OperationID:         "trimResourceVideo",
 		Summary:             "Trim a video resource to a time range and save the result as a new version",

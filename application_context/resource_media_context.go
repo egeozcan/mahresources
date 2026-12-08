@@ -1805,6 +1805,39 @@ func (ctx *MahresourcesContext) CropResourceToNewResource(
 	}
 	source := crop.source
 
+	baseName := derivedBaseName(source)
+	name := TrimEntityName(baseName + " (cropped)")
+	fileName := baseName + "-cropped" + crop.ext
+
+	description := fmt.Sprintf("Cropped from %s (#%d) at %d,%d %d×%d", source.Name, source.ID, x, y, width, height)
+	if crop.note != "" {
+		// crop.note already reads as a sentence fragment (", re-encoded as PNG").
+		description += crop.note
+	}
+	if comment := strings.TrimSpace(userComment); comment != "" {
+		description += "\n\n" + comment
+	}
+
+	return ctx.addDerivedResource(source, crop.data, fileName, name, description)
+}
+
+// derivedBaseName is the source's name without its extension, the stem the
+// names of a crop or a saved frame are built from.
+func derivedBaseName(source models.Resource) string {
+	baseName := strings.TrimSuffix(source.Name, filepath.Ext(source.Name))
+	if strings.TrimSpace(baseName) == "" {
+		baseName = fmt.Sprintf("resource-%d", source.ID)
+	}
+	return baseName
+}
+
+// addDerivedResource stores bytes made from source (a crop, a video frame) as a
+// new Resource. Owner, groups, tags, resource category and storage location
+// carry over from the source. Owner and groups are not merely a convenience:
+// they keep a group-scoped principal's result inside the subtree it is allowed
+// to see, and the groups are read through the scoped handle, so only the ones
+// the caller can see carry over.
+func (ctx *MahresourcesContext) addDerivedResource(source models.Resource, data []byte, fileName, name, description string) (*models.Resource, error) {
 	var groups []models.Group
 	if err := ctx.db.Model(&source).Association("Groups").Find(&groups); err != nil {
 		return nil, err
@@ -1822,26 +1855,10 @@ func (ctx *MahresourcesContext) CropResourceToNewResource(
 		tagIDs = append(tagIDs, t.ID)
 	}
 
-	baseName := strings.TrimSuffix(source.Name, filepath.Ext(source.Name))
-	if strings.TrimSpace(baseName) == "" {
-		baseName = fmt.Sprintf("resource-%d", source.ID)
-	}
-	name := TrimEntityName(baseName + " (cropped)")
-	fileName := baseName + "-cropped" + crop.ext
-
-	description := fmt.Sprintf("Cropped from %s (#%d) at %d,%d %d×%d", source.Name, source.ID, x, y, width, height)
-	if crop.note != "" {
-		// crop.note already reads as a sentence fragment (", re-encoded as PNG").
-		description += crop.note
-	}
-	if comment := strings.TrimSpace(userComment); comment != "" {
-		description += "\n\n" + comment
-	}
-
 	// AddResource's collision handling is written for uploads: when the colliding
 	// resource has a *different* owner it files that resource into the caller's
-	// owner group and hands it back with no error. For a crop that is wrong twice
-	// over — the caller asked to create something, so it would be told "saved as
+	// owner group and hands it back with no error. For a derived image that is
+	// wrong twice over — the caller asked to create something, so it would be told "saved as
 	// a new resource" about a resource that predates the request, and an
 	// unrelated resource would quietly gain a group it was never meant to be in.
 	// Answer the collision here instead.
@@ -1852,7 +1869,7 @@ func (ctx *MahresourcesContext) CropResourceToNewResource(
 	// would mean holding the same per-hash lock AddResource takes, which is not
 	// re-entrant. The check is also principal-scoped, so a scoped caller does not
 	// see — and will not be refused by — a match outside its subtree.
-	hash := computeSHA1(crop.data)
+	hash := computeSHA1(data)
 	var existing models.Resource
 	switch err := ctx.db.Select("id").Where("hash = ?", hash).First(&existing).Error; {
 	case err == nil:
@@ -1873,13 +1890,96 @@ func (ctx *MahresourcesContext) CropResourceToNewResource(
 	if source.OwnerId != nil {
 		creator.OwnerId = *source.OwnerId
 	}
-	// Keep the crop on whatever filesystem the source lives on, so cropping an
+	// Keep the result on whatever filesystem the source lives on, so cropping an
 	// alt-fs resource doesn't silently relocate its output to the default one.
 	if source.StorageLocation != nil {
 		creator.PathName = *source.StorageLocation
 	}
 
-	return ctx.AddResource(io.NopCloser(bytes.NewReader(crop.data)), fileName, creator)
+	return ctx.AddResource(io.NopCloser(bytes.NewReader(data)), fileName, creator)
+}
+
+// SaveVideoFrameAsResource stores one frame of a video as a new image
+// Resource, leaving the video untouched. The caller supplies the frame's pixels
+// (the lightbox draws the paused <video> onto a canvas) rather than the server
+// extracting it with ffmpeg: a paused player sits between two frame timestamps
+// and `ffmpeg -ss` returns the first frame at or after the time it is given, so
+// a server-side extraction usually saved the frame after the one on screen.
+// timeSeconds is where the frame sits in the video; it names the result and
+// goes into its description.
+//
+// The video is read through the caller's scoped handle, so a group-scoped
+// principal can only save frames of videos it can see. Everything else, the
+// carry-over and the duplicate refusal, is the crop-as-new-resource path.
+func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
+	resourceId uint,
+	timeSeconds float64,
+	frame io.Reader,
+	userComment string,
+) (*models.Resource, error) {
+	if math.IsNaN(timeSeconds) || math.IsInf(timeSeconds, 0) || timeSeconds < 0 {
+		return nil, errors.New("frame time must be a non-negative number of seconds")
+	}
+
+	var source models.Resource
+	if err := ctx.db.First(&source, resourceId).Error; err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(source.ContentType, "video/") {
+		return nil, fmt.Errorf("the source resource must be a video, but its content type is %q", source.ContentType)
+	}
+
+	// Bounded independently of the upload limit, which may be unlimited: the
+	// bytes are held in memory, and AddResource decodes every pixel. An 8K frame
+	// is 33 megapixels and well under both caps.
+	data, err := io.ReadAll(io.LimitReader(frame, maxVideoFrameBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxVideoFrameBytes {
+		return nil, fmt.Errorf("the frame must be at most %d MB", maxVideoFrameBytes>>20)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || (format != "png" && format != "jpeg") || cfg.Width <= 0 || cfg.Height <= 0 {
+		return nil, errors.New("the frame must be a PNG or JPEG image")
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxVideoFramePixels {
+		return nil, fmt.Errorf("the frame must be at most %d pixels", maxVideoFramePixels)
+	}
+	ext := ".png"
+	if format == "jpeg" {
+		ext = ".jpg"
+	}
+
+	label, fileLabel := formatFrameTime(timeSeconds)
+	baseName := derivedBaseName(source)
+	name := TrimEntityName(baseName + " (frame " + label + ")")
+	fileName := baseName + "-frame-" + fileLabel + ext
+
+	description := fmt.Sprintf("Frame at %s of %s (#%d)", label, source.Name, source.ID)
+	if comment := strings.TrimSpace(userComment); comment != "" {
+		description += "\n\n" + comment
+	}
+
+	return ctx.addDerivedResource(source, data, fileName, name, description)
+}
+
+// Caps on a saved video frame: 256 MB of encoded bytes and 16384×16384 pixels.
+const (
+	maxVideoFrameBytes  = 256 << 20
+	maxVideoFramePixels = 16384 * 16384
+)
+
+// formatFrameTime renders a position in a video to the millisecond, once for
+// reading ("1:23.457", "1:02:03.040") and once for a file name, which cannot
+// hold a colon on every filesystem ("1m23.457s", "1h02m03.040s").
+func formatFrameTime(seconds float64) (label, fileLabel string) {
+	ms := int64(math.Round(seconds * 1000))
+	h, m, s, frac := ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d.%03d", h, m, s, frac), fmt.Sprintf("%dh%02dm%02d.%03ds", h, m, s, frac)
+	}
+	return fmt.Sprintf("%d:%02d.%03d", m, s, frac), fmt.Sprintf("%dm%02d.%03ds", m, s, frac)
 }
 
 // TrimVideo trims a video resource to the given time range and stores the result

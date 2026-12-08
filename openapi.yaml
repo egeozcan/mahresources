@@ -2805,6 +2805,18 @@ components:
                         type: array
                     type: array
             type: object
+        SaveVideoFrameQuery:
+            properties:
+                comment:
+                    type: string
+                id:
+                    type: integer
+                time:
+                    type: number
+            required:
+                - id
+                - time
+            type: object
         SavedMRQLQuery:
             properties:
                 createdAt:
@@ -14147,6 +14159,38 @@ paths:
                 "200":
                     description: Successful response
             summary: Bulk delete resources
+            tags:
+                - resources
+    /v1/resources/frame:
+        post:
+            description: The caller sends the frame's pixels (PNG or JPEG) and its position in the video in seconds. The video is not changed. The new resource takes the video's owner, tags, resource category and the groups the caller can see, and is named after the video and the timestamp.
+            operationId: saveResourceVideoFrame
+            requestBody:
+                content:
+                    multipart/form-data:
+                        schema:
+                            properties:
+                                frame:
+                                    format: binary
+                                    type: string
+                            type: object
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CropResourceResponse'
+                    description: Successful response
+                "400":
+                    description: Missing id or time, the frame is not a PNG or JPEG image, or the resource is not a video
+                "404":
+                    description: Resource not found
+                "409":
+                    description: A resource with identical content already exists; existingId names it
+                "500":
+                    description: Internal server error
+            summary: Save a frame captured from a video as a new image resource
             tags:
                 - resources
     /v1/resources/massEdit:

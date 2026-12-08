@@ -82,6 +82,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-06-fork-resource-version.md](2026-12-06-fork-resource-version.md)
 - [2026-12-06-shortcode-value-formats.md](2026-12-06-shortcode-value-formats.md)
 - [2026-12-06-suggested-tags-association.md](2026-12-06-suggested-tags-association.md)
+- [2026-12-08-lightbox-video-frame-capture.md](2026-12-08-lightbox-video-frame-capture.md)
 
 ## Archive
 

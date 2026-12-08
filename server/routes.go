@@ -773,6 +773,9 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/resources/rotate").HandlerFunc(scopedAPI(appContext, api_handlers.GetRotateResourceHandler))
 	router.Methods(http.MethodPost).Path("/v1/resources/crop").HandlerFunc(scopedAPI(appContext, api_handlers.GetCropResourceHandler))
 	router.Methods(http.MethodPost).Path("/v1/resources/trim").HandlerFunc(scopedAPI(appContext, api_handlers.GetTrimVideoHandler))
+	router.Methods(http.MethodPost).Path("/v1/resources/frame").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api_handlers.GetSaveVideoFrameHandler(scopedCtx(appContext, r), uploadSize)(w, r)
+	})
 	router.Methods(http.MethodPost).Path("/v1/resource/editName").HandlerFunc(scopedEditName[models.Resource](appContext, "resource"))
 	router.Methods(http.MethodPost).Path("/v1/resource/editDescription").HandlerFunc(scopedEditDescription[models.Resource](appContext, "resource"))
 	router.Methods(http.MethodPost).Path("/v1/resource/previewDescription").HandlerFunc(scopedPreviewDescription[models.Resource](appContext, "resource"))

@@ -714,6 +714,36 @@ POST /v1/resources/trim
 | `End` | string | End timestamp |
 | `Comment` | string | Optional comment stored on the new version |
 
+### Save Video Frame
+
+Save a frame captured from a video as a new image resource. The caller supplies the frame's pixels; the lightbox draws the paused video onto a canvas, so the saved image is exactly the frame on screen. The video is not changed, and no ffmpeg is needed.
+
+```
+POST /v1/resources/frame
+Content-Type: multipart/form-data
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | integer | **Required.** ID of the video resource |
+| `time` | number | **Required.** The frame's position in the video, in seconds. Used in the new resource's name and description |
+| `frame` | file | **Required.** The frame as a PNG or JPEG image |
+| `comment` | string | Optional text appended to the new resource's description |
+
+#### Response
+
+```json
+{"ok": true, "id": 4212}
+```
+
+The new resource is named after the video and the timestamp (`Beach walk (frame 1:23.457)`, file name `Beach walk-frame-1m23.457s.png`), with the description `Frame at 1:23.457 of Beach walk.webm (#4210)`. Like a crop saved with `AsNewResource`, it inherits the video's owner, tags, resource category and the groups the caller can see.
+
+#### Errors
+
+- 400: Missing `id`, `time` or `frame`; a negative or non-numeric `time`; a frame that is not a PNG or JPEG image; or a resource that is not a video
+- 404: Resource not found, or outside the caller's scope
+- 409: A resource with identical content already exists. The JSON body names it: `{"error": "...", "existingId": 4212}`
+
 ### Set Custom Thumbnail
 
 Replace a resource's thumbnail with a user-uploaded image.

@@ -110,6 +110,8 @@
     @keydown.v.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.switchTab(3)"
     @keydown.b.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.switchTab(4)"
     @keydown.r.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.repeatPreviousTags()"
+    {# S saves the video frame on screen. Not while a tag collection is open, where S picks a tag. #}
+    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType) && ($event.preventDefault(), $store.lightbox.captureFrame())"
     @keydown.u.window="$store.lightbox.isOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.undoLastTagAction()"
     {# These two ARE the chord, so they pass no event: canPanelShortcut would otherwise #}
     {# reject them for holding the very modifier they are bound to.                     #}
@@ -238,14 +240,18 @@
                     controls
                     class="max-h-[90vh] transition-all duration-300"
                     :class="$store.lightbox._mediaMaxWidthClass()"
-                    x-init="$nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
+                    x-init="$store.lightbox.videoFrameReady = false; $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
                     @loadedmetadata="$store.lightbox.restoreClosedVideo($el)"
-                    @loadeddata="$store.lightbox.onMediaLoaded($event)"
-                    @error="$store.lightbox.onMediaError($event)"
+                    @loadeddata="$store.lightbox.onMediaLoaded($event); $store.lightbox.onVideoFrameReadiness($event)"
+                    @emptied="$store.lightbox.onVideoFrameReadiness($event)"
+                    @error="$store.lightbox.onMediaError($event); $store.lightbox.onVideoFrameReadiness($event)"
                 >
                     Your browser does not support video playback.
                 </video>
             </template>
+
+            {# Shutter flash for Save frame. Covers the media box only, never takes a click. #}
+            <div data-frame-flash aria-hidden="true" class="absolute inset-0 bg-white opacity-0 pointer-events-none"></div>
 
             <template x-if="$store.lightbox.getCurrentItem()?.contentType && !$store.lightbox.isVersionDisplayable({ contentType: $store.lightbox.getCurrentItem()?.contentType })">
                 <div role="status" class="text-white/70 text-center px-6 py-12 max-w-md">
@@ -280,6 +286,66 @@
                 </div>
             </template>
         </div>
+
+        <!-- Save frame result: the latest capture, its thumbnail and a link to the new resource -->
+        <template x-if="$store.lightbox.frameCard">
+            <div
+                data-frame-card
+                :data-status="$store.lightbox.frameCard?.status"
+                @click.stop
+                @mouseenter="$store.lightbox.holdFrameCard('hover', true)"
+                @mouseleave="$store.lightbox.holdFrameCard('hover', false)"
+                @focusin="$store.lightbox.holdFrameCard('focus', true)"
+                @focusout="$el.contains($event.relatedTarget) || $store.lightbox.holdFrameCard('focus', false)"
+                x-transition:enter="transition ease-out duration-200"
+                x-transition:enter-start="opacity-0 -translate-y-2"
+                x-transition:enter-end="opacity-100 translate-y-0"
+                class="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 max-w-[calc(100%-7rem)] pl-2 pr-2 py-2 rounded-lg bg-stone-900/90 backdrop-blur-sm text-white text-sm shadow-lg ring-1"
+                :class="$store.lightbox.frameCard?.status === 'error' ? 'ring-red-400/60' : 'ring-white/15'"
+            >
+                <template x-if="$store.lightbox.frameCard?.thumbUrl">
+                    <img :src="$store.lightbox.frameCard?.thumbUrl" alt="" class="h-12 w-auto max-w-[6rem] rounded object-cover bg-black shrink-0">
+                </template>
+                <div class="min-w-0">
+                    <p class="font-medium truncate" x-text="{
+                        saving: 'Saving frame\u2026',
+                        saved: 'Frame saved',
+                        duplicate: 'Frame already saved',
+                        error: 'Frame not saved'
+                    }[$store.lightbox.frameCard?.status]"></p>
+                    <p class="text-stone-300 text-xs truncate">
+                        <span class="tabular-nums" x-text="$store.lightbox.frameCard?.label"></span>
+                        <template x-if="$store.lightbox.frameCard?.status === 'error' && $store.lightbox.frameCard?.message">
+                            <span x-text="'\u00b7 ' + $store.lightbox.frameCard?.message"></span>
+                        </template>
+                        <template x-if="$store.lightbox.frameCard?.resourceId && $store.lightbox.frameCard?.status !== 'error'">
+                            <span x-text="'\u00b7 #' + $store.lightbox.frameCard?.resourceId"></span>
+                        </template>
+                    </p>
+                </div>
+                <svg x-show="$store.lightbox.frameCard?.status === 'saving'" aria-hidden="true" class="w-4 h-4 animate-spin text-stone-300 shrink-0" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <a
+                    x-show="$store.lightbox.frameCardResourceUrl()"
+                    :href="$store.lightbox.frameCardResourceUrl()"
+                    data-frame-card-open
+                    class="shrink-0 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 focus:outline-hidden focus:ring-2 focus:ring-white/50"
+                >Open</a>
+                <button
+                    type="button"
+                    data-frame-card-dismiss
+                    @click="$store.lightbox.dismissFrameCard($el.closest('[role=dialog]')?.querySelector('[data-capture-frame]'))"
+                    class="shrink-0 p-1 rounded-full hover:bg-white/10 focus:outline-hidden focus:ring-2 focus:ring-white/50"
+                    aria-label="Dismiss frame notice"
+                >
+                    <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+        </template>
 
         <!-- Previous button -->
         <button
@@ -437,6 +503,24 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M1 6.13L16 6a2 2 0 012 2v12"></path>
             </svg>
             <span>Crop</span>
+        </button>
+
+        <!-- Save frame (videos only) -->
+        <button
+            x-show="$store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType)"
+            @click.stop="$store.lightbox.captureFrame()"
+            :disabled="!$store.lightbox.canCaptureFrame()"
+            :aria-busy="$store.lightbox.frameUploads > 0 ? 'true' : 'false'"
+            data-capture-frame
+            class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5"
+            title="Save the frame on screen as a new image (S)"
+            aria-keyshortcuts="S"
+        >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path>
+            </svg>
+            <span>Save frame</span>
         </button>
 
         <!-- Owner -->

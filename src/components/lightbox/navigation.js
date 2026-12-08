@@ -680,6 +680,7 @@ export const navigationMethods = {
     }
     this.pauseCurrentVideo();
     this._rememberClosedVideo();
+    this.dismissFrameCard?.();
 
     if (this.isFullscreen) {
       if (document.exitFullscreen) {

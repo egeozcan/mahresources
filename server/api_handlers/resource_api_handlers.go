@@ -1072,6 +1072,66 @@ func GetCropResourceHandler(ctx contracts.ResourceMediaProcessor) func(writer ht
 	}
 }
 
+// GetSaveVideoFrameHandler saves a frame the client captured from a video as a
+// new image resource. Multipart: id, time (seconds), frame (PNG or JPEG) and an
+// optional comment. A frame whose bytes already exist answers 409 with the
+// holder's id in existingId, so the lightbox can link to it.
+func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSize func() int64) func(http.ResponseWriter, *http.Request) {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		if limit := maxUploadSize(); limit > 0 {
+			request.Body = http.MaxBytesReader(writer, request.Body, limit)
+		}
+		if err := request.ParseMultipartForm(32 << 20); err != nil {
+			http_utils.HandleError(fmt.Errorf("failed to parse multipart form: %w", err), writer, request, http.StatusBadRequest)
+			return
+		}
+
+		resourceID, err := strconv.ParseUint(request.FormValue("id"), 10, 64)
+		if err != nil || resourceID == 0 {
+			http_utils.HandleError(errors.New("resource id is required"), writer, request, http.StatusBadRequest)
+			return
+		}
+		timeSeconds, err := strconv.ParseFloat(request.FormValue("time"), 64)
+		if err != nil {
+			http_utils.HandleError(errors.New("frame time must be a number of seconds"), writer, request, http.StatusBadRequest)
+			return
+		}
+		frame, _, err := request.FormFile("frame")
+		if err != nil {
+			http_utils.HandleError(errors.New("a frame image is required (form field 'frame')"), writer, request, http.StatusBadRequest)
+			return
+		}
+		defer frame.Close()
+
+		created, err := ctx.SaveVideoFrameAsResource(uint(resourceID), timeSeconds, frame, request.FormValue("comment"))
+		if err != nil {
+			var existsErr *application_context.ResourceExistsError
+			if errors.As(err, &existsErr) {
+				if http_utils.RequestAcceptsHTML(request) {
+					http_utils.HandleError(err, writer, request, http.StatusConflict)
+					return
+				}
+				writer.Header().Set("Content-Type", constants.JSON)
+				writer.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(writer).Encode(map[string]any{"error": err.Error(), "existingId": existsErr.ResourceID})
+				return
+			}
+			status := statusCodeForError(err, http.StatusInternalServerError)
+			var imgErr *application_context.InvalidImageError
+			if errors.As(err, &imgErr) {
+				status = http.StatusBadRequest
+			}
+			http_utils.HandleError(err, writer, request, status)
+			return
+		}
+
+		if !http_utils.RedirectIfHTMLAccepted(writer, request, fmt.Sprintf("/resource?id=%v", created.ID)) {
+			writer.Header().Set("Content-Type", constants.JSON)
+			_ = json.NewEncoder(writer).Encode(map[string]any{"ok": true, "id": created.ID})
+		}
+	}
+}
+
 func GetTrimVideoHandler(ctx contracts.ResourceMediaProcessor) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var editor = query_models.TrimVideoQuery{}

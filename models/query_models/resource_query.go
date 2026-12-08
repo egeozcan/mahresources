@@ -133,6 +133,15 @@ type CropResourceQuery struct {
 	AsNewResource bool
 }
 
+// SaveVideoFrameQuery describes the multipart fields of POST
+// /v1/resources/frame beside the frame image itself. Time is the frame's
+// position in the video, in seconds.
+type SaveVideoFrameQuery struct {
+	ID      uint    `json:"id" openapi:"required"`
+	Time    float64 `json:"time" openapi:"required"`
+	Comment string  `json:"comment"`
+}
+
 type TrimVideoQuery struct {
 	ID      uint
 	Start   string
