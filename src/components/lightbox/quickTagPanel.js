@@ -580,12 +580,17 @@ export const quickTagPanelMethods = {
     const from = { tab: this.activeTab, index };
     const arrow = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
     if (!arrow) return false;
-    // Alt + Left is the browser's Back. A held key is swallowed too, and moves nothing more.
+    // Alt + Left is the browser's Back, which closes the viewer. A held key moved the slot once
+    // and is swallowed after; a fresh press with no slot that way is left to the browser.
+    if (event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    const to = this.slotIndexInDirection(index, arrow);
+    if (to === null) return false;
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat) return true;
-    const to = this.slotIndexInDirection(index, arrow);
-    if (to === null) return true;
     if (!this.moveQuickSlot(from, { tab: from.tab, index: to })) return true;
     this._focusSlot(to);
     return true;
@@ -640,7 +645,9 @@ export const quickTagPanelMethods = {
     const dt = event?.dataTransfer;
     if (dt) {
       dt.effectAllowed = 'move';
-      dt.setData('text/plain', this.slotTitle(this.getActiveTabSlots()[index]));
+      // A type of its own, not text/plain: dropped on a text field (the Info panel's Description)
+      // a slot would type its tag names there, and the field saves on blur.
+      dt.setData('application/x-mahresources-quick-slot', String(index));
       const tile = event.currentTarget;
       if (tile?.getBoundingClientRect && dt.setDragImage) {
         const r = tile.getBoundingClientRect();

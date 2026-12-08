@@ -936,7 +936,7 @@
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
-                                        {# Alt + arrows move the slot within the panel; the editor's Move controls reach other panels. #}
+                                        {# Alt + arrows move the slot within the panel; the Move controls of the editor reach other panels. #}
                                         @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
                                         class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection

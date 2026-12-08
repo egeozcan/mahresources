@@ -184,18 +184,6 @@ test.describe('Quick-tag slot moving', () => {
     await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
     await expect(panel.locator('button[data-quick-slot="0"]')).toContainText(b.Name);
 
-    // An edge does nothing; the lightbox does not navigate either.
-    await page.keyboard.press('Alt+ArrowLeft');
-    await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
-
-    // Held, the browser's Back stays swallowed: the viewer stays open.
-    await page.keyboard.down('Alt');
-    for (let i = 0; i < 3; i++) await page.keyboard.down('ArrowLeft');
-    await page.keyboard.up('ArrowLeft');
-    await page.keyboard.up('Alt');
-    await expect(panel).toBeVisible();
-    await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
-
     // Held mid-panel, it moves one slot, not one per repeat, and the viewer stays open.
     await page.keyboard.down('Alt');
     for (let i = 0; i < 4; i++) await page.keyboard.down('ArrowRight');
@@ -206,6 +194,15 @@ test.describe('Quick-tag slot moving', () => {
     await expect(panel.locator('[data-quick-slot-empty="5"]')).toBeVisible();
     await expect.poll(() => savedSlotNames(page, 0))
       .toEqual([[b.Name], null, null, null, [a.Name], null, null, null, null]);
+
+    // At the left edge there is nowhere to move, so Alt + Left stays the browser's Back (which
+    // closes the viewer); the slot does not cancel it.
+    await page.evaluate(() => window.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') (window as any).__lastAltLeftPrevented = e.defaultPrevented;
+    }));
+    await panel.locator('button[data-quick-slot="0"]').focus();
+    await page.keyboard.press('Alt+ArrowLeft');
+    expect(await page.evaluate(() => (window as any).__lastAltLeftPrevented)).toBe(false);
   });
 
   test('the slot editor moves a slot without dragging, to a slot or another panel', async ({ page }) => {

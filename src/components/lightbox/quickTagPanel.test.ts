@@ -485,6 +485,13 @@ describe('quickTagPanel moving slots', () => {
     expect(store.quickSlots[0][0]).toEqual(A);
   });
 
+  it('leaves a fresh Alt + arrow with no slot that way to the browser', () => {
+    const store = storeWithSlots();
+    const event = { altKey: true, key: 'ArrowLeft', code: 'ArrowLeft', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    expect(store.handleSlotMoveKeydown(0, event)).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
   it('moves with the arrow keys in numpad layout', () => {
     const store = storeWithSlots();
     // Slot 1 (index 0) sits bottom-left; up is slot 4 (index 3), right is slot 2 (index 1).
