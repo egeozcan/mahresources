@@ -575,6 +575,8 @@
         @dragend.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
         @dragenter.window="$store.lightbox.slotDragOverAnywhere($event)"
         @dragover.window="$store.lightbox.slotDragOverAnywhere($event)"
+        {# A held Alt + arrow between a keyboard move and focus reaching the moved slot lands on <body>. #}
+        @keydown.window="$store.lightbox._slotFocusPending && $event.altKey && $event.key.startsWith('Arrow') && $event.preventDefault()"
         @pointermove.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
         @focusout="$store.lightbox.isExpanded() && $nextTick(() => { if (!$el.contains(document.activeElement)) $store.lightbox.collapseExpanded(); })"
     >
@@ -933,16 +935,16 @@
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
-                                        {# Alt + arrows move the slot within the panel, Alt + Z X C V send it to another. #}
+                                        {# Alt + arrows move the slot within the panel, Alt + 1 to 4 send it to QUICK 1 to 4. #}
                                         @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
-                                        class="w-full h-full flex flex-col items-center justify-center gap-1 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
+                                        class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection
                                             ? 'Collection ' + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')
                                             : (matchState === 'all' ? 'Remove ' : 'Add ') + tagNames()"
                                         :aria-expanded="isCollection ? String(isOpen) : null"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
                                         :aria-description="(isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags. ' : '')
-                                            + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it, Alt with Z, X, C or V sends it to another panel' : '')"
+                                            + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it, Alt with 1 to 4 sends it to that quick panel' : '')"
                                         {# The tile prints only what fits; hovering it lists every name. #}
                                         :title="tagNames()"
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"
@@ -1245,7 +1247,7 @@
                                                 ? 'bg-amber-500 text-stone-950 cursor-default'
                                                 : ($store.lightbox.getActiveTabSlots()[target]
                                                     ? 'bg-stone-700 text-stone-200 hover:bg-amber-900/40 hover:text-amber-200'
-                                                    : 'border border-dashed border-stone-600 text-stone-500 hover:border-amber-600 hover:text-amber-200')"
+                                                    : 'border border-dashed border-stone-600 text-stone-400 hover:border-amber-600 hover:text-amber-200')"
                                             :aria-label="target === idx ? 'Slot ' + (target + 1) + ', this slot'
                                                 : ($store.lightbox.getActiveTabSlots()[target] ? 'Swap with slot ' + (target + 1) : 'Move to slot ' + (target + 1))"
                                             x-text="target + 1"></button>

@@ -179,6 +179,7 @@ export const quickTagPanelState = {
   slotLanded: [],
   _slotLandedTimer: null,
   _tabSpring: null,
+  _slotFocusPending: false,
   recentTags: Array(9).fill(null),
   tabLabels: TAB_LABELS,
   // Gate persistence until the server-backed settings have hydrated the store, so a
@@ -501,8 +502,8 @@ export const quickTagPanelMethods = {
   },
 
   // ==================== Moving Slots ====================
-  // A QUICK slot (one tag or a collection) moves by dragging, or by Alt + arrow / Alt + Z X C V
-  // on its button. Onto an empty slot it moves; onto a filled one the two trade places, so
+  // A QUICK slot (one tag or a collection) moves by dragging, by Alt + arrow / Alt + 1-4 on its
+  // button, or from the Move controls in its editor. Onto an empty slot it moves; onto a filled one the two trade places, so
   // nothing is ever lost. Dropped on a panel's tab, it takes that panel's first free slot, or
   // trades places with its last slot when the panel is full.
 
@@ -570,21 +571,18 @@ export const quickTagPanelMethods = {
     return this._numpadOrder[r * 3 + c];
   },
 
-  // Alt + arrow moves the focused slot to its neighbour; Alt + Z, X, C or V sends it to that
-  // panel (by key position, since Alt + a letter types another character on a Mac). Focus
-  // follows the slot within the panel, and stays on the slot's place when it leaves for another.
+  // Alt + arrow moves the focused slot to its neighbour; Alt + 1 to 4 sends it to QUICK 1 to 4.
+  // Digits, not the tabs' Z X C V: with Alt, a Mac types another character, and only the digit
+  // row keeps its key codes on every layout (QWERTZ swaps Z and Y). Focus follows the slot
+  // within the panel, and stays on the slot's place when it leaves for another.
   handleSlotMoveKeydown(index, event) {
     if (!event?.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (!this.isQuickTab()) return false;
     const from = { tab: this.activeTab, index };
     const arrow = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
-    // The letter typed, as the tab keys read it (QWERTZ puts Z where QWERTY has Y). A Mac types
-    // another character with Alt, so there the key's position stands in.
-    const letter = (event.key || '').toLowerCase();
-    const panel = /^[a-z]$/.test(letter) ? 'zxcv'.indexOf(letter)
-      : ['KeyZ', 'KeyX', 'KeyC', 'KeyV'].indexOf(event.code);
+    const panel = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(event.code);
     if (!arrow && panel === -1) return false;
-    // Handled here only: Alt + X still reads as "x" off a Mac, which would also switch tabs, and
+    // Handled here only: Alt + 1 still reads as "1" off a Mac, which would also toggle slot 1, and
     // Alt + Left is the browser's Back. A held key is swallowed too, and moves nothing more.
     event.preventDefault();
     event.stopPropagation();
@@ -606,7 +604,10 @@ export const quickTagPanelMethods = {
   // Focus a slot of the open panel (its main button, or the empty tile) once it has re-rendered,
   // scrolled into view: a move can put it below the fold. Returns nothing; best effort.
   _focusSlot(index, { addButton = false } = {}) {
+    // Until focus lands, a held Alt + arrow reaches <body>; the panel swallows it (see the template).
+    this._slotFocusPending = true;
     requestAnimationFrame(() => {
+      this._slotFocusPending = false;
       const root = document.querySelector('[data-quick-tag-panel]');
       const el = (addButton && root?.querySelector(`[data-quick-slot-add="${index}"]`))
         || root?.querySelector(`[data-quick-slot="${index}"]`)

@@ -468,19 +468,19 @@ describe('quickTagPanel moving slots', () => {
     expect(userSettingsMock.set).not.toHaveBeenCalled();
   });
 
-  it('reads Alt + a panel letter as typed, and by position when Alt types another character', () => {
+  it('sends a slot to a panel on Alt + 1 to 4, by the digit key whatever it types', () => {
     (globalThis as any).requestAnimationFrame = () => 0;
     const key = (k: string, code: string) => ({ altKey: true, key: k, code, preventDefault: vi.fn(), stopPropagation: vi.fn() });
-    // QWERTZ: the key labelled Z sends code KeyY but types "z".
-    let store = storeWithSlots();
-    store.activeTab = 1;
-    store.quickSlots[1][0] = [{ id: 7, name: 'q' }];
-    store.handleSlotMoveKeydown(0, key('z', 'KeyY'));
-    expect(store.quickSlots[0][1]).toEqual([{ id: 7, name: 'q' }]);
-    // A Mac types "≈" for Alt + X.
-    store = storeWithSlots();
-    store.handleSlotMoveKeydown(0, key('≈', 'KeyX'));
+    // A Mac types "™" for Option + 2.
+    const store = storeWithSlots();
+    const event = key('™', 'Digit2');
+    expect(store.handleSlotMoveKeydown(0, event)).toBe(true);
+    expect(event.stopPropagation).toHaveBeenCalled();
     expect(store.quickSlots[1][0]).toEqual(A);
+    // Its own panel's digit moves nothing; a letter is left alone.
+    expect(store.handleSlotMoveKeydown(4, key('1', 'Digit1'))).toBe(true);
+    expect(store.quickSlots[0][4]).toEqual(B);
+    expect(store.handleSlotMoveKeydown(4, key('x', 'KeyX'))).toBe(false);
   });
 
   it('swallows a held Alt + arrow without moving again', () => {

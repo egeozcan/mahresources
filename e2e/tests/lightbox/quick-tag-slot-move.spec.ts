@@ -3,8 +3,8 @@ import path from 'path';
 
 // Moving quick-tag slots: drag a slot onto another slot (move, or swap when filled), onto
 // another QUICK panel's tab (first free slot, or swap with the last when full), or hold it
-// over a tab to open that panel and drop on a chosen slot. Alt + arrows and Alt + Z X C V do
-// the same from the keyboard.
+// over a tab to open that panel and drop on a chosen slot. Alt + arrows and Alt + 1-4 do
+// the same from the keyboard, and the slot editor's Move controls do it with clicks.
 
 type Tag = { ID: number; Name: string };
 type Slots = Array<Array<Tag> | null>;
@@ -173,7 +173,7 @@ test.describe('Quick-tag slot moving', () => {
     await expect.poll(async () => (await savedSlotNames(page, 1))[4]).toEqual([a.Name]);
   });
 
-  test('Alt + arrows move a slot and focus follows it; Alt + X sends it to QUICK 2', async ({ page }) => {
+  test('Alt + arrows move a slot and focus follows it; Alt + 2 sends it to QUICK 2', async ({ page }) => {
     const [a, b] = tags;
     const panel = await openPanel(page, [[[a], null, null, [b]]]);
 
@@ -196,7 +196,7 @@ test.describe('Quick-tag slot moving', () => {
     await expect(panel).toBeVisible();
     await expect(panel.locator('button[data-quick-slot="3"]')).toBeFocused();
 
-    await page.keyboard.press('Alt+KeyX');
+    await page.keyboard.press('Alt+Digit2');
     await expect(panel.locator('[data-quick-slot-empty="3"]')).toBeFocused();
     await expect(panel.locator('[data-quick-tab="0"]')).toHaveAttribute('aria-selected', 'true');
     await expect.poll(async () => (await savedSlotNames(page, 1))[0]).toEqual([a.Name]);
