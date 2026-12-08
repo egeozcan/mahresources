@@ -571,14 +571,14 @@
         :class="$store.lightbox.editPanelOpen ? 'md:w-[320px]' : 'md:w-[400px]'"
         @click.stop
         x-effect="$store.lightbox._setupExpandedClickOutside()"
-        {# A slot dragged while its panel's tab opens is replaced under the drag, and its own dragend #}
-        {# goes with it. The window still hears the drag end, and pointer events only resume after it. #}
+        {# A drag that ended out of sight (its source tile replaced when a tab opened) is cleared by the #}
+        {# next press. Not by pointermove: Chromium and Firefox on macOS send those during a native drag. #}
         @dragend.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
         @dragenter.window="$store.lightbox.slotDragOverAnywhere($event)"
         @dragover.window="$store.lightbox.slotDragOverAnywhere($event)"
         {# A held Alt + arrow between a keyboard move and focus reaching the moved slot lands on <body>. #}
         @keydown.window="$store.lightbox._slotFocusPending && $event.altKey && $event.key.startsWith('Arrow') && $event.preventDefault()"
-        @pointermove.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
+        @pointerdown.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
         @focusout="$store.lightbox.isExpanded() && $nextTick(() => { if (!$el.contains(document.activeElement)) $store.lightbox.collapseExpanded(); })"
     >
         <!-- Panel header -->
