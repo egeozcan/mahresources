@@ -21,7 +21,7 @@ test.describe('Relation detail page', () => {
     await expect(h2.locator('a.card-badge--relation')).toHaveText(s.types.worksAt);
     await expect(h2.locator('a.card-badge--relation')).toHaveAttribute('href', /^\/relationType\?id=\d+$/);
     // The category chip is a parenthetical for a screen reader: "Alice (Person) works at ...".
-    await expect(h2).toHaveAccessibleName(new RegExp(`^${s.names.alice} \\( ?RUX Person ${s.stamp} ?\\) ${s.types.worksAt} ${s.names.acme} \\( ?RUX Company ${s.stamp} ?\\)$`));
+    await expect(h2).toHaveAccessibleName(`${s.names.alice} (RUX Person ${s.stamp}) ${s.types.worksAt} ${s.names.acme} (RUX Company ${s.stamp})`);
     await expect(h2.locator('svg[aria-hidden="true"]')).toHaveCount(1);
   });
 
