@@ -99,22 +99,23 @@ Example: "John Smith" --[works at]--> "Acme Corp"
 ### Creating Relations
 
 1. Navigate to a group's detail page
-2. In the **Relations** section, click **New**
-3. Select:
-   - **Type** - The relation type
-   - **From Group** - Source (may be pre-filled)
-   - **To Group** - Target
-4. Optionally add name and description
-5. Click **Save**
+2. In the **Relations** panel, click **Add outgoing** (this group is the From group) or **Add incoming** (this group is the To group)
+3. The form lists **From Group**, **Type** and **To Group** in that order. The group you came from is filled in. Choose the rest: the lists narrow each other, so Type shows only types that fit the chosen groups' categories
+4. Optionally add a name and a description
+5. Click **Save**. You return to the group's Relations panel
+
+A type with a reverse type (for example "works at" and "employs") also creates the reverse relation. A group with no category fits no type; the form says so and links to the group's edit page.
 
 ### Viewing Relations
 
-On a group's detail page, the **Relations** section shows:
+On a group's detail page, the **Relations** panel shows:
 
-- **Relations** - Outgoing relations (this group -> others)
-- **Reverse Relations** - Incoming relations (others -> this group)
+- **Outgoing** - Relations from this group to others
+- **Incoming** - Relations from others to this group
 
-Each relation links to the connected group.
+Each row reads as a sentence ("this group works at Acme Robotics") with a link to the other group, and has **Details**. Editors also get **Edit** and **Delete**. When a relation and its reverse both exist, the panel shows them once: the outgoing row says "paired with: employs" and the incoming section counts the rows folded into outgoing ones. **See all** opens the full list on `/relations`.
+
+Deleting a relation also deletes its reverse, and the confirmation says so.
 
 ### Relation Types
 

@@ -2439,6 +2439,10 @@ html {
 }
 
 a.relation-line__name {
+    /* A 24px-tall target (WCAG 2.5.8): a type line puts two category links side by side. */
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
     color: #92400e;
     text-decoration: underline;
     text-decoration-color: #d6d3d1;

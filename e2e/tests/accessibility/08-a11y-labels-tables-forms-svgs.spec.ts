@@ -140,8 +140,8 @@ test.describe('Bug 4: Decorative SVGs have aria-hidden', () => {
     await page.goto(`/relationType?id=${a11yTestData.relationTypeId}`);
     await page.waitForLoadState('load');
 
-    // The category flow section has arrow SVGs
-    const svgs = page.locator('.detail-panel-body svg');
+    // The Shape panel's type line has an arrow SVG (and a reverse type line, when the type has one)
+    const svgs = page.locator('.relation-shape svg');
     const count = await svgs.count();
     expect(count).toBeGreaterThan(0);
 
@@ -152,21 +152,21 @@ test.describe('Bug 4: Decorative SVGs have aria-hidden', () => {
     }
   });
 
-  test('relations list arrow SVGs should have aria-hidden', async ({ page }) => {
+  test('relations list arrow SVGs should have aria-hidden', async ({ page, a11yTestData }) => {
     await page.goto('/relations');
     await page.waitForLoadState('load');
+    // The fixture's seeded relation is on the page, so the check below cannot pass vacuously.
+    await expect(page.locator(`a[href="/relation?id=${a11yTestData.relationId}"]`).first()).toBeVisible();
 
-    // Arrow SVGs in relation cards
-    const svgs = page.locator('.relation-arrow svg');
+    // The arrow of each relation line
+    const svgs = page.locator('.relation-line svg');
     const count = await svgs.count();
+    expect(count).toBeGreaterThan(0);
 
-    // If there are relations on the page, check SVGs
-    if (count > 0) {
-      for (let i = 0; i < count; i++) {
-        const svg = svgs.nth(i);
-        const ariaHidden = await svg.getAttribute('aria-hidden');
-        expect(ariaHidden, `SVG ${i} in relations list should have aria-hidden="true"`).toBe('true');
-      }
+    for (let i = 0; i < count; i++) {
+      const svg = svgs.nth(i);
+      const ariaHidden = await svg.getAttribute('aria-hidden');
+      expect(ariaHidden, `SVG ${i} in relations list should have aria-hidden="true"`).toBe('true');
     }
   });
 });

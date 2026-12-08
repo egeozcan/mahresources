@@ -355,29 +355,37 @@ test.describe('Autocompleter behavior contract', () => {
     // Every request re-reads the live form controls. RelationSide is a plain hidden input, so
     // its current value is what gets sent.
     //
-    // RelationTypeId comes from a selector field, which renders its value input followed by an
-    // enabled-when-empty control of the same name. The lookup visits every matching control and
-    // the last one wins, so a selected relation type is sent as an empty value and the dependent
-    // group search is NOT actually narrowed. That is the long-standing behaviour this refactor
-    // preserves; making these filters bite is a product change tracked separately in
-    // docs/todo.md, because it leaves uncategorized groups with no selectable relation type.
-    await selectType(typeA);
-    expect(await searchGroups('baseline-groups')).toMatchObject({
+    // RelationTypeId comes from a selector field in the same form: the search sends the first
+    // selected item's ID, so the dependent group search is narrowed (docs/todo.md finding 65;
+    // docs/plans/2026-12-08-relations-ux.md Design 3). With nothing selected it sends ''.
+    expect(await searchGroups('no-type-yet-groups')).toMatchObject({
       RelationTypeId: '',
       RelationSide: '0',
     });
 
-    await selectType(typeB);
-    expect(await searchGroups('changed-type-groups')).toMatchObject({
-      RelationTypeId: '',
+    await selectType(typeA);
+    expect(await searchGroups('baseline-groups')).toMatchObject({
+      RelationTypeId: `${typeA.ID}`,
       RelationSide: '0',
     });
+
+    await page.getByRole('button', { name: new RegExp(`^Remove ${typeA.Name}`) }).click();
+    await selectType(typeB);
+    expect(await searchGroups('changed-type-groups')).toMatchObject({
+      RelationTypeId: `${typeB.ID}`,
+      RelationSide: '0',
+    });
+
+    // Removing the selection widens the search again.
+    await page.getByRole('button', { name: new RegExp(`^Remove ${typeB.Name}`) }).click();
+    expect(await searchGroups('widened-groups')).toMatchObject({ RelationTypeId: '' });
+    await selectType(typeB);
 
     await page.locator('input[name="RelationSideFrom"]').evaluate((input: HTMLInputElement) => {
       input.value = '1';
     });
     expect(await searchGroups('changed-side-groups')).toMatchObject({
-      RelationTypeId: '',
+      RelationTypeId: `${typeB.ID}`,
       RelationSide: '1',
     });
 

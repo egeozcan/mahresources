@@ -456,55 +456,71 @@ func TestRelationDeleteStillHonoursAnExplicitRedirect(t *testing.T) {
 // ---------------------------------------------------------------------------
 // 138 — the two halves of a relation pair rendered the badge and the name in
 // opposite orders, on both the list and the detail page, and in opposite
-// directions from each other.
+// directions from each other. Both pages now read From, type, To: the list row
+// as a relation line (From side before To side, each holding its own group), the
+// detail page as two cards, From first, carrying no relation badge.
 func TestRelationPairHalvesRenderInTheSameOrder(t *testing.T) {
 	tc := SetupTestEnv(t)
 	rel := tc.createNamedRelation(t, "ws14 ordered relation")
-
-	for _, page := range []string{"/relations", fmt.Sprintf("/relation?id=%d", rel.ID)} {
-		t.Run(page, func(t *testing.T) {
-			code, body := tc.getHTML(t, page)
-			if code != http.StatusOK {
-				t.Fatalf("GET %s = %d, want 200", page, code)
-			}
-			// Scope to the two group cards. Measuring badge/title positions over
-			// the whole document passes vacuously on /relations, where the row's
-			// own <h2 class="card-title"> (the relation's name) precedes both
-			// halves and shifts every index — the first version of this test did
-			// exactly that and reported the list page clean while it was mirrored.
-			cards := groupCardsIn(body)
-			if len(cards) < 2 {
-				t.Fatalf("%s: expected two group cards, got %d", page, len(cards))
-			}
-			if page != "/relations" {
-				// The detail page's From and To cards carry no relation badge (the
-				// sentence above them has the type), and From comes first.
-				for i := 0; i < 2; i++ {
-					if strings.Contains(cards[i], "card-badge--relation") {
-						t.Errorf("%s: card %d still carries a relation badge", page, i)
-					}
-				}
-				from, to := strings.Index(body, ">From Group<"), strings.Index(body, ">To Group<")
-				if from < 0 || to < 0 || from > to {
-					t.Errorf("%s: the From card must precede the To card (from=%d to=%d)", page, from, to)
-				}
-				return
-			}
-			order := make([]bool, 2)
-			for i := 0; i < 2; i++ {
-				badge := strings.Index(cards[i], "card-badge--relation")
-				title := strings.Index(cards[i], `class="card-title"`)
-				if badge < 0 || title < 0 {
-					t.Fatalf("%s: card %d has no badge/title pair (badge=%d title=%d)", page, i, badge, title)
-				}
-				order[i] = badge < title
-			}
-			if order[0] != order[1] {
-				t.Errorf("%s: the from-half renders the badge %s the name and the to-half renders it %s",
-					page, beforeOrAfter(order[0]), beforeOrAfter(order[1]))
-			}
-		})
+	var full models.GroupRelation
+	if err := tc.DB.Preload("FromGroup").Preload("ToGroup").First(&full, rel.ID).Error; err != nil {
+		t.Fatalf("load relation: %v", err)
 	}
+	fromName, toName := full.FromGroup.Name, full.ToGroup.Name
+	if fromName == "" || toName == "" || fromName == toName {
+		t.Fatalf("precondition: need two distinct group names, got %q and %q", fromName, toName)
+	}
+
+	t.Run("/relations", func(t *testing.T) {
+		code, body := tc.getHTML(t, "/relations")
+		if code != http.StatusOK {
+			t.Fatalf("GET /relations = %d, want 200", code)
+		}
+		// Positive control: the row is there, with one side per end, and no group
+		// card of the old layout is left to satisfy a looser check.
+		fromSide := strings.Index(body, `data-side="from"`)
+		toSide := strings.Index(body, `data-side="to"`)
+		if fromSide < 0 || toSide < 0 {
+			t.Fatalf("/relations renders no relation line (from=%d to=%d)", fromSide, toSide)
+		}
+		if n := len(groupCardsIn(body)); n != 0 {
+			t.Errorf("/relations still renders %d group cards", n)
+		}
+		if fromSide > toSide {
+			t.Errorf("/relations: the From side must precede the To side (from=%d to=%d)", fromSide, toSide)
+		}
+		fromAt := strings.Index(body[fromSide:], fromName)
+		toAt := strings.Index(body[fromSide:], toName)
+		if fromAt < 0 || toAt < 0 || fromAt > toAt {
+			t.Errorf("/relations: %q must read before %q (from=%d to=%d)", fromName, toName, fromAt, toAt)
+		}
+		if typeAt := strings.Index(body[fromSide:], "card-badge--relation"); typeAt < fromAt || typeAt > toAt {
+			t.Errorf("/relations: the type pill must sit between the two groups (from=%d type=%d to=%d)", fromAt, typeAt, toAt)
+		}
+	})
+
+	t.Run("detail", func(t *testing.T) {
+		page := fmt.Sprintf("/relation?id=%d", rel.ID)
+		code, body := tc.getHTML(t, page)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", page, code)
+		}
+		cards := groupCardsIn(body)
+		if len(cards) < 2 {
+			t.Fatalf("%s: expected two group cards, got %d", page, len(cards))
+		}
+		// The detail page's From and To cards carry no relation badge (the
+		// sentence above them has the type), and From comes first.
+		for i := 0; i < 2; i++ {
+			if strings.Contains(cards[i], "card-badge--relation") {
+				t.Errorf("%s: card %d still carries a relation badge", page, i)
+			}
+		}
+		from, to := strings.Index(body, ">From Group<"), strings.Index(body, ">To Group<")
+		if from < 0 || to < 0 || from > to {
+			t.Errorf("%s: the From card must precede the To card (from=%d to=%d)", page, from, to)
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -609,13 +625,6 @@ func groupCardsIn(body string) []string {
 		out = append(out, body[s:end])
 	}
 	return out
-}
-
-func beforeOrAfter(b bool) string {
-	if b {
-		return "before"
-	}
-	return "after"
 }
 
 func allIndexes(body, marker string) []int {

@@ -67,7 +67,10 @@
                     {# aria-invalid is bound, not static: it has to become true when the #}
                     {# server rejects the submit and errorMessage is populated. #}
                     :aria-invalid="errorMessage ? 'true' : null"
-                    :aria-describedby="errorMessage ? '{{ id }}-error' : {% if isRequired %}'{{ id }}-required'{% elif describedBy %}'{{ describedBy }}'{% else %}null{% endif %}"
+                    {# A caller with `help` gets the error id, the Required id and the help id, in that order; #}
+                    {# every other caller keeps the single-id expression below. #}
+                    {% if help %}:aria-describedby="[errorMessage ? '{{ id }}-error' : null, {% if isRequired %}'{{ id }}-required'{% else %}null{% endif %}, '{{ id }}-help'].filter(Boolean).join(' ')"
+                    {% else %}:aria-describedby="errorMessage ? '{{ id }}-error' : {% if isRequired %}'{{ id }}-required'{% elif describedBy %}'{{ describedBy }}'{% else %}null{% endif %}"{% endif %}
                     aria-owns="{{ id }}-listbox"
                     :aria-activedescendant="selectedIndex >= 0 ? '{{ id }}-result-' + selectedIndex : null"
             >
@@ -104,6 +107,7 @@
             >Cancel</button>
         </div>
     </template>
+    {% if help %}<p class="text-xs font-sans text-stone-500 mt-1" id="{{ id }}-help">{{ help }}</p>{% endif %}
     {% if not standalone %}<template x-for="(result, index) in selectedResults">
         <input type="hidden" name="{{ elName }}" :value="result.ID">
     </template>

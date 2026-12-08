@@ -64,7 +64,7 @@ Two intentional behaviour corrections, both documented: a maximum-one replacemen
 atomic change (removed + added) instead of notifying per item, and an aborted search is a normal
 transition rather than a rendered error.
 
-The relation cross-filtering follow-up below stays open by design.
+The relation cross-filtering follow-up below stays open by design. It was taken up in `docs/plans/2026-12-08-relations-ux.md` (Design 3).
 
 ## Follow-up: make relation cross-filtering actually filter (deliberate product change)
 
