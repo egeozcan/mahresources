@@ -7,7 +7,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm, confirmMessage, dismissConfirm, expectNoConfirm } from '../../helpers/confirm-dialog';
 import {
   seedAlice, relationsPanel, relationRow, reverseRowId, editRelationText, setSectionConfig,
-  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, expectReturnLanding, expectReturnToSummary, type AliceSeed,
+  expectNamesStartWithVisibleText, visibleText, expectActionable, expectFocusRingUnclipped, setShowDescriptions, expectControlsBreakpoint, expectTextPainted, holdMainBundle, pressAtCentre, saveShowDescriptionsOff, clearSavedSettings, expectReturnLanding, expectReturnToSummary, type AliceSeed,
 } from '../../helpers/relations-ux';
 
 
@@ -292,6 +292,31 @@ test.describe('Relations panel on the group page', () => {
     await expectReturnToSummary(page);
     // The pair went together: Acme's employs row is not in Incoming either.
     await expect(relationsPanel(page).locator('.relation-panel__count')).toHaveText('3 relations');
+  });
+
+  test('with descriptions saved as off, a held bundle shows no reverse description and no description separator', async ({ page, apiClient }) => {
+    const x = await seedAlice(apiClient);
+    const reverse = await reverseRowId(page.request, x.alice, x.acme);
+    await editRelationText(page.request, reverse, { name: 'Employment', description: 'Full time' });
+    await editRelationText(page.request, x.rel.worksAt, { name: 'Tenure' });
+    await saveShowDescriptionsOff(page);
+    try {
+      const release = await holdMainBundle(page);
+      await page.goto(`/group?id=${x.alice}`, { waitUntil: 'commit' });
+      const r = relationRow(page, x.rel.worksAt);
+      const link = r.locator('.relation-row__paired a');
+      await expect(link).toBeVisible();
+      await expect(r.locator('.relation-row__reverse-text')).toContainText('Employment', { useInnerText: true });
+      await expect(r.locator('.relation-row__reverse-text')).not.toContainText('Full time', { useInnerText: true });
+      await expect(r.locator('.relation-row__reverse-text span[x-show]')).toBeHidden();
+      await expect(r.locator('.relation-row__text span[x-show]')).toBeHidden();
+      release();
+      await page.waitForLoadState('load');
+      await expect(r.locator('.relation-row__reverse-text')).not.toContainText('Full time', { useInnerText: true });
+      await expect(link).toBeVisible();
+    } finally {
+      await clearSavedSettings(page);
+    }
   });
 
   test('row Delete is disabled until the bundle attaches: a click before it deletes nothing, Shift bypasses after it', async ({ page, apiClient }) => {

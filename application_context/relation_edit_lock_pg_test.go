@@ -4,7 +4,7 @@ package application_context
 
 import (
 	"errors"
-	"strings"
+	"regexp"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +14,9 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
+
+// rowLockSQL matches a statement that takes a row lock FOR UPDATE or FOR NO KEY UPDATE.
+var rowLockSQL = regexp.MustCompile(`FOR (NO KEY )?UPDATE`)
 
 // holdAfterLockedRead registers a callback that, right after the first locking
 // read (FOR UPDATE) of table made once armed (the edit's locked read, which holds the row lock from
@@ -26,7 +29,7 @@ func holdAfterLockedRead(t *testing.T, ctx *MahresourcesContext, table string, d
 	var armed atomic.Bool
 	name := "test:hold_after_locked_read_" + t.Name()
 	if err := ctx.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
-		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && strings.Contains(tx.Statement.SQL.String(), "FOR UPDATE") && fired.CompareAndSwap(false, true) {
+		if armed.Load() && tx.Statement.Table == table && tx.Error == nil && rowLockSQL.MatchString(tx.Statement.SQL.String()) && fired.CompareAndSwap(false, true) {
 			during()
 		}
 	}); err != nil {

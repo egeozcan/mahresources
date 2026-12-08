@@ -7,7 +7,7 @@
  */
 import { test, expect } from '../../fixtures/base.fixture';
 import { confirmDialog, dismissConfirm } from '../../helpers/confirm-dialog';
-import { overflowingBoxes } from '../../helpers/relations-ux';
+import { overflowingBoxes, expectActionable } from '../../helpers/relations-ux';
 
 const LONG = 'W'.repeat(192);
 
@@ -48,6 +48,17 @@ test.describe('Long names stay inside their containers', () => {
         if (!(await panel.evaluate((el) => (el as HTMLDetailsElement).open))) await panel.locator('> summary').click();
       }
       await expect(page.locator(subject).first(), `${name}: the surface under test is on the page`).toBeVisible();
+      if (name === 'relation detail') {
+        // The Type pill and the reverse sentence live in the sidebar, which is a closed disclosure at 320px.
+        const disclosure = page.locator('#sidebar-disclosure');
+        if (!(await disclosure.evaluate((el) => (el as HTMLDetailsElement).open))) await disclosure.locator('> summary').click();
+        const typeBlock = page.locator('h2.sidebar-group-title', { hasText: /^\s*Type\s*$/ }).locator('xpath=..');
+        const reverseBlock = page.locator('h2.sidebar-group-title', { hasText: /^\s*Reverse row\s*$/ }).locator('xpath=..');
+        await expect(typeBlock.locator('a.card-badge--relation')).toBeVisible();
+        await expect(reverseBlock.locator('.relation-line')).toBeVisible();
+        await expectActionable(typeBlock.locator('a.card-badge--relation'));
+        await expectActionable(reverseBlock.getByRole('link', { name: 'Open reverse relation' }));
+      }
       expect(await overflowingBoxes(page)).toEqual([]);
     });
   }

@@ -33,7 +33,7 @@ func holdAfterRowLockOf(t *testing.T, ctx *MahresourcesContext, table string, du
 		if strings.HasPrefix(sql, `SELECT "id","back_relation_id" FROM "`+table+`"`) {
 			probes.Add(1)
 		}
-		if strings.Contains(sql, "FOR UPDATE") && fired.CompareAndSwap(false, true) {
+		if rowLockSQL.MatchString(sql) && fired.CompareAndSwap(false, true) {
 			during()
 		}
 	}); err != nil {

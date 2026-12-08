@@ -49,14 +49,32 @@ func (ctx *MahresourcesContext) relationInScope(relation *models.GroupRelation) 
 	return visible[*relation.FromGroupId] && visible[*relation.ToGroupId]
 }
 
+// Lock strengths for relation type rows. The two are not interchangeable.
+//
+// The relation edge tables reference relation_types by foreign key, so inserting
+// an edge (AddRelation, and its mirror edge) takes FOR KEY SHARE on the referenced
+// type row. FOR UPDATE conflicts with it; FOR NO KEY UPDATE does not. A writer that
+// rewrites no key column of a row (a type or relation edit: id never changes; a
+// back-pointer clear: back_relation_id is no unique key) must therefore lock with
+// NO KEY UPDATE, or it makes a create's mirror insert wait on it while the create
+// holds the row the edit queues for next, a 40P01 cycle between two valid writes.
+// NO KEY UPDATE still conflicts with another edit's NO KEY UPDATE, with FOR UPDATE
+// and with DELETE, so edits still serialise against each other and against deletes.
+// FOR UPDATE stays for a row that is being deleted.
+const (
+	relationRowLockDelete = "UPDATE"        // FOR UPDATE: the row is deleted
+	relationRowLockEdit   = "NO KEY UPDATE" // FOR NO KEY UPDATE: a non-key column is written
+)
+
 // lockedFirst reads the row with id into dst inside tx. On Postgres the read locks
-// the row (FOR UPDATE) until the transaction ends, so a competing writer waits for
+// the row (FOR NO KEY UPDATE: the edits that call it rewrite no key column, see
+// relationRowLockEdit) until the transaction ends, so a competing writer waits for
 // the edit's Save instead of being overwritten by it, and a delete waits too. SQLite
 // serialises write transactions already and rejects the clause.
 func lockedFirst(tx *gorm.DB, dst any, id uint) error {
 	read := tx
 	if tx.Dialector.Name() == "postgres" {
-		read = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		read = tx.Clauses(clause.Locking{Strength: relationRowLockEdit})
 	}
 	return read.First(dst, id).Error
 }
@@ -66,37 +84,67 @@ func lockedFirst(tx *gorm.DB, dst any, id uint) error {
 // the transaction holds the wrong set of locks and is rerun from its first read.
 var errRelationTypeLinksMoved = errors.New("relation type links changed while locking")
 
-// lockRelationTypeRows takes FOR UPDATE on the given relation type rows in
-// ascending id order (duplicates and zero ids skipped), one row at a time. Every
-// writer that touches the edges of a type and the type rows around it (a type
-// edit, a type delete, the category-delete cascade) takes its type-row locks here,
-// before the first edge statement, so two of them that share a type row queue on
-// the lowest shared id instead of each holding the row the other needs next: the
-// edit used to hold a type row and wait on edges the delete had already locked,
-// while the delete held those edges and waited on the type row (40P01). A row that
-// no longer exists is skipped. SQLite serialises write transactions and rejects
-// the clause.
-func lockRelationTypeRows(tx *gorm.DB, ids ...uint) error {
+// relationTypeLockBatch bounds how many type rows one locking statement takes, so
+// a category with thousands of types costs a handful of round trips, not one each,
+// and stays far below the driver's bind parameter limit.
+const relationTypeLockBatch = 200
+
+// lockRelationTypeRows takes the given lock strength on the relation type rows
+// (see relationRowLockEdit and relationRowLockDelete); it is
+// lockRelationTypeRowsMixed with nothing deleted.
+func lockRelationTypeRows(tx *gorm.DB, strength string, ids ...uint) error {
+	return lockRelationTypeRowsMixed(tx, nil, strength, ids...)
+}
+
+// lockRelationTypeRowsMixed locks relation type rows in ascending id order:
+// FOR UPDATE on deleting (rows the caller deletes) and FOR <strength> on the
+// rest (rows it only reads or rewrites a non-key column of). A row in both is
+// deleted. Duplicates and zero ids are skipped, and a row that no longer exists is
+// skipped. Every writer that touches the edges of a type and the type rows around
+// it (a type edit, a type delete, the category-delete cascade) takes its type-row
+// locks here, before the first edge statement, so two of them that share a type
+// row queue on the lowest shared id instead of each holding the row the other
+// needs next: the edit used to hold a type row and wait on edges the delete had
+// already locked, while the delete held those edges and waited on the type row
+// (40P01).
+//
+// The ids are taken in batches of relationTypeLockBatch, each a single
+// SELECT id ... WHERE id IN ? ORDER BY id FOR ... (Postgres locks the rows of an
+// ordered select in that order), runs of one strength together, ascending across
+// batches. Mixing strengths never reorders the ids: the global order is by id and
+// a batch ends where the strength changes. SQLite serialises write transactions
+// and rejects the clause.
+func lockRelationTypeRowsMixed(tx *gorm.DB, deleting []uint, strength string, ids ...uint) error {
 	if tx.Dialector.Name() != "postgres" {
 		return nil
 	}
-	set := make(map[uint]struct{}, len(ids))
+	strengthOf := make(map[uint]string, len(ids)+len(deleting))
 	for _, id := range ids {
 		if id != 0 {
-			set[id] = struct{}{}
+			strengthOf[id] = strength
 		}
 	}
-	ordered := make([]uint, 0, len(set))
-	for id := range set {
+	for _, id := range deleting {
+		if id != 0 {
+			strengthOf[id] = relationRowLockDelete
+		}
+	}
+	ordered := make([]uint, 0, len(strengthOf))
+	for id := range strengthOf {
 		ordered = append(ordered, id)
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
-	for _, id := range ordered {
+	for start := 0; start < len(ordered); {
+		end := start + 1
+		for end < len(ordered) && end-start < relationTypeLockBatch && strengthOf[ordered[end]] == strengthOf[ordered[start]] {
+			end++
+		}
 		var locked []uint
-		if err := tx.Model(&models.GroupRelationType{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", id).Pluck("id", &locked).Error; err != nil {
+		if err := tx.Model(&models.GroupRelationType{}).Clauses(clause.Locking{Strength: strengthOf[ordered[start]]}).
+			Where("id IN ?", ordered[start:end]).Order("id").Pluck("id", &locked).Error; err != nil {
 			return err
 		}
+		start = end
 	}
 	return nil
 }
@@ -206,9 +254,11 @@ func (ctx *MahresourcesContext) AddRelation(fromGroupId, toGroupId, relationType
 	}
 
 	var relation models.GroupRelation
-	// Retried on the residue the write-first order does not remove; a failed attempt
-	// rolled back, so each one starts from fresh rows.
-	err := retryOnLockContention(relationWriteAttempts, func() error {
+	// Retried on the residue the write-first order does not remove, and on a 40P01
+	// Postgres chose this create as the victim of (backstop: the type writers lock
+	// with FOR NO KEY UPDATE precisely so a valid create is not one); a failed
+	// attempt rolled back, so each one starts from fresh rows.
+	err := retryRelationTypeWrite(func() error {
 		relation = models.GroupRelation{
 			FromGroupId:    &fromGroupId,
 			ToGroupId:      &toGroupId,
@@ -514,7 +564,7 @@ func (ctx *MahresourcesContext) EditRelationTypeWithOptions(query *query_models.
 			if err := tx.Select("id", "back_relation_id").First(&probe, query.Id).Error; err != nil {
 				return err
 			}
-			if err := lockRelationTypeRows(tx, probe.ID, derefID(probe.BackRelationId)); err != nil {
+			if err := lockRelationTypeRows(tx, relationRowLockEdit, probe.ID, derefID(probe.BackRelationId)); err != nil {
 				return err
 			}
 			if err := lockedFirst(tx, &relationType, query.Id); err != nil {
@@ -866,7 +916,7 @@ func (ctx *MahresourcesContext) DeleteRelationshipType(relationshipTypeId uint) 
 				Pluck("id", &referencing).Error; err != nil {
 				return err
 			}
-			if err := lockRelationTypeRows(tx, append([]uint{relationshipTypeId, derefID(relationType.BackRelationId)}, referencing...)...); err != nil {
+			if err := lockRelationTypeRowsMixed(tx, []uint{relationshipTypeId}, relationRowLockEdit, append([]uint{derefID(relationType.BackRelationId)}, referencing...)...); err != nil {
 				return err
 			}
 			var locked models.GroupRelationType

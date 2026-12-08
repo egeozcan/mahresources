@@ -140,12 +140,13 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 
 		var relation *models.GroupRelation
 		var err error
+		var opts query_models.RelationEditOptions
 
 		if editor.Id != 0 {
 			// The writer applies these to the row it reads under its own lock. Only
 			// an HTML form (no sentFields) that posted an empty Name clears the
 			// name; JSON keeps it whether Name is omitted, null or "".
-			opts := query_models.RelationEditOptions{
+			opts = query_models.RelationEditOptions{
 				KeepDescription: editor.Description == "" && !fieldWasSent(sentFields, request, "Description"),
 				ClearName:       sentFields == nil && editor.Name == "" && formHasField(request, "Name"),
 			}
@@ -162,13 +163,17 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 				// still returns to the page the user came from.
 				var backUrl string
 				if editor.Id != 0 {
-					// A field the request did not send stays out of the URL, so the
-					// retry form shows its saved value instead of a blank.
+					// What the writer would not have written stays out of the URL, so the
+					// retry form shows the saved value instead of a blank that saving
+					// would then store. The name is written when non-empty, or cleared
+					// (ClearName: an HTML form that posted it empty); a JSON "" or null
+					// keeps it, so it is not echoed. The description is written exactly
+					// when KeepDescription is false.
 					backUrl = fmt.Sprintf("/relation/edit?id=%v", editor.Id)
-					if editor.Name != "" || fieldWasSent(sentFields, request, "Name") {
+					if editor.Name != "" || opts.ClearName {
 						backUrl += "&Name=" + url.QueryEscape(editor.Name)
 					}
-					if editor.Description != "" || fieldWasSent(sentFields, request, "Description") {
+					if !opts.KeepDescription {
 						backUrl += "&Description=" + url.QueryEscape(editor.Description)
 					}
 					backUrl += "&Error=" + url.QueryEscape(err.Error())

@@ -313,7 +313,7 @@ func (ctx *MahresourcesContext) DeleteCategory(categoryId uint) error {
 				Pluck("id", &referencing).Error; err != nil {
 				return err
 			}
-			if err := lockRelationTypeRows(tx, append(append([]uint{}, relTypeIDs...), referencing...)...); err != nil {
+			if err := lockRelationTypeRowsMixed(tx, relTypeIDs, relationRowLockEdit, referencing...); err != nil {
 				return err
 			}
 			// Delete GroupRelation records whose RelationTypeId references these types

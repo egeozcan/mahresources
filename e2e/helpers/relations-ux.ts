@@ -161,6 +161,17 @@ export async function setShowDescriptions(page: Page, show: boolean): Promise<vo
   }, show);
 }
 
+/** Save "Show Descriptions: off" on the server, as the Settings page does; the next page load reads it. */
+export async function saveShowDescriptionsOff(page: Page): Promise<void> {
+  const res = await page.request.put('/v1/account/settings/uiSettings', { data: { value: { showDescriptions: false } } });
+  expect(res.ok()).toBe(true);
+}
+
+/** Forget the saved settings so later specs start from the defaults. */
+export async function clearSavedSettings(page: Page): Promise<void> {
+  await page.request.delete('/v1/account/settings/uiSettings');
+}
+
 /**
  * Every visible box fits inside its own container, not just the document. The
  * site clips overflow-x on the page, so a document-width assertion passes even

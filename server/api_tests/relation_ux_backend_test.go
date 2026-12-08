@@ -170,6 +170,63 @@ func TestRelationEditFailureReturnsToTheEditFormWithTheTypedValues(t *testing.T)
 	}
 }
 
+// R6-30: a JSON edit whose Name is "" or null keeps the saved name. If that request
+// accepts HTML and the write fails, the redirect must not carry Name=, or the edit
+// form shows a blank and saving it clears the name the request meant to keep.
+func TestRelationJSONEditFailureRetryKeepsTheSavedName(t *testing.T) {
+	for _, nameJSON := range []string{`""`, `null`} {
+		t.Run(nameJSON, func(t *testing.T) {
+			tc := SetupTestEnv(t)
+			w := buildRelUX(t, tc)
+			fired := failNextRelationUpdate(t, tc.DB)
+
+			body := fmt.Sprintf(`{"ID":%d,"Name":%s,"Description":"typed description"}`, w.forward.ID, nameJSON)
+			req, _ := http.NewRequest(http.MethodPost, "/v1/relation", strings.NewReader(body))
+			req.Header.Set("Accept", browserAccept)
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			tc.Router.ServeHTTP(rr, req)
+			if !fired.Load() {
+				t.Fatal("the forced update failure never fired: the test would pass for the wrong reason")
+			}
+			if rr.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303", rr.Code)
+			}
+			location := rr.Header().Get("Location")
+			loc, err := url.Parse(location)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loc.Query().Has("Name") {
+				t.Errorf("the retry URL carries Name= for a request that kept the name: %s", location)
+			}
+			if loc.Query().Get("Description") != "typed description" {
+				t.Errorf("the retry URL lost the description that was to be written: %s", location)
+			}
+
+			// The edit form shows the saved name; submitting it as a browser would
+			// stores that name, it does not clear it.
+			page := tc.requestWithAccept(http.MethodGet, location, browserAccept, "")
+			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Since 2021") {
+				t.Fatalf("the retry form does not show the saved name (status %d)", page.Code)
+			}
+			code, _, _ := postForm(tc, "/v1/relation", browserAccept, url.Values{
+				"ID": {fmt.Sprint(w.forward.ID)}, "Name": {"Since 2021"}, "Description": {loc.Query().Get("Description")},
+			})
+			if code != http.StatusSeeOther && code != http.StatusOK {
+				t.Fatalf("resubmitting the form = %d", code)
+			}
+			var stored models.GroupRelation
+			if err := tc.DB.First(&stored, w.forward.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.Name != "Since 2021" || stored.Description != "typed description" {
+				t.Errorf("stored name %q description %q, want the kept name and the typed description", stored.Name, stored.Description)
+			}
+		})
+	}
+}
+
 func TestRelationCreateFailureKeepsTodaysURLAndAddsASafeRedirect(t *testing.T) {
 	tc := SetupTestEnv(t)
 	w := buildRelUX(t, tc)
