@@ -69,6 +69,8 @@ export const DYNAMIC_PAGES = [
   // Display pages
   { path: '/note?id={noteId}', name: 'Note detail', requiredData: ['noteId'] },
   { path: '/group?id={groupId}', name: 'Group detail', requiredData: ['groupId'] },
+  // A group with outgoing, incoming and a paired relation: the Relations panel's rows.
+  { path: '/group?id={relationHubId}', name: 'Group detail with relation rows', requiredData: ['relationHubId'] },
   { path: '/tag?id={tagId}', name: 'Tag detail', requiredData: ['tagId'] },
   { path: '/category?id={categoryId}', name: 'Category detail', requiredData: ['categoryId'] },
   { path: '/query?id={queryId}', name: 'Query detail', requiredData: ['queryId'] },
@@ -196,6 +198,8 @@ export interface A11yTestData {
   noteId: number;
   queryId: number;
   relationId: number;
+  /** A group with an outgoing, an incoming and a paired relation (the group page's relation rows). */
+  relationHubId: number;
   userId: number;
 }
 
@@ -216,6 +220,7 @@ export function buildPath(pathTemplate: string, data: Partial<A11yTestData>): st
     '{noteId}': 'noteId',
     '{queryId}': 'queryId',
     '{relationId}': 'relationId',
+    '{relationHubId}': 'relationHubId',
     '{userId}': 'userId',
   };
 

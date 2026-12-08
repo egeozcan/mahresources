@@ -1014,6 +1014,9 @@ export class ApiClient {
     if (options.CustomSummary !== undefined) formData.append('CustomSummary', options.CustomSummary);
     if (options.CustomAvatar !== undefined) formData.append('CustomAvatar', options.CustomAvatar);
     if (options.MetaSchema !== undefined) formData.append('MetaSchema', options.MetaSchema);
+    if (options.SectionConfig !== undefined) formData.append('SectionConfig', options.SectionConfig);
+    if (options.CustomCSS !== undefined) formData.append('CustomCSS', options.CustomCSS);
+    if (options.CustomPanelSummary !== undefined) formData.append('CustomPanelSummary', options.CustomPanelSummary);
 
     return this.postRetry<Category>(`${this.baseUrl}/v1/category`, {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

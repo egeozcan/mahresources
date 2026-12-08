@@ -2,6 +2,7 @@ package api_tests
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -475,6 +476,20 @@ func TestRelationPairHalvesRenderInTheSameOrder(t *testing.T) {
 			if len(cards) < 2 {
 				t.Fatalf("%s: expected two group cards, got %d", page, len(cards))
 			}
+			if page != "/relations" {
+				// The detail page's From and To cards carry no relation badge (the
+				// sentence above them has the type), and From comes first.
+				for i := 0; i < 2; i++ {
+					if strings.Contains(cards[i], "card-badge--relation") {
+						t.Errorf("%s: card %d still carries a relation badge", page, i)
+					}
+				}
+				from, to := strings.Index(body, ">From Group<"), strings.Index(body, ">To Group<")
+				if from < 0 || to < 0 || from > to {
+					t.Errorf("%s: the From card must precede the To card (from=%d to=%d)", page, from, to)
+				}
+				return
+			}
 			order := make([]bool, 2)
 			for i := 0; i < 2; i++ {
 				badge := strings.Index(cards[i], "card-badge--relation")
@@ -540,15 +555,27 @@ func sectionAfter(body, marker string) string {
 }
 
 // confirmMessageFor returns the decoded confirm text of the first <form> whose
-// open tag contains marker. Pongo2's escapejs writes ' and ? as ' / ?,
-// so a raw substring assertion would be about the escaping table rather than
-// about the sentence a reader is shown.
+// open tag contains marker. A literal confirm (the title-bar delete and the
+// relation rows) carries it in data-confirm-message, HTML-escaped, and the text
+// is read after HTML decoding, as the browser's dataset would. The other forms
+// carry a JS string in the x-data expression; Pongo2's escapejs writes ' and ?
+// as \u0027 / \u003F, so a raw substring assertion would be about the escaping
+// table rather than about the sentence a reader is shown.
 func confirmMessageFor(t *testing.T, body, marker string) string {
 	t.Helper()
 	const open = "confirmAction({ message: '"
+	const literal = `data-confirm-message="`
 	for _, tag := range openTagsWithin(body, "form") {
 		if !strings.Contains(tag, marker) {
 			continue
+		}
+		if k := strings.Index(tag, literal); k >= 0 {
+			rest := tag[k+len(literal):]
+			end := strings.Index(rest, `"`)
+			if end < 0 {
+				t.Fatalf("unterminated data-confirm-message in: %s", tag)
+			}
+			return html.UnescapeString(rest[:end])
 		}
 		i := strings.Index(tag, open)
 		if i < 0 {

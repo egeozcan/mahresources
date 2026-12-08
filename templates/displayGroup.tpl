@@ -71,17 +71,7 @@
     {% endwith %}
 
     {% if sc.Relations.State != "off" %}
-    <details class="detail-collapsible mb-6"{% if sc.Relations.State == "open" %} open{% elif sc.Relations.State == "collapsed" %}{% elif group.Relationships || group.BackRelations %} open{% endif %}>
-        <summary>Relations</summary>
-        <div class="detail-panel-body">
-            {% if sc.Relations.ForwardRelations %}
-            {% include "/partials/seeAll.tpl" with entities=group.Relationships subtitle="Relations" formID=group.ID formAction="/relations" formParamName="FromGroupId" addAction="/relation/new" templateName="relation" %}
-            {% endif %}
-            {% if sc.Relations.ReverseRelations %}
-            {% include "/partials/seeAll.tpl" with entities=group.BackRelations subtitle="Reverse Relations" formID=group.ID formAction="/relations" formParamName="ToGroupId" addAction="/relation/new" templateName="relation_reverse" %}
-            {% endif %}
-        </div>
-    </details>
+    {% include "/partials/groupRelations.tpl" %}
     {% endif %}
     {# CustomDetailFooter: the per-group counterpart of the group_detail_after plugin slot below it. Entity-bound, so [meta]/[property] resolve against this group. #}
     <div x-data="{ entity: {{ group|json }} }">

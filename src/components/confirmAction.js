@@ -57,6 +57,12 @@ export function confirmAction(options = {}) {
         // sure?" with nothing selected is a scare with no action behind it, and
         // accepting it navigated the page to a raw API URL.
         requireSelection = null,
+        // The message is the exact text to show: read from `data-confirm-message`
+        // like any attribute-carried message, but never run through
+        // resolvePlaceholders. A relation or tag Name may legitimately contain
+        // "{count}", and a literal confirm must print it as written. An empty
+        // attribute keeps the default message.
+        literal = false,
     } = typeof options === 'string' ? { message: options } : (options || {});
 
     const selectionGuard = requireSelection
@@ -110,6 +116,7 @@ export function confirmAction(options = {}) {
         },
         /** The message a reader is actually shown, with the numbers filled in. */
         confirmMessage(form) {
+            if (literal) return this.message;
             return resolvePlaceholders(this.message, form || this._formEl);
         },
         events: {

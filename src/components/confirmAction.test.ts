@@ -212,4 +212,29 @@ describe('confirmAction message handling', () => {
         await c.events['@submit'].call(c, submitEvent(form));
         expect(confirmSpy).toHaveBeenCalledWith('from the argument');
     });
+
+    test('literal: a {count} or an emoji in data-confirm-message is shown exactly as written', async () => {
+        const form = fakeForm({ confirmMessage: 'Delete "Q{count} {s} {winner} \u{1F389}"?' });
+        setSelectionSize(4);
+        const c = mountOn(confirmAction({ literal: true }), form);
+        await c.events['@submit'].call(c, submitEvent(form));
+        expect(confirmSpy).toHaveBeenCalledWith('Delete "Q{count} {s} {winner} \u{1F389}"?');
+    });
+
+    test('positive control: without literal the same attribute is resolved against the selection', async () => {
+        const form = fakeForm({ confirmMessage: 'Delete {count} item{s}?' });
+        setSelectionSize(4);
+        const c = mountOn(confirmAction(), form);
+        await c.events['@submit'].call(c, submitEvent(form));
+        expect(confirmSpy).toHaveBeenCalledWith('Delete 4 items?');
+    });
+
+    test('literal with an empty or missing attribute keeps the default message', async () => {
+        for (const dataset of [{}, { confirmMessage: '' }]) {
+            const form = fakeForm(dataset);
+            const c = mountOn(confirmAction({ literal: true }), form);
+            await c.events['@submit'].call(c, submitEvent(form));
+            expect(confirmSpy).toHaveBeenLastCalledWith('Are you sure you want to delete?');
+        }
+    });
 });

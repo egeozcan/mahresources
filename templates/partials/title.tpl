@@ -77,7 +77,7 @@
         </a>
         {% endif %}
         {% if deleteAction %}
-            {% include "/partials/form/deleteButton.tpl" with action=deleteAction.Url text=deleteAction.Name id=deleteAction.ID confirmMessage=deleteAction.Confirm %}
+            {% include "/partials/form/deleteButton.tpl" with action=deleteAction.Url text=deleteAction.Name id=deleteAction.ID confirmMessage=deleteAction.Confirm confirmLiteral=true %}
         {% endif %}
     </div>
 </section>

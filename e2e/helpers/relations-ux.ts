@@ -1,0 +1,127 @@
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import type { ApiClient } from './api-client';
+
+/**
+ * The seed the relations UX specs share: Alice's page from the plan.
+ *
+ *   Alice (Person) works at Acme (Company), paired with "employs"
+ *   Alice contributes to Orion (Project), paired with "has contributor"
+ *   Alice knows Bob (Person), one-way
+ *   Cara (Person) knows Alice, one-way
+ *
+ * Alice's page: Outgoing 3, Incoming 1 (two incoming rows are folded into their
+ * outgoing pairs), count 4.
+ */
+export interface AliceSeed {
+  /** A short unique tag in the category names (long tags make rows wrap and distort the layout checks). */
+  stamp: string;
+  person: number;
+  company: number;
+  project: number;
+  alice: number;
+  bob: number;
+  cara: number;
+  acme: number;
+  orion: number;
+  names: { alice: string; bob: string; cara: string; acme: string; orion: string };
+  types: { worksAt: string; employs: string; contributesTo: string; hasContributor: string; knows: string };
+  rel: { worksAt: number; contributes: number; knowsBob: number; caraKnows: number };
+}
+
+export async function seedAlice(apiClient: ApiClient): Promise<AliceSeed> {
+  const stamp = Math.random().toString(36).slice(2, 6);
+  const person = (await apiClient.createCategory(`RUX Person ${stamp}`)).ID;
+  const company = (await apiClient.createCategory(`RUX Company ${stamp}`)).ID;
+  const project = (await apiClient.createCategory(`RUX Project ${stamp}`)).ID;
+  const names = {
+    alice: 'Alice Moreau',
+    bob: 'Bob Tanaka',
+    cara: 'Cara Lindqvist',
+    acme: 'Acme Robotics',
+    orion: 'Project Orion',
+  };
+  const types = {
+    worksAt: 'works at',
+    employs: 'employs',
+    contributesTo: 'contributes to',
+    hasContributor: 'has contributor',
+    knows: 'knows',
+  };
+  const alice = (await apiClient.createGroup({ name: names.alice, categoryId: person })).ID;
+  const bob = (await apiClient.createGroup({ name: names.bob, categoryId: person })).ID;
+  const cara = (await apiClient.createGroup({ name: names.cara, categoryId: person })).ID;
+  const acme = (await apiClient.createGroup({ name: names.acme, categoryId: company })).ID;
+  const orion = (await apiClient.createGroup({ name: names.orion, categoryId: project })).ID;
+
+  const worksAt = await apiClient.createRelationType({ name: types.worksAt, fromCategoryId: person, toCategoryId: company, reverseName: types.employs });
+  const contributesTo = await apiClient.createRelationType({ name: types.contributesTo, fromCategoryId: person, toCategoryId: project, reverseName: types.hasContributor });
+  const knows = await apiClient.createRelationType({ name: types.knows, fromCategoryId: person, toCategoryId: person });
+
+  const r1 = await apiClient.createRelation({ fromGroupId: alice, toGroupId: acme, relationTypeId: worksAt.ID, description: 'Since 2021, robotics division' });
+  const r2 = await apiClient.createRelation({ fromGroupId: alice, toGroupId: orion, relationTypeId: contributesTo.ID });
+  const r3 = await apiClient.createRelation({ fromGroupId: alice, toGroupId: bob, relationTypeId: knows.ID });
+  const r4 = await apiClient.createRelation({ fromGroupId: cara, toGroupId: alice, relationTypeId: knows.ID, name: 'College friends', description: 'Met at KTH' });
+  return {
+    stamp, person, company, project, alice, bob, cara, acme, orion, names, types,
+    rel: { worksAt: r1.ID, contributes: r2.ID, knowsBob: r3.ID, caraKnows: r4.ID },
+  };
+}
+
+/** The reverse row of a relation: the row with its endpoints swapped (found through the list API). */
+export async function reverseRowId(request: APIRequestContext, fromGroupId: number, toGroupId: number): Promise<number> {
+  const res = await request.get(`/relations.json?FromGroupId=${toGroupId}&ToGroupId=${fromGroupId}`);
+  const rows = ((await res.json()).relations ?? []) as Array<{ ID: number }>;
+  expect(rows.length, 'the reverse row exists').toBeGreaterThan(0);
+  return rows[0].ID;
+}
+
+export async function editRelationText(request: APIRequestContext, id: number, fields: { name?: string; description?: string }): Promise<void> {
+  if (fields.name !== undefined) {
+    const r = await request.post(`/v1/relation/editName?id=${id}`, { form: { name: fields.name } });
+    expect(r.ok()).toBe(true);
+  }
+  if (fields.description !== undefined) {
+    const r = await request.post(`/v1/relation/editDescription?id=${id}`, { form: { description: fields.description } });
+    expect(r.ok()).toBe(true);
+  }
+}
+
+export async function setSectionConfig(apiClient: ApiClient, categoryId: number, name: string, relations: Record<string, unknown>): Promise<void> {
+  await apiClient.updateCategory(categoryId, { name, SectionConfig: JSON.stringify({ relations }) });
+}
+
+/** The group page's Relations details, opened. */
+export function relationsPanel(page: Page): Locator {
+  return page.locator('details#relations');
+}
+
+export function relationRow(page: Page, id: number): Locator {
+  return page.locator(`li#relation-${id}`);
+}
+
+export function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The text a reader sees on a control: an input's value, or an element's text without its sr-only parts. */
+export async function visibleText(control: Locator): Promise<string> {
+  return control.evaluate((el) => {
+    if (el instanceof HTMLInputElement) return el.value.trim();
+    const clone = el.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.sr-only, [aria-hidden="true"]').forEach((n) => n.remove());
+    return (clone.textContent ?? '').replace(/\s+/g, ' ').trim();
+  });
+}
+
+/** Assert every given control's accessible name starts with its visible text (WCAG 2.5.3). */
+export async function expectNamesStartWithVisibleText(controls: Locator): Promise<number> {
+  const n = await controls.count();
+  for (let i = 0; i < n; i++) {
+    const c = controls.nth(i);
+    const text = await visibleText(c);
+    expect(text, `control ${i} has visible text`).not.toBe('');
+    await expect(c).toHaveAccessibleName(new RegExp('^' + escapeRe(text)));
+  }
+  return n;
+}
