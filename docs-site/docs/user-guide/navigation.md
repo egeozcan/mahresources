@@ -252,6 +252,7 @@ Navigation and page layout share one breakpoint, 900px.
 | Z / X / C / V / B | Switch to QUICK 1 / QUICK 2 / QUICK 3 / QUICK 4 / RECENT tab (requires the Edit Tags panel open) |
 | R | Apply the previous image's tags (requires the Edit Tags panel open) |
 | U or Cmd/Ctrl + Z | Undo the last tag change |
+| S | Save the video frame on screen as a new image (videos only; while a tag collection is open, S picks one of its tags instead) |
 | 0 | Focus tag editor |
 | Escape | Close lightbox |
 | Browser Back (button, Alt + Left, Cmd + [, mouse back button, phone back gesture) | Close lightbox and stay on the page |
@@ -299,6 +300,7 @@ Click any image or media preview to open the lightbox viewer.
 - **Pan** - Drag or swipe to move around a zoomed image.
 - **Info Panel** - View resource details (size, dimensions, type, timestamps, owner, category, counts, hash, and more) in a side panel without leaving the lightbox. Name and description are inline editable directly in the panel.
 - **Video** - Play video files directly in the viewer.
+- **Save Frame** - On a video, the **Save frame** button (or S) saves the frame on screen, paused or playing, as a new PNG resource named after the video and the timestamp, for example `Beach walk (frame 1:23.457)`. It takes the video's owner, tags, resource category and the groups you can see. A card at the top of the viewer shows the captured frame with an **Open** link to the new resource. Saving the same frame twice links to the first copy instead of creating a duplicate. The video is not changed.
 - **Fullscreen** - Enter fullscreen mode to hide all other UI.
 - **Touch** - Pinch-to-zoom, swipe to navigate, two-finger pan.
 - **Close** - Press Escape or click outside the image.

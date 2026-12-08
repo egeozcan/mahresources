@@ -16,3 +16,9 @@ so a single copy serves both the Go tests and the Playwright suite.
 The `sample-image-*.png`, `sample-document.txt`, and other fixtures in this
 directory are generated or trivially authored for the test suite and carry no
 third-party licensing obligations.
+
+## sample-video-vp9.webm
+
+Generated with `ffmpeg -f lavfi -i "testsrc2=size=320x180:rate=25:duration=3" -c:v libvpx-vp9`.
+VP9 rather than H.264 because Playwright's Chromium ships without proprietary
+codecs, so the MP4 above never decodes a frame there.

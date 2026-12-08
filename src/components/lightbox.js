@@ -6,6 +6,7 @@ import { editPanelState, editPanelMethods } from './lightbox/editPanel.js';
 import { quickTagPanelState, quickTagPanelMethods } from './lightbox/quickTagPanel.js';
 import { versionPanelState, versionPanelMethods } from './lightbox/versionPanel.js';
 import { cropPanelState, cropPanelMethods } from './lightbox/cropPanel.js';
+import { frameCaptureState, frameCaptureMethods } from './lightbox/frameCapture.js';
 
 /**
  * Register the lightbox Alpine store
@@ -20,6 +21,7 @@ export function registerLightboxStore(Alpine) {
     ...editPanelState,
     ...quickTagPanelState,
     ...cropPanelState,
+    ...frameCaptureState,
     ...versionPanelState,
 
     // Live region for screen reader announcements
@@ -133,6 +135,7 @@ export function registerLightboxStore(Alpine) {
     ...editPanelMethods,
     ...quickTagPanelMethods,
     ...cropPanelMethods,
+    ...frameCaptureMethods,
     ...versionPanelMethods,
   });
 }
