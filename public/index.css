@@ -2254,19 +2254,6 @@ html {
     order: 3;
 }
 
-/* The "Find duplicates" panel opens in the flow of the bar, on its own line
-   under the buttons like the other editor forms (order 3, full width up to
-   20rem), instead of floating over the list. Floating, it sat on top of the
-   first card's select checkbox, which left that 24px target partly covered
-   (WCAG 2.5.8) whenever the button's position put the panel's edge across it.
-   The anchor stops being a box so the button stays a direct flex item. */
-.bulk-editors .bulk-reduction-anchor { display: contents; }
-.bulk-editors .bulk-reduction-panel {
-    order: 3;
-    flex-basis: 100%;
-    max-width: 20rem;
-}
-
 .bulk-editors form.active {
     flex-basis: 100%;
 }
