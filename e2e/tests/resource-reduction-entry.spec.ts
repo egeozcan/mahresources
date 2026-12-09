@@ -316,6 +316,19 @@ test.describe('Resource Reduction entry points', () => {
       await expect(page.getByText('Otherwise a better copy elsewhere in your library may be kept instead.')).toBeVisible();
       await expect(page.getByTestId('bulk-reduction-compute-now')).toBeChecked();
       await checkA11y();
+      // WCAG 2.2 SC 2.5.8, measured rather than left to axe. The bar wraps, so
+      // the panel opens over the first card's selection checkbox, and a 16px
+      // radio beside it fails target-size; axe reported that in some runs and
+      // not others with the page laid out identically.
+      const panelId = await page.getByTestId('bulk-reduction-action').getAttribute('aria-controls');
+      const panel = page.locator(`[id="${panelId}"]`);
+      for (const control of await panel.locator('input[type="radio"], input[type="checkbox"]').all()) {
+        if (!(await control.isVisible())) continue;
+        const box = await control.boundingBox();
+        const name = await control.evaluate(el => el.closest('label')?.textContent?.trim() ?? el.outerHTML);
+        expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(24);
+        expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(24);
+      }
 
       await page.getByTestId('bulk-reduction-name').fill(label);
       await page.getByTestId('bulk-reduction-submit').click();

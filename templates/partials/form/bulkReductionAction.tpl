@@ -26,7 +26,7 @@
         <p class="mb-2 text-xs text-stone-600">Nothing is removed until you review and apply.</p>
         {% if reductionOwnerId %}
         <label class="flex items-center gap-2 mb-2 text-sm text-stone-700">
-            <input type="checkbox" x-model="includeDescendants" class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
+            <input type="checkbox" x-model="includeDescendants" class="reduction-control rounded border-stone-300 text-amber-700 focus:ring-amber-600">
             Include resources from all subgroups
         </label>
         <p class="mb-2 text-xs text-stone-600" x-text="includeDescendants ? 'Includes resources owned by this group and all subgroups.' : 'Includes resources owned directly by this group.'"></p>
@@ -34,11 +34,11 @@
         <fieldset>
             <legend class="sr-only">Find duplicates in {{ noun }}</legend>
             <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="radio" x-model="mode" value="new" class="border-stone-300 text-amber-700 focus:ring-amber-600">
+                <input type="radio" x-model="mode" value="new" class="reduction-control border-stone-300 text-amber-700 focus:ring-amber-600">
                 New Resource Reduction
             </label>
             <label class="flex items-center gap-2 mt-1 text-sm text-stone-700">
-                <input type="radio" x-model="mode" value="existing" class="border-stone-300 text-amber-700 focus:ring-amber-600">
+                <input type="radio" x-model="mode" value="existing" class="reduction-control border-stone-300 text-amber-700 focus:ring-amber-600">
                 Add to existing reduction
             </label>
         </fieldset>
@@ -52,7 +52,7 @@
                 <input type="checkbox" x-model="excludeExternalResources"
                        data-testid="bulk-reduction-exclude-external"
                        aria-describedby="{{ panelId }}-external-hint"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
+                       class="reduction-control rounded border-stone-300 text-amber-700 focus:ring-amber-600">
                 Only keep copies from this selection
             </label>
             <p id="{{ panelId }}-external-hint" class="mt-1 text-xs text-stone-600">
@@ -83,7 +83,7 @@
 
         <label class="flex items-center gap-2 mt-3 text-sm text-stone-700">
             <input type="checkbox" x-model="computeNow" data-testid="bulk-reduction-compute-now"
-                   class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
+                   class="reduction-control rounded border-stone-300 text-amber-700 focus:ring-amber-600">
             Find duplicates now
         </label>
 
