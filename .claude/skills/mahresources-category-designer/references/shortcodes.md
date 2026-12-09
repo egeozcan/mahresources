@@ -326,11 +326,12 @@ Name the target with exactly one source:
 - `type="group|resource|note" id="42"` -- a fixed ID.
 - `type="…" id-path="links.client"` -- an ID stored in this entity's Meta (number or numeric string).
 - `type="…" id-prop="OwnerId"` -- an ID field on this entity.
+- `type="…" id-item="id"` (or `type-item="EntityType" id-item="EntityID"` in a `[relations]` body) -- an ID from the current `[each]` element or `[relations]` entry; `id-item="."` is the element itself. Only at the top level of the loop's item branch; elsewhere it renders `[else]`.
 - `query='type = note AND name = $n ORDER BY created DESC' param-n="Index"` -- first result of an MRQL query (`scope=` and `param-*` apply only here; no `GROUP BY`).
 
 `[else]` renders, against the original entity, when there is no target or the viewer cannot see it. The lookup runs as the viewer and costs one query per render (counted by the page budget, cached for identical lookups), so wrap it in `[lazy]` in `CustomSummary`. It is unavailable on share pages. Inside the block there is no way back to the original entity, an `[item]` from an enclosing `[each]` renders nothing, and the target category's CustomCSS is not loaded.
 
-Reach for it when a template needs fields from a related entity, typically the owner group's status or a Meta-referenced client. Use `[mrql]` instead when you need a list.
+Reach for it when a template needs fields from a related entity, typically the owner group's status or a Meta-referenced client. Use `[relations]` to list linked entities and `[mrql]` for searches and rollups.
 
 ```
 [using rel="owner"]
@@ -342,15 +343,24 @@ Reach for it when a template needs fields from a related entity, typically the o
 
 ### `[relations]`
 
-A group's **typed relations** (GroupRelations) as nested native lists: one list per relation type, in type-name order, each entry a link to the group at the far end with its category in parentheses. `direction="out"` (default) lists edges from this group; `direction="in"` lists edges to it, labelled "Incoming: <type>". A type with a back relation stores the reverse edge as its own relation, so `out` already shows both halves of such a pair; use `in` only for types without one. `type="Depends on"` is an exact, case-sensitive name match across every type of that name (types are unique by name plus from/to categories). `limit` 1–100, default 20.
+**The shortcode for "list the entities linked to this one".** On a resource: its groups and notes. On a note: its groups and resources. On a group: its **typed relations** (GroupRelations) by default, or with `kind="links"` its related groups, resources and notes. Do not use `[mrql]` for this: MRQL relation fields match by name and a template cannot put this entity's ID into a query. Ownership is not a link: the owner is `[using rel="owner"]`, what a group owns is `[mrql]`.
 
-As a block, each relation renders the body (inside its own `<li>`) against **this** group, with top-level `[item]`/`[calc]` reading the edge: `Name`, `Description`, `Type`, `Direction`, `GroupID`, `GroupName`, `GroupCategory`, `GroupURL`, and the far group's `GroupDescription` and `GroupMeta` (e.g. `[item path="GroupMeta.status"]`). `[else]` renders when there are none and has no item binding. `raw="true"` on `[item]` emits unsanitized values, including the far group’s description and Meta. In an `href` write `/group?id=[item path='GroupID']`; the linter warns on a bare `[item]` there.
+`kind`: `typed` (group default), `links` (resource and note default: every link kind it has), or one of `groups`, `resources`, `notes`. A kind the entity lacks (typed on a resource or note, resources on a resource, notes on a note) renders a comment. Output is nested native lists, one run per relation type or link kind (labelled `Groups`, `Resources`, `Notes`), each entry a link to the far entity with its category, resource category or note type in parentheses. `limit` 1–100, default 20, caps all runs together.
 
-Only groups have relations (a comment elsewhere; wrap in `[using rel="owner"]` on a resource or note). Read as the viewer: an edge is listed only when both groups are visible, and hidden edges never count toward `limit`. One page-query budget unit per statement: one per `[relations]`, plus one when there are visible relations and a top-level `[item]` value path or `[calc]` `item` operand refers to `GroupDescription` or `GroupMeta`. Fallback text and references to the current group do not trigger the second query; unavailable lookups spend none. It is fine in `CustomSummary` (50 cards = 50 of the default 200 units). Pair it with SectionConfig `{"relations":{"state":"off"}}` (or `forwardRelations`/`reverseRelations: false`) so the built-in panels do not repeat it. Confined viewers can use MRQL `render=list` cards, not `render=1`. Unavailable on share pages, the entity picker and AI template tools; not allowed inside a `[reload]` face. The incoming index builds concurrently on PostgreSQL and before serving on SQLite.
+`direction="out"` (default) / `"in"` applies to typed relations and a group's related groups ("Incoming: <label>"); other links have no direction. A type with a back relation stores the reverse edge as its own relation, so `out` already shows both halves of such a pair; use `in` only for types without one. `type="Depends on"` (typed only; an error with any other kind) is an exact, case-sensitive name match across every type of that name.
+
+As a block, each entry renders the body (inside its own `<li>`) against **this** entity, with top-level `[item]`/`[calc]` reading the entry: `Kind`, `Type` (relation type or link label), `Name`/`Description` (a typed relation's own; empty on links), `Direction`, `EntityType`, `EntityID`, `EntityName`, `EntityCategory`, `EntityURL`, and the far entity's `EntityDescription` and `EntityMeta` (e.g. `[item path="EntityMeta.status"]`). Group far ends also have `GroupID`, `GroupName`, `GroupCategory`, `GroupURL`, `GroupDescription`, `GroupMeta`. `[else]` renders when there are none and has no item binding. `raw="true"` on `[item]` emits unsanitized values. In an `href` write a path such as `/note?id=[item path='EntityID']`; the linter warns on a bare `[item]` there.
+
+To read the far entity in full (its fields, Meta, own links), wrap the body in `[using type-item="EntityType" id-item="EntityID"]…[/using]`. To nest the default list inside a `[relations]` body, write it as an empty block, `[relations kind="resources"][/relations]`: an inline `[relations]` there takes the outer closing tag.
+
+Read as the viewer: an entry is listed only when the far entity is visible (for typed relations, both groups), and hidden entries never count toward `limit`. One page-query budget unit per kind listed (`links` = 2 on a resource or note, 3 on a group); typed relations add one when there are visible relations and a top-level `[item]`/`[calc]` reads `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta`. In `CustomSummary` a default 50-card page spends 50 units per kind. On a group, pair it with SectionConfig `{"relations":{"state":"off"}}` so the built-in panels do not repeat it. Confined viewers can use MRQL `render=list` cards, not `render=1`. Unavailable on share pages, the entity picker and AI template tools; not allowed inside a `[reload]` face.
 
 ```
+[relations]
+[relations kind="notes" limit="5"]
 [relations type="Depends on" limit="5"]
-[relations direction="in"]<a href="/group?id=[item path='GroupID']">[item path="GroupName"]</a> [item path="GroupMeta.status"][else]None[/relations]
+[relations kind="notes"]<a href="/note?id=[item path='EntityID']">[item path="EntityName"]</a> [item path="EntityMeta.status"][else]None[/relations]
+[relations kind="groups"][using type-item="EntityType" id-item="EntityID"][property path="Name"]: [meta path="status" inline="true"][/using][/relations]
 ```
 
 ### `[inspect]`
@@ -561,7 +571,7 @@ Use this order of preference:
    - `[excerpt]` for a bounded preview of a Description or other long text on cards, instead of `[property path="Description"]`.
 3. `data-views` for presentation widgets.
 4. `meta-editors` for frequent inline edits.
-5. `[using]` for fields of one related entity (owner, Meta-referenced ID); `[mrql]` for related collections and rollups.
+5. `[relations]` to list the entities linked to this one (a resource's groups and notes, a note's groups and resources, a group's relations); `[using]` for fields of one related entity (owner, Meta-referenced ID); `[mrql]` for searches, owned entities and rollups.
 6. `widgets` for group dashboards.
 
 Good combinations:

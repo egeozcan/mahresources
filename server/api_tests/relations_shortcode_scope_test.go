@@ -222,8 +222,8 @@ func TestRelationsShortcode_UnavailableSurfaces(t *testing.T) {
 		t.Errorf("hover card: %q", block)
 	}
 
-	// On a note it is a comment, not an error.
-	nt := &models.NoteType{Name: "Rel notes", CustomHeader: `<i>[relations]</i>`}
+	// On a note, typed relations are a comment, not an error...
+	nt := &models.NoteType{Name: "Rel notes", CustomHeader: `<i>[relations kind="typed"]</i>`}
 	if err := tc.DB.Create(nt).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -231,8 +231,18 @@ func TestRelationsShortcode_UnavailableSurfaces(t *testing.T) {
 	if err := tc.DB.Create(note).Error; err != nil {
 		t.Fatal(err)
 	}
-	if page := getHTML(t, tc, "", fmt.Sprintf("/note?id=%d", note.ID)); !strings.Contains(page, "relations: only groups have relations") {
+	if page := getHTML(t, tc, "", fmt.Sprintf("/note?id=%d", note.ID)); !strings.Contains(page, "relations: only groups have typed relations") {
 		t.Errorf("note page should carry the only-groups comment")
+	}
+	// ...and the default lists the note's links.
+	if err := tc.DB.Model(note).Association("Groups").Append(f.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.DB.Model(nt).Update("custom_header", `<i>[relations]</i>`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if block := relationsBlock(getHTML(t, tc, "", fmt.Sprintf("/note?id=%d", note.ID))); !strings.Contains(block, fmt.Sprintf(`<a href="/group?id=%d">`, f.root.ID)) {
+		t.Errorf("note page should list the note's groups: %q", block)
 	}
 	// ...and [using] switches to a group, where it works.
 	if err := tc.DB.Model(nt).Update("custom_header", `<i>[using rel="owner"][relations][/using]</i>`).Error; err != nil {

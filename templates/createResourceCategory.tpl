@@ -306,13 +306,17 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[relations]</code>
-                        &mdash; a group's typed relations as nested lists, one per relation type, each a link to the group at the far end. Only groups have relations, so here wrap it in [using type="group" …] to list the relations of a group this entity references. As a block, each relation renders the body, where [item] reads <span class="font-mono">Name Type GroupID GroupName GroupCategory GroupMeta.path</span>. One page-query budget unit (two when the body reads GroupMeta or GroupDescription).
+                        &mdash; the entities linked to this resource: its groups and notes, as nested lists with one run per kind, each a link to the entity at the far end. A resource has no typed relations or linked resources; those kinds render a comment. Use it, not [mrql], to list linked entities. As a block, each entry renders the body, where [item] reads <span class="font-mono">Kind Type EntityType EntityID EntityName EntityCategory EntityMeta.path</span>; wrap the body in [using type-item="EntityType" id-item="EntityID"] to read the far entity in full. One page-query budget unit per kind listed.
                         <br><span class="text-stone-600 ml-4">
-                            <b class="text-stone-500">type</b>="exact type name"
+                            <b class="text-stone-500">kind</b>="typed|links|groups|resources|notes" (links)
+                            &middot; <b class="text-stone-500">type</b>="exact type name" (typed only)
                             &middot; <b class="text-stone-500">direction</b>="out|in" (out)
                             &middot; <b class="text-stone-500">limit</b>="1–100" (20)
                         </span>
-                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[using rel="owner"][relations type="Depends on"][/using]</code></pre>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[relations]
+[relations kind="notes"]
+  &lt;a href="/note?id=[item path='EntityID']"&gt;[item path="EntityName"]&lt;/a&gt; [item path="EntityMeta.status"]
+[else]No notes[/relations]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[link to="self"]</code>

@@ -154,7 +154,7 @@ func TestRelationsForTemplateUsesAnIndexPerDirection_Postgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for dir, index := range map[string]string{"in": "idx__group_relations__to_group_id", "out": "unique_rel"} {
-		req := shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: dir, Limit: 20}
+		req := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: dir, Limit: 20}
 		for _, scope := range []*scopeFilter{nil, {allowed: []uint{w.carrier.ID, w.auth.ID, w.upstrm.ID}}} {
 			var rows []relationTemplateRow
 			stmt := relationTemplateQuery(ctx.db.Session(&gorm.Session{DryRun: true}), req, req.Limit, scope).Find(&rows).Statement

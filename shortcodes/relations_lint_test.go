@@ -77,3 +77,45 @@ func TestLintItemBindingMatchesTheTopLevelElementBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestLintRelationsKindsAndUsingIdItem(t *testing.T) {
+	known := KnownFromBuiltins()
+	cases := []struct {
+		src, want, sev string
+	}{
+		{`[relations kind="related"]`, `[relations] kind must be "typed", "links", "groups", "resources" or "notes"`, SeverityError},
+		{`[relations kind="notes" type="Blocks"]`, `[relations] type applies only to kind="typed"`, SeverityError},
+		{`[using type="group" id-item="EntityID"]x[/using]`, "[using] id-item has no element here", SeverityWarning},
+		{`[relations][conditional path="a"][using type="group" id-item="EntityID"]x[/using][/conditional][/relations]`, "[using] id-item has no element here", SeverityWarning},
+		{`[relations]y[else][using type="group" id-item="EntityID"]x[/using][/relations]`, "[using] id-item has no element here", SeverityWarning},
+		{`[relations][using id-item="EntityID"]x[/using][/relations]`, `or type-item naming the element's type`, SeverityError},
+		{`[relations][using type="group" type-item="EntityType" id-item="EntityID"]x[/using][/relations]`, "[using] takes type or type-item, not both", SeverityError},
+		{`[using type-item="EntityType" id="3"]x[/using]`, "[using] type-item works only with id-item", SeverityError},
+		{`[relations][using type-item="EntityType" id-item="EntityID"][item path="Name"][/using][/relations]`,
+			"[item] is only bound at the top level of the item branch", SeverityWarning},
+	}
+	for _, tc := range cases {
+		issues := Lint(tc.src, LintOptions{Known: known})
+		got := findIssue(issues, tc.want)
+		if got == nil {
+			t.Errorf("%s: expected an issue containing %q, got %+v", tc.src, tc.want, issues)
+			continue
+		}
+		if got.Severity != tc.sev {
+			t.Errorf("%s: severity %q, want %q", tc.src, got.Severity, tc.sev)
+		}
+	}
+
+	for _, ok := range []string{
+		`[relations kind="links"]`,
+		`[relations kind="typed" type="Depends on"]`,
+		`[relations kind="notes"][/relations]`,
+		`[relations kind="notes"]<a href="/note?id=[item path='EntityID']">[item path="EntityName"]</a> [item path="EntityMeta.status"][else]none[/relations]`,
+		`[relations kind="notes"][using type-item="EntityType" id-item="EntityID"][property path="Name"][relations kind="resources"][/relations][/using][/relations]`,
+		`[each path="ids"][using type="group" id-item="."][property path="Name"][/using][/each]`,
+	} {
+		if issues := Lint(ok, LintOptions{Known: known}); len(issues) != 0 {
+			t.Errorf("%s: expected no issues, got %+v", ok, issues)
+		}
+	}
+}

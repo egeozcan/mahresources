@@ -21,7 +21,7 @@ func TestLintUsing(t *testing.T) {
 		{"type from param", `[using query="type = $t ORDER BY name" param-t="note"]x[/using]`, "", ""},
 
 		{"inline form", `[using rel="owner"]`, "[using] must be a block", SeverityError},
-		{"no source", `[using type="group"]x[/using]`, "needs one of id, id-path, id-prop, rel or query", SeverityError},
+		{"no source", `[using type="group"]x[/using]`, "needs one of id, id-path, id-prop, id-item, rel or query", SeverityError},
 		{"two sources", `[using type="group" id="1" id-path="a"]x[/using]`, "found id, id-path", SeverityError},
 		{"missing type", `[using id="1"]x[/using]`, `with id= needs type=`, SeverityError},
 		{"bad type", `[using type="tag" id="1"]x[/using]`, `not "tag"`, SeverityError},

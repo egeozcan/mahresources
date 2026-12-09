@@ -109,7 +109,8 @@ Prefer shortcodes first, Alpine second:
 
 - Use `[meta]` when the data already lives in `Meta` and you want schema-aware rendering.
 - Use `[property]` for built-in entity fields like `Name`, `Description`, `CreatedAt`, `UpdatedAt`, `FileSize`, and similar case-sensitive struct fields.
-- Use `[mrql]` for related collections, rollups, and embedded result sets.
+- Use `[relations]` to list the entities linked to this one: a resource's groups and notes, a note's groups and resources, a group's typed relations (or `kind="links"` for its related groups, resources and notes).
+- Use `[mrql]` for searches, owned entities, rollups, and embedded result sets.
 - Use plugin shortcodes for charts, badges, inline editors, and dashboards when needed.
 - Use Alpine markup only when shortcodes are not expressive enough.
 

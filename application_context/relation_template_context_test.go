@@ -81,7 +81,7 @@ func (w *relationsWorld) edge(t *testing.T, from, to *models.Group, typ *models.
 	return r
 }
 
-func listRelations(t *testing.T, ctx *MahresourcesContext, req shortcodes.RelationsRequest) []shortcodes.GroupRelationEntry {
+func listRelations(t *testing.T, ctx *MahresourcesContext, req shortcodes.RelationsRequest) []shortcodes.RelationEntry {
 	t.Helper()
 	entries, err := ctx.ListGroupRelationsForTemplate(context.Background(), req)
 	if err != nil {
@@ -91,10 +91,10 @@ func listRelations(t *testing.T, ctx *MahresourcesContext, req shortcodes.Relati
 }
 
 // relationsSummary renders entries as "Type>GroupName" pairs, in order.
-func relationsSummary(entries []shortcodes.GroupRelationEntry) string {
+func relationsSummary(entries []shortcodes.RelationEntry) string {
 	parts := make([]string, 0, len(entries))
 	for _, e := range entries {
-		parts = append(parts, e.Type+">"+e.GroupName)
+		parts = append(parts, e.Type+">"+e.EntityName)
 	}
 	return strings.Join(parts, ",")
 }
@@ -105,7 +105,7 @@ func TestRelationsForTemplateListing(t *testing.T) {
 
 func runRelationsForTemplateListing(t *testing.T, ctx *MahresourcesContext) {
 	w := newRelationsWorld(t, ctx)
-	out := shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
+	out := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
 
 	// Type name first, then creation order (id): queue's edge was made before auth's.
 	entries := listRelations(t, ctx, out)
@@ -113,16 +113,16 @@ func runRelationsForTemplateListing(t *testing.T, ctx *MahresourcesContext) {
 		t.Fatalf("out = %s, want %s", got, want)
 	}
 	authEdge := entries[2]
-	want := shortcodes.GroupRelationEntry{Direction: "out", Type: "Depends on", Name: "tokens", Description: "signs them",
-		GroupID: w.auth.ID, GroupName: "auth", GroupCategory: "Service"}
+	want := shortcodes.RelationEntry{Direction: "out", Type: "Depends on", Name: "tokens", Description: "signs them",
+		EntityID: w.auth.ID, EntityName: "auth", EntityCategory: "Service"}
 	if !reflect.DeepEqual(authEdge, want) {
 		t.Errorf("auth edge = %+v, want %+v", authEdge, want)
 	}
-	if entries[0].GroupCategory != "" {
-		t.Errorf("a far group with no category has an empty GroupCategory, got %q", entries[0].GroupCategory)
+	if entries[0].EntityCategory != "" {
+		t.Errorf("a far group with no category has an empty GroupCategory, got %q", entries[0].EntityCategory)
 	}
-	if entries[3].GroupCategory != "Team" {
-		t.Errorf("the far group's own category, got %q", entries[3].GroupCategory)
+	if entries[3].EntityCategory != "Team" {
+		t.Errorf("the far group's own category, got %q", entries[3].EntityCategory)
 	}
 
 	// The type filter matches every type of that name, whatever its categories.
@@ -142,13 +142,13 @@ func runRelationsForTemplateListing(t *testing.T, ctx *MahresourcesContext) {
 		t.Errorf("limit = %s", got)
 	}
 
-	in := shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: shortcodes.RelationsDirectionIn, Limit: 20}
+	in := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: shortcodes.RelationsDirectionIn, Limit: 20}
 	incoming := listRelations(t, ctx, in)
-	if len(incoming) != 1 || incoming[0].GroupName != "upstream" || incoming[0].Direction != "in" || incoming[0].Name != "up" {
+	if len(incoming) != 1 || incoming[0].EntityName != "upstream" || incoming[0].Direction != "in" || incoming[0].Name != "up" {
 		t.Errorf("in = %+v", incoming)
 	}
 
-	if _, err := ctx.ListGroupRelationsForTemplate(context.Background(), shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: "both", Limit: 5}); err == nil {
+	if _, err := ctx.ListGroupRelationsForTemplate(context.Background(), shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: "both", Limit: 5}); err == nil {
 		t.Error("an unknown direction must be refused")
 	}
 }
@@ -171,8 +171,8 @@ func runRelationsForTemplateScope(t *testing.T, ctx *MahresourcesContext) {
 		}
 	}
 	guest := ctx.WithPrincipal(&auth.Principal{Role: models.RoleGuest, ScopeGroupID: &root.ID})
-	out := shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
-	in := shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: shortcodes.RelationsDirectionIn, Limit: 20}
+	out := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
+	in := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: shortcodes.RelationsDirectionIn, Limit: 20}
 
 	// Only the edge whose far group is inside the subtree.
 	if got := relationsSummary(listRelations(t, guest, out)); got != "Depends on>auth" {
@@ -188,7 +188,7 @@ func runRelationsForTemplateScope(t *testing.T, ctx *MahresourcesContext) {
 
 	// A carrier outside the subtree runs no query at all.
 	queries := countQueries(t, ctx.db)
-	upstream := shortcodes.RelationsRequest{GroupID: w.upstrm.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
+	upstream := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.upstrm.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20}
 	if got := listRelations(t, guest, upstream); len(got) != 0 {
 		t.Errorf("an outside carrier listed %s", relationsSummary(got))
 	}
@@ -276,7 +276,7 @@ func runRelationsForTemplateLargeAllowList(t *testing.T, ctx *MahresourcesContex
 	big := ctx.WithPrincipal(&auth.Principal{Role: models.RoleGuest, ScopeGroupID: &w.carrier.ID})
 	big.db = big.db.WithContext(context.WithValue(big.db.Statement.Context, scopeCtxKey{}, &scopeFilter{allowed: allowed}))
 
-	entries := listRelations(t, big, shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20})
+	entries := listRelations(t, big, shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: shortcodes.RelationsDirectionOut, Limit: 20})
 	if got := relationsSummary(entries); got != "Blocks>release,Depends on>auth,Depends on>team" {
 		t.Fatalf("large allow-list = %s", got)
 	}
@@ -331,7 +331,7 @@ func TestRelationsForTemplateRunsOneStatement(t *testing.T) {
 	for _, c := range []*MahresourcesContext{ctx, guest} {
 		for _, dir := range []string{shortcodes.RelationsDirectionOut, shortcodes.RelationsDirectionIn} {
 			queries.Store(0)
-			listRelations(t, c, shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: dir, Type: "Blocks", Limit: 20})
+			listRelations(t, c, shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: dir, Type: "Blocks", Limit: 20})
 			if n := queries.Load(); n != 1 {
 				t.Errorf("%s ran %d statements, want 1", dir, n)
 			}
@@ -351,7 +351,7 @@ func TestRelationsForTemplateHonoursTheDeadline(t *testing.T) {
 	w := newRelationsWorld(t, ctx)
 	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	_, err := ctx.ListGroupRelationsForTemplate(expired, shortcodes.RelationsRequest{GroupID: w.carrier.ID, Direction: "out", Limit: 5})
+	_, err := ctx.ListGroupRelationsForTemplate(expired, shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: w.carrier.ID, Direction: "out", Limit: 5})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
@@ -365,7 +365,7 @@ func TestRelationsForTemplateUsesAnIndexPerDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for dir, index := range map[string]string{"in": "idx__group_relations__to_group_id", "out": "unique_rel"} {
-		req := shortcodes.RelationsRequest{GroupID: 7, Direction: dir, Type: "x"}
+		req := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: dir, Type: "x"}
 		for _, scope := range []*scopeFilter{nil, {allowed: []uint{7, 8, 9}}} {
 			var rows []relationTemplateRow
 			sql := ctx.db.ToSQL(func(tx *gorm.DB) *gorm.DB {
@@ -394,8 +394,8 @@ func runRelationsForTemplateHiddenEdgesCannotDisplaceVisibleEdges(t *testing.T, 
 	w.edge(t, w.auth, w.carrier, w.dependsSvc, "", "")
 	guest := ctx.WithPrincipal(&auth.Principal{Role: models.RoleGuest, ScopeGroupID: &w.carrier.ID})
 	requests := []shortcodes.RelationsRequest{
-		{GroupID: w.carrier.ID, Direction: "out", Limit: 1},
-		{GroupID: w.carrier.ID, Direction: "in", Limit: 1},
+		{EntityID: w.carrier.ID, Direction: "out", Limit: 1},
+		{EntityID: w.carrier.ID, Direction: "in", Limit: 1},
 	}
 	for _, req := range requests {
 		if got := relationsSummary(listRelations(t, guest, req)); got != "Depends on>auth" {

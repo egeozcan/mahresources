@@ -149,7 +149,7 @@ The Relation Types list shows each type as a sentence of its From category, the 
 
 ### Showing Relations in Templates
 
-A category template can list a group's relations with the [`[relations]`](../features/shortcodes.md#relations----group-relations) shortcode: `[relations type="Depends on"]` in a `CustomSummary` shows each card's dependencies on a list page, and a block body can read the related group's Meta. It lists only relations whose two groups the viewer may see. Turn the built-in panels off with the category's Section Visibility when the template shows them instead.
+A category template can list a group's relations with the [`[relations]`](../features/shortcodes.md#relations----relations-and-links) shortcode: `[relations type="Depends on"]` in a `CustomSummary` shows each card's dependencies on a list page, and a block body can read the related group's Meta. It lists only relations whose two groups the viewer may see. Turn the built-in panels off with the category's Section Visibility when the template shows them instead.
 
 ### Querying Relations
 

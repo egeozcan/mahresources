@@ -27,11 +27,15 @@ type countingPageContext struct {
 func (c *countingPageContext) DeferredSigningKey() []byte { return []byte("k") }
 func (c *countingPageContext) MRQLPageQueryBudget() int   { return 0 }
 
-func (c *countingPageContext) IsGroupVisibleForTemplateRelations(uint) (bool, error) {
+func (c *countingPageContext) IsEntityVisibleForTemplateRelations(string, uint) (bool, error) {
 	return false, nil
 }
 
-func (c *countingPageContext) ListGroupRelationsForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
+func (c *countingPageContext) ListLinkedEntitiesForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
+	return nil, nil
+}
+
+func (c *countingPageContext) ListGroupRelationsForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
 	return nil, nil
 }
 
