@@ -887,7 +887,8 @@
                                if (refocus) $nextTick(() => $refs.renameButton.focus());
                            },
                        }">
-                    <div x-show="!renaming" class="flex min-w-0 flex-1 items-center gap-2">
+                    {# :class, not x-show: x-show can reveal a frame after $nextTick, and focus would miss the field. #}
+                    <div :class="renaming ? 'hidden' : 'flex'" class="min-w-0 flex-1 items-center gap-2">
                       <h3 class="min-w-0 flex-1 truncate font-mono text-xs font-semibold tracking-wide text-stone-300"
                           x-text="$store.lightbox.panelName($store.lightbox.activeTab)"
                           :title="$store.lightbox.panelName($store.lightbox.activeTab)"></h3>
@@ -901,7 +902,7 @@
                         Rename
                       </button>
                     </div>
-                    <div x-show="renaming" x-cloak class="flex min-w-0 flex-1 items-center gap-2">
+                    <div :class="renaming ? 'flex' : 'hidden'" class="min-w-0 flex-1 items-center gap-2">
                       <input type="text" x-ref="field"
                              data-panel-name-input
                              maxlength="40"
@@ -909,11 +910,12 @@
                              :placeholder="$store.lightbox.tabLabels[tab].name"
                              :aria-label="'Name of panel ' + $store.lightbox.tabLabels[tab].name"
                              aria-describedby="quick-tag-panel-name-hint"
-                             @keydown.enter.prevent="finish(true, true)"
-                             {# .stop: the viewer's window Escape would otherwise close it. #}
-                             @keydown.escape.prevent.stop="finish(false, true)"
+                             {# Not while an IME is composing: there Enter accepts and Escape dismisses its candidates. #}
+                             @keydown.enter="!$event.isComposing && ($event.preventDefault(), finish(true, true))"
+                             {# stop: the viewer's window Escape would otherwise close it. #}
+                             @keydown.escape="!$event.isComposing && ($event.preventDefault(), $event.stopPropagation(), finish(false, true))"
                              @blur="finish(true, false)"
-                             class="min-w-0 flex-1 px-2 py-1 bg-stone-900 border border-stone-600 rounded-md font-mono text-xs text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
+                             class="min-w-0 flex-1 px-2 py-1 bg-stone-900 border border-stone-500 rounded-md font-mono text-xs text-white placeholder-stone-400 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
                       <span id="quick-tag-panel-name-hint" class="shrink-0 inline-flex items-center gap-1 font-mono text-[10px] text-stone-400">
                         <kbd class="rounded border border-b-2 border-stone-600 px-1 text-stone-300" aria-hidden="true">&#8629;</kbd><span class="sr-only">Enter</span> save
                         <kbd class="rounded border border-b-2 border-stone-600 px-1 text-stone-300" aria-hidden="true">Esc</kbd><span class="sr-only">Escape</span> cancel
@@ -1303,12 +1305,14 @@
                                      type="text"
                                      maxlength="40"
                                      autocomplete="off"
-                                     x-init="$el.value = $store.lightbox.slotNames[$store.lightbox.activeTab]?.[idx] ?? ''"
+                                     {# Follows the saved name (settings loading late, a name dropped with the slot's tags), but not #}
+                                     {# while typed in: the saved name is trimmed, and writing it back would eat a trailing space. #}
+                                     x-effect="const saved = $store.lightbox.slotNames[$store.lightbox.activeTab]?.[idx] ?? ''; if (document.activeElement !== $el) $el.value = saved"
                                      @input="$store.lightbox.setSlotName(idx, $event.target.value)"
                                      :disabled="!$store.lightbox._quickTagsReady"
                                      :placeholder="$store.lightbox.slotTitle(tags)"
                                      aria-describedby="quick-tag-slot-name-hint"
-                                     class="w-full min-w-0 px-3 py-2 bg-stone-900 border border-stone-600 rounded-md text-sm text-white placeholder-stone-500 disabled:opacity-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
+                                     class="w-full min-w-0 px-3 py-2 bg-stone-900 border border-stone-500 rounded-md text-sm text-white placeholder-stone-400 disabled:opacity-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
                               <p id="quick-tag-slot-name-hint" class="text-xs text-stone-400">Shown on the slot instead of its tags.</p>
                             </div>
                             {# Moving without dragging: pick the slot or panel it goes to. A filled slot trades places. #}
@@ -1340,7 +1344,8 @@
                                             :data-slot-move-panel="tIdx"
                                             @click="$store.lightbox.moveEditingSlot({ panel: tIdx })"
                                             class="min-h-7 max-w-32 truncate px-2 rounded border border-stone-600 font-mono text-xs text-stone-300 hover:border-amber-600 hover:text-amber-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
-                                            :aria-label="'Move to ' + $store.lightbox.panelName(tIdx) + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
+                                            :aria-label="'Move to ' + $store.lightbox.panelName(tIdx)
+                                                + ($store.lightbox.panelNames[tIdx] ? ' (' + tab.name + ')' : '') + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
                                                 + ($store.lightbox.quickSlots[tIdx][$store.lightbox.panelDropIndex(tIdx)] ? ' (swap)' : '')"
                                             :title="$store.lightbox.panelName(tIdx)"
                                             x-text="$store.lightbox.panelName(tIdx)"></button>

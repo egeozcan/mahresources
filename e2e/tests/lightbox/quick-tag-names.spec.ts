@@ -99,10 +99,12 @@ test.describe('Quick-tag names', () => {
     await expect(drawer.locator('[data-collection-name]')).toHaveText('Portraits');
     await expect(drawer).toHaveAttribute('aria-label', 'Portraits, slot 1 tags');
 
-    // The name stays after a reload.
-    await page.keyboard.press('Escape');
-    const { panel: again } = await openPanel(page, [[[a, b]]], { slotNames: [['Portraits']] });
-    await expect(again.locator('button[data-quick-slot="0"]')).toContainText('Portraits');
+    // The name stays after a reload, read back from what was saved.
+    await page.reload();
+    await page.waitForLoadState('load');
+    await page.locator('[data-lightbox-item]').first().click();
+    await page.keyboard.press('t');
+    await expect(page.locator('[data-quick-tag-panel] button[data-quick-slot="0"]')).toContainText('Portraits');
   });
 
   test('a single-tag slot offers no name until it becomes a collection', async ({ page }) => {
@@ -116,6 +118,28 @@ test.describe('Quick-tag names', () => {
     await editor.getByRole('combobox').fill(b.Name);
     await page.locator('#quick-tag-slot-listbox [role="option"]', { hasText: b.Name }).first().click();
     await expect(editor.getByLabel('Name', { exact: true })).toBeVisible();
+  });
+
+  test('the Name field follows a name dropped with the slot\'s tags', async ({ page }) => {
+    const [a, b] = tags;
+    const { panel } = await openPanel(page, [[[a, b]]], { slotNames: [['Portraits']] });
+    await panel.locator('[data-quick-slot-add="0"]').click();
+    const editor = panel.locator('[data-slot-editor]');
+    const nameField = editor.getByLabel('Name', { exact: true });
+    await expect(nameField).toHaveValue('Portraits');
+
+    await editor.getByRole('button', { name: `Remove ${a.Name} from slot` }).click();
+    await editor.getByRole('button', { name: `Remove ${b.Name} from slot` }).click();
+    // Picked with Enter: a mouse pick into a slot just emptied lands its click outside the editor and
+    // closes it (on master too), which is not what this test is about.
+    for (const t of [a, b]) {
+      await editor.getByRole('combobox').fill(t.Name);
+      await expect(page.locator('#quick-tag-slot-listbox [role="option"]', { hasText: t.Name }).first()).toBeVisible();
+      await page.keyboard.press('Enter');
+      await expect(editor.getByRole('button', { name: `Remove ${t.Name} from slot` })).toBeVisible();
+    }
+    await expect(nameField).toBeVisible();
+    await expect(nameField).toHaveValue('');
   });
 
   test('a renamed panel shows its name on its tab', async ({ page }) => {
