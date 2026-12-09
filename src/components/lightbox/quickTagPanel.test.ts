@@ -523,3 +523,137 @@ describe('quickTagPanel moving slots', () => {
     expect(store.slotIndexInDirection(6, 'up')).toBeNull();
   });
 });
+
+describe('quickTagPanel names', () => {
+  const A = [{ id: 1, name: 'a' }];
+  const B = [{ id: 2, name: 'b' }, { id: 3, name: 'c' }];
+
+  function storeWithSlots() {
+    const store = makeStore();
+    store._quickTagsReady = true;
+    store.quickSlots[0][0] = A.map(t => ({ ...t }));
+    store.quickSlots[0][4] = B.map(t => ({ ...t }));
+    store.activeTab = 0;
+    return store;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (globalThis as any).document = { querySelectorAll: () => [] };
+  });
+
+  it('names a collection, trimmed, and saves the name with the slots', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, '  Portraits  ');
+    expect(store.collectionName(4)).toBe('Portraits');
+    expect(userSettingsMock.set).toHaveBeenLastCalledWith('quickTags', expect.objectContaining({
+      slotNames: [[null, null, null, null, 'Portraits', null, null, null, null], Array(9).fill(null), Array(9).fill(null), Array(9).fill(null)],
+    }));
+  });
+
+  it('shows a name only while the slot is a collection', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'Portraits');
+    store.removeTagFromSlot(4, 3);
+    expect(store.collectionName(4)).toBe('');
+    store.addTagToSlot(4, { ID: 3, Name: 'c' });
+    expect(store.collectionName(4)).toBe('Portraits');
+  });
+
+  it('forgets the name when the slot is emptied', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'Portraits');
+    store.clearQuickTagSlot(4);
+    store.addTagToSlot(4, { ID: 2, Name: 'b' });
+    store.addTagToSlot(4, { ID: 3, Name: 'c' });
+    expect(store.collectionName(4)).toBe('');
+  });
+
+  it('clears a name set to blank', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'Portraits');
+    store.setSlotName(4, '   ');
+    expect(store.collectionName(4)).toBe('');
+    expect(store.slotNames[0][4]).toBeNull();
+  });
+
+  it('moves and swaps the name with its slot, across panels too', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'Portraits');
+    store.moveQuickSlot({ tab: 0, index: 4 }, { tab: 0, index: 0 });
+    expect(store.slotNames[0][0]).toBe('Portraits');
+    expect(store.slotNames[0][4]).toBeNull();
+    store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 1, index: 2 });
+    expect(store.slotNames[1][2]).toBe('Portraits');
+    expect(store.slotNames[0][0]).toBeNull();
+  });
+
+  it('announces a named collection by its name when moved', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'Portraits');
+    store.moveQuickSlot({ tab: 0, index: 4 }, { tab: 0, index: 8 });
+    expect(store.announce).toHaveBeenCalledWith('Moved Portraits to slot 9');
+  });
+
+  it('names a panel, and falls back to QUICK N when the name is blank', () => {
+    const store = storeWithSlots();
+    expect(store.panelName(1)).toBe('QUICK 2');
+    store.setPanelName(1, ' People ');
+    expect(store.panelName(1)).toBe('People');
+    expect(userSettingsMock.set).toHaveBeenLastCalledWith('quickTags', expect.objectContaining({
+      panelNames: [null, 'People', null, null],
+    }));
+    store.setPanelName(1, '');
+    expect(store.panelName(1)).toBe('QUICK 2');
+    expect(store.panelName(4)).toBe('RECENT');
+  });
+
+  it('uses panel names in announcements', () => {
+    const store = storeWithSlots();
+    store.setPanelName(1, 'People');
+    store.switchTab(1);
+    expect(store.announce).toHaveBeenLastCalledWith('Switched to People tab');
+    store.switchTab(0);
+    store.moveQuickSlot({ tab: 0, index: 0 }, { tab: 1, index: 3 });
+    expect(store.announce).toHaveBeenLastCalledWith('Moved a to People slot 4');
+  });
+
+  it('refuses names outside the QUICK tabs and before settings load', () => {
+    const store = storeWithSlots();
+    store.activeTab = 4;
+    store.setSlotName(0, 'x');
+    store.setPanelName(4, 'x');
+    store.activeTab = 0;
+    store._quickTagsReady = false;
+    store.setSlotName(4, 'x');
+    store.setPanelName(0, 'x');
+    expect(userSettingsMock.set).not.toHaveBeenCalled();
+    expect(store.slotNames.flat().every((n: unknown) => n === null)).toBe(true);
+    expect(store.panelNames.every((n: unknown) => n === null)).toBe(true);
+  });
+
+  it('loads saved names, dropping anything that is not a non-blank string', async () => {
+    const store = makeStore();
+    userSettingsMock.whenLoaded.mockResolvedValue(undefined);
+    userSettingsMock.get.mockReturnValue({
+      version: 3,
+      quickSlots: emptySlots(),
+      recentTags: Array(9).fill(null),
+      slotNames: [['Portraits', 5, '  '], 'junk'],
+      panelNames: [' People ', {}, null],
+    });
+    await store._loadQuickTagsFromStorage();
+    expect(store.slotNames[0].slice(0, 3)).toEqual(['Portraits', null, null]);
+    expect(store.slotNames[1]).toEqual(Array(9).fill(null));
+    expect(store.slotNames).toHaveLength(4);
+    expect(store.panelNames).toEqual(['People', null, null, null]);
+  });
+
+  it('caps a name at 40 characters', () => {
+    const store = storeWithSlots();
+    store.setSlotName(4, 'x'.repeat(60));
+    store.setPanelName(0, 'y'.repeat(60));
+    expect(store.slotNames[0][4]).toHaveLength(40);
+    expect(store.panelName(0)).toHaveLength(40);
+  });
+});

@@ -154,7 +154,7 @@ Press **T** to open the Edit Tags panel in the lightbox. This panel lets you add
 
 **Quick Slots**: The 3x3 grid below provides instant keyboard-driven tag toggling:
 
-- **Tabs**: Four customizable tabs (QUICK 1-4) and a RECENT tab. Switch with **Z/X/C/V/B** keys.
+- **Tabs**: Four customizable tabs (QUICK 1-4) and a RECENT tab. Switch with **Z/X/C/V/B** keys. A QUICK tab can be renamed with the **Rename** button above its slots.
 - **Assigning tags**: Click an empty slot, then search for a tag to assign it. Slots can hold one or multiple tags.
 - **Toggling**: Press **1-9** (matching the numpad layout: 7-8-9 top row, 4-5-6 middle, 1-2-3 bottom) to toggle the tags in that slot on/off for the current resource.
 
@@ -166,6 +166,8 @@ Press **T** to open the Edit Tags panel in the lightbox. This panel lets you add
 #### Tag Collections
 
 A slot holding more than one tag is a collection. It shows a badge with a stack icon and its tag count, so you can tell it from a single-tag slot before you open it.
+
+**Naming a collection**: Open the slot editor with the **+** on the slot and type in its **Name** field. The slot then shows the name instead of its tags, and the open collection shows the name above its tags. Clear the field to show the tags again.
 
 **Opening a collection**: Click it, or press its number key (**1-9**) once. It opens under its own row. The tab bar and the other slots stay where they are and stay usable.
 

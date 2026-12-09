@@ -126,6 +126,18 @@ function cloneQuickSlots(quickSlots) {
   ];
 }
 
+// A collection's or a panel's name, as typed: trimmed, at most NAME_MAX characters, and
+// null for anything else, blank included, so an unnamed one falls back to what it shows now.
+const NAME_MAX = 40;
+function cleanName(value) {
+  if (typeof value !== 'string') return null;
+  return value.trim().slice(0, NAME_MAX).trim() || null;
+}
+
+function emptySlotNames() {
+  return [0, 1, 2, 3].map(() => Array(9).fill(null));
+}
+
 function cloneRecentTags(recentTags) {
   return padArray(recentTags, 9).map(cloneSlotValue);
 }
@@ -196,6 +208,9 @@ export const quickTagPanelState = {
   _slotFocusPending: false,
   recentTags: Array(9).fill(null),
   tabLabels: TAB_LABELS,
+  // Names given to QUICK slots ([panel][slot]; shown on collections) and to QUICK panels, or null.
+  slotNames: emptySlotNames(),
+  panelNames: [null, null, null, null],
   // Gate persistence until the server-backed settings have hydrated the store, so a
   // fresh page's default (empty) state never overwrites the user's saved slots.
   _quickTagsReady: false,
@@ -294,6 +309,13 @@ export const quickTagPanelMethods = {
         padArray(data.quickSlots[3], 9),
       ];
     }
+    if (Array.isArray(data.slotNames)) {
+      this.slotNames = [0, 1, 2, 3].map(t =>
+        padArray(Array.isArray(data.slotNames[t]) ? data.slotNames[t] : [], 9).map(cleanName));
+    }
+    if (Array.isArray(data.panelNames)) {
+      this.panelNames = [0, 1, 2, 3].map(t => cleanName(data.panelNames[t]));
+    }
     if (typeof data.flowMode === 'boolean') this.flowModeEnabled = data.flowMode;
     if (Array.isArray(data.recentTags)) this.recentTags = padArray(data.recentTags, 9);
     // drawerOpen / activeTab are deliberately NOT restored: the load is async, so applying
@@ -314,6 +336,8 @@ export const quickTagPanelMethods = {
       version: 3,
       quickSlots: this.quickSlots,
       recentTags: this.recentTags,
+      slotNames: this.slotNames,
+      panelNames: this.panelNames,
       flowMode: this.flowModeEnabled,
     });
   },
@@ -370,9 +394,20 @@ export const quickTagPanelMethods = {
   switchTab(tabIndex) {
     if (tabIndex < 0 || tabIndex > 4) return;
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    // A control only the QUICK panels have (a slot's +, Rename) goes when RECENT opens. Focus on it
+    // moves to the open tab instead of falling out of the panel; two frames, so the swap has run.
+    const panel = document.querySelector?.('[data-quick-tag-panel]');
+    const hadFocus = !!panel?.contains(document.activeElement);
     this.activeTab = tabIndex;
     this.editingSlotIndex = null;
-    this.announce(`Switched to ${TAB_LABELS[tabIndex].name} tab`);
+    if (hadFocus) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const now = focusedElement();
+        if (now && now !== document.body && document.contains(now)) return;
+        focusOn(panel.querySelector(`[data-quick-tab="${tabIndex}"]`));
+      }));
+    }
+    this.announce(`Switched to ${this.panelName(tabIndex)} tab`);
   },
 
   getActiveTabSlots() {
@@ -502,6 +537,7 @@ export const quickTagPanelMethods = {
     const filtered = current.filter(t => t.id !== tagId);
     this.quickSlots[tabIdx][index] = filtered.length > 0 ? filtered : null;
     this.quickSlots = [...this.quickSlots];
+    if (!filtered.length) this._writeSlotName(tabIdx, index, null);
     if (this.expandedSlotIndex === index && filtered.length < 2) this.collapseExpanded({ announce: false });
     this._saveQuickTagsToStorage({ slot: [tabIdx, index] });
   },
@@ -511,6 +547,7 @@ export const quickTagPanelMethods = {
     const tabIdx = this.activeTab;
     this.quickSlots[tabIdx][index] = null;
     this.quickSlots = [...this.quickSlots];
+    this._writeSlotName(tabIdx, index, null);
     if (this.expandedSlotIndex === index) this.collapseExpanded({ announce: false });
     this._saveQuickTagsToStorage({ slot: [tabIdx, index] });
   },
@@ -554,17 +591,66 @@ export const quickTagPanelMethods = {
     this.quickSlots[to.tab][to.index] = moving;
     this.quickSlots[from.tab][from.index] = displaced ?? null;
     this.quickSlots = [...this.quickSlots];
+    // A name belongs to its slot's tags, so it travels with them.
+    const movingName = this.slotNames[from.tab]?.[from.index] ?? null;
+    const displacedName = this.slotNames[to.tab]?.[to.index] ?? null;
+    this._writeSlotName(to.tab, to.index, movingName);
+    this._writeSlotName(from.tab, from.index, displaced ? displacedName : null);
     this._saveQuickTagsToStorage({ slot: [to.tab, to.index] });
 
-    const where = p => (p.tab === from.tab ? '' : `${TAB_LABELS[p.tab].name} `) + `slot ${p.index + 1}`;
+    const where = p => (p.tab === from.tab ? '' : `${this.panelName(p.tab)} `) + `slot ${p.index + 1}`;
     const result = displaced ? 'swapped' : 'moved';
     if (displaced) {
       this.announce(`Swapped slot ${from.index + 1} ${from.tab === to.tab ? 'and' : 'with'} ${where(to)}`);
     } else {
-      this.announce(`Moved ${this.slotTitle(Array.isArray(moving) ? moving : [moving])} to ${where(to)}`);
+      const movingTags = Array.isArray(moving) ? moving : [moving];
+      const title = (movingTags.length > 1 && movingName) || this.slotTitle(movingTags);
+      this.announce(`Moved ${title} to ${where(to)}`);
     }
     this._markSlotsLanded(to, displaced ? from : null);
     return result;
+  },
+
+  // ==================== Names ====================
+  // A collection (a QUICK slot of two or more tags) can be named, and its tile then shows the
+  // name instead of its tags. A QUICK panel can be named, and its tab shows that instead of
+  // QUICK N. Names are saved with the slots; RECENT has neither.
+
+  _writeSlotName(tab, index, name) {
+    if ((this.slotNames[tab]?.[index] ?? null) === name) return;
+    const names = this.slotNames.map(row => [...row]);
+    names[tab][index] = name;
+    this.slotNames = names;
+  },
+
+  // The name a slot of the active panel shows: only while it is a collection, else ''.
+  collectionName(index) {
+    if (!this.isQuickTab() || this._slotTagCount(index) < 2) return '';
+    return this.slotNames[this.activeTab]?.[index] ?? '';
+  },
+
+  setSlotName(index, value) {
+    if (!this.isQuickTab() || !this._quickTagsReady) return;
+    const tab = this.activeTab;
+    const name = cleanName(value);
+    if ((this.slotNames[tab]?.[index] ?? null) === name) return;
+    this._writeSlotName(tab, index, name);
+    this._saveQuickTagsToStorage();
+  },
+
+  panelName(tab) {
+    return this.panelNames[tab] ?? TAB_LABELS[tab]?.name ?? '';
+  },
+
+  setPanelName(tab, value) {
+    if (!Number.isInteger(tab) || tab < 0 || tab >= 4 || !this._quickTagsReady) return;
+    const name = cleanName(value);
+    if (this.panelNames[tab] === name) return;
+    const names = [...this.panelNames];
+    names[tab] = name;
+    this.panelNames = names;
+    this._saveQuickTagsToStorage();
+    this.announce(name ? `Panel renamed to ${name}` : `Panel name reset to ${TAB_LABELS[tab].name}`);
   },
 
   moveQuickSlotToPanel(from, tab) {
@@ -1442,6 +1528,8 @@ export const quickTagPanelMethods = {
   // on its text leaves focus on the viewer dialog). A field elsewhere keeps its own Escape: the
   // tag search's "Add tag?" prompt, the Info panel's name.
   handleSlotEditorEscape(event, editor) {
+    // Escape while an IME is composing dismisses its candidates, and is the IME's to handle.
+    if (event.isComposing) return false;
     const focused = focusedElement();
     const parked = !focused || focused === document.body || !focused.matches(FOCUSABLE_IN_CONTAINER);
     if (!parked && !editor.contains(focused)) return false;
