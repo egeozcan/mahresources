@@ -173,6 +173,21 @@ test.describe('Quick-tag names', () => {
     await expect(lightbox).toBeVisible();
     await expect(tab).toContainText('Box 1 x');
 
+    // RECENT has no Rename button; focus on it moves to the RECENT tab, not out of the panel.
+    await expect(panel.getByRole('button', { name: 'Rename Box 1 x' })).toBeFocused();
+    await page.keyboard.press('b');
+    await expect(panel.locator('[data-quick-tab="4"]')).toBeFocused();
+    await page.keyboard.press('z');
+    await panel.getByRole('button', { name: 'Rename Box 1 x' }).focus();
+
+    // A held Enter saves once and does not reopen the field.
+    await panel.getByRole('button', { name: 'Rename Box 1 x' }).click();
+    await expect(panel.getByRole('textbox', { name: 'Name of panel QUICK 1' })).toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(panel.getByRole('button', { name: 'Rename Box 1 x' })).toBeFocused();
+
     // A blank name brings QUICK 1 back.
     await expect(panel.getByRole('button', { name: 'Rename Box 1 x' })).toBeFocused();
     await panel.getByRole('button', { name: 'Rename Box 1 x' }).click();

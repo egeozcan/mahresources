@@ -394,8 +394,19 @@ export const quickTagPanelMethods = {
   switchTab(tabIndex) {
     if (tabIndex < 0 || tabIndex > 4) return;
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
+    // A control only the QUICK panels have (a slot's +, Rename) goes when RECENT opens. Focus on it
+    // moves to the open tab instead of falling out of the panel; two frames, so the swap has run.
+    const panel = document.querySelector?.('[data-quick-tag-panel]');
+    const hadFocus = !!panel?.contains(document.activeElement);
     this.activeTab = tabIndex;
     this.editingSlotIndex = null;
+    if (hadFocus) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const now = focusedElement();
+        if (now && now !== document.body && document.contains(now)) return;
+        focusOn(panel.querySelector(`[data-quick-tab="${tabIndex}"]`));
+      }));
+    }
     this.announce(`Switched to ${this.panelName(tabIndex)} tab`);
   },
 
@@ -1517,6 +1528,8 @@ export const quickTagPanelMethods = {
   // on its text leaves focus on the viewer dialog). A field elsewhere keeps its own Escape: the
   // tag search's "Add tag?" prompt, the Info panel's name.
   handleSlotEditorEscape(event, editor) {
+    // Escape while an IME is composing dismisses its candidates, and is the IME's to handle.
+    if (event.isComposing) return false;
     const focused = focusedElement();
     const parked = !focused || focused === document.body || !focused.matches(FOCUSABLE_IN_CONTAINER);
     if (!parked && !editor.contains(focused)) return false;

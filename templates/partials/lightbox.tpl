@@ -895,6 +895,9 @@
                       <button type="button" x-ref="renameButton"
                               data-panel-rename
                               @click="start()"
+                              {# Focus comes back here on Enter or Escape; a held key must not reopen the field or close the viewer. #}
+                              @keydown.enter="$event.repeat && $event.preventDefault()"
+                              @keydown.escape="$event.repeat && ($event.preventDefault(), $event.stopPropagation())"
                               :disabled="!$store.lightbox._quickTagsReady"
                               class="inline-flex shrink-0 items-center gap-1 min-h-7 px-1.5 rounded font-mono text-xs text-stone-400 hover:text-stone-200 hover:bg-stone-800 disabled:opacity-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
                               :aria-label="'Rename ' + $store.lightbox.panelName($store.lightbox.activeTab)">
@@ -1308,7 +1311,9 @@
                                      {# Follows the saved name (settings loading late, a name dropped with the slot's tags), but not #}
                                      {# while typed in: the saved name is trimmed, and writing it back would eat a trailing space. #}
                                      x-effect="const saved = $store.lightbox.slotNames[$store.lightbox.activeTab]?.[idx] ?? ''; if (document.activeElement !== $el) $el.value = saved"
-                                     @input="$store.lightbox.setSlotName(idx, $event.target.value)"
+                                     {# Saved once an IME has committed, not with each candidate it shows. #}
+                                     @input="!$event.isComposing && $store.lightbox.setSlotName(idx, $event.target.value)"
+                                     @compositionend="$store.lightbox.setSlotName(idx, $event.target.value)"
                                      :disabled="!$store.lightbox._quickTagsReady"
                                      :placeholder="$store.lightbox.slotTitle(tags)"
                                      aria-describedby="quick-tag-slot-name-hint"
