@@ -150,7 +150,35 @@ export interface StartServerOptions {
  * Spawn a mahresources server on the given ports.
  * Uses Postgres if PG_DSN env var is set, otherwise ephemeral SQLite.
  */
-function startServerProcessWithDatabase(port: number, sharePort: number, opts: StartServerOptions = {}): { proc: ChildProcess; database: ServerDatabase } {
+/**
+ * Create a saved-SQL read-only role for a migrated worker database, with the
+ * SQL `mahresources -print-readonly-role-sql` prints. Returns the DSN that
+ * connects as it.
+ */
+function createReadOnlyRole(workerDsn: string): string {
+  const testpgBinary = path.join(PROJECT_ROOT, 'testpg');
+  try {
+    return execSync(`"${testpgBinary}" readonly-role "${workerDsn}"`, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: 30000,
+    }).toString().trim();
+  } catch (err: any) {
+    throw new Error(`[server-manager] could not create the read-only role: ${err.stderr?.toString() || err.message}`);
+  }
+}
+
+/** A migrated Postgres worker database and its read-only role, for the restart. */
+interface PostgresTarget {
+  dsn: string;
+  readOnlyDsn: string;
+}
+
+function startServerProcessWithDatabase(
+  port: number,
+  sharePort: number,
+  opts: StartServerOptions = {},
+  pgTarget?: PostgresTarget,
+): { proc: ChildProcess; database: ServerDatabase } {
   const pgDsn = process.env.PG_DSN;
   let database: ServerDatabase;
 
@@ -175,13 +203,15 @@ function startServerProcessWithDatabase(port: number, sharePort: number, opts: S
   const allowPrivateFetch = '-allow-private-fetch=127.0.0.1,::1';
 
   if (pgDsn) {
-    // Postgres mode: create a per-worker database
-    const workerDsn = createWorkerDatabase(pgDsn);
+    // Postgres mode: create a per-worker database, or restart on the one the
+    // first boot migrated. Only the restart has a read-only role to hand
+    // saved SQL; see startServer.
+    const workerDsn = pgTarget?.dsn ?? createWorkerDatabase(pgDsn);
     database = { type: 'postgres', dsn: workerDsn };
     args = [
       '-db-type=POSTGRES',
       `-db-dsn=${workerDsn}`,
-      `-db-readonly-dsn=${workerDsn}`,
+      `-db-readonly-dsn=${pgTarget?.readOnlyDsn ?? workerDsn}`,
       `-bind-address=:${port}`,
       `-share-port=${sharePort}`,
       '-share-bind-address=127.0.0.1',
@@ -349,12 +379,27 @@ export async function startServer(maxAttempts = 3, opts: StartServerOptions = {}
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const port = await findAvailablePort();
     const sharePort = await findAvailablePort();
-    const { proc, database } = startServerProcessWithDatabase(port, sharePort, opts);
+    let { proc, database } = startServerProcessWithDatabase(port, sharePort, opts);
 
     try {
       // Postgres migration takes longer on first boot
       const timeout = process.env.PG_DSN ? 60000 : 20000;
       await waitForServer(port, timeout);
+      if (database.type === 'postgres') {
+        // Saved SQL on Postgres reads through DB_READONLY_DSN, and the server
+        // refuses it under -auth (and warns on /queries without) unless that
+        // role can read only the allowed tables. Its grants name tables the
+        // first boot just created, so the role is made now and the server
+        // restarted onto it, the order the role script documents: the check
+        // runs at startup, and a failed verdict stands for a minute.
+        await stopServer(proc);
+        const readOnlyDsn = createReadOnlyRole(database.dsn);
+        ({ proc, database } = startServerProcessWithDatabase(port, sharePort, opts, {
+          dsn: database.dsn,
+          readOnlyDsn,
+        }));
+        await waitForServer(port, timeout);
+      }
       return { port, sharePort, proc, database };
     } catch (err) {
       // Server failed to start (port conflict or other issue) — kill and retry
