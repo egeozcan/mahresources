@@ -13,12 +13,14 @@ const POPOVER = '#hovercard-popover';
 test.describe('Hover-card previews', () => {
   let groupId: number;
   let groupName: string;
+  let categoryId: number;
 
   test.beforeAll(async ({ apiClient }) => {
     const stamp = Date.now();
     const cat = await apiClient.createCategory(`HoverCard Cat ${stamp}`, 'hover', {
       CustomSummary: '<div class="hc-sum">Summary of [property path="Name"]</div>',
     });
+    categoryId = cat.ID;
     groupName = `HoverCard Group ${stamp}`;
     const group = await apiClient.createGroup({ name: groupName, categoryId: cat.ID });
     groupId = group.ID;
@@ -101,6 +103,39 @@ test.describe('Hover-card previews', () => {
     // Give the hover-intent timer more than enough time; the popover must not appear.
     await page.waitForTimeout(900);
     await expect(page.locator(POPOVER)).toBeHidden();
+  });
+
+  test('opens next to a clamped title, not below its hidden lines', async ({ page, apiClient }) => {
+    // A long unbroken name (a URL, as resource names often are) wraps to many
+    // lines inside the inline title link, and .card-title clamps it to two.
+    // The link's bounding box still spans every hidden line, so a popover
+    // placed under that box opened hundreds of pixels below the visible title.
+    // Card names are cut at 200 characters, so a narrow window makes them wrap.
+    const longName = `https://example.com/${'segment-'.repeat(30)}${Date.now()}`;
+    const group = await apiClient.createGroup({ name: longName, categoryId });
+    await page.setViewportSize({ width: 420, height: 900 });
+    await gotoList(page);
+    const link = page.locator(`.card-title a[href="/group?id=${group.ID}"]`).first();
+    await link.scrollIntoViewIfNeeded();
+    const title = link.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " card-title ")][1]');
+    const linkBox = await link.boundingBox();
+    const titleBox = await title.boundingBox();
+    // The premise: the link is far taller than the clamped title it sits in.
+    expect(linkBox!.height).toBeGreaterThan(titleBox!.height * 2);
+    // Hover the first visible line.
+    await page.mouse.move(titleBox!.x + 10, titleBox!.y + 5);
+    const pop = page.locator(POPOVER);
+    await expect(pop).toBeVisible({ timeout: 5000 });
+    const popBox = await pop.boundingBox();
+    const viewport = page.viewportSize()!;
+    const below = popBox!.y >= titleBox!.y + titleBox!.height;
+    if (below) {
+      expect(popBox!.y - (titleBox!.y + titleBox!.height)).toBeLessThanOrEqual(16);
+    } else {
+      // Flipped above for lack of room: its bottom sits just over the title.
+      expect(titleBox!.y - (popBox!.y + popBox!.height)).toBeLessThanOrEqual(16);
+    }
+    expect(popBox!.y + popBox!.height).toBeLessThanOrEqual(viewport.height);
   });
 
   test('has no axe violations with the popover open', async ({ page, checkComponentA11y }) => {

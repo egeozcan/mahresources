@@ -57,6 +57,32 @@ function isExcluded(el) {
   );
 }
 
+// The part of the trigger that is actually on screen. An inline link around a
+// long unbroken name (a URL, as resource names often are) wraps to many lines,
+// and a line-clamped .card-title shows two of them: the link's bounding box
+// still spans every hidden line, so the popover opened far below the visible
+// title. Each ancestor that clips its overflow cuts the box down to what it
+// shows. A trigger clipped away entirely keeps its own box.
+export function visibleRect(trigger) {
+  const r = trigger.getBoundingClientRect();
+  let { top, bottom, left, right } = r;
+  for (let p = trigger.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+    const pr = p.getBoundingClientRect();
+    if (cs.overflowY !== 'visible') {
+      top = Math.max(top, pr.top);
+      bottom = Math.min(bottom, pr.bottom);
+    }
+    if (cs.overflowX !== 'visible') {
+      left = Math.max(left, pr.left);
+      right = Math.min(right, pr.right);
+    }
+  }
+  if (bottom <= top || right <= left) return r;
+  return { top, bottom, left, right };
+}
+
 export function setupHoverCard() {
   // Announces that the delegated listeners are attached. A hover that lands before
   // that point is simply lost — nothing retries it — and `window.Alpine` being defined
@@ -106,7 +132,7 @@ export function setupHoverCard() {
 
   function positionPopover(trigger) {
     const el = ensurePopover();
-    const r = trigger.getBoundingClientRect();
+    const r = visibleRect(trigger);
     // Measure after content is set.
     const pw = el.offsetWidth;
     const ph = el.offsetHeight;
