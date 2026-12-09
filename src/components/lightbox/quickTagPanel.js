@@ -98,6 +98,43 @@ export function splitSharedPrefix(names) {
 }
 const COLLECTION_DRAWER_ID = 'quick-tag-collection';
 
+// Short enough not to slow a keyboard run, long enough for the eye to follow where the grid went.
+const REVEAL_SCROLL_MS = 180;
+const REVEAL_MARGIN_PX = 8;
+let revealScrollFrame = 0;
+
+// Scrolls the quick-tag panel so `target` (a drawer opened under its slot's row) is in view,
+// without pushing `anchor` (the slot that opened it) up under the sticky header: when both do
+// not fit, the slot wins and the drawer's top part shows under it.
+export function revealInPanel(panel, target, anchor) {
+  if (!panel || !target) return;
+  if (revealScrollFrame) cancelAnimationFrame(revealScrollFrame);
+  revealScrollFrame = 0;
+  const box = panel.getBoundingClientRect();
+  const header = panel.firstElementChild;
+  const top = box.top + (header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0);
+  const t = target.getBoundingClientRect();
+  const a = (anchor ?? target).getBoundingClientRect();
+  let delta = 0;
+  if (t.bottom > box.bottom - REVEAL_MARGIN_PX) delta = t.bottom - box.bottom + REVEAL_MARGIN_PX;
+  delta = Math.min(delta, a.top - top - REVEAL_MARGIN_PX);
+  if (a.top + delta < top) delta = a.top - top - REVEAL_MARGIN_PX;
+  const from = panel.scrollTop;
+  const to = Math.max(0, Math.min(from + delta, panel.scrollHeight - panel.clientHeight));
+  if (Math.abs(to - from) < 1) return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    panel.scrollTop = to;
+    return;
+  }
+  const start = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - start) / REVEAL_SCROLL_MS);
+    panel.scrollTop = from + (to - from) * (1 - (1 - p) ** 3);
+    revealScrollFrame = p < 1 ? requestAnimationFrame(step) : 0;
+  };
+  revealScrollFrame = requestAnimationFrame(step);
+}
+
 const TAB_LABELS = [
   { name: 'QUICK 1', key: 'Z' },
   { name: 'QUICK 2', key: 'X' },
@@ -1466,6 +1503,15 @@ export const quickTagPanelMethods = {
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false });
     this.editingSlotIndex = null;
     this.expandedSlotIndex = index;
+    // x-if renders the drawer after this returns; scroll once it has a size.
+    if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') {
+      requestAnimationFrame(() => {
+        if (this.expandedSlotIndex !== index) return;
+        const panel = document.querySelector('[data-quick-tag-panel]');
+        revealInPanel(panel, document.getElementById(COLLECTION_DRAWER_ID),
+          panel?.querySelector(`[data-quick-slot="${index}"]`));
+      });
+    }
     const label = this.quickTagKeyLabel(index);
     this.announce(`Opened slot ${label}: ${this.expandedTags().length} tags. ` +
       `Press ${label} again or Enter to apply all, A to L for single tags, Escape to close.`);
