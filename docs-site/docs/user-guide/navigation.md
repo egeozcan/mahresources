@@ -349,3 +349,9 @@ A QUICK slot, with one tag or several, can move to another slot or another QUICK
 - **Move to**, in the slot editor (the **+** on a slot), moves the slot without dragging: pick a slot number, or another QUICK tab.
 
 Where a browser cannot drag, as on many touch screens, use **Move to**.
+
+**Naming tabs and collections:**
+
+- **Rename** a QUICK tab with the **Rename** button above its slots. Type a name and press **Enter**, or leave the field. **Escape** keeps the old name. The tab then shows the name instead of QUICK 1-4, and its key (**Z/X/C/V**) stays the same. Clear the name to go back to QUICK 1-4.
+- **Name** a collection (a slot with two or more tags) in its slot editor (the **+** on the slot), in the **Name** field under the tag search. The slot then shows the name instead of its tags. Hovering the slot lists the name and the tags. The name moves with the slot, and is dropped when the slot is cleared. When a named collection drops to one tag, the slot shows that tag. The name comes back if the slot becomes a collection again.
+- A name is up to 40 characters. Names are saved to your account with the slots. The RECENT tab and its slots cannot be named.

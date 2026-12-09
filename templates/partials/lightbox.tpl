@@ -849,7 +849,9 @@
                               : 'text-stone-400 hover:bg-stone-800 hover:text-stone-300')
                             + ($store.lightbox.panelDropPreview(tIdx) ? ' outline-1 outline-dashed -outline-offset-2 outline-amber-700/70' : '')"
                   >
-                      <span x-text="tab.name" class="font-semibold tracking-wide"></span>
+                      {# A named panel shows its name, cut to the tab's width; hovering the tab shows all of it. #}
+                      <span x-text="$store.lightbox.panelName(tIdx)" :title="tIdx < 4 && $store.lightbox.panelNames[tIdx] || null"
+                            data-quick-tab-name class="max-w-full truncate px-1 font-semibold tracking-wide"></span>
                       <kbd x-show="!$store.lightbox.isTabDropTarget(tIdx)" class="text-[10px] opacity-60" x-text="'(' + tab.key + ')'"></kbd>
                       <span x-show="$store.lightbox.isTabDropTarget(tIdx)" data-quick-tab-drop-preview class="text-[10px] font-semibold"
                             x-text="(($store.lightbox.panelDropPreview(tIdx) || {}).action === 'swap' ? '\u21C4 slot ' : '\u2192 slot ') + ((($store.lightbox.panelDropPreview(tIdx) || {}).index ?? 0) + 1)"></span>
@@ -864,7 +866,61 @@
 
             <!-- Slot grid in numpad order (7 8 9 / 4 5 6 / 1 2 3), one row at a time so an open
                  collection can open under its own row and leave the other slots where they are. -->
-            <div class="flex flex-col gap-2" role="tabpanel">
+            <div class="flex flex-col gap-2" role="tabpanel" :aria-label="$store.lightbox.panelName($store.lightbox.activeTab)">
+                {# A QUICK panel's name, renamed in place: Enter or leaving the field keeps the edit, Escape #}
+                {# drops it, and a blank name brings back QUICK N. The edit is for the panel it started on. #}
+                <template x-if="$store.lightbox.isQuickTab()">
+                  <div data-panel-name class="flex min-h-8 items-center gap-2"
+                       x-data="{
+                           renaming: false,
+                           tab: 0,
+                           start() {
+                               this.tab = $store.lightbox.activeTab;
+                               $refs.field.value = $store.lightbox.panelNames[this.tab] ?? '';
+                               this.renaming = true;
+                               $nextTick(() => { $refs.field.focus(); $refs.field.select(); });
+                           },
+                           finish(keep, refocus) {
+                               if (!this.renaming) return;
+                               this.renaming = false;
+                               if (keep) $store.lightbox.setPanelName(this.tab, $refs.field.value);
+                               if (refocus) $nextTick(() => $refs.renameButton.focus());
+                           },
+                       }">
+                    <div x-show="!renaming" class="flex min-w-0 flex-1 items-center gap-2">
+                      <h3 class="min-w-0 flex-1 truncate font-mono text-xs font-semibold tracking-wide text-stone-300"
+                          x-text="$store.lightbox.panelName($store.lightbox.activeTab)"
+                          :title="$store.lightbox.panelName($store.lightbox.activeTab)"></h3>
+                      <button type="button" x-ref="renameButton"
+                              data-panel-rename
+                              @click="start()"
+                              :disabled="!$store.lightbox._quickTagsReady"
+                              class="inline-flex shrink-0 items-center gap-1 min-h-7 px-1.5 rounded font-mono text-xs text-stone-400 hover:text-stone-200 hover:bg-stone-800 disabled:opacity-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                              :aria-label="'Rename ' + $store.lightbox.panelName($store.lightbox.activeTab)">
+                        <svg class="w-3.5 h-3.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+                        Rename
+                      </button>
+                    </div>
+                    <div x-show="renaming" x-cloak class="flex min-w-0 flex-1 items-center gap-2">
+                      <input type="text" x-ref="field"
+                             data-panel-name-input
+                             maxlength="40"
+                             autocomplete="off"
+                             :placeholder="$store.lightbox.tabLabels[tab].name"
+                             :aria-label="'Name of panel ' + $store.lightbox.tabLabels[tab].name"
+                             aria-describedby="quick-tag-panel-name-hint"
+                             @keydown.enter.prevent="finish(true, true)"
+                             {# .stop: the viewer's window Escape would otherwise close it. #}
+                             @keydown.escape.prevent.stop="finish(false, true)"
+                             @blur="finish(true, false)"
+                             class="min-w-0 flex-1 px-2 py-1 bg-stone-900 border border-stone-600 rounded-md font-mono text-xs text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
+                      <span id="quick-tag-panel-name-hint" class="shrink-0 inline-flex items-center gap-1 font-mono text-[10px] text-stone-400">
+                        <kbd class="rounded border border-b-2 border-stone-600 px-1 text-stone-300" aria-hidden="true">&#8629;</kbd><span class="sr-only">Enter</span> save
+                        <kbd class="rounded border border-b-2 border-stone-600 px-1 text-stone-300" aria-hidden="true">Esc</kbd><span class="sr-only">Escape</span> cancel
+                      </span>
+                    </div>
+                  </div>
+                </template>
                 <template x-for="row in [0, 1, 2]" :key="row">
                   <div class="flex flex-col gap-2">
                     <div class="grid grid-cols-3 gap-2">
@@ -887,6 +943,7 @@
                             get isEditing() { return $store.lightbox.editingSlotIndex === this.idx && $store.lightbox.isQuickTab() },
                             get isCollection() { return this.tags.length > 1 },
                             get isOpen() { return $store.lightbox.expandedSlotIndex === this.idx },
+                            get name() { return $store.lightbox.collectionName(this.idx) },
                             get dropAction() { return $store.lightbox.isSlotDropTarget(this.idx) ? $store.lightbox.slotDropAction(this.idx) : null },
                             tagNames() { return this.tags.map(t => t.name ?? t.Name).join(', ') },
                         }">
@@ -940,20 +997,21 @@
                                         @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
                                         class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
                                         :aria-label="isCollection
-                                            ? 'Collection ' + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')
+                                            ? 'Collection ' + (name ? name + ': ' : '') + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')
                                             : (matchState === 'all' ? 'Remove ' : 'Add ') + tagNames()"
                                         :aria-expanded="isCollection ? String(isOpen) : null"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
                                         :aria-description="(isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags. ' : '')
                                             + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it' : '')"
                                         {# The tile prints only what fits; hovering it lists every name. #}
-                                        :title="tagNames()"
+                                        :title="(name ? name + ': ' : '') + tagNames()"
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"
                                         :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null"
                                     >
                                         <kbd class="text-sm font-mono text-stone-500" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
-                                        <span class="text-xs font-semibold max-w-full text-center leading-tight"
-                                              :class="isCollection ? 'line-clamp-1' : 'line-clamp-2'" x-text="isCollection ? $store.lightbox.slotTitle(tags) : tagNames()"></span>
+                                        {# A named collection shows its name in place of its tags, on up to two lines. #}
+                                        <span class="text-xs font-semibold max-w-full text-center leading-tight break-words"
+                                              :class="isCollection && !name ? 'line-clamp-1' : 'line-clamp-2'" x-text="isCollection ? (name || $store.lightbox.slotTitle(tags)) : tagNames()"></span>
                                         {# A collection says so before it is opened: a stack, its tag count and #}
                                         {# a chevron that turns while it is open. #}
                                         <template x-if="isCollection">
@@ -1029,7 +1087,7 @@
                       <div id="quick-tag-collection"
                            data-collection-drawer
                            role="region"
-                           :aria-label="'Slot ' + $store.lightbox.quickTagKeyLabel($store.lightbox.expandedSlotIndex) + ' tags'"
+                           :aria-label="($store.lightbox.collectionName($store.lightbox.expandedSlotIndex) ? $store.lightbox.collectionName($store.lightbox.expandedSlotIndex) + ', slot ' : 'Slot ') + $store.lightbox.quickTagKeyLabel($store.lightbox.expandedSlotIndex) + ' tags'"
                            class="relative mt-1 rounded-xl border border-amber-600 bg-stone-800 p-3 flex flex-col gap-3">
                         {# The caret points at the open slot: column c's centre is c widths and c #}
                         {# gaps in, plus half a width, with gap-2 (0.5rem) between three columns. #}
@@ -1048,6 +1106,11 @@
                             close
                           </button>
                         </div>
+
+                        <p x-show="$store.lightbox.collectionName($store.lightbox.expandedSlotIndex)"
+                           data-collection-name
+                           class="-mt-1 text-base font-semibold text-white break-words"
+                           x-text="$store.lightbox.collectionName($store.lightbox.expandedSlotIndex)"></p>
 
                         {# Names of one family share their leading words; they are printed once here, #}
                         {# so each button below can show the part that tells its tag apart. #}
@@ -1190,7 +1253,7 @@
                                 </template>
                               </ul>
                               <p x-show="!tags.length" class="text-xs text-stone-400">
-                                Pick tags for this slot. Two or more make it a collection.
+                                Pick tags for this slot. Two or more make it a collection, which you can name.
                               </p>
                               <div class="relative">
                                 <div class="flex items-center gap-1">
@@ -1232,6 +1295,22 @@
                                 </div>
                               </div>
                             </div>
+                            {# A collection's name, saved as it is typed; blank shows its tags again. Below the search, so #}
+                            {# it appearing as the second tag goes in does not push the search field down mid-typing. #}
+                            <div x-show="tags.length > 1" data-slot-name class="flex flex-col gap-1.5 border-t border-stone-700 pt-3">
+                              <label for="quick-tag-slot-name" class="font-mono text-xs uppercase tracking-wide text-stone-400">Name</label>
+                              <input id="quick-tag-slot-name"
+                                     type="text"
+                                     maxlength="40"
+                                     autocomplete="off"
+                                     x-init="$el.value = $store.lightbox.slotNames[$store.lightbox.activeTab]?.[idx] ?? ''"
+                                     @input="$store.lightbox.setSlotName(idx, $event.target.value)"
+                                     :disabled="!$store.lightbox._quickTagsReady"
+                                     :placeholder="$store.lightbox.slotTitle(tags)"
+                                     aria-describedby="quick-tag-slot-name-hint"
+                                     class="w-full min-w-0 px-3 py-2 bg-stone-900 border border-stone-600 rounded-md text-sm text-white placeholder-stone-500 disabled:opacity-50 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent">
+                              <p id="quick-tag-slot-name-hint" class="text-xs text-stone-400">Shown on the slot instead of its tags.</p>
+                            </div>
                             {# Moving without dragging: pick the slot or panel it goes to. A filled slot trades places. #}
                             <div x-show="tags.length" data-slot-move class="flex flex-col gap-2 border-t border-stone-700 pt-3">
                               <span class="font-mono text-xs tracking-wide text-stone-400" aria-hidden="true">MOVE TO</span>
@@ -1260,10 +1339,11 @@
                                             x-show="tIdx !== $store.lightbox.activeTab"
                                             :data-slot-move-panel="tIdx"
                                             @click="$store.lightbox.moveEditingSlot({ panel: tIdx })"
-                                            class="min-h-7 px-2 rounded border border-stone-600 font-mono text-xs text-stone-300 hover:border-amber-600 hover:text-amber-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
-                                            :aria-label="'Move to ' + tab.name + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
+                                            class="min-h-7 max-w-32 truncate px-2 rounded border border-stone-600 font-mono text-xs text-stone-300 hover:border-amber-600 hover:text-amber-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :aria-label="'Move to ' + $store.lightbox.panelName(tIdx) + ', slot ' + ($store.lightbox.panelDropIndex(tIdx) + 1)
                                                 + ($store.lightbox.quickSlots[tIdx][$store.lightbox.panelDropIndex(tIdx)] ? ' (swap)' : '')"
-                                            x-text="tab.name"></button>
+                                            :title="$store.lightbox.panelName(tIdx)"
+                                            x-text="$store.lightbox.panelName(tIdx)"></button>
                                   </template>
                                 </div>
                               </div>
