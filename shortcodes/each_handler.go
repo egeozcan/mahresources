@@ -94,6 +94,8 @@ func RenderEachShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 					return ""
 				}
 				return renderInspectGated(reqCtx, items[idx], ctx, elem, true)
+			case "using":
+				return renderUsingForElement(reqCtx, items[idx], ctx, elem, renderer, executor, depth)
 			}
 			return stripNUL(renderItemValueObserved(ctx, items[idx], elem, i+1))
 		})
@@ -125,9 +127,17 @@ func RenderEachShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 // the prefix being per-process, could not be consumed even in principle.
 // Widening this means classifying every block by whether its body is rendered in
 // this pass, which belongs with those handlers rather than here.
-// isElementToken names the shortcodes markItems turns into sentinels.
-func isElementToken(name string) bool {
-	return name == "item" || name == "calc" || name == "inspect"
+// isElementToken names the shortcodes markItems turns into sentinels: the three
+// above, and a [using] block that names its target with id-item, which is
+// rendered whole at the splice with the element bound.
+func isElementToken(sc Shortcode) bool {
+	switch sc.Name {
+	case "item", "calc", "inspect":
+		return true
+	case "using":
+		return sc.IsBlock && strings.TrimSpace(sc.Attrs["id-item"]) != ""
+	}
+	return false
 }
 
 func markItems(m *renderMeter, branch string) (string, []Shortcode) {
@@ -147,7 +157,7 @@ func markItems(m *renderMeter, branch string) (string, []Shortcode) {
 	// item records are reserved with it.
 	size, count := int64(len(branch)), 0
 	for _, sc := range scs {
-		if isElementToken(sc.Name) {
+		if isElementToken(sc) {
 			size += int64(len(itemSentinelPrefix)+decimalDigits(count)+1) - int64(sc.End-sc.Start)
 			count++
 		}
@@ -160,7 +170,7 @@ func markItems(m *renderMeter, branch string) (string, []Shortcode) {
 	var b strings.Builder
 	lastEnd := 0
 	for _, sc := range scs {
-		if !isElementToken(sc.Name) {
+		if !isElementToken(sc) {
 			continue
 		}
 		if !m.tick() {
@@ -262,7 +272,8 @@ func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, i
 }
 
 // renderItemValueFor renders [item]. relationEdge marks a [relations] edge,
-// whose GroupDescription is the far group's raw Description.
+// whose GroupDescription and EntityDescription are the far entity's raw
+// Description.
 func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index int, relationEdge bool) string {
 	var text string
 	if sc.Attrs["index"] == "true" {
@@ -281,7 +292,7 @@ func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index 
 		// every number is a float64.
 		value, _ := navigateJSONValue(elem, sc.Attrs["path"])
 		spec := ctx.valueSpec(sc.Attrs)
-		if s, isString := value.(string); isString && relationEdge && sc.Attrs["path"] == "GroupDescription" && isNewValueFormat(spec.Format) {
+		if s, isString := value.(string); isString && relationEdge && (sc.Attrs["path"] == "GroupDescription" || sc.Attrs["path"] == "EntityDescription") && isNewValueFormat(spec.Format) {
 			// Strip the far group's hidden comments before a format can
 			// reshape them, as [property] does for a Description.
 			value = stripTemplateComments(s)

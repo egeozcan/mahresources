@@ -14,12 +14,12 @@ import (
 
 // fakeRelations records every request and answers from a fixed list.
 type fakeRelations struct {
-	entries []GroupRelationEntry
+	entries []RelationEntry
 	err     error
 	calls   []RelationsRequest
 }
 
-func (f *fakeRelations) list(_ context.Context, req RelationsRequest) ([]GroupRelationEntry, error) {
+func (f *fakeRelations) list(_ context.Context, req RelationsRequest) ([]RelationEntry, error) {
 	f.calls = append(f.calls, req)
 	return f.entries, f.err
 }
@@ -37,10 +37,10 @@ func renderRelations(t *testing.T, f *fakeRelations, input string, ctx MetaShort
 	return Process(reqCtx, input, ctx, nil, nil)
 }
 
-var twoTypes = []GroupRelationEntry{
-	{Direction: "out", Type: "Depends on", Name: "db", GroupID: 12, GroupName: "Auth Service", GroupCategory: "Service"},
-	{Direction: "out", Type: "Depends on", GroupID: 13, GroupName: "Queue"},
-	{Direction: "out", Type: "Owned by", GroupID: 14, GroupName: "Platform Team", GroupCategory: "Team"},
+var twoTypes = []RelationEntry{
+	{Direction: "out", Type: "Depends on", Name: "db", EntityID: 12, EntityName: "Auth Service", EntityCategory: "Service"},
+	{Direction: "out", Type: "Depends on", EntityID: 13, EntityName: "Queue"},
+	{Direction: "out", Type: "Owned by", EntityID: 14, EntityName: "Platform Team", EntityCategory: "Team"},
 }
 
 func TestRelations_InlineMarkup(t *testing.T) {
@@ -56,13 +56,13 @@ func TestRelations_InlineMarkup(t *testing.T) {
 		`</ul></li></ul></div>`
 	assert.Equal(t, want, got)
 	require.Len(t, f.calls, 1)
-	assert.Equal(t, RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}, f.calls[0])
+	assert.Equal(t, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}, f.calls[0])
 }
 
 func TestRelations_IncomingLabelAndFallbackNames(t *testing.T) {
-	f := &fakeRelations{entries: []GroupRelationEntry{
-		{Direction: "in", Type: "Blocks", GroupID: 3, GroupName: "  "},
-		{Direction: "in", Type: "", GroupID: 4, GroupName: "Four"},
+	f := &fakeRelations{entries: []RelationEntry{
+		{Direction: "in", Type: "Blocks", EntityID: 3, EntityName: "  "},
+		{Direction: "in", Type: "", EntityID: 4, EntityName: "Four"},
 	}}
 	got := renderRelations(t, f, `[relations direction="in"]`, relationsGroup(7))
 	assert.Contains(t, got, `data-direction="in"`)
@@ -77,8 +77,8 @@ func TestRelations_IncomingLabelAndFallbackNames(t *testing.T) {
 
 func TestRelations_EscapesEveryField(t *testing.T) {
 	evil := `<script>x</script>"`
-	f := &fakeRelations{entries: []GroupRelationEntry{
-		{Direction: "out", Type: evil, Name: evil, Description: evil, GroupID: 5, GroupName: evil, GroupCategory: evil},
+	f := &fakeRelations{entries: []RelationEntry{
+		{Direction: "out", Type: evil, Name: evil, Description: evil, EntityID: 5, EntityName: evil, EntityCategory: evil},
 	}}
 	inline := renderRelations(t, f, `[relations]`, relationsGroup(7))
 	assert.NotContains(t, inline, "<script>")
@@ -94,14 +94,14 @@ func TestRelations_AttributePassThrough(t *testing.T) {
 		input string
 		want  RelationsRequest
 	}{
-		{`[relations type="  Depends on "]`, RelationsRequest{GroupID: 7, Type: "Depends on", Direction: "out", Limit: 20}},
-		{`[relations direction=" in "]`, RelationsRequest{GroupID: 7, Direction: "in", Limit: 20}},
-		{`[relations limit=""]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}},
-		{`[relations limit="abc"]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}},
-		{`[relations limit="0"]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}},
-		{`[relations limit="-3"]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}},
-		{`[relations limit="250"]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 100}},
-		{`[relations limit="7"]`, RelationsRequest{GroupID: 7, Direction: "out", Limit: 7}},
+		{`[relations type="  Depends on "]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Type: "Depends on", Direction: "out", Limit: 20}},
+		{`[relations direction=" in "]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "in", Limit: 20}},
+		{`[relations limit=""]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}},
+		{`[relations limit="abc"]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}},
+		{`[relations limit="0"]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}},
+		{`[relations limit="-3"]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}},
+		{`[relations limit="250"]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 100}},
+		{`[relations limit="7"]`, RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 7}},
 	}
 	for _, c := range cases {
 		f := &fakeRelations{}
@@ -121,18 +121,177 @@ func TestRelations_InvalidDirectionRunsNoLookup(t *testing.T) {
 	}
 }
 
-func TestRelations_OnlyGroupsHaveRelations(t *testing.T) {
+func TestRelations_OnlyEntitiesHaveRelations(t *testing.T) {
 	for _, ctx := range []MetaShortcodeContext{
-		{EntityType: "resource", EntityID: 3},
-		{EntityType: "note", EntityID: 3},
 		{EntityType: "category", EntityID: 3},
 		{EntityType: "group", EntityID: 0},
+		{EntityType: "resource", EntityID: 0},
 	} {
 		f := &fakeRelations{entries: twoTypes}
 		got := renderRelations(t, f, `[relations]`, ctx)
-		assert.Equal(t, "<!-- mr:relations: only groups have relations -->", got, ctx.EntityType)
+		assert.Equal(t, "<!-- mr:relations: only groups, resources and notes have relations -->", got, ctx.EntityType)
 		assert.Empty(t, f.calls)
 	}
+}
+
+// kindFake answers each kind from its own list, as the application does.
+type kindFake struct {
+	byKind map[string][]RelationEntry
+	calls  []RelationsRequest
+}
+
+func (f *kindFake) list(_ context.Context, req RelationsRequest) ([]RelationEntry, error) {
+	f.calls = append(f.calls, req)
+	got := f.byKind[req.Kind]
+	return got[:min(len(got), req.Limit)], nil
+}
+
+func renderKinds(f *kindFake, input string, ctx MetaShortcodeContext) string {
+	return Process(WithRelationLister(context.Background(), f.list), input, ctx, nil, nil)
+}
+
+var resourceLinks = map[string][]RelationEntry{
+	RelationsKindGroups: {{EntityID: 4, EntityName: "Trip", EntityCategory: "Project"}},
+	RelationsKindNotes:  {{EntityID: 8, EntityName: "Packing list", EntityCategory: "Checklist"}, {EntityID: 9, EntityName: " "}},
+}
+
+func TestRelations_ResourceListsItsLinksByDefault(t *testing.T) {
+	f := &kindFake{byKind: resourceLinks}
+	got := renderKinds(f, `[relations]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	want := `<div class="relations-shortcode" data-direction="out"><ul class="relations-shortcode__types" role="list">` +
+		`<li class="relations-shortcode__type"><span class="relations-shortcode__label">Groups</span><ul class="relations-shortcode__list" role="list">` +
+		`<li class="relations-shortcode__entry"><a href="/group?id=4">Trip</a> <span class="relations-shortcode__category">(Project)</span></li>` +
+		`</ul></li>` +
+		`<li class="relations-shortcode__type"><span class="relations-shortcode__label">Notes</span><ul class="relations-shortcode__list" role="list">` +
+		`<li class="relations-shortcode__entry"><a href="/note?id=8">Packing list</a> <span class="relations-shortcode__category">(Checklist)</span></li>` +
+		`<li class="relations-shortcode__entry"><a href="/note?id=9">Note 9</a></li>` +
+		`</ul></li></ul></div>`
+	assert.Equal(t, want, got)
+	assert.Equal(t, []RelationsRequest{
+		{EntityType: "resource", EntityID: 3, Kind: "groups", Direction: "out", Limit: 20},
+		{EntityType: "resource", EntityID: 3, Kind: "notes", Direction: "out", Limit: 19},
+	}, f.calls, "the second kind asks only for what the first left of limit")
+}
+
+func TestRelations_NoteListsGroupsAndResources(t *testing.T) {
+	f := &kindFake{byKind: map[string][]RelationEntry{
+		RelationsKindResources: {{EntityID: 5, EntityName: "map.png"}},
+	}}
+	got := renderKinds(f, `[relations]`, MetaShortcodeContext{EntityType: "note", EntityID: 3})
+	assert.Contains(t, got, `<span class="relations-shortcode__label">Resources</span>`)
+	assert.Contains(t, got, `<a href="/resource?id=5">map.png</a>`)
+	assert.NotContains(t, got, "Groups", "a kind with no visible links has no run")
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, []string{"groups", "resources"}, []string{f.calls[0].Kind, f.calls[1].Kind})
+}
+
+func TestRelations_KindSelectsOneRun(t *testing.T) {
+	f := &kindFake{byKind: resourceLinks}
+	got := renderKinds(f, `[relations kind=" notes "]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.NotContains(t, got, "Trip")
+	assert.Contains(t, got, "Packing list")
+	require.Len(t, f.calls, 1)
+	assert.Equal(t, "notes", f.calls[0].Kind)
+}
+
+func TestRelations_GroupDefaultsToTypedAndTakesLinks(t *testing.T) {
+	f := &kindFake{byKind: map[string][]RelationEntry{
+		RelationsKindTyped:     {{Type: "Depends on", EntityID: 2, EntityName: "Auth"}},
+		RelationsKindGroups:    {{EntityID: 3, EntityName: "Sibling"}},
+		RelationsKindResources: {{EntityID: 4, EntityName: "spec.pdf"}},
+		RelationsKindNotes:     {{EntityID: 5, EntityName: "Minutes"}},
+	}}
+	typed := renderKinds(f, `[relations]`, relationsGroup(7))
+	assert.Contains(t, typed, "Depends on")
+	assert.NotContains(t, typed, "Sibling")
+
+	f.calls = nil
+	links := renderKinds(f, `[relations kind="links" direction="in"]`, relationsGroup(7))
+	assert.Contains(t, links, `<span class="relations-shortcode__label">Incoming: Groups</span>`, "group-to-group links have a direction")
+	assert.Contains(t, links, `<span class="relations-shortcode__label">Resources</span>`, "other links have none")
+	assert.Contains(t, links, `<a href="/resource?id=4">spec.pdf</a>`)
+	assert.Contains(t, links, `<a href="/note?id=5">Minutes</a>`)
+	assert.Equal(t, []string{"groups", "resources", "notes"}, []string{f.calls[0].Kind, f.calls[1].Kind, f.calls[2].Kind})
+}
+
+func TestRelations_LimitSpansRuns(t *testing.T) {
+	f := &kindFake{byKind: resourceLinks}
+	got := renderKinds(f, `[relations limit="2"]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.Contains(t, got, "Trip")
+	assert.Contains(t, got, "Packing list")
+	assert.NotContains(t, got, "Note 9")
+
+	f = &kindFake{byKind: resourceLinks}
+	renderKinds(f, `[relations limit="1"]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	require.Len(t, f.calls, 1, "a full limit asks the next kind for nothing")
+}
+
+func TestRelations_KindTheCarrierLacks(t *testing.T) {
+	cases := []struct {
+		input, entityType, want string
+	}{
+		{`[relations kind="typed"]`, "resource", "<!-- mr:relations: only groups have typed relations -->"},
+		{`[relations kind="resources"]`, "resource", "<!-- mr:relations: a resource has no linked resources -->"},
+		{`[relations kind="notes"]`, "note", "<!-- mr:relations: a note has no linked notes -->"},
+	}
+	for _, c := range cases {
+		f := &kindFake{}
+		assert.Equal(t, c.want, renderKinds(f, c.input, MetaShortcodeContext{EntityType: c.entityType, EntityID: 3}), c.input)
+		assert.Empty(t, f.calls, c.input)
+	}
+}
+
+func TestRelations_AttributeMistakes(t *testing.T) {
+	cases := map[string]string{
+		`[relations kind="related"]`:             `kind must be &#34;typed&#34;, &#34;links&#34;, &#34;groups&#34;, &#34;resources&#34; or &#34;notes&#34;`,
+		`[relations kind="notes" type="Blocks"]`: `type applies only to kind=&#34;typed&#34;`,
+	}
+	for input, want := range cases {
+		f := &kindFake{}
+		got := renderKinds(f, input, relationsGroup(7))
+		assert.Contains(t, got, "shortcode-error", input)
+		assert.Contains(t, got, want, input)
+		assert.Empty(t, f.calls, input)
+	}
+	// On a resource, whose default is links, a type= names nothing it lists.
+	got := renderKinds(&kindFake{}, `[relations type="Blocks"]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.Contains(t, got, `type applies only to kind=&#34;typed&#34;`)
+}
+
+func TestRelations_LinkItemFields(t *testing.T) {
+	f := &kindFake{byKind: map[string][]RelationEntry{
+		RelationsKindGroups: {{EntityID: 4, EntityName: "Trip", EntityCategory: "Project",
+			EntityDescription: "Summer", EntityMeta: json.RawMessage(`{"status":"open"}`)}},
+		RelationsKindNotes: {{EntityID: 8, EntityName: "List", EntityDescription: "Pack",
+			EntityMeta: json.RawMessage(`{"done":3}`)}},
+	}}
+	body := `[relations]<b>[item path="Kind"]|[item path="Type"]|[item path="Direction" default="-"]|[item path="EntityType"]|[item path="EntityID"]|[item path="EntityName"]|[item path="EntityURL"]|[item path="EntityCategory" default="-"]|[item path="EntityDescription"]|[item path="EntityMeta.status" default="-"]|[item path="GroupName" default="no group"]</b>[/relations]`
+	got := renderKinds(f, body, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.Contains(t, got, `<b>groups|Groups|-|group|4|Trip|/group?id=4|Project|Summer|open|Trip</b>`)
+	assert.Contains(t, got, `<b>notes|Notes|-|note|8|List|/note?id=8|-|Pack|-|no group</b>`, "Group* names exist only where the far end is a group")
+	require.Len(t, f.calls, 2)
+	assert.True(t, f.calls[0].Details)
+
+	f.calls = nil
+	renderKinds(f, `[relations]<b>[item path="EntityName"]</b>[/relations]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.False(t, f.calls[0].Details)
+	f.calls = nil
+	renderKinds(f, `[relations]<b>[calc expr="item.EntityMeta.done + 1"]</b>[/relations]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.True(t, f.calls[0].Details)
+}
+
+func TestRelations_SharedEntriesAreNotWrittenThrough(t *testing.T) {
+	shared := []RelationEntry{{EntityID: 4, EntityName: "Trip"}}
+	f := &kindFake{byKind: map[string][]RelationEntry{RelationsKindGroups: shared}}
+	renderKinds(f, `[relations kind="groups"]`, MetaShortcodeContext{EntityType: "resource", EntityID: 3})
+	assert.Equal(t, RelationEntry{EntityID: 4, EntityName: "Trip"}, shared[0], "the lister's page cache hands the same slice to every render")
+}
+
+func TestRelations_EmptyItemBranchRendersTheList(t *testing.T) {
+	inline := renderRelations(t, &fakeRelations{entries: twoTypes}, `[relations]`, relationsGroup(7))
+	assert.Equal(t, inline, renderRelations(t, &fakeRelations{entries: twoTypes}, "[relations] \n[/relations]", relationsGroup(7)))
+	assert.Equal(t, inline, renderRelations(t, &fakeRelations{entries: twoTypes}, "[relations][else]None[/relations]", relationsGroup(7)))
+	assert.Equal(t, "None", renderRelations(t, &fakeRelations{}, "[relations][else]None[/relations]", relationsGroup(7)))
 }
 
 func TestRelations_UnavailableWithoutLister(t *testing.T) {
@@ -165,16 +324,16 @@ func TestRelations_BlockBody(t *testing.T) {
 }
 
 func TestRelations_ValuesAreNeverTemplateSource(t *testing.T) {
-	f := &fakeRelations{entries: []GroupRelationEntry{{Direction: "out", Type: "T", Name: `[property path="Name"]`, GroupID: 1, GroupName: "G"}}}
+	f := &fakeRelations{entries: []RelationEntry{{Direction: "out", Type: "T", Name: `[property path="Name"]`, EntityID: 1, EntityName: "G"}}}
 	got := renderRelations(t, f, `[relations]<i>[item path="Name"]</i>[/relations]`, relationsGroup(7))
 	assert.Contains(t, got, `<i>[property path=&#34;Name&#34;]</i>`)
 	assert.NotContains(t, got, "Carrier")
 }
 
 func TestRelations_FarGroupDetailsLoadOnlyWhenNamed(t *testing.T) {
-	entries := []GroupRelationEntry{{
-		Direction: "out", Type: "Depends on", GroupID: 12, GroupName: "Auth",
-		GroupDescription: "Signs tokens", GroupMeta: json.RawMessage(`{"status":"green","cost":3}`),
+	entries := []RelationEntry{{
+		Direction: "out", Type: "Depends on", EntityID: 12, EntityName: "Auth",
+		EntityDescription: "Signs tokens", EntityMeta: json.RawMessage(`{"status":"green","cost":3}`),
 	}}
 	for _, body := range []string{
 		`[item path="GroupMeta.status"]`,
@@ -222,7 +381,7 @@ func TestRelations_StoppedRenderAndReloadFace(t *testing.T) {
 	// The render is cancelled while the lookup runs: nothing is written.
 	render, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	lister := func(context.Context, RelationsRequest) ([]GroupRelationEntry, error) {
+	lister := func(context.Context, RelationsRequest) ([]RelationEntry, error) {
 		cancel()
 		return twoTypes, nil
 	}

@@ -50,7 +50,7 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[link]` | Inline or block | Resolve a detail-page URL or wrap content in a link |
 | `[each]` | Block | Iterate an array in Meta |
 | `[item]` | Inline | Render the current element inside an `[each]` or `[relations]` block |
-| `[relations]` | Inline or block | List the group's typed relations to other groups |
+| `[relations]` | Inline or block | List the entities linked to this one: a resource's groups and notes, a note's groups and resources, a group's typed relations or related entities |
 | `[partial]` | Inline | Expand a named Template Partial |
 | `[lazy]` | Block | Defer server rendering until the block scrolls into view |
 | `[details]` | Block | Defer server rendering until a disclosure is opened |
@@ -449,7 +449,7 @@ A value that is not the format's input renders as it would with no format: `form
 - `relative`, `age` and `[mrql value=…]` also read a time in the spelling SQLite returns for `MIN(created)` and `MAX(created)` (`2024-01-02 03:04:05.0000006-07:00`), so `format="date"` on an aggregate works on both databases. `date`, `datetime`, `time` and `layout` on `[meta]` and `[item]` do not read that spelling.
 - Output is HTML-escaped, including the text an attribute adds (`symbol`, `one`, separators). Escaping keeps a value inside a quoted HTML attribute; it does not make a `javascript:` URL, an event handler or a `style` value safe, and the linter warns on those placements.
 - With [authentication](./authentication.md) on, every one of these shortcodes in a Description or a note's text ignores `symbol`, `one`, `other`, `zero`, `thousands` and `point` and uses their defaults, so `format="plural"` there renders the bare count.
-- `[property path="Description"]` and a `[relations]` item's `GroupDescription` drop hidden `[comment]…[/comment]` text before a text format runs, so `upper` or `truncate` cannot reveal it.
+- `[property path="Description"]` and a `[relations]` item's `EntityDescription` and `GroupDescription` drop hidden `[comment]…[/comment]` text before a text format runs, so `upper` or `truncate` cannot reveal it.
 - An attribute value follows the usual [quoting](#quoting) rules. For `one`, `other`, `zero`, `more` and `unit`, an empty or blank value counts as unset; for `yes`, `no`, `symbol`, `thousands`, `point`, `sep`, `last` and `ellipsis`, `""` means an empty string.
 
 ### Examples
@@ -581,7 +581,7 @@ There is no `raw`, `hide-empty`, `editable` or `layout`: the output is the forma
 |---------|-------|-------------------------|
 | `meta.<path>` | The entity's Meta at a dot path, e.g. `meta.price.net` | It is a JSON number, or a string that is wholly a decimal number after trimming spaces (`"12.50"`, `" 3 "`, `"1e3"`). `"12,5"`, `"0x10"`, `"NaN"`, `"1_000"`, `""` and a string longer than 64 bytes are not numbers. |
 | `property.<Path>` | An entity field, the same traversal as `[property]` (e.g. `property.Width`, `property.Tags.0.ID`) | It is an integer or floating-point field. Strings, booleans, times and structs are never numbers. A nil pointer (an ownerless entity's `OwnerId`) has no value. Credential fields are withheld exactly as in `[property]`. |
-| `item`, `item.<path>` | The current `[each]` element or `[relations]` edge, or a dot path into it | As for `meta.`. See [Inside a loop](#inside-a-loop). |
+| `item`, `item.<path>` | The current `[each]` element or `[relations]` entry, or a dot path into it | As for `meta.`. See [Inside a loop](#inside-a-loop). |
 | `12`, `0.5` | A literal | Always. Literals are plain decimals: no exponent, no leading `.`, at most 32 characters. |
 
 Names are case-sensitive. A bare name (`qty`), any other root (`entity.x`) or any other function (`sqrt`) is a syntax error.
@@ -620,7 +620,7 @@ Because the output is plain text, `[calc]` can sit inside an HTML attribute: `st
 
 ### Inside a loop
 
-At the top level of the item branch of `[each]` or `[relations]`, `item` is the current array element or relation edge:
+At the top level of the item branch of `[each]` or `[relations]`, `item` is the current array element or relations entry:
 
 ```
 [each path="lines"]
@@ -1166,7 +1166,7 @@ Renders its inner content once per element of an array meta value.
 
 ### `[item]`
 
-`[item]` renders the current `[each]` element or [`[relations]`](#relations----group-relations) edge. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds only at the top level of the item branch (before `[else]`). In `[else]`, in another nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
+`[item]` renders the current `[each]` element or [`[relations]`](#relations----relations-and-links) entry. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds only at the top level of the item branch (before `[else]`). In `[else]`, in another nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
@@ -1207,12 +1207,20 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 [/each]
 ```
 
-## `[relations]` -- Group relations
+## `[relations]` -- Relations and links
 
-`[relations]` lists the current group's typed [relations](../concepts/relationships.md) to other groups, grouped by relation type, each entry a link to the group at the far end. Use it to show "depends on X, Y" on the cards of a list or an MRQL result, to show only one type of relation, or to place relations in a slot of your own.
+`[relations]` lists what the current entity is linked to, each entry a link to the entity at the far end:
+
+- on a **resource**: the groups it is in and the notes linked to it;
+- on a **note**: the groups it is in and the resources linked to it;
+- on a **group**: its typed [relations](../concepts/relationships.md) to other groups, or, with `kind="links"`, its related groups, resources and notes (the Related Groups, Resources and Notes sections of its page).
+
+Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields match by name, and a template cannot put this entity's ID into a query. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]`.
 
 ```
 [relations]
+[relations kind="notes" limit="5"]
+[relations kind="links"]
 [relations type="Depends on" limit="5"]
 [relations direction="in"]
 ```
@@ -1221,17 +1229,32 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `type` | No | | Only relations of this type: an exact, case-sensitive name (surrounding spaces are ignored). A relation type is unique by its name **and** its from and to categories, so two types named "Depends on" for different categories are both matched. Empty lists every type. |
-| `direction` | No | `out` | `out` lists the relations from this group; `in` lists the relations to it. Any other value renders an error marker. |
-| `limit` | No | `20` | The most relations listed. Above 100 is capped at 100; `0`, a negative or a non-number falls back to 20. The linter warns on each. |
+| `kind` | No | `typed` on a group, `links` on a resource or note | What to list. `typed`: a group's typed relations. `links`: every link kind the entity has. `groups`, `resources` or `notes`: one link kind. Any other value renders an error marker. |
+| `type` | No | | With `kind="typed"` only: relations of this type, an exact, case-sensitive name (surrounding spaces are ignored). A relation type is unique by its name **and** its from and to categories, so two types named "Depends on" for different categories are both matched. Empty lists every type. With any other kind, including the `links` default on a resource or note, it renders an error marker. |
+| `direction` | No | `out` | For typed relations and a group's related groups: `out` lists the edges from this group, `in` the edges to it. Every other link has no direction, and `in` lists the same entries as `out`. Any value other than `out` or `in` renders an error marker. |
+| `limit` | No | `20` | The most entries listed, across all runs together. Above 100 is capped at 100; `0`, a negative or a non-number falls back to 20. The linter warns on each. |
+
+### Kinds
+
+| `kind` | Group | Resource | Note |
+|---|---|---|---|
+| `typed` | Typed relations (the default) | comment | comment |
+| `links` | Groups, Resources, Notes | Groups, Notes (the default) | Groups, Resources (the default) |
+| `groups` | Related groups | Groups it is in | Groups it is in |
+| `resources` | Related resources | comment | Linked resources |
+| `notes` | Related notes | Linked notes | comment |
+
+A kind the entity does not have renders an HTML comment, such as `<!-- mr:relations: only groups have typed relations -->` or `<!-- mr:relations: a resource has no linked resources -->`. On any other entity (a category, for instance) it renders `<!-- mr:relations: only groups, resources and notes have relations -->`.
 
 ### Outgoing and incoming
 
-A relation is directed: "Backend API **Depends on** Auth Service" is outgoing from Backend API and incoming to Auth Service.
+A typed relation is directed: "Backend API **Depends on** Auth Service" is outgoing from Backend API and incoming to Auth Service.
 
 - A relation type with a **back relation** stores the reverse edge as a relation of its own: adding "Backend API depends on Auth Service" also adds "Auth Service is required by Backend API". So `direction="out"` already lists both halves of such a pair, each from its own group's side, and `in` would list the same pair again.
 - Use `direction="in"` for types without a back relation, whose edges only the far group lists as outgoing. Its labels read `Incoming: <type>`.
 - To show both, write two shortcodes, each where it belongs.
+
+A group's related groups are directed too: `out` lists the groups this group names as related, and `in` lists the groups that name this one (labelled `Incoming: Groups`). The links between a group and its resources or notes, and between resources and notes, have no direction.
 
 ### Output
 
@@ -1239,75 +1262,93 @@ A relation is directed: "Backend API **Depends on** Auth Service" is outgoing fr
 <div class="relations-shortcode" data-direction="out">
   <ul class="relations-shortcode__types" role="list">
     <li class="relations-shortcode__type">
-      <span class="relations-shortcode__label">Depends on</span>
+      <span class="relations-shortcode__label">Groups</span>
       <ul class="relations-shortcode__list" role="list">
-        <li class="relations-shortcode__entry"><a href="/group?id=12">Auth Service</a> <span class="relations-shortcode__category">(Service)</span></li>
+        <li class="relations-shortcode__entry"><a href="/group?id=12">Summer Trip</a> <span class="relations-shortcode__category">(Project)</span></li>
+      </ul>
+    </li>
+    <li class="relations-shortcode__type">
+      <span class="relations-shortcode__label">Notes</span>
+      <ul class="relations-shortcode__list" role="list">
+        <li class="relations-shortcode__entry"><a href="/note?id=40">Packing list</a> <span class="relations-shortcode__category">(Checklist)</span></li>
       </ul>
     </li>
   </ul>
 </div>
 ```
 
-- One list per relation type, in type-name order, and within a type in the order the relations were created.
-- The markup is nested native lists with explicit list roles (for Safari/VoiceOver when bullets are hidden), so a screen reader announces each type's label and then its list with the number of items. It has no headings and no IDs, so it fits any slot and any number of cards on one page.
-- The far group's category is shown in parentheses when it has one. A group with a blank name is shown as "Group 12". All text is HTML-escaped.
+- One list per run. Typed relations have one run per relation type, in type-name order, and within a type the order the relations were created. Links have one run per kind, labelled `Groups`, `Resources` and `Notes` in that order, and within a run the order the far entities were created. A run with nothing visible is left out.
+- The markup is nested native lists with explicit list roles (for Safari/VoiceOver when bullets are hidden), so a screen reader announces each run's label and then its list with the number of items. It has no headings and no IDs, so it fits any slot and any number of cards on one page.
+- The far entity's category, resource category or note type is shown in parentheses when it has one. An entity with a blank name is shown as "Group 12", "Resource 12" or "Note 12". All text is HTML-escaped.
 - The `relations-shortcode__*` classes are hooks for `CustomCSS`.
 - In a hover card, which the keyboard cannot enter, the names are plain text rather than links.
-- With no relation to show it renders nothing (or the `[else]` branch of a block).
+- With nothing to show it renders nothing (or the `[else]` branch of a block).
 
 ### Block form
 
-As a block, each relation renders the body instead of the default entry, inside its own list item. `[item]` reads the relation directly in the item branch, not inside a nested shortcode block or `[else]`:
+As a block, each entry renders the body instead of the default entry, inside its own list item. `[item]` reads the entry directly in the item branch, not inside a nested shortcode block or `[else]`:
 
 | `[item path=…]` | Value |
 |---|---|
-| `Name` | The relation's own name (may be empty) |
-| `Description` | The relation's description |
-| `Type` | The relation type's name |
-| `Direction` | `out` or `in` |
-| `GroupID` | The far group's ID |
-| `GroupName` | The far group's name |
-| `GroupCategory` | The far group's category name, or empty |
-| `GroupURL` | `/group?id=<GroupID>` |
-| `GroupDescription` | The far group's description |
-| `GroupMeta` | The far group's Meta: `[item path="GroupMeta.status"]` reads one field |
+| `Kind` | `typed`, `groups`, `resources` or `notes` |
+| `Type` | The relation type's name, or the link run's label: `Groups`, `Resources` or `Notes` |
+| `Name` | A typed relation's own name (may be empty); empty on a link |
+| `Description` | A typed relation's description; empty on a link |
+| `Direction` | `out` or `in` on a typed relation or a group's related group; empty on other links |
+| `EntityType` | `group`, `resource` or `note` |
+| `EntityID` | The far entity's ID |
+| `EntityName` | The far entity's name |
+| `EntityCategory` | Its category, resource category or note type name, or empty |
+| `EntityURL` | `/group?id=…`, `/resource?id=…` or `/note?id=…` |
+| `EntityDescription` | The far entity's description |
+| `EntityMeta` | The far entity's Meta: `[item path="EntityMeta.status"]` reads one field |
+
+An entry whose far end is a group also has `GroupID`, `GroupName`, `GroupCategory`, `GroupURL`, `GroupDescription` and `GroupMeta`, with the same values as the `Entity*` fields. Templates written before `[relations]` listed resources and notes use them.
 
 ```
-[relations direction="in"]
-  <a href="/group?id=[item path='GroupID']">[item path="GroupName"]</a>
-  -- [item path="GroupMeta.status" default="no status"]
+[relations kind="notes"]
+  <a href="/note?id=[item path='EntityID']">[item path="EntityName"]</a>
+  -- [item path="EntityMeta.status" default="no status"]
 [else]
-  <p>Nothing depends on this.</p>
+  <p>No notes linked.</p>
 [/relations]
 ```
 
-- The body renders against **this** group, as an `[each]` body does: `[property]`, `[meta]` and `[mrql]` inside it read the carrier, not the far group. Read the far group through `GroupName`, `GroupDescription` and `GroupMeta`.
-- Attributes are not expanded, so `[using type="group" id="[item path='GroupID']"]` does not work.
-- In an `href`, write `/group?id=[item path='GroupID']` rather than `[item path='GroupURL']`: the linter cannot tell that a bare `[item]` holds a safe URL and warns about it.
+- The body renders against **this** entity, as an `[each]` body does: `[property]`, `[meta]` and `[mrql]` inside it read the carrier, not the far entity. Read the far entity through the `Entity*` fields, or switch to it with [`[using]`](#using----switch-to-another-entity): `[using type-item="EntityType" id-item="EntityID"]…[/using]` renders its body with the far entity as the entity, so every shortcode inside reads it, including another `[relations]`.
+- Attributes are not expanded, so `[using type="group" id="[item path='EntityID']"]` does not work. Use `id-item` as above.
+- In an `href`, write a path such as `/note?id=[item path='EntityID']` rather than `[item path='EntityURL']`: the linter cannot tell that a bare `[item]` holds a safe URL and warns about it.
 - Values are spliced in after the body renders, so a relation named `[property path="Name"]` shows that text literally and never runs it.
-- `[calc]` reads the relation in the same position, e.g. `[calc expr="item.GroupMeta.cost * 2"]`.
-- `raw="true"` opts into **unsanitized** output. Do not use it for far-group `GroupDescription` or `GroupMeta` unless you trust what other users may put into those fields.
+- `[calc]` reads the entry in the same position, e.g. `[calc expr="item.EntityMeta.cost * 2"]`.
+- `raw="true"` opts into **unsanitized** output. Do not use it for `EntityDescription` or `EntityMeta` unless you trust what other users may put into those fields.
+- A block whose item branch is empty renders the default list, and keeps its `[else]`. Use that to nest the default list inside another `[relations]` body: write `[relations kind="resources"][/relations]`, not `[relations kind="resources"]`. A closing tag pairs with the nearest opening tag of its name, so an inline `[relations]` there takes the outer block's closing tag.
+
+```
+[relations kind="notes"]
+  [using type-item="EntityType" id-item="EntityID"]
+    <h4>[link][property path="Name"][/link]</h4>
+    [relations kind="resources" limit="5"][/relations]
+  [/using]
+[/relations]
+```
 
 ### Scoping
 
-A relation is listed only when the viewer may see **both** of its groups. A group-confined user or guest therefore sees only relations inside their subtree, and relations to groups outside it are omitted. No count of hidden relations is shown. A guest whose account has no scope group sees none.
+An entry is listed only when the viewer may see the entity at the far end; for a typed relation, both of its groups. A group-confined user or guest therefore sees only entries inside their subtree, and entities outside it are omitted. No count of hidden entries is shown. A guest whose account has no scope group sees none. When the viewer may not see the current entity itself, nothing is listed.
 
-The visibility filter uses the same group scope as other reads on the page and is applied before `limit`. Hidden edges do not take any of the visible slots.
+The visibility filter uses the same group scope as other reads on the page and is applied before `limit`. Hidden entries do not take any of the visible slots.
 
 ### Cost
 
-- One query per `[relations]`, which counts one unit of the [per-page query budget](#per-page-query-budget). If there are visible relations, a top-level `[item]` value path or a `[calc]` `item` operand referring to `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current group's Meta does not trigger that query. An identical `[relations]` repeated on the same page is free. Unavailable lookups and invisible carriers do not spend budget. Past the budget it renders an error marker.
-- In a per-card slot it runs once per card: a group list page shows at most 50 cards, so an inline `[relations]` in `CustomSummary` spends 50 of the default 200 units, leaving 150 for `[mrql]` and the rest. Raise `-mrql-page-query-budget` if a dense page needs more.
+- One query per kind listed, each one unit of the [per-page query budget](#per-page-query-budget): `links` costs two units on a resource or note and three on a group, and a single kind costs one. For typed relations, if there are visible relations, a top-level `[item]` value path or a `[calc]` `item` operand referring to `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current entity's Meta does not trigger that query. A link reads the far entity's description and Meta in its own query, at no extra cost. An identical `[relations]` repeated on the same page is free. Unavailable lookups and group carriers the viewer may not see do not spend budget; a resource or note the viewer may not see is checked inside the query, so it spends a unit per kind and lists nothing. Past the budget it renders an error marker.
+- In a per-card slot it runs once per card. A list page shows 50 cards by default (the resources simple view 200, and `?pageSize=` up to 200), so on a default resource list an inline `[relations]` in the resource category's `CustomSummary` spends 100 of the default 200 units (two kinds per card), leaving 100 for `[mrql]` and the rest. Use one `kind`, or raise `-mrql-page-query-budget`, if a dense page needs more.
 - Each lookup is bounded by the MRQL query timeout (`-mrql-query-timeout`), and one that runs out of time renders "lookup timed out".
-- `direction="out"` reads the relation table's unique index; `direction="in"` uses `idx__group_relations__to_group_id`. PostgreSQL builds it concurrently on a dedicated connection and serves correct (possibly slower) results while it builds; SQLite builds it before serving, under the writer lock on first build.
+- Every lookup reads its table by an index. Typed `direction="out"` reads the relation table's unique index, typed `direction="in"` uses `idx__group_relations__to_group_id`, and a group's incoming related groups use `idx__group_related_groups__related_group_id`. PostgreSQL builds those two concurrently on a dedicated connection and serves correct (possibly slower) results while they build; SQLite builds them before serving, under the writer lock on first build.
 
 ### Hiding the built-in panel
 
 A group page already shows a Relations panel, with Outgoing and Incoming sections. When a category shows its relations through `[relations]`, turn the built-in panel off under **Section Visibility** in the category form, or in its [section configuration](./custom-templates.md#section-configuration): `{"relations": {"state": "off"}}`. Setting both `forwardRelations` and `reverseRelations` to `false` is not the same: the panel stays and says "This category's section settings hide both relation lists." With one of them `false`, the panel shows only the other section.
 
 ### Where it renders
-
-`[relations]` works only on groups; on a resource or note it renders `<!-- mr:relations: only groups have relations -->`. To list the relations of a group a resource or note refers to, wrap it in [`[using]`](#using----switch-to-another-entity), e.g. `[using rel="owner"][relations][/using]`.
 
 It renders on display pages and their list cards, the lightbox, hover cards, deferred `[lazy]`/`[details]`/`[autorefresh]` bodies, MRQL results and the template and description previews. Everywhere else it renders `<!-- mr:relations unavailable in this context -->`: share pages, the entity picker and the AI template generation tools. For group-confined viewers, MRQL `render=list` cards can list relations, but `render=1` gets the unavailable comment: that path has no ORM subtree binding.
 
@@ -1657,7 +1698,7 @@ An action that only makes sense with a selection cannot run from `[action]`. Dec
 
 ## `[using]` -- Switch to another entity
 
-Renders its body with another group, resource or note as the entity. Every shortcode inside -- `[property]`, `[meta]`, `[conditional]`, `[each]`, `[link]`, `[mrql scope=…]`, a nested `[using]` -- reads the target instead of the entity the template belongs to.
+Renders its body with another group, resource or note as the entity. Every shortcode inside -- `[property]`, `[meta]`, `[conditional]`, `[each]`, `[link]`, `[relations]`, `[mrql scope=…]`, a nested `[using]` -- reads the target instead of the entity the template belongs to.
 
 ```
 [using rel="owner"]
@@ -1670,14 +1711,16 @@ Renders its body with another group, resource or note as the entity. Every short
 
 ### Attributes
 
-Name the target with **exactly one** of `id`, `id-path`, `id-prop`, `rel` or `query`.
+Name the target with **exactly one** of `id`, `id-path`, `id-prop`, `id-item`, `rel` or `query`.
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `type` | With `id`, `id-path`, `id-prop` | | `group`, `resource` or `note`. Not used with `rel` (always a group) or `query` (the query names its type) |
+| `type` | With `id`, `id-path`, `id-prop`, and `id-item` unless `type-item` is set | | `group`, `resource` or `note`. Not used with `rel` (always a group) or `query` (the query names its type) |
 | `id` | | | The target's ID, a positive whole number |
 | `id-path` | | | Dot-path into this entity's Meta holding the target's ID, as a number or a numeric string, e.g. `links.client` |
 | `id-prop` | | | Field of this entity holding the target's ID, e.g. `OwnerId` |
+| `id-item` | | | Dot-path into the current `[each]` element or `[relations]` entry holding the target's ID, as a number or a numeric string, e.g. `EntityID`. `.` is the element itself, for an `[each]` over a list of IDs. See [The current element](#the-current-element) |
+| `type-item` | No | | With `id-item` only, in place of `type`: dot-path into the element holding the target's type, e.g. `EntityType`. A value other than `group`, `resource` or `note` renders the `[else]` branch |
 | `rel` | | | `owner` (the group that owns this entity) or `root` (the top of its ownership chain), as in `[link to=]` |
 | `query` | | | MRQL query; its first result is the target |
 | `scope` | No | `entity` | With `query` only: subtree to run the query in, as on `[mrql]` |
@@ -1695,9 +1738,29 @@ A lookup by `id`, `id-path`, `id-prop` or `rel` searches globally: the `[mrql]` 
 
 `query` should name its entity type (`type = group`, `resource` or `note`) and have an `ORDER BY`. Without a type the first match can be any of the three, and without an `ORDER BY` which match becomes the target is not stable. The linter warns about both. `GROUP BY` is not allowed.
 
+### The current element
+
+`id-item` takes the target from the element of an enclosing `[each]` or `[relations]`, so the body can read a linked entity in full: its fields, its Meta, its own links.
+
+```
+[relations kind="groups"]
+  [using type-item="EntityType" id-item="EntityID"]
+    [property path="Name"]: [meta path="status" inline="true"]
+  [/using]
+[/relations]
+
+[each path="client_ids"]
+  [using type="group" id-item="."][link][property path="Name"][/link][/using]
+[/each]
+```
+
+- It binds where `[item]` binds: at the top level of the loop's item branch, before `[else]`. Anywhere else, including inside another block in the loop body, there is no element and the block renders its `[else]` branch. The linter warns about it.
+- Each element runs its own lookup, one unit of the [per-page query budget](#per-page-query-budget), so a loop over 20 different entities costs 20. Identical lookups on one page are cached and cost one.
+- Inside the block `[item]` reads nothing, as in any nested block.
+
 ### Limits
 
-- An `[item]` from an enclosing `[each]` is not available inside `[using]`; it renders nothing.
+- An `[item]` from an enclosing `[each]` or `[relations]` is not available inside `[using]`; it renders nothing. `id-item` reads the element at the `[using]` tag itself.
 - There is no way to reach the original entity from inside the block. Put values from it before or after the block.
 - The target category's CustomCSS is not added to the page.
 - An editable `[meta]` inside the block edits the target, subject to the viewer's write access.

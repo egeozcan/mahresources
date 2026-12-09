@@ -461,7 +461,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityWarning, "[item] is only bound at "+elementBindingPlacement)
 			}
 		case "using":
-			lintUsing(w, tk, add)
+			lintUsing(w, tk, bindings[tk.start], add)
 		case "similar":
 			// The renderer's own validation, so lint and page say the same thing.
 			if _, problem := parseSimilarAttrs(tk.attrs); problem != "" {
@@ -769,7 +769,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 // where the source needs one, and values the handler would refuse. Each error
 // here is a case RenderUsingShortcode renders as an error marker, and each
 // warning one where it silently ignores what the author wrote.
-func lintUsing(w *schemaWork, tk token, add func(start, end int, severity, msg string)) {
+func lintUsing(w *schemaWork, tk token, itemBound bool, add func(start, end int, severity, msg string)) {
 	var sources []string
 	for _, name := range usingSources {
 		if strings.TrimSpace(tk.attrs[name]) != "" {
@@ -779,27 +779,40 @@ func lintUsing(w *schemaWork, tk token, add func(start, end int, severity, msg s
 	switch len(sources) {
 	case 0:
 		add(tk.start, tk.end, SeverityError,
-			"[using] needs one of id, id-path, id-prop, rel or query to name its target")
+			"[using] needs one of id, id-path, id-prop, id-item, rel or query to name its target")
 		return
 	case 1:
 	default:
 		add(tk.start, tk.end, SeverityError,
-			"[using] takes exactly one of id, id-path, id-prop, rel or query; found "+strings.Join(sources, ", "))
+			"[using] takes exactly one of id, id-path, id-prop, id-item, rel or query; found "+strings.Join(sources, ", "))
 		return
 	}
 	source := sources[0]
 
 	typ := strings.TrimSpace(tk.attrs["type"])
-	switch source {
-	case "rel", "query":
+	typeItem := strings.TrimSpace(tk.attrs["type-item"])
+	if source == "id-item" && !itemBound {
+		add(tk.start, tk.end, SeverityWarning,
+			"[using] id-item has no element here, so this renders the [else] branch: id-item is only bound at "+elementBindingPlacement)
+	}
+	switch {
+	case typeItem != "" && source != "id-item":
+		add(tk.start, tk.end, SeverityError, "[using] type-item works only with id-item")
+	case typeItem != "" && typ != "":
+		add(tk.start, tk.end, SeverityError, "[using] takes type or type-item, not both")
+	case typeItem != "":
+	case source == "rel" || source == "query":
 		if typ != "" {
 			add(tk.start, tk.end, SeverityWarning,
 				`[using] ignores type= with `+source+`=: `+map[string]string{"rel": "rel always names a group", "query": "the query names its own type"}[source])
 		}
 	default:
 		if typ == "" {
-			add(tk.start, tk.end, SeverityError,
-				`[using] with `+source+`= needs type="group", "resource" or "note"`)
+			msg := `[using] with ` + source + `= needs type="group", "resource" or "note"`
+			if source == "id-item" {
+				msg += `, or type-item naming the element's type`
+			}
+			add(tk.start, tk.end, SeverityError, msg)
 		} else if !usingTypes[typ] {
 			start, end := attrOffsetW(w, tk, "type")
 			add(start, end, SeverityError,
@@ -1202,7 +1215,7 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 	for _, tk := range tokens {
 		if !tk.closing {
 			hasLoop = hasLoop || tk.matched && (tk.name == "each" || tk.name == "relations")
-			hasItem = hasItem || tk.name == "item" || tk.name == "calc"
+			hasItem = hasItem || tk.name == "item" || tk.name == "calc" || tk.name == "using" && strings.TrimSpace(tk.attrs["id-item"]) != ""
 		}
 	}
 	if !hasLoop || !hasItem {
@@ -1227,6 +1240,11 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 			if itemBranch && (sc.Name == "item" || sc.Name == "calc") {
 				bound[offset+sc.Start] = true
 				continue
+			}
+			if itemBranch && isElementToken(sc) {
+				// A [using id-item] block: bound itself, while its body is a
+				// nested block with no element of its own.
+				bound[offset+sc.Start] = true
 			}
 			if !sc.IsBlock {
 				continue
@@ -1256,9 +1274,18 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 }
 
 // lintRelations checks a [relations] opener against what
-// RenderRelationsShortcode does with it: a direction it refuses, a limit it
-// silently replaces, and the button face it will not render in.
+// RenderRelationsShortcode does with it: a direction or kind it refuses, a
+// type it cannot apply, a limit it silently replaces, and the button face it
+// will not render in. Lint does not know the carrier's type, so a kind the
+// carrier lacks is left to the renderer's comment.
 func lintRelations(tk token, reloadSpans [][2]int, add func(start, end int, severity, msg string)) {
+	kind, problem := relationsKindAttr(tk.attrs)
+	if problem != "" {
+		add(tk.start, tk.end, SeverityError, "[relations] "+problem)
+	}
+	if kind != "" && kind != RelationsKindTyped && strings.TrimSpace(tk.attrs["type"]) != "" {
+		add(tk.start, tk.end, SeverityError, `[relations] type applies only to kind="typed"`)
+	}
 	if v, set := tk.attrs["direction"]; set {
 		if d := strings.TrimSpace(v); d != RelationsDirectionOut && d != RelationsDirectionIn {
 			add(tk.start, tk.end, SeverityError, `[relations] direction must be "out" or "in"`)

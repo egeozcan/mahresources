@@ -14,11 +14,12 @@ import (
 )
 
 // RelationListerContext is what [relations] needs from the application: the
-// edge listing, the far-group details a block body may read, the timeout that
-// bounds them, and the logger for their failures.
+// typed-relation and link listings, the far-group details a typed block body
+// may read, the timeout that bounds them, and the logger for their failures.
 type RelationListerContext interface {
-	IsGroupVisibleForTemplateRelations(groupID uint) (bool, error)
-	ListGroupRelationsForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error)
+	IsEntityVisibleForTemplateRelations(entityType string, id uint) (bool, error)
+	ListGroupRelationsForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error)
+	ListLinkedEntitiesForTemplate(context.Context, shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error)
 	LoadRelatedGroupDetails(context.Context, []uint) ([]models.Group, error)
 	MRQLQueryTimeout() time.Duration
 	Logger() *application_context.Logger
@@ -28,7 +29,7 @@ type RelationListerContext interface {
 // err are set.
 type relationCall struct {
 	done    chan struct{}
-	entries []shortcodes.GroupRelationEntry
+	entries []shortcodes.RelationEntry
 	err     error
 }
 
@@ -36,8 +37,9 @@ type relationCall struct {
 // when appCtx is missing (a nil interface or a typed-nil pointer), which makes
 // [relations] render its "unavailable" comment.
 //
-// Each statement takes one unit of the page query budget: the edge listing
-// always, and the far-group details when the request asks for them. Identical
+// Each statement takes one unit of the page query budget: the listing always,
+// and, for typed relations, the far-group details when the request asks for
+// them (a link listing reads them in its own statement). Identical
 // requests on the page are served from a small cache and cost nothing; the
 // slots of one page may render concurrently, so an identical request waits for
 // the one in flight rather than spending budget on a second. Only successes
@@ -51,8 +53,8 @@ func BuildRelationLister(appCtx RelationListerContext) shortcodes.RelationLister
 	}
 	var mu sync.Mutex
 	calls := map[shortcodes.RelationsRequest]*relationCall{}
-	return func(reqCtx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
-		if ok, err := appCtx.IsGroupVisibleForTemplateRelations(req.GroupID); !ok {
+	return func(reqCtx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
+		if ok, err := appCtx.IsEntityVisibleForTemplateRelations(req.EntityType, req.EntityID); !ok {
 			return nil, err
 		}
 		mu.Lock()
@@ -93,9 +95,10 @@ func chargeRelationStatement(reqCtx context.Context, appCtx RelationListerContex
 		shortcodes.ErrRelationsBudget, budget.Limit())
 }
 
-// lookupRelations runs the edge statement and, when asked, the details
-// statement, each charged to the page budget, under one MRQL timeout.
-func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
+// lookupRelations runs the listing statement and, for typed relations when
+// asked, the details statement, each charged to the page budget, under one
+// MRQL timeout.
+func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
 	if err := chargeRelationStatement(reqCtx, appCtx); err != nil {
 		return nil, err
 	}
@@ -103,8 +106,12 @@ func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req s
 	// endpoint's.
 	bounded, cancel := context.WithTimeout(reqCtx, appCtx.MRQLQueryTimeout())
 	defer cancel()
-	entries, err := appCtx.ListGroupRelationsForTemplate(bounded, req)
-	if err == nil && req.Details && len(entries) > 0 {
+	listing := appCtx.ListLinkedEntitiesForTemplate
+	if req.Kind == shortcodes.RelationsKindTyped {
+		listing = appCtx.ListGroupRelationsForTemplate
+	}
+	entries, err := listing(bounded, req)
+	if err == nil && req.Kind == shortcodes.RelationsKindTyped && req.Details && len(entries) > 0 {
 		if err := chargeRelationStatement(reqCtx, appCtx); err != nil {
 			return nil, err
 		}
@@ -113,8 +120,8 @@ func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req s
 	if err != nil {
 		if !errors.Is(err, shortcodes.ErrRelationsUnavailable) {
 			appCtx.Logger().Warning(models.LogActionSystem, "shortcode", nil, "",
-				fmt.Sprintf("[relations] lookup for group %d failed: %v", req.GroupID, err),
-				map[string]interface{}{"groupId": req.GroupID, "direction": req.Direction, "type": req.Type})
+				fmt.Sprintf("[relations] lookup for %s %d failed: %v", req.EntityType, req.EntityID, err),
+				map[string]interface{}{"entityType": req.EntityType, "entityId": req.EntityID, "kind": req.Kind, "direction": req.Direction, "type": req.Type})
 		}
 		return nil, err
 	}
@@ -123,13 +130,13 @@ func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req s
 
 // mergeRelatedGroupDetails loads the far groups' Description and Meta once per
 // distinct group and writes them onto every entry that names it.
-func mergeRelatedGroupDetails(ctx context.Context, appCtx RelationListerContext, entries []shortcodes.GroupRelationEntry) error {
+func mergeRelatedGroupDetails(ctx context.Context, appCtx RelationListerContext, entries []shortcodes.RelationEntry) error {
 	seen := make(map[uint]bool, len(entries))
 	ids := make([]uint, 0, len(entries))
 	for _, e := range entries {
-		if !seen[e.GroupID] {
-			seen[e.GroupID] = true
-			ids = append(ids, e.GroupID)
+		if !seen[e.EntityID] {
+			seen[e.EntityID] = true
+			ids = append(ids, e.EntityID)
 		}
 	}
 	groups, err := appCtx.LoadRelatedGroupDetails(ctx, ids)
@@ -141,10 +148,10 @@ func mergeRelatedGroupDetails(ctx context.Context, appCtx RelationListerContext,
 		byID[groups[i].ID] = &groups[i]
 	}
 	for i := range entries {
-		if g := byID[entries[i].GroupID]; g != nil {
-			entries[i].GroupDescription = g.Description
+		if g := byID[entries[i].EntityID]; g != nil {
+			entries[i].EntityDescription = g.Description
 			if len(g.Meta) > 0 {
-				entries[i].GroupMeta = []byte(g.Meta)
+				entries[i].EntityMeta = []byte(g.Meta)
 			}
 		}
 	}

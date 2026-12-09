@@ -271,8 +271,8 @@ func TestTZOnlyWhereActive(t *testing.T) {
 }
 
 func TestRelationsGroupDescriptionCommentsStrippedBeforeFormat(t *testing.T) {
-	f := &fakeRelations{entries: []GroupRelationEntry{{Direction: "out", Type: "T", GroupID: 12, GroupName: "G",
-		GroupDescription: "shown [comment]hidden[/comment] text"}}}
+	f := &fakeRelations{entries: []RelationEntry{{Direction: "out", Type: "T", EntityID: 12, EntityName: "G",
+		EntityDescription: "shown [comment]hidden[/comment] text"}}}
 	got := renderRelations(t, f, `[relations]<i>[item path="GroupDescription" format="upper"]</i>[/relations]`, relationsGroup(7))
 	assert.NotContains(t, got, "HIDDEN")
 	assert.Contains(t, got, "<i>SHOWN  TEXT</i>")

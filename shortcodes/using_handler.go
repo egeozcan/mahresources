@@ -10,7 +10,7 @@ import (
 
 // usingSources are the attributes that name a [using] block's target. Exactly
 // one must be present.
-var usingSources = []string{"id", "id-path", "id-prop", "rel", "query"}
+var usingSources = []string{"id", "id-path", "id-prop", "id-item", "rel", "query"}
 
 // usingTypes are the entity types a [using] block can switch to: the ones with
 // Meta, a MetaSchema and an owner chain, which are also the only ones MRQL
@@ -36,6 +36,28 @@ func usingLookupQuery(entityType string) string {
 // target that does not exist and one the viewer may not see both render [else],
 // so the block cannot be used to probe for IDs.
 func RenderUsingShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	return renderUsingBlock(reqCtx, sc, ctx, nil, false, renderer, executor, depth)
+}
+
+// renderUsingForElement renders a [using] block that names its target with
+// id-item, at the splice of an [each] or [relations] element. markItems turns
+// such a block into a sentinel, so it reaches here with the element bound
+// instead of through the processor's dispatch, where no element is bound and
+// it renders [else]. depth is the loop's own depth: the block replaces a token
+// of the loop's body, which renders at depth+1.
+func renderUsingForElement(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, elem any, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	if executor == nil {
+		// As the processor's dispatch does: share pages render [each] with no
+		// executor, and the target is loaded through it.
+		return shortcodeComment("using unavailable in this context")
+	}
+	if depth+1 >= maxRecursionDepth {
+		return shortcodeComment("using: maximum nesting depth reached")
+	}
+	return stripNUL(renderUsingBlock(reqCtx, sc, ctx, elem, true, renderer, executor, depth+1))
+}
+
+func renderUsingBlock(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, elem any, bound bool, renderer PluginRenderer, executor QueryExecutor, depth int) string {
 	if !sc.IsBlock {
 		return shortcodeErrorMarker("using", "[using] requires a closing [/using] tag")
 	}
@@ -49,7 +71,7 @@ func RenderUsingShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcod
 		return processWithDepth(reqCtx, elseBranch, ctx, renderer, executor, depth+1)
 	}
 
-	query, opts, found, problem := resolveUsingTarget(sc.Attrs, ctx)
+	query, opts, found, problem := resolveUsingTarget(sc.Attrs, ctx, elem, bound)
 	if problem != "" {
 		return shortcodeErrorMarker("using", problem)
 	}
@@ -89,20 +111,21 @@ func RenderUsingShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcod
 // loads its target. found is false when the source resolves to no ID (a missing
 // Meta value, an ownerless entity for rel=owner), which renders [else]. problem
 // is non-empty for an attribute mistake the author has to fix, which renders an
-// error marker instead.
-func resolveUsingTarget(attrs map[string]string, ctx MetaShortcodeContext) (query string, opts QueryOptions, found bool, problem string) {
+// error marker instead. elem is the enclosing [each] or [relations] element
+// when bound is true; id-item with no element bound is no target.
+func resolveUsingTarget(attrs map[string]string, ctx MetaShortcodeContext, elem any, bound bool) (query string, opts QueryOptions, found bool, problem string) {
 	source := ""
 	for _, name := range usingSources {
 		if strings.TrimSpace(attrs[name]) == "" {
 			continue
 		}
 		if source != "" {
-			return "", QueryOptions{}, false, "[using] takes exactly one of id, id-path, id-prop, rel or query"
+			return "", QueryOptions{}, false, "[using] takes exactly one of id, id-path, id-prop, id-item, rel or query"
 		}
 		source = name
 	}
 	if source == "" {
-		return "", QueryOptions{}, false, "[using] needs one of id, id-path, id-prop, rel or query"
+		return "", QueryOptions{}, false, "[using] needs one of id, id-path, id-prop, id-item, rel or query"
 	}
 
 	if source == "query" {
@@ -114,7 +137,25 @@ func resolveUsingTarget(attrs map[string]string, ctx MetaShortcodeContext) (quer
 	}
 
 	entityType := "group"
-	if source != "rel" {
+	typeItem := strings.TrimSpace(attrs["type-item"])
+	switch {
+	case typeItem != "" && source != "id-item":
+		return "", QueryOptions{}, false, "[using] type-item works only with id-item"
+	case typeItem != "" && strings.TrimSpace(attrs["type"]) != "":
+		return "", QueryOptions{}, false, "[using] takes type or type-item, not both"
+	case typeItem != "":
+		if !bound {
+			return "", QueryOptions{}, false, ""
+		}
+		// The element's own type is data, so it is checked against the same
+		// whitelist and an unknown one is no target rather than an error.
+		v, _ := navigateJSONValue(elem, typeItem)
+		s, _ := v.(string)
+		entityType = strings.TrimSpace(s)
+		if !usingTypes[entityType] {
+			return "", QueryOptions{}, false, ""
+		}
+	case source != "rel":
 		entityType = strings.TrimSpace(attrs["type"])
 		if !usingTypes[entityType] {
 			return "", QueryOptions{}, false, `[using] type must be "group", "resource" or "note"`
@@ -134,6 +175,10 @@ func resolveUsingTarget(attrs map[string]string, ctx MetaShortcodeContext) (quer
 	case "id-prop":
 		id, ok = readUintField(ctx.Entity, strings.TrimSpace(attrs["id-prop"]))
 		ok = ok && id > 0
+	case "id-item":
+		if bound {
+			id, ok = entityIDFromValue(itemValueAt(elem, strings.TrimSpace(attrs["id-item"])))
+		}
 	case "rel":
 		id, ok = relGroupID(strings.TrimSpace(attrs["rel"]), ctx)
 	}
@@ -149,6 +194,16 @@ func resolveUsingTarget(attrs map[string]string, ctx MetaShortcodeContext) (quer
 		Params: map[string]string{"id": strconv.FormatUint(uint64(id), 10)},
 		Limit:  1,
 	}, true, ""
+}
+
+// itemValueAt reads a dot-path into an element; "." is the element itself, for
+// an [each] over a list of bare IDs.
+func itemValueAt(elem any, path string) any {
+	if path == "." {
+		return elem
+	}
+	v, _ := navigateJSONValue(elem, path)
+	return v
 }
 
 // parseEntityID accepts a positive base-10 integer that fits in a uint.

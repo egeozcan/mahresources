@@ -57,6 +57,11 @@ func newMassEditPGContextWithDSN(t *testing.T) (*MahresourcesContext, string) {
 	defaultRC := &models.ResourceCategory{Name: "Default"}
 	defaultRC.ID = 1
 	db.FirstOrCreate(defaultRC, 1)
+	// An explicit ID leaves the sequence behind it: the next create would take
+	// id 1 again.
+	if err := db.Exec("SELECT setval(pg_get_serial_sequence('resource_categories', 'id'), (SELECT MAX(id) FROM resource_categories))").Error; err != nil {
+		t.Fatalf("advance resource_categories sequence: %v", err)
+	}
 	return ctx, dsn
 }
 

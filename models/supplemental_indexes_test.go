@@ -23,6 +23,7 @@ func TestEnsureSupplementalIndexesAddsReverseJunctionIndexes(t *testing.T) {
 		"CREATE TABLE note_tags (note_id integer, tag_id integer)",
 		"CREATE TABLE group_tags (group_id integer, tag_id integer)",
 		"CREATE TABLE group_relations (from_group_id integer, to_group_id integer, relation_type_id integer)",
+		"CREATE TABLE group_related_groups (group_id integer, related_group_id integer)",
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatalf("create test table: %v", err)
@@ -65,6 +66,7 @@ func TestEnsureSupplementalIndexesAddsIncomingRelationIndex(t *testing.T) {
 		"CREATE TABLE note_tags (note_id integer, tag_id integer)",
 		"CREATE TABLE group_tags (group_id integer, tag_id integer)",
 		"CREATE TABLE group_relations (from_group_id integer, to_group_id integer, relation_type_id integer)",
+		"CREATE TABLE group_related_groups (group_id integer, related_group_id integer)",
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatalf("create test table: %v", err)
@@ -83,6 +85,13 @@ func TestEnsureSupplementalIndexesAddsIncomingRelationIndex(t *testing.T) {
 	// The per-type relation counts lead with the type, which unique_rel does not.
 	if !slices.Contains(names, "idx__group_relations__relation_type_id") {
 		t.Fatalf("group_relations indexes = %v, want idx__group_relations__relation_type_id", names)
+	}
+	var related []string
+	if err := db.Raw("SELECT name FROM pragma_index_list('group_related_groups')").Scan(&related).Error; err != nil {
+		t.Fatalf("list indexes: %v", err)
+	}
+	if !slices.Contains(related, "idx__group_related_groups__related_group_id") {
+		t.Fatalf("group_related_groups indexes = %v, want idx__group_related_groups__related_group_id", related)
 	}
 	var typeColumns []string
 	if err := db.Raw("SELECT name FROM pragma_index_info('idx__group_relations__relation_type_id') ORDER BY seqno").Scan(&typeColumns).Error; err != nil {

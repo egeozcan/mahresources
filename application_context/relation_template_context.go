@@ -41,16 +41,14 @@ func relationTemplateQuery(db *gorm.DB, req shortcodes.RelationsRequest, limit i
 		Joins("JOIN group_relation_types rt ON rt.id = group_relations.relation_type_id").
 		Joins("JOIN groups far ON far.id = group_relations."+far).
 		Joins("LEFT JOIN categories c ON c.id = far.category_id").
-		Where("group_relations."+near+" = ?", req.GroupID)
+		Where("group_relations."+near+" = ?", req.EntityID)
 	if req.Type != "" {
 		q = q.Where("rt.name = ?", req.Type)
 	}
 	if scope != nil {
 		endpoint := "group_relations." + far
-		ids := "SELECT value FROM json_each(?)"
-		if db.Dialector.Name() == "postgres" {
-			ids = "SELECT CAST(value AS bigint) FROM jsonb_array_elements_text(CAST(? AS jsonb))"
-		} else {
+		ids := scopeIDsSubquery(db)
+		if db.Dialector.Name() != "postgres" {
 			// Keep SQLite on the carrier's index range. Without the unary +,
 			// incoming reads seek unique_rel once per ID in the entire set.
 			endpoint = "+" + endpoint
@@ -96,12 +94,12 @@ func (ctx *MahresourcesContext) IsGroupVisibleForTemplateRelations(groupID uint)
 //
 // reqCtx bounds the statement (the caller's timeout); the handle is rebased
 // onto it with WithParentContext, which keeps the scope filter and the actor.
-func (ctx *MahresourcesContext) ListGroupRelationsForTemplate(reqCtx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
+func (ctx *MahresourcesContext) ListGroupRelationsForTemplate(reqCtx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
 	if req.Direction != shortcodes.RelationsDirectionOut && req.Direction != shortcodes.RelationsDirectionIn {
 		return nil, fmt.Errorf("relations: unsupported direction %q", req.Direction)
 	}
 	limit := min(max(req.Limit, 1), shortcodes.MaxRelationsLimit)
-	if ok, err := ctx.IsGroupVisibleForTemplateRelations(req.GroupID); !ok {
+	if ok, err := ctx.IsGroupVisibleForTemplateRelations(req.EntityID); !ok {
 		return nil, err
 	}
 
@@ -109,14 +107,14 @@ func (ctx *MahresourcesContext) ListGroupRelationsForTemplate(reqCtx context.Con
 	if err := relationTemplateQuery(ctx.WithParentContext(reqCtx).db, req, limit, ctx.groupScopeFilter()).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	entries := make([]shortcodes.GroupRelationEntry, 0, len(rows))
+	entries := make([]shortcodes.RelationEntry, 0, len(rows))
 	for _, r := range rows {
-		e := shortcodes.GroupRelationEntry{
+		e := shortcodes.RelationEntry{
 			Direction: req.Direction, Type: r.TypeName, Name: r.Name, Description: r.Description,
-			GroupID: r.GroupID, GroupName: r.GroupName,
+			EntityID: r.GroupID, EntityName: r.GroupName,
 		}
 		if r.CategoryName != nil {
-			e.GroupCategory = *r.CategoryName
+			e.EntityCategory = *r.CategoryName
 		}
 		entries = append(entries, e)
 	}

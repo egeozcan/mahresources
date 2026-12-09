@@ -27,7 +27,7 @@ type fakeRelationContext struct {
 	deadlines []time.Duration
 }
 
-func (f *fakeRelationContext) ListGroupRelationsForTemplate(ctx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
+func (f *fakeRelationContext) ListGroupRelationsForTemplate(ctx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lists = append(f.lists, req)
@@ -39,10 +39,10 @@ func (f *fakeRelationContext) ListGroupRelationsForTemplate(ctx context.Context,
 	if f.err != nil {
 		return nil, f.err
 	}
-	return []shortcodes.GroupRelationEntry{
-		{Direction: req.Direction, Type: "Depends on", GroupID: 12, GroupName: "Auth"},
-		{Direction: req.Direction, Type: "Depends on", GroupID: 13, GroupName: "Queue"},
-		{Direction: req.Direction, Type: "Owned by", GroupID: 12, GroupName: "Auth"},
+	return []shortcodes.RelationEntry{
+		{Direction: req.Direction, Type: "Depends on", EntityID: 12, EntityName: "Auth"},
+		{Direction: req.Direction, Type: "Depends on", EntityID: 13, EntityName: "Queue"},
+		{Direction: req.Direction, Type: "Owned by", EntityID: 12, EntityName: "Auth"},
 	}, nil
 }
 
@@ -63,7 +63,7 @@ func TestRelationListerChargesOneUnitPerStatement(t *testing.T) {
 	reqCtx := shortcodes.WithQueryBudget(context.Background(), 3)
 	budget := shortcodes.QueryBudgetFrom(reqCtx)
 
-	plain := shortcodes.RelationsRequest{GroupID: 7, Direction: "out", Limit: 20}
+	plain := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 20}
 	for i := 0; i < 2; i++ {
 		if entries, err := list(reqCtx, plain); err != nil || len(entries) != 3 {
 			t.Fatalf("call %d: %+v, %v", i, entries, err)
@@ -90,13 +90,13 @@ func TestRelationListerChargesOneUnitPerStatement(t *testing.T) {
 	if len(f.details) != 1 || len(f.details[0]) != 2 {
 		t.Fatalf("details asked for %v, want the two distinct far groups", f.details)
 	}
-	if entries[0].GroupDescription != "Signs tokens" || string(entries[0].GroupMeta) != `{"status":"green"}` ||
-		entries[2].GroupDescription != "Signs tokens" || entries[1].GroupDescription != "" || entries[1].GroupMeta != nil {
+	if entries[0].EntityDescription != "Signs tokens" || string(entries[0].EntityMeta) != `{"status":"green"}` ||
+		entries[2].EntityDescription != "Signs tokens" || entries[1].EntityDescription != "" || entries[1].EntityMeta != nil {
 		t.Fatalf("details merged wrongly: %+v", entries)
 	}
 
 	// The budget of 3 is spent: a new lookup is refused before it runs.
-	_, err = list(reqCtx, shortcodes.RelationsRequest{GroupID: 8, Direction: "in", Limit: 20})
+	_, err = list(reqCtx, shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 8, Direction: "in", Limit: 20})
 	if !errors.Is(err, shortcodes.ErrRelationsBudget) || !strings.Contains(err.Error(), "inline query budget exceeded (3 per page)") {
 		t.Fatalf("err = %v, want the budget error", err)
 	}
@@ -145,7 +145,7 @@ func TestRelationListerRefusesDetailsPastTheBudget(t *testing.T) {
 	appCtx, _ := setupExecutorTestContext(t)
 	f := &fakeRelationContext{MahresourcesContext: appCtx, timeout: time.Minute}
 	reqCtx := shortcodes.WithQueryBudget(context.Background(), 1)
-	_, err := BuildRelationLister(f)(reqCtx, shortcodes.RelationsRequest{GroupID: 7, Direction: "out", Limit: 5, Details: true})
+	_, err := BuildRelationLister(f)(reqCtx, shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 5, Details: true})
 	if !errors.Is(err, shortcodes.ErrRelationsBudget) {
 		t.Fatalf("err = %v, want the budget error", err)
 	}
@@ -158,7 +158,7 @@ func TestRelationListerReportsFailuresAndDoesNotCacheThem(t *testing.T) {
 	appCtx, db := setupExecutorTestContext(t)
 	f := &fakeRelationContext{MahresourcesContext: appCtx, timeout: time.Minute, err: errors.New("boom")}
 	list := BuildRelationLister(f)
-	req := shortcodes.RelationsRequest{GroupID: 7, Direction: "out", Limit: 5}
+	req := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Direction: "out", Limit: 5}
 	if _, err := list(context.Background(), req); err == nil {
 		t.Fatal("want the error")
 	}
@@ -172,7 +172,7 @@ func TestRelationListerReportsFailuresAndDoesNotCacheThem(t *testing.T) {
 
 	// Unavailable is an answer about the binding, not a failure: no log.
 	f.err = shortcodes.ErrRelationsUnavailable
-	if _, err := list(context.Background(), shortcodes.RelationsRequest{GroupID: 9, Direction: "out", Limit: 5}); !errors.Is(err, shortcodes.ErrRelationsUnavailable) {
+	if _, err := list(context.Background(), shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 9, Direction: "out", Limit: 5}); !errors.Is(err, shortcodes.ErrRelationsUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	if rows := logRows(t, db, "shortcode"); len(rows) != 1 {
@@ -222,11 +222,15 @@ type relationPageContext struct {
 	f *fakeRelationContext
 }
 
-func (c *relationPageContext) IsGroupVisibleForTemplateRelations(groupID uint) (bool, error) {
-	return c.f.IsGroupVisibleForTemplateRelations(groupID)
+func (c *relationPageContext) IsEntityVisibleForTemplateRelations(entityType string, id uint) (bool, error) {
+	return c.f.IsEntityVisibleForTemplateRelations(entityType, id)
 }
 
-func (c *relationPageContext) ListGroupRelationsForTemplate(ctx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.GroupRelationEntry, error) {
+func (c *relationPageContext) ListLinkedEntitiesForTemplate(ctx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
+	return c.f.ListLinkedEntitiesForTemplate(ctx, req)
+}
+
+func (c *relationPageContext) ListGroupRelationsForTemplate(ctx context.Context, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
 	return c.f.ListGroupRelationsForTemplate(ctx, req)
 }
 
@@ -248,7 +252,7 @@ func TestPageRenderContextInstallsTheRelationLister(t *testing.T) {
 	if !strings.Contains(out, `<a href="/group?id=12">Auth</a>`) {
 		t.Fatalf("the page lister was not installed: %s", out)
 	}
-	want := shortcodes.RelationsRequest{GroupID: 7, Type: "Depends on", Direction: "in", Limit: 4}
+	want := shortcodes.RelationsRequest{EntityType: "group", Kind: "typed", EntityID: 7, Type: "Depends on", Direction: "in", Limit: 4}
 	if len(f.lists) != 1 || f.lists[0] != want {
 		t.Fatalf("forwarded %+v, want %+v", f.lists, want)
 	}
