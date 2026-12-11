@@ -784,6 +784,20 @@ Red first where behaviour is new.
 - **No tabs inside a cluster.** Code and render together is the point; the CSS disclosure
   and the 700px target handle length.
 
+- **Save with a draft asks in the app's dialog, not the browser's leave prompt.** The
+  browser's prompt says nothing about a draft, and an accepted prompt cannot be told apart
+  from a declined one, so a second press could post the form again. Leaving by any other
+  route still gets the browser's prompt.
+- **A second Save is dropped for 15 seconds, then asks.** No event reports the browser's
+  Stop button, so silence cannot tell a stopped save from a slow one. After the lock a press
+  asks "Send the save again?" instead of posting silently or staying dead.
+- **Frames do not size to their content.** Both previews are sandboxed (the draft frame has
+  no scripts), so neither can be measured. Large slots start at 12rem, others at 8rem
+  (draft) or 10rem (live), a short frame fades at the bottom, and "Taller" (one name,
+  `aria-pressed`) gives 16rem.
+- **Page skip links stay where master puts them.** The editors' "Skip to the editor" uses a
+  new `topSkiplinks` block beside the layout's own link; other pages are unchanged.
+
 ## Follow-ups
 
 - In-page navigation on narrow screens (at 900px and below the only aid is the "On this
@@ -795,9 +809,52 @@ Red first where behaviour is new.
 - Extracting the generation half of `templateBundle` into its own component. Reasoning:
   Generator, "Why a role flag".
 
+- A rejected save re-renders the editors from the stored category, not the submitted
+  values, so slot edits made before the failed save (an applied draft included) are lost.
+  The same on master; the editors would need a `queryValues` fallback per slot.
+- A rejected resource category save goes to a standalone error page instead of back to the
+  form with its banner (`handler_factory.go`, unchanged from master).
+- When a draft arrives while the lint "Save anyway?" dialog is open, one Save can ask the
+  lint question twice.
+- Within 2 seconds of a save the reader stopped, leaving the page skips the leave prompt.
+- The fade on a short frame shows even when the content fits; measuring would need a
+  script in the frame.
+
 ## Review
 
-Filled in after implementation, and will report: the share of real draft sections whose
-preview is marked incomplete (Verification 2); the Firefox and Safari keyboard checks of the
-draft frame (Verification 7); the pi review rounds and the UX re-rating on screenshots; and
-the full-suite results.
+**UX gate.** One rubric reviewer, kept across rounds, scored the plan 8.1, then 8.3. The
+8.5 gate then moved to the built UI, rated from screenshots at 1400px and 600px: 8.1, 8.3,
+then 8.5 (information architecture 8.5, interaction 8.5, accessibility 8.5, visual
+hierarchy 8.2, fidelity 8.5, scope 8.5). Its round-3 notes that were cheap went in: lighter
+fade, 12rem frames for large slots, a one-sentence intro, status lines in the body font.
+
+**Code review.** pi (gpt-6.2-sol) reviewed every step and every fix round. The
+last two passes reported no P0 or P1. Rejected findings, with reasons:
+
+- "DOMParser fetches before containment": disproven; the E2E logs only CSP-blocked requests
+  from `about:srcdoc`.
+- "CSP allows http/https and redirects": the host and port are pinned in the CSP.
+- The harness Lua opt-in and the MRQL log row: present on master, outside this change.
+- The scroll before axe in the step-1 spec: kept; the failure was the sticky nav covering a
+  control, not a page defect.
+- The resource category error page and the rejected save dropping slot edits: both on
+  master; listed under Follow-ups.
+- Reduction skip links after the header: that is master's placement, restored on purpose.
+
+**Verification 2.** Not measured: no real provider key in this environment, so the share of
+real draft sections marked incomplete is unknown. The stubbed recipe draft marks one of
+three sections incomplete (the Header, for its Alpine attributes).
+
+**Verification 7.** In Firefox and WebKit (Playwright builds) Tab from a draft section's
+summary goes to Taller, the frame, then Show code, as in Chromium. VoiceOver was not run.
+Axe passes on the editors with a draft pending, the tinted generator block included.
+
+**Suites** (at 149cb2d5; the two commits after it touch the guard, the nav and the review
+bar, and their specs were rerun on SQLite and the guard and draft specs on Postgres):
+
+- Go unit: pass. Postgres Go (`mrql`, `api_tests`): pass.
+- E2E browser and CLI: 3354 passed, 3 flaky (hover cards, Resource Reduction "Skip to
+  Apply", note create). "Skip to Apply" fails 1 run in 48 on master as well.
+- Postgres E2E: 3357 passed, 1 flaky, 1 failed: a spec edited while the run was going;
+  rerun on Postgres, it passes.
+- `auth` project: 48 passed.
