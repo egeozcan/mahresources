@@ -12,8 +12,7 @@
             <h4 id="tb-review-heading" class="text-sm font-semibold font-mono sm:shrink-0 sm:whitespace-nowrap"
                 :class="draftOutcome() === 'ready' ? 'text-green-800' : 'text-amber-800'"
                 x-text="draftOutcome() === 'ready' ? 'Draft ready' : 'Draft needs review'"></h4>
-            <span class="text-sm font-mono text-stone-600 mr-auto min-w-0 sm:truncate" data-testid="template-bundle-review-entity"
-                  x-text="'Not applied yet' + (pendingDraft.entityLabel ? ' · previewed against ' + pendingDraft.entityLabel : '')">Not applied yet</span>
+            <span class="text-sm font-mono text-stone-600 mr-auto min-w-0">Not applied yet</span>
             <div class="flex flex-wrap sm:flex-nowrap sm:shrink-0 gap-2">
                 <button type="button" x-show="canApplyDraft()" @click="applyPendingDraft()" data-testid="template-bundle-apply"
                         class="inline-flex items-center px-3 py-1.5 text-sm font-mono font-medium text-white bg-amber-700 border border-transparent rounded-md hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Apply</button>
@@ -21,6 +20,9 @@
                         class="inline-flex items-center px-3 py-1.5 text-sm font-mono font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded-md hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Discard</button>
             </div>
         </div>
+        {# Below the bar, not in it: the bar stays one line, and the sample a draft rendered against must never be cut off (a later "Preview against" change does not re-render it). #}
+        <p x-show="pendingDraft.entityLabel" class="text-sm text-stone-600 break-words" data-testid="template-bundle-review-entity"
+           x-text="'Previewed against ' + pendingDraft.entityLabel + '.'"></p>
         <p x-show="pendingDraft.explanation" class="text-sm text-stone-600" x-text="pendingDraft.explanation"></p>
         <p x-show="pendingDraft.failedSlots.length" data-testid="template-bundle-failed-slots" role="status" class="text-sm font-mono text-amber-800"
            x-text="'Could not generate: ' + pendingDraft.failedSlots.join(', ') + '. ' + (pendingDraft.failedSlots.length === 1 ? 'It was' : 'They were') + ' left as ' + (pendingDraft.failedSlots.length === 1 ? 'it is' : 'they are') + '; generate ' + (pendingDraft.failedSlots.length === 1 ? 'it' : 'them') + ' on their own.'"></p>

@@ -89,7 +89,9 @@ export function guardTemplateEditor(Alpine) {
     // The pressed Save, unless it cannot take focus back (the nav's Save inside
     // a collapsed "On this page", named by an Enter in a field): then the field.
     const submitter = submitterOf(event);
-    const opener = submitter && submitter.getClientRects().length ? submitter : document.activeElement;
+    // A button in a closed <details> still has client rects; checkVisibility does not count it.
+    const canFocus = (el) => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getClientRects().length > 0);
+    const opener = submitter && canFocus(submitter) ? submitter : document.activeElement;
     return askToConfirm(message, { ...options, opener }).finally(() => { asking = false; });
   };
   // Capture phase, ahead of every other submit handler, so a blocked press

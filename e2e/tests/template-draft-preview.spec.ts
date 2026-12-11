@@ -79,7 +79,7 @@ test('a draft section renders statically, against the entity chosen at Generate,
   expect(body.slot).toBe('CustomHeader');
   expect(body.content).toContain('draft-title');
 
-  await expect(page.getByTestId('template-bundle-review-entity')).toContainText(`previewed against ${group.Name}`);
+  await expect(page.getByTestId('template-bundle-review-entity')).toContainText(`Previewed against ${group.Name}`);
   const section = page.getByTestId('template-bundle-section-details-CustomHeader');
   await expect(section).toHaveJSProperty('open', true);
   await expect(page.getByTestId('template-bundle-show-code-CustomHeader')).toHaveJSProperty('open', false);

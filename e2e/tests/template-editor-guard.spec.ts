@@ -246,3 +246,21 @@ test('a run that becomes a draft while the dialog is open asks again about the d
   await expect(dialog('not applied')).toBeVisible();
   expect(posts).toBe(0);
 });
+
+// On a narrow screen the nav's Save sits in a collapsed "On this page"; an Enter
+// in a field names it as the submitter, but it cannot take focus back.
+test('Keep reviewing returns focus to the field when the pressed Save is hidden', async ({ page }) => {
+  await stubBundle(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/category/new');
+  const name = page.locator('#template-editor-form input[name="name"]');
+  await name.fill(`Guard Narrow ${Date.now()}`);
+  await startGeneration(page);
+  await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
+  await name.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'not applied' });
+  await dialog.getByRole('button', { name: 'Keep reviewing' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(name).toBeFocused();
+});

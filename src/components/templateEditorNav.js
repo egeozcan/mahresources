@@ -130,9 +130,10 @@ export function templateEditorNav() {
       if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
       heading.scrollIntoView({ block: 'start', behavior: 'auto' });
       heading.focus({ preventScroll: true });
-      // The review sits inside Templates: the mark follows the page again.
-      this._pinned = null;
-      this._markFromScroll();
+      // The review sits in the generator: its link is the one marked.
+      const generate = (this._root || this.$root).querySelector('a[data-nav-target="editor-generate"]');
+      if (generate) this._markNow(generate);
+      else { this._pinned = null; this._markFromScroll(); }
     },
 
     _markNow(link) {
