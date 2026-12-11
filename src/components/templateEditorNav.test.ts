@@ -18,10 +18,11 @@ describe('currentIndex', () => {
   });
 
   it('keeps the line below where a jump lands, so a short screen marks the section it jumped to', () => {
-    // 420px tall: the 25% line is 105px, but a jump lands at 112px (7rem of scroll padding).
+    // 420px tall: the 25% line is 105px, but a jump lands at 112px (7rem of
+    // scroll padding) and the section's heading margin puts its top at 160px.
     const short = { viewport: 420, atTop: false, atBottom: false };
-    expect(currentIndex([-500, 112, 900], short)).toBe(0);
-    expect(currentIndex([-500, 112, 900], { ...short, landing: 112 })).toBe(1);
+    expect(currentIndex([-500, 160, 900], short)).toBe(0);
+    expect(currentIndex([-500, 160, 900], { ...short, landing: 112 })).toBe(1);
   });
 
   it('returns -1 with no sections', () => {

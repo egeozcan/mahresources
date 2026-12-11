@@ -1,4 +1,5 @@
 import { askToConfirm } from './confirmDialog.js';
+import { afterDialogTeardown } from './generationDisclosure.js';
 
 // templateEditor is the one shared state of a template carrier editor (category,
 // resource category, note type) that lives outside any single component:
@@ -65,8 +66,20 @@ export function guardTemplateEditor(Alpine) {
     if (kind !== consentKind) confirmedDrop = false;
     consentKind = kind;
   });
+  const kindNow = () => {
+    const s = state();
+    return s && s.running ? 'running' : s && s.pending ? 'pending' : null;
+  };
   // A save is on its way: sent, and not yet older than the lock.
   const inFlight = () => submitting && Date.now() - submittedAt < SUBMIT_LOCK_MS;
+  // The save's own navigation is starting: the leave prompt it would raise was
+  // already answered by the draft question. Only that moment counts; a save
+  // stopped later must not silence the prompt for a Cancel link or Back.
+  const LEAVING_FOR_SAVE_MS = 2000;
+  const leavingForSave = () => submitting && Date.now() - submittedAt < LEAVING_FOR_SAVE_MS;
+  // Retry once the dialog has handed focus back, so a dialog the retry raises
+  // (the lint warning) finds the Save that was pressed as its opener.
+  const retry = (submitter) => afterDialogTeardown().then(() => afterDialogTeardown()).then(() => form.requestSubmit(submitter));
   const submitterOf = (event) => (event.submitter && event.submitter.form === form ? event.submitter : null);
   const ask = (event, message, options) => {
     event.preventDefault();
@@ -91,7 +104,7 @@ export function guardTemplateEditor(Alpine) {
         .then((ok) => {
           if (!ok) return;
           resend = true;
-          form.requestSubmit(submitter);
+          retry(submitter);
         });
       return;
     }
@@ -100,11 +113,14 @@ export function guardTemplateEditor(Alpine) {
     const message = s.running
       ? 'Templates are still being generated. Saving now stops waiting for them.'
       : 'A generated draft is not applied. Saving now leaves it out, and it is lost.';
+    const askedKind = kindNow();
     ask(event, message, { title: s.running ? 'Save without the generated templates?' : 'Save without the draft?', confirmLabel: 'Save without it', cancelLabel: 'Keep reviewing' })
       .then((ok) => {
         if (!ok) return;
-        confirmedDrop = true;
-        form.requestSubmit(submitter);
+        // The run turned into a draft while the dialog was open: the answer was
+        // about the run, so the retry asks about the draft.
+        if (kindNow() === askedKind) confirmedDrop = true;
+        retry(submitter);
       });
   }, true);
   // Bubble phase, after the form's own handlers: a submit one of them stopped
@@ -119,8 +135,7 @@ export function guardTemplateEditor(Alpine) {
   window.addEventListener('pageshow', (event) => { if (event.persisted) submitting = false; });
   window.addEventListener('beforeunload', (event) => {
     // A save on its way was already asked about (or had nothing to ask about).
-    // One older than the lock may have been stopped, so it no longer counts.
-    if (inFlight()) return;
+    if (leavingForSave()) return;
     const state = Alpine.store('templateEditor');
     if (!state || (!state.pending && !state.running)) return;
     event.preventDefault();

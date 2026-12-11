@@ -221,3 +221,28 @@ test('the draft question and the lint warning do not loop, and a run\'s consent 
   await expect.poll(() => posts).toBe(1);
   releasePost();
 });
+
+// The answer was about the run; a draft that arrived while the dialog was open
+// is a new question.
+test('a run that becomes a draft while the dialog is open asks again about the draft', async ({ page }) => {
+  let posts = 0;
+  let releaseRun!: () => void;
+  await stubBundle(page, new Promise<void>((resolve) => { releaseRun = resolve; }));
+  await page.route('**/v1/category', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    await route.abort('aborted');
+  });
+  await page.goto('/category/new');
+  await page.locator('#template-editor-form input[name="name"]').fill(`Guard Turn ${Date.now()}`);
+  await startGeneration(page);
+  await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('templateEditor').running)).toBe(true);
+  const dialog = (text: string) => page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: text });
+  await page.getByTestId('template-editor-nav').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog('still being generated')).toBeVisible();
+  releaseRun();
+  await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('templateEditor').pending)).toBe(true);
+  await dialog('still being generated').getByRole('button', { name: 'Save without it' }).click();
+  await expect(dialog('not applied')).toBeVisible();
+  expect(posts).toBe(0);
+});
