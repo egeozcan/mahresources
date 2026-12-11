@@ -115,6 +115,7 @@ export function templatePreviewContext({ entityType = 'group', categoryId = null
       s.entityType = this.entityType;
       s.categoryId = this.categoryId ? Number(this.categoryId) : 0;
       s.entityId = this.entityId ? Number(this.entityId) : 0;
+      s.entityLabel = this.entityId ? this.entityLabel || '' : '';
       s.generatePath = this.generatePath;
       s.ready = this.ready;
       s.entityGen = (s.entityGen || 0) + 1;

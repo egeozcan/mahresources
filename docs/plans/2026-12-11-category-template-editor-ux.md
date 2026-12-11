@@ -171,8 +171,8 @@ One notice under the row, only when it applies: with an empty Meta schema (blank
 that parses to an object with no `properties` or an empty `properties` object; JSON that
 does not parse counts as not empty, since its own lint already reports it; the notice is
 static text, not a live region, because it describes a state the author can see rather than
-an event), "No Meta schema
-yet, so generated templates can use only built-in fields. Add fields under Metadata", linked
+an event), "The Meta schema has no fields yet, so generated templates can rely only on
+built-in fields and on whatever the sample entities hold. Add fields under Metadata", linked
 to `#editor-metadata`. When no "Preview against" entity is chosen, the existing
 `templatePreviewContext` message above already says so; the generator does not repeat it.
 
@@ -225,8 +225,9 @@ reads lives in the reuse instance. `groundingChanged` and Review again are set f
 server's 409 reply to this instance's own request. The empty-schema notice reads
 `[name="MetaSchema"]` the same way, at init and whenever focus enters the generator block
 (`@focusin`), the moment the author is about to use it, so an edit in Metadata is reflected
-without any new change event. It is also re-checked when Generate is pressed, which covers a
-schema written by the Visual Editor or a preset without focus ever entering the block. The only link between the two is
+without any new change event. It is also re-checked when Generate is pressed and each time the block scrolls into view
+(an IntersectionObserver), which covers a schema written by the Visual Editor or a preset
+without focus ever entering the block. The only link between the two is
 the document event `announceApplied('generated')`, dispatched by Apply and recorded by the
 reuse instance. Both are rendered by every carrier editor, so neither runs alone; if the
 reuse panel were ever removed, generation still works and only the revision provenance entry
@@ -670,7 +671,14 @@ Each layer closes a path the others leave open:
 4. **No plugin code for a draft.** The preview request gains `draft: true`; the handler then
    passes no plugin renderer, and `[plugin:…]` shortcodes render the existing "plugin
    unavailable" marker. Built-in shortcodes (`[meta]`, `[mrql]`, `[each]` …) are reads and
-   render as the live previews and the History compare already render them.
+   the server renders them as it does for the live previews. Some of them render a web
+   component that draws itself with scripts, which this frame never runs. `[meta]`'s
+   `<meta-shortcode>` carries its value in `data-value`, so the cleaner shows it as text by
+   the component's own empty rules (the value, else its default, else "Label: —", nothing
+   with `hide-empty`); dates, enum labels and `x-display` renderers are not applied. The
+   others (`tabs`, `lazy`, `details`, `reload`, `autorefresh`, `calendar`, `action`, inline
+   edit, expandable text) keep their server-rendered children, and the frame header reads
+   "(static, incomplete)" and the note line counts them as interactive shortcodes.
 5. The note line under each preview (see Draft review) says what the frame does not run.
 
 ## Delivery order

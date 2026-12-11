@@ -186,3 +186,63 @@ export function diffRows(before, after, context = 3) {
   }
   return out.map((row, index) => ({ ...row, key: index }));
 }
+
+// The slots whose renders are small (a card, an avatar, a cell); their draft
+// previews get a shorter frame.
+const SMALL_RENDER_SLOTS = new Set([
+  'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary',
+  'CustomCell', 'CustomMRQLResult', 'CustomEntityPickerResult',
+]);
+
+/**
+ * draftSections groups a whole-template draft's returned fields into the
+ * sections the review lists: each template with its CSS companion, and the
+ * Shared CSS on its own, in the order the fields were returned.
+ * kind is 'blocked' when Apply skips the section, 'unchanged' when Apply
+ * would write what is already there, and 'changed' otherwise.
+ *
+ * @param {{ fields: string[], summaries: Record<string, { status: string, added?: number, removed?: number }>, blocked: string[], slotIssues?: Record<string, unknown[]> }} draft
+ * @param {(field: string) => string} labelOf
+ */
+export function draftSections(draft, labelOf) {
+  /** @type {Map<string, string[]>} */
+  const groups = new Map();
+  for (const field of draft.fields) {
+    const key = field !== 'CustomCSS' && field.endsWith('CSS') ? field.slice(0, -3) : field;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(field);
+  }
+  return [...groups.entries()].map(([key, fields]) => {
+    const summaries = fields.map((field) => draft.summaries[field] || { status: 'unchanged' });
+    const kind = fields.every((field) => draft.blocked.includes(field))
+      ? 'blocked'
+      : summaries.every((s) => s.status === 'unchanged' || s.status === 'blocked')
+        ? 'unchanged'
+        : 'changed';
+    return {
+      key,
+      label: labelOf(key),
+      fields,
+      kind,
+      added: summaries.reduce((n, s) => n + (s.added || 0), 0),
+      removed: summaries.reduce((n, s) => n + (s.removed || 0), 0),
+      hasIssue: fields.some((field) => ((draft.slotIssues || {})[field] || []).length > 0),
+      small: SMALL_RENDER_SLOTS.has(key),
+    };
+  });
+}
+
+/**
+ * sectionsOpenOnArrival names the review's sections open when a draft
+ * arrives: the first changed section with an issue if any has one, otherwise
+ * the first three changed sections (the first one only on a narrow screen).
+ *
+ * @param {{ key: string, kind: string, hasIssue: boolean }[]} sections
+ * @param {boolean} wide At least 640px.
+ */
+export function sectionsOpenOnArrival(sections, wide) {
+  const changed = sections.filter((s) => s.kind === 'changed');
+  const withIssue = changed.find((s) => s.hasIssue);
+  if (withIssue) return [withIssue.key];
+  return changed.slice(0, wide ? 3 : 1).map((s) => s.key);
+}

@@ -13,7 +13,7 @@
 // Slot key -> hidden-input field name on the form.
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
-import { changeSummary, diffRows, draftSegments, draftWarnings, notAppliedSummary } from './templateDraftReview.js';
+import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
 import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNotice.js';
 import { withheldFields } from './privacyLegend.js';
 import { afterDialogTeardown, returnFocusToGenerate, makeRedisclose, approvedFields, reviewDisclosure } from './generationDisclosure.js';
@@ -223,6 +223,8 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // the outermost scope.
     /** @type {HTMLElement|null} */
     _busyRegion: null,
+    /** @type {IntersectionObserver|null} */
+    _schemaObserver: null,
     draftSegments,
     draftWarnings,
 
@@ -233,6 +235,14 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (this.role === 'generate') {
         this.sections = this.sectionOptions();
         this.refreshSchemaNotice();
+        // Rechecked as the block comes into view: a preset or the Visual Editor
+        // can fill the schema while the reader is elsewhere on the page.
+        if (typeof IntersectionObserver === 'function') {
+          this._schemaObserver = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) this.refreshSchemaNotice();
+          });
+          this._schemaObserver.observe(this.$root);
+        }
         // The nav box and the leave guard live outside this component.
         const shared = window.Alpine && window.Alpine.store('templateEditor');
         if (shared) {
@@ -249,6 +259,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
 
     // Leaving the form ends a run in flight and closes this form's open review.
     destroy() {
+      this._schemaObserver?.disconnect();
       this.stopGeneration();
     },
 
@@ -423,14 +434,20 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // applyBundle fills the form from a bundle. Slots and metaSchema always
     // apply; SectionConfig only applies when the source carrier matches (shapes
     // differ per carrier). Name/description are left untouched — this is a
-    // template aid, not a rename.
-    applyBundle(bundle) {
+    // template aid, not a rename. It waits for the code editors first: one
+    // still loading reads its hidden input when it starts and would mount over
+    // a write made meanwhile.
+    async applyBundle(bundle) {
       if (!bundle || typeof bundle !== 'object') {
         this.notify('Not a valid template bundle.', 'warn');
         return false;
       }
       if (typeof bundle.schemaVersion === 'number' && bundle.schemaVersion > BUNDLE_SCHEMA_VERSION) {
         this.notify(`Bundle schema version ${bundle.schemaVersion} is newer than supported (${BUNDLE_SCHEMA_VERSION}).`, 'warn');
+        return false;
+      }
+      if (!await this.editorsReady([...Object.values(SLOT_FIELDS), 'MetaSchema'])) {
+        this.notify('The code editors did not finish loading, so nothing was filled. Reload the page to try again.', 'warn');
         return false;
       }
       const slots = bundle.slots || {};
@@ -503,7 +520,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       // Finding 154: copy clobbers exactly as hard as a preset does.
       const bundle = this.entityToBundle(obj, sourceCarrier);
       if (!await this.confirmOverwrite(`the template from "${obj.Name || 'the selected source'}"`, bundle)) return;
-      if (this.applyBundle(bundle)) this.recordApplied(`copied:${sourceCarrier}:${id}`);
+      if (await this.applyBundle(bundle)) this.recordApplied(`copied:${sourceCarrier}:${id}`);
     },
 
     // ---- Export ------------------------------------------------------------
@@ -540,7 +557,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         }
         // Finding 154: import is the third path into applyBundle.
         if (!await this.confirmOverwrite(`the imported bundle "${file.name}"`, bundle)) return;
-        this.applyBundle(bundle);
+        await this.applyBundle(bundle);
       };
       reader.readAsText(file);
       // Reset so re-importing the same file fires change again.
@@ -758,7 +775,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (!preset) return;
       // Finding 154: this is the path the report reproduced on.
       if (!await this.confirmOverwrite(`the "${preset.name}" preset`, preset)) return;
-      if (this.applyBundle(preset)) this.recordApplied(`preset:${preset.name}`);
+      if (await this.applyBundle(preset)) this.recordApplied(`preset:${preset.name}`);
     },
 
     // ---- Whole-template generation -----------------------------------------
@@ -791,6 +808,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       this.groundingChanged = false;
       this.notify('Preparing what will be sent…', 'info');
       const snapshot = Object.fromEntries(Object.values(SLOT_FIELDS).map((field) => [field, this.getEditor(field)]));
+      const entityLabelAtGenerate = store.entityLabel || '';
       const body = {
         target: 'bundle',
         content: JSON.stringify(snapshot),
@@ -933,7 +951,19 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
           field,
           ['changed', 'cleared'].includes(summaries[field].status) ? diffRows(snapshot[field], slots[field]) : [],
         ]));
+        const applicable = returned.filter((field) => !blocked.includes(field));
+        const sections = draftSections({ fields: returned, summaries, blocked, slotIssues }, sectionLabel);
+        const wide = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches;
         this.pendingDraft = {
+          // The review renders each section against the entity chosen when
+          // Generate was pressed, not whatever the picker shows later.
+          entityId: frozen.entityId,
+          entityLabel: entityLabelAtGenerate,
+          sections,
+          openSections: sectionsOpenOnArrival(sections, wide),
+          // Every editor as the request sent it, with the applicable draft over it:
+          // what the page would hold after Apply.
+          previewFields: { ...snapshot, ...Object.fromEntries(applicable.map((field) => [field, slots[field]])) },
           summaries,
           diffs,
           slots: Object.fromEntries(returned.map((field) => [field, slots[field]])),

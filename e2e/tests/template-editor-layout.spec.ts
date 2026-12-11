@@ -52,7 +52,7 @@ for (const path of EDITORS) {
       await page.goto(path);
       const notice = page.getByTestId('template-generate-schema-notice');
       await expect(notice).toBeVisible();
-      await expect(notice).toContainText('No Meta schema yet');
+      await expect(notice).toContainText('The Meta schema has no fields yet');
       await expect(notice.getByRole('link', { name: 'Add fields under Metadata' })).toHaveAttribute('href', '#editor-metadata');
     });
   });

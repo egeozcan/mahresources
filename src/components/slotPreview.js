@@ -16,6 +16,7 @@ import {
   previewBody,
   renderErrorsFrom,
 } from './templatePreviewRender.js';
+import { cleanDraftHtml } from './draftPreviewClean.js';
 import { REFRESH_ALL_EVENT } from './templatePreview.js';
 
 const EDIT_DEBOUNCE_MS = 700;
@@ -35,14 +36,27 @@ const EDIT_DEBOUNCE_MS = 700;
  * @param {number|string|null} [options.categoryId] The category/type being edited; null on the create form.
  * @param {Record<string, unknown>|null} [options.fields] Fixed field values to render instead of the form's,
  *   as the History page does for each side of a compare.
+ * @param {boolean} [options.static] Render a generated draft nobody has applied: the request asks for
+ *   draft:true (no plugin code), the HTML is rebuilt by cleanDraftHtml, and the frame document has no
+ *   script and a CSP. The frame itself must be sandbox="".
+ * @param {number|string|null} [options.entityId] Pin the entity instead of following the shared picker,
+ *   so a draft stays shown against the entity it was generated for.
  */
-export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null } = {}) {
+export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null, static: isStatic = false, entityId: pinnedEntityId = null } = {}) {
+  const pinned = pinnedEntityId !== null && pinnedEntityId !== undefined;
   const component = {
     entityType,
     slot,
     previewPath,
     categoryId: categoryId || null,
     fields,
+    isStatic,
+    // Alpine attributes the static render dropped, and whether the dropped
+    // ones change what is shown (x-text, x-html, x-for, x-if).
+    alpineCount: 0,
+    // Shortcode components the static render could not draw (tabs, lazy, calendar …).
+    componentCount: 0,
+    incomplete: false,
     /** @type {number|string|null} */
     entityId: null,
     // False until the shared picker has settled on an entity (or on none).
@@ -71,17 +85,25 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
 
     init() {
       this._form = this.$root.closest('form');
-      const store = ensurePreviewStore();
-      if (store) this._syncEntity(store);
-      this.$watch('$store.templatePreview.entityGen', () => {
-        const s = ensurePreviewStore();
-        if (s) this._syncEntity(s);
-        this.invalidate(false);
-      });
-      this._form?.addEventListener('template-slot-changed', (e) => {
-        const changed = /** @type {CustomEvent} */ (e).detail?.name;
-        if (changed === this.slot || changed?.endsWith('CSS')) this.invalidate(true);
-      });
+      if (pinned) {
+        this.entityId = Number(pinnedEntityId) || null;
+        this.entityReady = true;
+      } else {
+        const store = ensurePreviewStore();
+        if (store) this._syncEntity(store);
+        this.$watch('$store.templatePreview.entityGen', () => {
+          const s = ensurePreviewStore();
+          if (s) this._syncEntity(s);
+          this.invalidate(false);
+        });
+      }
+      // Fixed fields do not follow the editors.
+      if (!this.fields) {
+        this._form?.addEventListener('template-slot-changed', (e) => {
+          const changed = /** @type {CustomEvent} */ (e).detail?.name;
+          if (changed === this.slot || changed?.endsWith('CSS')) this.invalidate(true);
+        });
+      }
       // Off a form (the History page) the picker's Refresh all fires on the document.
       this._onRefreshAll = () => this.invalidate(false);
       (this._form || document).addEventListener(REFRESH_ALL_EVENT, this._onRefreshAll);
@@ -186,6 +208,7 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
         categoryId: this.categoryId,
         entityId: this.entityId,
       });
+      if (this.isStatic) body.draft = true;
       const abort = typeof AbortController === 'function' ? new AbortController() : null;
       this._abort = abort;
       try {
@@ -211,7 +234,15 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
         this.issues = [...(data.issues || []), ...(data.cssIssues || [])];
         // A shortcode failing in a stylesheet buffer renders its marker there too.
         this.renderErrors = renderErrorsFrom((data.html || '') + (data.css || ''));
-        this._renderFrame(data.html || '', data.css || '', data.entity);
+        let html = data.html || '';
+        if (this.isStatic) {
+          const cleaned = cleanDraftHtml(html);
+          html = cleaned.html;
+          this.alpineCount = cleaned.alpineCount;
+          this.componentCount = cleaned.componentCount;
+          this.incomplete = cleaned.incomplete;
+        }
+        this._renderFrame(html, data.css || '', data.entity);
       } catch (e) {
         if (seq !== this._refreshSeq) return;
         this.error = 'Preview request failed.';
@@ -220,10 +251,20 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
       this.loading = false;
     },
 
+    // The one line under a static preview: what the frame does not run.
+    staticNote() {
+      const missing = [];
+      if (this.alpineCount) missing.push(`Alpine (${this.alpineCount} ${this.alpineCount === 1 ? 'attribute' : 'attributes'})`);
+      if (this.componentCount) missing.push(`interactive shortcodes (${this.componentCount})`);
+      if (!missing.length) return 'Static preview: scripts, links and plugin shortcodes run after Apply.';
+      return `Static preview: it does not run ${missing.join(', ')}, scripts, links or plugin shortcodes. ` +
+        "Apply, then check the slot's live preview; nothing is saved until Save.";
+    },
+
     _renderFrame(html, css, entity) {
       const frame = this.$refs.frame;
       if (!frame) return;
-      frame.srcdoc = frameDocument(html, css, entity, this.slot);
+      frame.srcdoc = frameDocument(html, css, entity, this.slot, { static: this.isStatic });
     },
   };
   return /** @type {typeof component & SlotPreviewMagics} */ (component);
