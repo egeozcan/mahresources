@@ -268,11 +268,14 @@ function cardFocus() {
 /**
  * After a refresh: a card that left the view (approved under an Approved filter,
  * skipped from Open) takes focus with it. Focus goes to the card that took its
- * place, or to the previous one at the end of the page.
+ * place, or to the previous one at the end of the page. Only lost focus is put
+ * back: focus the reviewer moved elsewhere while the refresh ran (Skip to Apply,
+ * Tab to the bar) stays where they put it.
  */
 function restoreCardFocus(before) {
   const region = document.querySelector(CLUSTERS);
-  if (!before || !region || region.contains(document.activeElement)) return;
+  const active = document.activeElement;
+  if (!before || !region || (active && active !== document.body)) return;
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
   const target = same || list[Math.min(Math.max(before.index, 0), list.length - 1)];

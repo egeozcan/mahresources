@@ -234,6 +234,34 @@ test.describe('Resource Reduction accessibility', () => {
     await expect(page.getByTestId('reduction-apply-bar')).toBeFocused();
   });
 
+  test('a refresh that lands after focus moved on does not take focus back', async ({ page, apiClient, request, baseURL }) => {
+    // Approving refreshes the Clusters, and the refresh puts focus back on the
+    // card when it lost it. It took it back from the apply bar too, when Skip to
+    // Apply ran before the refresh landed. Hold the refresh to make that certain.
+    const id = await computedReduction(apiClient, request, baseURL!, `RR a11y late refresh ${Date.now()}`, 'sample-image-6.png');
+    await page.goto(`/reduction?id=${id}`);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let refreshed = false;
+    await page.route(/\/reduction\?id=/, async (route) => {
+      if (route.request().resourceType() !== 'fetch') return route.fallback();
+      await held;
+      await route.fallback();
+      refreshed = true;
+    });
+    await page.getByTestId('cluster-approve').first().click();
+    await expect(page.getByTestId('reduction-apply')).toBeDisabled();
+    await page.getByTestId('reduction-skip-apply').focus();
+    await page.keyboard.press('Enter');
+    const bar = page.getByTestId('reduction-apply-bar');
+    await expect(bar).toBeFocused();
+    release();
+    await expect.poll(() => refreshed).toBe(true);
+    await expect(page.getByTestId('reduction-apply')).toBeDisabled();
+    await page.waitForTimeout(300);
+    await expect(bar).toBeFocused();
+  });
+
   test('the approval toggle is named "Approve" in both states (WCAG 2.5.3)', async ({ page, apiClient, request, baseURL }) => {
     const id = await computedReduction(apiClient, request, baseURL!, `RR a11y approve name ${Date.now()}`, 'sample-image-4.png');
     await page.goto(`/reduction?id=${id}`);
