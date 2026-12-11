@@ -130,10 +130,10 @@ their headings and space, so the page is no longer boxes inside boxes.
 | Element | Treatment |
 |---|---|
 | Section `h2` | `text-lg font-semibold font-mono text-stone-900`, `border-b border-stone-300 pb-1`, `mt-10` (2.5rem) above, `mb-4` below. Every section looks the same; content differs, chrome does not. |
-| Group `h3` | `text-sm font-mono font-semibold text-stone-800`, `mt-6 mb-2`, with its rows indented `pl-2` under it, so the group reads as a heading over its rows, not as one more row. |
+| Group `h3` | `text-xs font-mono font-semibold uppercase tracking-wider text-stone-700`, `mt-6 mb-2`. Case, tracking and size set it apart from the `text-sm font-medium` names in the rows under it, so it reads as a label over them, not as one more row. |
 | Cluster row (summary) | The existing `.template-cluster` row: `border border-stone-200 rounded bg-white`, `min-h-11` (44px), `px-3 py-2`, rows `space-y-1`. Name `text-sm font-medium text-stone-800`; hint `text-xs text-stone-600` (7:1 on white); pill right-aligned. |
 | Status pill | `text-xs font-mono px-2 py-0.5 rounded-full border`; Custom filled, `bg-stone-800 border-stone-800 text-white font-semibold` (in forced colours the border remains); CSS only `border-dashed border-stone-700 text-stone-800 bg-white`; Uses Summary and Not set quiet, `border-transparent text-stone-500` (4.8:1 on white), so filled rows stand out in a mostly empty list. |
-| Generator block | No box: `border-l-4 border-amber-600 pl-4 py-1`, h3 "Generate templates with AI" in `text-sm font-semibold text-stone-900` (not the group-label style, because it is an action area, not a list). `mt-6` above and below it, then Expand all / Collapse all and the first group. |
+| Generator block | No border box (a tint and a rule): `border-l-4 border-amber-600 bg-amber-50/40 pl-4 pr-3 py-3`, h3 "Generate templates with AI" in `text-base font-semibold text-stone-900`, the largest text in the Templates section after its h2, because it is the action area the change was made for, not a list. The tint is amber-50 at 40% over white (about `#fffdf6`): `text-stone-900` on it is above 15:1, the `text-stone-600` lines above 7:1 and the amber-800 notice link above 6:1. `mt-6` above and below it, then Expand all / Collapse all and the first group. |
 | Review item | `<details>` row `border-b border-stone-200 py-2`; summary `text-sm font-medium`, its diff stat `text-xs font-mono text-stone-600`; open body `pl-4 space-y-2`. |
 | Preview frame | `border border-stone-300 rounded bg-white`, a 1.75rem header bar `bg-amber-50 text-xs font-mono` reading "Draft preview" (or "Draft preview (static, incomplete)"). |
 | Nav | `text-sm`, links `py-1` (24px targets), nested group links `pl-3 text-stone-700`; current link `font-semibold text-stone-900` with `border-l-2 border-stone-800`. Save below it: full-width filled amber, `mt-4`. |
@@ -154,7 +154,8 @@ it, always visible, and a permanent migration note would be clutter. The revisio
 
 A block in the Templates section after "Preview against", with a 4px amber left rule and
 `pl-4` (no box), an `<h3>` "Generate templates with AI", and one row: the prompt (a two-row
-textarea that grows), the button "Generate templates", and a "Choose sections" disclosure
+textarea that grows, with a visible `<label>` above it, "Describe the templates you want"; a
+placeholder is not a label), the button "Generate templates", and a "Choose sections" disclosure
 whose summary says "Generator chooses" or "N selected". Inside the disclosure the section
 checkboxes (13 on a category) are grouped under the same five group names (from step 4;
 a flat list until then). Under the row, one visible line, kept from today's longer
@@ -168,7 +169,9 @@ overwrite confirmation, so an exposed prompt cannot destroy authored work.
 
 One notice under the row, only when it applies: with an empty Meta schema (blank, or JSON
 that parses to an object with no `properties` or an empty `properties` object; JSON that
-does not parse counts as not empty, since its own lint already reports it), "No Meta schema
+does not parse counts as not empty, since its own lint already reports it; the notice is
+static text, not a live region, because it describes a state the author can see rather than
+an event), "No Meta schema
 yet, so generated templates can use only built-in fields. Add fields under Metadata", linked
 to `#editor-metadata`. When no "Preview against" entity is chosen, the existing
 `templatePreviewContext` message above already says so; the generator does not repeat it.
@@ -198,7 +201,8 @@ only selects what `init()` starts; every method exists in both, and the table be
 each one uses.
 
 **The store.** One Alpine store, `templateEditor` (`locked`, `running`, `pending`),
-registered in step 1 by a new `src/components/templateEditorStore.js` imported from
+registered in step 1, which also starts writing `running` and `pending`, so the step 3 nav's
+draft line works the moment it lands by a new `src/components/templateEditorStore.js` imported from
 `main.js`, with `locked` read from the form's `data-revision-locked` at registration. Step 1
 writes `running` and `pending`; step 3 adds the nav Save that reads `locked`; step 5 adds the
 guard that reads `running` and `pending`.
@@ -426,6 +430,8 @@ rows carry those).
 - Links are ordinary anchors, so they work without JS. A small Alpine component moves focus
   to the target heading (`tabindex="-1"`) on activation, and marks one link
   `aria-current="location"`: the deepest section or group in view (IntersectionObserver).
+  The nav's `x-data` element wraps the links, the Save button and the draft line (an Alpine
+  directive is inert without an `x-data` ancestor, and the sidebar is outside the form's).
   The current link is `font-semibold text-stone-900` with a 2px `stone-800` left rule
   (amber is kept for actions and the pending draft).
 - Desktop (above 900px, the breakpoint of the layout's `matchMedia('(max-width: 900px)')`
@@ -479,7 +485,10 @@ there:
   holds the same Save and draft line when opened. The form's own end row is the main Save, as
   today. Nothing is pinned, so nothing covers the soft keyboard or content, and no extra
   links are added: the sections stack in the order the nav lists, and the disclosure works
-  as on every other page. At this width a pending draft
+  as on every other page. P3 is therefore only partly solved on narrow screens: the grouped,
+  closed clusters make the page far shorter there, but there is no in-page navigation beyond
+  the disclosure at the top; a narrow-screen affordance is a follow-up. At this width a
+  pending draft
   is signalled by the generator's own status line and review region, which are where the
   draft is, and by the leave prompt; the nav's draft line is inside the closed
   disclosure. The generator row stacks at 390px: the prompt full width, then "Generate
@@ -669,18 +678,26 @@ Each layer closes a path the others leave open:
 One branch, committed per step, each with every spec green and screenshots taken before the
 next; a step updates the specs its change affects, so no interim state is left red. The
 steps are three layers, each shippable on its own: the request (1 and 2), the page
-structure (3 and 4), and the draft guard (5). If review time is short, the branch can merge
-after step 2 or step 4.
-Steps 1 and 2 fix the original complaint by themselves; 3 to 5 are the wider editor work.
+structure (3 and 4), and the draft guard (5). Dependencies: 4 builds on 3 (the nav's group
+links point at step 4's group headings, so step 3's nav lists only the sections and
+"Generate with AI", and step 4 adds the group links); 5 builds on 3 (its draft line sits in
+the nav box). The branch can merge after step 2, 3, 4 or 5; whatever comes after the merge
+point is dropped without affecting the request.
+Steps 1 and 2 fix the original complaint by themselves and need no nav: the generator is
+one heading below the reuse panel, reached by scrolling as any section is. 3 to 5 are the
+wider editor work.
 
 1. Generator move: the "Custom Templates" `<fieldset>` becomes `<section
    id="editor-templates" aria-labelledby="editor-templates-h">` whose `<legend>` becomes
    `<h2 id="editor-templates-h">Templates</h2>`, and the Reference panel's `h2`s inside it
    become `h3`s in the same commit, so the outline is valid from the first commit; the store; the `role: 'generate'` mount in it, the reuse panel
-   rename, the schema notice. Fills keep today's auto-open until step 4.
+   rename, the schema notice; the generator's h3 gets `id="editor-generate"`, the anchor the
+   step 3 nav links to. Fills keep today's auto-open until step 4.
 2. Draft review previews and static render, the `draft` preview flag.
-3. Page skeleton: sections, stacked fields, nav, Save in the nav box.
-4. Clusters: the partial, groups, hints, statuses, CSS disclosure, names, button tiers; fills
+3. Page skeleton: sections, stacked fields, nav (the five sections and "Generate with AI"
+   only), Save in the nav box.
+4. Clusters: the partial, groups (and their nav links), hints, statuses, CSS disclosure,
+   names, button tiers; fills
    open at most three, per the table, in the same commit.
 5. The pending-draft guard, error banner focus.
 
@@ -694,8 +711,10 @@ Red first where behaviour is new.
    the five
    group headings; statuses Custom, CSS only, Not set and (Hover Card, Panel Summary) Uses Summary, right in the server HTML before any
    script runs, and flipping when an editor is typed into and when a preset fills it;
-   Expand all and Collapse all report in their status element; nav lists the sections and groups and a link focuses its
-   heading; no two buttons in `#editor-templates` share an accessible name.
+   Expand all and Collapse all report in their status element; the nav lists the sections and
+   "Generate with AI" (from step 3) and the groups (from step 4), and a link focuses its
+   heading (each target, including the generator's `h3#editor-generate`, has
+   `tabindex="-1"` and receives focus); no two buttons in `#editor-templates` share an accessible name.
 2. `template-generate.spec.ts` (plus a manual run of the real generator on three categories,
    counting sections whose preview is marked incomplete, reported in Review): a draft shows a titled Draft preview per changed markup
    section containing the draft's text, the first three changed sections open and the rest
@@ -707,7 +726,8 @@ Red first where behaviour is new.
    inside changes nothing; focusable elements in the draft are not tab stops; an SVG
    `<a xlink:href>` loses its link, `<svg><a><set attributeName="href" to="//attacker">`
    is removed, and `<use href="#icon">` keeps its reference.
-3. Save and guard: at 1400px the nav box's Save is visible mid-page and submits the form,
+3. Save and guard (step 3 for the nav Save and draft line, step 5 for the guard): at 1400px
+   the nav box's Save is visible mid-page and submits the form,
    and is disabled while a revision load locks the form; with a pending draft the nav says
    "Generated draft not applied", its link reaches the review, and leaving or saving fires
    `beforeunload`; after Apply or Discard, and without a draft, it does not. Expand all at
@@ -721,12 +741,16 @@ Red first where behaviour is new.
    revision listeners; `frameDocument(…, { static: true })` starts `<head>` with the CSP and
    has no script; the cleaner strips the listed elements and attributes; every `SECTION_FIELDS`
    entry of the carrier gets a group from the rendered clusters' `data-template-group`.
-7. Accessibility: axe passes on the editors; in Chromium (E2E) a draft frame takes focus by
+7. Accessibility: axe passes on the editors, with a run while a draft is pending so the
+   tinted generator block and the review are covered; in Chromium (E2E) a draft frame takes focus by
    Tab and scrolls with the arrow keys, and the same is checked by hand in Firefox and
    Safari; headings run h1 → h2 → h3 → h4 (the Reference
    panel's headings are demoted); a keyboard-only walk through generate, review and Apply;
    VoiceOver on the review and the nav.
-8. Full suites before merge: Go unit, E2E browser and CLI, Postgres, the `auth` project;
+8. Screenshots of a real whole-template draft review at step 2 (the side quest's visual
+   proof), and the axe contrast result for the tinted generator block recorded in Review
+   in place of the estimate.
+9. Full suites before merge: Go unit, E2E browser and CLI, Postgres, the `auth` project;
    screenshots at 1400px and 390px.
 
 ## Decisions
@@ -751,6 +775,20 @@ Red first where behaviour is new.
 - **No tabs inside a cluster.** Code and render together is the point; the CSS disclosure
   and the 700px target handle length.
 
+## Follow-ups
+
+- In-page navigation on narrow screens (at 900px and below the only aid is the "On this
+  page" disclosure at the top). Reasoning: "Save beside the nav", the 900px bullet.
+- General unsaved-changes tracking, with a baseline taken after every hydrating control.
+  Reasoning: "Save beside the nav", "No general unsaved-changes tracking".
+- Choosing which sections of a whole-template draft to apply. Reasoning: Decisions, "No
+  per-section Include".
+- Extracting the generation half of `templateBundle` into its own component. Reasoning:
+  Generator, "Why a role flag".
+
 ## Review
 
-(Filled in after implementation.)
+Filled in after implementation, and will report: the share of real draft sections whose
+preview is marked incomplete (Verification 2); the Firefox and Safari keyboard checks of the
+draft frame (Verification 7); the pi review rounds and the UX re-rating on screenshots; and
+the full-suite results.
