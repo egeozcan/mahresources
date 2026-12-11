@@ -204,7 +204,9 @@ test.describe.serial('comparing three to six images', () => {
     await page.goto(`/resource/compare?${ids.map((id, i) => `r${i + 1}=${id}`).join('&')}`);
     await page.waitForURL(/v6=/);
     const region = page.getByRole('region', { name: 'Metadata' });
-    await region.focus();
+    // The region is a Tab stop of its own, right after the Metadata summary
+    await page.locator('summary', { hasText: 'Metadata' }).focus();
+    await page.keyboard.press('Tab');
     await expect(region).toBeFocused();
     const scrollLeft = () => region.evaluate((el) => el.scrollLeft);
     expect(await scrollLeft()).toBe(0);

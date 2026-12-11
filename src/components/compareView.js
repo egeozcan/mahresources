@@ -95,6 +95,26 @@ export function compareView(initialState) {
       window.location.href = url.toString();
     },
 
+    /**
+     * Scroll a control focused from the keyboard fully into a horizontal
+     * scroll region. Chromium's own focus scroll leaves a control that is
+     * already partly in view where it is, half clipped. Only the region
+     * scrolls, never the page, and only for keyboard focus: a mouse focuses
+     * on mousedown, and moving the target then would lose the click.
+     *
+     * @param {HTMLElement} region - the scroll container
+     * @param {Element} target - the element that took focus
+     */
+    revealInRegion(region, target) {
+      if (target === region || !target.matches(':focus-visible')) return;
+      const box = region.getBoundingClientRect();
+      const left = box.left + region.clientLeft;
+      const right = left + region.clientWidth;
+      const rect = target.getBoundingClientRect();
+      if (rect.right > right) region.scrollLeft += Math.min(rect.right - right, rect.left - left);
+      else if (rect.left < left) region.scrollLeft -= left - rect.left;
+    },
+
     swapSides() {
       [this.r1, this.r2] = [this.r2, this.r1];
       [this.v1, this.v2] = [this.v2, this.v1];
