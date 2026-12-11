@@ -279,12 +279,13 @@ function cardFocus() {
  * place, or to the previous one at the end of the page. Only lost focus is put
  * back: focus the reviewer moved elsewhere while the refresh ran (Skip to Apply,
  * Tab to the bar) stays where they put it, unless the refresh is hiding the bar
- * it is in (barHiding).
+ * or the Skip to Apply link it is on (barHiding).
  */
 function restoreCardFocus(before, barHiding = false) {
   const region = document.querySelector(CLUSTERS);
   const active = document.activeElement;
-  const lost = focusLost(active) || (barHiding && !!active.closest?.('.reduction-bar'));
+  // The bar and its Skip to Apply link hide together
+  const lost = focusLost(active) || (barHiding && !!active.closest?.('.reduction-bar, [data-apply-bar-part]'));
   if (!before || !region || !lost) return;
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
