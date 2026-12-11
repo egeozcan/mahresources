@@ -259,8 +259,10 @@ test.describe('Resource Reduction accessibility', () => {
     } finally {
       release();
     }
-    // The refreshed card is in: its toggle is rendered unpressed by the server
+    // The refreshed card is in (its toggle is rendered unpressed by the server),
+    // and the action has finished, focus restoration included (busy is cleared)
     await expect(approve).toHaveAttribute('aria-pressed', 'false');
+    await expect(approve).toBeEnabled();
     await page.waitForTimeout(300);
     await expect(bar).toBeFocused();
     await page.unrouteAll({ behavior: 'wait' });

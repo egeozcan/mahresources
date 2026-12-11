@@ -1358,10 +1358,13 @@ export function registerReductionReviewStore(Alpine) {
         history.replaceState(history.state, '', adopted.pathname + adopted.search);
       }
 
-      // After Alpine has applied the new counts, which can hide what has focus
-      // (the apply bar once nothing is left open)
-      await Alpine.nextTick();
       restoreCardFocus(before);
+      // The new counts can also hide what has focus (the apply bar once nothing
+      // is left open). Alpine hides an x-show element a frame later, so look
+      // again after that, without holding up the refresh.
+      if (before && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(() => restoreCardFocus(before)));
+      }
     },
   });
 }
