@@ -15,6 +15,10 @@ export function templateEditorNav() {
     _root: null,
     _observer: null,
     _visible: null,
+    // The link last clicked stays current while its own jump scrolls the page;
+    // the reader's next scroll gesture hands marking back to the observer.
+    _pinned: null,
+    _unpin: null,
 
     init() {
       if (!('IntersectionObserver' in window)) return;
@@ -31,6 +35,7 @@ export function templateEditorNav() {
           if (entry.isIntersecting) this._visible.add(entry.target.id);
           else this._visible.delete(entry.target.id);
         }
+        if (this._pinned) return;
         // The deepest link whose target is in view, in document order.
         let current = null;
         for (const link of links) {
@@ -43,10 +48,13 @@ export function templateEditorNav() {
         }
       }, { rootMargin: '-48px 0px -40% 0px' });
       targets.forEach((target) => this._observer.observe(target));
+      this._unpin = () => { this._pinned = null; };
+      for (const type of ['wheel', 'touchmove', 'keydown']) window.addEventListener(type, this._unpin, { passive: true });
     },
 
     destroy() {
       if (this._observer) this._observer.disconnect();
+      if (this._unpin) for (const type of ['wheel', 'touchmove', 'keydown']) window.removeEventListener(type, this._unpin);
     },
 
     // The anchor scrolls (scroll-padding keeps it clear of the header); focus only
@@ -55,6 +63,8 @@ export function templateEditorNav() {
     // clear focus from a target that is not focusable (the section), so focus moves
     // one task later.
     go(event) {
+      // A modified click opens the link elsewhere; this tab stays as it is.
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       const link = event.currentTarget;
       const target = document.getElementById(link.dataset.navTarget);
       const heading = headingFor(target);
@@ -73,7 +83,8 @@ export function templateEditorNav() {
     },
 
     _markNow(link) {
-      this._root.querySelectorAll('a[data-nav-target]').forEach((other) => {
+      this._pinned = link;
+      (this._root || this.$root).querySelectorAll('a[data-nav-target]').forEach((other) => {
         if (other === link) other.setAttribute('aria-current', 'location');
         else other.removeAttribute('aria-current');
       });

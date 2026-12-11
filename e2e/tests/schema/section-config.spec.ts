@@ -297,7 +297,7 @@ test.describe.serial('Section Config Edit Form', () => {
     await expect(tagsCheckbox).not.toBeChecked();
 
     // Save the form - click the submit button
-    await page.locator('button[type="submit"], input[type="submit"]').first().click();
+    await page.locator('#template-editor-form').locator('button[type="submit"], input[type="submit"]').first().click();
     await page.waitForLoadState('load');
 
     // Navigate back to edit page

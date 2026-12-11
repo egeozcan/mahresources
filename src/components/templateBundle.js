@@ -18,6 +18,7 @@ import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNot
 import { withheldFields } from './privacyLegend.js';
 import { afterDialogTeardown, returnFocusToGenerate, makeRedisclose, approvedFields, reviewDisclosure } from './generationDisclosure.js';
 import { runHost } from './templateRun.js';
+import { groupSections, joinNames, reportFill } from './templateSlotFill.js';
 
 // One map for all three carriers, not three. Carrier-specific slots (preview,
 // lightbox and cell are resource-only; ownEntities is group-only) are listed
@@ -273,7 +274,17 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     sectionOptions() {
       return SECTION_FIELDS
         .filter((field) => document.querySelector(`[name="${field}"]`))
-        .map((field) => ({ field, label: sectionLabel(field) }));
+        .map((field) => ({
+          field,
+          label: sectionLabel(field),
+          // The group heading its cluster sits under, read from the page.
+          group: document.querySelector(`[data-template-cluster="${field}"]`)?.getAttribute('data-template-group') || '',
+        }));
+    },
+
+    // The sections as the picker lists them: under their group headings.
+    get sectionGroups() {
+      return groupSections(this.sections);
     },
 
     refreshSchemaNotice() {
@@ -462,13 +473,20 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       }
       this.setEditor('MetaSchema', bundle.metaSchema || '');
 
+      // The first three clusters it wrote open; the line names all of them.
+      const written = Object.entries(SLOT_FIELDS).filter(([key]) => String(slots[key] || '').trim() !== '').map(([, field]) => field);
+      const { sentence } = reportFill(written);
+
       const sameCarrier = !bundle.carrier || bundle.carrier === this.carrier;
       if (sameCarrier) {
         this.setSectionConfig(bundle.sectionConfig || '');
-        this.notify('Filled the form from the selected template. Review, then save.', 'info');
+        this.notify(sentence || 'Filled the form from the selected template. Review, then save.', 'info');
       } else {
+        const skipped = 'Section config was skipped (shapes differ per carrier).';
         this.notify(
-          `Filled shared fields from a ${CARRIERS[bundle.carrier] ? CARRIERS[bundle.carrier].label : bundle.carrier} template. Section config was skipped (shapes differ per carrier).`,
+          sentence
+            ? `${sentence} ${skipped}`
+            : `Filled shared fields from a ${CARRIERS[bundle.carrier] ? CARRIERS[bundle.carrier].label : bundle.carrier} template. ${skipped}`,
           'warn',
         );
       }
@@ -662,7 +680,10 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         }
         for (const field of fields) this.setRevisionField(field, editor[field]);
         this.recordApplied(slot ? `loaded:${number}:${slot}` : `loaded:${number}`);
-        this.announceRevision(`Loaded ${what}. Review the form, then save. Nothing is saved yet.`, 'info');
+        // The first three clusters it wrote open; the notice names all of them.
+        const { labels } = reportFill(fields.filter((field) => typeof editor[field] === 'string' && editor[field].trim() !== ''));
+        const named = labels.length ? ` Filled ${joinNames(labels)}.` : '';
+        this.announceRevision(`Loaded ${what}.${named} Review the form, then save. Nothing is saved yet.`, 'info');
       } catch (err) {
         this.announceRevision(`Could not load ${what}: ${err.message || 'network error'}`, 'warn');
       } finally {
@@ -1054,11 +1075,14 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         });
         if (!confirmed || this.pendingDraft !== draft) return;
       }
+      const written = fields.filter((field) => (draft.slots[field] || '').trim() !== '' && this.getEditor(field) !== draft.slots[field]);
       for (const field of fields) this.setEditor(field, draft.slots[field] || '');
+      // The first three clusters it wrote open; the line names all of them.
+      const { sentence } = reportFill(written);
       announceApplied('generated');
       dismissGenerationNotice();
       this.pendingDraft = null;
-      this.notify(`Filled ${fields.length} slot(s) from your description. Review, then save.`, 'info');
+      this.notify(sentence || `Filled ${fields.length} slot(s) from your description. Review, then save.`, 'info');
       this._focusAfterPanelCloses();
     },
 

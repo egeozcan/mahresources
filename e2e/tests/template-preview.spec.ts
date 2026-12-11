@@ -275,7 +275,7 @@ test.describe('Template live preview', () => {
     const frame = await showPreview(page, 'CustomHeader');
     const preview = page.locator('[data-slot-preview="CustomHeader"]');
     await expect(frame.locator('.shortcode-error')).toHaveText('⚠ plugin:no-such-plugin:chart');
-    const errors = preview.locator('h3', { hasText: 'Render errors' }).locator('..');
+    const errors = preview.locator('h5', { hasText: 'Render errors' }).locator('..');
     await expect(errors).toBeVisible();
     await expect(errors).toContainText('plugin:no-such-plugin:chart: shortcode "plugin:no-such-plugin:chart" not found');
     await expect(errors.locator('li', { hasText: /^\s*mrql: \S/ })).toHaveCount(1);
@@ -288,11 +288,11 @@ test.describe('Template live preview', () => {
 });
 
 test.describe('A preview after every slot cluster', () => {
-  // Each cluster's last child is its preview, titled after the slot.
+  // Each slot cluster holds its own preview, a direct child titled after the slot; Shared CSS has none.
   async function clusterPreviews(page: Page) {
     return page.locator('[data-template-cluster]').evaluateAll((clusters) =>
       clusters.map((c) => {
-        const last = c.lastElementChild;
+        const last = c.querySelector(':scope > [data-slot-preview]');
         return {
           cluster: c.getAttribute('data-template-cluster'),
           preview: last?.getAttribute('data-slot-preview') ?? null,
@@ -307,7 +307,7 @@ test.describe('A preview after every slot cluster', () => {
     ['/resourceCategory/edit', 'resourceCategory'],
     ['/noteType/edit', 'noteType'],
   ] as const) {
-    test(`${create} editor: every cluster ends with its own preview`, async ({ page, apiClient }) => {
+    test(`${create} editor: every slot cluster has its own preview`, async ({ page, apiClient }) => {
       const name = `Clusters ${create} ${Date.now()}`;
       const carrier =
         create === 'category'
@@ -319,7 +319,8 @@ test.describe('A preview after every slot cluster', () => {
       const rows = await clusterPreviews(page);
       expect(rows.length).toBeGreaterThan(8);
       for (const row of rows) {
-        expect(row, `cluster ${row.cluster}`).toEqual({ cluster: row.cluster, preview: row.cluster, hasFrame: true });
+        const expected = row.cluster === 'CustomCSS' ? { cluster: 'CustomCSS', preview: null, hasFrame: false } : { cluster: row.cluster, preview: row.cluster, hasFrame: true };
+        expect(row, `cluster ${row.cluster}`).toEqual(expected);
       }
       // The single pane and its controls are gone.
       await expect(page.locator('[data-template-preview-pane]')).toHaveCount(0);

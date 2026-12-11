@@ -1,11 +1,12 @@
 /**
- * The slot clusters in the Custom Templates section of the category, resource
+ * The slot clusters in the Templates section of the category, resource
  * category and note type editors are disclosures, closed on load. A cluster
- * opens on its summary, and opens by itself when a slot inside it is filled
- * from outside it (a preset, a copy, a bundle import or a revision load), so a
- * change the author did not type is never hidden. The Reuse a template panel
- * above them is a disclosure too: open on create pages, closed on edit pages,
- * and it opens by itself when a revision load reports into it.
+ * opens on its summary, and a fill from outside it (a preset, a copy, a bundle
+ * import, a revision load) opens the first three clusters it wrote, in page
+ * order, and names every slot it wrote in its status line, so a thirteen-slot
+ * fill does not rebuild the whole page. The Reuse a template panel above them
+ * is a disclosure too: open on create pages, closed on edit pages, and it opens
+ * by itself when a revision load reports into it.
  */
 import { test, expect } from '../fixtures/base.fixture';
 
@@ -17,12 +18,12 @@ for (const path of ['/category/new', '/resourceCategory/new', '/noteType/new']) 
     for (const cluster of await clusters.all()) {
       const slot = await cluster.getAttribute('data-template-cluster');
       await expect(cluster, `${slot} is a closed disclosure`).toHaveJSProperty('open', false);
-      await expect(cluster.locator('summary')).toBeVisible();
+      await expect(cluster.locator('> summary')).toBeVisible();
       await expect(cluster.locator(`input[name="${slot}"]`).locator('..')).toBeHidden();
     }
 
     const header = page.locator('[data-template-cluster="CustomHeader"]');
-    await header.locator('summary').click();
+    await header.locator('> summary').click();
     await expect(header).toHaveJSProperty('open', true);
     await expect(header.locator('.cm-content[aria-label="Custom Header"]')).toBeVisible();
     // The others stay closed.
@@ -30,7 +31,7 @@ for (const path of ['/category/new', '/resourceCategory/new', '/noteType/new']) 
   });
 }
 
-test('applying a preset opens the clusters it filled and leaves the rest closed', async ({ page }) => {
+test('applying a preset opens at most the first three clusters it filled, in page order, and names them all', async ({ page }) => {
   await page.goto('/category/new');
   // The reuse panel is open on a create page.
   await expect.poll(async () => page.locator('#tb-preset option').count(), { timeout: 20_000 })
@@ -48,8 +49,16 @@ test('applying a preset opens the clusters it filled and leaves the rest closed'
       return { slot, filled: value(slot) !== '' || value(`${slot}CSS`) !== '', open: (c as HTMLDetailsElement).open };
     }),
   );
-  for (const s of states) expect(s.open, `${s.slot} open iff the preset filled it`).toBe(s.filled);
+  const filled = states.filter((s) => s.filled);
+  expect(filled.length, 'the preset filled several slots').toBeGreaterThan(0);
+  const expectedOpen = filled.slice(0, 3).map((s) => s.slot);
+  expect(states.filter((s) => s.open).map((s) => s.slot), 'only the first three filled clusters, in page order').toEqual(expectedOpen);
   expect(states.some((s) => !s.filled), 'the preset left at least one slot empty').toBe(true);
+  // The reuse panel's line names every slot it wrote, not only the ones it opened.
+  const labels = await page.locator('[data-template-cluster]').evaluateAll((els, slots) =>
+    els.filter((el) => slots.includes(el.getAttribute('data-template-cluster')!)).map((el) => el.getAttribute('data-template-label')!), filled.map((s) => s.slot));
+  const joined = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+  await expect(page.getByTestId('template-bundle-reuse-status')).toHaveText(`Filled ${joined}. Press Save to keep ${labels.length === 1 ? 'it' : 'them'}.`);
 });
 
 for (const path of ['/category/new', '/resourceCategory/new', '/noteType/new']) {

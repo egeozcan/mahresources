@@ -1,0 +1,115 @@
+/**
+ * Leaving a category editor while a generated draft waits for Apply, or while a
+ * whole-template run is in flight, asks first (the browser's own prompt). Saving
+ * navigates too, so it asks as well: saving drops the unapplied draft. A page
+ * with nothing pending leaves without a prompt. A failed save re-renders the form
+ * with its error banner focused.
+ */
+import type { Page, Route } from '@playwright/test';
+import { test, expect } from '../fixtures/base.fixture';
+
+const stubDisclosure = {
+  groundingHash: 'stub-hash',
+  destination: { endpoint: 'https://api.deepseek.com/chat/completions', host: 'api.deepseek.com', profiles: [{ kind: 'pair', model: 'deepseek-v4-flash', thinking: false, maxTokens: 4000, maxCalls: 1 }] },
+  transport: { stream: false, responseFormat: 'json_object', contentType: 'application/json', authorization: 'Bearer (your API key, not shown)' },
+  continuationRule: { version: 1, text: "Only the model's own output and the server's validation messages ever fill a placeholder, never further user or entity data." },
+  sections: [
+    { call: 0, role: 'system', key: 'system', label: 'System prompt', bytes: 12, text: 'System text.', constant: true },
+    { call: 0, role: 'user', key: 'request', label: 'Your request', bytes: 20, text: 'User request: stub', constant: false },
+  ],
+};
+
+async function stubBundle(page: Page, hold?: Promise<void>) {
+  await page.route('**/v1/category/generateTemplate', async (route: Route) => {
+    if (route.request().postDataJSON()?.dryRun) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(stubDisclosure) });
+      return;
+    }
+    if (hold) await hold;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ target: 'bundle', valid: true, explanation: 'x', slots: { CustomHeader: '<h1>x</h1>', CustomHeaderCSS: '' } }) });
+  });
+}
+
+async function startGeneration(page: Page) {
+  await page.getByTestId('template-bundle-generate-prompt').fill('a header');
+  await page.getByTestId('template-bundle-generate-button').click();
+  await page.getByTestId('generation-disclosure-send').click();
+}
+
+// Navigating away answers whether a beforeunload prompt was shown, dismissing it.
+async function promptsOnLeave(page: Page, leave: () => Promise<unknown>) {
+  let prompted = false;
+  const onDialog = async (dialog: import('@playwright/test').Dialog) => {
+    if (dialog.type() === 'beforeunload') prompted = true;
+    await dialog.dismiss();
+  };
+  page.on('dialog', onDialog);
+  await leave().catch(() => {});
+  await page.waitForTimeout(300);
+  page.off('dialog', onDialog);
+  return prompted;
+}
+
+test('a pending draft asks before leaving, and Apply clears it', async ({ page }) => {
+  await stubBundle(page);
+  await page.goto('/category/new');
+  // A fresh page leaves freely. (A user gesture is needed before beforeunload may prompt.)
+  await page.getByTestId('template-bundle-generate-prompt').click();
+  expect(await promptsOnLeave(page, () => page.goto('/category/new'))).toBe(false);
+
+  await startGeneration(page);
+  await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
+  expect(await promptsOnLeave(page, () => page.goto('/categories'))).toBe(true);
+  await expect(page).toHaveURL(/\/category\/new/);
+
+  await page.getByTestId('template-bundle-apply').click();
+  expect(await promptsOnLeave(page, () => page.goto('/categories'))).toBe(false);
+  await expect(page).toHaveURL(/\/categories/);
+});
+
+test('a run in flight asks before leaving', async ({ page }) => {
+  let release!: () => void;
+  await stubBundle(page, new Promise<void>((resolve) => { release = resolve; }));
+  await page.goto('/category/new');
+  await startGeneration(page);
+  await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('templateEditor').running)).toBe(true);
+  expect(await promptsOnLeave(page, () => page.goto('/categories'))).toBe(true);
+  release();
+});
+
+test('Save with a pending draft asks too, since saving drops the draft', async ({ page }) => {
+  await stubBundle(page);
+  await page.goto('/category/new');
+  await page.locator('#template-editor-form input[name="name"]').fill(`Guard ${Date.now()}`);
+  await startGeneration(page);
+  await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
+  expect(await promptsOnLeave(page, () => page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click())).toBe(true);
+});
+
+test('a failed save focuses the error banner', async ({ page }) => {
+  // The server redirects a failed save back to the form with ?error=.
+  await page.goto('/category/new?error=Name%20is%20taken');
+  const banner = page.getByTestId('form-error-banner');
+  await expect(banner).toContainText('Name is taken');
+  await expect(banner).toBeFocused();
+});
+
+test('a second Save while the first is on its way does not post the form again', async ({ page }) => {
+  let posts = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/v1/category', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    await held;
+    await route.continue();
+  });
+  await page.goto('/category/new');
+  await page.locator('#template-editor-form input[name="name"]').fill(`Guard Twice ${Date.now()}`);
+  await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click({ noWaitAfter: true });
+  await expect.poll(() => posts).toBe(1);
+  await page.getByTestId('template-editor-nav').getByRole('button', { name: 'Save', exact: true }).click({ noWaitAfter: true }).catch(() => {});
+  await page.waitForTimeout(300);
+  expect(posts).toBe(1);
+  release();
+});

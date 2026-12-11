@@ -31,14 +31,21 @@
             <p class="text-xs text-stone-600">Writes several sections at once. Each slot also has its own Generate. Leave all unticked to let the generator choose; each section is written together with its CSS, and Shared CSS only gains new rules after your existing CSS.</p>
             <fieldset>
                 <legend class="sr-only">Sections to generate</legend>
-                <div class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
-                    <template x-for="section in sections" :key="section.field">
-                        <label class="flex min-w-0 items-center gap-2 text-sm text-stone-700 min-h-6">
-                            <input type="checkbox" :value="section.field" x-model="selectedSections"
-                                   :data-testid="'template-bundle-section-' + section.field"
-                                   class="shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-amber-600">
-                            <span class="min-w-0 break-words" x-text="section.label"></span>
-                        </label>
+                <div class="space-y-3">
+                    <template x-for="group in sectionGroups" :key="group.name">
+                        <div>
+                            <p class="mb-1 text-xs font-mono font-semibold uppercase tracking-wider text-stone-700" x-text="group.name" x-show="group.name"></p>
+                            <div class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+                                <template x-for="section in group.sections" :key="section.field">
+                                    <label class="flex min-w-0 items-center gap-2 text-sm text-stone-700 min-h-6">
+                                        <input type="checkbox" :value="section.field" x-model="selectedSections"
+                                               :data-testid="'template-bundle-section-' + section.field"
+                                               class="shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-amber-600">
+                                        <span class="min-w-0 break-words" x-text="section.label"></span>
+                                    </label>
+                                </template>
+                            </div>
+                        </div>
                     </template>
                 </div>
             </fieldset>

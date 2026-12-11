@@ -48,6 +48,8 @@
 {# its contact-sheet layout before first paint. Overriders emit a leading space. #}
 <body class="site bg-stone-50{% block bodyClass %}{% endblock %}">
     <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to main content</a>
+    {# A page's own skip links, beside the layout's, so a keyboard user reaches them before the header. #}
+    {% block skiplinks %}{% endblock %}
     {% plugin_slot "page_top" %}
     <header class="header flex items-center justify-between gap-2 px-2">
         {% include "/partials/menu.tpl" %}
@@ -91,8 +93,6 @@
         {% block header %}{% endblock %}
     </header>
     {% include "/partials/title.tpl" %}
-    {# A page's own skip links, before the sidebar so a keyboard user reaches them first. #}
-    {% block skiplinks %}{% endblock %}
     <div class="content pb-16{% if hideSidebar %} content--no-sidebar{% endif %}{% block contentModifier %}{% endblock %}" id="main-content">
         {# Findings 25/62/63/80: below 900px the sidebar simply stacks above the results #}
         {# at full height, so the first card sat at y=1745 on /groups, 1574 on /notes    #}

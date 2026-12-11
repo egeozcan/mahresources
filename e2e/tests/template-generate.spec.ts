@@ -382,7 +382,9 @@ for (const carrier of ['category', 'resourceCategory', 'noteType']) {
     for (const cluster of await clusters.all()) {
       await expect(cluster.locator('textarea[data-testid^="generate-prompt-"]')).toHaveCount(1);
       await expect(cluster.locator('button[data-testid^="generate-button-"]')).toHaveCount(1);
-      await expect(cluster.locator('[x-ref="editorContainer"]')).toHaveCount(2);
+      // A slot's template and its CSS; Shared CSS is one editor.
+      const slot = await cluster.getAttribute('data-template-cluster');
+      await expect(cluster.locator('[x-ref="editorContainer"]')).toHaveCount(slot === 'CustomCSS' ? 1 : 2);
     }
     const pair = page.locator('[data-template-cluster="CustomMRQLResult"]');
     await pair.getByTestId('generate-prompt-CustomMRQLResult').fill('Style the result card');

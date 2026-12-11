@@ -294,7 +294,7 @@ test.describe('Panel summary slot', () => {
     await expect(page.locator('input[type="hidden"][name="CustomPanelSummary"]')).toHaveValue(PANEL);
     await expect(page.locator('input[type="hidden"][name="CustomPanelSummaryCSS"]')).toHaveValue('.psu {}');
     const cluster = page.locator('[data-template-cluster="CustomPanelSummary"]');
-    await cluster.locator('summary').click();
+    await cluster.locator('> summary').click();
     await cluster.locator('.cm-content[aria-label="Custom Panel Summary"]').fill('<p>edited panel</p>');
     await cluster.locator('.cm-content[aria-label="Custom Panel Summary CSS"]').fill('.edited {}');
     await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();

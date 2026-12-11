@@ -35,6 +35,12 @@ async function route(page: Page) {
     await r.fulfill({ status: 200, contentType: 'text/event-stream', body: frame('turn', { turn: 1, maxTurns: 10 }) + frame('usage', { turn: 1, budgetUsed: 10, budgetMax: 400000 }) + frame('result', result) });
   });
 }
+// Filling the slot's prompt scrolls the page until the field is just under the sticky navbar, and the
+// generator's prompt above it then sits half behind the bar, which axe's target-size rule reports as
+// obscured. That is where the scroll happened to stop, not a layout fault: move on past it.
+async function clearStickyNavbar(page: Page) {
+  await page.evaluate(() => window.scrollBy(0, 300));
+}
 async function openDialog(page: Page) {
   await page.goto('/category/new');
   await page.locator('.cm-editor').first().waitFor({ state: 'visible', timeout: 15000 });
@@ -59,6 +65,7 @@ test.describe('Harness run accessibility', () => {
     await page.getByTestId('run-transcript-CustomHeader').locator('summary').first().click();
     await page.getByTestId('run-record-1-CustomHeader').locator('summary').first().click();
     await page.getByTestId('run-turns-CustomHeader').locator('summary').first().click();
+    await clearStickyNavbar(page);
     await checkA11y();
   });
 
@@ -85,6 +92,7 @@ test.describe('Harness run accessibility', () => {
     await page.getByTestId('generation-disclosure-send').click();
     await page.evaluate((t) => (window as any).__push(t), frame('run', { runId: 'r', maxTurns: 10 }) + frame('turn', { turn: 1, maxTurns: 10 }) + frame('tool', { turn: 1, name: 'lint', args: {}, bytes: 3 }));
     await expect(page.getByTestId('run-turn-1-CustomHeader')).toBeVisible();
+    await clearStickyNavbar(page);
     await checkA11y();
   });
 

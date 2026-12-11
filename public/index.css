@@ -1288,6 +1288,7 @@ html {
 .template-cluster {
     border: 1px solid #e7e5e4;
     border-radius: var(--radius-md);
+    background: #fff;
 }
 
 .template-cluster[open] {
@@ -1296,8 +1297,10 @@ html {
 
 .template-cluster > summary {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    padding: 0.625rem 1rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
     font-size: 0.875rem;
     font-weight: 500;
     color: #292524;
@@ -1372,6 +1375,148 @@ html {
 
 .template-cluster > summary + * {
     margin-top: 0.25rem;
+}
+
+/* A cluster's summary row: name, a one-line hint, and what the slot holds. The
+   markup order is name, status, hint (the accessible name is "Header, Custom"
+   and the hint is its description); order puts the hint between them on screen.
+   Below 640px the hint wraps under the name and the status stays on the first line. */
+.template-cluster > summary .slot-name {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #292524;
+    order: 0;
+}
+
+.template-cluster > summary .slot-hint {
+    flex-basis: 100%;
+    order: 2;
+    margin-top: 0.125rem;
+    font-size: 0.75rem;
+    font-weight: 400;
+    color: #57534e;
+}
+
+.template-cluster > summary .slot-pill {
+    order: 1;
+    margin-left: auto;
+}
+
+@media (min-width: 640px) {
+    .template-cluster > summary .slot-hint {
+        flex: 1 1 0%;
+        min-width: 0;
+        margin: 0 0 0 0.75rem;
+    }
+
+    .template-cluster > summary .slot-pill {
+        order: 2;
+        margin-left: 0.75rem;
+    }
+}
+
+/* The comma that makes the accessible name read "Header, Custom". Clipped, not
+   sr-only: sr-only is absolutely positioned, which makes it a block, and a block
+   inside the name is joined to its neighbours with a space ("Header , Custom"). */
+.slot-sep {
+    clip-path: inset(50%);
+    user-select: none;
+}
+
+/* The status pill. The words carry the meaning; fill and border style keep the
+   states apart, and in forced colours, where fills drop, Custom keeps a solid
+   border, CSS only a dashed one and the quiet states none. Stone, not amber:
+   amber marks actions and the pending draft on these pages. */
+.slot-pill {
+    display: inline-block;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: #78716c;
+    background: transparent;
+    white-space: nowrap;
+}
+
+.slot-pill[data-status="custom"] {
+    background: #292524;
+    border-color: #292524;
+    color: #fff;
+    font-weight: 600;
+}
+
+.slot-pill[data-status="css"] {
+    background: #fff;
+    border-style: dashed;
+    border-color: #44403c;
+    color: #292524;
+}
+
+/* The toolbar line of an open cluster: what the slot is at left, Format and History at right. */
+.template-cluster-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.template-cluster-desc {
+    flex: 1 1 16rem;
+    min-width: 0;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+.template-cluster-desc code {
+    background: #f5f5f4;
+    padding: 0 0.25rem;
+    border-radius: 0.25rem;
+}
+
+/* "CSS for this slot", a disclosure inside an open cluster. */
+.template-cluster-css > summary {
+    display: flex;
+    align-items: center;
+    min-height: 1.75rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #44403c;
+    cursor: pointer;
+    list-style: none;
+}
+
+.template-cluster-css > summary::-webkit-details-marker {
+    display: none;
+}
+
+.template-cluster-css > summary::before {
+    content: '';
+    display: inline-block;
+    width: 0.3125rem;
+    height: 0.3125rem;
+    margin-right: 0.5rem;
+    border-right: 2px solid #a8a29e;
+    border-bottom: 2px solid #a8a29e;
+    transform: rotate(-45deg);
+    transition: transform var(--transition-normal);
+    flex-shrink: 0;
+}
+
+.template-cluster-css[open] > summary::before {
+    transform: rotate(45deg);
+}
+
+.template-cluster-css > summary:focus-visible {
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
+}
+
+.template-cluster-css > :not(summary) {
+    margin-top: 0.5rem;
 }
 
 /* Nested panels inside collapsibles */
@@ -2837,7 +2982,8 @@ a.relation-line__name:hover {
 
 .cm-editor {
     font-size: 0.875rem;
-    min-height: 200px;
+    /* codeEditor sets --cm-min-height on its container for an editor sized in lines (minLines). */
+    min-height: var(--cm-min-height, 200px);
     max-height: 60vh;
 }
 

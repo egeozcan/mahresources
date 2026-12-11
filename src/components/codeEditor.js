@@ -5,7 +5,15 @@ import { templateCommentRanges } from './templateCommentRanges.js';
 const MIN_EDITOR_HEIGHT = 200;
 const MAX_EDITOR_HEIGHT = '60vh';
 
-export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortcodes = false, generate = false } = {}) {
+// The editor's minimum height for a number of lines, at the metrics the placeholder
+// below describes (14px text, 1.4 line height, 4px of padding above and below).
+const heightForLines = (lines) => Math.ceil(lines * 1.4 * 14 + 8);
+
+// The id of the one line that says how to leave a code editor with the keyboard.
+const TAB_HELP_ID = 'editor-tab-help';
+
+export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortcodes = false, generate = false, minLines = 0 } = {}) {
+  const minHeight = minLines ? heightForLines(minLines) : MIN_EDITOR_HEIGHT;
   return {
     view: null,
     langCompartment: null,
@@ -37,13 +45,15 @@ export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortc
       // the .cm-editor font size in index.css, CodeMirror's 1.4 line height and the 4px
       // of padding above and below its content; lines do not wrap.
       const lines = (this.$refs.hiddenInput.value.match(/\n/g) || []).length + 1;
+      // The stylesheet's .cm-editor minimum reads this, so a shorter editor is not stretched to 200px.
+      if (minLines) container.style.setProperty('--cm-min-height', `${minHeight}px`);
       const placeholder = document.createElement('div');
       placeholder.setAttribute('aria-hidden', 'true');
       placeholder.dataset.editorPlaceholder = '';
       Object.assign(placeholder.style, {
         fontSize: '0.875rem',
         height: `calc(${lines} * 1.4em + 8px)`,
-        minHeight: `${MIN_EDITOR_HEIGHT}px`,
+        minHeight: `${minHeight}px`,
         maxHeight: MAX_EDITOR_HEIGHT,
       });
       container.appendChild(placeholder);
@@ -179,9 +189,9 @@ export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortc
           'data-language': mode,
         }),
         EditorView.theme({
-          '&': { minHeight: `${MIN_EDITOR_HEIGHT}px`, maxHeight: MAX_EDITOR_HEIGHT },
-          '.cm-scroller': { overflow: 'auto', minHeight: `${MIN_EDITOR_HEIGHT}px` },
-          '.cm-content': { minHeight: `${MIN_EDITOR_HEIGHT}px` },
+          '&': { minHeight: `${minHeight}px`, maxHeight: MAX_EDITOR_HEIGHT },
+          '.cm-scroller': { overflow: 'auto', minHeight: `${minHeight}px` },
+          '.cm-content': { minHeight: `${minHeight}px` },
         }),
       ];
 
@@ -206,6 +216,12 @@ export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortc
         this._lintDescriptionId = `json-lint-${fieldName}`;
         this.view.contentDOM.setAttribute('aria-describedby', this._lintDescriptionId);
         this.applyLint(initialValue);
+      }
+      // Tab indents in a code editor, so every one says how to leave it. The line is
+      // on pages that have the Templates section; elsewhere there is nothing to point at.
+      if (document.getElementById(TAB_HELP_ID)) {
+        const current = this.view.contentDOM.getAttribute('aria-describedby');
+        this.view.contentDOM.setAttribute('aria-describedby', current ? `${current} ${TAB_HELP_ID}` : TAB_HELP_ID);
       }
 
       // Soft-warn on submit when a shortcode template — or, findings 17/93, a

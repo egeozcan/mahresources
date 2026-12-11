@@ -342,8 +342,10 @@ test.describe('findings 17/93 — the JSON lint is reported to assistive technol
     const described = await page.evaluate(() => {
       const content = document.querySelector('input[name="MetaSchema"]')
         ?.closest('[x-data]')?.querySelector('.cm-content');
+      // The editor is also described by the page's Escape-then-Tab line, so the lint region is one of several ids.
       const id = content?.getAttribute('aria-describedby') || '';
-      const target = id ? document.getElementById(id) : null;
+      const lintId = id.split(/\s+/).find((part) => part.startsWith('json-lint-')) || '';
+      const target = lintId ? document.getElementById(lintId) : null;
       return { id, resolved: !!target, text: target?.textContent?.trim() || '' };
     });
     expect(described.id, 'the editor has no aria-describedby').not.toBe('');

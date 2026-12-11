@@ -30,9 +30,9 @@
 
     <section id="editor-details" aria-labelledby="editor-details-h">
         <h2 id="editor-details-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Details</h2>
-        {% include "/partials/form/createFormTextInput.tpl" with title="Name" name="name" value=resourceCategory.Name required=true %}
-        {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" value=resourceCategory.Description shortcodes=true previewUrl="/v1/resourceCategory/previewDescription" previewId=resourceCategory.ID %}
-        {% include "/partials/form/createFormTextareaInput.tpl" with title="Auto-Detect Rules" name="AutoDetectRules" value=resourceCategory.AutoDetectRules big=true %}
+        {% include "/partials/form/createFormTextInput.tpl" with stacked=true title="Name" name="name" value=resourceCategory.Name required=true %}
+        {% include "/partials/form/createFormMarkdownInput.tpl" with stacked=true title="Description" name="Description" value=resourceCategory.Description shortcodes=true previewUrl="/v1/resourceCategory/previewDescription" previewId=resourceCategory.ID %}
+        {% include "/partials/form/createFormTextareaInput.tpl" with stacked=true title="Auto-Detect Rules" name="AutoDetectRules" value=resourceCategory.AutoDetectRules big=true %}
     </section>
 
     {% include "/partials/form/templateBundleTools.tpl" with carrier="resourceCategory" editing=resourceCategory.ID %}
@@ -43,6 +43,8 @@
 
         <div class="text-sm text-stone-600">
             <p>HTML templates rendered in specific slots of detail and list views for resources in this category.</p>
+            <p class="mt-1">Each slot below renders against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource — except the two list slots, which render against the category itself. Leave a slot empty to keep the built-in appearance.</p>
+            <p id="editor-tab-help" class="mt-1">In a code editor, Tab indents. Press Escape, then Tab, to leave it.</p>
             <button type="button"
                     @click="showTemplateDocs = !showTemplateDocs"
                     class="mt-1 text-sm text-amber-700 hover:text-amber-900 font-mono flex items-center gap-1 cursor-pointer"
@@ -64,79 +66,6 @@
 
         <div x-show="showTemplateDocs" x-collapse id="rc-template-docs-panel"
              class="text-sm text-stone-600 bg-white border border-stone-200 rounded-md p-4 space-y-3 font-sans">
-            <div>
-                <h3 class="font-semibold text-stone-700">Slot Locations</h3>
-                <p class="text-xs text-stone-600 mt-1">Each slot below renders against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource — except the two list slots, which render against the category itself. Leave a slot empty to keep the built-in appearance.</p>
-                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Detail page</h4>
-                <dl class="mt-1 space-y-1 text-xs">
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Header</dt>
-                        <dd>Top of the resource detail page, above the description</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Sidebar</dt>
-                        <dd>The resource detail page sidebar, and the lightbox panel unless Custom Lightbox is set</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Preview</dt>
-                        <dd>Sidebar, directly above the built-in preview image — for file types it cannot show (PDF, 3D, audio, an embed). Adds to that image rather than replacing it; the Preview Image section toggle still governs the image itself</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Detail Footer</dt>
-                        <dd>Bottom of the resource detail page, below every built-in section</dd>
-                    </div>
-                </dl>
-                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Cards and previews</h4>
-                <dl class="mt-1 space-y-1 text-xs">
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Summary</dt>
-                        <dd>On resource cards in list views, below the title</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Avatar</dt>
-                        <dd>Shown next to the category name on resource cards — a resource keeps its thumbnail, so there is no initials avatar to replace</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Hover Card</dt>
-                        <dd>The small card shown when a resource link is hovered. <b>Falls back to Custom Summary when empty</b>, so set it only when hover should differ from the list card</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Panel Summary</dt>
-                        <dd>Replaces Custom Summary on resource cards inside another entity's detail page panels, such as a parent group's Own Entities and Related Entities. <b>Falls back to Custom Summary when empty</b>. List pages, the dashboard, MRQL results and hover cards never use it</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Lightbox</dt>
-                        <dd>The lightbox details panel, which is dark and narrow. <b>Falls back to Custom Sidebar when empty</b></dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Table Cell</dt>
-                        <dd>One extra cell per row in the resources details table, added only when the list is filtered to exactly this category. Output the cell body, not a <code class="bg-stone-100 px-1 rounded">&lt;td&gt;</code></dd>
-                    </div>
-                </dl>
-                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">List pages</h4>
-                <p class="text-xs text-stone-600">Rendered against the category itself, not a resource: <code class="bg-stone-100 px-1 rounded">[property path="Name"]</code> is the category name, <code class="bg-stone-100 px-1 rounded">[meta]</code> is empty, and <code class="bg-stone-100 px-1 rounded">[mrql]</code> runs at global scope.</p>
-                <dl class="mt-1 space-y-1 text-xs">
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom List Header</dt>
-                        <dd>Above the results on resource list pages filtered to exactly this category</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom List Footer</dt>
-                        <dd>Below the results on the same pages, above the pager</dd>
-                    </div>
-                </dl>
-                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Query results and styling</h4>
-                <dl class="mt-1 space-y-1 text-xs">
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom MRQL Result</dt>
-                        <dd>Server-rendered template for a resource of this category in <code class="bg-stone-100 px-1 rounded">[mrql]</code> results; Alpine directives are not available</dd>
-                    </div>
-                    <div class="flex gap-2">
-                        <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom CSS</dt>
-                        <dd>CSS injected as a <code class="bg-stone-100 px-1 rounded">&lt;style&gt;</code> block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list headers and footers, and MRQL result cards. Styles every slot above</dd>
-                    </div>
-                </dl>
-            </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Shortcodes</h3>
                 <p class="text-xs text-stone-600 mt-1">Type <code class="bg-stone-100 px-1 rounded">[</code> in any template editor for autocomplete; hover a shortcode for its full attribute list.</p>
@@ -501,166 +430,56 @@
 
         {% include "/partials/form/templatePreviewContext.tpl" %}
         {% include "/partials/form/templateBundleGenerate.tpl" with carrier="resourceCategory" %}
-        <details class="template-cluster" data-template-cluster="CustomHeader" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Header</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomHeader', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Header and CSS" name="CustomHeader" field_id="CustomHeader" %}
+        <div class="space-y-1" x-data="templateSlotGroups" data-testid="template-slot-groups">
+            <div class="flex flex-wrap items-center gap-2 mt-6">
+                <button type="button" @click="expandAll()" class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Expand all</button>
+                <button type="button" @click="collapseAll()" class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Collapse all</button>
+                <p class="sr-only" role="status" data-testid="template-slots-status" x-text="status"></p>
+            </div>
+
+            <h3 id="editor-group-detail" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Detail page</h3>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHeader" label="Header" title="Custom Header" hint="Top of the detail page" description="Top of the resource detail page, above the description" group="Detail page" value=resourceCategory.CustomHeader cssValue=resourceCategory.CustomHeaderCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebar" label="Sidebar" title="Custom Sidebar" hint="The detail page sidebar" description="The resource detail page sidebar, and the lightbox panel unless Custom Lightbox is set" group="Detail page" value=resourceCategory.CustomSidebar cssValue=resourceCategory.CustomSidebarCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomPreview" label="Preview" title="Custom Preview" hint="Replaces the file preview on the detail page" description="Sidebar, directly above the built-in preview image, for file types it cannot show (PDF, 3D, audio, an embed). Adds to that image rather than replacing it; the Preview Image section toggle still governs the image itself" group="Detail page" value=resourceCategory.CustomPreview cssValue=resourceCategory.CustomPreviewCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailFooter" label="Detail Footer" title="Custom Detail Footer" hint="Bottom of the detail page" description="Bottom of the resource detail page, below every built-in section" group="Detail page" value=resourceCategory.CustomDetailFooter cssValue=resourceCategory.CustomDetailFooterCSS %}
+            </div>
+
+            <h3 id="editor-group-cards" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Cards and previews</h3>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSummary" label="Summary" title="Custom Summary" hint="On cards in lists, under the title" description="On resource cards in list views, below the title" group="Cards and previews" value=resourceCategory.CustomSummary cssValue=resourceCategory.CustomSummaryCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomAvatar" label="Avatar" title="Custom Avatar" hint="Replaces the initials avatar on cards" description="Shown next to the category name on resource cards. A resource keeps its thumbnail, so there is no initials avatar to replace" group="Cards and previews" value=resourceCategory.CustomAvatar cssValue=resourceCategory.CustomAvatarCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHoverCard" label="Hover Card" title="Custom Hover Card" hint="Shown when hovering a link; falls back to Summary" description="The small card shown when a resource link is hovered. <b>Falls back to Custom Summary when empty</b>, so set it only when hover should differ from the list card" group="Cards and previews" value=resourceCategory.CustomHoverCard cssValue=resourceCategory.CustomHoverCardCSS usesSummary=true %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomPanelSummary" label="Panel Summary" title="Custom Panel Summary" hint="Cards in other pages' panels; falls back to Summary" description="Replaces Custom Summary on resource cards inside another entity's detail page panels, such as a parent group's Own Entities and Related Entities. <b>Falls back to Custom Summary when empty</b>. List pages, the dashboard, MRQL results and hover cards never use it" group="Cards and previews" value=resourceCategory.CustomPanelSummary cssValue=resourceCategory.CustomPanelSummaryCSS usesSummary=true %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomLightbox" label="Lightbox" title="Custom Lightbox" hint="Beside the file in the lightbox" description="The lightbox details panel, which is dark and narrow. <b>Falls back to Custom Sidebar when empty</b>" group="Cards and previews" value=resourceCategory.CustomLightbox cssValue=resourceCategory.CustomLightboxCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCell" label="Table Cell" title="Custom Table Cell" hint="The cell in table views" description="One extra cell per row in the resources details table, added only when the list is filtered to exactly this category. Output the cell body, not a <code>&lt;td&gt;</code>" group="Cards and previews" value=resourceCategory.CustomCell cssValue=resourceCategory.CustomCellCSS %}
+            </div>
+
+            <h3 id="editor-group-lists" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">List pages</h3>
+            <p class="text-xs text-stone-600 mb-2">Rendered against the category itself, not a resource: <code class="bg-stone-100 px-1 rounded">[property path="Name"]</code> is the category name, <code class="bg-stone-100 px-1 rounded">[meta]</code> is empty, and <code class="bg-stone-100 px-1 rounded">[mrql]</code> runs at global scope.</p>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomListHeader" label="List Header" title="Custom List Header" hint="Above results filtered to this category" description="Above the results on resource list pages filtered to exactly this category" group="List pages" value=resourceCategory.CustomListHeader cssValue=resourceCategory.CustomListHeaderCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomListFooter" label="List Footer" title="Custom List Footer" hint="Below those results" description="Below the results on the same pages, above the pager" group="List pages" value=resourceCategory.CustomListFooter cssValue=resourceCategory.CustomListFooterCSS %}
+            </div>
+
+            <h3 id="editor-group-queries" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Query results and pickers</h3>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomMRQLResult" label="MRQL Result" title="Custom MRQL Result" hint="Each result of an [mrql] query" description="Server-rendered template for a resource of this category in <code>[mrql]</code> results; Alpine directives are not available" group="Query results and pickers" value=resourceCategory.CustomMRQLResult cssValue=resourceCategory.CustomMRQLResultCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomEntityPickerResult" label="Entity Picker Result" title="Entity Picker Result" hint="Each result in entity pickers" description="Content of one resource result in the entity picker. Leave empty for the default card. The host owns selection controls; use shortcodes, not Alpine directives." group="Query results and pickers" value=resourceCategory.CustomEntityPickerResult cssValue=resourceCategory.CustomEntityPickerResultCSS cssDescription="Global styles loaded with shared CustomCSS in the picker. Target .entity-picker-result to avoid affecting other page content." %}
+            </div>
+
+            <h3 id="editor-group-styling" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Shared styling</h3>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCSS" label="Shared CSS" title="Custom CSS" hint="Styles every slot above" description="CSS injected as a <code>&lt;style&gt;</code> block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list headers and footers, and MRQL result cards. Styles every slot above" group="Shared styling" value=resourceCategory.CustomCSS cssOnly=true %}
+            </div>
         </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Header" name="CustomHeader" value=resourceCategory.CustomHeader mode="html" description="Top of the resource detail page, above the description." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Header CSS" name="CustomHeaderCSS" value=resourceCategory.CustomHeaderCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomHeader" label="Custom Header" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomDetailFooter" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Detail Footer</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomDetailFooter', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Detail Footer and CSS" name="CustomDetailFooter" field_id="CustomDetailFooter" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Detail Footer" name="CustomDetailFooter" value=resourceCategory.CustomDetailFooter mode="html" description="Bottom of the resource detail page, below every built-in section." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Detail Footer CSS" name="CustomDetailFooterCSS" value=resourceCategory.CustomDetailFooterCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomDetailFooter" label="Custom Detail Footer" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomSidebar" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Sidebar</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomSidebar', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Sidebar and CSS" name="CustomSidebar" field_id="CustomSidebar" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Sidebar" name="CustomSidebar" value=resourceCategory.CustomSidebar mode="html" description="The resource detail page sidebar. Also the lightbox panel, unless Custom Lightbox is set." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Sidebar CSS" name="CustomSidebarCSS" value=resourceCategory.CustomSidebarCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomSidebar" label="Custom Sidebar" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomPreview" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Preview</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomPreview', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Preview and CSS" name="CustomPreview" field_id="CustomPreview" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Preview" name="CustomPreview" value=resourceCategory.CustomPreview mode="html" description="Sidebar, directly above the built-in preview image — for file types it cannot show (PDF, 3D, audio, an embed). It adds to the preview image rather than replacing it." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Preview CSS" name="CustomPreviewCSS" value=resourceCategory.CustomPreviewCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomPreview" label="Custom Preview" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomLightbox" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Lightbox</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomLightbox', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Lightbox and CSS" name="CustomLightbox" field_id="CustomLightbox" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Lightbox" name="CustomLightbox" value=resourceCategory.CustomLightbox mode="html" description="The lightbox details panel, which is dark and narrow. Falls back to Custom Sidebar when empty." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Lightbox CSS" name="CustomLightboxCSS" value=resourceCategory.CustomLightboxCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomLightbox" label="Custom Lightbox" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomSummary" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Summary</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomSummary', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Summary and CSS" name="CustomSummary" field_id="CustomSummary" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Summary" name="CustomSummary" value=resourceCategory.CustomSummary mode="html" description="On resource cards in list views, below the title." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Summary CSS" name="CustomSummaryCSS" value=resourceCategory.CustomSummaryCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomSummary" label="Custom Summary" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomAvatar" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Avatar</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomAvatar', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Avatar and CSS" name="CustomAvatar" field_id="CustomAvatar" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Avatar" name="CustomAvatar" value=resourceCategory.CustomAvatar mode="html" description="Shown next to the category name on resource cards. Resources keep their thumbnail — there is no initials avatar to replace." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Avatar CSS" name="CustomAvatarCSS" value=resourceCategory.CustomAvatarCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomAvatar" label="Custom Avatar" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomHoverCard" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Hover Card</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomHoverCard', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Hover Card and CSS" name="CustomHoverCard" field_id="CustomHoverCard" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Hover Card" name="CustomHoverCard" value=resourceCategory.CustomHoverCard mode="html" description="The hover card shown when a resource link is hovered. Falls back to Custom Summary when empty, so set it only when hover should differ from the card." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Hover Card CSS" name="CustomHoverCardCSS" value=resourceCategory.CustomHoverCardCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomHoverCard" label="Custom Hover Card" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomPanelSummary" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Panel Summary</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomPanelSummary', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Panel Summary and CSS" name="CustomPanelSummary" field_id="CustomPanelSummary" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Panel Summary" name="CustomPanelSummary" value=resourceCategory.CustomPanelSummary mode="html" description="Replaces Custom Summary on resource cards inside another entity's detail page panels. Falls back to Custom Summary when empty, so set it only when those cards should differ from the list card." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Panel Summary CSS" name="CustomPanelSummaryCSS" value=resourceCategory.CustomPanelSummaryCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomPanelSummary" label="Custom Panel Summary" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomCell" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom Table Cell</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomCell', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom Table Cell and CSS" name="CustomCell" field_id="CustomCell" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Table Cell" name="CustomCell" value=resourceCategory.CustomCell mode="html" description="One extra cell per row in the resources details table, and only when the list is filtered to exactly this category. Output the cell body, not a &lt;td&gt;." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom Table Cell CSS" name="CustomCellCSS" value=resourceCategory.CustomCellCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomCell" label="Custom Table Cell" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomListHeader" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom List Header</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomListHeader', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom List Header and CSS" name="CustomListHeader" field_id="CustomListHeader" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom List Header" name="CustomListHeader" value=resourceCategory.CustomListHeader mode="html" description="Top of resource list pages filtered to exactly this category. Rendered against the category itself, not a resource: [property path=&quot;Name&quot;] is the category name, [meta] is empty, and [mrql] runs at global scope." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom List Header CSS" name="CustomListHeaderCSS" value=resourceCategory.CustomListHeaderCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomListHeader" label="Custom List Header" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomListFooter" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom List Footer</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomListFooter', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom List Footer and CSS" name="CustomListFooter" field_id="CustomListFooter" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom List Footer" name="CustomListFooter" value=resourceCategory.CustomListFooter mode="html" description="Bottom of resource list pages filtered to exactly this category, below the results. Rendered against the category itself, not a resource: [property path=&quot;Name&quot;] is the category name, [meta] is empty, and [mrql] runs at global scope." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom List Footer CSS" name="CustomListFooterCSS" value=resourceCategory.CustomListFooterCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomListFooter" label="Custom List Footer" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomMRQLResult" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Custom MRQL Result</summary>
-        <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
-        <div x-data="templateGeneration({ fieldName: 'CustomMRQLResult', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Custom MRQL Result and CSS" name="CustomMRQLResult" field_id="CustomMRQLResult" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom MRQL Result" name="CustomMRQLResult" value=resourceCategory.CustomMRQLResult mode="html" description="Server-rendered in [mrql] results. Shortcodes work; Alpine directives do not." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom MRQL Result CSS" name="CustomMRQLResultCSS" value=resourceCategory.CustomMRQLResultCSS mode="css" description="Global styles for this template slot. Use distinctive class names to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomMRQLResult" label="Custom MRQL Result" %}
-        </details>
-        <details class="template-cluster" data-template-cluster="CustomEntityPickerResult" @template-slot-changed="$el.open = true" @input="$el.open = true">
-        <summary>Entity Picker Result</summary>
-        <div x-data="templateGeneration({ fieldName: 'CustomEntityPickerResult', mode: 'html' })">
-        {% include "/partials/form/templateGenerationControls.tpl" with title="Entity Picker Result and CSS" name="CustomEntityPickerResult" field_id="CustomEntityPickerResult" %}
-        </div>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Entity Picker Result" name="CustomEntityPickerResult" value=resourceCategory.CustomEntityPickerResult mode="html" description="Content of one resource result in the entity picker. Leave empty for the default card. The host owns selection controls; use shortcodes, not Alpine directives." shortcodes=true generate=false %}
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Entity Picker Result CSS" name="CustomEntityPickerResultCSS" value=resourceCategory.CustomEntityPickerResultCSS mode="css" description="Global styles loaded with shared CustomCSS in the picker. Target .entity-picker-result to avoid affecting other page content." shortcodes=true generate=false %}
-        {% include "/partials/form/slotPreview.tpl" with slot="CustomEntityPickerResult" label="Entity Picker Result" %}
-        </details>
-        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom CSS" name="CustomCSS" value=resourceCategory.CustomCSS mode="css" description="Injected as a &lt;style&gt; block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list headers and footers, and MRQL result cards. Styles every slot above." shortcodes=true generate=true %}
-        <div class="flex flex-wrap justify-end gap-2">{% include "/partials/form/slotHistoryButton.tpl" with slot="CustomCSS" label="Custom CSS" %}</div>
     </section>
     {% include "/partials/form/slotHistoryDialog.tpl" %}
     {% endwith %}
 
     <section id="editor-metadata" aria-labelledby="editor-metadata-h" class="scroll-mt-12">
         <h2 id="editor-metadata-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Metadata</h2>
-        {# Findings 19/101: `flex-1` is `flex: 1 1 0%` with the flex default          #}
-        {# min-width:auto, so this column could not shrink below the CodeMirror        #}
-        {# editor's min-content width — measured 1098px wide inside a 358px row, which #}
-        {# is what made body.scrollWidth 1198 against a 390px viewport while html and  #}
-        {# body are both overflow-x:hidden, so nothing past x=390 could be reached at  #}
-        {# all. min-w-0 lets it shrink; flex-wrap drops the Visual Editor button onto  #}
-        {# its own row rather than off the side.                                       #}
-        <div class="flex flex-wrap gap-2 items-start">
-            <div class="flex-1 min-w-0 basis-full sm:basis-0">
-                {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Meta JSON Schema" name="MetaSchema" value=resourceCategory.MetaSchema mode="json" id="rcMetaSchemaTextarea" generate=true %}
-            </div>
-            {% include "/partials/form/schemaEditorModal.tpl" with textareaId="rcMetaSchemaTextarea" %}
-        </div>
+        {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Meta JSON Schema" name="MetaSchema" value=resourceCategory.MetaSchema mode="json" id="rcMetaSchemaTextarea" generate=true stacked=true genLabel="Meta schema" labelAction="/partials/form/schemaEditorModal.tpl" textareaId="rcMetaSchemaTextarea" %}
 
         {% include "/partials/form/metadataIndexes.tpl" with metadataIndexes=resourceCategory.MetadataIndexes %}
     </section>
