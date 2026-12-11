@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures/base.fixture';
+import { uniquifyBuffer } from '../helpers/unique-upload';
 
 /**
  * E2E tests for the paste-to-upload feature.
@@ -25,6 +26,9 @@ const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nG
  * Returns true if the Alpine store opened as a result.
  */
 async function pasteImage(page: import('@playwright/test').Page): Promise<boolean> {
+  // Unique bytes per paste: the server dedupes uploads by hash, and other specs
+  // on this worker's server paste the same 1x1 PNG under their own names, so
+  // the upload came back as their resource and test-paste.png was never found.
   return page.evaluate((b64) => {
     const binary = atob(b64);
     const arr = new Uint8Array(binary.length);
@@ -49,7 +53,7 @@ async function pasteImage(page: import('@playwright/test').Page): Promise<boolea
 
     const store = (window as any).Alpine?.store('pasteUpload');
     return store?.isOpen === true;
-  }, TINY_PNG_B64);
+  }, uniquifyBuffer(Buffer.from(TINY_PNG_B64, 'base64')).toString('base64'));
 }
 
 /**
