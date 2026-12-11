@@ -7,8 +7,8 @@
              :class="draftOutcome() === 'ready' ? 'border-l-green-700' : 'border-l-amber-600'"
              tabindex="-1" data-generation-review :data-outcome="draftOutcome()"
              data-testid="template-bundle-review" aria-labelledby="tb-review-heading">
-        {# Sticky below the site header (2.25rem tall, z-40) so Apply stays reachable while the sections scroll. #}
-        <div class="sticky top-10 z-30 -mx-3 -mt-3 px-3 py-2 bg-white border-b border-stone-200 rounded-t-md flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="template-bundle-review-bar">
+        {# Sticky below the site header (2.25rem tall, z-40) from 640px up, so Apply stays reachable while the sections scroll; on a narrow screen it would wrap and take too much of the height. index.css widens scroll-padding while it is on the page, so focus never lands under it. #}
+        <div class="sm:sticky sm:top-10 sm:z-30 -mx-3 -mt-3 px-3 py-2 bg-white border-b border-stone-200 rounded-t-md flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="template-bundle-review-bar">
             <h4 id="tb-review-heading" class="text-sm font-semibold font-mono"
                 :class="draftOutcome() === 'ready' ? 'text-green-800' : 'text-amber-800'"
                 x-text="draftOutcome() === 'ready' ? 'Draft ready' : 'Draft needs review'"></h4>
@@ -78,15 +78,19 @@
                                             <p class="text-sm font-mono font-semibold text-stone-700 mr-auto">
                                                 <span x-text="'Draft preview of ' + section.label"></span><span x-show="rendersAgainstCarrier()" class="font-normal text-stone-600"> against this category</span><span x-show="incomplete" class="font-normal text-amber-800"> (static, incomplete)</span>
                                             </p>
+                                            <div class="ml-auto flex items-center gap-2">
                                             <span x-show="loading" role="status" class="text-sm text-stone-600 font-mono">Rendering…</span>
                                             <button type="button" @click="tall = !tall" :aria-pressed="tall.toString()" :data-testid="'template-bundle-draft-taller-' + section.key"
-                                                    class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer"><span x-text="tall ? 'Shorter' : 'Taller'">Taller</span><span class="sr-only" x-text="' draft preview of ' + section.label"></span></button>
+                                                    class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 aria-pressed:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Taller<span class="sr-only" x-text="' draft preview of ' + section.label"></span></button>
                                             <button type="button" x-show="error || keepRefresh" @click="keepRefresh = true; refresh()" @blur="keepRefresh = false" :aria-label="'Refresh the draft preview of ' + section.label"
                                                     class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Refresh</button>
+                                            </div>
                                         </div>
                                         <p x-show="error" x-text="error" role="alert" class="text-sm text-red-700 font-mono px-3 py-2"></p>
+                                        <div class="preview-clip" :class="tall ? '' : 'is-short'">
                                         <iframe x-ref="frame" sandbox="" :title="'Draft preview of ' + section.label"
-                                                class="w-full bg-white border-0" :class="tall ? 'h-64' : 'h-32'"></iframe>
+                                                class="block w-full bg-white border-0" :class="tall ? 'h-64' : 'h-32'"></iframe>
+                                        </div>
                                         <ul x-show="renderErrors.length" class="border-t border-red-200 bg-red-50 px-3 py-2 space-y-1">
                                             <template x-for="(re, idx) in renderErrors" :key="idx">
                                                 <li class="text-sm font-mono text-red-800"><span class="font-semibold" x-text="re.label"></span><span x-text="(re.count > 1 ? ' (×' + re.count + ')' : '') + (re.detail ? ': ' : '')"></span><span class="whitespace-pre-wrap break-words" x-text="re.detail"></span></li>

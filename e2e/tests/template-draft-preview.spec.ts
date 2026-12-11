@@ -171,6 +171,32 @@ test('on a narrow screen a draft also opens only its first changed section', asy
   await expect(page.getByTestId('template-bundle-section-details-CustomSidebar')).toHaveJSProperty('open', false);
 });
 
+// Sticky, the wrapped bar would take a large share of a short screen, so below
+// 640px it scrolls with the review. From 640px up it is sticky, and the page's
+// scroll padding grows so a control reached by Tab lands below the bar.
+test('the review bar scrolls with the page on a narrow screen and never hides focus on a wide one', async ({ page, apiClient }) => {
+  const { cat } = await categoryWithGroup(apiClient, 'Draft Focus');
+  const pair = (name: string) => ({ [name]: `<p>${name}</p>`, [`${name}CSS`]: '' });
+  await stubBundle(page, { slots: { ...pair('CustomHeader'), ...pair('CustomSidebar'), ...pair('CustomSummary') } });
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.goto(`/category/edit?id=${cat.ID}`);
+  await generate(page);
+  await expect(page.getByTestId('template-bundle-review-bar')).not.toHaveCSS('position', 'sticky');
+
+  await page.setViewportSize({ width: 1400, height: 700 });
+  const bar = page.getByTestId('template-bundle-review-bar');
+  await expect(bar).toHaveCSS('position', 'sticky');
+  // Scroll past a summary, then Shift+Tab back to it: it lands below the bar.
+  const summary = page.getByTestId('template-bundle-section-details-CustomSidebar').locator('> summary');
+  // Put the summary right under the site header, where the stuck bar covers it.
+  await summary.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 50));
+  await expect.poll(() => summary.evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBeLessThan(80);
+  await summary.focus();
+  const barBottom = await bar.evaluate((el) => el.getBoundingClientRect().bottom);
+  const top = await summary.evaluate((el) => el.getBoundingClientRect().top);
+  expect(top).toBeGreaterThanOrEqual(barBottom);
+});
+
 test('an unchanged section is one line, and Shared CSS alone shows its code with a note', async ({ page, apiClient }) => {
   const { cat } = await categoryWithGroup(apiClient, 'Draft Shared');
   await stubBundle(page, { slots: { CustomHeader: '', CustomHeaderCSS: '', CustomCSS: '.x{}' } });
@@ -212,7 +238,8 @@ test('the review bar stays in view while the sections scroll, and a draft frame 
   await expect(toggle).toHaveText(/^Taller/);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(toggle).toHaveText(/^Shorter/);
+  // One name in both states: aria-pressed carries the state.
+  await expect(toggle).toHaveText(/^Taller/);
   expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(16);
 });
 

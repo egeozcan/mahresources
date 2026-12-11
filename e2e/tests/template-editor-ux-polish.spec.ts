@@ -58,7 +58,9 @@ test('an open slot cluster previews in a short frame, with a Taller toggle', asy
   const toggle = section.getByRole('button', { name: /^Taller/ });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
-  await expect(section.getByRole('button', { name: /^Shorter/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // One name in both states: aria-pressed carries the state, so the name never contradicts it.
+  await expect(toggle).toHaveText(/^Taller/);
   expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(16);
 });
 
@@ -71,4 +73,16 @@ test('a whitespace-only saved CSS keeps the nested CSS disclosure closed, like i
   await expect(header.locator('details[data-slot-css]')).toHaveJSProperty('open', false);
   const sidebar = page.locator('[data-template-cluster="CustomSidebar"]');
   await expect(sidebar.locator('details[data-slot-css]')).toHaveJSProperty('open', true);
+});
+
+// The summary's one-line hint and the open cluster's description say where the
+// slot renders; an open cluster shows only the description.
+test('an open cluster states where the slot renders once', async ({ page }) => {
+  await page.goto('/category/new');
+  const cluster = page.locator('details[data-template-cluster="CustomHeader"]');
+  const hint = cluster.locator('> summary .slot-hint');
+  await expect(hint).toBeVisible();
+  await cluster.locator('> summary').click();
+  await expect(cluster).toHaveJSProperty('open', true);
+  await expect(hint).toBeHidden();
 });

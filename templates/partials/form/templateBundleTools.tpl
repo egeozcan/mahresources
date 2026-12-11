@@ -17,7 +17,7 @@
        :class="revisionNoticeKind === 'warn' ? 'border-red-700 bg-red-50 text-red-900' : 'border-green-700 bg-green-50 text-green-900'"></p>
     <p class="text-sm text-stone-600">Fill this form from an existing template, a preset, or an exported bundle. Nothing is saved until you submit.</p>
 
-    <div class="space-y-4">
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div>
             <label class="block text-sm font-mono font-medium text-stone-700 mb-1" for="tb-preset">Start from preset</label>
             <div class="flex flex-wrap gap-2">

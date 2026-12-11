@@ -30,11 +30,16 @@ export function registerTemplateEditorStore(Alpine) {
 // a draft, and a Save whose prompt the reader accepted could not be told apart
 // from one they declined, so a second press could post the form again.
 //
+// The reader's "Save without it" holds until a new draft or run begins, not
+// for one submission: the lint check stops a submit, asks, and submits again
+// later, and that retry must not bring the draft question back.
+//
 // Save sits both at the end of the form and in the nav box, so a second press
 // while the first save is on its way would post the form twice (the second
 // answered "a category with that name already exists"). The form takes one
-// submission. The browser's Stop button fires nothing a page can hear, so the
-// lock lapses after SUBMIT_LOCK_MS: a stopped save leaves Save working again.
+// submission. The browser's Stop button fires nothing a page can hear, so a
+// press after SUBMIT_LOCK_MS asks whether to send the save again: silence
+// cannot tell a stopped save from a slow one, and the reader can.
 //
 // A failed save comes back as the form with an error banner (?error=); the
 // banner takes focus so the reason is the first thing read.
@@ -44,35 +49,57 @@ export function guardTemplateEditor(Alpine) {
   const form = document.getElementById('template-editor-form');
   if (!form) return;
   let submitting = false;
-  let lockTimer = null;
+  let submittedAt = 0;
+  let resend = false;
   let confirmedDrop = false;
-  const unlock = () => {
-    submitting = false;
-    clearTimeout(lockTimer);
-    lockTimer = null;
+  let asking = false;
+  const state = () => Alpine.store('templateEditor');
+  // A new draft or a new run is a new question.
+  let wasBusy = false;
+  Alpine.effect(() => {
+    const s = state();
+    const busy = !!(s && (s.pending || s.running));
+    if (busy && !wasBusy) confirmedDrop = false;
+    wasBusy = busy;
+  });
+  const submitterOf = (event) => (event.submitter && event.submitter.form === form ? event.submitter : null);
+  const ask = (event, message, options) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (asking) return Promise.resolve(false);
+    asking = true;
+    const opener = submitterOf(event) || document.activeElement;
+    return askToConfirm(message, { ...options, opener }).finally(() => { asking = false; });
   };
   // Capture phase, ahead of every other submit handler, so a blocked press
   // opens no lint confirmation either.
   document.addEventListener('submit', (event) => {
     if (event.target !== form) return;
-    if (submitting) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
+    const submitter = submitterOf(event);
+    if (submitting && !resend) {
+      if (Date.now() - submittedAt < SUBMIT_LOCK_MS) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      ask(event, 'The save sent earlier has not finished. If you stopped it, or it seems stuck, send it again.', { title: 'Send the save again?', confirmLabel: 'Send again', cancelLabel: 'Keep waiting', destructive: false })
+        .then((ok) => {
+          if (!ok) return;
+          resend = true;
+          try { form.requestSubmit(submitter); } finally { resend = false; }
+        });
       return;
     }
-    const state = Alpine.store('templateEditor');
-    if (confirmedDrop || !state || (!state.pending && !state.running)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const submitter = event.submitter && event.submitter.form === form ? event.submitter : null;
-    const message = state.running
+    const s = state();
+    if (confirmedDrop || !s || (!s.pending && !s.running)) return;
+    const message = s.running
       ? 'Templates are still being generated. Saving now stops waiting for them.'
       : 'A generated draft is not applied. Saving now leaves it out, and it is lost.';
-    askToConfirm(message, { title: state.running ? 'Save without the generated templates?' : 'Save without the draft?', confirmLabel: 'Save without it', cancelLabel: 'Keep reviewing' })
+    ask(event, message, { title: s.running ? 'Save without the generated templates?' : 'Save without the draft?', confirmLabel: 'Save without it', cancelLabel: 'Keep reviewing' })
       .then((ok) => {
         if (!ok) return;
         confirmedDrop = true;
-        try { form.requestSubmit(submitter); } finally { confirmedDrop = false; }
+        form.requestSubmit(submitter);
       });
   }, true);
   // Bubble phase, after the form's own handlers: a submit one of them stopped
@@ -80,11 +107,10 @@ export function guardTemplateEditor(Alpine) {
   document.addEventListener('submit', (event) => {
     if (event.target !== form || event.defaultPrevented) return;
     submitting = true;
-    clearTimeout(lockTimer);
-    lockTimer = setTimeout(unlock, SUBMIT_LOCK_MS);
+    submittedAt = Date.now();
   });
   // A page restored from the back-forward cache starts a fresh submission.
-  window.addEventListener('pageshow', (event) => { if (event.persisted) unlock(); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) submitting = false; });
   window.addEventListener('beforeunload', (event) => {
     // A save on its way was already asked about (or had nothing to ask about).
     if (submitting) return;

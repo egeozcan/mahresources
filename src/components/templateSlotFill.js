@@ -61,15 +61,23 @@ export function clearedFields(fields, current, next) {
 
 // reportFill opens the first `limit` clusters the fields were written to or
 // emptied in, in page order, and returns the names with the sentence that names
-// them all. A cluster both written and emptied (its template set, its CSS
-// cleared) counts as filled.
+// them all. A cluster whose CSS alone was emptied while its template was written
+// counts as filled. A cluster whose template was emptied is cleared, even when
+// its CSS was written: "Filled Header" must not cover deleted markup. Its CSS
+// write is then named on its own ("Header CSS").
 export function reportFill(fields, { root = thePage(), limit = FILL_OPEN_LIMIT, cleared = [] } = {}) {
+  const templateCleared = new Set(cleared.filter((field) => slotOfField(field) === field || field === 'CustomCSS').map(slotOfField));
+  const clearedClusters = writtenClusters(cleared, root).filter((el) => {
+    const slot = el.getAttribute('data-template-cluster') || '';
+    return templateCleared.has(slot) || !writtenClusters(fields, root).includes(el);
+  });
+  const clearedSet = new Set(clearedClusters);
   const filledClusters = writtenClusters(fields, root);
-  const filledSet = new Set(filledClusters);
-  const clearedClusters = writtenClusters(cleared, root).filter((el) => !filledSet.has(el));
   const touched = new Set([...filledClusters, ...clearedClusters]);
   pageClusters(root).filter((el) => touched.has(el)).slice(0, limit).forEach((el) => { el.open = true; });
-  const labels = filledClusters.map(labelOf);
+  const labels = filledClusters
+    .filter((el) => !clearedSet.has(el) || fields.some((f) => slotOfField(f) === el.getAttribute('data-template-cluster') && f !== slotOfField(f)))
+    .map((el) => (clearedSet.has(el) ? `${labelOf(el)} CSS` : labelOf(el)));
   const clearedLabels = clearedClusters.map(labelOf);
   return { labels, clearedLabels, sentence: fillSentence(labels, clearedLabels) };
 }

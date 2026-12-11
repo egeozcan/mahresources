@@ -109,6 +109,14 @@ describe('cleared slots', () => {
     expect(clearedLabels).toEqual([]);
   });
 
+  it('reports an emptied template as cleared even when its CSS was written', () => {
+    page(slots);
+    const { labels, clearedLabels, sentence } = reportFill(['CustomHeaderCSS', 'CustomSummary'], { cleared: ['CustomHeader'] });
+    expect(clearedLabels).toEqual(['Header']);
+    expect(labels).toEqual(['Header CSS', 'Summary']);
+    expect(sentence).toBe('Filled Header CSS and Summary. Cleared Header. Press Save to keep these changes.');
+  });
+
   it('says so when a fill only clears', () => {
     expect(fillSentence([], ['Header'])).toBe('Cleared Header. Press Save to keep this change.');
   });

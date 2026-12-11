@@ -118,7 +118,7 @@ test('Save with a pending draft asks first, and a confirmed Save posts once', as
 
 // A save the reader stops (the browser's Stop) leaves the page where it was; the
 // form takes a new submission once the lock lapses instead of staying dead.
-test('a stopped save does not leave Save dead', async ({ page }) => {
+test('a stopped save does not leave Save dead: a later press asks to send it again', async ({ page }) => {
   await page.clock.install();
   let posts = 0;
   await page.route('**/v1/category', async (route) => {
@@ -134,8 +134,16 @@ test('a stopped save does not leave Save dead', async ({ page }) => {
   await formSave.click({ noWaitAfter: true });
   await expect.poll(() => posts).toBe(1);
   await expect(page).toHaveURL(/\/category\/new/);
+  // Within the lock a press does nothing; after it, the reader is asked, since
+  // silence cannot tell a stopped save from a slow one.
+  await formSave.click({ noWaitAfter: true });
+  await page.waitForTimeout(200);
+  expect(posts).toBe(1);
   await page.clock.fastForward(20_000);
   await formSave.click({ noWaitAfter: true });
+  const again = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'has not finished' });
+  await expect(again).toBeVisible();
+  await again.getByRole('button', { name: 'Send again' }).click({ noWaitAfter: true });
   await expect.poll(() => posts).toBe(2);
 });
 

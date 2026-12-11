@@ -61,6 +61,10 @@ export function templateEditorNav() {
       window.addEventListener('resize', this._onScroll, { passive: true });
       this._unpin = (event) => {
         if (event.type === 'pointerdown' && root.contains(event.target)) return;
+        // The clicked link's own fragment jump fires hashchange too; that one
+        // keeps the pin, or a short screen would mark the section above it.
+        if ((event.type === 'hashchange' || event.type === 'popstate') && this._pinned
+            && location.hash === `#${this._pinned.dataset.navTarget}`) return;
         this._pinned = null;
         if (event.type === 'hashchange' || event.type === 'popstate') this._onScroll();
       };
