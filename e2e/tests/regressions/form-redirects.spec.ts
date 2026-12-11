@@ -128,7 +128,7 @@ test.describe('BH-006: category create form preserves values on error', () => {
 
     await page.goto('/category/new');
     await page.locator('input[name="name"]').fill(dupName);
-    await page.locator('button[type="submit"]').click();
+    await page.locator('#template-editor-form button[type="submit"]').click();
 
     // Must remain on the create form
     await expect(page).toHaveURL(/\/category\/new/);

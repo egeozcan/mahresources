@@ -736,6 +736,28 @@ html {
     }
 }
 
+/* The category, resource category and note type editors: a 16rem "On this page" column
+   in place of the 400px sidebar, kept in view on desktop so Save stays reachable. */
+.content.content--editor-nav {
+    grid-template-columns: minmax(0, 1fr) 16rem;
+}
+
+@media only screen and (min-width: 901px) {
+    .content.content--editor-nav .filter-disclosure {
+        position: sticky;
+        top: 3rem;
+        align-self: start;
+        max-height: calc(100vh - 4rem);
+        overflow-y: auto;
+    }
+}
+
+.template-editor-nav-link[aria-current="location"] {
+    font-weight: 600;
+    color: #1c1917;
+    border-left: 2px solid #292524;
+}
+
 .list-container {
     display: grid;
     grid-gap: 1rem;

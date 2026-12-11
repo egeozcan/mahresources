@@ -9,7 +9,7 @@ export class BasePage {
 
   constructor(page: Page) {
     this.page = page;
-    this.saveButton = page.locator('input[type="submit"][value="Save"], button[type="submit"]:has-text("Save")');
+    this.saveButton = page.locator('input[type="submit"][value="Save"], button[type="submit"]:not([form="template-editor-form"]):has-text("Save")');
     this.nameInput = page.locator('input[name="name"]');
     // The Description field is a CodeMirror markdown editor; fill() and
     // clear() work on its contenteditable element.

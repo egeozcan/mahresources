@@ -1239,7 +1239,7 @@ test.describe('Generated content is attributed on the saved revision', () => {
       await expect(page.locator(`input[name="${surface.input}"]`)).toHaveValue(surface.expected);
       await expect(page.locator('input[name="revisionApplied"][value="generated"]')).toHaveCount(1);
 
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
       await page.waitForURL(/\/category\?id=/);
       const revisions = await (await page.request.get(`/v1/category/revisions?id=${cat.ID}`)).json();
       expect(revisions[0]).toMatchObject({ source: 'form', applied: ['generated'] });
@@ -1259,7 +1259,7 @@ test.describe('Generated content is attributed on the saved revision', () => {
     await sendDisclosure(page);
     await page.getByTestId('template-bundle-apply').click();
     await expect(page.locator('input[name="revisionApplied"][value="generated"]')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForURL(/\/category\?id=/);
     const revisions = await (await page.request.get(`/v1/category/revisions?id=${cat.ID}`)).json();
     expect(revisions[0]).toMatchObject({ source: 'form', applied: ['generated'] });

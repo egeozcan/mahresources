@@ -2,7 +2,7 @@
 {# The section's heading sits beside the panel, not in its summary: a heading inside a <summary> is flattened by several browser and screen-reader pairs. #}
 {# Open on create pages, where starting from something matters most; closed on edit, and announceRevision opens it when a revision load reports here. #}
 <section id="editor-start" aria-labelledby="editor-start-h" class="space-y-2">
-<h2 id="editor-start-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Reuse a template</h2>
+<h2 id="editor-start-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Reuse a template</h2>
 <details class="template-panel rounded-lg border border-stone-200 bg-stone-50/50"{% if not editing %} open{% endif %}
           x-data="templateBundle({ carrier: '{{ carrier }}' })"
           data-testid="template-bundle-tools" data-generation-host>

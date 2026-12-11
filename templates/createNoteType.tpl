@@ -1,5 +1,20 @@
 {% extends "/layouts/base.tpl" %}
 
+{% block contentModifier %} content--editor-nav{% endblock %}
+
+{% block sidebarLabel %}On this page{% endblock %}
+
+{# Before the sidebar in the tab order: base.tpl renders this block ahead of the content grid. #}
+{% block skiplinks %}
+<nav aria-label="Skip links">
+<a href="#editor-details-h" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to the editor</a>
+</nav>
+{% endblock %}
+
+{% block sidebar %}
+{% include "/partials/form/templateEditorNav.tpl" %}
+{% endblock %}
+
 {% block body %}
 {% if queryValues.error.0 %}
 <div class="mb-4 rounded-md bg-red-50 border border-red-200 p-4" role="alert" data-testid="form-error-banner">
@@ -10,7 +25,7 @@
 <p id="revision-preload-status" role="status" data-testid="revision-preload-status" class="mb-4 border-l-4 border-t-4 border-green-700 bg-green-50 p-3 text-sm text-green-900">Loading revision #{{ queryValues.loadRevision.0 }}. The form is locked until it arrives.</p>
 <noscript><p class="mb-4 text-sm">Loading a revision needs JavaScript. <a href="/noteType/edit?id={{ noteType.ID }}">Open the editor without it</a>.</p></noscript>
 {% endif %}
-<form class="space-y-8" method="post" action="/v1/note/noteType{% if noteType.ID %}/edit{% endif %}"{% if noteType.ID && queryValues.loadRevision.0 %} inert aria-busy="true" data-revision-locked{% endif %}>
+<form id="template-editor-form" class="space-y-2" method="post" action="/v1/note/noteType{% if noteType.ID %}/edit{% endif %}"{% if noteType.ID && queryValues.loadRevision.0 %} inert aria-busy="true" data-revision-locked{% endif %}>
     {% if noteType.ID %}
     <input type="hidden" value="{{ noteType.ID }}" name="ID">
     {% endif %}
@@ -18,14 +33,17 @@
     <p class="text-sm"><a href="/noteType/revisions?id={{ noteType.ID }}" data-testid="template-history-link" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-600">View template history</a></p>
     {% endif %}
 
-    {% include "/partials/form/createFormTextInput.tpl" with title="Name" name="name" value=queryValues.name.0|default:noteType.Name required=true %}
-    {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" value=queryValues.Description.0|default:noteType.Description shortcodes=true previewUrl="/v1/noteType/previewDescription" previewId=noteType.ID %}
+    <section id="editor-details" aria-labelledby="editor-details-h">
+        <h2 id="editor-details-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Details</h2>
+        {% include "/partials/form/createFormTextInput.tpl" with title="Name" name="name" value=queryValues.name.0|default:noteType.Name required=true %}
+        {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" value=queryValues.Description.0|default:noteType.Description shortcodes=true previewUrl="/v1/noteType/previewDescription" previewId=noteType.ID %}
+    </section>
 
     {% include "/partials/form/templateBundleTools.tpl" with carrier="noteType" editing=noteType.ID %}
 
     {% with tpEntityType="note" tpPreviewPath="/v1/noteType/previewTemplate" tpGeneratePath="/v1/noteType/generateTemplate" tpApiPrefix="/v1/noteType" tpCarrierId=noteType.ID %}
-    <section id="editor-templates" aria-labelledby="editor-templates-h" class="rounded-lg border border-stone-200 bg-stone-50/50 p-4 sm:p-6 space-y-2" x-data="{ showTemplateDocs: false }">
-        <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
+    <section id="editor-templates" aria-labelledby="editor-templates-h" class="space-y-2" x-data="{ showTemplateDocs: false }">
+        <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
 
         <div class="text-sm text-stone-600">
             <p>HTML templates rendered in specific slots of detail and list views for notes with this type.</p>
@@ -601,23 +619,29 @@
     {% include "/partials/form/slotHistoryDialog.tpl" %}
     {% endwith %}
 
-    {# Findings 19/101: `flex-1` is `flex: 1 1 0%` with the flex default          #}
-    {# min-width:auto, so this column could not shrink below the CodeMirror        #}
-    {# editor's min-content width — measured 1098px wide inside a 358px row, which #}
-    {# is what made body.scrollWidth 1198 against a 390px viewport while html and  #}
-    {# body are both overflow-x:hidden, so nothing past x=390 could be reached at  #}
-    {# all. min-w-0 lets it shrink; flex-wrap drops the Visual Editor button onto  #}
-    {# its own row rather than off the side.                                       #}
-    <div id="editor-metadata" class="flex flex-wrap gap-2 items-start scroll-mt-12">
-        <div class="flex-1 min-w-0 basis-full sm:basis-0">
-            {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Meta JSON Schema" name="MetaSchema" value=noteType.MetaSchema mode="json" id="metaSchemaTextarea" generate=true %}
+    <section id="editor-metadata" aria-labelledby="editor-metadata-h" class="scroll-mt-12">
+        <h2 id="editor-metadata-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Metadata</h2>
+        {# Findings 19/101: `flex-1` is `flex: 1 1 0%` with the flex default          #}
+        {# min-width:auto, so this column could not shrink below the CodeMirror        #}
+        {# editor's min-content width — measured 1098px wide inside a 358px row, which #}
+        {# is what made body.scrollWidth 1198 against a 390px viewport while html and  #}
+        {# body are both overflow-x:hidden, so nothing past x=390 could be reached at  #}
+        {# all. min-w-0 lets it shrink; flex-wrap drops the Visual Editor button onto  #}
+        {# its own row rather than off the side.                                       #}
+        <div class="flex flex-wrap gap-2 items-start">
+            <div class="flex-1 min-w-0 basis-full sm:basis-0">
+                {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Meta JSON Schema" name="MetaSchema" value=noteType.MetaSchema mode="json" id="metaSchemaTextarea" generate=true %}
+            </div>
+            {% include "/partials/form/schemaEditorModal.tpl" with textareaId="metaSchemaTextarea" %}
         </div>
-        {% include "/partials/form/schemaEditorModal.tpl" with textareaId="metaSchemaTextarea" %}
-    </div>
 
-    {% include "/partials/form/metadataIndexes.tpl" with metadataIndexes=noteType.MetadataIndexes %}
+        {% include "/partials/form/metadataIndexes.tpl" with metadataIndexes=noteType.MetadataIndexes %}
+    </section>
 
-    {% include "/partials/sectionConfigForm.tpl" with sectionConfigValue=noteType.SectionConfig sectionConfigType="note" %}
+    <section id="editor-layout" aria-labelledby="editor-layout-h">
+        <h2 id="editor-layout-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Section visibility</h2>
+        {% include "/partials/sectionConfigForm.tpl" with sectionConfigValue=noteType.SectionConfig sectionConfigType="note" %}
+    </section>
 
     {% include "/partials/form/createFormSubmit.tpl" %}
 </form>

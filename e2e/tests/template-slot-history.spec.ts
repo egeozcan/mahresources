@@ -145,7 +145,7 @@ test.describe('Slot history popup', () => {
 
     // Nothing was saved until now.
     expect((await listRevisions(page, '/v1/category', cat.ID))[0].number).toBe(4);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForURL(/\/category\?id=/);
     const newest = (await listRevisions(page, '/v1/category', cat.ID))[0];
     expect(newest.number).toBe(5);

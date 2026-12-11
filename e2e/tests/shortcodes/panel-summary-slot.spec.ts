@@ -297,7 +297,7 @@ test.describe('Panel summary slot', () => {
     await cluster.locator('summary').click();
     await cluster.locator('.cm-content[aria-label="Custom Panel Summary"]').fill('<p>edited panel</p>');
     await cluster.locator('.cm-content[aria-label="Custom Panel Summary CSS"]').fill('.edited {}');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForURL(/\/category\?id=/);
     const saved = await read();
     expect(saved.CustomPanelSummary).toBe('<p>edited panel</p>');
