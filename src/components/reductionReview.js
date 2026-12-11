@@ -285,8 +285,13 @@ function restoreCardFocus(before, barHiding = false) {
   const region = document.querySelector(CLUSTERS);
   const active = document.activeElement;
   // The bar and its Skip to Apply link hide together
-  const lost = focusLost(active) || (barHiding && !!active.closest?.('.reduction-bar, [data-apply-bar-part]'));
-  if (!before || !region || !lost) return;
+  const hiding = barHiding && !!active?.closest?.('.reduction-bar, [data-apply-bar-part]');
+  if (!region || !(focusLost(active) || hiding)) return;
+  if (!before) {
+    // No card to go back to (the action started outside the Clusters)
+    if (hiding) document.getElementById('reduction-clusters')?.focus();
+    return;
+  }
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
   const target = same || list[Math.min(Math.max(before.index, 0), list.length - 1)];
