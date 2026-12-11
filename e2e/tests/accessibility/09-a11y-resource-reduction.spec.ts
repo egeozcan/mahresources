@@ -268,6 +268,32 @@ test.describe('Resource Reduction accessibility', () => {
     await page.unrouteAll({ behavior: 'wait' });
   });
 
+  test('a late refresh that hides the focused apply bar puts focus back on the Clusters', async ({ page, apiClient, request, baseURL }) => {
+    // Skipping the last open Cluster leaves nothing to apply, so the refresh
+    // hides the bar. Focus moved there meanwhile must not fall to the page.
+    const id = await computedReduction(apiClient, request, baseURL!, `RR a11y bar hides ${Date.now()}`, 'sample-image-7.png');
+    await page.goto(`/reduction?id=${id}`);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/reduction\?id=/, async (route) => {
+      if (route.request().resourceType() !== 'fetch') return route.fallback();
+      await held;
+      await route.fallback();
+    });
+    const bar = page.getByTestId('reduction-apply-bar');
+    try {
+      await page.getByTestId('cluster-skip').first().click();
+      await page.getByTestId('reduction-skip-apply').focus();
+      await page.keyboard.press('Enter');
+      await expect(bar).toBeFocused();
+    } finally {
+      release();
+    }
+    await expect(bar).toBeHidden();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#reduction-clusters'))).toBe(true);
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
   test('the approval toggle is named "Approve" in both states (WCAG 2.5.3)', async ({ page, apiClient, request, baseURL }) => {
     const id = await computedReduction(apiClient, request, baseURL!, `RR a11y approve name ${Date.now()}`, 'sample-image-4.png');
     await page.goto(`/reduction?id=${id}`);
