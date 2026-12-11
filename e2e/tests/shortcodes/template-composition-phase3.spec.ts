@@ -103,8 +103,8 @@ test.describe('Template composition (Phase 3)', () => {
     await nameInput.fill(`Preset Cat ${Date.now()}`);
 
     // Wait for the preset picker to populate from /v1/templatePresets.
+    // The reuse panel is open on a create page.
     const tools = page.locator('[data-testid="template-bundle-tools"]');
-    await tools.locator('> summary').click();
     const presetSelect = tools.locator('#tb-preset');
     await expect(presetSelect.locator('option[value="project-dashboard"]')).toHaveCount(1, { timeout: 5000 });
     await presetSelect.selectOption('project-dashboard');

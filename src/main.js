@@ -71,6 +71,7 @@ import { registerBulkSelectionStore, bulkSelectionForms, selectableItem, setupBu
 import { registerSavedSettingStore } from './components/storeConfig.js';
 import { globalSearch } from './components/globalSearch.js';
 import { registerLightboxStore } from './components/lightbox.js';
+import { registerTemplateEditorStore } from './components/templateEditorStore.js';
 import { registerEntityPickerStore } from './components/picker/index.js';
 import { registerPasteUploadStore, setupPasteListener, setupDropListener } from './components/pasteUpload.js';
 import { registerConfirmDialogStore } from './components/confirmDialog.js';
@@ -195,6 +196,7 @@ Alpine.plugin(focus);
 registerBulkSelectionStore(Alpine);
 registerSavedSettingStore(Alpine);
 registerLightboxStore(Alpine);
+registerTemplateEditorStore(Alpine);
 registerEntityPickerStore(Alpine);
 registerPasteUploadStore(Alpine);
 registerConfirmDialogStore(Alpine);

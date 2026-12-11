@@ -296,7 +296,7 @@ test.describe('Truncated and oversize drafts', () => {
       await page.getByTestId('template-bundle-generate-prompt').fill('something long');
       await page.getByTestId('template-bundle-generate-button').click();
       await sendDisclosure(page);
-      await expect(page.getByTestId('template-bundle-tools').getByRole('status')).toContainText('cut off at its output limit');
+      await expect(page.getByTestId('template-bundle-status')).toContainText('cut off at its output limit');
       await expect(page.getByTestId('template-bundle-review')).toHaveCount(0);
       await expect(page.locator('input[name="CustomHeader"]')).toHaveValue('');
     });
@@ -1035,6 +1035,11 @@ test.describe('Whole-template sections, failed slots and Apply', () => {
         });
       }));
       await page.goto(path);
+      // The section picker is a disclosure under the generator, closed on load.
+      const picker = page.getByTestId('template-bundle-sections');
+      await expect(picker).toHaveJSProperty('open', false);
+      await expect(picker.locator('> summary')).toContainText('Generator chooses');
+      await picker.locator('> summary').click();
       const header = page.getByTestId('template-bundle-section-CustomHeader');
       await expect(header).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`template-bundle-section-${own}`)).toBeVisible();

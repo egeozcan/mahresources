@@ -16,11 +16,11 @@
     {% include "/partials/form/createFormTextInput.tpl" with title="Name" name="name" value=resourceCategory.Name required=true %}
     {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" value=resourceCategory.Description shortcodes=true previewUrl="/v1/resourceCategory/previewDescription" previewId=resourceCategory.ID %}
 
-    {% include "/partials/form/templateBundleTools.tpl" with carrier="resourceCategory" %}
+    {% include "/partials/form/templateBundleTools.tpl" with carrier="resourceCategory" editing=resourceCategory.ID %}
 
     {% with tpEntityType="resource" tpPreviewPath="/v1/resourceCategory/previewTemplate" tpGeneratePath="/v1/resourceCategory/generateTemplate" tpApiPrefix="/v1/resourceCategory" tpCarrierId=resourceCategory.ID %}
-    <fieldset class="rounded-lg border border-stone-200 bg-stone-50/50 p-4 sm:p-6 space-y-2" x-data="{ showTemplateDocs: false }">
-        <legend class="text-base font-semibold font-mono text-stone-800 px-2">Custom Templates</legend>
+    <section id="editor-templates" aria-labelledby="editor-templates-h" class="rounded-lg border border-stone-200 bg-stone-50/50 p-4 sm:p-6 space-y-2" x-data="{ showTemplateDocs: false }">
+        <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
 
         <div class="text-sm text-stone-600">
             <p>HTML templates rendered in specific slots of detail and list views for resources in this category.</p>
@@ -46,9 +46,9 @@
         <div x-show="showTemplateDocs" x-collapse id="rc-template-docs-panel"
              class="text-sm text-stone-600 bg-white border border-stone-200 rounded-md p-4 space-y-3 font-sans">
             <div>
-                <h2 class="font-semibold text-stone-700">Slot Locations</h2>
+                <h3 class="font-semibold text-stone-700">Slot Locations</h3>
                 <p class="text-xs text-stone-600 mt-1">Each slot below renders against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource — except the two list slots, which render against the category itself. Leave a slot empty to keep the built-in appearance.</p>
-                <h3 class="font-medium text-stone-600 mt-3 first:mt-1">Detail page</h3>
+                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Detail page</h4>
                 <dl class="mt-1 space-y-1 text-xs">
                     <div class="flex gap-2">
                         <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Header</dt>
@@ -67,7 +67,7 @@
                         <dd>Bottom of the resource detail page, below every built-in section</dd>
                     </div>
                 </dl>
-                <h3 class="font-medium text-stone-600 mt-3 first:mt-1">Cards and previews</h3>
+                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Cards and previews</h4>
                 <dl class="mt-1 space-y-1 text-xs">
                     <div class="flex gap-2">
                         <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom Summary</dt>
@@ -94,7 +94,7 @@
                         <dd>One extra cell per row in the resources details table, added only when the list is filtered to exactly this category. Output the cell body, not a <code class="bg-stone-100 px-1 rounded">&lt;td&gt;</code></dd>
                     </div>
                 </dl>
-                <h3 class="font-medium text-stone-600 mt-3 first:mt-1">List pages</h3>
+                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">List pages</h4>
                 <p class="text-xs text-stone-600">Rendered against the category itself, not a resource: <code class="bg-stone-100 px-1 rounded">[property path="Name"]</code> is the category name, <code class="bg-stone-100 px-1 rounded">[meta]</code> is empty, and <code class="bg-stone-100 px-1 rounded">[mrql]</code> runs at global scope.</p>
                 <dl class="mt-1 space-y-1 text-xs">
                     <div class="flex gap-2">
@@ -106,7 +106,7 @@
                         <dd>Below the results on the same pages, above the pager</dd>
                     </div>
                 </dl>
-                <h3 class="font-medium text-stone-600 mt-3 first:mt-1">Query results and styling</h3>
+                <h4 class="font-medium text-stone-600 mt-3 first:mt-1">Query results and styling</h4>
                 <dl class="mt-1 space-y-1 text-xs">
                     <div class="flex gap-2">
                         <dt class="font-medium text-stone-700 min-w-[8.5rem]">Custom MRQL Result</dt>
@@ -119,7 +119,7 @@
                 </dl>
             </div>
             <div>
-                <h2 class="font-semibold text-stone-700">Shortcodes</h2>
+                <h3 class="font-semibold text-stone-700">Shortcodes</h3>
                 <p class="text-xs text-stone-600 mt-1">Type <code class="bg-stone-100 px-1 rounded">[</code> in any template editor for autocomplete; hover a shortcode for its full attribute list.</p>
                 <div class="mt-1 space-y-3 text-xs">
                     <div>
@@ -467,11 +467,11 @@
                 </div>
             </div>
             <div>
-                <h2 class="font-semibold text-stone-700">HTML &amp; Styling</h2>
+                <h3 class="font-semibold text-stone-700">HTML &amp; Styling</h3>
                 <p class="text-xs">Raw HTML and <a href="https://tailwindcss.com/docs" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Tailwind CSS</a> utility classes are fully supported.</p>
             </div>
             <div>
-                <h2 class="font-semibold text-stone-700">Alpine.js</h2>
+                <h3 class="font-semibold text-stone-700">Alpine.js</h3>
                 <p class="text-xs">
                     An <code class="bg-stone-100 px-1 rounded">entity</code> variable with the full resource object is available at render time, e.g.
                     <code class="bg-stone-100 px-1 rounded">x-text="entity.Name"</code> or
@@ -481,6 +481,7 @@
         </div>
 
         {% include "/partials/form/templatePreviewContext.tpl" %}
+        {% include "/partials/form/templateBundleGenerate.tpl" with carrier="resourceCategory" %}
         <details class="template-cluster" data-template-cluster="CustomHeader" @template-slot-changed="$el.open = true" @input="$el.open = true">
         <summary>Custom Header</summary>
         <p class="text-xs text-stone-500">Generate updates this template and its CSS together. Review both before saving.</p>
@@ -622,7 +623,7 @@
         </details>
         {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Custom CSS" name="CustomCSS" value=resourceCategory.CustomCSS mode="css" description="Injected as a &lt;style&gt; block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list headers and footers, and MRQL result cards. Styles every slot above." shortcodes=true generate=true %}
         <div class="flex flex-wrap justify-end gap-2">{% include "/partials/form/slotHistoryButton.tpl" with slot="CustomCSS" label="Custom CSS" %}</div>
-    </fieldset>
+    </section>
     {% include "/partials/form/slotHistoryDialog.tpl" %}
     {% endwith %}
 
@@ -633,7 +634,7 @@
     {# body are both overflow-x:hidden, so nothing past x=390 could be reached at  #}
     {# all. min-w-0 lets it shrink; flex-wrap drops the Visual Editor button onto  #}
     {# its own row rather than off the side.                                       #}
-    <div class="flex flex-wrap gap-2 items-start">
+    <div id="editor-metadata" class="flex flex-wrap gap-2 items-start scroll-mt-12">
         <div class="flex-1 min-w-0 basis-full sm:basis-0">
             {% include "/partials/form/createFormCodeEditorInput.tpl" with title="Meta JSON Schema" name="MetaSchema" value=resourceCategory.MetaSchema mode="json" id="rcMetaSchemaTextarea" generate=true %}
         </div>

@@ -153,10 +153,41 @@ function pairMembers(field) {
   return field.endsWith('CSS') ? [field.slice(0, -3)] : [`${field}CSS`];
 }
 
-export function templateBundle({ carrier } = {}) {
+// schemaIsEmpty says whether a Meta schema gives the generator any fields to
+// ground on: blank, or an object with no properties. JSON that does not parse
+// counts as not empty; the schema editor's own lint reports it.
+export function schemaIsEmpty(text) {
+  const source = (text || '').trim();
+  if (!source) return true;
+  let parsed;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const props = parsed.properties;
+  return props === undefined || (!!props && typeof props === 'object' && Object.keys(props).length === 0);
+}
+
+// One editor mounts this component twice: role 'reuse' on the reuse panel
+// (presets, copy, bundle file, revision loads and the revisionApplied entries
+// posted with Save) and role 'generate' on the generator in the Templates
+// section (prompt, sections, run, draft review). Every method exists in both;
+// the role only selects what init() starts. They share nothing but the
+// document: generation reads the form through getEditor, and Apply reports to
+// the reuse instance through the announceApplied document event.
+/**
+ * @param {{ carrier?: string, role?: 'reuse' | 'generate' }} [options]
+ */
+export function templateBundle({ carrier, role = 'reuse' } = {}) {
   return {
     ...runHost(),
     carrier,
+    role,
+    // Whether the Meta schema has no fields; the generator says so. Rechecked
+    // at init, when focus enters the generator, and when Generate is pressed.
+    schemaEmpty: false,
     carriers: CARRIERS,
     // sources[carrier] = array of full entity objects (from the list endpoint).
     sources: { category: [], resourceCategory: [], noteType: [] },
@@ -187,6 +218,11 @@ export function templateBundle({ carrier } = {}) {
     revisionNoticeKind: 'info',
     /** @type {HTMLDetailsElement|null} the panel; set in init() */
     _panel: null,
+    // Declared, not created on first use: the generate mount is nested in the
+    // Templates section's x-data, and Alpine writes an undeclared property to
+    // the outermost scope.
+    /** @type {HTMLElement|null} */
+    _busyRegion: null,
     draftSegments,
     draftWarnings,
 
@@ -194,7 +230,17 @@ export function templateBundle({ carrier } = {}) {
       // The panel is a <details> closed on load. Captured here: $root and $el
       // inside a method resolve against the caller, not this component.
       this._panel = this.$root;
-      this.sections = this.sectionOptions();
+      if (this.role === 'generate') {
+        this.sections = this.sectionOptions();
+        this.refreshSchemaNotice();
+        // The nav box and the leave guard live outside this component.
+        const shared = window.Alpine && window.Alpine.store('templateEditor');
+        if (shared) {
+          this.$watch('pendingDraft', (draft) => { shared.pending = !!draft; });
+          this.$watch('generating', (busy) => { shared.running = !!busy; });
+        }
+        return;
+      }
       document.addEventListener(REVISION_APPLIED_EVENT, (event) => this.recordApplied(event.detail.entry));
       document.addEventListener(REVISION_WRITE_EVENT, (event) => this.writeRevision(event.detail));
       this.loadRevisionFromUrl();
@@ -217,6 +263,10 @@ export function templateBundle({ carrier } = {}) {
       return SECTION_FIELDS
         .filter((field) => document.querySelector(`[name="${field}"]`))
         .map((field) => ({ field, label: sectionLabel(field) }));
+    },
+
+    refreshSchemaNotice() {
+      this.schemaEmpty = schemaIsEmpty(this.getEditor('MetaSchema'));
     },
 
     notify(msg, kind = 'info') {
@@ -531,6 +581,8 @@ export function templateBundle({ carrier } = {}) {
     // asked to load a revision, so it cannot be edited before this script runs.
     releaseServerLock() {
       const form = document.querySelector('form[data-revision-locked]');
+      const shared = window.Alpine && window.Alpine.store('templateEditor');
+      if (shared) shared.locked = false;
       if (form) {
         form.inert = false;
         form.removeAttribute('aria-busy');
@@ -546,6 +598,8 @@ export function templateBundle({ carrier } = {}) {
     setFormBusy(form, text) {
       if (!form) return;
       form.inert = !!text;
+      const shared = window.Alpine && window.Alpine.store('templateEditor');
+      if (shared) shared.locked = !!text;
       if (text) form.setAttribute('aria-busy', 'true');
       else this.releaseServerLock();
       if (!text) form.removeAttribute('aria-busy');
@@ -715,6 +769,7 @@ export function templateBundle({ carrier } = {}) {
     // generate route matches the carrier prefix (/v1/{carrier}/generateTemplate);
     // the sample entity comes from the shared templatePreview store.
     async generateBundle() {
+      this.refreshSchemaNotice();
       const prompt = (this.generationPrompt || '').trim();
       if (!prompt) {
         this.notify('Describe the template you want first.', 'warn');
