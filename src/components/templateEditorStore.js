@@ -30,9 +30,11 @@ export function registerTemplateEditorStore(Alpine) {
 // a draft, and a Save whose prompt the reader accepted could not be told apart
 // from one they declined, so a second press could post the form again.
 //
-// The reader's "Save without it" holds until a new draft or run begins, not
-// for one submission: the lint check stops a submit, asks, and submits again
-// later, and that retry must not bring the draft question back.
+// The reader's "Save without it" holds until what it was about changes (a run
+// becomes a draft, a draft is discarded and another arrives), not for one
+// submission: the lint check stops a submit, asks, and submits again later, and
+// that retry must not bring the draft question back. "Send again" likewise
+// holds until a submission actually goes out.
 //
 // Save sits both at the end of the form and in the nav box, so a second press
 // while the first save is on its way would post the form twice (the second
@@ -54,14 +56,17 @@ export function guardTemplateEditor(Alpine) {
   let confirmedDrop = false;
   let asking = false;
   const state = () => Alpine.store('templateEditor');
-  // A new draft or a new run is a new question.
-  let wasBusy = false;
+  // What "Save without it" was said about: a run, a draft, or nothing. Any
+  // change is a new question.
+  let consentKind = null;
   Alpine.effect(() => {
     const s = state();
-    const busy = !!(s && (s.pending || s.running));
-    if (busy && !wasBusy) confirmedDrop = false;
-    wasBusy = busy;
+    const kind = s && s.running ? 'running' : s && s.pending ? 'pending' : null;
+    if (kind !== consentKind) confirmedDrop = false;
+    consentKind = kind;
   });
+  // A save is on its way: sent, and not yet older than the lock.
+  const inFlight = () => submitting && Date.now() - submittedAt < SUBMIT_LOCK_MS;
   const submitterOf = (event) => (event.submitter && event.submitter.form === form ? event.submitter : null);
   const ask = (event, message, options) => {
     event.preventDefault();
@@ -77,7 +82,7 @@ export function guardTemplateEditor(Alpine) {
     if (event.target !== form) return;
     const submitter = submitterOf(event);
     if (submitting && !resend) {
-      if (Date.now() - submittedAt < SUBMIT_LOCK_MS) {
+      if (inFlight()) {
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
@@ -86,7 +91,7 @@ export function guardTemplateEditor(Alpine) {
         .then((ok) => {
           if (!ok) return;
           resend = true;
-          try { form.requestSubmit(submitter); } finally { resend = false; }
+          form.requestSubmit(submitter);
         });
       return;
     }
@@ -107,13 +112,15 @@ export function guardTemplateEditor(Alpine) {
   document.addEventListener('submit', (event) => {
     if (event.target !== form || event.defaultPrevented) return;
     submitting = true;
+    resend = false;
     submittedAt = Date.now();
   });
   // A page restored from the back-forward cache starts a fresh submission.
   window.addEventListener('pageshow', (event) => { if (event.persisted) submitting = false; });
   window.addEventListener('beforeunload', (event) => {
     // A save on its way was already asked about (or had nothing to ask about).
-    if (submitting) return;
+    // One older than the lock may have been stopped, so it no longer counts.
+    if (inFlight()) return;
     const state = Alpine.store('templateEditor');
     if (!state || (!state.pending && !state.running)) return;
     event.preventDefault();

@@ -42,6 +42,10 @@ const EDIT_DEBOUNCE_MS = 700;
  * @param {number|string|null} [options.entityId] Pin the entity instead of following the shared picker,
  *   so a draft stays shown against the entity it was generated for.
  */
+// Slots that fill a large part of a page start in a taller frame, so the common
+// case (a whole header) shows without a click.
+export const LARGE_SLOTS = new Set(['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomLightbox', 'CustomOwnEntities', 'CustomDetailFooter']);
+
 export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null, static: isStatic = false, entityId: pinnedEntityId = null } = {}) {
   const pinned = pinnedEntityId !== null && pinnedEntityId !== undefined;
   const component = {
@@ -59,6 +63,7 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     keepRefresh: false,
     // The frame is short by default; its content cannot always be measured (sandbox="" has no script), so the reader asks for more.
     tall: false,
+    large: LARGE_SLOTS.has(slot),
     // Shortcode components the static render could not draw (tabs, lazy, calendar …).
     componentCount: 0,
     incomplete: false,

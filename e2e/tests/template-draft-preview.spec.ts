@@ -228,12 +228,12 @@ test('the review bar stays in view while the sections scroll, and a draft frame 
   const headerBottom = await page.locator('.header').evaluate((el) => el.getBoundingClientRect().bottom);
   expect((await apply.boundingBox())!.y).toBeGreaterThanOrEqual(headerBottom - 1);
 
-  // The static frame is about 8rem until the reader asks for more.
+  // A large slot's static frame (Header) is 12rem until the reader asks for more.
   await page.getByTestId('template-bundle-section-details-CustomHeader').scrollIntoViewIfNeeded();
   const frame = page.getByTestId('template-bundle-draft-preview-CustomHeader').locator('iframe');
   const toggle = page.getByTestId('template-bundle-draft-taller-CustomHeader');
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-  expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(8);
+  expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(12);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(toggle).toHaveText(/^Taller/);
   await toggle.click();

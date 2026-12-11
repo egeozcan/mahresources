@@ -24,10 +24,13 @@ const UNPIN_EVENTS = ['wheel', 'touchmove', 'keydown', 'pointerdown', 'hashchang
 // coordinates, in link order): the last one at or above the reading line, the
 // first one at the top of the page, and at the bottom of the page the last one
 // in view, since the final sections may never reach the line.
-export function currentIndex(tops, { viewport, atTop, atBottom }) {
+// The line never sits above where a jump lands (the page's scroll padding,
+// which grows while a sticky review bar is on the page), or a section reached by
+// its own link would read as not yet current.
+export function currentIndex(tops, { viewport, atTop, atBottom, landing = 0 }) {
   if (!tops.length) return -1;
   if (atTop) return 0;
-  const line = viewport * READING_LINE;
+  const line = Math.max(viewport * READING_LINE, landing + 16);
   let current = 0;
   tops.forEach((top, i) => { if (top <= line) current = i; });
   if (atBottom) {
@@ -91,6 +94,7 @@ export function templateEditorNav() {
         viewport: window.innerHeight,
         atTop: window.scrollY <= 1,
         atBottom: window.scrollY + window.innerHeight >= doc.scrollHeight - 2,
+        landing: parseFloat(getComputedStyle(doc).scrollPaddingTop) || 0,
       });
       this._setCurrent(i >= 0 ? visible[i] : null);
     },

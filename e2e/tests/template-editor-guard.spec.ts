@@ -174,3 +174,50 @@ test('a second Save while the first is on its way does not post the form again',
   expect(posts).toBe(1);
   release();
 });
+
+// The draft question and the lint warning each stop a submit and retry it later.
+// An answer holds until what it was about changes: the lint retry does not bring
+// the draft question back, and consent given while templates were generating
+// does not cover the draft they turn into.
+test('the draft question and the lint warning do not loop, and a run\'s consent does not cover its draft', async ({ page }) => {
+  let posts = 0;
+  let releaseRun!: () => void;
+  await stubBundle(page, new Promise<void>((resolve) => { releaseRun = resolve; }));
+  await page.route('**/v1/shortcodes/lint', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ issues: [{ start: 0, end: 3, severity: 'error', message: 'Broken shortcode' }] }) }));
+  let releasePost!: () => void;
+  const heldPost = new Promise<void>((resolve) => { releasePost = resolve; });
+  await page.route('**/v1/category', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    await heldPost;
+    await route.continue();
+  });
+  await page.goto('/category/new');
+  await page.locator('#template-editor-form input[name="name"]').fill(`Guard Lint ${Date.now()}`);
+  await page.locator('details[data-template-cluster="CustomHeader"] > summary').click();
+  const editor = page.locator('details[data-template-cluster="CustomHeader"] .cm-content').first();
+  await editor.click();
+  await page.keyboard.type('[meta');
+  await expect(page.locator('details[data-template-cluster="CustomHeader"] .cm-lint-marker-error').first()).toBeVisible({ timeout: 10000 });
+
+  const dialog = (text: string) => page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: text });
+  const formSave = page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true });
+
+  // While templates generate: "Save without it", then keep the lint issues for now.
+  await startGeneration(page);
+  await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('templateEditor').running)).toBe(true);
+  await formSave.click();
+  await dialog('still being generated').getByRole('button', { name: 'Save without it' }).click();
+  await dialog('may break rendering').getByRole('button', { name: 'Cancel' }).click();
+  expect(posts).toBe(0);
+
+  // The run becomes a draft: a new question.
+  releaseRun();
+  await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
+  // The end-of-run notice sits over the form's own Save; the nav Save is the same submit.
+  await page.getByTestId('template-editor-nav').getByRole('button', { name: 'Save', exact: true }).click();
+  await dialog('not applied').getByRole('button', { name: 'Save without it' }).click();
+  await dialog('may break rendering').getByRole('button', { name: 'Save anyway' }).click({ noWaitAfter: true });
+  await expect.poll(() => posts).toBe(1);
+  releasePost();
+});

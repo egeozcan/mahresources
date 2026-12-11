@@ -50,7 +50,12 @@ for (const path of PATHS) {
 test('an open slot cluster previews in a short frame, with a Taller toggle', async ({ page }) => {
   await page.goto('/category/new');
   await page.getByRole('button', { name: 'Expand all', exact: true }).click();
-  const section = page.locator('[data-slot-preview="CustomHeader"]');
+  // A large slot (Header) starts at 12rem; a small one (Summary) at 10rem.
+  const header = page.locator('[data-slot-preview="CustomHeader"] iframe');
+  const remH = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  await header.scrollIntoViewIfNeeded();
+  expect(Math.round((await header.boundingBox())!.height / remH)).toBe(12);
+  const section = page.locator('[data-slot-preview="CustomSummary"]');
   await section.scrollIntoViewIfNeeded();
   const frame = section.locator('iframe');
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));

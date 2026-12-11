@@ -67,8 +67,8 @@
 
     {# Always mounted: the reuse actions report here. #}
     <p x-text="message" role="status" x-ref="bundleStatus" tabindex="-1" data-testid="template-bundle-reuse-status"
-       class="text-xs font-mono empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
-       :class="messageKind === 'warn' ? 'text-amber-700' : 'text-stone-500'"></p>
+       class="text-sm empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
+       :class="messageKind === 'warn' ? 'text-amber-800' : 'text-stone-600'"></p>
     </div>
 </details>
 </section>

@@ -54,7 +54,7 @@
     {% include "/partials/form/templateRunProgress.tpl" with name="bundle" field_id="tb-run" %}
     {# Always mounted: focus waits here while a sent generation runs (Generate is disabled). #}
     <p x-text="message" role="status" x-ref="bundleStatus" tabindex="-1" data-testid="template-bundle-status"
-       class="text-sm font-mono empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
+       class="text-sm empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
        :class="messageKind === 'warn' ? 'text-amber-800' : 'text-stone-600'"></p>
     {% include "/partials/form/templateBundleReview.tpl" %}
     <template x-if="groundingChanged">

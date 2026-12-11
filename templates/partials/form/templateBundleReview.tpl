@@ -78,7 +78,7 @@
                                             <p class="text-sm font-mono font-semibold text-stone-700 mr-auto">
                                                 <span x-text="'Draft preview of ' + section.label"></span><span x-show="rendersAgainstCarrier()" class="font-normal text-stone-600"> against this category</span><span x-show="incomplete" class="font-normal text-amber-800"> (static, incomplete)</span>
                                             </p>
-                                            <div class="ml-auto flex items-center gap-2">
+                                            <div class="ml-auto flex flex-wrap items-center justify-end gap-2 min-w-0">
                                             <span x-show="loading" role="status" class="text-sm text-stone-600 font-mono">Rendering…</span>
                                             <button type="button" @click="tall = !tall" :aria-pressed="tall.toString()" :data-testid="'template-bundle-draft-taller-' + section.key"
                                                     class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 aria-pressed:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Taller<span class="sr-only" x-text="' draft preview of ' + section.label"></span></button>
@@ -89,7 +89,7 @@
                                         <p x-show="error" x-text="error" role="alert" class="text-sm text-red-700 font-mono px-3 py-2"></p>
                                         <div class="preview-clip" :class="tall ? '' : 'is-short'">
                                         <iframe x-ref="frame" sandbox="" :title="'Draft preview of ' + section.label"
-                                                class="block w-full bg-white border-0" :class="tall ? 'h-64' : 'h-32'"></iframe>
+                                                class="block w-full bg-white border-0" :class="tall ? 'h-64' : (large ? 'h-48' : 'h-32')"></iframe>
                                         </div>
                                         <ul x-show="renderErrors.length" class="border-t border-red-200 bg-red-50 px-3 py-2 space-y-1">
                                             <template x-for="(re, idx) in renderErrors" :key="idx">
