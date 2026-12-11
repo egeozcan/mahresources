@@ -7,7 +7,7 @@ import { mountSingleEntitySelector } from './selector/mountEntitySelector.js';
 // Import Alpine.js and plugins
 import Alpine from 'alpinejs';
 import morph from '@alpinejs/morph';
-import collapse from '@alpinejs/collapse';
+import collapse from './utils/collapseSettles.js';
 import focus from '@alpinejs/focus';
 
 // Workaround: Alpine's x-trap (focus-trap) doesn't support shadow DOM.
