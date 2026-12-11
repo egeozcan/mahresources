@@ -129,20 +129,31 @@ describe('draftSections', () => {
   });
 });
 
+describe('changeSummary short text', () => {
+  it('reads as a bare count for new, a signed pair for changed, and No change for unchanged', () => {
+    expect(changeSummary('', 'a\nb\nc\nd\ne\nf').short).toBe('6 lines');
+    expect(changeSummary('', 'a').short).toBe('1 line');
+    expect(changeSummary('a\nb\nc\nd', 'a\nx\nc\ny\nz').short).toBe('+3 \u22122 lines');
+    expect(changeSummary('a\nb', 'a\nc').short).toBe('+1 \u22121 lines');
+    expect(changeSummary('a', 'a').short).toBe('No change');
+    expect(changeSummary('a\nb', '').short).toBe('Cleared');
+    expect(changeSummary('a', 'a\n').short).toBe('Whitespace only');
+    expect(notAppliedSummary('a').short).toBe('Not applied');
+  });
+});
+
 describe('sectionsOpenOnArrival', () => {
   const s = (key: string, kind = 'changed', hasIssue = false) => ({ key, kind, hasIssue });
 
-  it('opens the first three changed sections on a wide screen', () => {
-    const list = [s('A'), s('B', 'unchanged'), s('C'), s('D'), s('E')];
-    expect(sectionsOpenOnArrival(list, true)).toEqual(['A', 'C', 'D']);
+  it('opens only the first changed section, wide or narrow', () => {
+    const list = [s('A', 'blocked'), s('B', 'unchanged'), s('C'), s('D'), s('E')];
+    expect(sectionsOpenOnArrival(list, true)).toEqual(['C']);
+    expect(sectionsOpenOnArrival(list, false)).toEqual(['C']);
   });
 
-  it('opens only the first changed section on a narrow screen', () => {
-    expect(sectionsOpenOnArrival([s('A', 'blocked'), s('B'), s('C')], false)).toEqual(['B']);
-  });
-
-  it('opens only the first changed section with an issue when any has one', () => {
-    expect(sectionsOpenOnArrival([s('A'), s('B'), s('C', 'changed', true), s('D', 'changed', true)], true)).toEqual(['C']);
+  it('also opens every section with an issue, in list order', () => {
+    expect(sectionsOpenOnArrival([s('A'), s('B'), s('C', 'changed', true), s('D', 'changed', true)], true)).toEqual(['A', 'C', 'D']);
+    expect(sectionsOpenOnArrival([s('A'), s('B', 'unchanged', true)], true)).toEqual(['A', 'B']);
   });
 
   it('opens nothing when nothing changes', () => {

@@ -10,51 +10,92 @@ function headingFor(target) {
   return (labelledBy && document.getElementById(labelledBy)) || target;
 }
 
+// The reading line: a section is current once its top has passed this far down
+// the viewport, so the section filling the screen is the one marked, not the
+// next one peeking in at the bottom.
+const READING_LINE = 0.25;
+
+// The gestures that mean the reader is moving the page themselves: the next
+// mark follows the scroll position again. pointerdown covers a scrollbar drag;
+// hashchange covers the browser's Back and Forward between section links.
+const UNPIN_EVENTS = ['wheel', 'touchmove', 'keydown', 'pointerdown', 'hashchange', 'popstate'];
+
+// currentIndex picks the link to mark from the targets' top edges (viewport
+// coordinates, in link order): the last one at or above the reading line, the
+// first one at the top of the page, and at the bottom of the page the last one
+// in view, since the final sections may never reach the line.
+export function currentIndex(tops, { viewport, atTop, atBottom }) {
+  if (!tops.length) return -1;
+  if (atTop) return 0;
+  const line = viewport * READING_LINE;
+  let current = 0;
+  tops.forEach((top, i) => { if (top <= line) current = i; });
+  if (atBottom) {
+    tops.forEach((top, i) => { if (top < viewport) current = Math.max(current, i); });
+  }
+  return current;
+}
+
 export function templateEditorNav() {
   return {
     _root: null,
-    _observer: null,
-    _visible: null,
+    _links: null,
+    _onScroll: null,
+    _frame: 0,
     // The link last clicked stays current while its own jump scrolls the page;
-    // the reader's next scroll gesture hands marking back to the observer.
+    // the reader's next gesture hands marking back to the scroll position.
     _pinned: null,
     _unpin: null,
 
     init() {
-      if (!('IntersectionObserver' in window)) return;
       const root = this.$root;
       this._root = root;
-      const links = Array.from(root.querySelectorAll('a[data-nav-target]'));
-      this._visible = new Set();
-      const targets = links
-        .map((link) => document.getElementById(link.dataset.navTarget))
-        .filter(Boolean);
-      if (!targets.length) return;
-      this._observer = new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) this._visible.add(entry.target.id);
-          else this._visible.delete(entry.target.id);
-        }
-        if (this._pinned) return;
-        // The deepest link whose target is in view, in document order.
-        let current = null;
-        for (const link of links) {
-          if (this._visible.has(link.dataset.navTarget)) current = link;
-        }
-        for (const link of links) {
-          const on = link === current;
-          if (on) link.setAttribute('aria-current', 'location');
-          else link.removeAttribute('aria-current');
-        }
-      }, { rootMargin: '-48px 0px -40% 0px' });
-      targets.forEach((target) => this._observer.observe(target));
-      this._unpin = () => { this._pinned = null; };
-      for (const type of ['wheel', 'touchmove', 'keydown']) window.addEventListener(type, this._unpin, { passive: true });
+      this._links = Array.from(root.querySelectorAll('a[data-nav-target]'))
+        .filter((link) => document.getElementById(link.dataset.navTarget));
+      if (!this._links.length) return;
+      this._onScroll = () => {
+        if (this._frame) return;
+        this._frame = requestAnimationFrame(() => { this._frame = 0; this._markFromScroll(); });
+      };
+      window.addEventListener('scroll', this._onScroll, { passive: true });
+      window.addEventListener('resize', this._onScroll, { passive: true });
+      this._unpin = (event) => {
+        if (event.type === 'pointerdown' && root.contains(event.target)) return;
+        this._pinned = null;
+        if (event.type === 'hashchange' || event.type === 'popstate') this._onScroll();
+      };
+      for (const type of UNPIN_EVENTS) window.addEventListener(type, this._unpin, { passive: true });
+      this._markFromScroll();
     },
 
     destroy() {
-      if (this._observer) this._observer.disconnect();
-      if (this._unpin) for (const type of ['wheel', 'touchmove', 'keydown']) window.removeEventListener(type, this._unpin);
+      if (this._onScroll) {
+        window.removeEventListener('scroll', this._onScroll);
+        window.removeEventListener('resize', this._onScroll);
+      }
+      if (this._frame) cancelAnimationFrame(this._frame);
+      if (this._unpin) for (const type of UNPIN_EVENTS) window.removeEventListener(type, this._unpin);
+    },
+
+    _markFromScroll() {
+      if (this._pinned || !this._links) return;
+      // A link whose target is hidden (a collapsed panel) has no box to measure.
+      const visible = this._links.filter((link) => document.getElementById(link.dataset.navTarget)?.getClientRects().length);
+      const tops = visible.map((link) => document.getElementById(link.dataset.navTarget).getBoundingClientRect().top);
+      const doc = document.documentElement;
+      const i = currentIndex(tops, {
+        viewport: window.innerHeight,
+        atTop: window.scrollY <= 1,
+        atBottom: window.scrollY + window.innerHeight >= doc.scrollHeight - 2,
+      });
+      this._setCurrent(i >= 0 ? visible[i] : null);
+    },
+
+    _setCurrent(current) {
+      for (const link of this._links || []) {
+        if (link === current) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
     },
 
     // The anchor scrolls (scroll-padding keeps it clear of the header); focus only
@@ -84,10 +125,8 @@ export function templateEditorNav() {
 
     _markNow(link) {
       this._pinned = link;
-      (this._root || this.$root).querySelectorAll('a[data-nav-target]').forEach((other) => {
-        if (other === link) other.setAttribute('aria-current', 'location');
-        else other.removeAttribute('aria-current');
-      });
+      if (!this._links) this._links = Array.from((this._root || this.$root).querySelectorAll('a[data-nav-target]'));
+      this._setCurrent(link);
     },
   };
 }

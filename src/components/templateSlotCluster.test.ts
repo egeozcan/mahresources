@@ -53,6 +53,21 @@ describe('templateSlotCluster', () => {
     expect(nested.open).toBe(true);
     expect(c.status).toBe('css');
   });
+
+  it('closes a CSS disclosure the server opened for a whitespace-only value', () => {
+    const open = (css: string) => {
+      const root = document.createElement('details');
+      root.innerHTML = `<input type="hidden" name="CustomHeader" value=""><input type="hidden" name="CustomHeaderCSS" value="${css}"><details data-slot-css open></details>`;
+      const c = templateSlotCluster({ slot: 'CustomHeader' }) as ReturnType<typeof templateSlotCluster> & { $el: HTMLElement };
+      c.$el = root;
+      c.init();
+      return { c, nested: root.querySelector('details[data-slot-css]') as HTMLDetailsElement };
+    };
+    const blank = open('  \n ');
+    expect(blank.c.status).toBe('not-set');
+    expect(blank.nested.open).toBe(false);
+    expect(open('.a{}').nested.open).toBe(true);
+  });
 });
 
 describe('templateSlotGroups', () => {

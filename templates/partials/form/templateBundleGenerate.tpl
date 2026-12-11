@@ -20,21 +20,21 @@
             <span x-text="generating ? 'Generating…' : 'Generate templates'">Generate templates</span>
         </button>
     </div>
-    <p id="tb-generate-help" class="text-xs text-stone-600">Shows exactly what would go to the AI provider (this description, the Meta schema, a sample entity) and sends it only when you approve. Nothing is filled until you press Apply.</p>
-    <p x-show="schemaEmpty" x-cloak data-testid="template-generate-schema-notice" class="text-xs text-amber-800">The Meta schema has no fields yet, so generated templates can rely only on built-in fields and on whatever the sample entities hold. <a href="#editor-metadata" class="underline decoration-amber-400 hover:decoration-amber-800 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Add fields under Metadata</a></p>
+    <p id="tb-generate-help" class="text-sm text-stone-600">Shows exactly what would go to the AI provider (this description, the Meta schema, a sample entity) and sends it only when you approve. Nothing is filled until you press Apply.</p>
+    <p x-show="schemaEmpty" x-cloak data-testid="template-generate-schema-notice" class="text-sm text-amber-800">The Meta schema has no fields yet, so generated templates can rely only on built-in fields and on whatever the sample entities hold. <a href="#editor-metadata" class="underline decoration-amber-400 hover:decoration-amber-800 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Add fields under Metadata</a></p>
     <details class="template-cluster" data-testid="template-bundle-sections" x-show="sections.length">
         <summary class="gap-2">
             <span class="text-sm font-mono">Choose sections</span>
             <span class="text-xs font-mono text-stone-600" x-text="selectedSections.length ? selectedSections.length + ' selected' : 'Generator chooses'">Generator chooses</span>
         </summary>
         <div class="px-3 pb-3 space-y-2">
-            <p class="text-xs text-stone-600">Writes several sections at once. Each slot also has its own Generate. Leave all unticked to let the generator choose; each section is written together with its CSS, and Shared CSS only gains new rules after your existing CSS.</p>
+            <p class="text-sm text-stone-600">Writes several sections at once. Each slot also has its own Generate. Leave all unticked to let the generator choose; each section is written together with its CSS, and Shared CSS only gains new rules after your existing CSS.</p>
             <fieldset>
                 <legend class="sr-only">Sections to generate</legend>
                 <div class="space-y-3">
                     <template x-for="group in sectionGroups" :key="group.name">
-                        <div>
-                            <p class="mb-1 text-xs font-mono font-semibold uppercase tracking-wider text-stone-700" x-text="group.name" x-show="group.name"></p>
+                        <fieldset class="min-w-0">
+                            <legend class="mb-1 text-xs font-mono font-semibold uppercase tracking-wider text-stone-700" x-text="group.name" x-show="group.name"></legend>
                             <div class="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
                                 <template x-for="section in group.sections" :key="section.field">
                                     <label class="flex min-w-0 items-center gap-2 text-sm text-stone-700 min-h-6">
@@ -45,18 +45,18 @@
                                     </label>
                                 </template>
                             </div>
-                        </div>
+                        </fieldset>
                     </template>
                 </div>
             </fieldset>
         </div>
     </details>
     {% include "/partials/form/templateRunProgress.tpl" with name="bundle" field_id="tb-run" %}
-    {% include "/partials/form/templateBundleReview.tpl" %}
     {# Always mounted: focus waits here while a sent generation runs (Generate is disabled). #}
     <p x-text="message" role="status" x-ref="bundleStatus" tabindex="-1" data-testid="template-bundle-status"
-       class="text-xs font-mono empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
+       class="text-sm font-mono empty:hidden focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"
        :class="messageKind === 'warn' ? 'text-amber-800' : 'text-stone-600'"></p>
+    {% include "/partials/form/templateBundleReview.tpl" %}
     <template x-if="groundingChanged">
         <button type="button" @click="generateBundle()" data-testid="template-bundle-review-again"
                 class="px-2 py-1 text-xs font-mono text-stone-700 bg-white border border-stone-300 rounded-md hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Review again</button>

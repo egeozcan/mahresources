@@ -1,5 +1,5 @@
 {# The entity every slot preview renders against. tpEntityType, tpCarrierId, tpGeneratePath come from the enclosing with; tpCarrierId is null on the create form. #}
-<div class="rounded-md border border-stone-300 bg-stone-50 p-3 space-y-2" data-template-preview-context
+<div class="py-3 space-y-2" data-template-preview-context
      x-data="templatePreviewContext({ entityType: '{{ tpEntityType }}', generatePath: '{{ tpGeneratePath }}', categoryId: {{ tpCarrierId|default:"null" }} })">
     <div class="flex flex-wrap items-start gap-3">
         {# The shared single-entity field: keyboard navigation, the live region and Browse come with it. Standalone, so it submits nothing with the category form. #}
@@ -12,11 +12,11 @@
             Refresh all previews
         </button>
     </div>
-    <p id="tp-entity-hint-{{ tpEntityType }}" class="text-xs text-stone-600">
-        {% if tpOnHistory %}Each changed template below renders against this {{ tpEntityType }}, once as each compared side had it, with that side's CSS. List header and footer renders use this category itself. Renders run in an isolated sandbox, so interactive editors and API-backed widgets do not work in them.{% else %}Each template below ends with a live preview against this {{ tpEntityType }}. List header and footer previews render against this category itself. Previews run in an isolated sandbox, so interactive editors and API-backed widgets do not work in them.{% endif %}
+    <p id="tp-entity-hint-{{ tpEntityType }}" class="text-sm text-stone-600">
+        {% if tpOnHistory %}Each changed template renders against this {{ tpEntityType }} as each side had it (list header and footer: this category), in a sandbox without interactive widgets.{% else %}Each preview renders against this {{ tpEntityType }} (list header and footer: this category), in a sandbox without interactive widgets.{% endif %}
     </p>
     {# WS6 finding 29: when the category has no members, the preview borrows an entity from outside it. Say so: the sample does not carry this category's meta. #}
-    <p x-show="usingUnscopedSample" class="text-xs text-amber-900 font-mono px-2 py-1 bg-amber-50">
+    <p x-show="usingUnscopedSample" class="text-sm text-amber-900 font-mono px-2 py-1 bg-amber-50">
         This category has no entities yet, so the previews use one from elsewhere. It does not carry this category's metadata.
     </p>
 </div>

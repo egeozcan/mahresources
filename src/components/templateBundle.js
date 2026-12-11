@@ -18,7 +18,7 @@ import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNot
 import { withheldFields } from './privacyLegend.js';
 import { afterDialogTeardown, returnFocusToGenerate, makeRedisclose, approvedFields, reviewDisclosure } from './generationDisclosure.js';
 import { runHost } from './templateRun.js';
-import { groupSections, joinNames, reportFill } from './templateSlotFill.js';
+import { clearedFields, groupSections, joinNames, reportFill } from './templateSlotFill.js';
 
 // One map for all three carriers, not three. Carrier-specific slots (preview,
 // lightbox and cell are resource-only; ownEntities is group-only) are listed
@@ -468,6 +468,8 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       }
       if (!await this._bundleEditorsReady()) return false;
       const slots = bundle.slots || {};
+      const keyOf = Object.fromEntries(Object.entries(SLOT_FIELDS).map(([key, field]) => [field, key]));
+      const cleared = clearedFields(Object.values(SLOT_FIELDS), (field) => this.getEditor(field), (field) => slots[keyOf[field]]);
       for (const [key, field] of Object.entries(SLOT_FIELDS)) {
         this.setEditor(field, slots[key] || '');
       }
@@ -475,7 +477,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
 
       // The first three clusters it wrote open; the line names all of them.
       const written = Object.entries(SLOT_FIELDS).filter(([key]) => String(slots[key] || '').trim() !== '').map(([, field]) => field);
-      const { sentence } = reportFill(written);
+      const { sentence } = reportFill(written, { cleared });
 
       const sameCarrier = !bundle.carrier || bundle.carrier === this.carrier;
       if (sameCarrier) {
@@ -678,11 +680,12 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
           this.announceRevision(`Could not load ${what}: the code editors did not finish loading. Reload the page to try again.`, 'warn');
           return;
         }
+        const cleared = clearedFields(fields, (field) => this.getEditor(field), (field) => editor[field]);
         for (const field of fields) this.setRevisionField(field, editor[field]);
         this.recordApplied(slot ? `loaded:${number}:${slot}` : `loaded:${number}`);
         // The first three clusters it wrote open; the notice names all of them.
-        const { labels } = reportFill(fields.filter((field) => typeof editor[field] === 'string' && editor[field].trim() !== ''));
-        const named = labels.length ? ` Filled ${joinNames(labels)}.` : '';
+        const { labels, clearedLabels } = reportFill(fields.filter((field) => typeof editor[field] === 'string' && editor[field].trim() !== ''), { cleared });
+        const named = (labels.length ? ` Filled ${joinNames(labels)}.` : '') + (clearedLabels.length ? ` Cleared ${joinNames(clearedLabels)}.` : '');
         this.announceRevision(`Loaded ${what}.${named} Review the form, then save. Nothing is saved yet.`, 'info');
       } catch (err) {
         this.announceRevision(`Could not load ${what}: ${err.message || 'network error'}`, 'warn');
@@ -1010,11 +1013,11 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         // Display only: Apply depends on the pending draft, never on this text.
         const repairedNote = data?.repair?.applied ? ' (auto-repaired)' : '';
         if (failedSlots.length) {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}, but ${failedSlots.join(', ')} could not be generated and ${failedSlots.length === 1 ? 'was' : 'were'} left as ${failedSlots.length === 1 ? 'it is' : 'they are'}. Review the draft below, then Apply.`, 'warn');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}, but ${failedSlots.join(', ')} could not be generated and ${failedSlots.length === 1 ? 'was' : 'were'} left as ${failedSlots.length === 1 ? 'it is' : 'they are'}. Review the draft below, then Apply.`, 'warn');
         } else if (this.pendingDraft.valid) {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}. Review the draft below, then Apply.`, 'info');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}. Review the draft below, then Apply.`, 'info');
         } else {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}, but the draft has issues. Review it below before applying.`, 'warn');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}, but the draft has issues. Review it below before applying.`, 'warn');
         }
       } catch (err) {
         if (requestId !== this._generationRequestId) return;
@@ -1076,13 +1079,14 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         if (!confirmed || this.pendingDraft !== draft) return;
       }
       const written = fields.filter((field) => (draft.slots[field] || '').trim() !== '' && this.getEditor(field) !== draft.slots[field]);
+      const cleared = clearedFields(fields, (field) => this.getEditor(field), (field) => draft.slots[field]);
       for (const field of fields) this.setEditor(field, draft.slots[field] || '');
       // The first three clusters it wrote open; the line names all of them.
-      const { sentence } = reportFill(written);
+      const { sentence } = reportFill(written, { cleared });
       announceApplied('generated');
       dismissGenerationNotice();
       this.pendingDraft = null;
-      this.notify(sentence || `Filled ${fields.length} slot(s) from your description. Review, then save.`, 'info');
+      this.notify(sentence || `Filled ${fields.length} ${fields.length === 1 ? 'slot' : 'slots'} from your description. Review, then save.`, 'info');
       this._focusAfterPanelCloses();
     },
 

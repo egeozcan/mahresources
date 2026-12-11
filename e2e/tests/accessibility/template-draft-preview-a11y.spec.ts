@@ -58,7 +58,7 @@ test('the draft review with previews and code open has no violations', async ({ 
   await checkA11y(draftFrames);
 });
 
-test('the draft preview frame is one Tab stop between its summary and Show code', async ({ page, apiClient }) => {
+test('the draft preview frame is one Tab stop between its Taller button and Show code', async ({ page, apiClient }) => {
   const cat = await apiClient.createCategory(`Draft Tab ${Date.now()}`);
   await apiClient.createGroup({ name: `Draft Tab group ${Date.now()}`, categoryId: cat.ID });
   await stubBundle(page);
@@ -71,6 +71,8 @@ test('the draft preview frame is one Tab stop between its summary and Show code'
   await expect(frame.locator('h1')).toHaveText('Card');
 
   await page.getByTestId('template-bundle-section-details-CustomHeader').locator('> summary').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('template-bundle-draft-taller-CustomHeader')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('template-bundle-draft-preview-CustomHeader').locator('iframe')).toBeFocused();
   await page.keyboard.press('Tab');

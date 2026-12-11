@@ -34,6 +34,11 @@ export function templateSlotCluster({ slot, usesSummary = false, cssOnly = false
       // $el in init is this component's element; in a handler it is the caller.
       this._root = this.$el;
       this.refresh();
+      // The server opens the nested CSS disclosure for any non-empty saved value, whitespace included; the pill (above) treats that as empty, so the disclosure follows it.
+      if (!cssOnly && !has(this._value(`${slot}CSS`))) {
+        const nested = this._root?.querySelector('details[data-slot-css]');
+        if (nested) /** @type {HTMLDetailsElement} */ (nested).open = false;
+      }
     },
 
     _value(name) {

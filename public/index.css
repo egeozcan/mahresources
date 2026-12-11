@@ -1392,7 +1392,7 @@ html {
     flex-basis: 100%;
     order: 2;
     margin-top: 0.125rem;
-    font-size: 0.75rem;
+    font-size: 0.875rem;
     font-weight: 400;
     color: #57534e;
 }
@@ -1466,7 +1466,7 @@ html {
 .template-cluster-desc {
     flex: 1 1 16rem;
     min-width: 0;
-    font-size: 0.75rem;
+    font-size: 0.875rem;
     color: #57534e;
 }
 

@@ -102,7 +102,7 @@ for (const path of PATHS) {
     test('the nav lists the five groups under Templates, and a link focuses its heading', async ({ page }) => {
       await page.goto(path);
       const nav = page.getByRole('navigation', { name: 'On this page' });
-      const labels = ['Detail page', 'Cards and previews', 'List pages', 'Query results & pickers', 'Shared styling'];
+      const labels = ['Detail page', 'Cards and previews', 'List pages', 'Query results and pickers', 'Shared styling'];
       const ids = ['detail', 'cards', 'lists', 'queries', 'styling'];
       for (let i = 0; i < labels.length; i++) {
         await expect(nav.getByRole('link', { name: labels[i], exact: true })).toHaveAttribute('href', `#editor-group-${ids[i]}`);

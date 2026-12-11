@@ -102,6 +102,34 @@ test('clicking a nav link moves focus to the heading and marks it current', asyn
   await expect(page.locator('#editor-generate')).toBeFocused();
 });
 
+test('on load the first section is current, and scrolling marks the section filling the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto('/category/new');
+  const nav = page.getByRole('navigation', { name: 'On this page' });
+  await expect(nav.getByRole('link', { name: 'Details', exact: true })).toHaveAttribute('aria-current', 'location');
+  await expect(nav.locator('[aria-current="location"]')).toHaveCount(1);
+
+  // Scroll by hand so the Templates heading sits near the top of the screen.
+  await page.mouse.move(400, 500);
+  const top = await page.locator('#editor-templates').evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+  await page.mouse.wheel(0, top - 120 - (await page.evaluate(() => window.scrollY)));
+  await expect(nav.getByRole('link', { name: 'Templates', exact: true })).toHaveAttribute('aria-current', 'location');
+  await expect(nav.locator('[aria-current="location"]')).toHaveCount(1);
+});
+
+test('Back after two nav jumps marks the section it returns to', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto('/category/new');
+  const nav = page.getByRole('navigation', { name: 'On this page' });
+  await nav.getByRole('link', { name: 'Details', exact: true }).click();
+  await nav.getByRole('link', { name: 'Metadata', exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Metadata', exact: true })).toHaveAttribute('aria-current', 'location');
+  await page.goBack();
+  await expect(page).toHaveURL(/#editor-details$/);
+  await expect(nav.getByRole('link', { name: 'Details', exact: true })).toHaveAttribute('aria-current', 'location');
+  await expect(nav.locator('[aria-current="location"]')).toHaveCount(1);
+});
+
 test('the nav Save submits the form and creates the category', async ({ page }) => {
   const name = `Nav Save ${Date.now()}`;
   await page.goto('/category/new');

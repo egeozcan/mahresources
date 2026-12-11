@@ -140,7 +140,7 @@ test('a draft section renders statically, against the entity chosen at Generate,
   await expect(page.locator('input[name="CustomHeader"]')).toHaveValue('');
 });
 
-test('a draft opens its first three changed sections, and only the first with an issue when one has one', async ({ page, apiClient }) => {
+test('a draft opens its first changed section, and every section with an issue', async ({ page, apiClient }) => {
   const { cat } = await categoryWithGroup(apiClient, 'Draft Open');
   const pair = (name: string) => ({ [name]: `<p>${name}</p>`, [`${name}CSS`]: '' });
   const slots = { ...pair('CustomHeader'), ...pair('CustomSidebar'), ...pair('CustomSummary'), ...pair('CustomAvatar'), ...pair('CustomHoverCard') };
@@ -149,7 +149,7 @@ test('a draft opens its first three changed sections, and only the first with an
   await generate(page);
   const open = () => page.locator('[data-testid^="template-bundle-section-details-"]').evaluateAll((els) =>
     els.filter((el) => (el as HTMLDetailsElement).open).map((el) => el.getAttribute('data-testid')!.replace('template-bundle-section-details-', '')));
-  await expect.poll(open).toEqual(['CustomHeader', 'CustomSidebar', 'CustomSummary']);
+  await expect.poll(open).toEqual(['CustomHeader']);
   // The Apply at the end of a long list.
   await expect(page.getByTestId('template-bundle-apply-end')).toBeVisible();
 
@@ -157,11 +157,11 @@ test('a draft opens its first three changed sections, and only the first with an
   await page.unroute('**/v1/category/generateTemplate');
   await stubBundle(page, { slots, slotIssues: { CustomAvatar: [{ severity: 'warning', message: 'Avatar is too wide.' }] } });
   await generate(page);
-  await expect.poll(open).toEqual(['CustomAvatar']);
+  await expect.poll(open).toEqual(['CustomHeader', 'CustomAvatar']);
   await expect(page.getByTestId('template-bundle-section-review-CustomAvatar').getByText('Avatar is too wide.')).toBeVisible();
 });
 
-test('on a narrow screen a draft opens only its first changed section', async ({ page, apiClient }) => {
+test('on a narrow screen a draft also opens only its first changed section', async ({ page, apiClient }) => {
   await page.setViewportSize({ width: 600, height: 900 });
   const { cat } = await categoryWithGroup(apiClient, 'Draft Narrow');
   await stubBundle(page, { slots: { CustomHeader: '<p>h</p>', CustomHeaderCSS: '', CustomSidebar: '<p>s</p>', CustomSidebarCSS: '' } });
@@ -182,4 +182,55 @@ test('an unchanged section is one line, and Shared CSS alone shows its code with
   const shared = page.getByTestId('template-bundle-section-review-CustomCSS');
   await expect(shared).toContainText('Shared CSS styles every slot; their previews show it after Apply.');
   await expect(shared.locator('iframe')).toHaveCount(0);
+});
+
+test('the review bar stays in view while the sections scroll, and a draft frame starts short with a Taller toggle', async ({ page, apiClient }) => {
+  const { cat } = await categoryWithGroup(apiClient, 'Draft Bar');
+  const pair = (name: string) => ({ [name]: `<p>${name}</p>`, [`${name}CSS`]: '' });
+  await stubBundle(page, { slots: { ...pair('CustomHeader'), ...pair('CustomSidebar'), ...pair('CustomSummary'), ...pair('CustomAvatar') } });
+  await page.goto(`/category/edit?id=${cat.ID}`);
+  await generate(page);
+
+  const bar = page.getByTestId('template-bundle-review-bar');
+  await expect(bar).toHaveCSS('position', 'sticky');
+  expect(await bar.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  // Scroll the last section into view: the Apply button is still on screen, below the site header.
+  await page.getByTestId('template-bundle-section-review-CustomAvatar').scrollIntoViewIfNeeded();
+  await page.getByTestId('template-bundle-apply-end').scrollIntoViewIfNeeded();
+  const apply = page.getByTestId('template-bundle-apply');
+  await expect(apply).toBeInViewport();
+  const headerBottom = await page.locator('.header').evaluate((el) => el.getBoundingClientRect().bottom);
+  expect((await apply.boundingBox())!.y).toBeGreaterThanOrEqual(headerBottom - 1);
+
+  // The static frame is about 8rem until the reader asks for more.
+  await page.getByTestId('template-bundle-section-details-CustomHeader').scrollIntoViewIfNeeded();
+  const frame = page.getByTestId('template-bundle-draft-preview-CustomHeader').locator('iframe');
+  const toggle = page.getByTestId('template-bundle-draft-taller-CustomHeader');
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(8);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveText(/^Taller/);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveText(/^Shorter/);
+  expect(Math.round((await frame.boundingBox())!.height / rem)).toBe(16);
+});
+
+test('sections are summarised tersely, and the status line sits above the review', async ({ page, apiClient }) => {
+  const { cat } = await categoryWithGroup(apiClient, 'Draft Words');
+  await stubBundle(page, { slots: { CustomHeader: '<p>a</p>\n<p>b</p>', CustomHeaderCSS: '.a{}\n.b{}\n.c{}\n.d{}' } });
+  await page.goto(`/category/edit?id=${cat.ID}`);
+  await generate(page);
+  await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toHaveText('2 lines');
+  await expect(page.getByTestId('template-bundle-summary-row-CustomHeaderCSS')).toHaveText('· CSS 4 lines');
+  const status = page.getByTestId('template-bundle-status');
+  await expect(status).toHaveText(/^Generated 2 slots\./);
+  await expect(status).toHaveAttribute('role', 'status');
+  await expect(status).toHaveClass(/text-sm/);
+  const above = await page.evaluate(() => {
+    const st = document.querySelector('[data-testid="template-bundle-status"]')!;
+    const rv = document.querySelector('[data-testid="template-bundle-review"]')!;
+    return !!(st.compareDocumentPosition(rv) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(above).toBe(true);
 });

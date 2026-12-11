@@ -43,8 +43,7 @@
 
         <div class="text-sm text-stone-600">
             <p>HTML templates rendered in specific slots of detail and list views for resources in this category.</p>
-            <p class="mt-1">Each slot below renders against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource — except the two list slots, which render against the category itself. Leave a slot empty to keep the built-in appearance.</p>
-            <p id="editor-tab-help" class="mt-1">In a code editor, Tab indents. Press Escape, then Tab, to leave it.</p>
+            <p class="mt-1">Each slot below renders against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource, except the two list slots, which render against the category itself. Leave a slot empty to keep the built-in appearance.</p>
             <button type="button"
                     @click="showTemplateDocs = !showTemplateDocs"
                     class="mt-1 text-sm text-amber-700 hover:text-amber-900 font-mono flex items-center gap-1 cursor-pointer"
@@ -55,17 +54,17 @@
                 </svg>
                 Reference
             </button>
+        </div>
+
+        <div x-show="showTemplateDocs" x-collapse id="rc-template-docs-panel"
+             class="text-sm text-stone-600 bg-white border border-stone-200 rounded-md p-4 space-y-3 font-sans">
             {% if docsLinksEnabled %}
-            <div class="mt-1 flex flex-wrap gap-3 text-xs">
+            <div class="flex flex-wrap gap-3 text-sm" data-testid="template-docs-links">
                 <a href="{{ docsURL("features/custom-templates") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Custom templates docs</a>
                 <a href="{{ docsURL("features/shortcodes") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Shortcodes docs</a>
                 <a href="{{ docsURL("features/meta-schemas") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Meta schemas docs</a>
             </div>
             {% endif %}
-        </div>
-
-        <div x-show="showTemplateDocs" x-collapse id="rc-template-docs-panel"
-             class="text-sm text-stone-600 bg-white border border-stone-200 rounded-md p-4 space-y-3 font-sans">
             <div>
                 <h3 class="font-semibold text-stone-700">Shortcodes</h3>
                 <p class="text-xs text-stone-600 mt-1">Type <code class="bg-stone-100 px-1 rounded">[</code> in any template editor for autocomplete; hover a shortcode for its full attribute list.</p>
@@ -431,7 +430,8 @@
         {% include "/partials/form/templatePreviewContext.tpl" %}
         {% include "/partials/form/templateBundleGenerate.tpl" with carrier="resourceCategory" %}
         <div class="space-y-1" x-data="templateSlotGroups" data-testid="template-slot-groups">
-            <div class="flex flex-wrap items-center gap-2 mt-6">
+            <p id="editor-tab-help" class="mt-6 text-sm text-stone-600">In a code editor, Tab indents. Press Escape, then Tab, to leave it.</p>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
                 <button type="button" @click="expandAll()" class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Expand all</button>
                 <button type="button" @click="collapseAll()" class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Collapse all</button>
                 <p class="sr-only" role="status" data-testid="template-slots-status" x-text="status"></p>

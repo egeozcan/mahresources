@@ -77,13 +77,66 @@ test('a run in flight asks before leaving', async ({ page }) => {
   release();
 });
 
-test('Save with a pending draft asks too, since saving drops the draft', async ({ page }) => {
+// Saving with a draft waiting asks in the app's own dialog, not the browser's
+// leave prompt: a confirmed Save is then one submission like any other, so a
+// second press while it is on its way cannot post the form again.
+test('Save with a pending draft asks first, and a confirmed Save posts once', async ({ page }) => {
+  let posts = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await stubBundle(page);
+  await page.route('**/v1/category', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    await held;
+    await route.continue();
+  });
+  let leavePrompts = 0;
+  page.on('dialog', async (dialog) => { if (dialog.type() === 'beforeunload') leavePrompts++; await dialog.dismiss(); });
   await page.goto('/category/new');
   await page.locator('#template-editor-form input[name="name"]').fill(`Guard ${Date.now()}`);
   await startGeneration(page);
   await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
-  expect(await promptsOnLeave(page, () => page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click())).toBe(true);
+
+  const formSave = page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true });
+  const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'not applied' });
+  await formSave.click();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: 'Keep reviewing' }).click();
+  await expect(confirm).toBeHidden();
+  expect(posts).toBe(0);
+
+  await formSave.click();
+  await confirm.getByRole('button', { name: 'Save without it' }).click({ noWaitAfter: true });
+  await expect.poll(() => posts).toBe(1);
+  await page.getByTestId('template-editor-nav').getByRole('button', { name: 'Save', exact: true }).click({ noWaitAfter: true }).catch(() => {});
+  await page.waitForTimeout(300);
+  expect(posts).toBe(1);
+  expect(leavePrompts).toBe(0);
+  release();
+});
+
+// A save the reader stops (the browser's Stop) leaves the page where it was; the
+// form takes a new submission once the lock lapses instead of staying dead.
+test('a stopped save does not leave Save dead', async ({ page }) => {
+  await page.clock.install();
+  let posts = 0;
+  await page.route('**/v1/category', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    // The reader stops the first one: an aborted navigation leaves the page as it was.
+    if (posts === 1) return route.abort('aborted');
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>saved</p>' });
+  });
+  await page.goto('/category/new');
+  await page.locator('#template-editor-form input[name="name"]').fill(`Guard Stop ${Date.now()}`);
+  const formSave = page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true });
+  await formSave.click({ noWaitAfter: true });
+  await expect.poll(() => posts).toBe(1);
+  await expect(page).toHaveURL(/\/category\/new/);
+  await page.clock.fastForward(20_000);
+  await formSave.click({ noWaitAfter: true });
+  await expect.poll(() => posts).toBe(2);
 });
 
 test('a failed save focuses the error banner', async ({ page }) => {

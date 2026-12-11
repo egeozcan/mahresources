@@ -57,6 +57,8 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     // A Refresh pressed after an error stays shown while it holds focus, so a
     // retry that clears the error does not hide the focused button.
     keepRefresh: false,
+    // The frame is short by default; its content cannot always be measured (sandbox="" has no script), so the reader asks for more.
+    tall: false,
     // Shortcode components the static render could not draw (tabs, lazy, calendar …).
     componentCount: 0,
     incomplete: false,

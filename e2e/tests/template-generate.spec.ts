@@ -1343,9 +1343,9 @@ test.describe('Draft before/after summary and the end of a run', () => {
     await expect(review).toHaveAttribute('data-outcome', 'ready', { timeout: 10000 });
     const summary = page.getByTestId('template-bundle-summary');
     await expect(summary).toContainText('2 slots change, 1 unchanged');
-    await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toContainText('New: 1 line');
-    await expect(page.getByTestId('template-bundle-summary-row-CustomHeaderCSS')).toContainText('No change');
-    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toContainText('New: 1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toHaveText('1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomHeaderCSS')).toContainText('CSS unchanged');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toHaveText('1 line');
   });
 
   test('a run that ends out of sight shows a notice that leads to the draft', async ({ page }) => {
@@ -1397,7 +1397,7 @@ test.describe('Draft before/after summary and the end of a run', () => {
     const summary = page.getByTestId('template-bundle-summary');
     await expect(summary).toContainText('1 slot changes, 1 not applied');
     await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toContainText('Not applied');
-    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toContainText('New: 1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toHaveText('1 line');
   });
 
   test('a failure out of sight leads to the error message', async ({ page }) => {

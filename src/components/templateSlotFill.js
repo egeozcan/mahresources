@@ -21,10 +21,18 @@ export function joinNames(names) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-// The sentence a fill leaves in its status line.
-export function fillSentence(labels) {
-  if (!labels.length) return '';
-  return `Filled ${joinNames(labels)}. Press Save to keep ${labels.length === 1 ? 'it' : 'them'}.`;
+// The sentence a fill leaves in its status line. A slot the fill emptied is
+// named too: an import that clears an authored Header must not pass in silence,
+// since Save would then persist the deletion.
+export function fillSentence(labels, clearedLabels = []) {
+  if (!labels.length && !clearedLabels.length) return '';
+  const parts = [];
+  if (labels.length) parts.push(`Filled ${joinNames(labels)}.`);
+  if (clearedLabels.length) parts.push(`Cleared ${joinNames(clearedLabels)}.`);
+  const count = labels.length + clearedLabels.length;
+  const keep = clearedLabels.length ? (count === 1 ? 'this change' : 'these changes') : (count === 1 ? 'it' : 'them');
+  parts.push(`Press Save to keep ${keep}.`);
+  return parts.join(' ');
 }
 
 // The clusters of the page, in page order.
@@ -43,13 +51,27 @@ export function writtenClusters(fields, root = thePage()) {
   return pageClusters(root).filter((el) => slots.has(el.getAttribute('data-template-cluster') || ''));
 }
 
-// reportFill opens the first `limit` clusters the fields were written to and
-// returns their names, in page order, with the sentence that names them all.
-export function reportFill(fields, { root = thePage(), limit = FILL_OPEN_LIMIT } = {}) {
-  const clusters = writtenClusters(fields, root);
-  clusters.slice(0, limit).forEach((el) => { el.open = true; });
-  const labels = clusters.map((el) => el.getAttribute('data-template-label') || el.getAttribute('data-template-cluster') || '');
-  return { labels, sentence: fillSentence(labels) };
+const labelOf = (el) => el.getAttribute('data-template-label') || el.getAttribute('data-template-cluster') || '';
+
+// The fields, among those about to be written, that hold text now and will be
+// empty after the write. Call it before writing.
+export function clearedFields(fields, current, next) {
+  return fields.filter((field) => String(current(field) || '').trim() !== '' && String(next(field) || '').trim() === '');
+}
+
+// reportFill opens the first `limit` clusters the fields were written to or
+// emptied in, in page order, and returns the names with the sentence that names
+// them all. A cluster both written and emptied (its template set, its CSS
+// cleared) counts as filled.
+export function reportFill(fields, { root = thePage(), limit = FILL_OPEN_LIMIT, cleared = [] } = {}) {
+  const filledClusters = writtenClusters(fields, root);
+  const filledSet = new Set(filledClusters);
+  const clearedClusters = writtenClusters(cleared, root).filter((el) => !filledSet.has(el));
+  const touched = new Set([...filledClusters, ...clearedClusters]);
+  pageClusters(root).filter((el) => touched.has(el)).slice(0, limit).forEach((el) => { el.open = true; });
+  const labels = filledClusters.map(labelOf);
+  const clearedLabels = clearedClusters.map(labelOf);
+  return { labels, clearedLabels, sentence: fillSentence(labels, clearedLabels) };
 }
 
 // The sections a whole-template request can name, grouped for the picker by the

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest';
-import { fillSentence, groupSections, joinNames, reportFill, slotOfField, writtenClusters } from './templateSlotFill.js';
+import { clearedFields, fillSentence, groupSections, joinNames, reportFill, slotOfField, writtenClusters } from './templateSlotFill.js';
 
 afterEach(() => { document.body.innerHTML = ''; });
 
@@ -76,5 +76,40 @@ describe('groupSections', () => {
     ]);
     expect(groups.map((g) => g.name)).toEqual(['Detail page', 'Cards and previews']);
     expect(groups[0].sections.map((s) => s.field)).toEqual(['CustomHeader', 'CustomSidebar']);
+  });
+});
+
+describe('cleared slots', () => {
+  const slots: [string, string][] = [
+    ['CustomHeader', 'Header'],
+    ['CustomSidebar', 'Sidebar'],
+    ['CustomSummary', 'Summary'],
+  ];
+
+  it('finds the fields that hold text now and will be empty after the write', () => {
+    const now: Record<string, string> = { CustomHeader: '<h1>x</h1>', CustomHeaderCSS: '  ', CustomSummary: 'a' };
+    const next: Record<string, string> = { CustomHeader: '', CustomHeaderCSS: '', CustomSummary: 'b' };
+    expect(clearedFields(['CustomHeader', 'CustomHeaderCSS', 'CustomSummary', 'CustomSidebar'], (f) => now[f], (f) => next[f])).toEqual(['CustomHeader']);
+  });
+
+  it('names and opens a slot the fill emptied, after the filled ones in page order', () => {
+    page(slots);
+    const { labels, clearedLabels, sentence } = reportFill(['CustomSummary'], { cleared: ['CustomHeader'] });
+    expect(labels).toEqual(['Summary']);
+    expect(clearedLabels).toEqual(['Header']);
+    expect(sentence).toBe('Filled Summary. Cleared Header. Press Save to keep these changes.');
+    const open = Array.from(document.querySelectorAll<HTMLDetailsElement>('details')).filter((d) => d.open).map((d) => d.dataset.templateCluster);
+    expect(open).toEqual(['CustomHeader', 'CustomSummary']);
+  });
+
+  it('counts a cluster whose template was written and CSS emptied as filled only', () => {
+    page(slots);
+    const { labels, clearedLabels } = reportFill(['CustomHeader'], { cleared: ['CustomHeaderCSS'] });
+    expect(labels).toEqual(['Header']);
+    expect(clearedLabels).toEqual([]);
+  });
+
+  it('says so when a fill only clears', () => {
+    expect(fillSentence([], ['Header'])).toBe('Cleared Header. Press Save to keep this change.');
   });
 });
