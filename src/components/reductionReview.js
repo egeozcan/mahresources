@@ -256,6 +256,14 @@ function keptFacts(card) {
   };
 }
 
+/**
+ * Whether focus has nowhere to be: on the body, or on an element a refresh
+ * removed or hid. Focus the reviewer moved to anything still on screen is theirs.
+ */
+function focusLost(el) {
+  return !el || el === document.body || !el.isConnected || el.getClientRects().length === 0;
+}
+
 function cardFocus() {
   const region = document.querySelector(CLUSTERS);
   const active = document.activeElement;
@@ -274,8 +282,7 @@ function cardFocus() {
  */
 function restoreCardFocus(before) {
   const region = document.querySelector(CLUSTERS);
-  const active = document.activeElement;
-  if (!before || !region || (active && active !== document.body)) return;
+  if (!before || !region || !focusLost(document.activeElement)) return;
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
   const target = same || list[Math.min(Math.max(before.index, 0), list.length - 1)];
@@ -650,7 +657,8 @@ export function registerReductionReviewStore(Alpine) {
         if (this._returnToMore) {
           this._returnToMore = false;
           const more = document.querySelector('[data-testid="reduction-more"]');
-          if (more && more.getClientRects().length > 0) more.focus();
+          // Unless the reviewer has moved on while the request ran (Skip to Apply)
+          if (more && more.getClientRects().length > 0 && focusLost(document.activeElement)) more.focus();
         }
       }
     },
@@ -1350,6 +1358,9 @@ export function registerReductionReviewStore(Alpine) {
         history.replaceState(history.state, '', adopted.pathname + adopted.search);
       }
 
+      // After Alpine has applied the new counts, which can hide what has focus
+      // (the apply bar once nothing is left open)
+      await Alpine.nextTick();
       restoreCardFocus(before);
     },
   });

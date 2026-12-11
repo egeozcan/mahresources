@@ -50,6 +50,7 @@
         {# from the keyboard too: the region takes focus, and a Copy button #}
         {# reached by Tab is scrolled fully in (compareView.revealInRegion). #}
         <div class="compare-meta-table-wrap" role="region" aria-label="Metadata" tabindex="0"
+             @pointerdown="pointerHeld = true" @pointerup.window="pointerHeld = false" @pointercancel.window="pointerHeld = false"
              @focusin="revealInRegion($el, $event.target)">
             <table class="compare-meta-table">
                 <thead>

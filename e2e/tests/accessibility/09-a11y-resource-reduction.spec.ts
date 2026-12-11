@@ -242,24 +242,28 @@ test.describe('Resource Reduction accessibility', () => {
     await page.goto(`/reduction?id=${id}`);
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    let refreshed = false;
     await page.route(/\/reduction\?id=/, async (route) => {
       if (route.request().resourceType() !== 'fetch') return route.fallback();
       await held;
       await route.fallback();
-      refreshed = true;
     });
-    await page.getByTestId('cluster-approve').first().click();
-    await expect(page.getByTestId('reduction-apply')).toBeDisabled();
-    await page.getByTestId('reduction-skip-apply').focus();
-    await page.keyboard.press('Enter');
+    const approve = page.getByTestId('cluster-approve').first();
+    await expect(approve).toHaveAttribute('aria-pressed', 'true');
     const bar = page.getByTestId('reduction-apply-bar');
-    await expect(bar).toBeFocused();
-    release();
-    await expect.poll(() => refreshed).toBe(true);
-    await expect(page.getByTestId('reduction-apply')).toBeDisabled();
+    try {
+      await approve.click();
+      await expect(page.getByTestId('reduction-apply')).toBeDisabled();
+      await page.getByTestId('reduction-skip-apply').focus();
+      await page.keyboard.press('Enter');
+      await expect(bar).toBeFocused();
+    } finally {
+      release();
+    }
+    // The refreshed card is in: its toggle is rendered unpressed by the server
+    await expect(approve).toHaveAttribute('aria-pressed', 'false');
     await page.waitForTimeout(300);
     await expect(bar).toBeFocused();
+    await page.unrouteAll({ behavior: 'wait' });
   });
 
   test('the approval toggle is named "Approve" in both states (WCAG 2.5.3)', async ({ page, apiClient, request, baseURL }) => {

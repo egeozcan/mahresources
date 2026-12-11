@@ -4,6 +4,8 @@
  */
 export function compareView(initialState) {
   return {
+    // A pointer is pressed on the metadata region (revealInRegion)
+    pointerHeld: false,
     r1: initialState.r1,
     v1: initialState.v1,
     r2: initialState.r2,
@@ -100,17 +102,21 @@ export function compareView(initialState) {
      * scroll region. Chromium's own focus scroll leaves a control that is
      * already partly in view where it is, half clipped. Only the region
      * scrolls, never the page, and only for keyboard focus: a mouse focuses
-     * on mousedown, and moving the target then would lose the click.
+     * on mousedown, and moving the target then would lose the click. A pointer
+     * press is ruled out on its own (pointerHeld), since some browsers can be
+     * set to draw a focus ring on mouse focus too.
      *
      * @param {HTMLElement} region - the scroll container
      * @param {Element} target - the element that took focus
      */
     revealInRegion(region, target) {
-      if (target === region || !target.matches(':focus-visible')) return;
+      if (target === region || this.pointerHeld || !target.matches(':focus-visible')) return;
       const box = region.getBoundingClientRect();
       const left = box.left + region.clientLeft;
       const right = left + region.clientWidth;
       const rect = target.getBoundingClientRect();
+      // Wider than the region and already spanning it: nothing more would show
+      if (rect.left < left && rect.right > right) return;
       if (rect.right > right) region.scrollLeft += Math.min(rect.right - right, rect.left - left);
       else if (rect.left < left) region.scrollLeft -= left - rect.left;
     },

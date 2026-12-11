@@ -228,9 +228,24 @@ test.describe.serial('comparing three to six images', () => {
     // Polled: the browser may still be scrolling the focused button into view
     await expect.poll(() => copies.last().evaluate((button) => {
       const r = button.getBoundingClientRect();
-      const box = button.closest('[role="region"]')!.getBoundingClientRect();
-      return r.left >= box.left - 1 && r.right <= box.right + 1;
+      const reg = button.closest('[role="region"]') as HTMLElement;
+      const left = reg.getBoundingClientRect().left + reg.clientLeft;
+      return r.left >= left - 1 && r.right <= left + reg.clientWidth + 1;
     })).toBe(true);
+
+    // A mouse press on a half-clipped Copy button leaves the region where it
+    // is: scrolling it on mousedown would move the button from under the click
+    const pressAt = await copies.nth(1).evaluate((button) => {
+      const reg = button.closest('[role="region"]') as HTMLElement;
+      reg.scrollLeft = 0;
+      const right = reg.getBoundingClientRect().left + reg.clientLeft + reg.clientWidth;
+      reg.scrollLeft += button.getBoundingClientRect().left - right + 15;
+      const r = button.getBoundingClientRect();
+      return { x: r.left + 5, y: r.top + r.height / 2, scrollLeft: reg.scrollLeft };
+    });
+    await page.mouse.click(pressAt.x, pressAt.y);
+    await expect(copies.nth(1)).toBeFocused();
+    expect(await scrollLeft()).toBe(pressAt.scrollLeft);
 
     await page.locator(`${HOST} [data-mode="difference"]`).click();
     const stat = page.locator('.compare-stat', { hasText: 'Changed pixels' });
