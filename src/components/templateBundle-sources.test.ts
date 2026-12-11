@@ -126,6 +126,8 @@ describe('finding 154 — a clobber is confirmed, and only when there is somethi
       editors[name] = value;
     };
     b.setSectionConfig = () => {};
+    // No DOM here: the editors are the map above, already "mounted".
+    b.editorsReady = async () => true;
     return b;
   }
 

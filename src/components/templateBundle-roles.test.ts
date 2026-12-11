@@ -90,3 +90,31 @@ describe('schemaIsEmpty', () => {
     expect(schemaIsEmpty(text)).toBe(empty);
   });
 });
+
+// A preset, copy or import applied while CodeMirror is still loading used to
+// write only the hidden input; the editor then mounted from the value it read
+// before the write and the next keystroke replaced the preset.
+describe('applyBundle waits for the code editors', () => {
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  it('writes nothing until every editor it fills has mounted, then writes through the view', async () => {
+    document.body.innerHTML = '<div x-data><input type="hidden" name="CustomHeader" value=""><div x-ref="editorContainer"></div></div>';
+    const container = document.querySelector('[x-ref="editorContainer"]') as HTMLElement & { _cmReady?: Promise<unknown>; _cmView?: unknown };
+    const writes: string[] = [];
+    let mount!: () => void;
+    container._cmReady = new Promise((resolve) => {
+      mount = () => {
+        container._cmView = { state: { doc: { length: 0 } }, dispatch: (tr: { changes: { insert: string } }) => writes.push(tr.changes.insert) };
+        resolve(container._cmView);
+      };
+    });
+    const tb = templateBundle({ carrier: 'category' }) as Bundle;
+    const applying = tb.applyBundle({ carrier: 'category', slots: { header: '<h1>Preset</h1>' } });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(writes).toEqual([]);
+    expect((document.querySelector('[name="CustomHeader"]') as HTMLInputElement).value).toBe('');
+    mount();
+    expect(await applying).toBe(true);
+    expect(writes).toEqual(['<h1>Preset</h1>']);
+  });
+});
