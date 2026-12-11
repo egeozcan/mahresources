@@ -221,6 +221,16 @@ func (ctx *MahresourcesContext) GetTemplateRevision(carrierType string, carrierI
 	if err != nil {
 		return nil, err
 	}
+	return &contracts.TemplateRevisionDetail{
+		TemplateRevisionSummary: summarizeTemplateRevision(rev),
+		Snapshot:                snap,
+		Editor:                  templateEditorPayload(carrierType, snap),
+	}, nil
+}
+
+// templateEditorPayload is a snapshot as the edit form must be loaded with it:
+// missing keys as empty, and SectionConfig as the Go resolver's output.
+func templateEditorPayload(carrierType string, snap models.TemplateSnapshot) map[string]any {
 	editor := map[string]any{}
 	for _, f := range models.TemplateFields(carrierType) {
 		switch f.Kind {
@@ -234,18 +244,23 @@ func (ctx *MahresourcesContext) GetTemplateRevision(carrierType string, carrierI
 			editor[f.Name] = s
 		}
 	}
-	return &contracts.TemplateRevisionDetail{
-		TemplateRevisionSummary: summarizeTemplateRevision(rev),
-		Snapshot:                snap,
-		Editor:                  editor,
-	}, nil
+	return editor
 }
 
 // DiffTemplateRevisions diffs revision from against revision to, or against the
 // carrier's current state when to is nil. The server computes the diff and the
 // UI renders it.
 func (ctx *MahresourcesContext) DiffTemplateRevisions(carrierType string, carrierID uint, from uint, to *uint) (*contracts.TemplateRevisionDiff, error) {
-	return ctx.diffTemplateRevisions(carrierType, carrierID, from, to, func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error) {
+	return ctx.diffTemplateRevisions(carrierType, carrierID, from, to, false, func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error) {
+		return models.DiffTemplateSnapshots(carrierType, fromSnap, toSnap), nil
+	})
+}
+
+// DiffTemplateRevisionsWithEditors is DiffTemplateRevisions plus both compared
+// states in their editor form, so the History page can render a changed slot
+// as each side had it.
+func (ctx *MahresourcesContext) DiffTemplateRevisionsWithEditors(carrierType string, carrierID uint, from uint, to *uint) (*contracts.TemplateRevisionDiff, error) {
+	return ctx.diffTemplateRevisions(carrierType, carrierID, from, to, true, func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error) {
 		return models.DiffTemplateSnapshots(carrierType, fromSnap, toSnap), nil
 	})
 }
@@ -257,12 +272,12 @@ func (ctx *MahresourcesContext) DiffTemplateRevisionsContext(reqCtx context.Cont
 	if err := reqCtx.Err(); err != nil {
 		return nil, err
 	}
-	return ctx.diffTemplateRevisions(carrierType, carrierID, from, to, func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error) {
+	return ctx.diffTemplateRevisions(carrierType, carrierID, from, to, false, func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error) {
 		return models.DiffTemplateSnapshotsBounded(reqCtx, carrierType, fromSnap, toSnap)
 	})
 }
 
-func (ctx *MahresourcesContext) diffTemplateRevisions(carrierType string, carrierID uint, from uint, to *uint, diff func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error)) (*contracts.TemplateRevisionDiff, error) {
+func (ctx *MahresourcesContext) diffTemplateRevisions(carrierType string, carrierID uint, from uint, to *uint, withEditors bool, diff func(fromSnap, toSnap models.TemplateSnapshot) ([]models.SlotDiff, error)) (*contracts.TemplateRevisionDiff, error) {
 	if err := ctx.requireTemplateCarrierEdit(carrierType, "diffing template revisions"); err != nil {
 		return nil, err
 	}
@@ -292,13 +307,18 @@ func (ctx *MahresourcesContext) diffTemplateRevisions(carrierType string, carrie
 	if err != nil {
 		return nil, err
 	}
-	return &contracts.TemplateRevisionDiff{
+	out := &contracts.TemplateRevisionDiff{
 		CarrierType: carrierType,
 		CarrierID:   carrierID,
 		FromNumber:  from,
 		ToNumber:    to,
 		Slots:       slots,
-	}, nil
+	}
+	if withEditors {
+		out.FromEditor = templateEditorPayload(carrierType, fromSnap)
+		out.ToEditor = templateEditorPayload(carrierType, toSnap)
+	}
+	return out, nil
 }
 
 // LabelTemplateRevision sets, changes or clears a revision's label, the only

@@ -13,7 +13,7 @@
         </button>
     </div>
     <p id="tp-entity-hint-{{ tpEntityType }}" class="text-xs text-stone-600">
-        Each template below ends with a live preview against this {{ tpEntityType }}. List header and footer previews render against this category itself. Previews run in an isolated sandbox, so interactive editors and API-backed widgets do not work in them.
+        {% if tpOnHistory %}Each changed template below renders against this {{ tpEntityType }}, once as each compared side had it, with that side's CSS. List header and footer renders use this category itself. Renders run in an isolated sandbox, so interactive editors and API-backed widgets do not work in them.{% else %}Each template below ends with a live preview against this {{ tpEntityType }}. List header and footer previews render against this category itself. Previews run in an isolated sandbox, so interactive editors and API-backed widgets do not work in them.{% endif %}
     </p>
     {# WS6 finding 29: when the category has no members, the preview borrows an entity from outside it. Say so: the sample does not carry this category's meta. #}
     <p x-show="usingUnscopedSample" class="text-xs text-amber-900 font-mono px-2 py-1 bg-amber-50">

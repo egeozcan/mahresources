@@ -58,6 +58,8 @@ test.describe('Template Revisions history', () => {
     // Revision 1 against the current state: the header changed, the sidebar appeared.
     await page.getByTestId('revision-compare-1').click();
     await expect(page.getByTestId('revision-diff-heading')).toBeFocused();
+    // The status region stays in the accessibility tree while empty, so its first text is announced.
+    await expect(page.getByTestId('revisions-status')).toHaveText('Showing 2 changed slots.');
     await expect(page.getByTestId('revision-diff-slot-CustomHeader')).toBeVisible();
     await expect(page.getByTestId('revision-diff-slot-CustomSidebar')).toBeVisible();
     await expect(page.getByTestId('revision-diff-slot-CustomSummary')).toHaveCount(0);
@@ -549,5 +551,57 @@ test.describe('Template Revisions history', () => {
     await page.waitForFunction(() => (window as unknown as { __heldDone?: boolean }).__heldDone === true);
     await expect(page.getByTestId('revision-diff-heading')).toContainText('#1 to revision #3');
     await expect(page.getByTestId('revision-diff-slot-CustomSidebar')).toBeVisible();
+  });
+
+  test('the compare renders each changed slot as each side had it, with that side\'s CSS', async ({ page, apiClient }) => {
+    const name = `Rev Render ${Date.now()}`;
+    const cat = await apiClient.createCategory(name);
+    await apiClient.createGroup({ name: `${name} member`, categoryId: cat.ID });
+    await postForm(page, '/v1/category', {
+      ID: String(cat.ID),
+      name,
+      CustomHeader: '<p class="rv">header one</p>',
+      CustomHeaderCSS: '.rv { color: rgb(200, 0, 0); }',
+    });
+    await postForm(page, '/v1/category', {
+      ID: String(cat.ID),
+      name,
+      CustomHeader: '<p class="rv">header two</p>',
+      CustomHeaderCSS: '.rv { color: rgb(0, 0, 200); }',
+    });
+    await postForm(page, '/v1/category', {
+      ID: String(cat.ID),
+      name,
+      CustomHeader: '<p class="rv">header two</p>',
+      CustomHeaderCSS: '.rv { color: rgb(0, 0, 200); }',
+      MetaSchema: '{"type":"object"}',
+    });
+
+    await page.goto(`/category/revisions?id=${cat.ID}`);
+    await page.getByTestId('revision-compare-2').click();
+    // Renders are lazy: each one starts when it scrolls into view.
+    await page.getByTestId('revision-renders-CustomHeader').scrollIntoViewIfNeeded();
+
+    const fromFrame = page.frameLocator('[data-testid="revision-render-from-CustomHeader"] iframe');
+    const toFrame = page.frameLocator('[data-testid="revision-render-to-CustomHeader"] iframe');
+    await expect(fromFrame.locator('p.rv')).toHaveText('header one');
+    await expect(toFrame.locator('p.rv')).toHaveText('header two');
+    await expect(fromFrame.locator('p.rv')).toHaveCSS('color', 'rgb(200, 0, 0)');
+    await expect(toFrame.locator('p.rv')).toHaveCSS('color', 'rgb(0, 0, 200)');
+    await expect(page.getByTestId('revision-render-to-CustomHeader').getByRole('heading')).toHaveText('Current state');
+    // A schema has no markup to render.
+    await expect(page.getByTestId('revision-diff-slot-MetaSchema')).toBeVisible();
+    await expect(page.getByTestId('revision-renders-MetaSchema')).toHaveCount(0);
+
+    // A new pair of sides renders afresh: #2 against #3 shows #3's state on the right.
+    await page.getByTestId('revision-to').selectOption('3');
+    await expect(page.getByTestId('revision-render-to-CustomHeader').getByRole('heading')).toHaveText('Revision #3');
+    await page.getByTestId('revision-renders-CustomHeader').scrollIntoViewIfNeeded();
+    await expect(toFrame.locator('p.rv')).toHaveText('header two');
+    // #3 against #4: only the schema changed, so nothing renders.
+    await page.getByTestId('revision-from').selectOption('3');
+    await page.getByTestId('revision-to').selectOption('4');
+    await expect(page.getByTestId('revision-diff-slot-MetaSchema')).toBeVisible();
+    await expect(page.locator('[data-testid^="revision-renders-"]')).toHaveCount(0);
   });
 });

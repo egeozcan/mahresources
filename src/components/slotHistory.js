@@ -340,6 +340,8 @@ export function slotHistory({ apiPrefix = '', carrierId = 0, entityType = 'group
       const seq = ++this._previewSeq;
       this._previewAbort?.abort();
       this._previewAbort = null;
+      // The request this call retired may have been the one rendering.
+      this.previewLoading = false;
       const detail = this.detail;
       if (!detail || this.isCssSlot() || !this.previewPath) return;
       const session = this._session;

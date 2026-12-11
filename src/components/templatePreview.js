@@ -225,7 +225,8 @@ export function templatePreviewContext({ entityType = 'group', categoryId = null
     },
 
     refreshAll() {
-      this.$root.closest('form')?.dispatchEvent(new CustomEvent(REFRESH_ALL_EVENT));
+      // The History page has no form; its previews listen on the document.
+      (this.$root.closest('form') || document).dispatchEvent(new CustomEvent(REFRESH_ALL_EVENT));
     },
   };
   return /** @type {typeof component & TemplatePreviewContextMagics} */ (component);

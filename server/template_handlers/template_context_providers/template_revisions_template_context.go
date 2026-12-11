@@ -21,8 +21,8 @@ func TemplateRevisionsContextProvider(carrierType string) func(TemplateRevisions
 			}
 
 			var (
-				name, noun, pagePrefix, apiPrefix string
-				err                               error
+				name, noun, pagePrefix, apiPrefix, entityType string
+				err                                           error
 			)
 			switch carrierType {
 			case models.TemplateCarrierCategory:
@@ -30,19 +30,19 @@ func TemplateRevisionsContextProvider(carrierType string) func(TemplateRevisions
 				if c, err = context.GetCategory(query.ID); err == nil {
 					name = c.Name
 				}
-				noun, pagePrefix, apiPrefix = "Category", "/category", "/v1/category"
+				noun, pagePrefix, apiPrefix, entityType = "Category", "/category", "/v1/category", "group"
 			case models.TemplateCarrierResourceCategory:
 				var c *models.ResourceCategory
 				if c, err = context.GetResourceCategory(query.ID); err == nil {
 					name = c.Name
 				}
-				noun, pagePrefix, apiPrefix = "Resource Category", "/resourceCategory", "/v1/resourceCategory"
+				noun, pagePrefix, apiPrefix, entityType = "Resource Category", "/resourceCategory", "/v1/resourceCategory", "resource"
 			case models.TemplateCarrierNoteType:
 				var n *models.NoteType
 				if n, err = context.GetNoteType(query.ID); err == nil {
 					name = n.Name
 				}
-				noun, pagePrefix, apiPrefix = "Note Type", "/noteType", "/v1/noteType"
+				noun, pagePrefix, apiPrefix, entityType = "Note Type", "/noteType", "/v1/noteType", "note"
 			}
 			if err != nil {
 				return addErrContext(err, baseContext)
@@ -57,9 +57,11 @@ func TemplateRevisionsContextProvider(carrierType string) func(TemplateRevisions
 				"carrierName":  name,
 				"carrierID":    query.ID,
 				"apiPrefix":    apiPrefix,
-				"displayUrl":   pagePrefix + "?id=" + id,
-				"editUrl":      pagePrefix + "/edit?id=" + id,
-				"prefix":       noun,
+				// The compare renders each changed slot against an entity of this type.
+				"previewEntityType": entityType,
+				"displayUrl":        pagePrefix + "?id=" + id,
+				"editUrl":           pagePrefix + "/edit?id=" + id,
+				"prefix":            noun,
 			}.Update(baseContext)
 		}
 	}

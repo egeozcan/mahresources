@@ -2,7 +2,7 @@
 
 {% block body %}
 <div class="space-y-8"
-     x-data="templateRevisions({ carrierType: '{{ carrierType }}', id: {{ carrierID }}, apiPrefix: '{{ apiPrefix }}', editUrl: '{{ editUrl|escapejs }}' })"
+     x-data="templateRevisions({ carrierType: '{{ carrierType }}', id: {{ carrierID }}, apiPrefix: '{{ apiPrefix }}', editUrl: '{{ editUrl|escapejs }}', entityType: '{{ previewEntityType }}' })"
      data-testid="template-revisions">
     <p class="flex flex-wrap gap-4 text-sm">
         <a href="{{ displayUrl }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-600">Back to {{ carrierNoun|lower }} {{ carrierName }}</a>
@@ -11,7 +11,8 @@
     <p class="text-sm text-stone-600">Every save that changes a template, schema or section layout records a revision. Loading a revision fills the edit form without saving, so you can review it first.</p>
 
     <p id="label-edit-reason" class="sr-only">Save or cancel the open label first.</p>
-    <p role="status" data-testid="revisions-status" class="text-sm text-stone-700 empty:hidden" x-text="status"></p>
+    {# empty:sr-only, not empty:hidden: a region shown in the same tick as its text is often not announced. sr-only keeps it in the accessibility tree and out of the layout. #}
+    <p role="status" data-testid="revisions-status" class="text-sm text-stone-700 empty:sr-only" x-text="status"></p>
 
     <section aria-labelledby="revisions-heading" class="space-y-3">
         <h2 id="revisions-heading" class="text-lg font-semibold font-mono text-stone-900">Revisions</h2>
@@ -70,7 +71,7 @@
                             <td class="px-2 py-2">
                                 <div class="flex flex-wrap gap-2">
                                     <button type="button" @click="compareWithCurrent(rev.number)"
-                                            :aria-label="'Compare revision ' + rev.number + ' with the current state'"
+                                            :aria-label="'Compare with current: revision ' + rev.number"
                                             :data-testid="'revision-compare-' + rev.number"
                                             class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded-md hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Compare with current</button>
                                     <button type="button" @click="startLabelEdit(rev)" :disabled="savingLabel || (editingLabel !== null && editingLabel !== rev.number)"
@@ -79,7 +80,7 @@
                                             :data-label-button="rev.number" :data-testid="'revision-label-edit-' + rev.number"
                                             class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded-md hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 disabled:opacity-40 cursor-pointer">Edit label</button>
                                     <a :href="loadWholeUrl(rev.number)"
-                                       :aria-label="'Load revision ' + rev.number + ' into the editor'"
+                                       :aria-label="'Load into editor: revision ' + rev.number"
                                        :data-testid="'revision-load-' + rev.number"
                                        class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-white bg-amber-700 border border-transparent rounded-md hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">Load into editor</a>
                                 </div>
@@ -124,6 +125,11 @@
             </div>
         </fieldset>
 
+        {# The entity the changed slots' renders use, shared with the edit form's previews. #}
+        {% with tpEntityType=previewEntityType tpGeneratePath="" tpCarrierId=carrierID tpOnHistory=true %}
+            {% include "/partials/form/templatePreviewContext.tpl" %}
+        {% endwith %}
+
         <p x-show="diffError" x-text="diffError" role="alert" class="border-l-4 border-t-4 border-red-700 bg-red-50 p-3 text-sm text-red-900"></p>
         <p x-show="!from" class="text-sm text-stone-600">Choose a revision above, or press Compare with current on a row. Slots that did not change are hidden.</p>
         <p x-show="diff && diff.slots.length === 0" data-testid="revision-diff-empty" class="text-sm text-stone-600">These two states have no differences.</p>
@@ -142,11 +148,11 @@
                                     Include its CSS
                                 </label>
                                 <a :href="loadSlotUrl(diff.from, slot.slot, slot.hasCss)" :data-testid="'revision-slot-load-from-' + slot.slot"
-                                   :aria-label="'Load ' + slot.slot + ' from revision ' + diff.from + ' into the editor'"
+                                   :aria-label="'Load from #' + diff.from + ': ' + slot.slot + ' into the editor'"
                                    class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-white bg-amber-700 border border-transparent rounded-md hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600"
                                    x-text="'Load from #' + diff.from"></a>
                                 <a x-show="diff.to" :href="loadSlotUrl(diff.to || 0, slot.slot, slot.hasCss)" :data-testid="'revision-slot-load-to-' + slot.slot"
-                                   :aria-label="'Load ' + slot.slot + ' from revision ' + diff.to + ' into the editor'"
+                                   :aria-label="'Load from #' + diff.to + ': ' + slot.slot + ' into the editor'"
                                    class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-white bg-amber-700 border border-transparent rounded-md hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600"
                                    x-text="'Load from #' + diff.to"></a>
                             </div>
@@ -207,6 +213,18 @@
                                                 </template>
                                             </tbody>
                                         </table>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                        <template x-if="slot.renders">
+                            <div class="space-y-2">
+                                <h4 class="text-sm font-mono font-medium text-stone-700">Rendered</h4>
+                                {# Keyed by the diff, so a new pair of sides rebuilds only the renders (their fields are read once, at init); the rest of the section keeps its elements and focus. #}
+                                <template x-for="seq in [diff.seq]" :key="seq">
+                                    <div class="grid gap-3 md:grid-cols-2" :data-testid="'revision-renders-' + slot.slot">
+                                        {% include "/partials/revisionRender.tpl" with side="from" %}
+                                        {% include "/partials/revisionRender.tpl" with side="to" %}
                                     </div>
                                 </template>
                             </div>

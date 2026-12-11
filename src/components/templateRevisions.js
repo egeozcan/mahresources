@@ -2,7 +2,11 @@
 // Note Type. It lists the carrier's Template Revisions, diffs any two (or one
 // against the current state) and edits labels. The server computes the diff;
 // this only lays the hunks out. "Load into editor" is a plain link to the edit
-// form, which reads ?loadRevision= (see templateBundle.js).
+// form, which reads ?loadRevision= (see templateBundle.js). Each changed
+// template slot also renders as each compared side had it (slotPreview.js, fed
+// the side's fields instead of a form's).
+
+import { CSS_SLOT, slotsForEntityType } from './templatePreviewRender.js';
 
 // Equal runs longer than this are folded to CONTEXT lines on each side of a change.
 // Longest label the server accepts, in characters.
@@ -78,12 +82,21 @@ export function sideBySideRows(hunks) {
   return foldEqualRuns(rows);
 }
 
-export function templateRevisions({ carrierType, id, apiPrefix, editUrl } = {}) {
+export function templateRevisions({ carrierType, id, apiPrefix, editUrl, entityType = 'group' } = {}) {
+  // Slots with a render of their own: every markup slot this carrier's
+  // entities show. The CSS fields style them and render nothing themselves.
+  const renderable = new Set(
+    slotsForEntityType(entityType)
+      .map((s) => s.name)
+      .filter((name) => name !== CSS_SLOT && !name.endsWith('CSS')),
+  );
   return {
     carrierType,
     id,
     apiPrefix,
     editUrl,
+    entityType,
+    previewPath: `${apiPrefix}/previewTemplate`,
     root: null,
 
     revisions: [],
@@ -101,6 +114,9 @@ export function templateRevisions({ carrierType, id, apiPrefix, editUrl } = {}) 
     layout: 'unified',
     cssChoice: {},
     _diffRequest: 0,
+    // Bumped per installed diff. It keys each slot's render panes, so they are
+    // built anew with the new sides' fields rather than reused.
+    _diffSeq: 0,
 
     editingLabel: null,
     labelDraft: '',
@@ -184,7 +200,7 @@ export function templateRevisions({ carrierType, id, apiPrefix, editUrl } = {}) 
       const requestId = ++this._diffRequest;
       this.diffLoading = true;
       this.diffError = '';
-      const params = { from: String(this.from) };
+      const params = { from: String(this.from), editors: '1' };
       if (this.to) params.to = String(this.to);
       let prepared = null;
       let failure = '';
@@ -212,13 +228,21 @@ export function templateRevisions({ carrierType, id, apiPrefix, editUrl } = {}) 
       const slots = (data.slots || []).map((slot) => ({
         slot: slot.slot,
         hasCss: slotHasCss(slot.slot),
+        renders: renderable.has(slot.slot),
         fields: (slot.fields || []).map((field) => ({
           field: field.field,
           unified: unifiedRows(field.hunks || []),
           sideBySide: sideBySideRows(field.hunks || []),
         })),
       }));
-      return { from: data.from, to: data.to || null, slots };
+      return {
+        seq: ++this._diffSeq,
+        from: data.from,
+        to: data.to || null,
+        fromEditor: data.fromEditor || {},
+        toEditor: data.toEditor || {},
+        slots,
+      };
     },
 
     focusDiffHeading() {

@@ -45,6 +45,11 @@ type TemplateRevisionDiff struct {
 	FromNumber  uint              `json:"from"`
 	ToNumber    *uint             `json:"to,omitempty"`
 	Slots       []models.SlotDiff `json:"slots"`
+	// FromEditor and ToEditor are the two compared states in the Editor form
+	// of TemplateRevisionDetail. Only DiffTemplateRevisionsWithEditors fills
+	// them; the History page renders each changed slot from them.
+	FromEditor map[string]any `json:"fromEditor,omitempty"`
+	ToEditor   map[string]any `json:"toEditor,omitempty"`
 }
 
 // TemplateRevisionReader lists, fetches and diffs a carrier's revisions. Every
@@ -53,6 +58,9 @@ type TemplateRevisionReader interface {
 	ListTemplateRevisions(carrierType string, carrierID uint) ([]TemplateRevisionSummary, error)
 	GetTemplateRevision(carrierType string, carrierID uint, number uint) (*TemplateRevisionDetail, error)
 	DiffTemplateRevisions(carrierType string, carrierID uint, from uint, to *uint) (*TemplateRevisionDiff, error)
+	// DiffTemplateRevisionsWithEditors is DiffTemplateRevisions with both
+	// compared states attached, read in the same pass as the diff.
+	DiffTemplateRevisionsWithEditors(carrierType string, carrierID uint, from uint, to *uint) (*TemplateRevisionDiff, error)
 }
 
 // TemplateRevisionWriter labels and restores revisions.

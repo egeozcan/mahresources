@@ -3235,6 +3235,9 @@ components:
                     type: string
                 from:
                     type: integer
+                fromEditor:
+                    additionalProperties: {}
+                    type: object
                 slots:
                     items:
                         $ref: '#/components/schemas/SlotDiffPartial'
@@ -3242,6 +3245,9 @@ components:
                 to:
                     nullable: true
                     type: integer
+                toEditor:
+                    additionalProperties: {}
+                    type: object
             type: object
         TemplateRevisionLabelRequest:
             properties:
@@ -4792,6 +4798,13 @@ paths:
                   name: to
                   schema:
                     type: integer
+                - description: '`1` adds `fromEditor` and `toEditor`: both compared states in the `editor` form of a single revision.'
+                  in: query
+                  name: editors
+                  schema:
+                    enum:
+                        - "1"
+                    type: string
             responses:
                 "200":
                     content:
@@ -10712,6 +10725,13 @@ paths:
                   name: to
                   schema:
                     type: integer
+                - description: '`1` adds `fromEditor` and `toEditor`: both compared states in the `editor` form of a single revision.'
+                  in: query
+                  name: editors
+                  schema:
+                    enum:
+                        - "1"
+                    type: string
             responses:
                 "200":
                     content:
@@ -13798,6 +13818,13 @@ paths:
                   name: to
                   schema:
                     type: integer
+                - description: '`1` adds `fromEditor` and `toEditor`: both compared states in the `editor` form of a single revision.'
+                  in: query
+                  name: editors
+                  schema:
+                    enum:
+                        - "1"
+                    type: string
             responses:
                 "200":
                     content:

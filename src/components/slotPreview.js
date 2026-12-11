@@ -33,13 +33,16 @@ const EDIT_DEBOUNCE_MS = 700;
  * @param {string} [options.slot] The slot this preview renders.
  * @param {string} [options.previewPath] Endpoint that renders one slot.
  * @param {number|string|null} [options.categoryId] The category/type being edited; null on the create form.
+ * @param {Record<string, unknown>|null} [options.fields] Fixed field values to render instead of the form's,
+ *   as the History page does for each side of a compare.
  */
-export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null } = {}) {
+export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null } = {}) {
   const component = {
     entityType,
     slot,
     previewPath,
     categoryId: categoryId || null,
+    fields,
     /** @type {number|string|null} */
     entityId: null,
     // False until the shared picker has settled on an entity (or on none).
@@ -63,6 +66,8 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     _form: null,
     /** @type {IntersectionObserver|null} */
     _observer: null,
+    /** @type {(() => void)|null} */
+    _onRefreshAll: null,
 
     init() {
       this._form = this.$root.closest('form');
@@ -77,7 +82,9 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
         const changed = /** @type {CustomEvent} */ (e).detail?.name;
         if (changed === this.slot || changed?.endsWith('CSS')) this.invalidate(true);
       });
-      this._form?.addEventListener(REFRESH_ALL_EVENT, () => this.invalidate(false));
+      // Off a form (the History page) the picker's Refresh all fires on the document.
+      this._onRefreshAll = () => this.invalidate(false);
+      (this._form || document).addEventListener(REFRESH_ALL_EVENT, this._onRefreshAll);
       if (typeof IntersectionObserver === 'function') {
         this._observer = new IntersectionObserver(
           (entries) => {
@@ -94,6 +101,7 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     },
 
     destroy() {
+      if (!this._form) document.removeEventListener(REFRESH_ALL_EVENT, this._onRefreshAll);
       this._observer?.disconnect();
       this._abort?.abort();
       if (this._timer) clearTimeout(this._timer);
@@ -121,6 +129,7 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     },
 
     _readField(name) {
+      if (this.fields) return String(this.fields[name] ?? '');
       if (!this._form) return '';
       const input = this._form.querySelector(`input[name="${name}"]`);
       return input ? input.value : '';

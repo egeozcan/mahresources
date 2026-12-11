@@ -88,7 +88,11 @@ func GetTemplateRevisionDiffHandler(carrierType string, ctx contracts.TemplateRe
 			v := uint(n)
 			to = &v
 		}
-		diff, err := effectiveCtx.DiffTemplateRevisions(carrierType, id, from, to)
+		diffFn := effectiveCtx.DiffTemplateRevisions
+		if request.URL.Query().Get("editors") == "1" {
+			diffFn = effectiveCtx.DiffTemplateRevisionsWithEditors
+		}
+		diff, err := diffFn(carrierType, id, from, to)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return

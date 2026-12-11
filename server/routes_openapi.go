@@ -4058,6 +4058,7 @@ func registerTemplateRevisionRoutes(r *openapi.Registry) {
 		diff.ExtraQueryParams = []openapi.QueryParam{
 			{Name: "from", Type: "integer", Required: true, Description: "Revision number on the left side."},
 			{Name: "to", Type: "integer", Description: "Revision number on the right side; omit for the carrier's current state."},
+			{Name: "editors", Type: "string", Enum: []string{"1"}, Description: "`1` adds `fromEditor` and `toEditor`: both compared states in the `editor` form of a single revision."},
 		}
 		register(diff)
 
