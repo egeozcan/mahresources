@@ -9,12 +9,12 @@
              data-testid="template-bundle-review" aria-labelledby="tb-review-heading">
         {# One line from 640px up (the sample name truncates), so its height matches the fixed scroll padding in index.css. Sticky below the site header (2.25rem tall, z-40) from 640px up, so Apply stays reachable while the sections scroll; on a narrow screen it would wrap and take too much of the height. index.css widens scroll-padding while it is on the page, so focus never lands under it. #}
         <div class="sm:sticky sm:top-10 sm:z-30 -mx-3 -mt-3 px-3 py-2 bg-white border-b border-stone-200 rounded-t-md flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2" data-testid="template-bundle-review-bar">
-            <h4 id="tb-review-heading" class="text-sm font-semibold font-mono"
+            <h4 id="tb-review-heading" class="text-sm font-semibold font-mono sm:shrink-0 sm:whitespace-nowrap"
                 :class="draftOutcome() === 'ready' ? 'text-green-800' : 'text-amber-800'"
                 x-text="draftOutcome() === 'ready' ? 'Draft ready' : 'Draft needs review'"></h4>
             <span class="text-sm font-mono text-stone-600 mr-auto min-w-0 sm:truncate" data-testid="template-bundle-review-entity"
                   x-text="'Not applied yet' + (pendingDraft.entityLabel ? ' · previewed against ' + pendingDraft.entityLabel : '')">Not applied yet</span>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap sm:flex-nowrap sm:shrink-0 gap-2">
                 <button type="button" x-show="canApplyDraft()" @click="applyPendingDraft()" data-testid="template-bundle-apply"
                         class="inline-flex items-center px-3 py-1.5 text-sm font-mono font-medium text-white bg-amber-700 border border-transparent rounded-md hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Apply</button>
                 <button type="button" @click="discardPendingDraft()" data-testid="template-bundle-discard"

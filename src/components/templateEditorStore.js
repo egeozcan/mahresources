@@ -86,7 +86,10 @@ export function guardTemplateEditor(Alpine) {
     event.stopImmediatePropagation();
     if (asking) return Promise.resolve(false);
     asking = true;
-    const opener = submitterOf(event) || document.activeElement;
+    // The pressed Save, unless it cannot take focus back (the nav's Save inside
+    // a collapsed "On this page", named by an Enter in a field): then the field.
+    const submitter = submitterOf(event);
+    const opener = submitter && submitter.getClientRects().length ? submitter : document.activeElement;
     return askToConfirm(message, { ...options, opener }).finally(() => { asking = false; });
   };
   // Capture phase, ahead of every other submit handler, so a blocked press

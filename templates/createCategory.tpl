@@ -5,7 +5,7 @@
 {% block sidebarLabel %}On this page{% endblock %}
 
 {# Before the sidebar in the tab order: base.tpl renders this block ahead of the content grid. #}
-{% block skiplinks %}
+{% block topSkiplinks %}
 <nav aria-label="Skip links">
 <a href="#editor-details-h" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to the editor</a>
 </nav>

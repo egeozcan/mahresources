@@ -197,6 +197,20 @@ test('the review bar scrolls with the page on a narrow screen and never hides fo
   expect(top).toBeGreaterThanOrEqual(barBottom);
 });
 
+// One line from 640px up, whatever the title and sample name, so the fixed
+// scroll padding under it stays right.
+test('the review bar stays one line from 640px up with a long sample name', async ({ page, apiClient }) => {
+  const cat = await apiClient.createCategory(`Draft Long ${Date.now()}`);
+  await apiClient.createGroup({ name: `A very long sample group name that goes on and on ${Date.now()}`, categoryId: cat.ID, meta: JSON.stringify({ title: 't' }) });
+  await stubBundle(page, { valid: false, issues: [{ message: 'needs review' }], slots: { CustomHeader: '<p>h</p>', CustomHeaderCSS: '' } });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`/category/edit?id=${cat.ID}`);
+  await generate(page);
+  const bar = page.getByTestId('template-bundle-review-bar');
+  const height = await bar.evaluate((el) => el.getBoundingClientRect().height);
+  expect(height).toBeLessThan(60);
+});
+
 test('an unchanged section is one line, and Shared CSS alone shows its code with a note', async ({ page, apiClient }) => {
   const { cat } = await categoryWithGroup(apiClient, 'Draft Shared');
   await stubBundle(page, { slots: { CustomHeader: '', CustomHeaderCSS: '', CustomCSS: '.x{}' } });
