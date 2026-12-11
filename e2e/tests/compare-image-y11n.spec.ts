@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { png } from '../helpers/png';
+import { uniquifyBuffer } from '../helpers/unique-upload';
 
 /**
  * The image half of a Version Comparison is the <y11n-image-compare> component
@@ -355,14 +356,16 @@ test.describe.serial('compare page: y11n-image-compare integration', () => {
     const rename = await request.post(`${baseURL}/v1/resource/editName?id=${b.ID}`, { form: { name: renamed } });
     expect(rename.ok()).toBeTruthy();
     await page.evaluate(() => ((window as unknown as { __noReload: boolean }).__noReload = true));
-    await page.evaluate(() => {
-      const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'), (c) => c.charCodeAt(0));
+    // Unique bytes: the server dedupes uploads by hash, and other specs paste this PNG too
+    const pasted = uniquifyBuffer(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64')).toString('base64');
+    await page.evaluate((b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       const dt = new DataTransfer();
       dt.items.add(new File([bytes], `paste-${Date.now()}.png`, { type: 'image/png' }));
       const event = new Event('paste', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'clipboardData', { value: dt });
       window.dispatchEvent(event);
-    });
+    }, pasted);
     const modal = page.locator('[role="dialog"][aria-labelledby="paste-upload-title"]');
     await expect(modal).toBeVisible();
     await modal.locator('button:has-text("Upload")').click();

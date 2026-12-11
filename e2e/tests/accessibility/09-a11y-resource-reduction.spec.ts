@@ -234,6 +234,66 @@ test.describe('Resource Reduction accessibility', () => {
     await expect(page.getByTestId('reduction-apply-bar')).toBeFocused();
   });
 
+  test('a refresh that lands after focus moved on does not take focus back', async ({ page, apiClient, request, baseURL }) => {
+    // Approving refreshes the Clusters, and the refresh puts focus back on the
+    // card when it lost it. It took it back from the apply bar too, when Skip to
+    // Apply ran before the refresh landed. Hold the refresh to make that certain.
+    const id = await computedReduction(apiClient, request, baseURL!, `RR a11y late refresh ${Date.now()}`, 'sample-image-6.png');
+    await page.goto(`/reduction?id=${id}`);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/reduction\?id=/, async (route) => {
+      if (route.request().resourceType() !== 'fetch') return route.fallback();
+      await held;
+      await route.fallback();
+    });
+    const approve = page.getByTestId('cluster-approve').first();
+    await expect(approve).toHaveAttribute('aria-pressed', 'true');
+    const bar = page.getByTestId('reduction-apply-bar');
+    try {
+      await approve.click();
+      await expect(page.getByTestId('reduction-apply')).toBeDisabled();
+      await page.getByTestId('reduction-skip-apply').focus();
+      await page.keyboard.press('Enter');
+      await expect(bar).toBeFocused();
+    } finally {
+      release();
+    }
+    // The refreshed card is in (its toggle is rendered unpressed by the server),
+    // and the action has finished, focus restoration included (busy is cleared)
+    await expect(approve).toHaveAttribute('aria-pressed', 'false');
+    await expect(approve).toBeEnabled();
+    await page.waitForTimeout(300);
+    await expect(bar).toBeFocused();
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
+  test('a late refresh that hides the focused apply bar puts focus back on the Clusters', async ({ page, apiClient, request, baseURL }) => {
+    // Skipping the last open Cluster leaves nothing to apply, so the refresh
+    // hides the bar. Focus moved there meanwhile must not fall to the page.
+    const id = await computedReduction(apiClient, request, baseURL!, `RR a11y bar hides ${Date.now()}`, 'sample-image-7.png');
+    await page.goto(`/reduction?id=${id}`);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/reduction\?id=/, async (route) => {
+      if (route.request().resourceType() !== 'fetch') return route.fallback();
+      await held;
+      await route.fallback();
+    });
+    const bar = page.getByTestId('reduction-apply-bar');
+    try {
+      await page.getByTestId('cluster-skip').first().click();
+      await page.getByTestId('reduction-skip-apply').focus();
+      await page.keyboard.press('Enter');
+      await expect(bar).toBeFocused();
+    } finally {
+      release();
+    }
+    await expect(bar).toBeHidden();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#reduction-clusters'))).toBe(true);
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
   test('the approval toggle is named "Approve" in both states (WCAG 2.5.3)', async ({ page, apiClient, request, baseURL }) => {
     const id = await computedReduction(apiClient, request, baseURL!, `RR a11y approve name ${Date.now()}`, 'sample-image-4.png');
     await page.goto(`/reduction?id=${id}`);

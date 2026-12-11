@@ -10,6 +10,7 @@
  */
 import { test, expect } from '../fixtures/base.fixture';
 import type { Page, Request } from '@playwright/test';
+import { uniquifyBuffer } from '../helpers/unique-upload';
 
 const isDeferredPost = (r: Request) => r.url().includes('/v1/shortcodes/deferred') && r.method() === 'POST';
 
@@ -25,6 +26,7 @@ const HEADER = [
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 
 async function pasteImage(page: Page) {
+  // Unique bytes per paste: the server dedupes uploads by hash across specs
   await page.evaluate((b64) => {
     const binary = atob(b64);
     const bytes = new Uint8Array(binary.length);
@@ -34,7 +36,7 @@ async function pasteImage(page: Page) {
     const event = new Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', { value: dt });
     window.dispatchEvent(event);
-  }, TINY_PNG_B64);
+  }, uniquifyBuffer(Buffer.from(TINY_PNG_B64, 'base64')).toString('base64'));
 }
 
 test.describe('[tabs] shortcode', () => {

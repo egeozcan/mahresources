@@ -204,7 +204,9 @@ test.describe.serial('comparing three to six images', () => {
     await page.goto(`/resource/compare?${ids.map((id, i) => `r${i + 1}=${id}`).join('&')}`);
     await page.waitForURL(/v6=/);
     const region = page.getByRole('region', { name: 'Metadata' });
-    await region.focus();
+    // The region is a Tab stop of its own, right after the Metadata summary
+    await page.locator('summary', { hasText: 'Metadata' }).focus();
+    await page.keyboard.press('Tab');
     await expect(region).toBeFocused();
     const scrollLeft = () => region.evaluate((el) => el.scrollLeft);
     expect(await scrollLeft()).toBe(0);
@@ -212,7 +214,13 @@ test.describe.serial('comparing three to six images', () => {
     await expect.poll(scrollLeft, 'the arrow keys scroll the focused table').toBeGreaterThan(0);
     await page.keyboard.press('End');
     for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowRight');
-    // The last Copy button is reached with Tab, and focusing it brings it into the region's box
+    // Keyboard scrolling is animated. Let it reach the end before tabbing:
+    // frames still running after a Tab move the region on their own, and
+    // that is what once made this test pass or fail by timing.
+    await expect.poll(() => region.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBe(0);
+    // The last Copy button is reached with Tab, and focusing it brings it into
+    // the region's box. Chromium's own focus scroll leaves a control that is
+    // already partly in view where it is, so the region scrolls it in itself.
     const copies = region.locator('tr[data-meta-row="hash"] button');
     await expect(copies).toHaveCount(6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
@@ -220,9 +228,24 @@ test.describe.serial('comparing three to six images', () => {
     // Polled: the browser may still be scrolling the focused button into view
     await expect.poll(() => copies.last().evaluate((button) => {
       const r = button.getBoundingClientRect();
-      const box = button.closest('[role="region"]')!.getBoundingClientRect();
-      return r.left >= box.left - 1 && r.right <= box.right + 1;
+      const reg = button.closest('[role="region"]') as HTMLElement;
+      const left = reg.getBoundingClientRect().left + reg.clientLeft;
+      return r.left >= left - 1 && r.right <= left + reg.clientWidth + 1;
     })).toBe(true);
+
+    // A mouse press on a half-clipped Copy button leaves the region where it
+    // is: scrolling it on mousedown would move the button from under the click
+    const pressAt = await copies.nth(1).evaluate((button) => {
+      const reg = button.closest('[role="region"]') as HTMLElement;
+      reg.scrollLeft = 0;
+      const right = reg.getBoundingClientRect().left + reg.clientLeft + reg.clientWidth;
+      reg.scrollLeft += button.getBoundingClientRect().left - right + 15;
+      const r = button.getBoundingClientRect();
+      return { x: r.left + 5, y: r.top + r.height / 2, scrollLeft: reg.scrollLeft };
+    });
+    await page.mouse.click(pressAt.x, pressAt.y);
+    await expect(copies.nth(1)).toBeFocused();
+    expect(await scrollLeft()).toBe(pressAt.scrollLeft);
 
     await page.locator(`${HOST} [data-mode="difference"]`).click();
     const stat = page.locator('.compare-stat', { hasText: 'Changed pixels' });

@@ -87,6 +87,10 @@ test.describe('entity_ref param: fal.ai edit action', () => {
     const picker = page.locator('[aria-labelledby="entity-picker-title"]');
     await expect(picker).toBeVisible();
 
+    // The picker lists the oldest matches first, 50 to a page, and this
+    // worker's server holds every image earlier specs uploaded, so r2 is often
+    // past page 1. Search for it by name.
+    await picker.locator('input[placeholder="Search by name..."]').fill(`entity-ref-r2-${runId}`);
     // Select r2 by clicking its thumbnail (role=option with aria-label matching name).
     const r2Option = picker.locator(`[data-picker-id="${r2.ID}"]`).getByRole('checkbox');
     await expect(r2Option).toBeVisible({ timeout: 5000 });

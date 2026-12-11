@@ -116,8 +116,12 @@ test.describe('Hover-card previews', () => {
     await page.setViewportSize({ width: 420, height: 900 });
     await gotoList(page);
     const link = page.locator(`.card-title a[href="/group?id=${group.ID}"]`).first();
-    await link.scrollIntoViewIfNeeded();
     const title = link.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " card-title ")][1]');
+    // Scroll the title into view, not the link: the link is taller than the
+    // clamped title, so scrolling it in scrolls the title's own overflow too.
+    // That scroll's event arrives after the hover below, and the hover card
+    // closes on scroll, which cancelled the open every time on Linux.
+    await title.scrollIntoViewIfNeeded();
     const linkBox = await link.boundingBox();
     const titleBox = await title.boundingBox();
     // The premise: the link is far taller than the clamped title it sits in.

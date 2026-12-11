@@ -256,6 +256,14 @@ function keptFacts(card) {
   };
 }
 
+/**
+ * Whether focus has nowhere to be: on the body, or on an element a refresh
+ * removed or hid. Focus the reviewer moved to anything still on screen is theirs.
+ */
+function focusLost(el) {
+  return !el || el === document.body || !el.isConnected || el.getClientRects().length === 0;
+}
+
 function cardFocus() {
   const region = document.querySelector(CLUSTERS);
   const active = document.activeElement;
@@ -268,11 +276,22 @@ function cardFocus() {
 /**
  * After a refresh: a card that left the view (approved under an Approved filter,
  * skipped from Open) takes focus with it. Focus goes to the card that took its
- * place, or to the previous one at the end of the page.
+ * place, or to the previous one at the end of the page. Only lost focus is put
+ * back: focus the reviewer moved elsewhere while the refresh ran (Skip to Apply,
+ * Tab to the bar) stays where they put it, unless the refresh is hiding the bar
+ * or the Skip to Apply link it is on (barHiding).
  */
-function restoreCardFocus(before) {
+function restoreCardFocus(before, barHiding = false) {
   const region = document.querySelector(CLUSTERS);
-  if (!before || !region || region.contains(document.activeElement)) return;
+  const active = document.activeElement;
+  // The bar and its Skip to Apply link hide together
+  const hiding = barHiding && !!active?.closest?.('.reduction-bar, [data-apply-bar-part]');
+  if (!region || !(focusLost(active) || hiding)) return;
+  if (!before) {
+    // No card to go back to (the action started outside the Clusters)
+    if (hiding) document.getElementById('reduction-clusters')?.focus();
+    return;
+  }
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
   const target = same || list[Math.min(Math.max(before.index, 0), list.length - 1)];
@@ -647,7 +666,8 @@ export function registerReductionReviewStore(Alpine) {
         if (this._returnToMore) {
           this._returnToMore = false;
           const more = document.querySelector('[data-testid="reduction-more"]');
-          if (more && more.getClientRects().length > 0) more.focus();
+          // Unless the reviewer has moved on while the request ran (Skip to Apply)
+          if (more && more.getClientRects().length > 0 && focusLost(document.activeElement)) more.focus();
         }
       }
     },
@@ -1347,7 +1367,10 @@ export function registerReductionReviewStore(Alpine) {
         history.replaceState(history.state, '', adopted.pathname + adopted.search);
       }
 
-      restoreCardFocus(before);
+      // The new counts can hide the apply bar (nothing left open). Alpine hides
+      // it a frame later, but the state that hides it is known now, so focus in
+      // it is as good as lost already.
+      restoreCardFocus(before, !this.barShown);
     },
   });
 }

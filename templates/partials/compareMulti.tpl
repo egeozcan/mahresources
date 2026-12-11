@@ -47,8 +47,11 @@
     <details open class="mb-6">
         <summary class="cursor-pointer text-sm font-medium text-stone-600 mb-3 select-none font-mono">Metadata</summary>
         {# The page clips horizontal overflow, so six columns scroll here instead, #}
-        {# from the keyboard too: the region takes focus. #}
-        <div class="compare-meta-table-wrap" role="region" aria-label="Metadata" tabindex="0">
+        {# from the keyboard too: the region takes focus, and a Copy button #}
+        {# reached by Tab is scrolled fully in (compareView.revealInRegion). #}
+        <div class="compare-meta-table-wrap" role="region" aria-label="Metadata" tabindex="0"
+             @pointerdown="pointerHeld = true" @pointerup.window="pointerHeld = false" @pointercancel.window="pointerHeld = false" @blur.window="pointerHeld = false"
+             @focusin="revealInRegion($el, $event.target)">
             <table class="compare-meta-table">
                 <thead>
                     <tr>
