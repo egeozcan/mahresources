@@ -1,6 +1,7 @@
-<fieldset class="rounded-lg border border-stone-200 bg-stone-50/50 p-4 sm:p-6 space-y-4"
+<fieldset class="space-y-4"
          x-data="sectionConfigForm('{{ sectionConfigValue.String|escapejs }}', '{{ sectionConfigType }}')">
-    <legend class="text-base font-semibold font-mono text-stone-800 px-2">Section Visibility</legend>
+    {# The section's visible name is the h2 around this partial; the legend names the group for assistive tech. #}
+    <legend class="sr-only">Section Visibility</legend>
 
     <input type="hidden" name="SectionConfig" :value="JSON.stringify(config)">
 
@@ -15,7 +16,7 @@
 
     {# ── Main Content ── #}
     <div class="space-y-2">
-        <h2 class="text-sm font-semibold font-mono text-stone-700">Main Content</h2>
+        <h3 class="text-sm font-semibold font-mono text-stone-700">Main Content</h3>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <template x-if="type !== 'note'">
                 <label class="flex items-center gap-2 text-sm text-stone-700">
@@ -57,7 +58,7 @@
             {# Own Entities #}
             <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
                 <div class="flex items-center gap-3">
-                    <h2 class="text-sm font-semibold font-mono text-stone-700">Own Entities</h2>
+                    <h3 class="text-sm font-semibold font-mono text-stone-700">Own Entities</h3>
                     <select x-model="config.ownEntities.state" aria-label="Own Entities visibility"
                             class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
                         <option value="default">Default</option>
@@ -89,7 +90,7 @@
             {# Related Entities #}
             <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
                 <div class="flex items-center gap-3">
-                    <h2 class="text-sm font-semibold font-mono text-stone-700">Related Entities</h2>
+                    <h3 class="text-sm font-semibold font-mono text-stone-700">Related Entities</h3>
                     <select x-model="config.relatedEntities.state" aria-label="Related Entities visibility"
                             class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
                         <option value="default">Default</option>
@@ -121,7 +122,7 @@
             {# Relations #}
             <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
                 <div class="flex items-center gap-3">
-                    <h2 class="text-sm font-semibold font-mono text-stone-700">Relations</h2>
+                    <h3 class="text-sm font-semibold font-mono text-stone-700">Relations</h3>
                     <select x-model="config.relations.state" aria-label="Relations visibility"
                             class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
                         <option value="default">Default</option>
@@ -154,7 +155,7 @@
             {# Technical Details #}
             <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
                 <div class="flex items-center gap-3">
-                    <h2 class="text-sm font-semibold font-mono text-stone-700">Technical Details</h2>
+                    <h3 class="text-sm font-semibold font-mono text-stone-700">Technical Details</h3>
                     <select x-model="config.technicalDetails.state" aria-label="Technical Details visibility"
                             class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
                         <option value="default">Default</option>
@@ -167,7 +168,7 @@
 
             {# Associations #}
             <div class="space-y-2">
-                <h2 class="text-sm font-semibold font-mono text-stone-700">Associations</h2>
+                <h3 class="text-sm font-semibold font-mono text-stone-700">Associations</h3>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <label class="flex items-center gap-2 text-sm text-stone-700">
                         <input type="checkbox" x-model="config.notes"
@@ -202,7 +203,7 @@
     {# ── Note: Associations ── #}
     <template x-if="type === 'note'">
         <div class="space-y-2">
-            <h2 class="text-sm font-semibold font-mono text-stone-700">Associations</h2>
+            <h3 class="text-sm font-semibold font-mono text-stone-700">Associations</h3>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <label class="flex items-center gap-2 text-sm text-stone-700">
                     <input type="checkbox" x-model="config.groups"
@@ -220,7 +221,7 @@
 
     {# ── Sidebar ── #}
     <div class="space-y-2">
-        <h2 class="text-sm font-semibold font-mono text-stone-700">Sidebar</h2>
+        <h3 class="text-sm font-semibold font-mono text-stone-700">Sidebar</h3>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <label class="flex items-center gap-2 text-sm text-stone-700">
                 <input type="checkbox" x-model="config.tags"

@@ -36,6 +36,11 @@ type templatePreviewRequest struct {
 	// CustomListFooter, which render against the category, not a group/resource/note.
 	// CategoryID is then required and EntityID is ignored.
 	Carrier bool `json:"carrier" schema:"carrier"`
+	// Draft marks content nobody has read yet: a generated template under
+	// review before Apply. No plugin renderer is wired for it, so a plugin
+	// shortcode leaves the same "plugin unavailable" comment it leaves on any
+	// surface without plugins, and no plugin code runs for unreviewed text.
+	Draft bool `json:"draft" schema:"draft"`
 }
 
 type templatePreviewResponse struct {
@@ -102,6 +107,9 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		reqCtx = template_filters.WithAdjacentResolverFor(reqCtx, ctx)
 
 		renderer := previewPluginRenderer(reqCtx, ctx)
+		if req.Draft {
+			renderer = nil
+		}
 		executor := cappedQueryExecutor(template_filters.BuildQueryExecutor(ctx), previewMRQLLimitCap)
 
 		// [inspect] renders its context panel here and nowhere else. This is the

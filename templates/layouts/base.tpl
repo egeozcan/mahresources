@@ -48,6 +48,8 @@
 {# its contact-sheet layout before first paint. Overriders emit a leading space. #}
 <body class="site bg-stone-50{% block bodyClass %}{% endblock %}">
     <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to main content</a>
+    {# A page's own skip links that belong beside the layout's, ahead of the header (the template editors' "Skip to the editor"). #}
+    {% block topSkiplinks %}{% endblock %}
     {% plugin_slot "page_top" %}
     <header class="header flex items-center justify-between gap-2 px-2">
         {% include "/partials/menu.tpl" %}

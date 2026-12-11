@@ -52,6 +52,19 @@ func readRepoFile(t *testing.T, rel string) string {
 	return string(b)
 }
 
+// hasSlotEditor reports whether a create form offers an editor for field: a
+// hand-written editor input, or a slot cluster (templateSlotCluster.tpl), which
+// renders the template editor and, beside it, the CSS editor of the same slot.
+func hasSlotEditor(form, field string) bool {
+	if strings.Contains(form, `name="`+field+`"`) || strings.Contains(form, `slot="`+field+`"`) {
+		return true
+	}
+	if base := strings.TrimSuffix(field, "CSS"); base != field && base != "Custom" {
+		return strings.Contains(form, `slot="`+base+`"`)
+	}
+	return false
+}
+
 // TestEveryCustomSlotHasAnEditor fails when a carrier gains a Custom* field that
 // its create form does not offer an editor for — a field that can only ever be
 // set through the API.
@@ -59,10 +72,10 @@ func TestEveryCustomSlotHasAnEditor(t *testing.T) {
 	for _, c := range slotCarriers {
 		form := readRepoFile(t, filepath.Join("templates", c.form))
 		for _, field := range customSlotFields(c.model) {
-			if !strings.Contains(form, `name="`+field+`"`) {
+			if !hasSlotEditor(form, field) {
 				t.Errorf("%s: no editor input named %q", c.form, field)
 			}
-			if !strings.Contains(form, "value="+c.tplVar+"."+field+" ") {
+			if !strings.Contains(form, "value="+c.tplVar+"."+field+" ") && !strings.Contains(form, "cssValue="+c.tplVar+"."+field+" ") {
 				t.Errorf("%s: editor for %s does not bind %s.%s", c.form, field, c.tplVar, field)
 			}
 		}
@@ -135,7 +148,7 @@ func TestEveryCustomSlotIsRendered(t *testing.T) {
 			// The create forms mention every field; exclude them by requiring a
 			// mention that is not an editor input binding.
 			hits := strings.Count(all, "."+field)
-			editors := strings.Count(all, "value="+c.tplVar+"."+field+" ")
+			editors := strings.Count(all, "value="+c.tplVar+"."+field+" ") + strings.Count(all, "cssValue="+c.tplVar+"."+field+" ")
 			if hits-editors < 1 {
 				t.Errorf("%T.%s is never rendered: no template or JSON pre-render reads it", c.model, field)
 			}

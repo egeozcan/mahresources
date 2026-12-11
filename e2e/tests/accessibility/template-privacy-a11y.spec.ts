@@ -106,11 +106,15 @@ test.describe('Privacy mode accessibility', () => {
       await page.getByTestId(`run-record-${i}-CustomHeader`).locator('summary').first().click();
     }
     await expect.poll(() => page.getByTestId('run-transcript-CustomHeader').locator('span[title]:visible').count()).toBeGreaterThanOrEqual(200);
+    // axe's target-size rule counts whatever control the clicks above scrolled under the sticky
+    // top nav as "partially obscured"; from the top of the page nothing sits under it.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await checkA11y();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('run-record-text-0-CustomHeader')).toContainText(' = Real value number ');
     await expect.poll(() => page.getByTestId('run-transcript-CustomHeader').locator('span[title]:visible').count()).toBeGreaterThanOrEqual(200);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await checkA11y();
   });
 

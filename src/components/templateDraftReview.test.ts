@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedSince, changeSummary, diffRows, draftSegments, draftWarnings, lineDiff, notAppliedSummary } from './templateDraftReview.js';
+import { changedSince, changeSummary, diffRows, draftSegments, draftWarnings, lineDiff, notAppliedSummary, draftSections, sectionsOpenOnArrival } from './templateDraftReview.js';
 
 const flagged = (text: string, css = false) => draftSegments(text, css).filter(s => s.flagged).map(s => s.text);
 
@@ -90,5 +90,73 @@ describe('line diff of a draft field', () => {
 describe('a field Apply will not write', () => {
   it('is summarised as not applied, whatever the draft holds', () => {
     expect(notAppliedSummary('a\nb')).toMatchObject({ status: 'blocked', added: 0, removed: 0, text: 'Not applied' });
+  });
+});
+
+describe('draftSections', () => {
+  const label = (f: string) => f.replace(/^Custom/, '');
+  const draft = (over: Record<string, unknown> = {}) => ({
+    fields: ['CustomHeader', 'CustomHeaderCSS', 'CustomSummary', 'CustomSummaryCSS', 'CustomSidebar', 'CustomSidebarCSS', 'CustomCSS'],
+    summaries: {
+      CustomHeader: { status: 'changed', added: 3, removed: 1 },
+      CustomHeaderCSS: { status: 'new', added: 2, removed: 0 },
+      CustomSummary: { status: 'unchanged', added: 0, removed: 0 },
+      CustomSummaryCSS: { status: 'unchanged', added: 0, removed: 0 },
+      CustomSidebar: { status: 'blocked', added: 0, removed: 0 },
+      CustomSidebarCSS: { status: 'blocked', added: 0, removed: 0 },
+      CustomCSS: { status: 'changed', added: 1, removed: 0 },
+    },
+    blocked: ['CustomSidebar', 'CustomSidebarCSS'],
+    slotIssues: {},
+    ...over,
+  });
+
+  it('groups each template with its CSS, Shared CSS alone, in returned order', () => {
+    const sections = draftSections(draft(), label);
+    expect(sections.map((s) => [s.key, s.kind, s.fields])).toEqual([
+      ['CustomHeader', 'changed', ['CustomHeader', 'CustomHeaderCSS']],
+      ['CustomSummary', 'unchanged', ['CustomSummary', 'CustomSummaryCSS']],
+      ['CustomSidebar', 'blocked', ['CustomSidebar', 'CustomSidebarCSS']],
+      ['CustomCSS', 'changed', ['CustomCSS']],
+    ]);
+    expect(sections[0]).toMatchObject({ label: 'Header', added: 5, removed: 1, hasIssue: false, small: false });
+    expect(sections[1].small).toBe(true);
+  });
+
+  it('marks a section whose template or CSS carries an issue', () => {
+    const sections = draftSections(draft({ slotIssues: { CustomHeaderCSS: [{ severity: 'warning', message: 'x' }] } }), label);
+    expect(sections.find((s) => s.key === 'CustomHeader')?.hasIssue).toBe(true);
+  });
+});
+
+describe('changeSummary short text', () => {
+  it('reads as a bare count for new, a signed pair for changed, and No change for unchanged', () => {
+    expect(changeSummary('', 'a\nb\nc\nd\ne\nf').short).toBe('6 lines');
+    expect(changeSummary('', 'a').short).toBe('1 line');
+    expect(changeSummary('a\nb\nc\nd', 'a\nx\nc\ny\nz').short).toBe('+3 \u22122 lines');
+    expect(changeSummary('a\nb', 'a\nc').short).toBe('+1 \u22121 lines');
+    expect(changeSummary('a', 'a').short).toBe('No change');
+    expect(changeSummary('a\nb', '').short).toBe('Cleared');
+    expect(changeSummary('a', 'a\n').short).toBe('Whitespace only');
+    expect(notAppliedSummary('a').short).toBe('Not applied');
+  });
+});
+
+describe('sectionsOpenOnArrival', () => {
+  const s = (key: string, kind = 'changed', hasIssue = false) => ({ key, kind, hasIssue });
+
+  it('opens only the first changed section, wide or narrow', () => {
+    const list = [s('A', 'blocked'), s('B', 'unchanged'), s('C'), s('D'), s('E')];
+    expect(sectionsOpenOnArrival(list, true)).toEqual(['C']);
+    expect(sectionsOpenOnArrival(list, false)).toEqual(['C']);
+  });
+
+  it('also opens every section with an issue, in list order', () => {
+    expect(sectionsOpenOnArrival([s('A'), s('B'), s('C', 'changed', true), s('D', 'changed', true)], true)).toEqual(['A', 'C', 'D']);
+    expect(sectionsOpenOnArrival([s('A'), s('B', 'unchanged', true)], true)).toEqual(['A', 'B']);
+  });
+
+  it('opens nothing when nothing changes', () => {
+    expect(sectionsOpenOnArrival([s('A', 'unchanged'), s('B', 'blocked')], true)).toEqual([]);
   });
 });

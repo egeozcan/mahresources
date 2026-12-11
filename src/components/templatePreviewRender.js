@@ -161,7 +161,8 @@ export function renderErrorsFrom(html) {
 // /v1/account/settings from inside here, which is cross-origin from an opaque
 // origin and produced console errors per render. The host page already holds
 // those values, so it hands them over in the document instead.
-export function frameDocument(html, css, entity, slot) {
+export function frameDocument(html, css, entity, slot, { static: isStatic = false, origin = '' } = {}) {
+  if (isStatic) return staticFrameDocument(html, css, origin, slot);
   // Escape "<" inside the JSON so entity content containing "</script>" cannot
   // break out of the inline script block.
   const entityJson = JSON.stringify(entity ?? null).replace(/</g, '\\u003c');
@@ -185,6 +186,43 @@ ${html}
 </body></html>`;
 }
 
+// staticFrameDocument is the draft review's frame: a generated template shown
+// before anyone has applied it. The frame is sandbox="" and this document
+// carries no script. Its Content-Security-Policy is the first element of its
+// head, so it governs every request the markup and CSS below could make:
+// images only from the two thumbnail endpoints the live previews use, styles
+// and fonts only from /public/, nothing else. `html` has already been through
+// cleanDraftHtml, which removed every way the frame could navigate itself.
+// The CSS is the draft's own text, so a "</style" in it is escaped to keep it
+// inside its element.
+export function staticFrameDocument(html, css, origin = '', slot = '') {
+  const base = origin || (typeof location !== 'undefined' ? location.origin : '');
+  const policy = [
+    "default-src 'none'",
+    `style-src ${base}/public/ 'unsafe-inline'`,
+    `font-src ${base}/public/`,
+    `img-src ${base}/v1/resource/preview ${base}/v1/resource/view data:`,
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-src 'none'",
+  ].join('; ');
+  const safeCss = String(css || '').replace(/<\/(style)/gi, '<\\/$1');
+  return `<!doctype html><html><head>
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${base}/public/index.css">
+<link rel="stylesheet" href="${base}/public/tailwind.css">
+<link rel="stylesheet" href="${base}/public/jsonTable.css">
+<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}a{color:#92400e;text-decoration:underline;cursor:default;}</style>
+<style>${safeCss}</style>
+</head><body>
+<div${isPickerSlot(slot) ? ' class="entity-picker-result"' : ''}>
+${html}
+</div>
+</body></html>`;
+}
+
 // ensurePreviewStore returns the store the shared entity picker publishes and
 // every preview reads: the carrier, the chosen entity, and `entityGen`, bumped
 // on every entity change so a preview can watch one value. `ready` turns true
@@ -197,6 +235,7 @@ export function ensurePreviewStore() {
       entityType: '',
       categoryId: 0,
       entityId: 0,
+      entityLabel: '',
       generatePath: '',
       entityGen: 0,
       ready: false,

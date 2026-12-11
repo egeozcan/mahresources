@@ -33,7 +33,7 @@ async function revisionDetail(page: Page, prefix: string, id: number, n: number)
 }
 
 async function save(page: Page, displayPath: string) {
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForURL(new RegExp(`${displayPath}\\?id=`));
 }
 
@@ -267,7 +267,7 @@ test.describe('Template Revisions history', () => {
     await expect(page.getByRole('status').filter({ hasText: 'The form is locked until it arrives' }).first()).toBeAttached();
     // Typing and saving are both out of reach until the revision lands.
     await expect(page.locator('textarea[name="AutoDetectRules"]').click({ timeout: 700 })).rejects.toThrow();
-    await expect(page.getByRole('button', { name: 'Save', exact: true }).click({ timeout: 700 })).rejects.toThrow();
+    await expect(page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click({ timeout: 700 })).rejects.toThrow();
 
     release();
     await expect(page.getByTestId('revision-load-notice')).toContainText('Loaded revision #1');

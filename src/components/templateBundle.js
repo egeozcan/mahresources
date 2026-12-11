@@ -13,11 +13,12 @@
 // Slot key -> hidden-input field name on the form.
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
-import { changeSummary, diffRows, draftSegments, draftWarnings, notAppliedSummary } from './templateDraftReview.js';
+import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
 import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNotice.js';
 import { withheldFields } from './privacyLegend.js';
 import { afterDialogTeardown, returnFocusToGenerate, makeRedisclose, approvedFields, reviewDisclosure } from './generationDisclosure.js';
 import { runHost } from './templateRun.js';
+import { clearedFields, groupSections, joinNames, reportFill } from './templateSlotFill.js';
 
 // One map for all three carriers, not three. Carrier-specific slots (preview,
 // lightbox and cell are resource-only; ownEntities is group-only) are listed
@@ -153,10 +154,41 @@ function pairMembers(field) {
   return field.endsWith('CSS') ? [field.slice(0, -3)] : [`${field}CSS`];
 }
 
-export function templateBundle({ carrier } = {}) {
+// schemaIsEmpty says whether a Meta schema gives the generator any fields to
+// ground on: blank, or an object with no properties. JSON that does not parse
+// counts as not empty; the schema editor's own lint reports it.
+export function schemaIsEmpty(text) {
+  const source = (text || '').trim();
+  if (!source) return true;
+  let parsed;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const props = parsed.properties;
+  return props === undefined || (!!props && typeof props === 'object' && Object.keys(props).length === 0);
+}
+
+// One editor mounts this component twice: role 'reuse' on the reuse panel
+// (presets, copy, bundle file, revision loads and the revisionApplied entries
+// posted with Save) and role 'generate' on the generator in the Templates
+// section (prompt, sections, run, draft review). Every method exists in both;
+// the role only selects what init() starts. They share nothing but the
+// document: generation reads the form through getEditor, and Apply reports to
+// the reuse instance through the announceApplied document event.
+/**
+ * @param {{ carrier?: string, role?: 'reuse' | 'generate' }} [options]
+ */
+export function templateBundle({ carrier, role = 'reuse' } = {}) {
   return {
     ...runHost(),
     carrier,
+    role,
+    // Whether the Meta schema has no fields; the generator says so. Rechecked
+    // at init, when focus enters the generator, and when Generate is pressed.
+    schemaEmpty: false,
     carriers: CARRIERS,
     // sources[carrier] = array of full entity objects (from the list endpoint).
     sources: { category: [], resourceCategory: [], noteType: [] },
@@ -187,6 +219,13 @@ export function templateBundle({ carrier } = {}) {
     revisionNoticeKind: 'info',
     /** @type {HTMLDetailsElement|null} the panel; set in init() */
     _panel: null,
+    // Declared, not created on first use: the generate mount is nested in the
+    // Templates section's x-data, and Alpine writes an undeclared property to
+    // the outermost scope.
+    /** @type {HTMLElement|null} */
+    _busyRegion: null,
+    /** @type {IntersectionObserver|null} */
+    _schemaObserver: null,
     draftSegments,
     draftWarnings,
 
@@ -194,7 +233,25 @@ export function templateBundle({ carrier } = {}) {
       // The panel is a <details> closed on load. Captured here: $root and $el
       // inside a method resolve against the caller, not this component.
       this._panel = this.$root;
-      this.sections = this.sectionOptions();
+      if (this.role === 'generate') {
+        this.sections = this.sectionOptions();
+        this.refreshSchemaNotice();
+        // Rechecked as the block comes into view: a preset or the Visual Editor
+        // can fill the schema while the reader is elsewhere on the page.
+        if (typeof IntersectionObserver === 'function') {
+          this._schemaObserver = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) this.refreshSchemaNotice();
+          });
+          this._schemaObserver.observe(this.$root);
+        }
+        // The nav box and the leave guard live outside this component.
+        const shared = window.Alpine && window.Alpine.store('templateEditor');
+        if (shared) {
+          this.$watch('pendingDraft', (draft) => { shared.pending = !!draft; });
+          this.$watch('generating', (busy) => { shared.running = !!busy; });
+        }
+        return;
+      }
       document.addEventListener(REVISION_APPLIED_EVENT, (event) => this.recordApplied(event.detail.entry));
       document.addEventListener(REVISION_WRITE_EVENT, (event) => this.writeRevision(event.detail));
       this.loadRevisionFromUrl();
@@ -203,6 +260,7 @@ export function templateBundle({ carrier } = {}) {
 
     // Leaving the form ends a run in flight and closes this form's open review.
     destroy() {
+      this._schemaObserver?.disconnect();
       this.stopGeneration();
     },
 
@@ -216,7 +274,21 @@ export function templateBundle({ carrier } = {}) {
     sectionOptions() {
       return SECTION_FIELDS
         .filter((field) => document.querySelector(`[name="${field}"]`))
-        .map((field) => ({ field, label: sectionLabel(field) }));
+        .map((field) => ({
+          field,
+          label: sectionLabel(field),
+          // The group heading its cluster sits under, read from the page.
+          group: document.querySelector(`[data-template-cluster="${field}"]`)?.getAttribute('data-template-group') || '',
+        }));
+    },
+
+    // The sections as the picker lists them: under their group headings.
+    get sectionGroups() {
+      return groupSections(this.sections);
+    },
+
+    refreshSchemaNotice() {
+      this.schemaEmpty = schemaIsEmpty(this.getEditor('MetaSchema'));
     },
 
     notify(msg, kind = 'info') {
@@ -373,8 +445,19 @@ export function templateBundle({ carrier } = {}) {
     // applyBundle fills the form from a bundle. Slots and metaSchema always
     // apply; SectionConfig only applies when the source carrier matches (shapes
     // differ per carrier). Name/description are left untouched — this is a
-    // template aid, not a rename.
-    applyBundle(bundle) {
+    // template aid, not a rename. It waits for the code editors first: one
+    // still loading reads its hidden input when it starts and would mount over
+    // a write made meanwhile.
+    // Every editor a bundle fills has mounted. Asked before the overwrite
+    // confirmation too, so what it lists is what the editors hold, not a value
+    // a still-loading editor is about to replace.
+    async _bundleEditorsReady() {
+      if (await this.editorsReady([...Object.values(SLOT_FIELDS), 'MetaSchema'])) return true;
+      this.notify('The code editors did not finish loading, so nothing was filled. Reload the page to try again.', 'warn');
+      return false;
+    },
+
+    async applyBundle(bundle) {
       if (!bundle || typeof bundle !== 'object') {
         this.notify('Not a valid template bundle.', 'warn');
         return false;
@@ -383,19 +466,29 @@ export function templateBundle({ carrier } = {}) {
         this.notify(`Bundle schema version ${bundle.schemaVersion} is newer than supported (${BUNDLE_SCHEMA_VERSION}).`, 'warn');
         return false;
       }
+      if (!await this._bundleEditorsReady()) return false;
       const slots = bundle.slots || {};
+      const keyOf = Object.fromEntries(Object.entries(SLOT_FIELDS).map(([key, field]) => [field, key]));
+      const cleared = clearedFields(Object.values(SLOT_FIELDS), (field) => this.getEditor(field), (field) => slots[keyOf[field]]);
       for (const [key, field] of Object.entries(SLOT_FIELDS)) {
         this.setEditor(field, slots[key] || '');
       }
       this.setEditor('MetaSchema', bundle.metaSchema || '');
 
+      // The first three clusters it wrote open; the line names all of them.
+      const written = Object.entries(SLOT_FIELDS).filter(([key]) => String(slots[key] || '').trim() !== '').map(([, field]) => field);
+      const { sentence } = reportFill(written, { cleared });
+
       const sameCarrier = !bundle.carrier || bundle.carrier === this.carrier;
       if (sameCarrier) {
         this.setSectionConfig(bundle.sectionConfig || '');
-        this.notify('Filled the form from the selected template. Review, then save.', 'info');
+        this.notify(sentence || 'Filled the form from the selected template. Review, then save.', 'info');
       } else {
+        const skipped = 'Section config was skipped (shapes differ per carrier).';
         this.notify(
-          `Filled shared fields from a ${CARRIERS[bundle.carrier] ? CARRIERS[bundle.carrier].label : bundle.carrier} template. Section config was skipped (shapes differ per carrier).`,
+          sentence
+            ? `${sentence} ${skipped}`
+            : `Filled shared fields from a ${CARRIERS[bundle.carrier] ? CARRIERS[bundle.carrier].label : bundle.carrier} template. ${skipped}`,
           'warn',
         );
       }
@@ -452,8 +545,9 @@ export function templateBundle({ carrier } = {}) {
       }
       // Finding 154: copy clobbers exactly as hard as a preset does.
       const bundle = this.entityToBundle(obj, sourceCarrier);
+      if (!await this._bundleEditorsReady()) return;
       if (!await this.confirmOverwrite(`the template from "${obj.Name || 'the selected source'}"`, bundle)) return;
-      if (this.applyBundle(bundle)) this.recordApplied(`copied:${sourceCarrier}:${id}`);
+      if (await this.applyBundle(bundle)) this.recordApplied(`copied:${sourceCarrier}:${id}`);
     },
 
     // ---- Export ------------------------------------------------------------
@@ -489,8 +583,9 @@ export function templateBundle({ carrier } = {}) {
           return;
         }
         // Finding 154: import is the third path into applyBundle.
+        if (!await this._bundleEditorsReady()) return;
         if (!await this.confirmOverwrite(`the imported bundle "${file.name}"`, bundle)) return;
-        this.applyBundle(bundle);
+        await this.applyBundle(bundle);
       };
       reader.readAsText(file);
       // Reset so re-importing the same file fires change again.
@@ -531,6 +626,8 @@ export function templateBundle({ carrier } = {}) {
     // asked to load a revision, so it cannot be edited before this script runs.
     releaseServerLock() {
       const form = document.querySelector('form[data-revision-locked]');
+      const shared = window.Alpine && window.Alpine.store('templateEditor');
+      if (shared) shared.locked = false;
       if (form) {
         form.inert = false;
         form.removeAttribute('aria-busy');
@@ -546,6 +643,8 @@ export function templateBundle({ carrier } = {}) {
     setFormBusy(form, text) {
       if (!form) return;
       form.inert = !!text;
+      const shared = window.Alpine && window.Alpine.store('templateEditor');
+      if (shared) shared.locked = !!text;
       if (text) form.setAttribute('aria-busy', 'true');
       else this.releaseServerLock();
       if (!text) form.removeAttribute('aria-busy');
@@ -581,9 +680,13 @@ export function templateBundle({ carrier } = {}) {
           this.announceRevision(`Could not load ${what}: the code editors did not finish loading. Reload the page to try again.`, 'warn');
           return;
         }
+        const cleared = clearedFields(fields, (field) => this.getEditor(field), (field) => editor[field]);
         for (const field of fields) this.setRevisionField(field, editor[field]);
         this.recordApplied(slot ? `loaded:${number}:${slot}` : `loaded:${number}`);
-        this.announceRevision(`Loaded ${what}. Review the form, then save. Nothing is saved yet.`, 'info');
+        // The first three clusters it wrote open; the notice names all of them.
+        const { labels, clearedLabels } = reportFill(fields.filter((field) => typeof editor[field] === 'string' && editor[field].trim() !== ''), { cleared });
+        const named = (labels.length ? ` Filled ${joinNames(labels)}.` : '') + (clearedLabels.length ? ` Cleared ${joinNames(clearedLabels)}.` : '');
+        this.announceRevision(`Loaded ${what}.${named} Review the form, then save. Nothing is saved yet.`, 'info');
       } catch (err) {
         this.announceRevision(`Could not load ${what}: ${err.message || 'network error'}`, 'warn');
       } finally {
@@ -703,8 +806,9 @@ export function templateBundle({ carrier } = {}) {
       const preset = this.presets.find((p) => p.name === this.presetChoice);
       if (!preset) return;
       // Finding 154: this is the path the report reproduced on.
+      if (!await this._bundleEditorsReady()) return;
       if (!await this.confirmOverwrite(`the "${preset.name}" preset`, preset)) return;
-      if (this.applyBundle(preset)) this.recordApplied(`preset:${preset.name}`);
+      if (await this.applyBundle(preset)) this.recordApplied(`preset:${preset.name}`);
     },
 
     // ---- Whole-template generation -----------------------------------------
@@ -715,6 +819,7 @@ export function templateBundle({ carrier } = {}) {
     // generate route matches the carrier prefix (/v1/{carrier}/generateTemplate);
     // the sample entity comes from the shared templatePreview store.
     async generateBundle() {
+      this.refreshSchemaNotice();
       const prompt = (this.generationPrompt || '').trim();
       if (!prompt) {
         this.notify('Describe the template you want first.', 'warn');
@@ -736,6 +841,7 @@ export function templateBundle({ carrier } = {}) {
       this.groundingChanged = false;
       this.notify('Preparing what will be sent…', 'info');
       const snapshot = Object.fromEntries(Object.values(SLOT_FIELDS).map((field) => [field, this.getEditor(field)]));
+      const entityLabelAtGenerate = store.entityLabel || '';
       const body = {
         target: 'bundle',
         content: JSON.stringify(snapshot),
@@ -878,7 +984,19 @@ export function templateBundle({ carrier } = {}) {
           field,
           ['changed', 'cleared'].includes(summaries[field].status) ? diffRows(snapshot[field], slots[field]) : [],
         ]));
+        const applicable = returned.filter((field) => !blocked.includes(field));
+        const sections = draftSections({ fields: returned, summaries, blocked, slotIssues }, sectionLabel);
+        const wide = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches;
         this.pendingDraft = {
+          // The review renders each section against the entity chosen when
+          // Generate was pressed, not whatever the picker shows later.
+          entityId: frozen.entityId,
+          entityLabel: entityLabelAtGenerate,
+          sections,
+          openSections: sectionsOpenOnArrival(sections, wide),
+          // Every editor as the request sent it, with the applicable draft over it:
+          // what the page would hold after Apply.
+          previewFields: { ...snapshot, ...Object.fromEntries(applicable.map((field) => [field, slots[field]])) },
           summaries,
           diffs,
           slots: Object.fromEntries(returned.map((field) => [field, slots[field]])),
@@ -895,11 +1013,11 @@ export function templateBundle({ carrier } = {}) {
         // Display only: Apply depends on the pending draft, never on this text.
         const repairedNote = data?.repair?.applied ? ' (auto-repaired)' : '';
         if (failedSlots.length) {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}, but ${failedSlots.join(', ')} could not be generated and ${failedSlots.length === 1 ? 'was' : 'were'} left as ${failedSlots.length === 1 ? 'it is' : 'they are'}. Review the draft below, then Apply.`, 'warn');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}, but ${failedSlots.join(', ')} could not be generated and ${failedSlots.length === 1 ? 'was' : 'were'} left as ${failedSlots.length === 1 ? 'it is' : 'they are'}. Review the draft below, then Apply.`, 'warn');
         } else if (this.pendingDraft.valid) {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}. Review the draft below, then Apply.`, 'info');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}. Review the draft below, then Apply.`, 'info');
         } else {
-          this.notify(`Generated ${returned.length} slot(s)${repairedNote}, but the draft has issues. Review it below before applying.`, 'warn');
+          this.notify(`Generated ${returned.length} ${returned.length === 1 ? 'slot' : 'slots'}${repairedNote}, but the draft has issues. Review it below before applying.`, 'warn');
         }
       } catch (err) {
         if (requestId !== this._generationRequestId) return;
@@ -960,11 +1078,15 @@ export function templateBundle({ carrier } = {}) {
         });
         if (!confirmed || this.pendingDraft !== draft) return;
       }
+      const written = fields.filter((field) => (draft.slots[field] || '').trim() !== '' && this.getEditor(field) !== draft.slots[field]);
+      const cleared = clearedFields(fields, (field) => this.getEditor(field), (field) => draft.slots[field]);
       for (const field of fields) this.setEditor(field, draft.slots[field] || '');
+      // The first three clusters it wrote open; the line names all of them.
+      const { sentence } = reportFill(written, { cleared });
       announceApplied('generated');
       dismissGenerationNotice();
       this.pendingDraft = null;
-      this.notify(`Filled ${fields.length} slot(s) from your description. Review, then save.`, 'info');
+      this.notify(sentence || `Filled ${fields.length} ${fields.length === 1 ? 'slot' : 'slots'} from your description. Review, then save.`, 'info');
       this._focusAfterPanelCloses();
     },
 

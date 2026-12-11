@@ -20,8 +20,8 @@
                 data-testid="generate-button-{{ name }}"
                 :disabled="generating"
                 :aria-busy="generating.toString()"
-                class="inline-flex items-center px-3 py-1.5 border border-stone-300 rounded-md text-sm font-mono font-medium text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap">
-            <span x-text="generating ? 'Generating…' : 'Generate'"></span>
+                class="inline-flex items-center px-2 py-1 border border-stone-300 rounded text-xs font-mono font-medium text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap">
+            <span x-text="generating ? 'Generating…' : 'Generate'"></span>{% if genLabel %}<span class="sr-only"> {{ genLabel }}</span>{% endif %}
         </button>
     </div>
     <div id="{{ field_id }}-genmsg" class="mt-1 space-y-1" aria-live="polite">

@@ -142,23 +142,24 @@ export function changeSummary(before, after) {
   const beforeLines = splitLines(was).length;
   const afterLines = splitLines(next).length;
   const base = { beforeLines, afterLines };
-  if (was === next) return { ...base, status: 'unchanged', added: 0, removed: 0, text: 'No change' };
-  if (was.trim() === '' && next.trim() !== '') return { ...base, status: 'new', added: afterLines, removed: 0, text: `New: ${lines(afterLines)}` };
-  if (next.trim() === '' && was.trim() !== '') return { ...base, status: 'cleared', added: 0, removed: beforeLines, text: `Cleared: removes ${lines(beforeLines)}` };
+  if (was === next) return { ...base, status: 'unchanged', added: 0, removed: 0, text: 'No change', short: 'No change' };
+  if (was.trim() === '' && next.trim() !== '') return { ...base, status: 'new', added: afterLines, removed: 0, text: `New: ${lines(afterLines)}`, short: lines(afterLines) };
+  if (next.trim() === '' && was.trim() !== '') return { ...base, status: 'cleared', added: 0, removed: beforeLines, text: `Cleared: removes ${lines(beforeLines)}`, short: 'Cleared' };
   const rows = lineDiff(was, next);
   const added = rows.filter((row) => row.kind === 'add').length;
   const removed = rows.filter((row) => row.kind === 'del').length;
   const text = added || removed
     ? `Changed: +${added} / -${removed} ${added + removed === 1 ? 'line' : 'lines'} (${beforeLines} to ${afterLines})`
     : 'Changed: whitespace only';
-  return { ...base, status: 'changed', added, removed, text };
+  const short = added || removed ? `+${added} \u2212${removed} lines` : 'Whitespace only';
+  return { ...base, status: 'changed', added, removed, text, short };
 }
 
 // The summary of a field the draft returns but Apply will not write: half a pair,
 // or a field Privacy mode withheld (and its companion).
 export function notAppliedSummary(before) {
   const beforeLines = splitLines(before).length;
-  return { status: 'blocked', added: 0, removed: 0, beforeLines, afterLines: beforeLines, text: 'Not applied' };
+  return { status: 'blocked', added: 0, removed: 0, beforeLines, afterLines: beforeLines, text: 'Not applied', short: 'Not applied' };
 }
 
 // diffRows is lineDiff for display: unchanged runs longer than the context
@@ -185,4 +186,62 @@ export function diffRows(before, after, context = 3) {
     at = end;
   }
   return out.map((row, index) => ({ ...row, key: index }));
+}
+
+// The slots whose renders are small (a card, an avatar, a cell); their draft
+// previews get a shorter frame.
+const SMALL_RENDER_SLOTS = new Set([
+  'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary',
+  'CustomCell', 'CustomMRQLResult', 'CustomEntityPickerResult',
+]);
+
+/**
+ * draftSections groups a whole-template draft's returned fields into the
+ * sections the review lists: each template with its CSS companion, and the
+ * Shared CSS on its own, in the order the fields were returned.
+ * kind is 'blocked' when Apply skips the section, 'unchanged' when Apply
+ * would write what is already there, and 'changed' otherwise.
+ *
+ * @param {{ fields: string[], summaries: Record<string, { status: string, added?: number, removed?: number }>, blocked: string[], slotIssues?: Record<string, unknown[]> }} draft
+ * @param {(field: string) => string} labelOf
+ */
+export function draftSections(draft, labelOf) {
+  /** @type {Map<string, string[]>} */
+  const groups = new Map();
+  for (const field of draft.fields) {
+    const key = field !== 'CustomCSS' && field.endsWith('CSS') ? field.slice(0, -3) : field;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(field);
+  }
+  return [...groups.entries()].map(([key, fields]) => {
+    const summaries = fields.map((field) => draft.summaries[field] || { status: 'unchanged' });
+    const kind = fields.every((field) => draft.blocked.includes(field))
+      ? 'blocked'
+      : summaries.every((s) => s.status === 'unchanged' || s.status === 'blocked')
+        ? 'unchanged'
+        : 'changed';
+    return {
+      key,
+      label: labelOf(key),
+      fields,
+      kind,
+      added: summaries.reduce((n, s) => n + (s.added || 0), 0),
+      removed: summaries.reduce((n, s) => n + (s.removed || 0), 0),
+      hasIssue: fields.some((field) => ((draft.slotIssues || {})[field] || []).length > 0),
+      small: SMALL_RENDER_SLOTS.has(key),
+    };
+  });
+}
+
+/**
+ * sectionsOpenOnArrival names the review's sections open when a draft
+ * arrives: the first changed section, plus every section with an issue, in
+ * the order the sections are listed.
+ *
+ * @param {{ key: string, kind: string, hasIssue: boolean }[]} sections
+ * @param {boolean} [_wide] Unused: the count no longer depends on the screen.
+ */
+export function sectionsOpenOnArrival(sections, _wide) {
+  const firstChanged = sections.find((s) => s.kind === 'changed');
+  return sections.filter((s) => s === firstChanged || s.hasIssue).map((s) => s.key);
 }

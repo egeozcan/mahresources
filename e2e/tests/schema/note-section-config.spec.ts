@@ -270,7 +270,7 @@ test.describe.serial('Note Section Config - Form persistence', () => {
     const tagsCheckbox = page.locator('input[type="checkbox"][x-model="config.tags"]');
     await tagsCheckbox.uncheck();
 
-    await page.click('button[type="submit"]');
+    await page.click('#template-editor-form button[type="submit"]');
     await page.waitForLoadState('load');
 
     await page.click('a:text-is("Edit")');

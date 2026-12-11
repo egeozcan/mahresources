@@ -296,7 +296,7 @@ test.describe('Truncated and oversize drafts', () => {
       await page.getByTestId('template-bundle-generate-prompt').fill('something long');
       await page.getByTestId('template-bundle-generate-button').click();
       await sendDisclosure(page);
-      await expect(page.getByTestId('template-bundle-tools').getByRole('status')).toContainText('cut off at its output limit');
+      await expect(page.getByTestId('template-bundle-status')).toContainText('cut off at its output limit');
       await expect(page.getByTestId('template-bundle-review')).toHaveCount(0);
       await expect(page.locator('input[name="CustomHeader"]')).toHaveValue('');
     });
@@ -354,8 +354,10 @@ test.describe('Truncated and oversize drafts', () => {
     await page.getByTestId('template-bundle-generate-button').click();
     await sendDisclosure(page);
 
-    const slot = page.getByTestId('template-bundle-review-slot-CustomHeader');
-    await expect(slot).toContainText('Output exceeded 20000 bytes');
+    // The issue is listed in the section, above its preview, not under "Show code".
+    const section = page.getByTestId('template-bundle-section-review-CustomHeader');
+    await expect(section.getByText('Output exceeded 20000 bytes')).toBeVisible();
+    await expect(page.getByTestId('template-bundle-review-slot-CustomHeader')).toContainText(big);
     // A slot's issue is listed with the slot, not again as a draft-wide issue.
     await expect(page.getByTestId('template-bundle-review-issues')).toBeHidden();
     await expect(page.locator('input[name="CustomHeader"]')).toHaveValue('');
@@ -380,7 +382,9 @@ for (const carrier of ['category', 'resourceCategory', 'noteType']) {
     for (const cluster of await clusters.all()) {
       await expect(cluster.locator('textarea[data-testid^="generate-prompt-"]')).toHaveCount(1);
       await expect(cluster.locator('button[data-testid^="generate-button-"]')).toHaveCount(1);
-      await expect(cluster.locator('[x-ref="editorContainer"]')).toHaveCount(2);
+      // A slot's template and its CSS; Shared CSS is one editor.
+      const slot = await cluster.getAttribute('data-template-cluster');
+      await expect(cluster.locator('[x-ref="editorContainer"]')).toHaveCount(slot === 'CustomCSS' ? 1 : 2);
     }
     const pair = page.locator('[data-template-cluster="CustomMRQLResult"]');
     await pair.getByTestId('generate-prompt-CustomMRQLResult').fill('Style the result card');
@@ -905,6 +909,11 @@ test.describe('Draft review panels and the keyboard', () => {
     await page.getByTestId('template-bundle-generate-button').click();
     await sendDisclosure(page);
     await expect(page.getByTestId('template-bundle-generate-button')).toBeFocused();
+    // The code is behind a closed "Show code" disclosure; the keyboard opens it.
+    const showCode = page.getByTestId('template-bundle-show-code-CustomHeader');
+    await tabUntilFocused(page, showCode.locator('> summary'), 12);
+    await page.keyboard.press('Enter');
+    await expect(showCode).toHaveJSProperty('open', true);
     await tabUntilFocused(page, page.getByRole('region', { name: 'Draft text of CustomHeader', exact: true }));
   });
 
@@ -1035,6 +1044,11 @@ test.describe('Whole-template sections, failed slots and Apply', () => {
         });
       }));
       await page.goto(path);
+      // The section picker is a disclosure under the generator, closed on load.
+      const picker = page.getByTestId('template-bundle-sections');
+      await expect(picker).toHaveJSProperty('open', false);
+      await expect(picker.locator('> summary')).toContainText('Generator chooses');
+      await picker.locator('> summary').click();
       const header = page.getByTestId('template-bundle-section-CustomHeader');
       await expect(header).toBeVisible({ timeout: 10000 });
       await expect(page.getByTestId(`template-bundle-section-${own}`)).toBeVisible();
@@ -1227,7 +1241,7 @@ test.describe('Generated content is attributed on the saved revision', () => {
       await expect(page.locator(`input[name="${surface.input}"]`)).toHaveValue(surface.expected);
       await expect(page.locator('input[name="revisionApplied"][value="generated"]')).toHaveCount(1);
 
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
       await page.waitForURL(/\/category\?id=/);
       const revisions = await (await page.request.get(`/v1/category/revisions?id=${cat.ID}`)).json();
       expect(revisions[0]).toMatchObject({ source: 'form', applied: ['generated'] });
@@ -1247,7 +1261,7 @@ test.describe('Generated content is attributed on the saved revision', () => {
     await sendDisclosure(page);
     await page.getByTestId('template-bundle-apply').click();
     await expect(page.locator('input[name="revisionApplied"][value="generated"]')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForURL(/\/category\?id=/);
     const revisions = await (await page.request.get(`/v1/category/revisions?id=${cat.ID}`)).json();
     expect(revisions[0]).toMatchObject({ source: 'form', applied: ['generated'] });
@@ -1329,9 +1343,9 @@ test.describe('Draft before/after summary and the end of a run', () => {
     await expect(review).toHaveAttribute('data-outcome', 'ready', { timeout: 10000 });
     const summary = page.getByTestId('template-bundle-summary');
     await expect(summary).toContainText('2 slots change, 1 unchanged');
-    await expect(summary.getByTestId('template-bundle-summary-row-CustomHeader')).toContainText('New: 1 line');
-    await expect(summary.getByTestId('template-bundle-summary-row-CustomHeaderCSS')).toContainText('No change');
-    await expect(summary.getByTestId('template-bundle-summary-row-CustomCSS')).toContainText('New: 1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toHaveText('1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomHeaderCSS')).toContainText('CSS unchanged');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toHaveText('1 line');
   });
 
   test('a run that ends out of sight shows a notice that leads to the draft', async ({ page }) => {
@@ -1382,8 +1396,8 @@ test.describe('Draft before/after summary and the end of a run', () => {
     await expect(review).toHaveAttribute('data-outcome', 'review', { timeout: 10000 });
     const summary = page.getByTestId('template-bundle-summary');
     await expect(summary).toContainText('1 slot changes, 1 not applied');
-    await expect(summary.getByTestId('template-bundle-summary-row-CustomHeader')).toContainText('Not applied');
-    await expect(summary.getByTestId('template-bundle-summary-row-CustomCSS')).toContainText('New: 1 line');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomHeader')).toContainText('Not applied');
+    await expect(page.getByTestId('template-bundle-summary-row-CustomCSS')).toHaveText('1 line');
   });
 
   test('a failure out of sight leads to the error message', async ({ page }) => {

@@ -294,10 +294,18 @@ test.describe('Panel summary slot', () => {
     await expect(page.locator('input[type="hidden"][name="CustomPanelSummary"]')).toHaveValue(PANEL);
     await expect(page.locator('input[type="hidden"][name="CustomPanelSummaryCSS"]')).toHaveValue('.psu {}');
     const cluster = page.locator('[data-template-cluster="CustomPanelSummary"]');
-    await cluster.locator('summary').click();
-    await cluster.locator('.cm-content[aria-label="Custom Panel Summary"]').fill('<p>edited panel</p>');
-    await cluster.locator('.cm-content[aria-label="Custom Panel Summary CSS"]').fill('.edited {}');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await cluster.locator('> summary').click();
+    // fill() on a CodeMirror editor can type before its select-all lands (seen in
+    // CI: ".edited {}.psu {}"); retry until the form field holds exactly the edit.
+    const fillEditor = async (label: string, field: string, value: string) => {
+      await expect(async () => {
+        await cluster.locator(`.cm-content[aria-label="${label}"]`).fill(value);
+        await expect(page.locator(`input[type="hidden"][name="${field}"]`)).toHaveValue(value, { timeout: 1000 });
+      }).toPass({ timeout: 10000 });
+    };
+    await fillEditor('Custom Panel Summary', 'CustomPanelSummary', '<p>edited panel</p>');
+    await fillEditor('Custom Panel Summary CSS', 'CustomPanelSummaryCSS', '.edited {}');
+    await page.locator('#template-editor-form').getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForURL(/\/category\?id=/);
     const saved = await read();
     expect(saved.CustomPanelSummary).toBe('<p>edited panel</p>');

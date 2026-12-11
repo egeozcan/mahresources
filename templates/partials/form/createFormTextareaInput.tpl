@@ -1,9 +1,9 @@
 {% with field_id=id|default:name %}
-<div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-start sm:border-t sm:border-stone-200 sm:pt-5">
-    <label for="{{ field_id }}" class="block text-sm font-mono font-medium text-stone-700 sm:mt-px sm:pt-2">
+<div class="{% if stacked %}mb-4{% else %}sm:grid sm:grid-cols-3 sm:gap-4 sm:items-start sm:border-t sm:border-stone-200 sm:pt-5{% endif %}">
+    <label for="{{ field_id }}" class="block text-sm font-mono font-medium text-stone-700{% if stacked %} mb-1{% else %} sm:mt-px sm:pt-2{% endif %}">
         {{ title }} {% if required %}<span class="text-red-700">*</span>{% endif %}
     </label>
-    <div class="mt-1 sm:mt-0 sm:col-span-2">
+    <div class="{% if stacked %}{% else %}mt-1 sm:mt-0 sm:col-span-2{% endif %}">
         {% if mentionTypes %}
         <div class="relative" x-data="mentionTextarea('{{ mentionTypes }}')">
             <textarea
@@ -37,7 +37,7 @@
                     aria-controls="{{ field_id }}-mention-listbox"
                     aria-owns="{{ field_id }}-mention-listbox"
                     :aria-activedescendant="activeDescendantId"
-                    class="{% if big %}{% else %}max-w-lg{% endif %} shadow-sm block w-full focus:ring-amber-600 focus:border-amber-600 sm:text-sm border-stone-300 rounded-md"
+                    class="{% if big or stacked %}{% else %}max-w-lg{% endif %} shadow-sm block w-full focus:ring-amber-600 focus:border-amber-600 sm:text-sm border-stone-300 rounded-md"
             >{{ value }}</textarea>
             {% include "/partials/form/mentionDropdown.tpl" %}
         </div>
@@ -47,7 +47,7 @@
                 name="{{ name }}"
                 rows="3"
                 {% if required %}required aria-required="true"{% endif %}
-                class="{% if big %}{% else %}max-w-lg{% endif %} shadow-sm block w-full focus:ring-amber-600 focus:border-amber-600 sm:text-sm border-stone-300 rounded-md"
+                class="{% if big or stacked %}{% else %}max-w-lg{% endif %} shadow-sm block w-full focus:ring-amber-600 focus:border-amber-600 sm:text-sm border-stone-300 rounded-md"
         >{{ value }}</textarea>
         {% endif %}
         {% if required %}
