@@ -212,7 +212,13 @@ test.describe.serial('comparing three to six images', () => {
     await expect.poll(scrollLeft, 'the arrow keys scroll the focused table').toBeGreaterThan(0);
     await page.keyboard.press('End');
     for (let i = 0; i < 80; i++) await page.keyboard.press('ArrowRight');
-    // The last Copy button is reached with Tab, and focusing it brings it into the region's box
+    // Keyboard scrolling is animated. Let it reach the end before tabbing:
+    // frames still running after a Tab move the region on their own, and
+    // that is what once made this test pass or fail by timing.
+    await expect.poll(() => region.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBe(0);
+    // The last Copy button is reached with Tab, and focusing it brings it into
+    // the region's box. Chromium's own focus scroll leaves a control that is
+    // already partly in view where it is, so the region scrolls it in itself.
     const copies = region.locator('tr[data-meta-row="hash"] button');
     await expect(copies).toHaveCount(6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
