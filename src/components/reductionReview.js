@@ -1363,13 +1363,17 @@ export function registerReductionReviewStore(Alpine) {
       // is left open). Alpine hides an x-show element a frame later, so look
       // again after that, without holding up the refresh. Only if the element
       // focused now is what went: focus still on it, or dropped to the body by
-      // the browser when it hid. Focus moved since (a newer action's button,
-      // disabled while it runs) is not this refresh's to put back.
+      // the browser when it hid. Any focus moved meanwhile (a newer action's
+      // button, even one disabled since) is not this refresh's to put back.
       const held = document.activeElement;
       if (before && held && held !== document.body && typeof requestAnimationFrame === 'function') {
+        let moved = false;
+        const onFocus = () => { moved = true; };
+        document.addEventListener('focusin', onFocus, true);
         requestAnimationFrame(() => requestAnimationFrame(() => {
+          document.removeEventListener('focusin', onFocus, true);
           const now = document.activeElement;
-          if ((now === held || !now || now === document.body) && focusLost(held)) restoreCardFocus(before);
+          if (!moved && (now === held || !now || now === document.body) && focusLost(held)) restoreCardFocus(before);
         }));
       }
     },
