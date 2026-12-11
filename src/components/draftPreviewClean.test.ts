@@ -142,5 +142,18 @@ describe('cleanDraftHtml', () => {
     expect(incomplete).toBe(true);
     expect(parse(html).textContent).toContain('First tab');
   });
+
+  // A button is common in templates and does nothing here: there is no form,
+  // no script, and its form-targeting attributes are dropped.
+  it('keeps a button as an inert, unfocusable button', () => {
+    const { html } = cleanDraftHtml('<button type="submit" form="f" formaction="https://a.example" class="btn" @click="go()">Save</button>');
+    const button = parse(html).querySelector('button')!;
+    expect(button.textContent).toBe('Save');
+    expect(button.getAttribute('class')).toBe('btn');
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('tabindex')).toBe('-1');
+    expect(button.hasAttribute('form')).toBe(false);
+    expect(button.hasAttribute('formaction')).toBe(false);
+  });
 });
 

@@ -38,7 +38,7 @@
                         <p class="flex flex-wrap gap-x-2 px-3 py-1 text-xs font-mono text-stone-600">
                             <span class="font-medium text-stone-700" x-text="section.label"></span>
                             <template x-for="field in section.fields" :key="field">
-                                <span :data-testid="'template-bundle-summary-row-' + field" x-text="(section.fields.length > 1 ? (field === section.key ? 'Template: ' : 'CSS: ') : '') + pendingDraft.summaries[field].text"></span>
+                                <span :data-testid="'template-bundle-summary-row-' + field" x-text="(field !== section.fields[0] ? '· ' : '') + (section.fields.length > 1 ? (field === section.key ? 'Template: ' : 'CSS: ') : '') + pendingDraft.summaries[field].text"></span>
                             </template>
                         </p>
                     </template>
@@ -49,10 +49,10 @@
                                 <template x-for="field in section.fields" :key="field">
                                     <span :data-testid="'template-bundle-summary-row-' + field" class="text-xs font-mono"
                                           :class="['cleared', 'blocked'].includes(pendingDraft.summaries[field].status) ? 'text-red-800' : 'text-stone-600'"
-                                          x-text="(section.fields.length > 1 ? (field === section.key ? 'Template: ' : 'CSS: ') : '') + pendingDraft.summaries[field].text"></span>
+                                          x-text="(field !== section.fields[0] ? '· ' : '') + (section.fields.length > 1 ? (field === section.key ? 'Template: ' : 'CSS: ') : '') + pendingDraft.summaries[field].text"></span>
                                 </template>
                                 <span x-show="section.fields.some((field) => draftWarnings(pendingDraft.slots[field], field.endsWith('CSS')).length)"
-                                      class="text-xs font-mono text-amber-800">runs code once applied</span>
+                                      class="text-xs font-mono text-amber-800">· runs code once applied</span>
                             </summary>
                             <div class="px-3 space-y-2">
                                 <template x-for="field in section.fields" :key="field">

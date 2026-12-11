@@ -646,10 +646,11 @@ Each layer closes a path the others leave open:
    - Elements kept: the HTML text and layout elements (`div span p h1`–`h6 ul ol li dl dt dd
      table thead tbody tfoot tr th td caption section article header footer aside nav main
      figure figcaption blockquote pre code em strong b i u s small sub sup mark abbr time br
-     hr img picture source details summary` and `a` without its link), and the static SVG
+     hr img picture source details summary`, `a` without its link, and `button` forced to
+     `type="button"`), and the static SVG
      shape elements (`svg g path rect circle ellipse line polyline polygon text tspan defs
      use symbol title desc linearGradient radialGradient stop clipPath mask`). Not kept,
-     among others: `script style link meta base iframe frame object embed form input button
+     among others: `script style link meta base iframe frame object embed form input
      select textarea` and every SVG animation or scripting element (`set animate
      animateMotion animateTransform foreignObject`), so no animation can re-create an
      attribute after cleaning. A dropped element's text children are kept; `style` elements
@@ -664,7 +665,7 @@ Each layer closes a path the others leave open:
      which cannot navigate).
    - With no `a href`, no `form` and no `meta`, neither a click nor a refresh can navigate
      the frame, which is the one thing a sandbox and a CSP do not stop. No focusable
-     control survives, and `summary` and `[tabindex]` get `tabindex="-1"`, so the frame is
+     control survives, and `summary`, `button` and `[tabindex]` get `tabindex="-1"`, so the frame is
      exactly one Tab stop. The frame's stylesheet styles `a` as a link, so the render still
      looks right. The Alpine attribute count for the note line is taken before they are
      dropped.

@@ -23,7 +23,7 @@
     <p id="tb-generate-help" class="text-xs text-stone-600">Shows exactly what would go to the AI provider (this description, the Meta schema, a sample entity) and sends it only when you approve. Nothing is filled until you press Apply.</p>
     <p x-show="schemaEmpty" x-cloak data-testid="template-generate-schema-notice" class="text-xs text-amber-800">The Meta schema has no fields yet, so generated templates can rely only on built-in fields and on whatever the sample entities hold. <a href="#editor-metadata" class="underline decoration-amber-400 hover:decoration-amber-800 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Add fields under Metadata</a></p>
     <details class="template-cluster" data-testid="template-bundle-sections" x-show="sections.length">
-        <summary>
+        <summary class="gap-2">
             <span class="text-sm font-mono">Choose sections</span>
             <span class="text-xs font-mono text-stone-600" x-text="selectedSections.length ? selectedSections.length + ' selected' : 'Generator chooses'">Generator chooses</span>
         </summary>

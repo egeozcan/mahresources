@@ -21,7 +21,7 @@ const HTML_ELEMENTS = new Set([
   'section', 'article', 'header', 'footer', 'aside', 'nav', 'main', 'figure', 'figcaption',
   'blockquote', 'pre', 'code', 'em', 'strong', 'b', 'i', 'u', 's', 'small', 'sub', 'sup',
   'mark', 'abbr', 'time', 'br', 'hr', 'img', 'picture', 'source', 'details', 'summary', 'a',
-  'label', 'progress', 'meter', 'q', 'cite', 'kbd', 'samp', 'var', 'del', 'ins', 'wbr',
+  'label', 'progress', 'meter', 'q', 'cite', 'kbd', 'samp', 'var', 'del', 'ins', 'wbr', 'button',
 ]);
 
 const SVG_ELEMENTS = new Set([
@@ -185,7 +185,9 @@ export function cleanDraftHtml(html) {
       else clone.setAttribute(attr.name, attr.value);
     }
     // Nothing inside the frame takes focus on its own: the frame is one Tab stop.
-    if (name === 'summary' || el.hasAttribute('tabindex')) clone.setAttribute('tabindex', '-1');
+    if (name === 'summary' || name === 'button' || el.hasAttribute('tabindex')) clone.setAttribute('tabindex', '-1');
+    // With no form in the frame and no script, a button only looks like one.
+    if (name === 'button') clone.setAttribute('type', 'button');
     parent.appendChild(clone);
     for (const child of el.childNodes) copy(child, clone);
   };
