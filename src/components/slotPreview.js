@@ -54,6 +54,9 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     // Alpine attributes the static render dropped, and whether the dropped
     // ones change what is shown (x-text, x-html, x-for, x-if).
     alpineCount: 0,
+    // A Refresh pressed after an error stays shown while it holds focus, so a
+    // retry that clears the error does not hide the focused button.
+    keepRefresh: false,
     // Shortcode components the static render could not draw (tabs, lazy, calendar …).
     componentCount: 0,
     incomplete: false,
@@ -82,6 +85,8 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     _observer: null,
     /** @type {(() => void)|null} */
     _onRefreshAll: null,
+    /** @type {((e: Event) => void)|null} */
+    _onSlotChanged: null,
 
     init() {
       this._form = this.$root.closest('form');
@@ -99,10 +104,11 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
       }
       // Fixed fields do not follow the editors.
       if (!this.fields) {
-        this._form?.addEventListener('template-slot-changed', (e) => {
+        this._onSlotChanged = (e) => {
           const changed = /** @type {CustomEvent} */ (e).detail?.name;
           if (changed === this.slot || changed?.endsWith('CSS')) this.invalidate(true);
-        });
+        };
+        this._form?.addEventListener('template-slot-changed', this._onSlotChanged);
       }
       // Off a form (the History page) the picker's Refresh all fires on the document.
       this._onRefreshAll = () => this.invalidate(false);
@@ -123,7 +129,9 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
     },
 
     destroy() {
-      if (!this._form) document.removeEventListener(REFRESH_ALL_EVENT, this._onRefreshAll);
+      // A draft preview is removed with its review while the form stays.
+      (this._form || document).removeEventListener(REFRESH_ALL_EVENT, this._onRefreshAll);
+      if (this._onSlotChanged) this._form?.removeEventListener('template-slot-changed', this._onSlotChanged);
       this._observer?.disconnect();
       this._abort?.abort();
       if (this._timer) clearTimeout(this._timer);
@@ -249,6 +257,11 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
         this.renderErrors = [];
       }
       this.loading = false;
+    },
+
+    // A list header or footer renders against the category, not the picked entity.
+    rendersAgainstCarrier() {
+      return isCarrierSlot(this.slot);
     },
 
     // The one line under a static preview: what the frame does not run.

@@ -34,7 +34,7 @@
             <template x-for="section in pendingDraft.sections" :key="section.key">
                 <li class="min-w-0" :data-testid="'template-bundle-section-review-' + section.key" :data-kind="section.kind">
                     {# An unchanged section is one plain line. #}
-                    <template x-if="section.kind === 'unchanged'">
+                    <template x-if="section.kind === 'unchanged' && !section.hasIssue">
                         <p class="flex flex-wrap gap-x-2 px-3 py-1 text-xs font-mono text-stone-600">
                             <span class="font-medium text-stone-700" x-text="section.label"></span>
                             <template x-for="field in section.fields" :key="field">
@@ -42,7 +42,7 @@
                             </template>
                         </p>
                     </template>
-                    <template x-if="section.kind !== 'unchanged'">
+                    <template x-if="section.kind !== 'unchanged' || section.hasIssue">
                         <details class="template-cluster" :open="pendingDraft.openSections.includes(section.key)" :data-testid="'template-bundle-section-details-' + section.key">
                             <summary class="flex-wrap gap-x-2">
                                 <span class="text-sm font-mono font-medium text-stone-900" x-text="section.label"></span>
@@ -75,10 +75,10 @@
                                          x-data="slotPreview({ entityType: '{{ tpEntityType }}', slot: section.key, previewPath: '{{ tpPreviewPath }}', categoryId: {{ tpCarrierId|default:"null" }}, fields: pendingDraft.previewFields, static: true, entityId: pendingDraft.entityId })">
                                         <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-stone-200 bg-stone-50">
                                             <p class="text-xs font-mono font-semibold text-stone-700 mr-auto">
-                                                <span x-text="'Draft preview of ' + section.label"></span><span x-show="incomplete" class="font-normal text-amber-800"> (static, incomplete)</span>
+                                                <span x-text="'Draft preview of ' + section.label"></span><span x-show="rendersAgainstCarrier()" class="font-normal text-stone-600"> against this category</span><span x-show="incomplete" class="font-normal text-amber-800"> (static, incomplete)</span>
                                             </p>
                                             <span x-show="loading" role="status" class="text-xs text-stone-600 font-mono">Rendering…</span>
-                                            <button type="button" x-show="error" @click="refresh()" :aria-label="'Refresh the draft preview of ' + section.label"
+                                            <button type="button" x-show="error || keepRefresh" @click="keepRefresh = true; refresh()" @blur="keepRefresh = false" :aria-label="'Refresh the draft preview of ' + section.label"
                                                     class="inline-flex items-center px-2 py-1 text-xs font-mono font-medium text-stone-700 bg-white border border-stone-300 rounded hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 cursor-pointer">Refresh</button>
                                         </div>
                                         <p x-show="error" x-text="error" role="alert" class="text-xs text-red-700 font-mono px-3 py-2"></p>

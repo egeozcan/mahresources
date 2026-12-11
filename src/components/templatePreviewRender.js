@@ -162,7 +162,7 @@ export function renderErrorsFrom(html) {
 // origin and produced console errors per render. The host page already holds
 // those values, so it hands them over in the document instead.
 export function frameDocument(html, css, entity, slot, { static: isStatic = false, origin = '' } = {}) {
-  if (isStatic) return staticFrameDocument(html, css, origin);
+  if (isStatic) return staticFrameDocument(html, css, origin, slot);
   // Escape "<" inside the JSON so entity content containing "</script>" cannot
   // break out of the inline script block.
   const entityJson = JSON.stringify(entity ?? null).replace(/</g, '\\u003c');
@@ -195,7 +195,7 @@ ${html}
 // cleanDraftHtml, which removed every way the frame could navigate itself.
 // The CSS is the draft's own text, so a "</style" in it is escaped to keep it
 // inside its element.
-export function staticFrameDocument(html, css, origin = '') {
+export function staticFrameDocument(html, css, origin = '', slot = '') {
   const base = origin || (typeof location !== 'undefined' ? location.origin : '');
   const policy = [
     "default-src 'none'",
@@ -217,7 +217,7 @@ export function staticFrameDocument(html, css, origin = '') {
 <style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}a{color:#92400e;text-decoration:underline;cursor:default;}</style>
 <style>${safeCss}</style>
 </head><body>
-<div>
+<div${isPickerSlot(slot) ? ' class="entity-picker-result"' : ''}>
 ${html}
 </div>
 </body></html>`;

@@ -437,6 +437,15 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // template aid, not a rename. It waits for the code editors first: one
     // still loading reads its hidden input when it starts and would mount over
     // a write made meanwhile.
+    // Every editor a bundle fills has mounted. Asked before the overwrite
+    // confirmation too, so what it lists is what the editors hold, not a value
+    // a still-loading editor is about to replace.
+    async _bundleEditorsReady() {
+      if (await this.editorsReady([...Object.values(SLOT_FIELDS), 'MetaSchema'])) return true;
+      this.notify('The code editors did not finish loading, so nothing was filled. Reload the page to try again.', 'warn');
+      return false;
+    },
+
     async applyBundle(bundle) {
       if (!bundle || typeof bundle !== 'object') {
         this.notify('Not a valid template bundle.', 'warn');
@@ -446,10 +455,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         this.notify(`Bundle schema version ${bundle.schemaVersion} is newer than supported (${BUNDLE_SCHEMA_VERSION}).`, 'warn');
         return false;
       }
-      if (!await this.editorsReady([...Object.values(SLOT_FIELDS), 'MetaSchema'])) {
-        this.notify('The code editors did not finish loading, so nothing was filled. Reload the page to try again.', 'warn');
-        return false;
-      }
+      if (!await this._bundleEditorsReady()) return false;
       const slots = bundle.slots || {};
       for (const [key, field] of Object.entries(SLOT_FIELDS)) {
         this.setEditor(field, slots[key] || '');
@@ -519,6 +525,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       }
       // Finding 154: copy clobbers exactly as hard as a preset does.
       const bundle = this.entityToBundle(obj, sourceCarrier);
+      if (!await this._bundleEditorsReady()) return;
       if (!await this.confirmOverwrite(`the template from "${obj.Name || 'the selected source'}"`, bundle)) return;
       if (await this.applyBundle(bundle)) this.recordApplied(`copied:${sourceCarrier}:${id}`);
     },
@@ -556,6 +563,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
           return;
         }
         // Finding 154: import is the third path into applyBundle.
+        if (!await this._bundleEditorsReady()) return;
         if (!await this.confirmOverwrite(`the imported bundle "${file.name}"`, bundle)) return;
         await this.applyBundle(bundle);
       };
@@ -774,6 +782,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       const preset = this.presets.find((p) => p.name === this.presetChoice);
       if (!preset) return;
       // Finding 154: this is the path the report reproduced on.
+      if (!await this._bundleEditorsReady()) return;
       if (!await this.confirmOverwrite(`the "${preset.name}" preset`, preset)) return;
       if (await this.applyBundle(preset)) this.recordApplied(`preset:${preset.name}`);
     },

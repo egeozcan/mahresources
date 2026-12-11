@@ -38,4 +38,10 @@ describe('staticFrameDocument', () => {
       .toBe(staticFrameDocument('<p>x</p>', '', 'http://app.test'));
     expect(frameDocument('<p>x</p>', '', null, 'CustomHeader')).toContain('<script');
   });
+
+  it('wraps a picker result as the picker does, so its CSS selectors match', () => {
+    expect(staticFrameDocument('<p>x</p>', '', 'http://app.test', 'CustomEntityPickerResult')).toContain('<div class="entity-picker-result">');
+    expect(staticFrameDocument('<p>x</p>', '', 'http://app.test', 'CustomHeader')).not.toContain('entity-picker-result');
+  });
 });
+

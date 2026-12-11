@@ -66,7 +66,7 @@ test('a draft section renders statically, against the entity chosen at Generate,
   await stubBundle(page, {
     slots: {
       CustomHeader: hostileHeader,
-      CustomHeaderCSS: `.draft-title { color: rgb(1, 2, 3); background: url(https://${ATTACKER}/bg.png); } @import url(https://${ATTACKER}/x.css); </style><img src="https://${ATTACKER}/css-escape.png">`,
+      CustomHeaderCSS: `@import url(https://${ATTACKER}/x.css);\n.draft-title { color: rgb(1, 2, 3); background: url(https://${ATTACKER}/bg.png); } </style><img src="https://${ATTACKER}/css-escape.png">`,
     },
   });
   await page.goto(`/category/edit?id=${cat.ID}`);
@@ -111,13 +111,30 @@ test('a draft section renders statically, against the entity chosen at Generate,
   await expect(wrapper).toContainText('(static, incomplete)');
   await expect(wrapper.getByTestId('template-bundle-draft-note')).toContainText('does not run Alpine (1 attribute)');
 
+  const draftFrame = (await (await iframe.elementHandle())!.contentFrame())!;
+  expect(draftFrame.url()).toBe('about:srcdoc');
   await frame.locator('a.draft-link').click();
   await page.waitForTimeout(500);
-  const draftFrame = page.frames().find((f) => f.parentFrame() === page.mainFrame() && f.url() === 'about:srcdoc');
-  expect(draftFrame, 'the draft frame did not navigate away').toBeTruthy();
+  expect(draftFrame.isDetached()).toBe(false);
+  expect(draftFrame.url(), 'the draft frame did not navigate away').toBe('about:srcdoc');
+
+  // Picking another entity during review does not move the draft off the one it was generated for.
+  const later: number[] = [];
+  page.on('request', (req) => { if (req.url().includes('/previewTemplate') && req.postDataJSON()?.draft) later.push(req.postDataJSON().entityId); });
+  await page.evaluate(() => {
+    const store = (window as any).Alpine.store('templatePreview');
+    store.entityId = 999999;
+    store.entityGen++;
+  });
+  await wrapper.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Refresh all previews' }).click();
+  await expect.poll(() => later.length).toBeGreaterThan(0);
+  expect(later.every((id) => id === group.ID)).toBe(true);
+  // Refresh shows only after a failed render.
+  await expect(wrapper.getByRole('button', { name: 'Refresh the draft preview of Header' })).toBeHidden();
   expect(reached).toEqual([]);
   await expect.poll(() => blocked.length).toBe(attempts.length);
-  expect(attempts.every((url) => /pixel\.png|bg\.png/.test(url)), `only the image and the background were attempted: ${attempts}`).toBe(true);
+  expect(attempts.every((url) => /pixel\.png|bg\.png|x\.css/.test(url)), `only the image, the background and the import were attempted: ${attempts}`).toBe(true);
 
   // Nothing was applied by any of this.
   await expect(page.locator('input[name="CustomHeader"]')).toHaveValue('');
