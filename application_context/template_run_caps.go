@@ -18,7 +18,7 @@ func (g *defaultTemplateGenerator) RunCaps() TemplateRunCaps {
 		return TemplateRunCaps{}
 	}
 	s := g.config.Harness.withDefaults()
-	return TemplateRunCaps{MaxTurns: s.MaxTurns, Deadline: s.Deadline, TokenBudget: s.TokenBudget}
+	return TemplateRunCaps(s)
 }
 
 // SetToolTimeouts overrides the per-Tool and preview timeouts of a harness

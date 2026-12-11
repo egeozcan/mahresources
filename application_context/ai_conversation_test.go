@@ -17,12 +17,11 @@ import (
 // and keeps every request, so a test can assert the exact URL, headers and wire
 // body of each call without a real network.
 type conversationRecorder struct {
-	mu       sync.Mutex
-	urls     []string
-	headers  []http.Header
-	bodies   [][]byte
-	respond  func(call int, url string, body []byte) (status int, reply string)
-	callsFor func(url string) int
+	mu      sync.Mutex
+	urls    []string
+	headers []http.Header
+	bodies  [][]byte
+	respond func(call int, url string, body []byte) (status int, reply string)
 }
 
 func newConversationRecorder(respond func(call int, url string, body []byte) (int, string)) *conversationRecorder {

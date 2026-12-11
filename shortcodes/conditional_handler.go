@@ -132,13 +132,6 @@ func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx M
 	return fold.result(), nil
 }
 
-// evaluateCondition folds every operator present for one condition (identified
-// by suffix) with the combine mode. A condition with no operators is false,
-// preserving the "needs a comparison operator" contract.
-func evaluateCondition(value any, attrs map[string]string, suffix string, combineAny bool) bool {
-	return evaluateConditionM(nil, value, attrs, suffix, combineAny)
-}
-
 func evaluateConditionM(m *renderMeter, value any, attrs map[string]string, suffix string, combineAny bool) bool {
 	fold := condFold{any: combineAny}
 	// The value's text is built once per condition, not once per operator.
@@ -161,11 +154,6 @@ func evaluateConditionM(m *renderMeter, value any, attrs map[string]string, suff
 		fold.add(evaluateOperatorM(m, value, str, op, operand))
 	}
 	return fold.result()
-}
-
-// evaluateOperator applies a single operator to the tested value.
-func evaluateOperator(value any, op, operand string) bool {
-	return evaluateOperatorM(nil, value, func() string { return fmt.Sprint(value) }, op, operand)
 }
 
 func evaluateOperatorM(m *renderMeter, value any, str func() string, op, operand string) bool {
@@ -218,16 +206,6 @@ func evaluateOperatorM(m *renderMeter, value any, str func() string, op, operand
 		return value != nil && str() != ""
 	}
 	return false
-}
-
-// foldBools reduces results to a single verdict: AND by default, OR when any.
-// An empty slice folds to false (no condition asserted).
-func foldBools(results []bool, any bool) bool {
-	f := condFold{any: any}
-	for _, r := range results {
-		f.add(r)
-	}
-	return f.result()
 }
 
 func toFloat(v any) (float64, bool) {

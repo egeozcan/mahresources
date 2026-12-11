@@ -499,20 +499,6 @@ func (ctx *MahresourcesContext) BulkAddGroupsToResources(query *query_models.Bul
 	return err
 }
 
-// FileCleanupAction describes a file operation to perform after a transaction commits.
-type FileCleanupAction struct {
-	// SourceFS is the filesystem containing the resource file
-	SourceFS afero.Fs
-	// SourcePath is the path to the original resource file
-	SourcePath string
-	// BackupPath is the path to write the backup copy (in /deleted/)
-	BackupPath string
-	// Hash and StorageLocation identify the file for the reference count taken
-	// after the commit, which decides whether it is removed.
-	Hash            string
-	StorageLocation *string
-}
-
 // metaBackupsKey is the meta key holding snapshots of merged-away losers. Every
 // site that reads, writes or strips it derives the name from here, including the
 // engine-specific SQL, which would otherwise carry two more spellings that could
@@ -539,49 +525,6 @@ func metaWithoutBackups(meta types.JSON) types.JSON {
 		return meta
 	}
 	return stripped
-}
-
-// runFileCleanupActions performs the after-commit file work for a batch of
-// deletes or a merge.
-//
-// A source that is not being removed is not backed up. Backing one up protects
-// nothing, and storage is content-addressed, so resources sharing a hash share a
-// file: a backup taken for a retained source is a copy of a file some surviving
-// resource is still serving, written into a directory nothing reads and nothing
-// sweeps.
-//
-// Removal is gated on the copy having succeeded, or on the source being
-// unopenable and therefore already gone — an unbacked-up removal is the one
-// thing worse than a redundant backup.
-func (ctx *MahresourcesContext) runFileCleanupActions(cleanupActions []*FileCleanupAction) {
-	for _, action := range cleanupActions {
-		ctx.removeIfUnreferenced(action.Hash, action.StorageLocation, action.SourcePath, func() {
-			ctx.backUpAndRemove(action)
-		})
-	}
-}
-
-func (ctx *MahresourcesContext) backUpAndRemove(action *FileCleanupAction) {
-	if err := ctx.fs.MkdirAll(path.Dir(action.BackupPath), 0777); err != nil {
-		ctx.Logger().Warning(models.LogActionDelete, "resource", nil, "Failed to create backup dir", err.Error(), nil)
-		return
-	}
-
-	backupOK := false
-	file, openErr := action.SourceFS.Open(action.SourcePath)
-	if openErr == nil {
-		backup, createErr := ctx.fs.Create(action.BackupPath)
-		if createErr == nil {
-			_, copyErr := io.Copy(backup, file)
-			backup.Close()
-			backupOK = copyErr == nil
-		}
-		file.Close()
-	}
-
-	if backupOK || openErr != nil {
-		_ = action.SourceFS.Remove(action.SourcePath)
-	}
 }
 
 // prepareResourceDelete runs the before-delete hook, giving a plugin its veto.

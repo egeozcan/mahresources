@@ -54,13 +54,6 @@ type MRQLCheckOptions struct {
 	ParseOnly bool
 }
 
-// mrqlCheckOptions reads a query source's options the way the runtime does
-// (RenderMRQLShortcode, resolveConditionalValue): suffix is "" for the base
-// source and "2", "3", … for a conditional's numbered sources.
-func mrqlCheckOptions(attrs map[string]string, suffix string) MRQLCheckOptions {
-	return mrqlCheckOptionsWith(attrs, suffix, collectShortcodeParams(attrs))
-}
-
 // mrqlCheckOptionsWith is mrqlCheckOptions over params the caller already
 // collected from attrs, shared read-only across the numbered queries.
 func mrqlCheckOptionsWith(attrs map[string]string, suffix string, params map[string]string) MRQLCheckOptions {
@@ -908,12 +901,6 @@ func hasAnyOperator(attrs map[string]string) bool {
 	}
 	return false
 }
-
-// attrOffset returns a best-effort byte range for the given attribute within a
-// token, falling back to the whole token span. Matches must sit on an attribute
-// boundary (preceded by whitespace) so "query=" does not anchor inside a longer
-// attribute like "param-query=".
-func attrOffset(tk token, attr string) (int, int) { return attrOffsetW(nil, tk, attr) }
 
 // attrOffsetW is attrOffset that charges the scan of the opener, which restarts
 // at its beginning for every diagnostic.

@@ -67,12 +67,6 @@ func withinReloadFace(reqCtx context.Context) bool {
 	return inFace
 }
 
-// containsReloadShortcode reports whether source holds a [reload] opener at any
-// depth, including inside a block whose body this render will not expand. It
-// reads the same token stream the parser and the linter do, so "[reload" written
-// as prose is not mistaken for a shortcode.
-func containsReloadShortcode(source string) bool { return containsReloadShortcodeM(nil, source) }
-
 // containsReloadShortcodeM is containsReloadShortcode under the render's meter,
 // so its token scan is admitted and cancellable like the main parse.
 func containsReloadShortcodeM(m *renderMeter, source string) bool {

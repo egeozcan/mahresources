@@ -73,7 +73,7 @@ func budgetProbe(t *testing.T, first convReply) int {
 // budgetRun runs first, charged so that exactly estimate(second request) +
 // slack of the budget remains for Turn 2, then a submit that is never needed
 // when the run stops first. It returns the charge of Turn 1 too.
-func budgetRun(t *testing.T, first convReply, slack int) (*scriptedConversation, *TemplateGenerationResult, error, int) {
+func budgetRun(t *testing.T, first convReply, slack int) (*scriptedConversation, *TemplateGenerationResult, int, error) {
 	t.Helper()
 	charge := budgetBase - budgetProbe(t, first) - slack
 	first = first.withUsage(charge-100, 100)
@@ -83,7 +83,7 @@ func budgetRun(t *testing.T, first convReply, slack int) (*scriptedConversation,
 	}}
 	gen := harnessGen(conv, func(c *TemplateGenerationConfig) { c.Harness.TokenBudget = budgetBase })
 	res, err := disclosedGenerate(gen, harnessCSSInput(&fakeRunExecutor{}), "go")
-	return conv, res, err, charge
+	return conv, res, charge, err
 }
 
 // Plan, "Budget finality": the remaining budget leaves less than a final
@@ -91,7 +91,7 @@ func budgetRun(t *testing.T, first convReply, slack int) (*scriptedConversation,
 // instruction, and has its max_tokens clamped again with the instruction
 // counted.
 func TestRunBudgetMakesTheTurnFinalAndReclampsMaxTokens(t *testing.T) {
-	conv, res, err, charge := budgetRun(t, replyCalls(getEntityCall("t1")), 3500)
+	conv, res, charge, err := budgetRun(t, replyCalls(getEntityCall("t1")), 3500)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestRunBudgetMakesTheTurnFinalAndReclampsMaxTokens(t *testing.T) {
 }
 
 func TestRunBudgetUnderTheMinimumStopsWithoutCalling(t *testing.T) {
-	conv, _, err, _ := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
+	conv, _, _, err := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
 	// Turn 1 submitted nothing, so there is no draft to return.
 	re := mustRunError(t, err)
 	if re.StopReason != TemplateStopBudget || len(conv.seen()) != 1 {
@@ -125,7 +125,7 @@ func TestRunBudgetUnderTheMinimumStopsWithoutCalling(t *testing.T) {
 }
 
 func TestRunBudgetStopAfterASubmissionReturnsTheDraft(t *testing.T) {
-	conv, res, err, _ := budgetRun(t, replyCalls(submitCall("k", map[string]string{"CustomCSS": ".kept{}"}, false)), 400)
+	conv, res, _, err := budgetRun(t, replyCalls(submitCall("k", map[string]string{"CustomCSS": ".kept{}"}, false)), 400)
 	if err != nil {
 		t.Fatal(err)
 	}

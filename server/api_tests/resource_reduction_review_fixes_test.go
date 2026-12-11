@@ -57,7 +57,7 @@ func (f *reductionScopeFixture) place(t *testing.T, group *models.Group, ids ...
 	require.NoError(t, f.tc.DB.Model(&models.Resource{}).Where("id IN ?", ids).Update("owner_id", group.ID).Error)
 }
 
-func (f *reductionScopeFixture) narrowApply(t *testing.T, expectedClusters, expectedLosers *uint) (resultErr error, applied, stale int) {
+func (f *reductionScopeFixture) narrowApply(t *testing.T, expectedClusters, expectedLosers *uint) (applied, stale int, resultErr error) {
 	t.Helper()
 	owner, restricted := asAdmin()
 	current, err := f.narrowCtx.GetResourceReduction(f.red.ID, owner, restricted)
@@ -66,9 +66,9 @@ func (f *reductionScopeFixture) narrowApply(t *testing.T, expectedClusters, expe
 		ID: f.red.ID, Version: current.Version, ExpectedClusters: expectedClusters, ExpectedLosers: expectedLosers,
 	}, owner, restricted)
 	if err != nil {
-		return err, 0, 0
+		return 0, 0, err
 	}
-	return nil, len(result.Applied), len(result.Stale)
+	return len(result.Applied), len(result.Stale), nil
 }
 
 // P0-3. A Cluster with a hidden *ejected* member is withheld from the review
@@ -106,7 +106,7 @@ func TestAClusterWithAHiddenEjectedMemberIsNotCountedOrApplied(t *testing.T) {
 	assert.Equal(t, 0, review.CheckedCount)
 	assert.Equal(t, 0, review.CheckedLoserCount)
 
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale)
@@ -136,7 +136,7 @@ func TestApplyLeavesAWithheldClusterUntouchedAndUnreported(t *testing.T) {
 	// A visible member's bytes changed: the hash check would trip first.
 	require.NoError(t, tc.DB.Model(&models.Resource{}).Where("id = ?", ids[1]).Update("hash", "changed").Error)
 
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale, "a withheld Cluster is omitted from the response, not reported stale")
@@ -171,7 +171,7 @@ func TestApplyRefusesWhenTheConfirmedFiguresNoLongerMatch(t *testing.T) {
 	// Before Apply, `late` comes into their subtree.
 	f.place(t, f.narrow, late[1])
 
-	err, applied, _ := f.narrowApply(t, uintPtr(1), uintPtr(1))
+	applied, _, err := f.narrowApply(t, uintPtr(1), uintPtr(1))
 	assert.ErrorIs(t, err, application_context.ErrReductionApplyFiguresChanged)
 	assert.Zero(t, applied)
 	assert.True(t, resourceExists(t, tc, mine[0]) && resourceExists(t, tc, mine[1]), "nothing was merged")
@@ -182,7 +182,7 @@ func TestApplyRefusesWhenTheConfirmedFiguresNoLongerMatch(t *testing.T) {
 	assert.Nil(t, planOf(t, tc, f.red.ID).LastApply, "a refused apply does not even take the claim")
 
 	// With the figures it now sees, it goes through.
-	err, applied, _ = f.narrowApply(t, uintPtr(2), uintPtr(2))
+	applied, _, err = f.narrowApply(t, uintPtr(2), uintPtr(2))
 	require.NoError(t, err)
 	assert.Equal(t, 2, applied)
 
@@ -495,7 +495,7 @@ func TestAMemberLeavingAccessAfterTheClaimReleasesTheClaimSilently(t *testing.T)
 			restore := application_context.SetReductionApplyAfterClaimHookForTest(func() { f.place(t, f.wide, leaving) })
 			defer restore()
 
-			err, applied, stale := f.narrowApply(t, nil, nil)
+			applied, stale, err := f.narrowApply(t, nil, nil)
 			require.NoError(t, err)
 			assert.Zero(t, applied)
 			assert.Zero(t, stale, "no outcome, so no ids")
@@ -863,7 +863,7 @@ func TestAMergeRefusedOnFreshScopeReleasesTheClaimWithoutNamingIt(t *testing.T) 
 	})
 	defer restore()
 
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale, "nothing is reported")
@@ -1051,7 +1051,7 @@ func TestAStaleOutcomeIsOmittedWhenTheClusterLeftScope(t *testing.T) {
 
 	restore := application_context.SetReductionApplyBeforeStaleHookForTest(func() { f.place(t, f.wide, ids[2]) })
 	defer restore()
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale, "the Cluster left scope, so nothing is reported")
@@ -1231,7 +1231,7 @@ func TestAnAccountChangedAfterTheClaimReleasesTheClaimSilently(t *testing.T) {
 		require.NoError(t, tc.DB.Model(&models.User{}).Where("username = ?", "account-2").Update("scope_group_id", f.wide.ID).Error)
 	})
 	defer restore()
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale, "no ids are named")
@@ -1254,7 +1254,7 @@ func TestAScopedApplyLeavesAClaimWithAMissingMemberAlone(t *testing.T) {
 	require.NotNil(t, tc.AppCtx.StrandClaimForTest(f.red.ID, cluster.ID))
 	require.NoError(t, tc.DB.Where("id = ?", ids[1]).Delete(&models.Resource{}).Error)
 
-	err, applied, stale := f.narrowApply(t, nil, nil)
+	applied, stale, err := f.narrowApply(t, nil, nil)
 	require.NoError(t, err)
 	assert.Zero(t, applied)
 	assert.Zero(t, stale, "a scoped caller is not told a member was deleted")

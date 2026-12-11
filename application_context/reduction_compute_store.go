@@ -172,12 +172,14 @@ func (ctx *MahresourcesContext) landComputedPlan(r *models.ResourceReduction, jo
 	if err := s.insertFreshClusters(r, generation, fresh); err != nil {
 		return err
 	}
+	//lint:ignore SA1012 a nil done leaves the store on its own context; Background would rebind it
 	return ctx.finishLandingOwned(nil, r, jobID, generation, version, coverage, settings, false)
 }
 
 // finishLanding is the landing transaction and the cleanup after it: the
 // generation's staging rows are deleted and stale generations swept.
 func (ctx *MahresourcesContext) finishLanding(r *models.ResourceReduction, jobID, generation string, version uint, coverage models.ReductionCoverage, settings *models.ReductionSettings) error {
+	//lint:ignore SA1012 a nil done leaves the store on its own context; Background would rebind it
 	return ctx.finishLandingOwned(nil, r, jobID, generation, version, coverage, settings, true)
 }
 
@@ -202,6 +204,7 @@ var landAfterLockHook func()
 
 // landGeneration is the landing transaction.
 func (ctx *MahresourcesContext) landGeneration(reductionID uint, jobID, generation string, version uint, coverage models.ReductionCoverage, settings *models.ReductionSettings) error {
+	//lint:ignore SA1012 a nil done leaves the store on its own context; Background would rebind it
 	return ctx.landGenerationOwned(nil, reductionID, nil, false, jobID, generation, version, coverage, settings)
 }
 

@@ -343,4 +343,7 @@ func TestSettleableClaimsHonoursTheSettleLeaseSQLite(t *testing.T) {
 	testSettleableClaimsHonoursTheSettleLease(t, newReductionSQLiteContext(t))
 }
 
+// joinStrings joins ids for the postgres-tagged test that uses it.
+//
+//lint:ignore U1000 called from the postgres-tagged twin of this file
 func joinStrings(s []string) string { return strings.Join(s, ",") }

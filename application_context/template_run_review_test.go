@@ -161,7 +161,7 @@ func TestRunEmptyStandaloneSubmissionSerializesContent(t *testing.T) {
 
 // P2-7: an instruction that was never sent is not in the transcript.
 func TestRunTranscriptInstructionsMatchWhatWasSent(t *testing.T) {
-	conv, _, err, _ := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
+	conv, _, _, err := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
 	re := mustRunError(t, err)
 	sent := 0
 	for _, req := range conv.seen() {
@@ -305,7 +305,7 @@ func TestRunToolResultsAreSentOnlyWithTheNextRequest(t *testing.T) {
 }
 
 func TestRunRefusedContinuationLeavesResultsUnsent(t *testing.T) {
-	_, _, err, _ := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
+	_, _, _, err := budgetRun(t, replyCalls(getEntityCall("t1")), 400)
 	re := mustRunError(t, err)
 	assertSentFlags(t, re.Transcript)
 	if sent, found := toolResultSent(re.Transcript, "t1"); !found || sent {

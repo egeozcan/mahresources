@@ -271,7 +271,7 @@ func (ctx MetaShortcodeContext) schemaSlice(path string) string {
 // no value context is available; it is read, never written — see
 // TestDecodedMetaIsSharedReadOnly, since callers hand it the memoized tree.
 func extractSchemaSlice(schemaStr string, path string, metaValue map[string]any) string {
-	return extractSchemaSliceW(newSchemaWork(nil), schemaStr, path, metaValue)
+	return extractSchemaSliceW(newSchemaWork(context.Background()), schemaStr, path, metaValue)
 }
 
 func extractSchemaSliceW(w *schemaWork, schemaStr string, path string, metaValue map[string]any) string {

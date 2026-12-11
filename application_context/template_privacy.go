@@ -29,6 +29,7 @@ var (
 	// ErrTemplatePrivacyLeak is a request the guard refused to send: it carried
 	// an Entity value, or the masker had hit a limit and could not vouch for it.
 	// Its text never contains the value.
+	//lint:ignore ST1005 the message is shown to the user as written
 	ErrTemplatePrivacyLeak = errors.New("Privacy mode stopped a request that contained an entity value. Nothing was sent")
 	// ErrTemplatePrivacyLimit is the sticky error of a masker past its limits.
 	ErrTemplatePrivacyLimit = errors.New("too much entity data for Privacy mode")
@@ -465,15 +466,6 @@ func (p *TemplatePrivacy) ContainsIssued(s string) (string, bool) {
 func (p *TemplatePrivacy) isIssuedPlaceholder(token string) bool {
 	for _, e := range p.issued {
 		if e.placeholder == token {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *TemplatePrivacy) isIssuedAlias(token string) bool {
-	for _, e := range p.issued {
-		if e.alias != "" && e.alias == token {
 			return true
 		}
 	}

@@ -94,27 +94,12 @@ func MRQLParentBoundSlots(inner string) []string {
 	return slots
 }
 
-// extractFirstSlot removes the first top-level [tag]…[/tag] pair from content,
-// returning the slot's inner content, the content with that pair excised, and
-// whether a pair was found. Occurrences nested inside another block shortcode
-// are skipped, mirroring SplitElse's nested-block handling.
-func extractFirstSlot(content, tag string) (slot string, rest string, found bool) {
-	return extractFirstSlotM(nil, content, tag)
-}
-
 func extractFirstSlotM(m *renderMeter, content, tag string) (slot string, rest string, found bool) {
 	openIdx, innerStart, closeIdx, closeEnd := firstSlotSpanM(m, content, tag)
 	if openIdx < 0 {
 		return "", content, false
 	}
 	return content[innerStart:closeIdx], content[:openIdx] + content[closeEnd:], true
-}
-
-// firstSlotSpan locates the pair extractFirstSlot removes: the offsets of its
-// opening tag, the start of its content, its closing tag, and the end of that.
-// All are -1 when there is no complete top-level pair.
-func firstSlotSpan(content, tag string) (openIdx, innerStart, closeIdx, closeEnd int) {
-	return firstSlotSpanM(nil, content, tag)
 }
 
 func firstSlotSpanM(m *renderMeter, content, tag string) (openIdx, innerStart, closeIdx, closeEnd int) {

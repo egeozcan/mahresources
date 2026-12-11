@@ -61,11 +61,6 @@ type reductionStream struct {
 	extentSize int
 }
 
-// streamReductionPlan is the whole compute: stage, measure, carry, cluster, land.
-func (ctx *MahresourcesContext) streamReductionPlan(jobCtx context.Context, reductionID uint, jobID, generation string, progress download_queue.ProgressSink) error {
-	return ctx.streamReductionPlanOwned(jobCtx, reductionID, jobID, generation, progress, nil, false)
-}
-
 // streamReductionPlanOwned is streamReductionPlan landing against the owner captured
 // at claim (claimOwner) when checkOwner is set.
 func (ctx *MahresourcesContext) streamReductionPlanOwned(jobCtx context.Context, reductionID uint, jobID, generation string, progress download_queue.ProgressSink, claimOwner *uint, checkOwner bool) error {

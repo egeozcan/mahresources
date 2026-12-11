@@ -35,7 +35,6 @@ type privacyFixture struct {
 	script                    func(n int, req map[string]any) map[string]any
 	calls                     int
 	repair                    bool
-	inject                    func(n int) string // text appended to the n-th request's last message, to model a leak below the masker
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -348,10 +347,6 @@ func TestPrivacyModeHarnessRunNeverSendsEntityValues(t *testing.T) {
 	values := map[string]string{}
 	for _, e := range out.Legend {
 		values[e.Value] = e.Placeholder
-		if !strings.Contains(bodies, e.Placeholder) && !strings.HasPrefix(e.Placeholder, "https://") {
-			// not every Placeholder need have been sent, but most are
-			continue
-		}
 	}
 	for _, want := range []string{"PROT_GROUP_NAME", "PROT_RES_NAME", "PROT_META_VALUE", "PROT_REV_LABEL"} {
 		if _, ok := values[want]; !ok {

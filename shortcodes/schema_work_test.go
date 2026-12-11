@@ -91,7 +91,7 @@ func TestMetaOrdinarySchemaSliceUnchanged(t *testing.T) {
 }
 
 func TestSchemaWorkDepthCapAndContext(t *testing.T) {
-	w := newSchemaWork(nil)
+	w := newSchemaWork(context.Background())
 	assert.True(t, w.deep(schemaMaxDepth+1))
 	assert.Error(t, w.Err())
 

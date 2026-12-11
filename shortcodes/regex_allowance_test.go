@@ -44,14 +44,14 @@ func TestRegexAllowanceUnicodeClassesAreRefusedBeforeParsing(t *testing.T) {
 	p := strings.Repeat(`\pL`, 10000)
 	require.Less(t, len(p), MaxRegexpSource, "prerequisite: the source-length gate must not apply")
 	var err error
-	grown := allocDuring(func() { _, err = NewRegexAllowance(nil).Compile(p) })
+	grown := allocDuring(func() { _, err = NewRegexAllowance(context.Background()).Compile(p) })
 	var tc *RegexTooComplexError
 	require.ErrorAs(t, err, &tc)
 	assert.Contains(t, tc.Reason, "Unicode")
 	assert.Less(t, grown, int64(4<<20), "the parser must not build 10,000 rune tables")
 
 	// A handful of classes is fine and matches.
-	re, err := NewRegexAllowance(nil).Compile(`^\pL+\pN$`)
+	re, err := NewRegexAllowance(context.Background()).Compile(`^\pL+\pN$`)
 	require.NoError(t, err)
 	assert.True(t, re.MatchString("abc1"))
 }
@@ -60,17 +60,17 @@ func TestRegexAllowanceUnicodeClassesAreRefusedBeforeParsing(t *testing.T) {
 // look-alikes keep matching.
 func TestRegexPreflightPreservesLiterals(t *testing.T) {
 	quoted := `\Q` + strings.Repeat(`\p`, 77) + `\E`
-	re, err := NewRegexAllowance(nil).Compile(quoted)
+	re, err := NewRegexAllowance(context.Background()).Compile(quoted)
 	require.NoError(t, err)
 	assert.True(t, re.MatchString(strings.Repeat(`\p`, 77)))
 
 	escapedBackslash := strings.Repeat(`\\p`, 200) // a literal backslash then "p", 200 times
-	re, err = NewRegexAllowance(nil).Compile(escapedBackslash)
+	re, err = NewRegexAllowance(context.Background()).Compile(escapedBackslash)
 	require.NoError(t, err)
 	assert.True(t, re.MatchString(strings.Repeat(`\p`, 200)))
 
 	outsideClass := strings.Repeat(`\Q[:\E`, 100) // "[:" only as quoted text
-	_, err = NewRegexAllowance(nil).Compile(outsideClass)
+	_, err = NewRegexAllowance(context.Background()).Compile(outsideClass)
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(0), preParseRunes(quoted))
@@ -86,7 +86,7 @@ func TestRegexPreflightPreservesLiterals(t *testing.T) {
 func TestRegexAllowanceChargesAndCachesFailedParses(t *testing.T) {
 	bad := strings.Repeat(`\pL`, 75) + `)`
 	require.Less(t, len(bad), MaxRegexpSource)
-	a := NewRegexAllowance(nil)
+	a := NewRegexAllowance(context.Background())
 	_, first := a.Compile(bad)
 	require.Error(t, first)
 	spent := a.runes
@@ -101,7 +101,7 @@ func TestRegexAllowanceChargesAndCachesFailedParses(t *testing.T) {
 	assert.Less(t, grown, int64(1<<20))
 
 	// Distinct invalid patterns exhaust the aggregate instead of parsing forever.
-	b := NewRegexAllowance(nil)
+	b := NewRegexAllowance(context.Background())
 	refused := 0
 	for i := 0; i < 60; i++ {
 		_, err := b.Compile(fmt.Sprintf("%s%d)", strings.Repeat(`\pL`, 75), i))
@@ -114,7 +114,7 @@ func TestRegexAllowanceChargesAndCachesFailedParses(t *testing.T) {
 }
 
 func TestRegexAllowanceIsPerOperationAndCaches(t *testing.T) {
-	a := NewRegexAllowance(nil)
+	a := NewRegexAllowance(context.Background())
 	base := strings.Repeat("a{1000}", 19)
 	var refused int
 	for i := 0; i < 40; i++ {
@@ -130,7 +130,7 @@ func TestRegexAllowanceIsPerOperationAndCaches(t *testing.T) {
 	_, err := a.Compile(`a`)
 	assert.Error(t, err)
 	// An admitted source is served from the cache after the aggregate is spent.
-	b := NewRegexAllowance(nil)
+	b := NewRegexAllowance(context.Background())
 	re1, err := b.Compile(`^x+$`)
 	require.NoError(t, err)
 	re2, err := b.Compile(`^x+$`)
@@ -182,7 +182,7 @@ func TestManyConditionalPatternsAreBoundedAtRuntimeAndInLint(t *testing.T) {
 // Round 5: a literal "[:" inside a class is not POSIX; only complete tokens are.
 func TestRegexPreflightOnlyCountsCompletePOSIXTokens(t *testing.T) {
 	lit := `[a` + strings.Repeat(`[:`, 77) + `b]`
-	re, err := NewRegexAllowance(nil).Compile(lit)
+	re, err := NewRegexAllowance(context.Background()).Compile(lit)
 	require.NoError(t, err, "valid and cheap")
 	assert.True(t, re.MatchString("a"))
 	assert.Equal(t, int64(0), preParseRunes(lit))
@@ -196,7 +196,7 @@ func TestRegexPreflightOnlyCountsCompletePOSIXTokens(t *testing.T) {
 	assert.Equal(t, int64(2*unicodeClassRunes), preParseRunes(`[[:alpha:]\pL]`))
 
 	real := `^[[:alpha:][:^digit:][:punct:]]+[[:xdigit:]]$`
-	re, err = NewRegexAllowance(nil).Compile(real)
+	re, err = NewRegexAllowance(context.Background()).Compile(real)
 	require.NoError(t, err)
 	assert.True(t, re.MatchString("ab-f"))
 }

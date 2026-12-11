@@ -15,7 +15,7 @@
         <p class="relation-panel__note">This category's section settings hide both relation lists.</p>
         {% endif %}
     </div>
-    {# Return path. Runs while the page is parsed, before the bundle and before anyone can use the panel: a #relations or #relation-<id> fragment opens it, and the browser's own fragment navigation then scrolls to the target, applies :target and starts Tab from it. A #relation-<id> whose row is gone scrolls the summary into view instead. Nothing here focuses, listens or animates. #}
+    {# Return path. Runs while the page is parsed, before the bundle and before anyone can use the panel: a #relations or #relation-<id> fragment opens it, and the browser's own fragment navigation then scrolls to the target, applies :target and starts Tab from it. A #relation-<id> whose row is gone scrolls the summary into view instead. Nothing here focuses or animates. Until the page loads it listens for the reader scrolling away (wheel, touch or key) and then drops the fragment from the URL: Chromium on Linux does not count that scroll as the user's and scrolls to the fragment again at DOMContentLoaded, undoing it. replaceState leaves :target as it was. #}
     <script>
         (function () {
             try {
@@ -26,6 +26,20 @@
                 if (h !== '#relations' && !d.querySelector('[id="' + h.slice(1) + '"]')) {
                     d.querySelector('summary').scrollIntoView({ block: 'start' });
                 }
+                if (document.readyState === 'complete') return;
+                var events = ['wheel', 'touchmove', 'keydown'];
+                var forget = function () {
+                    events.forEach(function (t) { window.removeEventListener(t, drop, true); });
+                    window.removeEventListener('load', forget);
+                };
+                var drop = function () {
+                    forget();
+                    if (window.location.hash === h) {
+                        history.replaceState(history.state, '', window.location.pathname + window.location.search);
+                    }
+                };
+                events.forEach(function (t) { window.addEventListener(t, drop, { capture: true, passive: true }); });
+                window.addEventListener('load', forget);
             } catch (e) {}
         })();
     </script>

@@ -81,7 +81,7 @@ func TestCalcDecimalsReachTheNewFormats(t *testing.T) {
 }
 
 func TestTruncateNeverEndsOnAJoiner(t *testing.T) {
-	assert.Equal(t, "ab…", metaInline(t, "ab👩‍💻cd", `format="truncate" length="4"`))
+	assert.Equal(t, "ab…", metaInline(t, "ab👩\u200d💻cd", `format="truncate" length="4"`))
 }
 
 func TestTitleSkipsLeadingPunctuation(t *testing.T) {
@@ -153,7 +153,7 @@ func TestTruncateHalfIsNotFloored(t *testing.T) {
 	assert.Equal(t, "ab cd…", metaInline(t, "ab cdef", `format="truncate" length="5"`))
 	// 👩 and its ZWJ are one grapheme cluster (UAX #29); the source ends it
 	// there, so the cut keeps it whole.
-	assert.Equal(t, "ab👩\u200d…", metaInline(t, "ab👩‍ cd", `format="truncate" length="4"`))
+	assert.Equal(t, "ab👩\u200d…", metaInline(t, "ab👩\u200d cd", `format="truncate" length="4"`))
 }
 
 func TestCompactKeepsRequestedDecimals(t *testing.T) {
@@ -385,9 +385,9 @@ func TestTzKeepsADateOnlyString(t *testing.T) {
 }
 
 func TestTruncateKeepsAChilluEndingInZWJ(t *testing.T) {
-	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍ എത്തിയിരുന്നു", `format="truncate" length="5"`))
+	assert.Equal(t, "അവന്\u200d…", metaInline(t, "അവന്\u200d എത്തിയിരുന്നു", `format="truncate" length="5"`))
 	// An emoji sequence cut after its joiner still drops the dangling part.
-	assert.Equal(t, "ab…", metaInline(t, "ab 👨‍👩‍👧 family", `format="truncate" length="4"`))
+	assert.Equal(t, "ab…", metaInline(t, "ab 👨\u200d👩\u200d👧 family", `format="truncate" length="4"`))
 }
 
 func TestEpochLayoutIsBounded(t *testing.T) {
@@ -473,9 +473,9 @@ func TestZoneBudgetWithFullCache(t *testing.T) {
 
 func TestTruncateViramaZWJBoundaries(t *testing.T) {
 	// A ZWJ after a virama before a letter is a conjunct: never cut inside it.
-	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्\u200dषcd", `format="truncate" length="5"`))
 	// Before an emoji it ends a complete chillu: keep it, drop the emoji.
-	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍👋🏽", `format="truncate" length="6"`))
+	assert.Equal(t, "അവന്\u200d…", metaInline(t, "അവന്\u200d👋🏽", `format="truncate" length="6"`))
 	// A bare virama before a letter is a conjunct too.
 	assert.Equal(t, "ab…", metaInline(t, "abक्षcd", `format="truncate" length="4"`))
 }
@@ -502,10 +502,10 @@ func TestDocumentedLegacyTimeInputRules(t *testing.T) {
 // Round 9.
 
 func TestTruncateConjunctWithInterveningMark(t *testing.T) {
-	assert.Equal(t, "ab…", metaInline(t, "abक्‍॑षcd", `format="truncate" length="6"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्\u200d॑षcd", `format="truncate" length="6"`))
 	assert.Equal(t, "ab…", metaInline(t, "abक्॑षcd", `format="truncate" length="5"`))
 	// A chillu before a space still survives.
-	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍ എത്തി", `format="truncate" length="5"`))
+	assert.Equal(t, "അവന്\u200d…", metaInline(t, "അവന്\u200d എത്തി", `format="truncate" length="5"`))
 }
 
 func TestMrqlBlankValueWithBodyIsAnError(t *testing.T) {
@@ -523,7 +523,7 @@ func TestCurrencyWithoutTextIsNumericForPlacementLint(t *testing.T) {
 
 func TestTruncateConjunctNeedsAnIndicConsonant(t *testing.T) {
 	// A chillu before Latin text is complete (GB9c joins only an InCB consonant).
-	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍abc", `format="truncate" length="5"`))
+	assert.Equal(t, "അവന്\u200d…", metaInline(t, "അവന്\u200dabc", `format="truncate" length="5"`))
 	// A flag is two regional indicators: never cut between them.
 	assert.Equal(t, "…", metaInline(t, "🇮🇸 North", `format="truncate" length="1"`))
 	assert.Equal(t, "🇮🇸…", metaInline(t, "🇮🇸🇫🇷 x", `format="truncate" length="3"`))
@@ -547,9 +547,9 @@ func TestOversizedLayoutDoesNotSelectTimestampMode(t *testing.T) {
 }
 
 func TestTruncateChilluBeforeIndependentVowel(t *testing.T) {
-	assert.Equal(t, "അവന്‍…", metaInline(t, "അവന്‍അ", `format="truncate" length="5"`))
+	assert.Equal(t, "അവന്\u200d…", metaInline(t, "അവന്\u200dഅ", `format="truncate" length="5"`))
 	// A real consonant after the linker is still a conjunct.
-	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्\u200dषcd", `format="truncate" length="5"`))
 }
 
 func TestCalcHelpOmitsLayout(t *testing.T) {
@@ -577,12 +577,12 @@ func TestListVisitCapIsPinned(t *testing.T) {
 // Round 12.
 
 func TestTruncateGB9cNeedsConsonantsOnBothSides(t *testing.T) {
-	// ZWNJ extends the grapheme and stops the conjunct: क्‌ is whole, 3 runes.
-	assert.Equal(t, "…", metaInline(t, "क्‌षxx", `format="truncate" length="2"`))
+	// ZWNJ extends the grapheme and stops the conjunct: क्\u200c is whole, 3 runes.
+	assert.Equal(t, "…", metaInline(t, "क्\u200cषxx", `format="truncate" length="2"`))
 	// An independent vowel before the linker: no conjunct with ष.
-	assert.Equal(t, "abcअ्‍…", metaInline(t, "abcअ्‍षdef", `format="truncate" length="6"`))
+	assert.Equal(t, "abcअ्\u200d…", metaInline(t, "abcअ्\u200dषdef", `format="truncate" length="6"`))
 	// A consonant on both sides still joins.
-	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्\u200dषcd", `format="truncate" length="5"`))
 }
 
 type uintptrObserved struct{ P uintptr }
@@ -652,9 +652,9 @@ func TestTruncateUsesGraphemeClusters(t *testing.T) {
 	// Thai SpacingMark (U+0E33 is Lo but a grapheme SpacingMark).
 	assert.Equal(t, "…", metaInline(t, "น้ำดื่ม", `format="truncate" length="2"`))
 	// A mark between the virama and ZWJ: the chillu is still complete.
-	assert.Equal(t, "അവന്॑‍…", metaInline(t, "അവന്॑‍ abc", `format="truncate" length="6"`))
+	assert.Equal(t, "അവന്॑\u200d…", metaInline(t, "അവന്॑\u200d abc", `format="truncate" length="6"`))
 	// Earlier rounds' cases still hold.
-	assert.Equal(t, "ab…", metaInline(t, "abक्‍षcd", `format="truncate" length="5"`))
+	assert.Equal(t, "ab…", metaInline(t, "abक्\u200dषcd", `format="truncate" length="5"`))
 	assert.Equal(t, "abcक्ा…", metaInline(t, "abcक्ाषdef", `format="truncate" length="6"`))
 	assert.Equal(t, "🇮🇸…", metaInline(t, "🇮🇸🇫🇷 x", `format="truncate" length="3"`))
 }

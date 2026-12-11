@@ -262,6 +262,8 @@ func evalQueryProbes(tc *TestContext, c templateeval.Case, d templateeval.Draft,
 }
 
 // evalCommit names the code under test, marking a dirty tree.
+//
+//lint:ignore U1000 called from the templateeval-tagged eval test
 func evalCommit(repoRoot string) string {
 	head, err := exec.Command("git", "-C", repoRoot, "rev-parse", "HEAD").Output()
 	if err != nil {

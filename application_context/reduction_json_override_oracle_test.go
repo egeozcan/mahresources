@@ -214,40 +214,6 @@ func (ctx *MahresourcesContext) distanceToWinner(winnerID, memberID uint) (uint8
 	return best, found, nil
 }
 
-// clusterFullyVisible reports whether every member of a Cluster that still
-// matters is one the acting principal can read.
-//
-// Asked through the scoped handle, so "deleted" and "outside your subtree" are
-// one answer, which is what keeps the refusal from being an oracle. A Loser of a
-// Cluster whose merge is confirmed no longer exists, so for a scoped caller it is
-// judged by the owning Group recorded when it was merged (withMergedHistory), the
-// same rule the render applies.
-func (ctx *MahresourcesContext) clusterFullyVisible(cluster *models.ReductionCluster) (bool, error) {
-	// Nothing is withheld from an unconfined caller: a missing member is a deleted
-	// one, and the Cluster reads as stale (see reviewReach).
-	if !ctx.isScopedPrincipal() {
-		return true, nil
-	}
-	one := []*models.ReductionCluster{cluster}
-	visible, err := ctx.visibleMemberIDs(reductionMemberIDs(one))
-	if err != nil {
-		return false, err
-	}
-	if visible, err = ctx.withMergedHistory(one, visible); err != nil {
-		return false, err
-	}
-	return !clusterWithheld(cluster, visible), nil
-}
-
-func findCluster(plan *models.ResourceReductionPlan, id string) *models.ReductionCluster {
-	for _, cluster := range plan.Clusters {
-		if cluster.ID == id {
-			return cluster
-		}
-	}
-	return nil
-}
-
 func findMember(cluster *models.ReductionCluster, resourceID uint) *models.ReductionMember {
 	for _, member := range cluster.Members {
 		if member.ResourceID == resourceID {

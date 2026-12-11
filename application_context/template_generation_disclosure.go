@@ -338,7 +338,7 @@ func (g *defaultTemplateGenerator) newHarnessDisclosure(in TemplateGenerationInp
 	}
 	d.ContinuationRule = TemplateContinuationRule{Version: templateContinuationRuleVersionHarness, Text: templateContinuationRuleHarness}
 	for _, spec := range plan.tools {
-		d.Tools = append(d.Tools, TemplateDisclosedTool{Name: spec.Name, Description: spec.Description, Parameters: spec.Parameters})
+		d.Tools = append(d.Tools, TemplateDisclosedTool(spec))
 	}
 	d.Caps = &TemplateDisclosedCaps{
 		MaxTurns:       plan.settings.MaxTurns,
