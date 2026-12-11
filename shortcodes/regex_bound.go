@@ -307,7 +307,7 @@ const regexProgOverhead = 8
 // context ends either.
 func (m *renderMeter) regexp(pattern string) (re *regexp.Regexp, ok bool) {
 	if m == nil {
-		re, _ = NewRegexAllowance(nil).Compile(pattern)
+		re, _ = NewRegexAllowance(context.Background()).Compile(pattern)
 		return re, true
 	}
 	m.mu.Lock()

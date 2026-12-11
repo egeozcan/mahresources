@@ -25,11 +25,6 @@ type Branch struct {
 	IsElse  bool
 }
 
-// blockInnerSpans returns the [start,end) inner-content byte ranges of every
-// top-level block shortcode in content. Dividers ([else]/[elseif]) that fall
-// inside one of these ranges belong to a nested block and must be skipped.
-func blockInnerSpans(content string) [][2]int { return blockInnerSpansM(nil, content) }
-
 // blockInnerSpansM is blockInnerSpans under a meter: the body is re-parsed
 // through the same token and attribute admission as the render itself.
 func blockInnerSpansM(m *renderMeter, content string) [][2]int {
@@ -158,10 +153,6 @@ func splitBranchesM(m *renderMeter, content string) []Branch {
 	branches = append(branches, current)
 	return branches
 }
-
-// branchDividerSpans returns the [start,end) offsets of the top-level [else]
-// and [elseif …] dividers SplitBranches splits on.
-func branchDividerSpans(content string) [][2]int { return branchDividerSpansM(nil, content) }
 
 func branchDividerSpansM(m *renderMeter, content string) [][2]int {
 	spans := blockInnerSpansM(m, content)

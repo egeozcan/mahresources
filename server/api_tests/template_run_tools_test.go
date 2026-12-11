@@ -149,7 +149,7 @@ func TestToolResultsAreCappedAndSayWhenCut(t *testing.T) {
 	if !out.Truncated || out.FullBytes <= application_context.ToolCapGetEntityBytes {
 		t.Fatalf("truncated=%v full=%d", out.Truncated, out.FullBytes)
 	}
-	if !strings.Contains(out.Text, fmt.Sprintf("bytes shown]")) || !strings.Contains(out.Text, "[cut: ") {
+	if !strings.Contains(out.Text, "bytes shown]") || !strings.Contains(out.Text, "[cut: ") {
 		t.Errorf("no cut notice")
 	}
 	if out.Bytes > application_context.ToolCapGetEntityBytes+200 {

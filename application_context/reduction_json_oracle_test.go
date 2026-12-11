@@ -186,15 +186,6 @@ func (ctx *MahresourcesContext) sortReviewClusters(clusters []*models.ReductionC
 	return sorted, nil
 }
 
-// reviewQueryActive reports whether any filter criterion is set. The distinction
-// matters: a withheld Cluster — one the caller may not fully see — is excluded
-// from *filtered* results because matching it would take the very fields the
-// redaction strips, while an unfiltered page keeps showing it as a stub.
-func reviewQueryActive(query *query_models.ResourceReductionReviewQuery) bool {
-	return query != nil && (query.NeedsAttention || len(query.Status) > 0 || len(query.Tier) > 0 ||
-		query.Approval == "approved" || query.Approval == "unapproved")
-}
-
 // reductionMemberIDs is every member Resource id named by the Clusters.
 func reductionMemberIDs(clusters []*models.ReductionCluster) []uint {
 	ids := make([]uint, 0, len(clusters)*2)
@@ -449,21 +440,6 @@ func (ctx *MahresourcesContext) readDeletions(plan *models.ResourceReductionPlan
 			}
 		}
 	}
-}
-
-// visibleOrAll is visibleMemberIDs with reviewReach's rule for an unconfined caller:
-// nothing is withheld from them.
-func (ctx *MahresourcesContext) visibleOrAll(ids []uint) (map[uint]bool, error) {
-	visible, err := ctx.visibleMemberIDs(ids)
-	if err != nil {
-		return nil, err
-	}
-	if !ctx.isScopedPrincipal() {
-		for _, id := range ids {
-			visible[id] = true
-		}
-	}
-	return visible, nil
 }
 
 // applyToken is the digest an apply is bound to: for every approved, eligible

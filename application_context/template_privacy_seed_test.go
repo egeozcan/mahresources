@@ -81,7 +81,7 @@ func TestSeedIsIdenticalForTwoMaskersBuiltTheSameWay(t *testing.T) {
 		in := privacySeedInput(p)
 		return promptMessage(buildTemplatePromptSections(in, "r"), 0, promptRoleUser)
 	}
-	if build() != build() {
+	if first, second := build(), build(); first != second {
 		t.Fatal("the dry run and the real request must build the same Seed bytes")
 	}
 }

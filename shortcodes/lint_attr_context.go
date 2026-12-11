@@ -317,26 +317,6 @@ func unquotedSiblingInjectsOne(substituted string, at, n int, scripting bool) bo
 	return found
 }
 
-// attributeContextsFor answers, for every occurrence, the attribute context of
-// its default (scripting-enabled) reading, and — as a second map keyed the
-// same way — the scripting-DISABLED reading for the occurrences whose two
-// readings differ, so a caller that evaluates both catches a placement live in
-// only one mode. The second map is empty unless the source contains a
-// <noscript>.
-//
-// The tree facts — which element an occurrence sits in, its namespace, whether
-// it is an attribute value or a program body, whether it is inside a
-// <noscript> — are read from golang.org/x/net/html's own parser, so they are a
-// browser's exactly and by construction rather than by a hand-written model of
-// the tree constructor. The syntactic facts the DOM does not carry — whether
-// an attribute value is quoted, whether it is a repeated (discarded) one,
-// whether an occurrence interpolates a tag or attribute NAME, whether it sits
-// in a tag that is never closed — are read from a flat lexical pass over the
-// source, which is a bounded scan of one tag at a time with no nesting.
-func attributeContextsFor(input string, spans []bareValueSpan) (map[int]attrContext, map[int]attrContext) {
-	return attributeContextsForW(nil, input, spans)
-}
-
 // attributeContextsForW is attributeContextsFor under a lint work allowance.
 // The substitution phase is admitted before it allocates: the result maps and
 // the sort by the span count, the substituted document by its size, and every

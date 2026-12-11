@@ -42,7 +42,7 @@ const MaxBoundedDiffCells = 1_000_000
 // DiffTemplateSnapshots diffs two snapshots under the canonical view. Slots
 // and fields with no change are left out.
 func DiffTemplateSnapshots(carrierType string, from, to TemplateSnapshot) []SlotDiff {
-	out, _ := diffTemplateSnapshots(nil, maxDiffCells, carrierType, from, to)
+	out, _ := diffTemplateSnapshots(context.Background(), maxDiffCells, carrierType, from, to)
 	return out
 }
 
@@ -85,7 +85,7 @@ func splitDiffLines(s string) []string {
 
 // DiffLines returns a line diff of a against b as hunks.
 func DiffLines(a, b string) []DiffHunk {
-	hunks, _ := diffLines(nil, maxDiffCells, a, b)
+	hunks, _ := diffLines(context.Background(), maxDiffCells, a, b)
 	return hunks
 }
 

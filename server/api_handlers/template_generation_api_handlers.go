@@ -265,6 +265,7 @@ func GetGenerateTemplateHandler(ctx TemplateGenerationContext, entityType string
 		privacyLocked := prep.PrivacyMode == application_context.TemplatePrivacyModeAlways
 		privacyOn := !req.PrivacyOff
 		if privacyLocked && req.PrivacyOff {
+			//lint:ignore ST1005 the message is shown to the user as written
 			http_utils.HandleError(errors.New("Privacy mode is required on this server"), writer, request, http.StatusBadRequest)
 			return
 		}
@@ -278,6 +279,7 @@ func GetGenerateTemplateHandler(ctx TemplateGenerationContext, entityType string
 		// its content in the conversation, so such an account cannot start one.
 		// Refused before any provider call, a dry run included.
 		if harness && (principal.IsScoped() || principal.RequiresScope()) {
+			//lint:ignore ST1005 the message is shown to the user as written
 			http_utils.HandleError(errors.New("Generation runs are not available to group-limited accounts"), writer, request, http.StatusForbidden)
 			return
 		}
@@ -396,6 +398,7 @@ func GetGenerateTemplateHandler(ctx TemplateGenerationContext, entityType string
 func classifyTemplateGenerationError(err error) (int, error) {
 	switch {
 	case errors.Is(err, application_context.ErrTemplatePrivacyLeak):
+		//lint:ignore ST1005 the message is shown to the user as written
 		return http.StatusInternalServerError, errors.New("Privacy mode stopped a request that contained an entity value. Nothing was sent")
 	case errors.Is(err, application_context.ErrTemplatePrivacyLimit):
 		return http.StatusBadRequest, errors.New("too much entity data for Privacy mode")

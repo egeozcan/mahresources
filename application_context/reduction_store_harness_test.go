@@ -3,7 +3,6 @@ package application_context
 import (
 	"fmt"
 	"math/rand"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -293,10 +292,4 @@ func planKeys(clusters []*models.ReductionCluster) []string {
 		keys[i] = c.ID
 	}
 	return keys
-}
-
-func sortedCopy(in []string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
 }

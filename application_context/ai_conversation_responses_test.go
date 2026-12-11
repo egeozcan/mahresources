@@ -96,7 +96,7 @@ func TestResponsesConversationStrictFalseKeepsOptionalSchemasUntouched(t *testin
 }
 
 func TestResponsesConversationParallelCallsReplayAndUsage(t *testing.T) {
-	rec, resp, err := responsesTurn(t, responsesReply("completed", "", responsesToolOutput, responsesUsage), ConversationRequest{System: "S", Messages: []ConversationMessage{{Role: "user", Text: "seed"}}, Tools: sampleTools(), MaxTokens: 100})
+	_, resp, err := responsesTurn(t, responsesReply("completed", "", responsesToolOutput, responsesUsage), ConversationRequest{System: "S", Messages: []ConversationMessage{{Role: "user", Text: "seed"}}, Tools: sampleTools(), MaxTokens: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestResponsesConversationParallelCallsReplayAndUsage(t *testing.T) {
 		{Role: "assistant", Calls: resp.Calls, Replay: resp.Replay},
 		{Role: "tool", Results: []ToolResult{{CallID: "call_a", Text: "one"}, {CallID: "call_b", Text: "two", IsError: true}}},
 	}
-	rec, _, err = responsesTurn(t, responsesReply("completed", "", `[]`, ""), ConversationRequest{System: "S", Messages: history, Tools: sampleTools(), MaxTokens: 100})
+	rec, _, err := responsesTurn(t, responsesReply("completed", "", `[]`, ""), ConversationRequest{System: "S", Messages: history, Tools: sampleTools(), MaxTokens: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

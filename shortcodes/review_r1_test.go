@@ -198,7 +198,7 @@ func TestValueBytesBoundsRealSerializationOfValues(t *testing.T) {
 		"k\"ey":       "v",
 	}
 	real, _ := json.Marshal(v)
-	w := newSchemaWork(nil)
+	w := newSchemaWork(context.Background())
 	require.True(t, w.valueBytes(v))
 	assert.GreaterOrEqual(t, w.bytes, len(htmlEscape(string(real))))
 }
@@ -211,7 +211,7 @@ func TestExtractSchemaSliceRefusesBeforeMarshaling(t *testing.T) {
 		"unicode":    strings.Repeat(" ", 3000),
 	} {
 		schema := fanSchema(10, 2, desc) // 100 leaves
-		w := newSchemaWork(nil)
+		w := newSchemaWork(context.Background())
 		var out string
 		grown := allocDuring(func() { out = extractSchemaSliceW(w, schema, "root", nil) })
 		assert.Empty(t, out, name)
@@ -224,7 +224,7 @@ func TestExtractSchemaSliceRefusesBeforeMarshaling(t *testing.T) {
 		props[fmt.Sprintf("p%d", i)] = map[string]any{"type": "number", "default": -1.2345678901234567e-308}
 	}
 	b, _ := json.Marshal(map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "object", "properties": props}}})
-	w := newSchemaWork(nil)
+	w := newSchemaWork(context.Background())
 	assert.Empty(t, extractSchemaSliceW(w, string(b), "root", nil))
 	assert.Error(t, w.Err())
 }
@@ -282,7 +282,7 @@ func TestLayoutHelpersStopAtTheFirstOverBudgetRow(t *testing.T) {
 func TestValueBytesMeasuresNumbers(t *testing.T) {
 	for _, f := range []float64{-0.0000010000000000000002, -1.2345678901234567e-308, 1e21, 0, 12, 1.5, -123456789.123456789, 1e-7, 5e-324} {
 		real, _ := json.Marshal(f)
-		w := newSchemaWork(nil)
+		w := newSchemaWork(context.Background())
 		require.True(t, w.valueBytes(f))
 		assert.GreaterOrEqual(t, w.bytes, len(real), "%v", f)
 	}
@@ -305,7 +305,7 @@ func TestExtractSchemaSliceByteAdmissionOnNumbers(t *testing.T) {
 		"$defs":      map[string]any{"n": map[string]any{"type": "array", "default": nums}},
 		"properties": map[string]any{"root": map[string]any{"type": "object", "properties": props}},
 	})
-	w := newSchemaWork(nil)
+	w := newSchemaWork(context.Background())
 	assert.Empty(t, extractSchemaSliceW(w, string(b), "root", nil))
 	assert.ErrorIs(t, w.Err(), errSchemaTooComplex)
 	assert.Less(t, w.units, schemaWorkUnits, "must stop on bytes, not on node work")
@@ -409,7 +409,7 @@ func limitedMeter(ctx context.Context) *renderMeter {
 // first. Under a tight scratch allowance the helper allocates nothing.
 func TestMRQLSlotSpansReserveOriginStorage(t *testing.T) {
 	inner := strings.Repeat("x", 1<<20) + "[header]h[/header]"
-	m := limitedMeter(nil)
+	m := limitedMeter(context.Background())
 	m.scratch = maxScratchBytes - 1<<20 // leaves 1 MiB; the origin array needs 8 MiB
 	var out [][2]int
 	grown := allocDuring(func() { out = mrqlSlotTagSpansM(m, inner) })
@@ -418,7 +418,7 @@ func TestMRQLSlotSpansReserveOriginStorage(t *testing.T) {
 	assert.Less(t, grown, int64(2<<20), "the origin array was allocated before the reservation")
 
 	// With room it still returns the spans.
-	m = limitedMeter(nil)
+	m = limitedMeter(context.Background())
 	spans := mrqlSlotTagSpansM(m, "a[header]h[/header]b")
 	assert.Len(t, spans, 2)
 }
@@ -427,14 +427,14 @@ func TestMRQLSlotSpansReserveOriginStorage(t *testing.T) {
 // branch, a map and a span each.
 func TestEmptyDividersAreReserved(t *testing.T) {
 	inner := strings.Repeat("[elseif]", 200_000)
-	m := limitedMeter(nil)
+	m := limitedMeter(context.Background())
 	var branches []Branch
 	grown := allocDuring(func() { branches = splitBranchesM(m, inner) })
 	assert.ErrorIs(t, m.Err(), ErrRenderBudgetExceeded)
 	assert.LessOrEqual(t, len(branches), maxDividerRecords+1)
 	assert.Less(t, grown, int64(40<<20))
 
-	m = limitedMeter(nil)
+	m = limitedMeter(context.Background())
 	spans := branchDividerSpansM(m, strings.Repeat("[else]", 200_000))
 	assert.ErrorIs(t, m.Err(), ErrRenderBudgetExceeded)
 	assert.LessOrEqual(t, len(spans), maxDividerRecords+1)

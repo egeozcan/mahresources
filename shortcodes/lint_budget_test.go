@@ -48,7 +48,7 @@ func TestLintRegexAllowance(t *testing.T) {
 // The substitution phase is admitted before classification: an exhausted
 // allowance returns before any parse.
 func TestAttributeContextsForStopsWhenWorkIsSpent(t *testing.T) {
-	w := newLintWork(nil)
+	w := newLintWork(context.Background())
 	w.maxBytes = 10
 	input := `<a href="[meta path="x" inline="true"]">`
 	out, _ := attributeContextsForW(w, input, []bareValueSpan{{start: 9, end: 38}})

@@ -133,6 +133,8 @@ func testReductionMigrationPublicationCountsMemberRows(t *testing.T, ctx *Mahres
 
 // (7) A Resource deleted after the migration read it but before its member
 // committed must not land as live: the chunk share-locks the Resources it reads.
+//
+//lint:ignore U1000 called from the postgres-tagged twin of this file
 func testReductionMigrationShareLocksTheResourcesItReads(t *testing.T, ctx *MahresourcesContext) {
 	red, ids := seedLegacyReduction(t, ctx, true)
 	var attempts, blocked atomic.Int32
