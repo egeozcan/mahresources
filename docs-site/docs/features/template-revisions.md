@@ -113,6 +113,8 @@ Escape, **Close** and **Cancel** close the dialog without changing anything and 
 
 A diff compares two revisions, or one revision against the carrier's current state, which is the default. It is grouped by slot and shows only the slots and fields that changed. On the History page the **From** and **To** selects pick the two sides, and **Compare with current** on a row compares that revision with the current state. Each changed field is a line diff, shown unified by default with a **Side by side** option, and long runs of unchanged lines are folded to three lines of context. The server computes the diff.
 
+Below the diff, each changed markup slot is also rendered twice, side by side: once as the **From** revision had it and once as the **To** side has it. Each render uses that side's own CSS, its shared Custom CSS and every CSS companion, so a CSS-only change shows up too. The renders use the entity chosen in **Preview against** at the top of the comparison, which is the same choice the edit form's previews remember. List header and footer renders use the carrier itself. A render starts when it scrolls into view, and **Refresh** renders it again. Only the templates and CSS come from the compared revisions: shortcodes that read the Meta JSON Schema use the entity's current schema on both sides. `MetaSchema`, `SectionConfig`, `AutoDetectRules` and Custom CSS have no markup of their own, so their changes show only as a diff.
+
 `MetaSchema` and `AutoDetectRules` (Resource Categories only) are diffed as pretty-printed JSON with sorted keys, or as raw text when they do not parse. `SectionConfig` is always diffed as the server's resolved, pretty-printed JSON.
 
 The CLI prints the same diff as a unified diff with three lines of context:
@@ -187,7 +189,7 @@ All routes answer JSON, take the carrier ID as the `id` query parameter, and are
 |---------|---------|
 | `GET <prefix>/revisions?id=` | List, newest first |
 | `GET <prefix>/revisions/{number}?id=` | One revision with its `snapshot` (the stored values) and `editor` (the values as the edit form loads them) |
-| `GET <prefix>/revisions/diff?id=&from=&to=` | Slot-grouped line diff. `to` omitted means the current state |
+| `GET <prefix>/revisions/diff?id=&from=&to=&editors=` | Slot-grouped line diff. `to` omitted means the current state. `editors=1` adds `fromEditor` and `toEditor`, both sides in the `editor` form |
 | `POST <prefix>/revisions/{number}/label?id=` | Body `{"label": "..."}` |
 | `POST <prefix>/revisions/{number}/restore?id=` | Optional body `{"slot": "CustomHeader", "includeCss": true}` |
 

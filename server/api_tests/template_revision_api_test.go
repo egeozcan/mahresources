@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -264,6 +265,30 @@ func TestTemplateRevisionEndpointsRoundTrip(t *testing.T) {
 			}
 			if code != 200 || json.Unmarshal(body, &diff) != nil || diff.To != nil || len(diff.Slots) != 1 {
 				t.Fatalf("diff vs current = %d %s", code, body)
+			}
+			if bytes.Contains(body, []byte("Editor")) {
+				t.Errorf("a plain diff must not carry the compared states: %s", body)
+			}
+			// editors=1 attaches both compared states, the right one being the
+			// current state here, for the History page's renders.
+			primary := map[string]string{
+				models.TemplateCarrierCategory:         "CustomHeader",
+				models.TemplateCarrierResourceCategory: "CustomSummary",
+				models.TemplateCarrierNoteType:         "CustomHeader",
+			}[c.typ]
+			var withEditors struct {
+				FromEditor map[string]any `json:"fromEditor"`
+				ToEditor   map[string]any `json:"toEditor"`
+			}
+			code, body = get(c.apiPrefix + "/revisions/diff?id=" + id + "&from=1&editors=1")
+			if code != 200 || json.Unmarshal(body, &withEditors) != nil {
+				t.Fatalf("diff with editors = %d %s", code, body)
+			}
+			if withEditors.ToEditor[primary] != "two" || withEditors.ToEditor[primary+"CSS"] != "h{}" || withEditors.FromEditor[primary] == "two" {
+				t.Errorf("editors: from %v, to %v", withEditors.FromEditor[primary], withEditors.ToEditor[primary])
+			}
+			if _, ok := withEditors.FromEditor["SectionConfig"].(string); !ok {
+				t.Errorf("fromEditor must carry the resolved SectionConfig: %v", withEditors.FromEditor["SectionConfig"])
 			}
 			if code, _ := get(c.apiPrefix + "/revisions/diff?id=" + id + "&from=1&to=2"); code != 200 {
 				t.Errorf("diff 1..2 = %d", code)

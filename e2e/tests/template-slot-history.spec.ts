@@ -69,6 +69,8 @@ test.describe('Slot history popup', () => {
 
     await openHistory(page, 'CustomHeader');
     await dialog(page).getByTestId('slot-history-rev-1').check();
+    // Focus stays on the radio, so a status line says what loaded.
+    await expect(dialog(page).getByTestId('slot-history-status')).toHaveText('Revision #1 loaded. Its diff and preview follow.');
     const unified = dialog(page).getByTestId('slot-history-unified-CustomHeader');
     await expect(unified.locator('[data-op="delete"]')).toContainText('<p>one</p>');
     await expect(unified.locator('[data-op="insert"]')).toContainText('<p>draft</p>');

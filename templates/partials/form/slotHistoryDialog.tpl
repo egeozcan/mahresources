@@ -44,6 +44,9 @@
                         <div class="min-w-0 space-y-4 p-4" :aria-busy="detailLoading.toString()">
                             <p x-show="!loading && revisions.length && selected === null" class="text-sm text-stone-600">Choose a revision to compare it with the editor and preview it.</p>
                             <p x-show="detailLoading" class="text-sm text-stone-600">Loading the revision…</p>
+                            {# Focus stays on the revision radio, so say what loaded beside it. Always present: a region that appears with its text is often not announced. #}
+                            <p role="status" class="sr-only" data-testid="slot-history-status"
+                               x-text="detailLoading ? 'Loading revision #' + selected + '…' : (detail ? 'Revision #' + detail.number + (isSame() ? ' is the same as the editor.' : (isCssSlot() ? ' loaded. Its diff follows.' : ' loaded. Its diff and preview follow.')) : '')"></p>
                             <p x-show="detailError" x-text="detailError" role="alert" class="border-l-4 border-t-4 border-red-700 bg-red-50 p-2 text-sm text-red-900"></p>
 
                             <template x-if="detail">
