@@ -467,6 +467,11 @@ test.describe('Linked sheets', () => {
     await expect(tab(grid, 'Sheet1')).toHaveAttribute('aria-selected', 'true');
     await expect(textOf(grid, 0, 0)).toHaveText('90');
     await done(page);
+    // Both the table block and the sheet listen for mah:block-saved, so the
+    // handler sees more than one query. One can still be inside route.fetch()
+    // when the test ends; closing the page then fails its read of the
+    // response, and that error fails a test that had passed.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     const content = await stored(apiClient, ids[1]);
     expect(content.sheets[0].cells['0:0'].rawValue).toBe('=SUM(Q!A2:A3)');
     expect(content.sheets[1]).toMatchObject({ rows: 1, cols: 1, cells: {} });
