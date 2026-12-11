@@ -278,11 +278,14 @@ function cardFocus() {
  * skipped from Open) takes focus with it. Focus goes to the card that took its
  * place, or to the previous one at the end of the page. Only lost focus is put
  * back: focus the reviewer moved elsewhere while the refresh ran (Skip to Apply,
- * Tab to the bar) stays where they put it.
+ * Tab to the bar) stays where they put it, unless the refresh is hiding the bar
+ * it is in (barHiding).
  */
-function restoreCardFocus(before) {
+function restoreCardFocus(before, barHiding = false) {
   const region = document.querySelector(CLUSTERS);
-  if (!before || !region || !focusLost(document.activeElement)) return;
+  const active = document.activeElement;
+  const lost = focusLost(active) || (barHiding && !!active.closest?.('.reduction-bar'));
+  if (!before || !region || !lost) return;
   const list = [...region.querySelectorAll(CARD)];
   const same = list.find((card) => card.dataset.clusterId === before.id);
   const target = same || list[Math.min(Math.max(before.index, 0), list.length - 1)];
@@ -1358,24 +1361,10 @@ export function registerReductionReviewStore(Alpine) {
         history.replaceState(history.state, '', adopted.pathname + adopted.search);
       }
 
-      restoreCardFocus(before);
-      // The new counts can also hide what has focus (the apply bar once nothing
-      // is left open). Alpine hides an x-show element a frame later, so look
-      // again after that, without holding up the refresh. Only if the element
-      // focused now is what went: focus still on it, or dropped to the body by
-      // the browser when it hid. Any focus moved meanwhile (a newer action's
-      // button, even one disabled since) is not this refresh's to put back.
-      const held = document.activeElement;
-      if (before && held && held !== document.body && typeof requestAnimationFrame === 'function') {
-        let moved = false;
-        const onFocus = () => { moved = true; };
-        document.addEventListener('focusin', onFocus, true);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          document.removeEventListener('focusin', onFocus, true);
-          const now = document.activeElement;
-          if (!moved && (now === held || !now || now === document.body) && focusLost(held)) restoreCardFocus(before);
-        }));
-      }
+      // The new counts can hide the apply bar (nothing left open). Alpine hides
+      // it a frame later, but the state that hides it is known now, so focus in
+      // it is as good as lost already.
+      restoreCardFocus(before, !this.barShown);
     },
   });
 }
