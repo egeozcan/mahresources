@@ -609,7 +609,7 @@ The description remains available to the template, and only your custom renderin
 
 1. Navigate to **Categories**, **Resource Categories**, or **Note Types**
 2. Create or edit an entry
-3. Use the **Section Visibility** form to toggle sections on/off
+3. Under **Section visibility**, switch sections on or off. The form is a map of the detail page: the breadcrumb on top, then the main column and the sidebar in page order, with the category's template slots marked where they render. A section marked **Card** also changes list cards, and the list card preview beside the map shows the result. Collapsible sections have an **Auto / Open / Collapsed / Hidden** switch; hiding one disables the switches inside it.
 4. Save
 
 ### JSON Format
@@ -620,10 +620,12 @@ The `sectionConfig` is a JSON object. Each key corresponds to a built-in section
 
 | State | Behavior |
 |-------|----------|
-| `"default"` | Follows the application default |
+| `"default"` | Follows the application default (**Auto** in the form) |
 | `"open"` | Initially expanded |
 | `"collapsed"` | Initially collapsed |
-| `"off"` | Hidden entirely |
+| `"off"` | Hidden entirely (**Hidden** in the form) |
+
+The application default opens Own Entities when the group owns notes, groups or resources or the category has a Custom Own Entities template, opens Related Entities when neither is true, opens Relations when the group has relations, and keeps Technical Details collapsed.
 
 ### Group Sections (via Category)
 

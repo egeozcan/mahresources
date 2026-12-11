@@ -1,319 +1,192 @@
-<fieldset class="space-y-4"
+<fieldset class="sv-root"
          x-data="sectionConfigForm('{{ sectionConfigValue.String|escapejs }}', '{{ sectionConfigType }}')">
     {# The section's visible name is the h2 around this partial; the legend names the group for assistive tech. #}
     <legend class="sr-only">Section Visibility</legend>
 
     <input type="hidden" name="SectionConfig" :value="JSON.stringify(config)">
 
-    <p class="text-sm text-stone-600">
-        Control which built-in sections are visible on detail pages and list cards for
-        <template x-if="type === 'group'"><span>groups</span></template>
-        <template x-if="type === 'resource'"><span>resources</span></template>
-        <template x-if="type === 'note'"><span>notes</span></template>
-        in this category.
-        Card settings apply wherever that section appears. Custom Summary and Custom Avatar templates remain visible.
+    {# Laid out like the detail page it controls (header, main column, sidebar, in page order), with the list card beside it. Keep the order in step with displayGroup.tpl, displayResource.tpl, displayNote.tpl and the card partials. #}
+    <p class="text-sm text-stone-600 mb-2">
+        A map of the {{ sectionConfigType }} page. Switch a section off to hide it for every {{ sectionConfigType }} in this {% if sectionConfigType == "note" %}note type{% elif sectionConfigType == "resource" %}resource category{% else %}category{% endif %}.
+        Sections marked <span class="sv-badge">Card</span> also change list cards wherever they appear.
     </p>
+    <p id="sv-card-note" class="sr-only">Also changes list cards.</p>
+    <ul class="sv-legend" aria-label="Map key">
+        <li><span class="sv-key sv-key--on" aria-hidden="true"></span>Shown</li>
+        <li><span class="sv-key sv-key--off" aria-hidden="true"></span>Hidden</li>
+        <li><span class="sv-key sv-key--slot" aria-hidden="true"></span>Your template, edited under Templates; always shown</li>
+    </ul>
 
-    {# ── Main Content ── #}
-    <div class="space-y-2">
-        <h3 class="text-sm font-semibold font-mono text-stone-700">Main Content</h3>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <template x-if="type !== 'note'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.description"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Description
-                </label>
-            </template>
-            <template x-if="type === 'note'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.content"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Content (description &amp; blocks)
-                </label>
-            </template>
-            <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="checkbox" x-model="config.metaSchemaDisplay"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                Schema Display
-            </label>
-            <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="checkbox" x-model="config.timestamps"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                Timestamps
-            </label>
-            <template x-if="type !== 'note'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.breadcrumb"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Breadcrumb
-                </label>
-            </template>
-        </div>
-    </div>
+    <div class="sv-layout">
+        <div class="sv-page" role="group" aria-label="{{ sectionConfigType|capfirst }} page">
+            <div class="sv-page-nav" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
 
-    {# ── Group: Collapsible Sections ── #}
-    <template x-if="type === 'group'">
-        <div class="space-y-4">
-            {# Own Entities #}
-            <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
-                <div class="flex items-center gap-3">
-                    <h3 class="text-sm font-semibold font-mono text-stone-700">Own Entities</h3>
-                    <select x-model="config.ownEntities.state" aria-label="Own Entities visibility"
-                            class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
-                        <option value="default">Default</option>
-                        <option value="open">Open</option>
-                        <option value="collapsed">Collapsed</option>
-                        <option value="off">Off</option>
-                    </select>
+            <div class="sv-page-head">
+                {% if sectionConfigType != "note" %}
+                <div class="sv-crumb-row">
+                    {% if sectionConfigType == "group" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="breadcrumb" svLabel="Breadcrumb" svHint="Home › owner groups › this group" %}
+                    {% else %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="breadcrumb" svLabel="Breadcrumb" svHint="Home › owner groups › this resource, when it has an owner" %}
+                    {% endif %}
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2"
-                     :class="config.ownEntities.state === 'off' && 'opacity-50 pointer-events-none'">
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.ownEntities.ownNotes"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Own Notes
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.ownEntities.ownGroups"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Own Groups
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.ownEntities.ownResources"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Own Resources
-                    </label>
-                </div>
+                {% endif %}
+                <div class="sv-title" aria-hidden="true"><span class="sv-title-chip"></span><span class="sv-title-bar"></span></div>
             </div>
 
-            {# Related Entities #}
-            <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
-                <div class="flex items-center gap-3">
-                    <h3 class="text-sm font-semibold font-mono text-stone-700">Related Entities</h3>
-                    <select x-model="config.relatedEntities.state" aria-label="Related Entities visibility"
-                            class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
-                        <option value="default">Default</option>
-                        <option value="open">Open</option>
-                        <option value="collapsed">Collapsed</option>
-                        <option value="off">Off</option>
-                    </select>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2"
-                     :class="config.relatedEntities.state === 'off' && 'opacity-50 pointer-events-none'">
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.relatedEntities.relatedGroups"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Related Groups
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.relatedEntities.relatedResources"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Related Resources
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.relatedEntities.relatedNotes"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Related Notes
-                    </label>
-                </div>
-            </div>
+            <div class="sv-cols">
+                {# ── Main column ── #}
+                <div class="sv-col" role="group" aria-labelledby="sv-col-main">
+                    <p class="sv-col-caption" id="sv-col-main">Main column</p>
+                    {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Header" %}
 
-            {# Relations #}
-            <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
-                <div class="flex items-center gap-3">
-                    <h3 class="text-sm font-semibold font-mono text-stone-700">Relations</h3>
-                    <select x-model="config.relations.state" aria-label="Relations visibility"
-                            class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
-                        <option value="default">Default</option>
-                        <option value="open">Open</option>
-                        <option value="collapsed">Collapsed</option>
-                        <option value="off">Off</option>
-                    </select>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2"
-                     :class="config.relations.state === 'off' && 'opacity-50 pointer-events-none'">
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.relations.forwardRelations"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Forward Relations
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.relations.reverseRelations"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Reverse Relations
-                    </label>
-                </div>
-                <p class="text-xs text-stone-600">Shown as Outgoing and Incoming on the group page.</p>
-            </div>
-        </div>
-    </template>
+                    {% if sectionConfigType == "note" %}
+                    <p class="sv-follows">Started and ended dates follow <em>Timestamps</em> in the sidebar.</p>
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="content" svLabel="Content" svHint="The description and the note's blocks" svCard=true svLines=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="groups" svLabel="Groups" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="resources" svLabel="Resources" %}
+                    {% else %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="description" svLabel="Description" svCard=true svLines=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="metaSchemaDisplay" svLabel="Schema Display" svHint="Meta fields laid out by the meta schema" %}
+                    {% endif %}
 
-    {# ── Resource: Collapsible Sections ── #}
-    <template x-if="type === 'resource'">
-        <div class="space-y-4">
-            {# Technical Details #}
-            <div class="space-y-2 rounded-md border border-stone-200 bg-white p-3">
-                <div class="flex items-center gap-3">
-                    <h3 class="text-sm font-semibold font-mono text-stone-700">Technical Details</h3>
-                    <select x-model="config.technicalDetails.state" aria-label="Technical Details visibility"
-                            class="text-sm rounded border-stone-300 bg-stone-50 text-stone-700 focus:ring-amber-600 focus:border-amber-600">
-                        <option value="default">Default</option>
-                        <option value="open">Open</option>
-                        <option value="collapsed">Collapsed</option>
-                        <option value="off">Off</option>
-                    </select>
-                </div>
-            </div>
+                    {% if sectionConfigType == "group" %}
+                    <div class="sv-panel" role="group" aria-labelledby="sv-ownEntities-title" :class="{ 'sv-panel--off': config.ownEntities.state === 'off', 'sv-panel--open': config.ownEntities.state === 'open' }">
+                        <div class="sv-panel-head">
+                            <span class="sv-panel-title" id="sv-ownEntities-title">Own Entities</span>
+                            {% include "/partials/sectionConfig/stateSwitch.tpl" with svKey="ownEntities" svLabel="Own Entities" %}
+                        </div>
+                        <p class="sv-panel-hint">Auto opens it when the group owns something or Custom Own Entities is set.</p>
+                        {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Own Entities" svSmall=true %}
+                        <div class="sv-panel-body">
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="ownEntities.ownNotes" svLabel="Notes" svParent="ownEntities" %}
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="ownEntities.ownGroups" svLabel="Sub-groups" svParent="ownEntities" %}
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="ownEntities.ownResources" svLabel="Resources" svParent="ownEntities" %}
+                        </div>
+                    </div>
 
-            {# Associations #}
-            <div class="space-y-2">
-                <h3 class="text-sm font-semibold font-mono text-stone-700">Associations</h3>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.notes"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Notes
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.groups"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Groups
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.series"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Series
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.similarResources"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Similar Resources
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-stone-700">
-                        <input type="checkbox" x-model="config.versions"
-                               class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                        Versions
-                    </label>
+                    <div class="sv-panel" role="group" aria-labelledby="sv-relatedEntities-title" :class="{ 'sv-panel--off': config.relatedEntities.state === 'off', 'sv-panel--open': config.relatedEntities.state === 'open' }">
+                        <div class="sv-panel-head">
+                            <span class="sv-panel-title" id="sv-relatedEntities-title">Related Entities</span>
+                            {% include "/partials/sectionConfig/stateSwitch.tpl" with svKey="relatedEntities" svLabel="Related Entities" %}
+                        </div>
+                        <p class="sv-panel-hint">Auto opens it when Own Entities would not.</p>
+                        <div class="sv-panel-body">
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="relatedEntities.relatedGroups" svLabel="Groups" svParent="relatedEntities" %}
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="relatedEntities.relatedResources" svLabel="Resources" svParent="relatedEntities" %}
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="relatedEntities.relatedNotes" svLabel="Notes" svParent="relatedEntities" %}
+                        </div>
+                    </div>
+
+                    <div class="sv-panel" role="group" aria-labelledby="sv-relations-title" :class="{ 'sv-panel--off': config.relations.state === 'off', 'sv-panel--open': config.relations.state === 'open' }">
+                        <div class="sv-panel-head">
+                            <span class="sv-panel-title" id="sv-relations-title">Relations</span>
+                            {% include "/partials/sectionConfig/stateSwitch.tpl" with svKey="relations" svLabel="Relations" %}
+                        </div>
+                        <p class="sv-panel-hint">Auto opens it when the group has relations.</p>
+                        <div class="sv-panel-body">
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="relations.forwardRelations" svLabel="Outgoing" svParent="relations" %}
+                            {% include "/partials/sectionConfig/toggle.tpl" with svKey="relations.reverseRelations" svLabel="Incoming" svParent="relations" %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if sectionConfigType == "resource" %}
+                    <div class="sv-box" role="group" aria-labelledby="sv-metadata-title">
+                        <p class="sv-box-title" id="sv-metadata-title">Metadata panel</p>
+                        {% include "/partials/sectionConfig/toggle.tpl" with svKey="metadataGrid" svLabel="Metadata Grid" svHint="Name, original name, dimensions; created and updated follow Timestamps" svLines=true %}
+                        <div class="sv-panel" role="group" aria-labelledby="sv-technicalDetails-title" :class="{ 'sv-panel--off': config.technicalDetails.state === 'off', 'sv-panel--open': config.technicalDetails.state === 'open' }">
+                            <div class="sv-panel-head">
+                                <span class="sv-panel-title" id="sv-technicalDetails-title">Technical Details</span>
+                                {% include "/partials/sectionConfig/stateSwitch.tpl" with svKey="technicalDetails" svLabel="Technical Details" %}
+                            </div>
+                            <p class="sv-panel-hint">Auto keeps it collapsed.</p>
+                        </div>
+                    </div>
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="notes" svLabel="Notes" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="groups" svLabel="Groups" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="series" svLabel="Series" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="similarResources" svLabel="Similar Resources" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="versions" svLabel="Versions" %}
+                    {% endif %}
+
+                    {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Detail Footer" %}
+                </div>
+
+                {# ── Sidebar ── #}
+                <div class="sv-col sv-col--side" role="group" aria-labelledby="sv-col-side">
+                    <p class="sv-col-caption" id="sv-col-side">Sidebar</p>
+                    {% if sectionConfigType == "group" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="timestamps" svLabel="Timestamps" svHint="Updated and created" svCard=true %}
+                    {% elif sectionConfigType == "resource" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="timestamps" svLabel="Timestamps" svHint="Updated and created, here and in the metadata grid" %}
+                    {% else %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="timestamps" svLabel="Timestamps" svHint="Updated and created, plus started and ended above the content" %}
+                    {% endif %}
+                    {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Sidebar" %}
+
+                    {% if sectionConfigType == "group" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="owner" svLabel="Owner" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="treeLink" svLabel="Tree Link" svHint="“Show in Tree”" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="tags" svLabel="Tags" svCard=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="metaJson" svLabel="Meta JSON" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="merge" svLabel="Merge" svHint="Merge others with this group" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="clone" svLabel="Clone" %}
+                    {% elif sectionConfigType == "resource" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="owner" svLabel="Owner" svCard=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="fileSize" svLabel="File Size" svCard=true %}
+                    {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Preview" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="previewImage" svLabel="Preview Image" svCard=true svLines=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="tags" svLabel="Tags" svCard=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="categoryLink" svLabel="Category Link" svCard=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="imageOperations" svLabel="Image Operations" svHint="Image and video actions" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="metaJson" svLabel="Meta JSON" %}
+                    {% else %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="owner" svLabel="Owner" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="noteTypeLink" svLabel="Note Type Link" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="tags" svLabel="Tags" svCard=true %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="metaSchemaDisplay" svLabel="Schema Display" svHint="Meta fields laid out by the meta schema" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="metaJson" svLabel="Meta JSON" %}
+                    {% include "/partials/sectionConfig/toggle.tpl" with svKey="share" svLabel="Share & Actions" %}
+                    {% endif %}
                 </div>
             </div>
         </div>
-    </template>
 
-    {# ── Note: Associations ── #}
-    <template x-if="type === 'note'">
-        <div class="space-y-2">
-            <h3 class="text-sm font-semibold font-mono text-stone-700">Associations</h3>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.groups"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Groups
-                </label>
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.resources"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Resources
-                </label>
+        {# ── List card: a picture only. Every switch it reflects is in the map, so it is hidden from assistive tech and each of those switches says it changes cards. #}
+        <div class="sv-card-col">
+            <p class="sv-col-caption">List card</p>
+            <div class="sv-card" aria-hidden="true">
+                {% if sectionConfigType == "resource" %}
+                <div class="sv-card-part sv-card-image" :class="{ 'sv-card-part--off': !config.previewImage }">Preview image</div>
+                <span class="sv-card-name"></span>
+                <div class="sv-card-meta">
+                    <span class="sv-card-part" :class="{ 'sv-card-part--off': !config.fileSize }">File size</span>
+                    <span class="sv-card-part" :class="{ 'sv-card-part--off': !config.owner }">Owner</span>
+                    <span class="sv-card-part" :class="{ 'sv-card-part--off': !config.categoryLink }">Category</span>
+                </div>
+                {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Summary" svSmall=true %}
+                <div class="sv-card-part sv-card-text" :class="{ 'sv-card-part--off': !config.description }">Description</div>
+                {% else %}
+                <div class="sv-card-head">
+                    <span class="sv-card-avatar">Avatar</span>
+                    <div class="sv-card-heading">
+                        <span class="sv-card-name"></span>
+                        {% if sectionConfigType == "group" %}
+                        <span class="sv-card-part" :class="{ 'sv-card-part--off': !config.timestamps }">Updated · Created</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Summary" svSmall=true %}
+                {% if sectionConfigType == "group" %}
+                <div class="sv-card-part sv-card-text" :class="{ 'sv-card-part--off': !config.description }">Description</div>
+                {% else %}
+                <div class="sv-card-part sv-card-text" :class="{ 'sv-card-part--off': !config.content }">Content</div>
+                {% endif %}
+                {% endif %}
+                <div class="sv-card-tags" :class="{ 'sv-card-part--off': !config.tags }"><span>Tag</span><span>Tag</span></div>
             </div>
-        </div>
-    </template>
-
-    {# ── Sidebar ── #}
-    <div class="space-y-2">
-        <h3 class="text-sm font-semibold font-mono text-stone-700">Sidebar</h3>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="checkbox" x-model="config.tags"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                Tags
-            </label>
-            <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="checkbox" x-model="config.metaJson"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                Meta JSON
-            </label>
-            <label class="flex items-center gap-2 text-sm text-stone-700">
-                <input type="checkbox" x-model="config.owner"
-                       class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                Owner
-            </label>
-
-            {# Group-specific sidebar items #}
-            <template x-if="type === 'group'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.merge"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Merge
-                </label>
-            </template>
-            <template x-if="type === 'group'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.clone"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Clone
-                </label>
-            </template>
-            <template x-if="type === 'group'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.treeLink"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Tree Link
-                </label>
-            </template>
-
-            {# Resource-specific sidebar items #}
-            <template x-if="type === 'resource'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.metadataGrid"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Metadata Grid
-                </label>
-            </template>
-            <template x-if="type === 'resource'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.previewImage"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Preview Image
-                </label>
-            </template>
-            <template x-if="type === 'resource'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.imageOperations"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Image Operations
-                </label>
-            </template>
-            <template x-if="type === 'resource'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.categoryLink"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Category Link
-                </label>
-            </template>
-            <template x-if="type === 'resource'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.fileSize"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    File Size
-                </label>
-            </template>
-
-            {# Note-specific sidebar items #}
-            <template x-if="type === 'note'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.noteTypeLink"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Note Type Link
-                </label>
-            </template>
-            <template x-if="type === 'note'">
-                <label class="flex items-center gap-2 text-sm text-stone-700">
-                    <input type="checkbox" x-model="config.share"
-                           class="rounded border-stone-300 text-amber-700 focus:ring-amber-600">
-                    Share &amp; Actions
-                </label>
-            </template>
+            <p class="sv-card-caption">Follows the switches marked <span class="sv-badge">Card</span>. {% if sectionConfigType == "resource" %}A Custom Avatar shows beside the category.{% else %}A Custom Avatar replaces the avatar.{% endif %}</p>
         </div>
     </div>
 </fieldset>

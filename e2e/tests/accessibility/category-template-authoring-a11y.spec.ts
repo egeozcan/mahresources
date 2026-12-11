@@ -38,6 +38,18 @@ test.describe('Category template authoring accessibility', () => {
     });
   }
 
+  for (const path of ['/category/new', '/resourceCategory/new', '/noteType/new']) {
+    test(`the Section visibility map on ${path} has no a11y violations`, async ({ page, checkComponentA11y }) => {
+      await page.goto(path);
+      await page.waitForLoadState('load');
+      const map = page.locator('#editor-layout');
+      // One state of each kind: a hidden switch, and a hidden collapsible whose inner switches are disabled.
+      await map.getByLabel('Tags', { exact: true }).uncheck();
+      if (path === '/category/new') await map.getByRole('radiogroup', { name: 'Relations visibility' }).getByText('Hidden', { exact: true }).click();
+      await checkComponentA11y('#editor-layout');
+    });
+  }
+
   test('preview controls are labelled', async ({ page }) => {
     await page.goto('/category/new');
     await page.waitForLoadState('load');
