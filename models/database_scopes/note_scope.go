@@ -36,30 +36,34 @@ func NoteQuery(query *query_models.NoteQuery, ignoreSort bool, originalDB *gorm.
 
 		if len(query.Groups) > 0 {
 			groups := deduplicateUints(query.Groups)
-			dbQuery = dbQuery.Where(
-				`
-					(
-						SELECT
-							Count(*)
-						FROM
-							groups_related_notes grn
-						WHERE
-							`+and("grn.group_id IN ?", vis.groupVisible("grn.group_id"))+`
-							AND grn.note_id = notes.id
-							AND (notes.owner_id IS NULL OR notes.owner_id <> grn.group_id)
-					) + (
-						SELECT
-							CASE
-								WHEN
-									notes.owner_id IN ?
-								THEN 1
-								ELSE 0
-							END
-					) = ?`,
-				groups,
-				groups,
-				len(groups),
-			)
+			related := and("grn.group_id IN ?", vis.groupVisible("grn.group_id"))
+			switch {
+			case len(groups) > 1:
+				// A note has at most one owner, so matching multiple groups
+				// requires a link to a non-owner. Start at those links even
+				// when one group owns every note. Each pair is unique.
+				dbQuery = dbQuery.Where(`
+					notes.id IN (
+						SELECT grn.note_id FROM groups_related_notes grn
+						JOIN notes n ON n.id = grn.note_id
+						WHERE `+related+` AND (n.owner_id IS NULL OR n.owner_id <> grn.group_id)
+						GROUP BY grn.note_id, n.owner_id
+						HAVING count(*) + CASE WHEN n.owner_id IN ? THEN 1 ELSE 0 END = ?
+					)`, groups, groups, len(groups))
+			case db.Dialector.Name() == "sqlite":
+				// SQLite can combine both indexes for this OR, avoiding a sort
+				// of every match when one group owns most of the library.
+				dbQuery = dbQuery.Where(`(notes.owner_id = ? OR notes.id IN (
+					SELECT grn.note_id FROM groups_related_notes grn WHERE `+related+`
+				))`, groups[0], groups)
+			default:
+				dbQuery = dbQuery.Where(`
+					notes.id IN (
+						SELECT grn.note_id FROM groups_related_notes grn WHERE `+related+`
+						UNION ALL
+						SELECT id FROM notes WHERE owner_id = ?
+					)`, groups, groups[0])
+			}
 		}
 
 		if query.Name != "" {

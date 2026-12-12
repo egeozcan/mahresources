@@ -55,46 +55,37 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 			dbQuery = dbQuery.Where("(?) = ?", subSelect, len(tags))
 		}
 
+		// Build memberships from the selected rows. Join through the entity
+		// to ignore dangling links and check its owner. An owned row can
+		// also be related, so count distinct ids when matching all rows.
 		if len(query.Notes) > 0 {
 			notes := deduplicateUints(query.Notes)
-			justRelatedNotesSubQuery := originalDB.
-				Table("notes n").
-				Select("count(*)").
-				Joins("JOIN groups_related_notes grn on n.id = grn.note_id").
-				// filter out the ones of which the group is the owner
-				// prevents counting 2 times when we are both related AND the owner
-				Where("(n.owner_id IS NULL OR n.owner_id <> grn.group_id)").
-				Where("n.id IN ?", notes).
-				Where(and("grn.group_id = groups.id", vis.groupVisible("n.owner_id")))
-
-			justOwnedNotesSubquery := originalDB.
-				Table("notes n").
-				Select("count(*)").
-				Where("n.id IN ?", notes).
-				Where("n.owner_id = groups.id")
-
-			dbQuery = dbQuery.Where("(?) + (?) = ?", justRelatedNotesSubQuery, justOwnedNotesSubquery, len(notes))
+			dbQuery = dbQuery.Where(`
+				groups.id IN (
+					WITH memberships AS (
+						SELECT grn.group_id, grn.note_id FROM groups_related_notes grn
+						JOIN notes n ON n.id = grn.note_id
+						WHERE `+and("n.id IN ?", vis.groupVisible("n.owner_id"))+`
+						UNION ALL
+						SELECT owner_id, id FROM notes WHERE id IN ?
+					)
+					SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT note_id) = ?
+				)`, notes, notes, len(notes))
 		}
 
 		if len(query.Resources) > 0 {
 			resources := deduplicateUints(query.Resources)
-			justRelatedResourcesQuery := originalDB.
-				Table("resources r").
-				Select("count(*)").
-				Joins("JOIN groups_related_resources grr on r.id = grr.resource_id").
-				// filter out the ones of which the group is the owner
-				// prevents counting 2 times when we are both related AND the owner
-				Where("(r.owner_id IS NULL OR grr.group_id <> r.owner_id)").
-				Where(and("grr.group_id = groups.id", vis.groupVisible("r.owner_id"))).
-				Where("r.id IN ?", resources)
-
-			justOwnedResourcesQuery := originalDB.
-				Table("resources r").
-				Select("count(*)").
-				Where("r.owner_id = groups.id").
-				Where("r.id IN ?", resources)
-
-			dbQuery = dbQuery.Where("(?) + (?) = ?", justRelatedResourcesQuery, justOwnedResourcesQuery, len(resources))
+			dbQuery = dbQuery.Where(`
+				groups.id IN (
+					WITH memberships AS (
+						SELECT grr.group_id, grr.resource_id FROM groups_related_resources grr
+						JOIN resources r ON r.id = grr.resource_id
+						WHERE `+and("r.id IN ?", vis.groupVisible("r.owner_id"))+`
+						UNION ALL
+						SELECT owner_id, id FROM resources WHERE id IN ?
+					)
+					SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT resource_id) = ?
+				)`, resources, resources, len(resources))
 		}
 
 		if len(query.Groups) > 0 {
