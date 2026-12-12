@@ -32,6 +32,12 @@ Keep the API, visibility rules, template reload behavior and schema intact.
   should read no page templates. An error should compile only the template it
   renders. Cover JSON negotiation, status codes, full pages, body fragments
   and forms kept on errors. Keep request data local and disk edits visible.
+- [x] Check navigation after an asynchronous save. The Postgres apply-bar
+  test sometimes read the Skipped page before its POST completed. Wait for
+  the Skipped count to update before navigating and repeat without retries.
+- [x] Check the timeline while a response is still pending. The Postgres
+  run caught a label on a generic loading element. Hold the request during
+  an accessibility scan and confirm the chart still appears after release.
 - [x] Compare benchmarks with master. Use structural assertions in tests so
   machine load cannot change the outcome. Run tagged Go, Postgres, browser
   and CLI suites. Review for correctness and repository standards, fix any
@@ -69,4 +75,9 @@ from 25 ms to 0.15 ms. A sparse ordered page can still visit many rows. This
 tradeoff lets a broad page stop as soon as it has enough matches.
 
 The third standards and correctness reviews found no outstanding issues.
+Follow-up reviews covered two failures during the full Postgres run. The
+apply-bar test failed four times in a ten-run batch and passed ten times
+after waiting for the saved count. Holding the timeline request open made
+the loading label violation reproducible on SQLite as well. The same axe
+scan passed after the loading indicator received a status role.
 The PR tracks the full suite results and hosted checks.

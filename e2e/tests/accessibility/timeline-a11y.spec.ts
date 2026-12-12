@@ -30,6 +30,23 @@ test.describe('Timeline Accessibility - Page scans', () => {
 });
 
 test.describe('Timeline Accessibility - ARIA attributes', () => {
+  test('the loading indicator is accessible while timeline data is pending', async ({ page, checkA11y }) => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/v1/groups/timeline?*', async route => {
+      await pending;
+      await route.continue();
+    });
+    try {
+      await page.goto('/groups/timeline');
+      await expect(page.getByLabel('Loading timeline data')).toBeVisible();
+      await checkA11y();
+    } finally {
+      release();
+    }
+    await expect(page.locator('.timeline-chart')).toBeVisible();
+  });
+
   test('chart container has role="group" and aria-label', async ({ page }) => {
     await page.goto('/resources/timeline');
     await page.waitForLoadState('load');
