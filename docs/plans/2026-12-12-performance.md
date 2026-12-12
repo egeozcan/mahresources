@@ -32,7 +32,7 @@ Keep the API, visibility rules, template reload behavior and schema intact.
   should read no page templates. An error should compile only the template it
   renders. Cover JSON negotiation, status codes, full pages, body fragments
   and forms kept on errors. Keep request data local and disk edits visible.
-- [ ] Compare benchmarks with master. Use structural assertions in tests so
+- [x] Compare benchmarks with master. Use structural assertions in tests so
   machine load cannot change the outcome. Run tagged Go, Postgres, browser
   and CLI suites. Review for correctness and repository standards, fix any
   findings, and repeat review before marking the PR ready.
@@ -46,10 +46,12 @@ illustrate the size of the change. CI checks the results and query plans.
 | --- | ---: | ---: |
 | Count 40 matches for one group among 200,000 notes | 41.73 ms | 0.041 ms |
 | Count groups for one resource among 200,000 groups | 69.80 ms | 0.037 ms |
+| Newest 50 notes when one group owns all 200,000 | 0.176 ms | 0.118 ms |
+| Newest 50 groups when one note links to all 200,000 | 0.237 ms | 0.122 ms |
 | First 50 of 100,000 notes matching `=invoice` | 27.02 ms | 0.27 ms |
 | First 50 of the same notes matching `inv` | 24.03 ms | 2.83 ms |
-| Allocations for 50 resources with two 8 KiB metadata fields each | 2.21 MB | 0.24 MB |
-| Resource list JSON handler with an empty context provider | 12.85 ms | 2.56 µs |
+| Bytes allocated for 50 resources with two 8 KiB metadata fields each | 2.21 MB | 0.24 MB |
+| Resource list JSON handler with an empty list | 12.85 ms | 2.56 µs |
 
 The JSON benchmark excludes data loading. Scoped FTS5 retains the existing
 query because SQLite can use the owner index to choose a different first page
@@ -58,3 +60,13 @@ for those requests. HTML still reads templates on each render.
 The first review also required proof that the search test actually observed
 the expected reads. It now checks every entity and taxonomy table on both
 backends and verifies that only LIKE loads tags.
+
+The second review found a second cost in reverse lookups. With 50 selected
+notes and 100,000 groups, the intermediate page query tested every selected
+note for every group and took 782 ms. Restoring the two indexed probes per
+group brought it back to 35 ms (28 ms on master in that run). The count fell
+from 25 ms to 0.15 ms. A sparse ordered page can still visit many rows. This
+tradeoff lets a broad page stop as soon as it has enough matches.
+
+The third standards and correctness reviews found no outstanding issues.
+The PR tracks the full suite results and hosted checks.
