@@ -32,16 +32,10 @@ func discardFields(fields map[string]bool, intMap map[string]any) map[string]any
 }
 
 func RenderTemplate(templateName string, templateContextGenerator func(request *http.Request) pongo2.Context) func(writer http.ResponseWriter, request *http.Request) {
-	templateSet := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
-	bodyOnlyTemplateSet := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", map[string]string{"/base.tpl": "/bodyOnly.tpl"}))
+	pageLoader := loaders.MustNewLocalFileSystemLoader("./templates", nil)
+	bodyLoader := loaders.MustNewLocalFileSystemLoader("./templates", map[string]string{"/base.tpl": "/bodyOnly.tpl"})
 
 	return func(writer http.ResponseWriter, request *http.Request) {
-		renderer := templateSet
-		if strings.HasSuffix(request.URL.Path, ".body") {
-			renderer = bodyOnlyTemplateSet
-		}
-
-		template := pongo2.Must(renderer.FromFile(templateName))
 		context := templateContextGenerator(request)
 
 		// Check for redirect signal from context provider
@@ -54,9 +48,11 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 			delete(context, "_redirect")
 		}
 
+		statusCode, hasStatus := context["_statusCode"].(int)
+		writeStatus := hasStatus && statusCode != http.StatusOK
 		if http_utils.TemplateRequestWantsJSON(request) {
 			writer.Header().Set("Content-Type", constants.JSON)
-			if statusCode, ok := context["_statusCode"].(int); ok && statusCode != http.StatusOK {
+			if writeStatus {
 				writer.WriteHeader(statusCode)
 			}
 			if err := json.NewEncoder(writer).Encode(discardFields(map[string]bool{
@@ -101,7 +97,23 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 			return
 		}
 
+		loader := pageLoader
+		if strings.HasSuffix(request.URL.Path, ".body") {
+			loader = bodyLoader
+		}
+		name := templateName
+		// A refused filter keeps the form so the user can correct it. Other
+		// errors may lack the entity the page needs to render.
+		if keepsPage, _ := context["_statusKeepsPage"].(bool); writeStatus && !keepsPage {
+			name = "error.tpl"
+		}
+		// FromFile mutates its TemplateSet. Share only the immutable loaders
+		// and read the selected template afresh so edits stay visible.
+		template := pongo2.Must(pongo2.NewSet("", loader).FromFile(name))
 		writer.Header().Set("Content-Type", constants.HTML)
+		if writeStatus {
+			writer.WriteHeader(statusCode)
+		}
 		// One dedup set for every {% custom_css %} on the page. The card partials
 		// emit their category's CSS themselves, from inside an include, and an
 		// include copies the Public context into a new map: a set first created
@@ -115,20 +127,6 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 		}
 		if rc, ok := context["_requestContext"].(stdcontext.Context); ok && rc != nil {
 			context["_requestContext"] = shortcodes.WithCSSSeen(rc, seen)
-		}
-		if statusCode, ok := context["_statusCode"].(int); ok && statusCode != http.StatusOK {
-			writer.WriteHeader(statusCode)
-			// Render the error template instead of the entity template to avoid
-			// panics from templates that access nil entity variables. A provider
-			// whose page is itself the answer (a list refusing its filter, which
-			// keeps the form to correct it) says so with _statusKeepsPage.
-			if keepsPage, _ := context["_statusKeepsPage"].(bool); !keepsPage {
-				errorTpl := pongo2.Must(renderer.FromFile("error.tpl"))
-				if err := errorTpl.ExecuteWriter(context, writer); err != nil {
-					http.Error(writer, err.Error(), http.StatusInternalServerError)
-				}
-				return
-			}
 		}
 		if err := template.ExecuteWriter(context, writer); err != nil {
 			http.Error(writer, err.Error(), http.StatusInternalServerError)

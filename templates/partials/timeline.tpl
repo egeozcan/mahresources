@@ -72,7 +72,7 @@
     </div>
 
     {# Loading skeleton #}
-    <div x-show="loading" x-cloak aria-busy="true" aria-label="Loading timeline data">
+    <div x-show="loading" x-cloak role="status" aria-busy="true" aria-label="Loading timeline data">
         <div class="timeline-skeleton-bars">
             <template x-for="i in columns" :key="i">
                 <div class="timeline-skeleton-col">

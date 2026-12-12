@@ -792,6 +792,7 @@ test.describe('Resource Reduction review fixes (round 1)', () => {
     await page.goto(`/reduction?id=${id}`);
     await expect(page.getByTestId('reduction-apply-bar')).toBeVisible();
     await page.getByTestId('reduction-cluster').first().getByTestId('cluster-skip').click();
+    await expect(page.getByTestId('reduction-tab-skipped')).toContainText('(1)');
     await page.goto(`/reduction?id=${id}&status=skipped`);
     await expect(page.getByTestId('reduction-cluster')).toHaveCount(1);
     await expect(page.getByTestId('reduction-apply-bar')).toBeHidden();

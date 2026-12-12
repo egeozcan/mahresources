@@ -7,6 +7,47 @@ import (
 	"mahresources/models/query_models"
 )
 
+// On SQLite an ordered page can stop at its limit by walking the date or
+// primary key index and testing each row. Materializing all matching IDs
+// first makes a broad filter sort the entire collection for every page.
+// The popular-tag aggregate also has a LIMIT, but needs every matching row.
+func sqliteMembershipPage(db *gorm.DB) bool {
+	_, limited := db.Statement.Clauses["LIMIT"]
+	_, grouped := db.Statement.Clauses["GROUP BY"]
+	return limited && !grouped && db.Dialector.Name() == "sqlite"
+}
+
+// groupsWithMembers requires every selected note or resource, counting
+// ownership and a related link to the same group only once. The two callers
+// supply literal table and column names. A dangling link never qualifies.
+func groupsWithMembers(db *gorm.DB, vis Visibility, table, column string, ids []uint) *gorm.DB {
+	ids = deduplicateUints(ids)
+	visible := vis.groupVisible("m.owner_id")
+	if sqliteMembershipPage(db) {
+		// Probe the two indexes by group. Starting from the selected IDs
+		// here would visit every member for each group on the way to LIMIT.
+		return db.Where(`(
+			SELECT count(*) FROM groups_related_`+table+` link
+			JOIN `+table+` m ON m.id = link.`+column+`
+			WHERE link.group_id = groups.id AND `+and("m.id IN ?", visible)+`
+			AND (m.owner_id IS NULL OR m.owner_id <> link.group_id)
+		) + (
+			SELECT count(*) FROM `+table+` WHERE owner_id = groups.id AND id IN ?
+		) = ?`, ids, ids, len(ids))
+	}
+	return db.Where(`
+		groups.id IN (
+			WITH memberships AS (
+				SELECT link.group_id, m.id AS member_id FROM groups_related_`+table+` link
+				JOIN `+table+` m ON m.id = link.`+column+`
+				WHERE `+and("m.id IN ?", visible)+`
+				UNION ALL
+				SELECT owner_id, id FROM `+table+` WHERE id IN ?
+			)
+			SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT member_id) = ?
+		)`, ids, ids, len(ids))
+}
+
 // GroupQuery builds the group list filter. vis confines the rows its subqueries
 // read besides the listed group itself (see Visibility).
 //
@@ -56,45 +97,11 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 		}
 
 		if len(query.Notes) > 0 {
-			notes := deduplicateUints(query.Notes)
-			justRelatedNotesSubQuery := originalDB.
-				Table("notes n").
-				Select("count(*)").
-				Joins("JOIN groups_related_notes grn on n.id = grn.note_id").
-				// filter out the ones of which the group is the owner
-				// prevents counting 2 times when we are both related AND the owner
-				Where("(n.owner_id IS NULL OR n.owner_id <> grn.group_id)").
-				Where("n.id IN ?", notes).
-				Where(and("grn.group_id = groups.id", vis.groupVisible("n.owner_id")))
-
-			justOwnedNotesSubquery := originalDB.
-				Table("notes n").
-				Select("count(*)").
-				Where("n.id IN ?", notes).
-				Where("n.owner_id = groups.id")
-
-			dbQuery = dbQuery.Where("(?) + (?) = ?", justRelatedNotesSubQuery, justOwnedNotesSubquery, len(notes))
+			dbQuery = groupsWithMembers(dbQuery, vis, "notes", "note_id", query.Notes)
 		}
 
 		if len(query.Resources) > 0 {
-			resources := deduplicateUints(query.Resources)
-			justRelatedResourcesQuery := originalDB.
-				Table("resources r").
-				Select("count(*)").
-				Joins("JOIN groups_related_resources grr on r.id = grr.resource_id").
-				// filter out the ones of which the group is the owner
-				// prevents counting 2 times when we are both related AND the owner
-				Where("(r.owner_id IS NULL OR grr.group_id <> r.owner_id)").
-				Where(and("grr.group_id = groups.id", vis.groupVisible("r.owner_id"))).
-				Where("r.id IN ?", resources)
-
-			justOwnedResourcesQuery := originalDB.
-				Table("resources r").
-				Select("count(*)").
-				Where("r.owner_id = groups.id").
-				Where("r.id IN ?", resources)
-
-			dbQuery = dbQuery.Where("(?) + (?) = ?", justRelatedResourcesQuery, justOwnedResourcesQuery, len(resources))
+			dbQuery = groupsWithMembers(dbQuery, vis, "resources", "resource_id", query.Resources)
 		}
 
 		if len(query.Groups) > 0 {

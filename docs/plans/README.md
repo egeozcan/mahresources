@@ -86,6 +86,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-08-relations-ux.md](2026-12-08-relations-ux.md)
 - [2026-12-09-relations-any-entity.md](2026-12-09-relations-any-entity.md)
 - [2026-12-11-category-template-editor-ux.md](2026-12-11-category-template-editor-ux.md)
+- [2026-12-12-performance.md](2026-12-12-performance.md)
 
 ## Archive
 
