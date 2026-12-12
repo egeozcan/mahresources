@@ -24,13 +24,16 @@ func groupsWithMembers(db *gorm.DB, vis Visibility, table, column string, ids []
 	ids = deduplicateUints(ids)
 	visible := vis.groupVisible("m.owner_id")
 	if sqliteMembershipPage(db) {
+		// Probe the two indexes by group. Starting from the selected IDs
+		// here would visit every member for each group on the way to LIMIT.
 		return db.Where(`(
-			SELECT count(*) FROM `+table+` m WHERE m.id IN ?
-			AND (m.owner_id = groups.id OR EXISTS (
-				SELECT 1 FROM groups_related_`+table+` link
-				WHERE link.group_id = groups.id AND `+and("link."+column+" = m.id", visible)+`
-			))
-		) = ?`, ids, len(ids))
+			SELECT count(*) FROM groups_related_`+table+` link
+			JOIN `+table+` m ON m.id = link.`+column+`
+			WHERE link.group_id = groups.id AND `+and("m.id IN ?", visible)+`
+			AND (m.owner_id IS NULL OR m.owner_id <> link.group_id)
+		) + (
+			SELECT count(*) FROM `+table+` WHERE owner_id = groups.id AND id IN ?
+		) = ?`, ids, ids, len(ids))
 	}
 	return db.Where(`
 		groups.id IN (

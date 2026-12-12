@@ -77,6 +77,11 @@ func TestMembershipFilters(t *testing.T) {
 			plan := explain(t, stmt)
 			require.Contains(t, plan, "idx_"+table+"_created_at")
 			require.NotContains(t, plan, "TEMP B-TREE")
+			if table == "groups" {
+				// Look up this group's memberships. Walking every selected
+				// member for every group gets expensive even for empty groups.
+				require.Contains(t, plan, "owner_id=?")
+			}
 		})
 	}
 	page("one group page", "notes", NoteQuery(&query_models.NoteQuery{Groups: []uint{1}}, false, db, Visibility{}), 14, 13)
