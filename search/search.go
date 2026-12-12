@@ -430,29 +430,32 @@ func entityDisplayType(v any) string {
 	return ""
 }
 
-func preloadSearchDisplayType(db *gorm.DB, entityType string, loadTags bool) *gorm.DB {
+// Search renders summaries. Keep the keys GORM needs to attach display names,
+// but leave metadata and taxonomy templates in the database. Only LIKE scores
+// candidates against tag names and the original filename.
+func selectSearchFields(db *gorm.DB, entityType string, forLike bool) *gorm.DB {
+	names := func(tx *gorm.DB) *gorm.DB { return tx.Select("id", "name") }
+	fields := []string{"id", "name", "description"}
 	switch entityType {
 	case EntityTypeNote:
-		db = db.Preload("NoteType")
-		if loadTags {
-			db = db.Preload("Tags")
-		}
-		return db
+		fields = append(fields, "note_type_id")
+		db = db.Preload("NoteType", names)
 	case EntityTypeGroup:
-		db = db.Preload("Category")
-		if loadTags {
-			db = db.Preload("Tags")
-		}
-		return db
+		fields = append(fields, "category_id")
+		db = db.Preload("Category", names)
 	case EntityTypeResource:
-		db = db.Preload("ResourceCategory")
-		if loadTags {
-			db = db.Preload("Tags")
+		fields = append(fields, "resource_category_id", "content_type")
+		if forLike {
+			fields = append(fields, "original_name")
 		}
-		return db
+		db = db.Preload("ResourceCategory", names)
 	default:
-		return db
+		return db.Select(fields)
 	}
+	if forLike {
+		db = db.Preload("Tags", names)
+	}
+	return db.Select(fields)
 }
 
 // entityExtraText returns additional searchable text fields for relevance scoring.
@@ -520,7 +523,7 @@ func searchEntitiesLike[T searchable](ctx *opCtx, entityType, searchTerm string,
 	}
 
 	var entities []T
-	preloadSearchDisplayType(ctx.db, entityType, true).
+	selectSearchFields(ctx.db, entityType, true).
 		Where(strings.Join(whereParts, " OR "), args...).
 		Limit(limit).
 		Find(&entities)
@@ -560,8 +563,8 @@ func searchEntitiesFTS[T searchable](ctx *opCtx, entityType string, query fts.Pa
 	info := entitySearchInfo[entityType]
 
 	var entities []T
-	preloadSearchDisplayType(ctx.db.Model(new(T)), entityType, false).
-		Scopes(state.provider.BuildSearchScope(config.TableName, config.Columns, query)).
+	selectSearchFields(ctx.db.Model(new(T)), entityType, false).
+		Scopes(state.provider.BuildSearchScope(config.TableName, query, ctx.restricted())).
 		Limit(limit).
 		Find(&entities)
 

@@ -119,7 +119,7 @@ func (s *SQLiteFTS) buildPrefixedColumns(columns []string, prefix string) string
 }
 
 // BuildSearchScope returns a GORM scope for FTS search
-func (s *SQLiteFTS) BuildSearchScope(tableName string, columns []string, query ParsedQuery) func(*gorm.DB) *gorm.DB {
+func (s *SQLiteFTS) BuildSearchScope(tableName string, query ParsedQuery, restricted bool) func(*gorm.DB) *gorm.DB {
 	ftsTableName := tableName + "_fts"
 
 	return func(db *gorm.DB) *gorm.DB {
@@ -127,37 +127,35 @@ func (s *SQLiteFTS) BuildSearchScope(tableName string, columns []string, query P
 			return db
 		}
 
-		escapedTerm := EscapeForFTS(query.Term)
+		matchExpr := EscapeForFTS(query.Term)
 
 		switch query.Mode {
 		case ModePrefix:
 			// FTS5 uses * for prefix matching
 			// Split terms and add * to each
-			terms := strings.Fields(escapedTerm)
-			var matchParts []string
-			for _, term := range terms {
-				matchParts = append(matchParts, term+"*")
+			terms := strings.Fields(matchExpr)
+			for i := range terms {
+				terms[i] += "*"
 			}
-			matchExpr := strings.Join(matchParts, " ")
-
-			return db.Where(
-				fmt.Sprintf("%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
-					tableName, ftsTableName, ftsTableName),
-				matchExpr,
-			)
+			matchExpr = strings.Join(terms, " ")
 
 		case ModeFuzzy:
 			// SQLite FTS5 doesn't have built-in fuzzy search
 			// Fallback to LIKE with single-character wildcards for basic typo tolerance
-			return s.fuzzyFallback(db, tableName, escapedTerm)
-
-		default: // ModeExact
-			return db.Where(
-				fmt.Sprintf("%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
-					tableName, ftsTableName, ftsTableName),
-				escapedTerm,
-			)
+			return s.fuzzyFallback(db, tableName, matchExpr)
 		}
+
+		// With a subtree predicate SQLite can visit matches in owner-index
+		// order. Keep that plan because position determines the result score.
+		if restricted {
+			return db.Where(fmt.Sprintf("%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
+				tableName, ftsTableName, ftsTableName), matchExpr)
+		}
+
+		// IN builds the entire list of hits before the outer LIMIT. SQLite
+		// flattens this join and streams hits in the same rowid order.
+		return db.Joins(fmt.Sprintf("JOIN (SELECT rowid AS hit_id FROM %s WHERE %s MATCH ?) AS hits ON hits.hit_id = %s.id",
+			ftsTableName, ftsTableName, tableName), matchExpr).Order("hits.hit_id")
 	}
 }
 

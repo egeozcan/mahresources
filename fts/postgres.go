@@ -243,7 +243,7 @@ func PostgresIndexExistsOn(db *gorm.DB, table, name string) (bool, error) {
 }
 
 // BuildSearchScope returns a GORM scope for FTS search
-func (p *PostgresFTS) BuildSearchScope(tableName string, columns []string, query ParsedQuery) func(*gorm.DB) *gorm.DB {
+func (p *PostgresFTS) BuildSearchScope(tableName string, query ParsedQuery, _ bool) func(*gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if query.Term == "" {
 			return db

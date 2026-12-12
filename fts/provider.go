@@ -32,8 +32,9 @@ type FTSProvider interface {
 	// Setup creates FTS indexes/tables for all entities
 	Setup(db *gorm.DB) error
 
-	// BuildSearchScope returns a GORM scope that filters results using FTS
-	BuildSearchScope(tableName string, columns []string, query ParsedQuery) func(*gorm.DB) *gorm.DB
+	// BuildSearchScope filters results using FTS. restricted tells the planner
+	// that a subtree filter may affect candidate order. GORM applies the filter.
+	BuildSearchScope(tableName string, query ParsedQuery, restricted bool) func(*gorm.DB) *gorm.DB
 
 	// GetRankExpr returns a SQL expression for relevance ranking
 	// Returns empty string if ranking is not supported
