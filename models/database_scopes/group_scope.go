@@ -7,6 +7,44 @@ import (
 	"mahresources/models/query_models"
 )
 
+// On SQLite an ordered page can stop at its limit by walking the date or
+// primary key index and testing each row. Materializing all matching IDs
+// first makes a broad filter sort the entire collection for every page.
+// The popular-tag aggregate also has a LIMIT, but needs every matching row.
+func sqliteMembershipPage(db *gorm.DB) bool {
+	_, limited := db.Statement.Clauses["LIMIT"]
+	_, grouped := db.Statement.Clauses["GROUP BY"]
+	return limited && !grouped && db.Dialector.Name() == "sqlite"
+}
+
+// groupsWithMembers requires every selected note or resource, counting
+// ownership and a related link to the same group only once. The two callers
+// supply literal table and column names. A dangling link never qualifies.
+func groupsWithMembers(db *gorm.DB, vis Visibility, table, column string, ids []uint) *gorm.DB {
+	ids = deduplicateUints(ids)
+	visible := vis.groupVisible("m.owner_id")
+	if sqliteMembershipPage(db) {
+		return db.Where(`(
+			SELECT count(*) FROM `+table+` m WHERE m.id IN ?
+			AND (m.owner_id = groups.id OR EXISTS (
+				SELECT 1 FROM groups_related_`+table+` link
+				WHERE link.group_id = groups.id AND `+and("link."+column+" = m.id", visible)+`
+			))
+		) = ?`, ids, len(ids))
+	}
+	return db.Where(`
+		groups.id IN (
+			WITH memberships AS (
+				SELECT link.group_id, m.id AS member_id FROM groups_related_`+table+` link
+				JOIN `+table+` m ON m.id = link.`+column+`
+				WHERE `+and("m.id IN ?", visible)+`
+				UNION ALL
+				SELECT owner_id, id FROM `+table+` WHERE id IN ?
+			)
+			SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT member_id) = ?
+		)`, ids, ids, len(ids))
+}
+
 // GroupQuery builds the group list filter. vis confines the rows its subqueries
 // read besides the listed group itself (see Visibility).
 //
@@ -55,37 +93,12 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 			dbQuery = dbQuery.Where("(?) = ?", subSelect, len(tags))
 		}
 
-		// Build memberships from the selected rows. Join through the entity
-		// to ignore dangling links and check its owner. An owned row can
-		// also be related, so count distinct ids when matching all rows.
 		if len(query.Notes) > 0 {
-			notes := deduplicateUints(query.Notes)
-			dbQuery = dbQuery.Where(`
-				groups.id IN (
-					WITH memberships AS (
-						SELECT grn.group_id, grn.note_id FROM groups_related_notes grn
-						JOIN notes n ON n.id = grn.note_id
-						WHERE `+and("n.id IN ?", vis.groupVisible("n.owner_id"))+`
-						UNION ALL
-						SELECT owner_id, id FROM notes WHERE id IN ?
-					)
-					SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT note_id) = ?
-				)`, notes, notes, len(notes))
+			dbQuery = groupsWithMembers(dbQuery, vis, "notes", "note_id", query.Notes)
 		}
 
 		if len(query.Resources) > 0 {
-			resources := deduplicateUints(query.Resources)
-			dbQuery = dbQuery.Where(`
-				groups.id IN (
-					WITH memberships AS (
-						SELECT grr.group_id, grr.resource_id FROM groups_related_resources grr
-						JOIN resources r ON r.id = grr.resource_id
-						WHERE `+and("r.id IN ?", vis.groupVisible("r.owner_id"))+`
-						UNION ALL
-						SELECT owner_id, id FROM resources WHERE id IN ?
-					)
-					SELECT group_id FROM memberships GROUP BY group_id HAVING count(DISTINCT resource_id) = ?
-				)`, resources, resources, len(resources))
+			dbQuery = groupsWithMembers(dbQuery, vis, "resources", "resource_id", query.Resources)
 		}
 
 		if len(query.Groups) > 0 {

@@ -17,6 +17,9 @@ import (
 // every template, stylesheet and metadata document for each page of hits.
 func TestGlobalSearchReadsOnlyResultAndScoringFields(t *testing.T) {
 	tc := SetupTestEnv(t)
+	pool, err := tc.DB.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
 	const term = "searchprojection"
 	tag := &models.Tag{Name: term}
 	require.NoError(t, tc.DB.Create(tag).Error)
@@ -37,9 +40,11 @@ func TestGlobalSearchReadsOnlyResultAndScoringFields(t *testing.T) {
 	}
 
 	const callback = "test:search_projection"
+	seen := map[string]bool{}
 	require.NoError(t, tc.DB.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
 		switch tx.Statement.Table {
 		case "resources", "notes", "groups", "resource_categories", "note_types", "categories", "tags":
+			seen[tx.Statement.Table] = true
 			columns, _, _ := strings.Cut(tx.Statement.SQL.String(), " FROM ")
 			if strings.Contains(columns, "*") || strings.Contains(columns, "meta") || strings.Contains(columns, "custom_") {
 				t.Errorf("search read unnecessary fields from %s: %s", tx.Statement.Table, columns)
@@ -55,6 +60,8 @@ func TestGlobalSearchReadsOnlyResultAndScoringFields(t *testing.T) {
 				require.NoError(t, tc.AppCtx.InitFTS())
 				score = 100 // first hit of each type
 			}
+			clear(seen)
+			// Search one kind at a time so the query observer runs serially.
 			for kind, display := range map[string]string{"resource": "Photograph", "note": "Journal", "group": "Album"} {
 				res, err := tc.AppCtx.GlobalSearch(&query_models.GlobalSearchQuery{Query: term, Types: []string{kind}})
 				require.NoError(t, err)
@@ -68,6 +75,10 @@ func TestGlobalSearchReadsOnlyResultAndScoringFields(t *testing.T) {
 					require.Equal(t, term, hit.Description)
 				}
 			}
+			for _, table := range []string{"resources", "notes", "groups", "resource_categories", "note_types", "categories"} {
+				require.True(t, seen[table], "missing query for %s", table)
+			}
+			require.Equal(t, backend == "LIKE", seen["tags"], "only LIKE uses tag names for scoring")
 		})
 	}
 }

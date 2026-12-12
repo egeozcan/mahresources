@@ -37,7 +37,19 @@ func NoteQuery(query *query_models.NoteQuery, ignoreSort bool, originalDB *gorm.
 		if len(query.Groups) > 0 {
 			groups := deduplicateUints(query.Groups)
 			related := and("grn.group_id IN ?", vis.groupVisible("grn.group_id"))
+			page := sqliteMembershipPage(dbQuery)
 			switch {
+			case page && len(groups) == 1:
+				dbQuery = dbQuery.Where(`(notes.owner_id = ? OR EXISTS (
+					SELECT 1 FROM groups_related_notes grn
+					WHERE grn.note_id = notes.id AND `+related+`
+				))`, groups[0], groups)
+			case page:
+				dbQuery = dbQuery.Where(`(
+					SELECT count(*) FROM groups_related_notes grn
+					WHERE grn.note_id = notes.id AND `+related+`
+					AND (notes.owner_id IS NULL OR notes.owner_id <> grn.group_id)
+				) + CASE WHEN notes.owner_id IN ? THEN 1 ELSE 0 END = ?`, groups, groups, len(groups))
 			case len(groups) > 1:
 				// A note has at most one owner, so matching multiple groups
 				// requires a link to a non-owner. Start at those links even

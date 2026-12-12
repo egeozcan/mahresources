@@ -15,6 +15,11 @@ Keep the API, visibility rules, template reload behavior and schema intact.
   query plan. Compare selective and broad filters. Apply the same approach
   to the reverse filters for groups by note or resource, retaining ownership
   checks on related rows and ignoring missing rows.
+- [x] Keep SQLite's newest-first note pages on the creation date index.
+  The first review found that reusing the fast count filter on a sorted page
+  sorted 200,000 matches before returning 50. Check one and multiple groups
+  against the same results and reject a temporary sort in the page plan.
+  Cover reverse lookups and mass-edit keyset pages as well.
 - [x] Let SQLite stream unconfined exact and prefix FTS5 matches up to the
   outer limit. Keep the existing candidate order and scores, scoped filtering
   before limiting, fuzzy fallback and Postgres behavior. Test the plan, hits,
@@ -49,3 +54,7 @@ illustrate the size of the change. CI checks the results and query plans.
 The JSON benchmark excludes data loading. Scoped FTS5 retains the existing
 query because SQLite can use the owner index to choose a different first page
 for those requests. HTML still reads templates on each render.
+
+The first review also required proof that the search test actually observed
+the expected reads. It now checks every entity and taxonomy table on both
+backends and verifies that only LIKE loads tags.
