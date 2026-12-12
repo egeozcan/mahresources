@@ -556,24 +556,17 @@ func registerJobCenterRoutes(router *mux.Router, appContext *application_context
 func registerRoutes(router *mux.Router, appContext *application_context.MahresourcesContext) {
 	for path, templateInfo := range templates {
 		info := templateInfo
-		// Build the pongo2 context per request against a principal-scoped context
-		// so template list/detail pages are confined to a group-limited user's
-		// subtree. The template set itself is still compiled once (inside
-		// RenderTemplate); only the lightweight context builder runs per request.
+		// All three response formats share a handler. Build the context per
+		// request so each list and detail stays in the caller's subtree.
 		scopedCtxFn := func(request *http.Request) pongo2.Context {
 			sc := scopedCtx(appContext, request)
 			return wrapContextWithPlugins(sc, info.contextFn(sc))(request)
 		}
 
-		pageHandler := compressPage(template_handlers.RenderTemplate(info.templateName, scopedCtxFn))
-		router.Methods(info.method).Path(path).HandlerFunc(pageHandler)
-
-		jsonHandler := compressPage(template_handlers.RenderTemplate(info.templateName, scopedCtxFn))
-		router.Methods(info.method).Path(path + ".json").HandlerFunc(jsonHandler)
-
-		router.Methods(info.method).Path(path + ".body").HandlerFunc(
-			compressPage(template_handlers.RenderTemplate(info.templateName, scopedCtxFn)),
-		)
+		handler := compressPage(template_handlers.RenderTemplate(info.templateName, scopedCtxFn))
+		for _, suffix := range []string{"", ".json", ".body"} {
+			router.Methods(info.method).Path(path + suffix).HandlerFunc(handler)
+		}
 	}
 	registerJobCenterRoutes(router, appContext, template_context_providers.JobCenterCutoverEnabled)
 	for _, path := range []string{"/downloads", "/downloads.json", "/downloads.body"} {
