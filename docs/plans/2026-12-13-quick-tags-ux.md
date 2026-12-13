@@ -104,5 +104,10 @@ needs a reload. Closing Edit Tags cancels a Repeat waiting for details and a
 Flow step waiting for another page. The fetched page remains available to
 the viewer for a manual step.
 
+Two further failures covered pagination. Keyboard focus now stays on the
+navigation button while a page loads and at the end of the gallery. Flow
+preserves a page-load error for screen readers. All 23 focused browser
+checks passed, including repeated pointer hit tests across paints.
+
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.

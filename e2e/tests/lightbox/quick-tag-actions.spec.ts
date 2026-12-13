@@ -80,6 +80,12 @@ test.describe('Quick tag actions', () => {
     });
   }
 
+  async function expectStable(tracker: Awaited<ReturnType<typeof track>>) {
+    const result = await tracker.evaluate(t => t.stop());
+    expect(result.drift).toBeLessThanOrEqual(1);
+    expect(result.missed).toBe(false);
+  }
+
   test('late suggestions and repeated clicks leave the same slot under the mouse', async ({ page }) => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -100,9 +106,7 @@ test.describe('Quick tag actions', () => {
     await expect(slot).not.toHaveAttribute('aria-busy', 'true');
     await page.mouse.click(x, y);
     await expect(slot).toHaveAttribute('aria-label', 'Add ' + tags[5].Name);
-    const result = await tracker.evaluate(t => t.stop());
-    expect(result.drift).toBeLessThanOrEqual(1);
-    expect(result.missed).toBe(false);
+    await expectStable(tracker);
   });
 
   test('one click adds only missing tags, stays put and Undo keeps the original', async ({ page, apiClient }) => {
@@ -127,7 +131,7 @@ test.describe('Quick tag actions', () => {
     expect(writes).toHaveLength(1);
     expect([...writes[0].matchAll(/name="EditedId"\r\n\r\n(\d+)/g)].map(m => Number(m[1]))).toEqual(tags.slice(1, 5).map(t => t.ID));
     await expect(add).toBeEnabled();
-    expect((await tracker.evaluate(t => t.stop())).drift).toBeLessThanOrEqual(1);
+    await expectStable(tracker);
   });
 
   test('a failed keyboard add rolls back in place, and Flow advances only on retry', async ({ page }) => {
@@ -145,7 +149,7 @@ test.describe('Quick tag actions', () => {
     await expect(add).toHaveText('Add all');
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
     await expect(panel.getByRole('button', { name: 'Previous image', exact: true })).toBeDisabled();
-    expect((await tracker.evaluate(t => t.stop())).drift).toBeLessThanOrEqual(1);
+    await expectStable(tracker);
     await add.click();
     await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
     await expect(panel.getByRole('button', { name: 'Next image' })).toBeDisabled();
@@ -213,12 +217,26 @@ test.describe('Quick tag actions', () => {
     await next.click();
     await expect(next).toBeDisabled();
     await expect(prev).toBeDisabled();
+    await expect(next).toBeFocused();
     release();
     await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
     await expect(next).toBeDisabled();
+    await expect(next).toBeFocused();
     await prev.click();
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
-    expect((await tracker.evaluate(t => t.stop())).drift).toBeLessThanOrEqual(1);
+    await expect(prev).toBeFocused();
+    await expectStable(tracker);
+  });
+
+  test('Flow preserves a page failure announcement and the option to try again', async ({ page }) => {
+    const panel = await open(page, 1);
+    await panel.getByRole('button', { name: /Auto-advance/ }).click();
+    await page.route('**/resources.json?*', route => route.fulfill({ status: 500 }), { times: 1 });
+    await panel.locator('[data-quick-add-all="6"]').click();
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).Alpine.store('lightbox').liveRegion?.textContent)).toBe('Failed to load more items');
+    await panel.getByRole('button', { name: 'Next image' }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
   });
 
   test('closing Edit Tags cancels a Flow step still waiting for the next page', async ({ page }) => {
@@ -338,7 +356,7 @@ test.describe('Quick tag actions', () => {
     await choice.click();
     await expect(choice).toHaveAccessibleName('Remove ' + tags[1].Name);
     await expect(panel.locator('.tag-pop')).toHaveCount(2);
-    expect((await tracker.evaluate(t => t.stop())).drift).toBeLessThanOrEqual(1);
+    await expectStable(tracker);
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     const before = await panel.evaluate(el => el.scrollTop);

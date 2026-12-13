@@ -597,19 +597,20 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                     </svg>
                 </button>
+                {# Keep focus while a page loads and at either end. prev() and next() guard both states. #}
                 <div class="flex items-center rounded-lg border border-stone-700" role="group" aria-label="Browse while tagging">
                     <button type="button" aria-label="Previous image" title="Previous image (←)"
                             @click="$store.lightbox.prev()"
-                            :disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex <= 0 && !$store.lightbox.hasPrevPage)"
-                            class="p-2 rounded-md text-stone-200 enabled:hover:bg-stone-700 enabled:active:bg-stone-600 disabled:opacity-40 focus:outline-hidden focus:ring-2 focus:ring-stone-400">
+                            :aria-disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex <= 0 && !$store.lightbox.hasPrevPage)"
+                            class="p-2 rounded-md text-stone-200 not-aria-disabled:hover:bg-stone-700 not-aria-disabled:active:bg-stone-600 aria-disabled:text-stone-500 aria-disabled:cursor-default focus:outline-hidden focus:ring-2 focus:ring-stone-400">
                         <svg class="size-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
                     </button>
                     <span class="w-16 truncate text-center text-xs tabular-nums text-stone-300"
                           x-text="($store.lightbox.currentIndex + 1) + ' / ' + $store.lightbox.items.length + ($store.lightbox.hasNextPage ? '+' : '')"></span>
                     <button type="button" aria-label="Next image" title="Next image (→)"
                             @click="$store.lightbox.next()"
-                            :disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex >= $store.lightbox.items.length - 1 && !$store.lightbox.hasNextPage)"
-                            class="p-2 rounded-md text-stone-200 enabled:hover:bg-stone-700 enabled:active:bg-stone-600 disabled:opacity-40 focus:outline-hidden focus:ring-2 focus:ring-stone-400">
+                            :aria-disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex >= $store.lightbox.items.length - 1 && !$store.lightbox.hasNextPage)"
+                            class="p-2 rounded-md text-stone-200 not-aria-disabled:hover:bg-stone-700 not-aria-disabled:active:bg-stone-600 aria-disabled:text-stone-500 aria-disabled:cursor-default focus:outline-hidden focus:ring-2 focus:ring-stone-400">
                         <svg class="size-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     </button>
                 </div>

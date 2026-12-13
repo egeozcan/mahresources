@@ -1263,7 +1263,8 @@ export const quickTagPanelMethods = {
     const pending = this._pendingQuickSlots;
     const canAdvance = () => this.flowModeEnabled && pending === this._pendingQuickSlots;
     const advanced = await this.next({ prefix: `Added ${names}. `, canAdvance });
-    if (!advanced && canAdvance()) this.announce(`Added ${names}. End of list`);
+    // A failed fetch or a page search that can resume has its own announcement.
+    if (!advanced && !this.hasNextPage && canAdvance()) this.announce(`Added ${names}. End of list`);
   },
 
   _pushUndo(entry) {
