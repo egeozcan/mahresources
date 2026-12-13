@@ -38,13 +38,18 @@ export function pluginGitAction() {
                     body: new URLSearchParams(new FormData(form)).toString(),
                 });
                 const data = await readJSON(response);
-                if (!response.ok) {
+                // A missing staged copy may have just been fetched again, or
+                // another check may have replaced it. Show the current review
+                // form without resubmitting the previous approval.
+                const review = response.status === 409 && (data?.candidateChanged
+                    || data?.requiresPermissionApproval || data?.requiresCommandConfirmation);
+                if (!response.ok && !review) {
                     this.status = '';
                     this.error = (data && typeof data.error === 'string' && data.error)
                         || `The request failed (${response.status})`;
                     return;
                 }
-                this.status = form.dataset.doneLabel || 'Done. Reloading…';
+                this.status = review ? 'Refreshing the update for review…' : (form.dataset.doneLabel || 'Done. Reloading…');
                 const name = (data && typeof data.name === 'string' && data.name)
                     || (data && data.update && data.update.name) || '';
                 if (name) {

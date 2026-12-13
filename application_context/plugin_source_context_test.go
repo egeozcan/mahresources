@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/plugin_commands"
 	"mahresources/plugin_system"
@@ -101,6 +102,11 @@ func newGitSourceTestContext(t *testing.T) (*MahresourcesContext, string) {
 		_ = dispatcher.Stop(stopCtx)
 	})
 	return ctx, pluginDir
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
 }
 
 func runningVersion(ctx *MahresourcesContext, name string) string {
@@ -197,7 +203,7 @@ func TestInstallPluginFromGitSubdirectoryAndTag(t *testing.T) {
 	if ctx.PluginUpdateCount() != 1 {
 		t.Fatalf("update count = %d", ctx.PluginUpdateCount())
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "inner", PluginUpdateOptions{}); err != nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "inner", contracts.PluginUpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	src, _ := ctx.pluginSource("inner")
@@ -229,7 +235,7 @@ func TestUpdateOfAnEnabledPluginWithoutNewPermissionsGoesLive(t *testing.T) {
 	if p := ctx.PluginUpdatePreview("live"); p == nil || p.Commit != c2 || p.NeedsPermissions || p.NeedsCommands {
 		t.Fatalf("preview: %+v", p)
 	}
-	res, err := ctx.UpdatePlugin(context.Background(), "live", PluginUpdateOptions{})
+	res, err := ctx.UpdatePlugin(context.Background(), "live", contracts.PluginUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +274,7 @@ func TestUpdateAskingForNewPermissionsWaitsForApproval(t *testing.T) {
 		t.Fatalf("preview does not show the new permissions: %+v", preview)
 	}
 
-	_, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{})
+	_, err := ctx.UpdatePlugin(context.Background(), "wider", contracts.PluginUpdateOptions{})
 	var consentErr *PluginUpdateConsentError
 	if !errors.As(err, &consentErr) || !consentErr.NeedsPermissions {
 		t.Fatalf("an update widening permissions was applied without approval: %v", err)
@@ -284,22 +290,22 @@ func TestUpdateAskingForNewPermissionsWaitsForApproval(t *testing.T) {
 	}
 
 	// An approval must name the version it was given for.
-	if _, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
+	if _, err := ctx.UpdatePlugin(context.Background(), "wider", contracts.PluginUpdateOptions{ConfirmPermissions: true}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
 		t.Fatalf("an approval without the reviewed commit was accepted: %v", err)
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true, Commit: strings.Repeat("0", 40)}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
+	if _, err := ctx.UpdatePlugin(context.Background(), "wider", contracts.PluginUpdateOptions{ConfirmPermissions: true, Commit: strings.Repeat("0", 40)}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
 		t.Fatalf("an approval of another commit was accepted: %v", err)
 	}
 
 	// Nor without the token for what was shown.
-	if _, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true, Commit: c2}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
+	if _, err := ctx.UpdatePlugin(context.Background(), "wider", contracts.PluginUpdateOptions{ConfirmPermissions: true, Commit: c2}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
 		t.Fatalf("an approval without its token was accepted: %v", err)
 	}
 	if consentErr.Approval != preview.Approval || preview.Approval == "" {
 		t.Fatalf("the preview and the refusal disagree on what is asked: %q vs %q", preview.Approval, consentErr.Approval)
 	}
 
-	res, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true, Commit: c2, Approval: preview.Approval})
+	res, err := ctx.UpdatePlugin(context.Background(), "wider", contracts.PluginUpdateOptions{ConfirmPermissions: true, Commit: c2, Approval: preview.Approval})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +332,7 @@ func TestUpdateOfADisabledPluginOnlySwapsFiles(t *testing.T) {
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "idle"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ctx.UpdatePlugin(context.Background(), "idle", PluginUpdateOptions{})
+	res, err := ctx.UpdatePlugin(context.Background(), "idle", contracts.PluginUpdateOptions{})
 	if err != nil {
 		t.Fatalf("updating a disabled plugin asked for approval: %v", err)
 	}
@@ -358,7 +364,7 @@ func TestUpdateWhoseNewVersionFailsToLoadRollsBack(t *testing.T) {
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "fragile"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := ctx.UpdatePlugin(context.Background(), "fragile", PluginUpdateOptions{})
+	_, err := ctx.UpdatePlugin(context.Background(), "fragile", contracts.PluginUpdateOptions{})
 	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("a broken update was not reported as rolled back: %v", err)
 	}
@@ -416,7 +422,7 @@ func TestUpdateRestartPicksTheNewVersion(t *testing.T) {
 	if _, err := ctx.CheckPluginUpdates(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "durable", PluginUpdateOptions{ConfirmPermissions: true, Commit: c2, Approval: ctx.PluginUpdatePreview("durable").Approval}); err != nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "durable", contracts.PluginUpdateOptions{ConfirmPermissions: true, Commit: c2, Approval: ctx.PluginUpdatePreview("durable").Approval}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -498,7 +504,7 @@ function init() end
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "needy"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ctx.UpdatePlugin(context.Background(), "needy", PluginUpdateOptions{})
+	res, err := ctx.UpdatePlugin(context.Background(), "needy", contracts.PluginUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +555,7 @@ function init() end
 	if p := ctx.PluginUpdatePreview("shifty"); p == nil || p.NeedsPermissions {
 		t.Fatalf("the staged copy should look harmless, so the test exercises the swap: %+v", p)
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "shifty", PluginUpdateOptions{}); err == nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "shifty", contracts.PluginUpdateOptions{}); err == nil {
 		t.Fatal("an update that declared more once in place was applied")
 	}
 	for _, c := range storedGrants(t, ctx, "shifty").Capabilities {
@@ -635,7 +641,7 @@ func TestEnableDuringAnUpdateIsRefused(t *testing.T) {
 
 	updated := make(chan error, 1)
 	go func() {
-		_, err := ctx.UpdatePlugin(context.Background(), "racer", PluginUpdateOptions{})
+		_, err := ctx.UpdatePlugin(context.Background(), "racer", contracts.PluginUpdateOptions{})
 		updated <- err
 	}()
 	<-paused
@@ -679,7 +685,7 @@ func TestUpdateDuringAnEnableIsRefused(t *testing.T) {
 	if !awaitEnableInFlight(t, ctx, "loader", 5*time.Second) {
 		t.Fatal("never observed the enable in flight; raise the spin count")
 	}
-	_, updateErr := ctx.UpdatePlugin(context.Background(), "loader", PluginUpdateOptions{})
+	_, updateErr := ctx.UpdatePlugin(context.Background(), "loader", contracts.PluginUpdateOptions{})
 	if err := <-enabled; err != nil {
 		t.Fatal(err)
 	}
@@ -772,7 +778,7 @@ func TestACandidateDeclaringSomethingElseLaterIsRefused(t *testing.T) {
 	if p := ctx.PluginUpdatePreview("fickle"); p == nil || p.Error == "" {
 		t.Fatalf("the preview showed a delta for what the check did not see: %+v", p)
 	}
-	_, err = ctx.UpdatePlugin(context.Background(), "fickle", PluginUpdateOptions{Commit: row.CandidateCommit, ConfirmPermissions: true})
+	_, err = ctx.UpdatePlugin(context.Background(), "fickle", contracts.PluginUpdateOptions{Commit: row.CandidateCommit, ConfirmPermissions: true})
 	if !errors.Is(err, errCandidateUnstable) {
 		t.Fatalf("update of a candidate that changed its declaration: %v", err)
 	}
@@ -839,7 +845,7 @@ func TestSavingSettingsDuringAnUpdateIsRefused(t *testing.T) {
 	t.Cleanup(func() { pluginUpdateTestHook = nil })
 	updated := make(chan error, 1)
 	go func() {
-		_, err := ctx.UpdatePlugin(context.Background(), "setty", PluginUpdateOptions{})
+		_, err := ctx.UpdatePlugin(context.Background(), "setty", contracts.PluginUpdateOptions{})
 		updated <- err
 	}()
 	<-paused
@@ -873,9 +879,16 @@ func TestRemoveCandidatesLeavesOtherPluginsAlone(t *testing.T) {
 }
 
 func TestInterruptedUpdateIsRecoveredBeforeDiscovery(t *testing.T) {
-	root := t.TempDir()
+	ctx, root := newGitSourceTestContext(t)
+	installed := strings.Repeat("a", 40)
+	if err := ctx.db.Create(&models.PluginSource{PluginName: "halfway", InstalledCommit: installed}).Error; err != nil {
+		t.Fatal(err)
+	}
 	backup := filepath.Join(root, pluginPreviousDir, "halfway")
 	if err := os.MkdirAll(backup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, plugingit.SourceMarker), []byte(installed), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(backup, "plugin.lua"), []byte(gitPluginSource("halfway", "1.0.0", `"kv"`, "")), 0o644); err != nil {
@@ -888,7 +901,7 @@ func TestInterruptedUpdateIsRecoveredBeforeDiscovery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "done"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	recoverInterruptedPluginUpdates(nil, root)
+	recoverInterruptedPluginUpdates(ctx.db, root)
 	if _, err := os.Stat(filepath.Join(root, "halfway", "plugin.lua")); err != nil {
 		t.Fatalf("the previous version was not put back: %v", err)
 	}
@@ -928,7 +941,7 @@ func TestAnApprovalDoesNotCoverALargerDeltaForTheSameCommit(t *testing.T) {
 		Update("grants_json", string(narrowJSON)).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err = ctx.UpdatePlugin(context.Background(), "narrowed", PluginUpdateOptions{Commit: c2, ConfirmPermissions: true, Approval: reviewed.Approval})
+	_, err = ctx.UpdatePlugin(context.Background(), "narrowed", contracts.PluginUpdateOptions{Commit: c2, ConfirmPermissions: true, Approval: reviewed.Approval})
 	if !errors.Is(err, ErrPluginUpdateCandidateChanged) {
 		t.Fatalf("an approval for a smaller delta covered a larger one: %v", err)
 	}
@@ -951,7 +964,7 @@ func TestAStaleEnableFormIsRefused(t *testing.T) {
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "swapped"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "swapped", PluginUpdateOptions{}); err != nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "swapped", contracts.PluginUpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	err := ctx.SetPluginEnabledWithOptions("swapped", true, PluginEnableOptions{GrantsFingerprint: shown})
@@ -991,25 +1004,29 @@ func TestUninstallDuringAnEnableIsRefused(t *testing.T) {
 func TestAnUnrecordedSwapIsUndoneAtBoot(t *testing.T) {
 	ctx, _ := newGitSourceTestContext(t)
 	root := t.TempDir()
+	installed := strings.Repeat("a", 40)
 	commit := strings.Repeat("b", 40)
-	if err := ctx.db.Create(&models.PluginSource{PluginName: "unrec", RepoURL: "x", CandidateCommit: commit, InstalledAt: time.Now()}).Error; err != nil {
+	if err := ctx.db.Create(&models.PluginSource{PluginName: "unrec", RepoURL: "x", InstalledCommit: installed, CandidateCommit: commit, InstalledAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := ctx.db.Create(&models.PluginSource{PluginName: "recorded", RepoURL: "x", InstalledAt: time.Now()}).Error; err != nil {
+	if err := ctx.db.Create(&models.PluginSource{PluginName: "recorded", RepoURL: "x", InstalledCommit: commit, InstalledAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	write := func(dir, version string) {
+	write := func(dir, version, revision string) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, plugingit.SourceMarker), []byte(revision), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "plugin.lua"), []byte(version), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(root, "unrec"), "v2")
-	write(filepath.Join(root, pluginPreviousDir, "unrec"), "v1")
-	write(filepath.Join(root, "recorded"), "v2")
-	write(filepath.Join(root, pluginPreviousDir, "recorded"), "v1")
+	write(filepath.Join(root, "unrec"), "v2", commit)
+	write(filepath.Join(root, pluginPreviousDir, "unrec"), "v1", installed)
+	write(filepath.Join(root, "recorded"), "v2", commit)
+	write(filepath.Join(root, pluginPreviousDir, "recorded"), "v1", installed)
 
 	recoverInterruptedPluginUpdates(ctx.db, root)
 
@@ -1057,7 +1074,7 @@ func TestAnUpdateIsRecordedBeforeTheNewVersionStarts(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { pluginUpdateTestHook = nil })
-	if _, err := ctx.UpdatePlugin(context.Background(), "ordered", PluginUpdateOptions{}); err != nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "ordered", contracts.PluginUpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if atEnable.InstalledCommit != c2 || atEnable.CandidateCommit != "" {
@@ -1085,7 +1102,7 @@ func TestAnUpdateRestoresAMissingInstallFromItsBackup(t *testing.T) {
 	if err := os.Rename(filepath.Join(pluginDir, "orphaned"), backup); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ctx.UpdatePlugin(context.Background(), "orphaned", PluginUpdateOptions{}); err != nil {
+	if _, err := ctx.UpdatePlugin(context.Background(), "orphaned", contracts.PluginUpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := os.ReadFile(filepath.Join(pluginDir, "orphaned", "plugin.lua"))
@@ -1127,7 +1144,7 @@ function init() end
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "defaulted"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ctx.UpdatePlugin(context.Background(), "defaulted", PluginUpdateOptions{})
+	res, err := ctx.UpdatePlugin(context.Background(), "defaulted", contracts.PluginUpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1159,7 +1176,7 @@ function init() end
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "olddefault"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ctx.UpdatePlugin(context.Background(), "olddefault", PluginUpdateOptions{})
+	res, err := ctx.UpdatePlugin(context.Background(), "olddefault", contracts.PluginUpdateOptions{})
 	if err != nil {
 		t.Fatalf("the update failed instead of installing disabled: %v", err)
 	}
@@ -1184,5 +1201,201 @@ func TestUninstallRemovesALeftoverBackup(t *testing.T) {
 	}
 	if dirExists(backup) {
 		t.Fatal("a backup survived uninstall; boot recovery would bring the plugin back")
+	}
+}
+
+func TestRetainedPluginBackupCannotUndoALaterCheck(t *testing.T) {
+	ctx, root := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("stayer", "1.0.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the v1 tree as if the process stopped just before backup cleanup.
+	saved := filepath.Join(root, ".saved")
+	if err := os.CopyFS(saved, os.DirFS(filepath.Join(root, "stayer"))); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("stayer", "2.0.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "stayer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "stayer", contracts.PluginUpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(saved, filepath.Join(root, pluginPreviousDir, "stayer")); err != nil {
+		t.Fatal(err)
+	}
+	recoverInterruptedPluginUpdates(ctx.db, root)
+	v3 := repo.publish("", gitPluginSource("stayer", "3.0.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "stayer"); err != nil {
+		t.Fatal(err)
+	}
+	recoverInterruptedPluginUpdates(ctx.db, root)
+	for dir, version := range map[string]string{
+		filepath.Join(root, "stayer"):                "2.0.0",
+		ctx.pluginSources.candidateDir("stayer", v3): "3.0.0",
+	} {
+		dp, err := ctx.pluginManager.InspectPluginDir(dir)
+		if err != nil || dp.Version != version {
+			t.Errorf("%s holds %q, want %q (err %v)", dir, dp.Version, version, err)
+		}
+	}
+}
+
+func TestStaleGitSourceCannotReplaceHandInstalledFiles(t *testing.T) {
+	for _, folder := range []string{"manual", "shared"} {
+		t.Run(folder, func(t *testing.T) {
+			ctx, root := newGitSourceTestContext(t)
+			repo := newGitPluginRepo(t)
+			repo.publish("", gitPluginSource("shared", "1.0.0", "", ""))
+			if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			repo.publish("", gitPluginSource("shared", "2.0.0", "", ""))
+			if _, err := ctx.CheckPluginUpdates(context.Background(), "shared"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(root, "shared")); err != nil {
+				t.Fatal(err)
+			}
+			manual := gitPluginSource("shared", "1.0.0", "", "")
+			writeConsentTestPlugin(t, root, folder, manual)
+			pm, err := plugin_system.NewPluginManager(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(pm.Close)
+			ctx.pluginManager = pm
+			sources, err := ctx.PluginSources()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := sources["shared"]; ok {
+				t.Error("hand-installed plugin is listed as a git install")
+			}
+			if _, err := ctx.UpdatePlugin(context.Background(), "shared", contracts.PluginUpdateOptions{}); err == nil {
+				t.Error("updated hand-installed plugin")
+			}
+			if err := ctx.UninstallPlugin("shared", true); err == nil {
+				t.Error("uninstalled hand-installed plugin")
+			}
+			body, err := os.ReadFile(filepath.Join(root, folder, "plugin.lua"))
+			if err != nil || string(body) != manual {
+				t.Fatalf("manual files changed or removed: %v", err)
+			}
+		})
+	}
+}
+
+func TestUninstallRequiresAReadablePluginState(t *testing.T) {
+	ctx, root := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("intact", "1.0.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.db.Migrator().DropTable(&models.PluginState{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("intact", false); err == nil {
+		t.Fatal("uninstalled without reading state")
+	}
+	if !dirExists(filepath.Join(root, "intact")) || ctx.pluginManager.GetDiscoveredPlugin("intact") == nil {
+		t.Fatal("failed uninstall changed the installed plugin")
+	}
+}
+
+func TestManualChecksKeepThePluginUpdateBadgeAfterRestart(t *testing.T) {
+	ctx, root := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("manualcheck", "1.0.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("manualcheck", "2.0.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "manualcheck"); err != nil {
+		t.Fatal(err)
+	}
+	ctx.pluginSources = newPluginSourceService(root, []string{"file"})
+	stop := ctx.StartPluginUpdateChecker(0)
+	defer stop()
+	if got := ctx.PluginUpdateCount(); got != 1 {
+		t.Fatalf("badge after restart with automatic checking off = %d, want 1", got)
+	}
+}
+
+func TestChangedPluginCommandNeedsSeparateUpdateApproval(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	source := `plugin = { name = "commander", version = "1.0", api_version = 1,
+    capabilities = {"commands"}, commands = {{name = "convert", argv = {"tool", "--old"}}} }
+function init() end
+`
+	repo.publish("", source)
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabledWithOptions("commander", true, PluginEnableOptions{ConfirmCommands: true}); err != nil {
+		t.Fatal(err)
+	}
+	commit := repo.publish("", strings.NewReplacer("1.0", "2.0", "--old", "--new").Replace(source))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "commander"); err != nil {
+		t.Fatal(err)
+	}
+	preview := ctx.PluginUpdatePreview("commander")
+	if preview == nil || !preview.NeedsCommands || preview.NeedsPermissions || len(preview.Commands) != 1 || !strings.Contains(preview.Commands[0].DisplayArgv, "--new") {
+		t.Fatalf("changed command preview: %+v", preview)
+	}
+	opts := contracts.PluginUpdateOptions{Commit: commit, Approval: preview.Approval, ConfirmPermissions: true}
+	_, err := ctx.UpdatePlugin(context.Background(), "commander", opts)
+	var consent *PluginUpdateConsentError
+	if !errors.As(err, &consent) || !consent.NeedsCommands || runningVersion(ctx, "commander") != "1.0" {
+		t.Fatalf("permission approval alone: %v", err)
+	}
+	opts.ConfirmCommands, opts.ConfirmPermissions = true, false
+	if _, err := ctx.UpdatePlugin(context.Background(), "commander", opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := runningVersion(ctx, "commander"); got != "2.0" {
+		t.Fatalf("after command approval: running %q", got)
+	}
+}
+
+func TestPluginStagingUsesTheFetchedCommit(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("staged", "1.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	commit := repo.publish("", gitPluginSource("staged", "2.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "staged"); err != nil {
+		t.Fatal(err)
+	}
+	// A stale tree under the candidate's path must be fetched again, even
+	// when its header asks for the same permissions.
+	dir := ctx.pluginSources.candidateDir("staged", commit)
+	if err := os.Remove(filepath.Join(dir, plugingit.SourceMarker)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.lua"), []byte(gitPluginSource("staged", "1.0", "", "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ctx.UpdatePlugin(context.Background(), "staged", contracts.PluginUpdateOptions{Commit: commit})
+	if err != nil || result.Version != "2.0" {
+		t.Fatalf("re-fetched candidate: %+v, %v", result, err)
+	}
+}
+
+func TestPluginInstallerReservesItsCommitMarker(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	if err := os.WriteFile(filepath.Join(repo.dir, plugingit.SourceMarker), []byte("existing file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("reserved", "1.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err == nil || !strings.Contains(err.Error(), plugingit.SourceMarker) {
+		t.Fatalf("install over an existing commit marker: %v", err)
 	}
 }

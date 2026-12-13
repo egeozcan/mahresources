@@ -74,6 +74,14 @@ HTTP), special files, more than 10,000 files or 100 MB.
 - Installed: `<plugin-path>/<name>/`, with `<name>` from the plugin's own
   header. The directory is named after the plugin so the next boot's discovery
   finds the same plugin under the same name.
+- The installer writes the fetched commit ID to a reserved `.mah-source` file
+  in the plugin directory. A checkout that already contains that name is
+  refused. The marker travels with the directory across renames. It identifies
+  the tree for recovery and distinguishes a Git install from a hand-placed
+  plugin with the same name. It does not verify local edits to other files.
+  Listing, checking, updating and uninstalling a Git install require the
+  expected directory and marker. An uninstall retry can finish cleanup when
+  the files are already gone.
 - Staging: `<plugin-path>/.mah-staging/` (fetch holders and
   `candidate-<name>-<commit>`). Backup during an update:
   `<plugin-path>/.mah-previous/<name>`. Both sit on the plugin directory's file
@@ -81,15 +89,17 @@ HTTP), special files, more than 10,000 files or 100 MB.
   neither is ever discovered (`TestDiscoverySkipsDotDirectories`).
 - Before discovery at boot, `recoverInterruptedPluginUpdates` settles a backup
   left by an update that stopped part way. With the plugin's own directory
-  missing (stopped between the two renames), the backup goes back. With both
-  present and the source row still offering a candidate (swapped but never
+  missing (stopped between the two renames), a backup matching the installed
+  commit goes back. With both present, the backup matching the installed
+  commit and the live directory matching the candidate (swapped but never
   recorded), the new tree goes back to staging and the backup into place, so
-  files and record agree. With both present and no candidate (recorded), the
+  files and record agree. With the recorded install live, the
   backup is kept: the new version may not have started before the crash, and
   the next update replaces the backup anyway. On a first boot this runs
-  before the migrations; without a source row, a present directory is left as
-  it is (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`,
-  `TestAnUnrecordedSwapIsUndoneAtBoot`).
+  before the migrations. Without a source row the directories are left alone
+  (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`,
+  `TestAnUnrecordedSwapIsUndoneAtBoot`,
+  `TestRetainedPluginBackupCannotUndoALaterCheck`).
 
 ## Versions
 
@@ -187,10 +197,9 @@ The order of 5 and 6 is deliberate: the old generation stops before its files
 move, so nothing it does in its last moments reads the new tree.
 
 The row is written before the enable, and restored before the files during a
-rollback, so that whenever both trees are on disk the row tells boot recovery
-which one it describes: a row still offering the candidate means the swap was
-not recorded (undo it), no candidate means it was (keep it, and keep the
-backup too). A crash between
+rollback. Recovery matches the recorded commits to both trees. A later check
+can stage another candidate while the backup is still present, so the presence
+of a candidate alone does not identify an unfinished swap. A crash between
 step 5 and step 8 leaves the plugin disabled in the database with files and
 record agreeing; it does not leave a widened consent.
 
@@ -273,8 +282,9 @@ The background checker's stop function waits at most 10 seconds: a check can
 be waiting for the service lock behind an update, which is only as quick as the
 plugin's `init()`.
 
-The menu badge reads `PluginUpdateCount`, an atomic refreshed after each check,
-update and uninstall, so no page render queries for it.
+The menu badge reads `PluginUpdateCount`, an atomic refreshed at startup
+(including when the interval is zero) and after each check, update and
+uninstall, so no page render queries for it.
 
 ## Tests
 

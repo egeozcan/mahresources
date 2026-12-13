@@ -236,3 +236,16 @@ Final runs at cdb879f7: Go unit on SQLite and Postgres pass; E2E on SQLite
 passes on rebuilt binaries); E2E on Postgres 3377 passed, 5 flaky, and one
 template-revisions failure that passes alone (27/27).
 
+## Pre-merge review and verification
+
+- [x] Verify file ownership across two restarts, a later check and a
+  hand-installed replacement. A stale record must never move or delete the
+  replacement. A retained backup must never replace a recorded install or
+  overwrite the next staged candidate.
+- [x] Test a failed state read, a disabled checker with pending updates, and
+  independent approval of changed commands. Keep the shared update request
+  and response in contracts.
+- [x] Show missing settings after reload, describe tag tracking accurately,
+  and let the operator review a changed or re-fetched candidate.
+- [ ] Repeat review, run Go, browser and CLI tests on SQLite and Postgres,
+  and verify the combined tree before pushing master to both remotes.

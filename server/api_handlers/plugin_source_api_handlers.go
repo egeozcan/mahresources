@@ -10,6 +10,7 @@ import (
 
 	"mahresources/application_context"
 	"mahresources/constants"
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/plugin_system"
 	"mahresources/server/http_utils"
@@ -94,7 +95,6 @@ func pluginSourceErrorStatus(err error) int {
 	case errors.Is(err, application_context.ErrPluginSourceNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, application_context.ErrNoPluginUpdate),
-		errors.Is(err, application_context.ErrPluginUpdateCandidateChanged),
 		errors.Is(err, application_context.ErrPluginStateChangeInProgress),
 		errors.Is(err, plugin_system.ErrPluginNameTaken),
 		errors.Is(err, plugin_system.ErrPluginStillEnabled):
@@ -162,7 +162,7 @@ func GetPluginUpdateHandler(ctx PluginSourceContext) func(http.ResponseWriter, *
 			http_utils.HandleError(fmt.Errorf("missing plugin name"), w, r, http.StatusBadRequest)
 			return
 		}
-		opts := application_context.PluginUpdateOptions{
+		opts := contracts.PluginUpdateOptions{
 			Commit:             strings.TrimSpace(r.FormValue("commit")),
 			ConfirmPermissions: isTruthyFormValue(r.FormValue("confirm_permissions")),
 			ConfirmCommands:    isTruthyFormValue(r.FormValue("confirm_commands")),
@@ -170,11 +170,18 @@ func GetPluginUpdateHandler(ctx PluginSourceContext) func(http.ResponseWriter, *
 		}
 		res, err := ctx.UpdatePlugin(r.Context(), name, opts)
 		if err != nil {
+			changed := errors.Is(err, application_context.ErrPluginUpdateCandidateChanged)
 			var consent *application_context.PluginUpdateConsentError
-			if errors.As(err, &consent) {
+			if changed || errors.As(err, &consent) {
 				if http_utils.RequestAcceptsHTML(r) {
-					// The card shows what is new and the approval button.
+					// Return to the current candidate and its approval form.
 					http.Redirect(w, r, "/plugins/manage#plugin-card-"+name, http.StatusSeeOther)
+					return
+				}
+				if changed {
+					writePluginJSON(w, http.StatusConflict, map[string]any{
+						"error": err.Error(), "name": name, "candidateChanged": true,
+					})
 					return
 				}
 				writePluginJSON(w, http.StatusConflict, map[string]any{

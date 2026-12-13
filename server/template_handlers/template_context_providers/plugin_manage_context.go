@@ -12,6 +12,7 @@ import (
 	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/plugin_system"
+	"mahresources/plugingit"
 )
 
 type pluginDisplay struct {
@@ -76,7 +77,9 @@ type pluginDisplay struct {
 	Update *application_context.PluginUpdatePreview
 	// SourceLastChecked is Source.LastCheckedAt formatted, empty when never:
 	// the date filter does not take a pointer.
-	SourceLastChecked string
+	SourceLastChecked  string
+	FollowsVersionTags bool
+	MissingSettings    []string
 }
 
 // pluginSourceLister is the optional capability this page uses to show git
@@ -319,6 +322,7 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			if src, ok := sources[dp.Name]; ok {
 				src := src
 				pd.Source = &src
+				pd.FollowsVersionTags = src.TrackKind == plugingit.TrackTag && plugingit.IsSemver(src.Ref)
 				if src.LastCheckedAt != nil {
 					pd.SourceLastChecked = src.LastCheckedAt.Format("2006-01-02 15:04")
 				}
@@ -332,6 +336,12 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 				if s.settings != "" {
 					json.Unmarshal([]byte(s.settings), &pd.Values)
 				}
+			}
+			// A new required setting can leave an updated plugin disabled.
+			// Keep the warning until the saved values or defaults satisfy it.
+			if pd.Source != nil && !pd.Enabled {
+				pd.Values = plugin_system.ApplyDefaults(pd.Settings, pd.Values)
+				pd.MissingSettings = plugin_system.CheckRequiredSettings(pd.Settings, pd.Values)
 			}
 			plugins = append(plugins, pd)
 		}

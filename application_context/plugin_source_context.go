@@ -18,6 +18,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/plugin_system"
 	"mahresources/plugingit"
@@ -66,30 +67,6 @@ type PluginUpdateConsentError struct {
 func (e *PluginUpdateConsentError) Error() string {
 	return fmt.Sprintf("the update of %s to %s asks for more than was consented to: %s",
 		e.Plugin, e.Version, e.Delta.Describe())
-}
-
-// PluginUpdateOptions carry the operator's approval of an update.
-type PluginUpdateOptions struct {
-	// Commit is the candidate the operator reviewed. Required with either
-	// confirmation, so an approval cannot carry over to a different version.
-	Commit             string
-	ConfirmPermissions bool
-	ConfirmCommands    bool
-	// Approval is the token the preview or the 409 gave for what it showed.
-	// Required with either confirmation: the commit alone does not pin what is
-	// asked for, which depends on the consent on record as well as the
-	// candidate, and both can change between review and click.
-	Approval string
-}
-
-// PluginUpdateResult describes an applied update.
-type PluginUpdateResult struct {
-	Plugin   string `json:"name"`
-	Version  string `json:"version"`
-	Commit   string `json:"commit"`
-	Enabled  bool   `json:"enabled"`
-	Warning  string `json:"warning,omitempty"`
-	Previous string `json:"previousVersion"`
 }
 
 // PluginUpdatePreview is what the manage page shows about an available update.
@@ -241,21 +218,47 @@ func (s *pluginSourceService) removeCandidates(name string) {
 	}
 }
 
+// A source row can outlive its files, and a plugin placed by hand can have
+// the same name. Only a tree marked by the installer belongs to the row.
+func pluginTreeMatches(dir, commit string) bool {
+	if !plugingit.IsFullSHA(commit) {
+		return false
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+	path := filepath.Join(dir, plugingit.SourceMarker)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(commit)) {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && string(data) == commit
+}
+
+func (ctx *MahresourcesContext) installedPluginMatches(row *models.PluginSource) bool {
+	if ctx.pluginManager == nil || ctx.pluginSources == nil {
+		return false
+	}
+	dp := ctx.pluginManager.GetDiscoveredPlugin(row.PluginName)
+	dir := filepath.Join(ctx.pluginSources.root, row.PluginName)
+	return dp != nil && dp.Dir == dir && pluginTreeMatches(dir, row.InstalledCommit)
+}
+
 // recoverInterruptedPluginUpdates settles the plugin directory after an update
 // that stopped part way, before discovery reads it:
 //
 //   - the plugin's directory is missing: the update stopped between its two
 //     renames, so the previous version goes back;
-//   - both are present and the source row still offers the candidate: the swap
+//   - both are present and the live tree is the row's candidate: the swap
 //     finished but was never recorded, so the row describes the backup. The
 //     new tree goes back to staging and the backup back into place, so files
 //     and record agree;
-//   - both are present and the row has no candidate: the update was recorded.
+//   - the live tree is already the recorded install: the update was recorded.
 //     The backup is kept: the new version may not have started before the
 //     crash, and the next update replaces the backup anyway.
 //
 // db may be nil or not yet migrated (this runs before the migrations on a
-// first boot); without a row, a present directory is left as it is.
+// first boot). Without a matching row the directories are left as they are.
 func recoverInterruptedPluginUpdates(db *gorm.DB, root string) {
 	previous := filepath.Join(root, pluginPreviousDir)
 	entries, err := os.ReadDir(previous)
@@ -268,15 +271,15 @@ func recoverInterruptedPluginUpdates(db *gorm.DB, root string) {
 		}
 		live := filepath.Join(root, e.Name())
 		backup := filepath.Join(previous, e.Name())
+		var row models.PluginSource
+		if db == nil || db.Where("plugin_name = ?", e.Name()).First(&row).Error != nil ||
+			!pluginTreeMatches(backup, row.InstalledCommit) {
+			continue
+		}
 		if _, err := os.Lstat(live); !os.IsNotExist(err) {
-			var row models.PluginSource
-			if db == nil || db.Where("plugin_name = ?", e.Name()).First(&row).Error != nil {
-				continue
-			}
-			if row.CandidateCommit == "" {
-				// Recorded, but the new version may never have started; the
-				// backup stays as the last working copy until the next update
-				// replaces it.
+			// A later check can offer another candidate while the backup
+			// from a recorded update is still here. Match both trees.
+			if !pluginTreeMatches(live, row.CandidateCommit) {
 				continue
 			}
 			unrecorded := filepath.Join(root, pluginStagingDir, "candidate-"+e.Name()+"-"+row.CandidateCommit)
@@ -317,17 +320,41 @@ func (ctx *MahresourcesContext) PluginUpdateCount() int {
 }
 
 func (ctx *MahresourcesContext) refreshPluginUpdateCount() {
-	var n int64
-	if err := ctx.db.Model(&models.PluginSource{}).Where("candidate_commit <> ''").Count(&n).Error; err != nil {
+	sources, err := ctx.installedPluginSources("")
+	if err != nil {
 		return
+	}
+	var n int64
+	for _, row := range sources {
+		if row.CandidateCommit != "" {
+			n++
+		}
 	}
 	ctx.pluginSources.updates.Store(n)
 }
 
-// PluginSources returns every git source, keyed by plugin name.
-func (ctx *MahresourcesContext) PluginSources() (map[string]models.PluginSource, error) {
+func (ctx *MahresourcesContext) installedPluginSources(name string) ([]models.PluginSource, error) {
 	var rows []models.PluginSource
-	if err := ctx.db.Find(&rows).Error; err != nil {
+	q := ctx.db.Order("plugin_name")
+	if name != "" {
+		q = q.Where("plugin_name = ?", name)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	installed := rows[:0]
+	for i := range rows {
+		if ctx.installedPluginMatches(&rows[i]) {
+			installed = append(installed, rows[i])
+		}
+	}
+	return installed, nil
+}
+
+// PluginSources returns the installed git sources, keyed by plugin name.
+func (ctx *MahresourcesContext) PluginSources() (map[string]models.PluginSource, error) {
+	rows, err := ctx.installedPluginSources("")
+	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]models.PluginSource, len(rows))
@@ -404,6 +431,13 @@ func (ctx *MahresourcesContext) stagePluginTree(reqCtx context.Context, svc *plu
 	if err != nil {
 		return fail(fmt.Errorf("the plugin cannot be read: %w", err))
 	}
+	marker := filepath.Join(pluginDir, plugingit.SourceMarker)
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		return fail(fmt.Errorf("%s is reserved for the plugin installer", plugingit.SourceMarker))
+	}
+	if err := os.WriteFile(marker, []byte(commit), 0o644); err != nil {
+		return fail(fmt.Errorf("recording the plugin commit: %w", err))
+	}
 	return holder, pluginDir, commit, dp, nil
 }
 
@@ -448,7 +482,7 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		return nil, fmt.Errorf("%w: %q", plugin_system.ErrPluginNameTaken, dp.Name)
 	}
 	final := filepath.Join(svc.root, dp.Name)
-	if _, err := os.Lstat(final); err == nil {
+	if _, err := os.Lstat(final); !os.IsNotExist(err) {
 		return nil, fmt.Errorf("the plugin directory already has an entry named %q", dp.Name)
 	}
 	// A row with neither files nor a discovered plugin is what an install that
@@ -499,7 +533,8 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		return nil, cause
 	}
 	if err := os.Rename(pluginDir, final); err != nil {
-		return undo(fmt.Errorf("moving the plugin into place: %w", err))
+		_ = ctx.db.Delete(&models.PluginSource{}, row.ID).Error
+		return nil, fmt.Errorf("moving the plugin into place: %w", err)
 	}
 	installed, err := ctx.pluginManager.InspectPluginDir(final)
 	if err == nil && installed.Name != dp.Name {
@@ -529,12 +564,8 @@ func (ctx *MahresourcesContext) CheckPluginUpdates(reqCtx context.Context, name 
 	if err != nil {
 		return nil, err
 	}
-	var rows []models.PluginSource
-	q := ctx.db.Order("plugin_name")
-	if name != "" {
-		q = q.Where("plugin_name = ?", name)
-	}
-	if err := q.Find(&rows).Error; err != nil {
+	rows, err := ctx.installedPluginSources(name)
+	if err != nil {
 		return nil, err
 	}
 	if name != "" && len(rows) == 0 {
@@ -543,6 +574,8 @@ func (ctx *MahresourcesContext) CheckPluginUpdates(reqCtx context.Context, name 
 	for i := range rows {
 		ctx.checkOnePluginSource(reqCtx, svc, &rows[i])
 	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
 	ctx.refreshPluginUpdateCount()
 	return rows, nil
 }
@@ -564,7 +597,7 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		if err != nil || !newer {
 			return err
 		}
-		if target.Commit == row.CandidateCommit && dirExists(svc.candidateDir(row.PluginName, row.CandidateCommit)) {
+		if target.Commit == row.CandidateCommit && pluginTreeMatches(svc.candidateDir(row.PluginName, row.CandidateCommit), row.CandidateCommit) {
 			keep = true
 			return nil
 		}
@@ -637,22 +670,20 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 	}
 }
 
-func dirExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
-}
-
 // stagedCandidate returns the staged tree of a source's candidate, fetching it
 // again when the staged copy is gone.
 func (ctx *MahresourcesContext) stagedCandidate(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) (string, plugin_system.DiscoveredPlugin, error) {
 	dir := svc.candidateDir(row.PluginName, row.CandidateCommit)
-	if !dirExists(dir) {
+	if !pluginTreeMatches(dir, row.CandidateCommit) {
 		target := plugingit.Target{Kind: plugingit.TrackCommit, Ref: row.CandidateCommit, Commit: row.CandidateCommit}
 		holder, pluginDir, _, _, err := ctx.stagePluginTree(reqCtx, svc, row.RepoURL, row.Subdir, target)
 		if err != nil {
 			return "", plugin_system.DiscoveredPlugin{}, err
 		}
 		defer os.RemoveAll(holder)
+		if err := os.RemoveAll(dir); err != nil {
+			return "", plugin_system.DiscoveredPlugin{}, err
+		}
 		if err := os.Rename(pluginDir, dir); err != nil {
 			return "", plugin_system.DiscoveredPlugin{}, err
 		}
@@ -726,7 +757,7 @@ func (ctx *MahresourcesContext) PluginUpdatePreview(name string) *PluginUpdatePr
 	}
 	preview := &PluginUpdatePreview{Commit: row.CandidateCommit, Ref: row.CandidateRef, Version: row.CandidateVersion}
 	dir := ctx.pluginSources.candidateDir(name, row.CandidateCommit)
-	if !dirExists(dir) {
+	if !pluginTreeMatches(dir, row.CandidateCommit) {
 		preview.Error = "the new version is no longer staged; updating fetches it again"
 		return preview
 	}
@@ -760,7 +791,7 @@ func (ctx *MahresourcesContext) PluginUpdatePreview(name string) *PluginUpdatePr
 // an update asking for more than the operator consented to is refused with a
 // PluginUpdateConsentError until opts approves it. If the new version fails to
 // load, the old files, consent and running version are restored.
-func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string, opts PluginUpdateOptions) (*PluginUpdateResult, error) {
+func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string, opts contracts.PluginUpdateOptions) (*contracts.PluginUpdateResult, error) {
 	svc, err := ctx.pluginSourcesReady()
 	if err != nil {
 		return nil, err
@@ -795,6 +826,19 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		return nil, fmt.Errorf("plugin %q not found", name)
 	}
 	oldDP := *current
+	live := filepath.Join(svc.root, name)
+	backup := filepath.Join(svc.previousRoot(), name)
+	if oldDP.Dir != live {
+		return nil, fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
+	}
+	if _, err := os.Lstat(live); os.IsNotExist(err) && pluginTreeMatches(backup, row.InstalledCommit) {
+		if err := os.Rename(backup, live); err != nil {
+			return nil, fmt.Errorf("restoring the installed version of %q: %w", name, err)
+		}
+	}
+	if !pluginTreeMatches(live, row.InstalledCommit) {
+		return nil, fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
+	}
 
 	candDir, candDP, err := ctx.stagedCandidate(reqCtx, svc, row)
 	if err != nil {
@@ -860,19 +904,12 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	}
 
 	previousGrants := state.GrantsJSON
-	live := oldDP.Dir
-	backup := filepath.Join(svc.previousRoot(), name)
 	if err := os.MkdirAll(svc.previousRoot(), 0o755); err != nil {
 		return nil, err
 	}
-	// A rollback that could not move the backup back leaves the only copy of
-	// the installed version there. Put it back before anything removes it.
-	if _, statErr := os.Lstat(live); os.IsNotExist(statErr) {
-		if err := os.Rename(backup, live); err != nil {
-			return nil, fmt.Errorf("the installed version of %q is missing and could not be restored from %s: %w", name, backup, err)
-		}
+	if err := os.RemoveAll(backup); err != nil {
+		return nil, fmt.Errorf("removing the previous backup: %w", err)
 	}
-	_ = os.RemoveAll(backup)
 
 	// The old generation stops before its files move, so nothing it does in
 	// its last moments reads the new tree.
@@ -1014,7 +1051,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	ctx.Logger().Info("system", "plugin", nil, name, "plugin updated from git", map[string]interface{}{
 		"from": oldDP.Version, "to": newDP.Version, "commit": row.CandidateCommit,
 	})
-	return &PluginUpdateResult{
+	return &contracts.PluginUpdateResult{
 		Plugin: name, Version: newDP.Version, Commit: row.CandidateCommit,
 		Enabled: ctx.pluginManager.IsEnabled(name), Warning: warning, Previous: oldDP.Version,
 	}, nil
@@ -1053,12 +1090,19 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 	if ctx.pluginManager.EnableInFlight(name) || ctx.pluginManager.IsEnabled(name) {
 		return fmt.Errorf("%w: disable %q first", plugin_system.ErrPluginStillEnabled, name)
 	}
-	if state, err := ctx.GetPluginState(name); err == nil && state.Enabled {
+	if state, err := ctx.GetPluginState(name); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	} else if err == nil && state.Enabled {
 		return fmt.Errorf("%w: disable %q first", plugin_system.ErrPluginStillEnabled, name)
 	}
 	dir := filepath.Join(svc.root, name)
-	if dp := ctx.pluginManager.GetDiscoveredPlugin(name); dp != nil {
-		dir = dp.Dir
+	dp := ctx.pluginManager.GetDiscoveredPlugin(name)
+	// A retry after a failed purge may already have removed the files.
+	_, statErr := os.Lstat(dir)
+	if (dp != nil && dp.Dir != dir) || (!os.IsNotExist(statErr) && !pluginTreeMatches(dir, row.InstalledCommit)) {
+		return fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
+	}
+	if dp != nil {
 		if err := ctx.pluginManager.RemoveDiscoveredPlugin(name); err != nil {
 			return err
 		}
@@ -1092,12 +1136,15 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 
 // StartPluginUpdateChecker runs CheckPluginUpdates for every source on an
 // interval, the first time a few minutes after boot. The returned function
-// stops it. A zero interval, no plugin manager or no git returns a no-op.
+// stops it. A zero interval still restores the badge for manual checks.
 func (ctx *MahresourcesContext) StartPluginUpdateChecker(interval time.Duration) func() {
-	if interval <= 0 || ctx.pluginSources == nil || ctx.pluginManager == nil {
+	if ctx.pluginSources == nil || ctx.pluginManager == nil {
 		return func() {}
 	}
 	ctx.refreshPluginUpdateCount()
+	if interval <= 0 {
+		return func() {}
+	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

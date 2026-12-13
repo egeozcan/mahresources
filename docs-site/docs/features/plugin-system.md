@@ -48,6 +48,8 @@ An administrator can install a plugin from a git repository, from the **Install 
 3. It reads the plugin's name from `plugin.lua` and installs the files at `<plugin-path>/<name>/`, without the `.git` directory. A name another plugin already uses is refused.
 4. The plugin is installed **disabled**. Enabling it is where its permissions are granted, as for any plugin.
 
+The installer reserves `.mah-source` in the plugin's root directory to record the Git commit. Leave that filename out of the repository and keep the installed file when backing up or restoring the plugin. If the file is absent or disagrees with the database, the manager hides Git actions for that directory to protect manually installed files.
+
 The branch, tag or commit you give decides what counts as a newer version:
 
 | You give | The plugin follows | An update is |
@@ -266,7 +268,7 @@ Returns the setting value with the correct Lua type (string, number, boolean), o
 Plugin enabled/disabled state and settings are stored in the database (`PluginState` table). This means:
 - Plugins that were enabled before a restart are re-enabled automatically
 - Settings survive server restarts
-- The plugin directory itself only needs the Lua source files
+- Settings live outside the plugin directory. For Git installations, keep the `.mah-source` file with the plugin files.
 
 ## Management UI
 

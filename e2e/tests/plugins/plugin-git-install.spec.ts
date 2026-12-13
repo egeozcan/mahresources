@@ -25,9 +25,9 @@ function git(repo: string, ...args: string[]): string {
 }
 
 /** Commits a version of the plugin. Its page says which version is running. */
-function publish(repo: string, version: string, capabilities: string[], initPrefix = ''): string {
+function publish(repo: string, version: string, capabilities: string[], { initPrefix = '', settings = '{}' } = {}): string {
   const caps = capabilities.map((c) => `"${c}"`).join(', ');
-  writeFileSync(path.join(repo, 'plugin.lua'), `plugin = { name = "${PLUGIN}", version = "${version}", api_version = 1, capabilities = {${caps}} }
+  writeFileSync(path.join(repo, 'plugin.lua'), `plugin = { name = "${PLUGIN}", version = "${version}", api_version = 1, capabilities = {${caps}}, settings = ${settings} }
 function init()
   ${initPrefix}
   mah.page("hello", function(ctx) return "<p data-testid='gitdemo-running'>running ${version}</p>" end)
@@ -102,7 +102,7 @@ test.describe('plugins installed from git', () => {
   });
 
   test('an update asking for a new permission waits for approval, then goes live', async ({ page, gitServer }) => {
-    publish(gitServer.repo, '2.0.0', ['pages', 'kv']);
+    const commit = publish(gitServer.repo, '2.0.0', ['pages', 'kv']);
     await openManage(page);
     await checkForUpdates(page);
 
@@ -126,6 +126,17 @@ test.describe('plugins installed from git', () => {
     expect(body.requiresPermissionApproval).toBe(true);
     expect(body.newPermissions.newCapabilities).toEqual(['kv']);
 
+    // The preview can't know the permissions while the staged copy is gone.
+    // Fetching it again must give us a new approval form, never apply it.
+    rmSync(path.join(gitServer.tempDir, 'plugins', '.mah-staging', `candidate-${PLUGIN}-${commit}`), { recursive: true });
+    await page.reload();
+    const update = page.getByTestId(`plugin-update-${PLUGIN}`);
+    await expect(update).toContainText('no longer staged');
+    await expect(update).not.toContainText('asks for nothing');
+    await page.getByTestId(`plugin-update-submit-${PLUGIN}`).click();
+    await expect(page.getByTestId(`plugin-update-capability-${PLUGIN}-kv`)).toBeVisible();
+    expect(await runningVersion(page)).toBe('1.0.0');
+
     await page.getByTestId(`plugin-update-submit-${PLUGIN}`).click();
     await expect(page.getByTestId(`plugin-source-installed-${PLUGIN}`)).toContainText('v2.0.0');
     await expect(page.getByTestId(`plugin-update-${PLUGIN}`)).toHaveCount(0);
@@ -134,11 +145,26 @@ test.describe('plugins installed from git', () => {
     expect(await runningVersion(page)).toBe('2.0.0');
   });
 
+  test('a stale approval refreshes the form without applying the newer version', async ({ page, gitServer }) => {
+    publish(gitServer.repo, '2.1.0', ['pages', 'kv', 'http']);
+    await openManage(page);
+    await checkForUpdates(page);
+    const submit = page.getByTestId(`plugin-update-submit-${PLUGIN}`);
+    await expect(submit).toHaveText('Approve and update to v2.1.0');
+
+    publish(gitServer.repo, '2.2.0', ['pages', 'kv', 'http']);
+    const checked = await page.request.post('/v1/plugin/check-updates', { form: { name: PLUGIN } });
+    expect(checked.ok()).toBe(true);
+    await submit.click();
+    await expect(submit).toHaveText('Approve and update to v2.2.0');
+    expect(await runningVersion(page)).toBe('2.0.0');
+  });
+
   test('an update with no new permission applies on one click', async ({ page, gitServer }) => {
     publish(gitServer.repo, '3.0.0', ['pages', 'kv']);
     await openManage(page);
     await page.getByTestId('plugin-check-updates-all').click();
-    await expect(page.getByTestId(`plugin-update-${PLUGIN}`)).toBeVisible();
+    await expect(page.getByTestId(`plugin-update-${PLUGIN}`)).toContainText('v3.0.0');
     await expect(page.getByTestId(`plugin-update-permissions-${PLUGIN}`)).toHaveCount(0);
     await expect(page.getByTestId(`plugin-update-submit-${PLUGIN}`)).toHaveText(/Update to v3\.0\.0/);
 
@@ -148,7 +174,7 @@ test.describe('plugins installed from git', () => {
   });
 
   test('an update that fails to load is rolled back and says so', async ({ page, gitServer }) => {
-    publish(gitServer.repo, '4.0.0', ['pages', 'kv'], 'error("broken release")');
+    publish(gitServer.repo, '4.0.0', ['pages', 'kv'], { initPrefix: 'error("broken release")' });
     await openManage(page);
     await checkForUpdates(page);
     await page.getByTestId(`plugin-update-submit-${PLUGIN}`).click();
@@ -161,6 +187,35 @@ test.describe('plugins installed from git', () => {
     await expect(page.getByTestId(`plugin-toggle-${PLUGIN}`)).toHaveText(/Disable/);
   });
 
+  test('an update that cannot restart identifies missing settings until saved', async ({ page, gitServer, browser }) => {
+    publish(gitServer.repo, '5.0.0', ['pages', 'kv'], { settings: `{
+      { name = "region", label = "Region", type = "string", required = true, default = "EU" },
+      { name = "city", label = "City", type = "string", required = true }
+    }` });
+    const native = await browser.newPage({ baseURL: gitServer.baseURL, javaScriptEnabled: false });
+    try {
+      await openManage(native);
+      await checkForUpdates(native);
+      await expect(native.getByTestId(`plugin-update-${PLUGIN}`)).toContainText('v5.0.0');
+      await native.getByTestId(`plugin-update-submit-${PLUGIN}`).click();
+      await expect(native.getByTestId(`plugin-missing-settings-${PLUGIN}`)).toContainText('disabled');
+    } finally {
+      await native.close();
+    }
+
+    await openManage(page);
+    await expect(page.getByTestId(`plugin-toggle-${PLUGIN}`)).toHaveText('Enable');
+    const warning = page.getByTestId(`plugin-missing-settings-${PLUGIN}`);
+    await expect(warning).toContainText('City');
+    await expect(warning).not.toContainText('Region');
+    await expect(page.getByTestId('setting-region')).toHaveValue('EU');
+    await page.getByTestId('setting-city').fill('Berlin');
+    await page.getByTestId(`save-settings-${PLUGIN}`).click();
+    await expect(warning).toHaveCount(0);
+    await page.getByTestId(`plugin-toggle-${PLUGIN}`).click();
+    expect(await runningVersion(page)).toBe('5.0.0');
+  });
+
   test('uninstall is offered once disabled and removes the plugin', async ({ page }) => {
     await openManage(page);
     await expect(page.getByTestId(`plugin-uninstall-${PLUGIN}`)).toHaveCount(0);
@@ -170,5 +225,14 @@ test.describe('plugins installed from git', () => {
     await page.getByTestId(`plugin-uninstall-${PLUGIN}`).click();
     expect(await acceptConfirm(page)).toContain(`Uninstall ${PLUGIN}?`);
     await expect(page.getByTestId(`plugin-card-${PLUGIN}`)).toHaveCount(0);
+  });
+
+  test('a moving tag follows that tag only', async ({ page, gitServer }) => {
+    git(gitServer.repo, 'tag', 'stable');
+    await openManage(page);
+    await page.getByTestId('plugin-git-url').fill(gitServer.repo);
+    await page.getByTestId('plugin-git-ref').fill('stable');
+    await page.getByTestId('plugin-git-install-submit').click();
+    await expect(page.getByTestId(`plugin-source-track-${PLUGIN}`)).toHaveText('the newest commit on tag stable');
   });
 });

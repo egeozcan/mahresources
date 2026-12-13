@@ -579,6 +579,10 @@ func dirSize(dir string) (total int64, entries int) {
 	return total, entries
 }
 
+// SourceMarker is reserved for the installed commit. It moves with the tree
+// through staging, installation and rollback.
+const SourceMarker = ".mah-source"
+
 // ValidateTree refuses a fetched tree with symlinks, special files, or more
 // than the size limits. A symlink is refused outright: the plugin's public/
 // directory is served over HTTP, and a link there could point anywhere.
@@ -599,13 +603,17 @@ func ValidateTree(root string) error {
 		case !mode.IsRegular():
 			return fmt.Errorf("the repository contains a special file (%s)", filepath.ToSlash(rel))
 		}
-		files++
-		if files > MaxTreeFiles {
-			return fmt.Errorf("the plugin has more than %d files", MaxTreeFiles)
-		}
 		info, err := d.Info()
 		if err != nil {
 			return err
+		}
+		// Revalidating a staged tree counts only the repository's files.
+		if rel == SourceMarker && info.Size() <= 64 {
+			return nil
+		}
+		files++
+		if files > MaxTreeFiles {
+			return fmt.Errorf("the plugin has more than %d files", MaxTreeFiles)
 		}
 		bytesTotal += info.Size()
 		if bytesTotal > MaxTreeBytes {

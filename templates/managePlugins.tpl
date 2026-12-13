@@ -209,6 +209,13 @@
 
         {% if plugin.Source %}
         <div class="card-body border-t border-stone-200 pt-3" data-testid="plugin-source-{{ plugin.Name }}">
+            {% if plugin.MissingSettings %}
+            <p role="alert" class="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+               data-testid="plugin-missing-settings-{{ plugin.Name }}">
+                <strong class="font-semibold">{{ plugin.Name }} is disabled.</strong>
+                Fill in {{ plugin.MissingSettings|join:", " }} and save the settings before enabling it.
+            </p>
+            {% endif %}
             <div class="flex flex-wrap items-start justify-between gap-2">
                 <h3 class="text-sm font-semibold mb-2 text-stone-700 font-mono">Source</h3>
                 <div class="flex flex-wrap items-center gap-2">
@@ -252,7 +259,8 @@
                 <dt class="font-semibold text-stone-800">Follows</dt>
                 <dd data-testid="plugin-source-track-{{ plugin.Name }}">
                     {% if plugin.Source.TrackKind == "branch" %}the newest commit on branch <span class="font-mono">{{ plugin.Source.Ref }}</span>
-                    {% elif plugin.Source.TrackKind == "tag" %}tag <span class="font-mono">{{ plugin.Source.Ref }}</span> and newer version tags
+                    {% elif plugin.FollowsVersionTags %}tag <span class="font-mono">{{ plugin.Source.Ref }}</span> and newer version tags
+                    {% elif plugin.Source.TrackKind == "tag" %}the newest commit on tag <span class="font-mono">{{ plugin.Source.Ref }}</span>
                     {% else %}nothing: pinned to commit <span class="font-mono">{{ plugin.Source.Ref|slice:":12" }}</span>, so it is never offered an update{% endif %}
                 </dd>
                 <dt class="font-semibold text-stone-800">Installed</dt>
@@ -276,9 +284,7 @@
                 </h4>
                 {% if update.Error %}
                 <p class="mt-1 text-sm">{{ update.Error }}</p>
-                {% endif %}
-
-                {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}
+                {% elif plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}
                 <p class="mt-1 text-sm" data-testid="plugin-update-permissions-{{ plugin.Name }}">
                     This version asks for more than you approved when you enabled the plugin.
                     It stays on v{{ plugin.Version }} until you approve:
@@ -330,7 +336,7 @@
                 </div>
                 {% endif %}
                 {% elif plugin.Enabled %}
-                <p class="mt-1 text-sm">It asks for nothing beyond what the plugin already has. Updating replaces v{{ plugin.Version }} and starts the new version straight away.</p>
+                <p class="mt-1 text-sm">It asks for nothing beyond what the plugin already has. Updating replaces v{{ plugin.Version }} and restarts the plugin unless it needs new settings.</p>
                 {% else %}
                 <p class="mt-1 text-sm">The plugin is disabled, so updating only replaces its files. Enabling it afterwards shows what it will be granted.</p>
                 {% endif %}
