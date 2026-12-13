@@ -965,7 +965,8 @@ export const quickTagPanelMethods = {
   // elsewhere. Counting it as our own addition would make Undo delete it.
   _detailsReadyForDecision() {
     const id = this.getCurrentItem()?.id;
-    return !!id && this.resourceDetails?.ID === id && !this.detailsRevalidating && this.detailsErrorId !== id;
+    return !!id && this.resourceDetails?.ID === id && !this.detailsLoading && !this.detailsRevalidating
+      && this._refreshAfterWriteId !== id && this.detailsErrorId !== id;
   },
 
   // Wait for navigation's own request. A competing fetch shares its aborter.

@@ -118,5 +118,11 @@ the current refresh before choosing which tags to write. A failed refresh
 leaves the cached copy visible and the next press retries the read. Both
 the delayed and failed refresh cases passed against an ephemeral server.
 
+Two more Undo tests caught a refresh discarded by a concurrent selector
+write and a retry during rollback. The panel now waits for an accepted read
+in both cases and offers Retry even when cached tags remain visible. All 27
+focused checks passed. As with other tag edits, the existing API provides
+no atomic comparison against edits made after that read.
+
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.

@@ -135,7 +135,7 @@ test.describe('Quick tag actions', () => {
     await expectStable(tracker);
   });
 
-  test('Undo preserves a tag added elsewhere while the cached image was away', async ({ page, apiClient }) => {
+  test('Undo preserves external tags even when another edit invalidates the cached refresh', async ({ page, apiClient }) => {
     const panel = await open(page);
     await panel.getByRole('button', { name: 'Next image' }).click();
     await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
@@ -150,6 +150,31 @@ test.describe('Quick tag actions', () => {
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
     await expect(panel).toHaveAttribute('aria-busy', 'true');
     const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    // A selector write makes the refresh ineligible to replace live details.
+    // The slot still needs an accepted read before computing its undo batch.
+    await page.evaluate(tag => (window as any).Alpine.store('lightbox').saveTagAddition(tag), tags[10]);
+    release();
+    await expect(add).toHaveText('✓ Added');
+    await panel.getByRole('button', { name: 'Undo last tag change' }).click();
+    await expect.poll(async () => (await apiClient.getResource(first)).Tags?.map(t => t.ID).sort((a, b) => a - b))
+      .toEqual([tags[0].ID, tags[1].ID, tags[10].ID]);
+  });
+
+  test('retry after a failed write waits for the rollback refresh before calculating Undo', async ({ page, apiClient }) => {
+    const panel = await open(page);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`**/resource.json?id=${first}`, async route => {
+      await gate;
+      await route.continue();
+    });
+    await page.route('**/v1/resources/addTags', route => route.fulfill({ status: 400 }), { times: 1 });
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    await expect(panel.locator('[data-write-error="tags"]')).toBeVisible();
+    await expect(panel).toHaveAttribute('aria-busy', 'true');
+    await apiClient.addTagsToResources([first], [tags[1].ID]);
     await add.click();
     release();
     await expect(add).toHaveText('✓ Added');
@@ -167,6 +192,7 @@ test.describe('Quick tag actions', () => {
     await panel.getByRole('button', { name: 'Previous image', exact: true }).click();
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
     await expect(panel).toHaveAttribute('aria-busy', 'false');
+    await expect(panel.getByRole('button', { name: 'Refresh failed. Retry' })).toBeVisible();
     const writes: string[] = [];
     page.on('request', req => {
       if (req.url().endsWith('/resources/addTags')) writes.push(req.url());

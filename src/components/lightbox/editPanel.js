@@ -21,6 +21,9 @@ export const editPanelState = {
   // the panel's blocking spinner: a stale-while-revalidate refresh happens on every navigation,
   // and flashing that overlay over content the user is reading each time would be noise.
   detailsRevalidating: false,
+  // A read invalidated by an overlapping write needs a fresh snapshot once
+  // the last writer settles, even if the writer populated the cache.
+  _refreshAfterWriteId: null,
   detailsCache: new Map(),
   // Ids whose tag details are being prefetched in the background, so fast paging
   // does not stampede duplicate /resource.json requests for the same resource.
@@ -203,7 +206,7 @@ export const editPanelMethods = {
     // cache was updated. Paint it now or the panel stays on "Loading tags…".
     if ((this.editPanelOpen || this.quickTagPanelOpen || this.versionPanelOpen) &&
         this.getCurrentItem()?.id === resourceId &&
-        (!this.detailsCache.has(resourceId) || !this.displayDetails()) &&
+        (this._refreshAfterWriteId === resourceId || !this.detailsCache.has(resourceId) || !this.displayDetails()) &&
         !this._detailsWrites.has(resourceId)) {
       this.fetchResourceDetails(resourceId, true);
     }
@@ -474,6 +477,7 @@ export const editPanelMethods = {
     }
 
     const reqId = ++this._detailsReq;
+    this._refreshAfterWriteId = null;
     const generation = this._detailsGeneration(resourceId);
     // Something trustworthy for this resource is already on screen, so this is a revalidation.
     if (cached) this.detailsRevalidating = true;
@@ -508,6 +512,12 @@ export const editPanelMethods = {
         // The item entry is metadata too — and the one the <img> src is built from.
         this._syncItemFromDetails(fetchedDetails);
         this._cacheVersions?.(resourceId, data.versions);
+      } else if (reqId === this._detailsReq && this.quickTagPanelOpen && this.getCurrentItem()?.id === resourceId) {
+        // A write crossed this read. Its optimistic snapshot cannot tell a
+        // waiting slot about tags another client added. Refresh once after
+        // the writes settle, or now if they already did.
+        if (this._detailsWrites.has(resourceId)) this._refreshAfterWriteId = resourceId;
+        else return this.fetchResourceDetails(resourceId, true);
       }
       this.detailsAborter = null;
     } catch (err) {
@@ -564,7 +574,7 @@ export const editPanelMethods = {
   // revalidation behind already-painted content. Drives aria-busy so assistive tech is told
   // the panel's values are being checked, without the visual overlay that detailsLoading owns.
   detailsBusy() {
-    return this.detailsLoading || this.detailsRevalidating;
+    return this.detailsLoading || this.detailsRevalidating || this._refreshAfterWriteId === this.getCurrentItem()?.id;
   },
 
   // The current resource has nothing paintable and nothing in flight to change that: the fetch

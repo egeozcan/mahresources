@@ -781,6 +781,10 @@
                 <!-- Current tags as pills -->
                 <div class="flex flex-wrap gap-2 items-center">
                     <label class="text-xs font-mono text-stone-300" for="lightbox-tag-search" x-text="'Tags · ' + selectedResults.length"></label>
+                    <button type="button" x-show="$store.lightbox.detailsErrorId === $store.lightbox.displayDetails()?.ID"
+                            @click="$store.lightbox.retryDetails()"
+                            class="min-h-7 rounded bg-stone-800 px-2 text-xs text-amber-300 hover:bg-stone-700 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                    >Refresh failed. Retry</button>
                     <template x-for="tag in selectedResults" :key="tag.ID">
                         <span
                             class="tag-pop inline-flex max-w-full items-center gap-1 pl-2.5 pr-1 bg-amber-700 text-white text-sm rounded-full font-mono"
