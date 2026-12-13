@@ -396,6 +396,11 @@ func ResolveInstall(refs RemoteRefs, ref string) (Target, error) {
 		}
 		return Target{Kind: TrackBranch, Ref: refs.DefaultBranch, Commit: sha}, nil
 	}
+	// A full commit id pins that commit even if a branch or tag carries the
+	// same name: what the operator typed is what is installed.
+	if IsFullSHA(ref) {
+		return Target{Kind: TrackCommit, Ref: ref, Commit: ref}, nil
+	}
 	headSHA, isHead := refs.Heads[ref]
 	tagSHA, isTag := refs.Tags[ref]
 	switch {
@@ -405,8 +410,6 @@ func ResolveInstall(refs RemoteRefs, ref string) (Target, error) {
 		return Target{Kind: TrackBranch, Ref: ref, Commit: headSHA}, nil
 	case isTag:
 		return Target{Kind: TrackTag, Ref: ref, Commit: tagSHA}, nil
-	case IsFullSHA(ref):
-		return Target{Kind: TrackCommit, Ref: ref, Commit: ref}, nil
 	}
 	return Target{}, fmt.Errorf("%q is not a branch or tag of this repository (a commit must be given as its full id)", ref)
 }
@@ -437,7 +440,11 @@ func Latest(refs RemoteRefs, kind, ref, installedCommit string) (Target, bool, e
 			if !ok || v.pre != "" {
 				continue
 			}
-			if CompareSemver(name, best) > 0 {
+			// Tags naming the same version ("1.3.0", "v1.3.0") are ordered by
+			// name, so the pick does not depend on map order. A tag naming the
+			// installed version is never newer.
+			c := CompareSemver(name, best)
+			if c > 0 || (c == 0 && best != ref && name > best) {
 				best = name
 			}
 		}

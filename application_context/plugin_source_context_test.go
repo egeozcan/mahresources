@@ -1026,3 +1026,111 @@ func TestAnUnrecordedSwapIsUndoneAtBoot(t *testing.T) {
 		t.Fatal("the backup of a recorded update was kept")
 	}
 }
+
+// The record moves to the new version before it starts, so a crash while it
+// starts leaves record and files agreeing.
+func TestAnUpdateIsRecordedBeforeTheNewVersionStarts(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("ordered", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("ordered", true); err != nil {
+		t.Fatal(err)
+	}
+	c2 := repo.publish("", gitPluginSource("ordered", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "ordered"); err != nil {
+		t.Fatal(err)
+	}
+	var atEnable models.PluginSource
+	pluginUpdateTestHook = func(stage string) {
+		if stage == "enabling" {
+			atEnable, _ = func() (models.PluginSource, error) {
+				row, err := ctx.pluginSource("ordered")
+				if err != nil {
+					return models.PluginSource{}, err
+				}
+				return *row, nil
+			}()
+		}
+	}
+	t.Cleanup(func() { pluginUpdateTestHook = nil })
+	if _, err := ctx.UpdatePlugin(context.Background(), "ordered", PluginUpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if atEnable.InstalledCommit != c2 || atEnable.CandidateCommit != "" {
+		t.Fatalf("record when the new version started: %+v", atEnable)
+	}
+}
+
+// A rollback that could not move the previous version back leaves it only in
+// the backup; the next update must put it back, not delete it.
+func TestAnUpdateRestoresAMissingInstallFromItsBackup(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("orphaned", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("orphaned", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "orphaned"); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(pluginDir, pluginPreviousDir, "orphaned")
+	if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(pluginDir, "orphaned"), backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "orphaned", PluginUpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "orphaned", "plugin.lua"))
+	if !strings.Contains(string(body), "2.0.0") {
+		t.Fatalf("installed after the update: %q", body)
+	}
+}
+
+func TestInstallReplacesARecordLeftWithoutFiles(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	if err := ctx.db.Create(&models.PluginSource{PluginName: "halfdone", RepoURL: "x", InstalledAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("halfdone", "1.0.0", `"kv"`, ""))
+	row, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", "")
+	if err != nil {
+		t.Fatalf("install over a stale record: %v", err)
+	}
+	if row.RepoURL != repo.dir {
+		t.Fatalf("row: %+v", row)
+	}
+}
+
+func TestANewRequiredSettingWithADefaultDoesNotDisableTheUpdate(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("defaulted", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("defaulted", true); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", `plugin = { name = "defaulted", version = "2.0.0", api_version = 1, capabilities = {"kv"},
+  settings = {{ name = "mode", type = "string", label = "Mode", required = true, default = "fast" }} }
+function init() end
+`)
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "defaulted"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ctx.UpdatePlugin(context.Background(), "defaulted", PluginUpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Enabled || res.Warning != "" {
+		t.Fatalf("result: %+v", res)
+	}
+}

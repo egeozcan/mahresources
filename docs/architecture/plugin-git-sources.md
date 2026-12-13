@@ -98,7 +98,12 @@ HTTP), special files, more than 10,000 files or 100 MB.
 - a tag: `tag`. For a semver tag, newer is the highest non-pre-release semver
   tag above the installed one, and `Ref` moves forward with each update. For a
   non-semver tag, newer is the same tag at another commit;
-- a full commit id: `commit`, never newer.
+- a full commit id: `commit`, never newer. A full commit id always pins, even
+  when a branch or tag carries the same name.
+
+Among tags naming the same version (`1.3.0` and `v1.3.0`), the larger name
+wins, so repeated checks of an unchanged remote pick the same tag
+(`TestLatestPicksDeterministicallyAmongTagsOfOneVersion`).
 
 ## Check
 
@@ -144,42 +149,60 @@ Under the service lock:
    consent on record, which can change between review and click; a token that
    no longer matches is refused with `ErrPluginUpdateCandidateChanged`
    (`TestAnApprovalDoesNotCoverALargerDeltaForTheSameCommit`).
-4. A new required setting with no value: the update is applied and the plugin
-   left disabled with a warning, because settings can only be filled in for the
-   version that is installed.
-5. The running version is stopped first (`SetPluginEnabledWithOptions(false)`
+4. A new required setting with no value, counting the new version's own
+   defaults: the update is applied and the plugin left disabled with a
+   warning, because settings can only be filled in for the version that is
+   installed.
+5. The running version is stopped first (`setPluginEnabled(false)`
    with the unexported `forReload`, which uses `DisablePluginForReload` and so
    skips the "something depends on it" refusal: dependencies are only checked
    at load, nothing calls across plugins at run time). Its command work is
    revoked like any disable. If that disable reports an error after the VM is
    already gone (a quarantined command runtime), the update continues; only a
    version still running stops it.
-6. Rename live to backup, candidate to live, read the header again in place,
+6. If the plugin's directory is missing and a backup exists (a rollback that
+   could not move it back), the backup is put back first; otherwise the stale
+   backup is removed (`TestAnUpdateRestoresAMissingInstallFromItsBackup`).
+   Rename live to backup, candidate to live, read the header again in place,
    `ReplaceDiscoveredPlugin`. The header in place must declare exactly the
    grants the staged one did: `plugin.lua` runs to declare itself and can tell
    where it runs from (its path is the chunk name `error()` reports), so a file
    could declare less in staging than once installed. A difference is a failure
    of this step (`TestUpdateWhoseManifestChangesWithItsPathIsRolledBack`).
-7. Enable through `SetPluginEnabledWithOptions(true)`, which records consent
-   for the new manifest. This is the consent step: either nothing widened, or
-   the operator approved it in step 3.
-8. Any failure from step 6 on rolls back: the new tree returns to staging (so
-   the candidate stays reviewable), the backup returns to live, the old
-   discovered entry is restored, the old consent record is written back
-   verbatim (empty included), and the old version is enabled again. If that
-   restart fails, the error says so rather than reporting a clean rollback.
+7. Record the update on the source row (installed commit and version, ref,
+   candidate cleared), before the new version starts.
+8. Enable through `setPluginEnabled(true)`, which records consent for the new
+   manifest. This is the consent step: either nothing widened, or the operator
+   approved it in step 3.
+9. Any failure from step 6 on rolls back: the source row and the consent
+   record are written back first (the consent verbatim, empty included), then
+   the new tree returns to staging (so the candidate stays reviewable), the
+   backup returns to live, the old discovered entry is restored, and the old
+   version is enabled again. If that restart fails, the error says so rather
+   than reporting a clean rollback.
 
 The order of 5 and 6 is deliberate: the old generation stops before its files
 move, so nothing it does in its last moments reads the new tree.
 
-A crash between step 5 and step 7 leaves the plugin disabled in the database
-with the new files on disk (or, before step 6, the old). It does not leave a
-widened consent.
+The row is written before the enable, and restored before the files during a
+rollback, so that whenever both trees are on disk the row tells boot recovery
+which one it describes: a row still offering the candidate means the swap was
+not recorded (undo it), no candidate means it was (keep it). A crash between
+step 5 and step 8 leaves the plugin disabled in the database with files and
+record agreeing; it does not leave a widened consent.
 
 After an update the consent record matches the files, so the next boot loads
 the new version (`TestUpdateRestartPicksTheNewVersion`).
 
 ## Install and leftover state
+
+Install writes the source row, then moves the plugin into place, then adds it
+to the discovered set; a failure undoes all three. A crash after the row leaves
+either a row with no files, which the next install of that name replaces
+(`TestInstallReplacesARecordLeftWithoutFiles`), or files with their row, which
+the next boot discovers as installed from git. The other order could leave
+files with no row, which neither install (name taken) nor uninstall (not from
+git) would touch.
 
 Install sets `PluginState.Enabled` to false before it moves the plugin into
 place. A state row can outlive its plugin (a directory removed by hand, without
@@ -211,8 +234,10 @@ can replace a disabled plugin's files while a confirmation page is open
 Refused unless the plugin has a `PluginSource` row and is disabled. It takes
 the same per-plugin marker as an update, so no enable starts between its checks
 and the removal of the files (`TestUninstallDuringAnEnableIsRefused`).
-`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. Settings,
-consent and KV data stay unless `purge` is set, so a reinstall under the same
+`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. With `purge`, KV data and the
+state row are deleted before the source row, so a failed purge leaves a
+git-installed plugin that a retry can finish. Settings, consent and KV data
+stay unless `purge` is set, so a reinstall under the same
 name finds them; that is the operator's choice, since only an administrator can
 install.
 

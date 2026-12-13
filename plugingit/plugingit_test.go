@@ -345,3 +345,31 @@ func TestFetchStopsAtTheFileLimit(t *testing.T) {
 		t.Fatalf("fetch of a repository with too many files: %v", err)
 	}
 }
+
+func TestAFullCommitIdPinsEvenWhenABranchIsNamedAfterIt(t *testing.T) {
+	sha := strings.Repeat("c", 40)
+	refs := RemoteRefs{Heads: map[string]string{sha: strings.Repeat("d", 40)}, Tags: map[string]string{}}
+	got, err := ResolveInstall(refs, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != TrackCommit || got.Commit != sha {
+		t.Fatalf("resolved %+v, want the commit pinned", got)
+	}
+}
+
+func TestLatestPicksDeterministicallyAmongTagsOfOneVersion(t *testing.T) {
+	refs := RemoteRefs{Heads: map[string]string{}, Tags: map[string]string{
+		"1.2.0": strings.Repeat("1", 40), "v1.2.0": strings.Repeat("2", 40),
+		"1.3.0": strings.Repeat("3", 40), "v1.3.0": strings.Repeat("4", 40),
+	}}
+	for i := 0; i < 50; i++ {
+		got, newer, err := Latest(refs, TrackTag, "1.2.0", strings.Repeat("1", 40))
+		if err != nil || !newer || got.Ref != "v1.3.0" {
+			t.Fatalf("pass %d: %+v newer=%v err=%v, want v1.3.0 every time", i, got, newer, err)
+		}
+	}
+	if _, newer, _ := Latest(RemoteRefs{Tags: map[string]string{"1.2.0": strings.Repeat("1", 40), "v1.2.0": strings.Repeat("2", 40)}}, TrackTag, "1.2.0", strings.Repeat("1", 40)); newer {
+		t.Fatal("a tag naming the installed version was offered as newer")
+	}
+}

@@ -548,15 +548,19 @@ func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 							Description string `json:"description"`
 						} `json:"newPermissions"`
 						Commands []struct {
-							Name           string `json:"name"`
-							Argv           string `json:"argv"`
-							TimeoutSeconds int64  `json:"timeoutSeconds"`
+							Name           string   `json:"name"`
+							Argv           string   `json:"argv"`
+							TimeoutSeconds int64    `json:"timeoutSeconds"`
+							Inputs         []string `json:"inputs"`
 						} `json:"commands"`
 					}
 					if json.Unmarshal(apiErr.Body, &refusal) == nil && (refusal.NeedsPermissions || refusal.NeedsCommands) {
 						cmd.PrintErrf("v%s asks for more than was approved: %s\n", refusal.Version, refusal.NewPermissions.Description)
 						for _, command := range refusal.Commands {
 							cmd.PrintErrf("  command %s: %s (timeout %d seconds)\n", command.Name, command.Argv, command.TimeoutSeconds)
+							if len(command.Inputs) > 0 {
+								cmd.PrintErrf("    input files: %s (contents are not shown and are not reviewable; they stay in the private run folder until it is swept unless the plugin discards them)\n", strings.Join(command.Inputs, ", "))
+							}
 						}
 						flags := " --confirm-permissions"
 						if !refusal.NeedsPermissions {

@@ -447,12 +447,16 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 	if _, err := os.Lstat(final); err == nil {
 		return nil, fmt.Errorf("the plugin directory already has an entry named %q", dp.Name)
 	}
-	var existing int64
-	if err := ctx.db.Model(&models.PluginSource{}).Where("plugin_name = ?", dp.Name).Count(&existing).Error; err != nil {
+	// A row with neither files nor a discovered plugin is what an install that
+	// stopped after recording itself leaves; this install replaces it.
+	var existing models.PluginSource
+	switch err := ctx.db.Where("plugin_name = ?", dp.Name).First(&existing).Error; {
+	case err == nil:
+		if err := ctx.db.Delete(&models.PluginSource{}, existing.ID).Error; err != nil {
+			return nil, err
+		}
+	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return nil, err
-	}
-	if existing > 0 {
-		return nil, fmt.Errorf("a git source for %q is already recorded", dp.Name)
 	}
 
 	// A state row can outlive its plugin (removed by hand without a purge).
@@ -462,8 +466,32 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 	if err := ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", dp.Name).Update("enabled", false).Error; err != nil {
 		return nil, fmt.Errorf("recording the plugin: %w", err)
 	}
+	// Recorded before the files move: a crash after this leaves either a row
+	// with no files, which the next install of the name replaces, or the
+	// plugin on disk with its row, which the next boot discovers as installed
+	// from git. The other order could leave files with no row, which neither
+	// install (name taken) nor uninstall (not from git) would touch.
+	row := models.PluginSource{
+		PluginName:       dp.Name,
+		RepoURL:          repoURL,
+		Ref:              target.Ref,
+		TrackKind:        target.Kind,
+		Subdir:           subdir,
+		InstalledCommit:  commit,
+		InstalledVersion: dp.Version,
+		InstalledAt:      time.Now(),
+	}
+	if err := ctx.db.Create(&row).Error; err != nil {
+		return nil, fmt.Errorf("recording the plugin: %w", err)
+	}
+	undo := func(cause error) (*models.PluginSource, error) {
+		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
+		_ = os.RemoveAll(final)
+		_ = ctx.db.Delete(&models.PluginSource{}, row.ID).Error
+		return nil, cause
+	}
 	if err := os.Rename(pluginDir, final); err != nil {
-		return nil, fmt.Errorf("moving the plugin into place: %w", err)
+		return undo(fmt.Errorf("moving the plugin into place: %w", err))
 	}
 	installed, err := ctx.pluginManager.InspectPluginDir(final)
 	if err == nil && installed.Name != dp.Name {
@@ -473,31 +501,13 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		err = ctx.pluginManager.AddDiscoveredPlugin(installed)
 	}
 	if err != nil {
-		_ = os.RemoveAll(final)
-		return nil, err
+		return undo(err)
 	}
-
-	row := models.PluginSource{
-		PluginName:       dp.Name,
-		RepoURL:          repoURL,
-		Ref:              target.Ref,
-		TrackKind:        target.Kind,
-		Subdir:           subdir,
-		InstalledCommit:  commit,
-		InstalledVersion: installed.Version,
-		InstalledAt:      time.Now(),
-	}
-	if _, err = ctx.EnsurePluginStates(); err == nil {
-		err = ctx.db.Create(&row).Error
-	}
-
-	if err != nil {
-		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
-		_ = os.RemoveAll(final)
-		return nil, fmt.Errorf("recording the plugin: %w", err)
+	if _, err := ctx.EnsurePluginStates(); err != nil {
+		return undo(fmt.Errorf("recording the plugin: %w", err))
 	}
 	ctx.Logger().Info("system", "plugin", nil, dp.Name, "plugin installed from git", map[string]interface{}{
-		"url": repoURL, "ref": target.Ref, "commit": commit, "version": installed.Version,
+		"url": repoURL, "ref": target.Ref, "commit": commit, "version": dp.Version,
 	})
 	return &row, nil
 }
@@ -827,7 +837,10 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	// installed, so the operator can only fill them in after this.
 	var warning string
 	if wantEnabled {
+		// With the new version's defaults: a required setting it adds with a
+		// default of its own is not missing.
 		settings, _ := ctx.loadPluginSettingsMap(name)
+		settings = plugin_system.ApplyDefaults(candDP.Settings, settings)
 		if missing := plugin_system.CheckRequiredSettings(candDP.Settings, settings); len(missing) > 0 {
 			warning = fmt.Sprintf("the new version needs settings that are not filled in (%s); it was installed and left disabled", strings.Join(missing, ", "))
 			wantEnabled = false
@@ -839,6 +852,13 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	backup := filepath.Join(svc.previousRoot(), name)
 	if err := os.MkdirAll(svc.previousRoot(), 0o755); err != nil {
 		return nil, err
+	}
+	// A rollback that could not move the backup back leaves the only copy of
+	// the installed version there. Put it back before anything removes it.
+	if _, statErr := os.Lstat(live); os.IsNotExist(statErr) {
+		if err := os.Rename(backup, live); err != nil {
+			return nil, fmt.Errorf("the installed version of %q is missing and could not be restored from %s: %w", name, backup, err)
+		}
 	}
 	_ = os.RemoveAll(backup)
 
@@ -894,10 +914,29 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		err = ctx.pluginManager.ReplaceDiscoveredPlugin(newDP)
 	}
 
+	// The record is restored first, while both trees are still on disk: a crash
+	// after it leaves the backup beside the new tree with the candidate still
+	// offered, which boot recovery reads as an unrecorded swap and undoes.
+	restoreRow := func() {
+		if err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
+			"installed_commit":  row.InstalledCommit,
+			"installed_version": row.InstalledVersion,
+			"installed_at":      row.InstalledAt,
+			"ref":               row.Ref,
+			"candidate_commit":  row.CandidateCommit,
+			"candidate_ref":     row.CandidateRef,
+			"candidate_version": row.CandidateVersion,
+			"candidate_grants":  row.CandidateGrants,
+		}).Error; err != nil {
+			ctx.Logger().Error("system", "plugin", nil, name, "could not restore the git source record after a failed update", map[string]interface{}{"error": err.Error()})
+		}
+	}
 	rollback := func(cause error) error {
 		if ctx.pluginManager.IsEnabled(name) {
 			_ = ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true})
 		}
+		restoreRow()
+		ctx.restoreGrants(name, previousGrants)
 		// The failed version goes back to staging, so it stays reviewable and
 		// can be retried: a failed load is often fixed by a setting.
 		_ = os.RemoveAll(candDir)
@@ -914,10 +953,34 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		})
 		return restartFailed(fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause), restartErr)
 	}
+	// Recorded before the new version starts. A crash from here on leaves the
+	// record describing the files on disk, and the consent still the previous
+	// version's until the enable below records the new one. Recorded after
+	// it, a crash could leave the new version running under a record that
+	// describes the old, and boot recovery would put the old files back under
+	// the new consent.
+	if err == nil {
+		err = ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
+			"installed_commit":  row.CandidateCommit,
+			"installed_version": newDP.Version,
+			"installed_at":      time.Now(),
+			"ref":               row.CandidateRef,
+			"candidate_commit":  "",
+			"candidate_ref":     "",
+			"candidate_version": "",
+			"candidate_grants":  "",
+		}).Error
+		if err != nil {
+			err = fmt.Errorf("recording the update: %w", err)
+		}
+	}
 	if err != nil {
 		return nil, rollback(err)
 	}
 
+	if pluginUpdateTestHook != nil {
+		pluginUpdateTestHook("enabling")
+	}
 	if wantEnabled {
 		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands}); err != nil {
 			return nil, rollback(err)
@@ -927,24 +990,6 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		_ = ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true})
 	}
 
-	if err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
-		"installed_commit":  row.CandidateCommit,
-		"installed_version": newDP.Version,
-		"installed_at":      time.Now(),
-		"ref":               row.CandidateRef,
-		"candidate_commit":  "",
-		"candidate_ref":     "",
-		"candidate_version": "",
-		"candidate_grants":  "",
-	}).Error; err != nil {
-		ctx.Logger().Error("system", "plugin", nil, name, "the update was applied but could not be recorded", map[string]interface{}{"error": err.Error()})
-		recordWarning := "the update was applied, but its git source could not be recorded (" + err.Error() + "); the page may still offer it"
-		if warning == "" {
-			warning = recordWarning
-		} else {
-			warning += "; " + recordWarning
-		}
-	}
 	_ = os.RemoveAll(backup)
 	svc.removeCandidates(name)
 	ctx.refreshPluginUpdateCount()
@@ -1004,9 +1049,8 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 		return fmt.Errorf("removing the plugin's files: %w", err)
 	}
 	svc.removeCandidates(name)
-	if err := ctx.db.Delete(&models.PluginSource{}, row.ID).Error; err != nil {
-		return err
-	}
+	// The purge comes before the source row goes: a failed purge leaves the
+	// row, so a retry still finds a git-installed plugin to finish.
 	if purge {
 		if err := ctx.PluginKVPurge(name); err != nil {
 			return err
@@ -1014,6 +1058,9 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 		if err := ctx.db.Where("plugin_name = ?", name).Delete(&models.PluginState{}).Error; err != nil {
 			return err
 		}
+	}
+	if err := ctx.db.Delete(&models.PluginSource{}, row.ID).Error; err != nil {
+		return err
 	}
 	ctx.refreshPluginUpdateCount()
 	ctx.Logger().Info("system", "plugin", nil, name, "git-installed plugin uninstalled", map[string]interface{}{"purged": purge})
