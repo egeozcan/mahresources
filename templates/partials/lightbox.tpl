@@ -893,9 +893,27 @@
                  {# Save replaces RECENT under the pointer. Keep a double-click's second press #}
                  {# from focusing or activating the unrelated slot now in the same place. #}
                  @mousedown.capture="savedByClick && $event.detail > 1 && $event.preventDefault()"
-                 @click.capture="if (savedByClick && $event.detail > 1) $event.stopPropagation(); else savedByClick = false"
+                 @pointerdown.capture="pointerAction = tagAction($event)"
+                 @keydown.space.capture="if (!$event.repeat) spaceAction = tagAction($event)"
+                 @keyup.space.capture="if (spaceAction !== tagAction($event)) $event.preventDefault()"
+                 @click.capture="guardClick($event)"
                  x-data="{
                    savedByClick: false,
+                   // Flow can change images and a refresh can turn Add into Remove
+                   // before the pointer or Space is released. Cancel only a changed press.
+                   pointerAction: null,
+                   spaceAction: null,
+                   tagAction(event) {
+                       const button = event.target.closest('[data-tag-action]');
+                       if (!button) return null;
+                       const box = $store.lightbox;
+                       return [box.getCurrentItem()?.id, box.activeTab, button.dataset.tagAction].join(':');
+                   },
+                   guardClick(event) {
+                       if (this.savedByClick && event.detail > 1) return event.stopPropagation();
+                       this.savedByClick = false;
+                       if (event.detail && this.pointerAction !== this.tagAction(event)) event.stopPropagation();
+                   },
                    get destination() { return $store.lightbox.recentDestination() },
                    get settingsFailed() { return $store.lightbox.recentSettingsFailed() },
                  }">
@@ -1041,6 +1059,7 @@
                                         type="button"
                                         :data-quick-slot="idx"
                                         :aria-busy="pending"
+                                        :data-tag-action="isCollection ? 'open:' + idx : (tags[0]?.id ?? tags[0]?.ID) + ':' + matchState"
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
@@ -1079,6 +1098,7 @@
                                     {# The shortcut is add-only. Even a double click cannot strip a collection. #}
                                     <template x-if="isCollection">
                                         <button type="button" :data-quick-add-all="idx"
+                                                :data-tag-action="'add-all:' + idx"
                                                 @click.stop="matchState !== 'all' && $store.lightbox.toggleTabTag(idx, { intent: 'add' })"
                                                 @keydown.enter="$event.repeat && $event.preventDefault()"
                                                 :aria-disabled="pending || matchState === 'all'"
@@ -1092,6 +1112,7 @@
                                     </template>
                                     <template x-if="!$store.lightbox.isQuickTab()">
                                         <button type="button" :data-save-recent="idx"
+                                                :data-tag-action="'save:' + slot?.id + ':' + destination?.key"
                                                 @click.stop="savedByClick = $event.detail > 0; $store.lightbox.saveRecentTag(idx)"
                                                 :disabled="!destination"
                                                 :aria-label="saveLabel()"
@@ -1198,6 +1219,7 @@
                            x-text="$store.lightbox.expandedNameParts().prefix"></p>
 
                         <button type="button"
+                                :data-tag-action="$store.lightbox.expandedAllAction() + ':' + $store.lightbox.expandedSlotIndex"
                                 @click="$store.lightbox.applyExpandedCollection()"
                                 class="min-h-11 w-full rounded-lg px-3 flex items-center justify-between gap-2 text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-offset-stone-800"
                                 :class="$store.lightbox.expandedAllAction() === 'remove'
@@ -1225,6 +1247,7 @@
                                 get part() { return $store.lightbox.expandedNameParts().parts[cIdx] ?? { shared: '', tail: this.name } },
                             }">
                               <button type="button"
+                                      :data-tag-action="(tag.id ?? tag.ID) + ':' + isOn"
                                       @click="$store.lightbox.toggleExpandedTag(cIdx)"
                                       :title="name"
                                       class="w-full min-h-11 rounded-lg border px-3 py-1 flex items-center justify-between gap-2 text-sm font-semibold text-left transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"

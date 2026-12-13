@@ -23,12 +23,12 @@ test.describe('Quick tag actions', () => {
     // The gallery is newest first.
     second = await create(2);
     first = await create(3);
-    await apiClient.addTagsToResources([second], tags.map(t => t.ID));
   });
 
   test.beforeEach(async ({ apiClient, page }) => {
     await apiClient.removeTagsFromResources([first], tags.map(t => t.ID));
     await apiClient.addTagsToResources([first], [tags[0].ID]);
+    await apiClient.addTagsToResources([second], tags.map(t => t.ID));
     await page.goto(`/resources?OwnerId=${ownerId}`);
     const slots = [0, 1, 2, 3].map(() => Array(9).fill(null));
     const saved = tags.map(t => ({ id: t.ID, name: t.Name }));
@@ -333,6 +333,77 @@ test.describe('Quick tag actions', () => {
     await expect(slot).not.toHaveAttribute('aria-busy', 'true');
     expect(writes).toHaveLength(0);
     await expect(slot).toHaveAccessibleName('Remove ' + tags[5].Name);
+  });
+
+  for (const control of ['slot', 'drawer tag', 'drawer collection']) {
+    for (const press of ['mouse', 'Space']) {
+      test(`a refresh between pressing and releasing Add on a ${control} with ${press} cannot remove tags`, async ({ page }) => {
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        await page.route(detailsFor(second), async route => {
+          await gate;
+          await route.continue();
+        });
+        const panel = await open(page);
+        await panel.getByRole('button', { name: 'Next image' }).click();
+        await expect(panel).toContainText('Loading tags');
+        if (control !== 'slot') await panel.locator('[data-quick-slot="6"]').click();
+        const drawer = panel.locator('[data-collection-drawer]');
+        const button = control === 'slot' ? panel.locator('[data-quick-slot="7"]')
+          : control === 'drawer tag' ? drawer.locator('li button').first()
+          : drawer.getByRole('button', { name: /all 5$/ });
+        await expect(button).toHaveAccessibleName(/^Add /);
+        const removals: string[] = [];
+        page.on('request', req => {
+          if (req.url().endsWith('/resources/removeTags')) removals.push(req.url());
+        });
+        if (press === 'mouse') {
+          await button.hover();
+          await page.mouse.down();
+        } else {
+          await button.focus();
+          await page.keyboard.down('Space');
+        }
+        release();
+        await expect(button).toHaveAccessibleName(/^Remove /);
+        if (press === 'mouse') await page.mouse.up();
+        else await page.keyboard.up('Space');
+        await expect(panel).toHaveAttribute('aria-busy', 'false');
+        expect(removals).toHaveLength(0);
+        await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
+
+        // A fresh press on the now-visible Remove still works.
+        const removed = page.waitForResponse('**/v1/resources/removeTags');
+        if (press === 'mouse') await button.click();
+        else await button.press('Space');
+        expect((await removed).ok()).toBe(true);
+        await expect(panel.locator('.tag-pop')).toHaveCount(tags.length - (control === 'drawer collection' ? 5 : 1));
+      });
+    }
+  }
+
+  test('holding Add all across a Flow step never tags the next image', async ({ apiClient, page }) => {
+    await apiClient.removeTagsFromResources([second], [tags[1].ID]);
+    const panel = await open(page);
+    await panel.getByRole('button', { name: /Auto-advance/ }).click();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/v1/resources/addTags', async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    const single = panel.locator('[data-quick-slot="7"]');
+    await single.click();
+    await expect(single).toHaveAttribute('aria-busy', 'true');
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.hover();
+    await page.mouse.down();
+    release();
+    await expect(panel.locator('.tag-pop')).toHaveCount(tags.length - 1);
+    await expect(add).toHaveText('Add all');
+    await page.mouse.up();
+    await expect(add).toHaveText('Add all');
+    expect((await apiClient.getResource(second)).Tags?.map(t => t.ID)).not.toContain(tags[1].ID);
   });
 
   test('panel navigation crosses a page boundary without moving the slots', async ({ page }) => {
