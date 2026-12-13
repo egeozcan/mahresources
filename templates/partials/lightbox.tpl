@@ -566,11 +566,15 @@
         x-transition:leave-start="opacity-100 translate-x-0"
         x-transition:leave-end="opacity-0 -translate-x-full"
         data-quick-tag-panel
+    @scroll.capture="$store.lightbox.blurHiddenTagSearch($event)"
         :aria-busy="$store.lightbox.detailsBusy() ? 'true' : 'false'"
-        class="fixed md:absolute inset-0 md:inset-auto md:top-0 md:left-0 md:bottom-0 bg-stone-900 md:bg-stone-900/95 md:backdrop-blur-sm text-white overflow-y-auto z-30"
+        class="fixed md:absolute inset-0 md:inset-auto md:top-0 md:left-0 md:bottom-0 bg-stone-900 md:bg-stone-900/95 md:backdrop-blur-sm text-white overflow-y-auto overscroll-contain [scrollbar-gutter:stable] [overflow-anchor:none] scroll-pt-24 z-30"
         :class="$store.lightbox.editPanelOpen ? 'md:w-[320px]' : 'md:w-[400px]'"
         @click.stop
         x-effect="$store.lightbox._setupExpandedClickOutside()"
+        @touchstart.stop
+        @touchmove.stop
+        @touchend.stop
         {# A drag that ended out of sight (its source tile replaced when a tab opened) is cleared by the #}
         {# next press. Not by pointermove: Chromium and Firefox on macOS send those during a native drag. #}
         @dragend.window="$store.lightbox.slotDrag && $store.lightbox.endSlotDrag()"
@@ -583,20 +587,37 @@
     >
         <!-- Panel header -->
         <div class="sticky top-0 bg-stone-900 md:bg-stone-900/95 border-b border-stone-700 z-10">
-            <div class="p-4 flex items-center justify-between">
-                <h2 class="text-lg font-semibold">Edit Tags</h2>
+            <div class="px-3 py-2 flex items-center gap-2">
+                <h2 class="mr-auto text-base font-semibold">Edit Tags</h2>
                 <button
                     @click="$store.lightbox.closeQuickTagPanel()"
-                    class="p-1.5 hover:bg-white/10 rounded-full transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50"
+                    class="order-last p-1.5 hover:bg-white/10 rounded-full transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50"
                     aria-label="Close edit tags panel"
                 >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                     </svg>
                 </button>
+                {# Keep focus while a page loads and at either end. prev() and next() guard both states. #}
+                <div class="flex items-center rounded-lg border border-stone-700" role="group" aria-label="Browse while tagging">
+                    <button type="button" aria-label="Previous image" title="Previous image (←)"
+                            @click="$store.lightbox.prev()"
+                            :aria-disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex <= 0 && !$store.lightbox.hasPrevPage)"
+                            class="p-2 rounded-md text-stone-200 not-aria-disabled:hover:bg-stone-700 not-aria-disabled:active:bg-stone-600 aria-disabled:text-stone-500 aria-disabled:cursor-default focus:outline-hidden focus:ring-2 focus:ring-stone-400">
+                        <svg class="size-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+                    </button>
+                    <span class="w-16 truncate text-center text-xs tabular-nums text-stone-300"
+                          x-text="($store.lightbox.currentIndex + 1) + ' / ' + $store.lightbox.items.length + ($store.lightbox.hasNextPage ? '+' : '')"></span>
+                    <button type="button" aria-label="Next image" title="Next image (→)"
+                            @click="$store.lightbox.next()"
+                            :aria-disabled="$store.lightbox.pageLoading || ($store.lightbox.currentIndex >= $store.lightbox.items.length - 1 && !$store.lightbox.hasNextPage)"
+                            class="p-2 rounded-md text-stone-200 not-aria-disabled:hover:bg-stone-700 not-aria-disabled:active:bg-stone-600 aria-disabled:text-stone-500 aria-disabled:cursor-default focus:outline-hidden focus:ring-2 focus:ring-stone-400">
+                        <svg class="size-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                    </button>
+                </div>
             </div>
             <!-- Batch tagging controls (Tier 1): repeat, undo, flow-mode toggle -->
-            <div class="px-4 pb-3 flex items-center gap-2 text-xs">
+            <div class="px-3 pb-2 flex items-center gap-2 text-xs [&>button]:min-h-8 [&>button]:px-3">
                 <button
                     @click="$store.lightbox.repeatPreviousTags()"
                     class="flex items-center gap-1 px-2 py-1 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
@@ -633,10 +654,25 @@
         </div>
 
         <!-- Panel content -->
-        <div class="p-4 space-y-4">
+        <div class="px-3 py-2 space-y-2">
+          {# Keep every slot at the same height on screen as suggestions arrive or pills wrap. #}
+          <div role="region" aria-label="Current and suggested tags" tabindex="0" data-tag-overview
+               class="relative h-40 overflow-y-auto [overflow-anchor:none] rounded-md p-1 space-y-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-400"
+               x-init="$watch('$store.lightbox.getCurrentItem()?.id', () => { $el.scrollTop = 0 })">
+            {# An error must be visible even when the previous image had many rows of tags. #}
+            <div x-show="$store.lightbox.writeError('tags')" x-cloak class="flex items-start gap-2"
+                 x-effect="if ($store.lightbox.writeError('tags')) $el.parentElement.scrollTop = 0">
+                <p id="lightbox-tag-write-error" data-write-error="tags"
+                   class="flex-1 text-sm text-red-300 wrap-anywhere" x-text="$store.lightbox.writeError('tags')"></p>
+                <button type="button" data-dismiss-write-error="tags"
+                        @click="$store.lightbox.dismissWriteError('tags', $el.closest('[data-quick-tag-panel]')?.querySelector('[data-tag-editor-input]') ?? $el.closest('[data-quick-tag-panel]'))"
+                        class="shrink-0 px-2 min-h-7 rounded text-xs text-stone-200 bg-stone-800 hover:bg-stone-700 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                        aria-label="Dismiss tag error">Dismiss</button>
+            </div>
             <!-- Tag editor (autocompleter) -->
             <template x-if="$store.lightbox.displayDetails()">
                 <div
+                    data-selector-title="Tags"
                     x-data="tagEditorSelector({
                         usage: 'resource',
                         selected: [...($store.lightbox.displayDetails()?.Tags || [])],
@@ -645,15 +681,14 @@
                     x-effect="syncEntityTags($store.lightbox.displayDetails()?.ID, $store.lightbox.displayDetails()?.Tags)"
                     class="relative"
                 >
-                <label class="block text-sm font-medium font-mono text-stone-300 mb-1.5">Tags</label>
-
                 <!-- Add tag input -->
                 <template x-if="!addModeForTag">
-                    <div class="relative mb-3">
+                    <div class="relative mb-2">
                         <div class="flex items-center gap-1">
                         <input
                             x-ref="autocompleter"
                             data-tag-editor-input
+                            id="lightbox-tag-search"
                             type="text"
                             x-bind="inputEvents"
                             {# Same guard as the shared autocompleter: false until the "Add X?"  #}
@@ -663,7 +698,7 @@
                             {# navigation) also ends the confirmation, and must not pull focus   #}
                             {# off the control the user is on and into this text field.          #}
                             x-init="setTimeout(() => { const a = document.activeElement; addModeForTag !== false && (!a || a === document.body) && $el.focus(); }, 1)"
-                            class="w-full min-w-0 px-3 py-2 bg-stone-800 border border-stone-700 rounded-md text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent"
+                            class="w-full min-w-0 px-3 py-1.5 bg-stone-800 border border-stone-700 rounded-md text-white placeholder-stone-400 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent"
                             placeholder="Search or add tags..."
                             aria-label="Search or add tags"
                             autocomplete="off"
@@ -676,8 +711,8 @@
 
                         {% include "/partials/form/entityBrowseButton.tpl" %}
                         </div>
-                        <!-- Tag search results dropdown (popover) -->
-                        <div x-ref="dropdown" popover
+                        {# The selector owns both tag lists. Auto dismissal on mouseup would undo the open on focus. #}
+                        <div x-ref="dropdown" popover="manual"
                              id="lightbox-tag-listbox"
                              class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
                              role="listbox">
@@ -745,18 +780,23 @@
                 </template>
 
                 <!-- Current tags as pills -->
-                <div class="flex flex-wrap gap-2">
+                <div class="flex flex-wrap gap-2 items-center">
+                    <label class="text-xs font-mono text-stone-300" for="lightbox-tag-search" x-text="'Tags · ' + selectedResults.length"></label>
+                    <button type="button" x-show="$store.lightbox.detailsErrorId === $store.lightbox.displayDetails()?.ID"
+                            @click="$store.lightbox.retryDetails()"
+                            class="min-h-7 rounded bg-stone-800 px-2 text-xs text-amber-300 hover:bg-stone-700 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                    >Refresh failed. Retry</button>
                     <template x-for="tag in selectedResults" :key="tag.ID">
                         <span
-                            class="tag-pop inline-flex items-center gap-1 px-2.5 py-1 bg-amber-700 text-white text-sm rounded-full font-mono"
+                            class="tag-pop inline-flex max-w-full items-center gap-1 pl-2.5 pr-1 bg-amber-700 text-white text-sm rounded-full font-mono"
                             :class="{ 'opacity-60 tag-pending': pendingIds.has(String(tag.ID)), 'tag-shake': failedIds.has(String(tag.ID)) }"
                             :data-tag-pending="pendingIds.has(String(tag.ID)) ? 'true' : 'false'"
                         >
-                            <span x-text="tag.Name"></span>
+                            <span class="truncate" x-text="tag.Name" :title="tag.Name"></span>
                             <button
                                 @click="removeItem(tag)"
                                 type="button"
-                                class="hover:bg-amber-800 rounded-full p-0.5 focus:outline-hidden focus:ring-1 focus:ring-white"
+                                class="hover:bg-amber-800 rounded-full shrink-0 p-1.5 focus:outline-hidden focus:ring-1 focus:ring-white"
                                 :aria-label="'Remove tag ' + tag.Name"
                             >
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -765,7 +805,7 @@
                             </button>
                         </span>
                     </template>
-                    <span x-show="!selectedResults?.length" x-cloak class="text-stone-500 text-sm italic">No tags yet</span>
+                    <span x-show="!selectedResults?.length" x-cloak class="text-stone-400 text-sm italic">No tags yet</span>
                 </div>
                 </div>
             </template>
@@ -789,22 +829,21 @@
             <!-- Suggested tags (Tier 3): one-tap, keyboard-applyable context-aware suggestions -->
             <template x-if="$store.lightbox.suggestedTags.length">
                 <div data-suggested-tags-row>
-                    <div class="border-t border-stone-700 mb-3"></div>
-                    <label class="block text-sm font-medium font-mono text-stone-300 mb-1.5">Suggested</label>
+                    <div class="text-xs font-mono text-stone-300 mb-1.5">Suggested</div>
                     <!-- gap-1.5 (not gap-2) keeps this row off the .flex.flex-wrap.gap-2
                          selector that ~12 specs use to target the tag-pills container. -->
                     <ul role="list" class="flex flex-wrap gap-1.5" aria-label="Suggested tags">
                         <template x-for="(tag, sIdx) in $store.lightbox.suggestedTags" :key="tag.ID">
-                            <li>
+                            <li class="min-w-0 max-w-full">
                                 <button
                                     type="button"
                                     data-suggested-tag
                                     @click="$store.lightbox.applySuggestedTag(tag)"
-                                    class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-stone-800 hover:bg-amber-700 border border-stone-700 hover:border-amber-600 text-stone-200 hover:text-white text-sm rounded-full font-mono transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                    class="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 bg-stone-800 hover:bg-amber-700 border border-stone-700 hover:border-amber-600 text-stone-200 hover:text-white text-sm rounded-full font-mono transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
                                     :aria-label="'Apply suggested tag ' + tag.Name"
                                     :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null"
                                 >
-                                    <span x-text="tag.Name"></span>
+                                    <span class="truncate" x-text="tag.Name" :title="tag.Name"></span>
                                     <kbd x-show="sIdx < 8" class="text-[10px] opacity-60" x-text="'⇧' + (sIdx + 1)"></kbd>
                                 </button>
                             </li>
@@ -813,23 +852,10 @@
                 </div>
             </template>
 
-            <!-- Failed quick-slot, suggestion, repeat or undo write. Not a live region: the
-                 store already announced it. Dismiss hands focus to the tag search, or to the
-                 panel while the "Add tag?" confirmation has replaced it. -->
-            <div x-show="$store.lightbox.writeError('tags')" x-cloak class="flex items-start gap-2">
-                <p id="lightbox-tag-write-error" data-write-error="tags"
-                   class="flex-1 text-sm text-red-400" x-text="$store.lightbox.writeError('tags')"></p>
-                <button type="button" data-dismiss-write-error="tags"
-                        @click="$store.lightbox.dismissWriteError('tags', $el.closest('[data-quick-tag-panel]')?.querySelector('[data-tag-editor-input]') ?? $el.closest('[data-quick-tag-panel]'))"
-                        class="shrink-0 px-2 py-0.5 rounded text-xs text-stone-200 bg-stone-800 hover:bg-stone-700 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
-                        aria-label="Dismiss tag error">Dismiss</button>
-            </div>
-
-            <!-- Divider -->
-            <div class="border-t border-stone-700"></div>
+          </div>
 
             <!-- Tab bar. It stays while a collection is open. -->
-            <div class="flex" role="tablist" aria-label="Tag slot tabs">
+            <div class="flex border-t border-stone-700 pt-2" role="tablist" aria-label="Tag slot tabs">
               <template x-for="(tab, tIdx) in $store.lightbox.tabLabels" :key="tIdx">
                   {# While a slot is dragged, another QUICK panel's tab takes it (its first free slot, or #}
                   {# a swap with its last when full) and says where; held over, the tab opens. #}
@@ -851,7 +877,7 @@
                   >
                       {# A named panel shows its name, cut to the tab's width; hovering the tab shows all of it. #}
                       <span x-text="$store.lightbox.panelName(tIdx)" :title="tIdx < 4 && $store.lightbox.panelNames[tIdx] || null"
-                            data-quick-tab-name class="max-w-full truncate px-1 font-semibold tracking-wide"></span>
+                            data-quick-tab-name class="max-w-full truncate px-0.5 text-[11px] font-semibold"></span>
                       <kbd x-show="!$store.lightbox.isTabDropTarget(tIdx)" class="text-[10px] opacity-60" x-text="'(' + tab.key + ')'"></kbd>
                       <span x-show="$store.lightbox.isTabDropTarget(tIdx)" data-quick-tab-drop-preview class="text-[10px] font-semibold"
                             x-text="(($store.lightbox.panelDropPreview(tIdx) || {}).action === 'swap' ? '\u21C4 slot ' : '\u2192 slot ') + ((($store.lightbox.panelDropPreview(tIdx) || {}).index ?? 0) + 1)"></span>
@@ -861,12 +887,43 @@
               </template>
             </div>
 
-            <!-- Divider -->
-            <div class="border-t border-stone-700"></div>
-
             <!-- Slot grid in numpad order (7 8 9 / 4 5 6 / 1 2 3), one row at a time so an open
                  collection can open under its own row and leave the other slots where they are. -->
-            <div class="flex flex-col gap-2" role="tabpanel" :aria-label="$store.lightbox.panelName($store.lightbox.activeTab)">
+            <div class="flex flex-col gap-2" role="tabpanel" :aria-label="$store.lightbox.panelName($store.lightbox.activeTab)"
+                 {# Save replaces RECENT under the pointer. Keep a double-click's second press #}
+                 {# from focusing or activating the unrelated slot now in the same place. #}
+                 @mousedown.capture="savedByClick && $event.detail > 1 && $event.preventDefault()"
+                 @pointerdown.capture="pointerAction = tagAction($event)"
+                 @keydown.space.capture="if (!$event.repeat) spaceAction = tagAction($event)"
+                 @keyup.space.capture="if (spaceAction !== tagAction($event)) $event.preventDefault()"
+                 @click.capture="guardClick($event)"
+                 x-data="{
+                   savedByClick: false,
+                   // Flow can change images and a refresh can turn Add into Remove
+                   // before the pointer or Space is released. Cancel only a changed press.
+                   pointerAction: null,
+                   spaceAction: null,
+                   tagAction(event) {
+                       const button = event.target.closest('[data-tag-action]');
+                       if (!button) return null;
+                       const box = $store.lightbox;
+                       return [box.getCurrentItem()?.id, box.activeTab, button.dataset.tagAction].join(':');
+                   },
+                   guardClick(event) {
+                       if (this.savedByClick && event.detail > 1) return event.stopPropagation();
+                       this.savedByClick = false;
+                       if (event.detail && this.pointerAction !== this.tagAction(event)) event.stopPropagation();
+                   },
+                   get destination() { return $store.lightbox.recentDestination() },
+                   get settingsFailed() { return $store.lightbox.recentSettingsFailed() },
+                 }">
+                <template x-if="!$store.lightbox.isQuickTab()">
+                  <p class="h-8 flex items-center gap-1 text-xs text-stone-300">
+                    <span x-show="!settingsFailed" class="truncate" x-text="$store.lightbox.panelName($store.lightbox.lastQuickTab)"></span>
+                    <span class="shrink-0" x-text="settingsFailed ? 'Settings unavailable. Reload to save.' : !$store.lightbox._quickTagsReady ? '· Loading…' : destination
+                        ? '· Save to ' + destination.key : 'is full. Choose another tab first.'"></span>
+                  </p>
+                </template>
                 {# A QUICK panel's name, renamed in place: Enter or leaving the field keeps the edit, Escape #}
                 {# drops it, and a blank name brings back QUICK N. The edit is for the panel it started on. #}
                 <template x-if="$store.lightbox.isQuickTab()">
@@ -931,7 +988,7 @@
                     <div class="grid grid-cols-3 gap-2">
                     <template x-for="col in [0, 1, 2]" :key="col">
                         <div data-quick-slot-cell
-                             class="relative transition-opacity motion-reduce:transition-none"
+                             class="relative h-27 transition-opacity motion-reduce:transition-none"
                              :class="$store.lightbox.isExpanded() && !isOpen && !$store.lightbox.slotDrag ? 'opacity-60 hover:opacity-100 focus-within:opacity-100' : ''"
                              @dragenter="$store.lightbox.slotDragOver({ kind: 'slot', index: idx }, $event)"
                              @dragover="$store.lightbox.slotDragOver({ kind: 'slot', index: idx }, $event)"
@@ -945,12 +1002,18 @@
                                 return Array.isArray(s) ? s : [s];
                             },
                             get matchState() { return $store.lightbox.slotMatchState(this.idx) },
+                            get pending() { return $store.lightbox.slotPending(this.idx) },
                             get isEditing() { return $store.lightbox.editingSlotIndex === this.idx && $store.lightbox.isQuickTab() },
                             get isCollection() { return this.tags.length > 1 },
                             get isOpen() { return $store.lightbox.expandedSlotIndex === this.idx },
                             get name() { return $store.lightbox.collectionName(this.idx) },
                             get dropAction() { return $store.lightbox.isSlotDropTarget(this.idx) ? $store.lightbox.slotDropAction(this.idx) : null },
                             tagNames() { return this.tags.map(t => t.name ?? t.Name).join(', ') },
+                            saveLabel() {
+                                if (settingsFailed) return 'Reload to save ' + this.tagNames();
+                                return 'Save ' + this.tagNames() + ' to ' + $store.lightbox.panelName($store.lightbox.lastQuickTab)
+                                    + (destination ? ' slot ' + (destination.index + 1) : '');
+                            },
                         }">
                             {# What letting go here would do, over the slot it would do it to. #}
                             <div x-show="dropAction" x-cloak data-quick-slot-drop-hint
@@ -964,7 +1027,7 @@
                             {# mousedown.prevent keeps focus in the editor, so its focusout does not close #}
                             {# it under the pointer and turn this click into one on the slot behind it.   #}
                             <template x-if="isEditing">
-                                <div class="w-full aspect-[4/3] rounded-lg border-2 border-amber-500 bg-amber-900/20 text-amber-200 flex flex-col items-center justify-center gap-1 cursor-pointer"
+                                <div class="w-full h-full rounded-lg border-2 border-amber-500 bg-amber-900/20 text-amber-200 flex flex-col items-center justify-center gap-1 cursor-pointer"
                                      data-quick-slot-editing
                                      aria-hidden="true"
                                      @mousedown.prevent
@@ -977,7 +1040,7 @@
                             <!-- DISPLAY MODE: filled slot -->
                             <template x-if="!isEditing && tags.length > 0">
                                 {# Draggable on QUICK tabs: dropped on another slot it moves there, or the two trade places. #}
-                                <div class="group relative w-full aspect-[4/3] rounded-lg transition-[color,background-color,border-color,opacity] motion-reduce:transition-none"
+                                <div class="relative flex flex-col w-full h-full rounded-lg border transition-colors motion-reduce:transition-none"
                                     :draggable="$store.lightbox.isQuickTab() ? 'true' : 'false'"
                                     @dragstart="$store.lightbox.startSlotDrag(idx, $event)"
                                     @dragend="$store.lightbox.endSlotDrag()"
@@ -986,25 +1049,29 @@
                                         'cursor-grab active:cursor-grabbing': $store.lightbox.isQuickTab(),
                                         'opacity-35 border-dashed!': $store.lightbox.isDraggingSlot(idx),
                                         'quick-slot-landed': $store.lightbox.hasSlotLanded(idx),
-                                        'bg-green-900/30 border-2 border-green-600/60 text-green-300 hover:bg-red-900/30 hover:border-red-600/60 hover:text-red-300': matchState === 'all',
-                                        'bg-amber-900/20 border-2 border-amber-600/50 text-amber-300 hover:bg-green-900/30 hover:border-green-600/60 hover:text-green-300': matchState === 'some',
-                                        'bg-stone-800 border border-stone-700 text-stone-300 hover:bg-amber-900/20 hover:border-amber-700 hover:text-amber-300': matchState === 'none',
+                                        'bg-green-900/30 border-green-600 text-green-200': matchState === 'all',
+                                        'bg-amber-900/20 border-amber-600/70 text-amber-200': matchState === 'some',
+                                        'bg-stone-800 border-stone-700 text-stone-200': matchState === 'none',
                                         'ring-2 ring-amber-500': isOpen,
                                     }"
                                 >
                                     <button
                                         type="button"
                                         :data-quick-slot="idx"
+                                        :aria-busy="pending"
+                                        :data-tag-action="isCollection ? 'open:' + idx : (tags[0]?.id ?? tags[0]?.ID) + ':' + matchState"
                                         @click="$store.lightbox.handleSlotClick(idx)"
                                         {# A held Enter repeats the native click, which would toggle a collection open and shut. #}
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
                                         {# Alt + arrows move the slot within the panel; the Move controls of the editor reach other panels. #}
                                         @keydown="$store.lightbox.handleSlotMoveKeydown(idx, $event)"
-                                        class="w-full h-full flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400 rounded-lg px-1.5"
+                                        class="w-full flex-1 min-h-0 flex flex-col items-center justify-center gap-0.5 pt-7 pb-0.5 px-1.5 rounded-lg active:bg-white/15 focus:outline-hidden focus:ring-2 focus:ring-white"
+                                        :class="!isCollection && matchState === 'all' ? 'hover:bg-red-900/50 hover:text-red-200' : 'hover:bg-white/10'"
                                         :aria-label="isCollection
                                             ? 'Collection ' + (name ? name + ': ' : '') + tagNames() + (matchState === 'all' ? ', all on this image' : matchState === 'some' ? ', ' + tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + ' of ' + tags.length + ' on this image' : '')
                                             : (matchState === 'all' ? 'Remove ' : 'Add ') + tagNames()"
-                                        :aria-expanded="isCollection ? String(isOpen) : null"
+                                        {# Alpine preserves a null :aria-expanded as the literal string "null". #}
+                                        x-effect="isCollection ? $el.setAttribute('aria-expanded', String(isOpen)) : $el.removeAttribute('aria-expanded')"
                                         :aria-controls="isCollection ? 'quick-tag-collection' : null"
                                         :aria-description="(isCollection ? 'Collection of ' + tags.length + ' tags. Opens to pick single tags. ' : '')
                                             + ($store.lightbox.isQuickTab() ? 'Alt with an arrow key moves it' : '')"
@@ -1013,20 +1080,46 @@
                                         :aria-keyshortcuts="$store.lightbox.quickTagKeyLabel(idx)"
                                         :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null"
                                     >
-                                        <kbd class="text-sm font-mono text-stone-500" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
+                                        <kbd class="absolute top-0 h-7 flex items-center font-mono text-xs font-semibold text-stone-300" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
                                         {# A named collection shows its name in place of its tags, on up to two lines. #}
-                                        <span class="text-xs font-semibold max-w-full text-center leading-tight break-words"
-                                              :class="isCollection && !name ? 'line-clamp-1' : 'line-clamp-2'" x-text="isCollection ? (name || $store.lightbox.slotTitle(tags)) : tagNames()"></span>
+                                        <span class="text-xs font-semibold max-w-full text-center leading-tight wrap-anywhere line-clamp-2" x-text="isCollection ? (name || $store.lightbox.slotTitle(tags)) : tagNames()"></span>
+                                        <span x-show="!isCollection" aria-hidden="true" class="shrink-0 text-[11px]"
+                                              x-text="pending ? 'Saving…' : (matchState === 'all' ? '✓ Added' : '+ Add')"></span>
                                         {# A collection says so before it is opened: a stack, its tag count and #}
                                         {# a chevron that turns while it is open. #}
                                         <template x-if="isCollection">
-                                            <span class="inline-flex items-center gap-1 rounded-full bg-amber-950/80 px-1.5 py-px font-mono text-[10px] text-amber-300" aria-hidden="true">
+                                            <span class="inline-flex shrink-0 items-center gap-1 font-mono text-[10px]" aria-hidden="true">
                                                 <svg class="w-2.5 h-2.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"></path><path d="m3 13 9 5 9-5"></path></svg>
-                                                <span data-collection-count x-text="tags.length"></span>
+                                                <span><span x-show="matchState === 'some'" x-text="tags.filter(t => $store.lightbox.isTagOnResource(t.id ?? t.ID)).length + '/'"></span><span data-collection-count x-text="tags.length"></span></span>
                                                 <svg class="w-2.5 h-2.5 transition-transform motion-reduce:transition-none" aria-hidden="true" :class="isOpen ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
                                             </span>
                                         </template>
                                     </button>
+                                    {# The shortcut is add-only. Even a double click cannot strip a collection. #}
+                                    <template x-if="isCollection">
+                                        <button type="button" :data-quick-add-all="idx"
+                                                :data-tag-action="'add-all:' + idx"
+                                                @click.stop="matchState !== 'all' && $store.lightbox.toggleTabTag(idx, { intent: 'add' })"
+                                                @keydown.enter="$event.repeat && $event.preventDefault()"
+                                                :aria-disabled="pending || matchState === 'all'"
+                                                :aria-busy="pending"
+                                                :aria-label="(matchState === 'all' ? 'Added all tags from slot ' : 'Add all tags from slot ') + (idx + 1) + ': ' + (name || tagNames())"
+                                                :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null"
+                                                :title="tagNames()"
+                                                class="h-7 shrink-0 rounded-b-lg border-t border-current/20 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-white"
+                                                :class="matchState === 'all' ? 'cursor-default' : 'bg-amber-500/10 text-amber-200 hover:bg-amber-500 hover:text-stone-950 active:bg-amber-400'"
+                                                x-text="pending ? 'Saving…' : (matchState === 'all' ? '✓ Added' : 'Add all')"></button>
+                                    </template>
+                                    <template x-if="!$store.lightbox.isQuickTab()">
+                                        <button type="button" :data-save-recent="idx"
+                                                :data-tag-action="'save:' + slot?.id + ':' + destination?.key"
+                                                @click.stop="savedByClick = $event.detail > 0; $store.lightbox.saveRecentTag(idx)"
+                                                :disabled="!destination"
+                                                :aria-label="saveLabel()"
+                                                :title="saveLabel()"
+                                                class="h-7 shrink-0 rounded-b-lg border-t border-current/20 text-xs font-semibold text-amber-200 enabled:hover:bg-amber-500 enabled:hover:text-stone-950 enabled:active:bg-amber-400 disabled:text-stone-400 focus:outline-hidden focus:ring-2 focus:ring-white"
+                                                x-text="settingsFailed ? 'Unavailable' : destination ? 'Save → ' + destination.key : ($store.lightbox._quickTagsReady ? 'Full' : 'Loading…')"></button>
+                                    </template>
                                     <!-- Add button (QUICK tabs only) -->
                                     {# Deferred-work item 8: this was `opacity-0 group-hover:opacity-100`, #}
                                     {# and it is the only way to put tags into a quick-tag slot. On touch  #}
@@ -1038,11 +1131,11 @@
                                             :data-quick-slot-add="idx"
                                             {# A held Enter would close the editor from Done, land here, and open it again. #}
                                             @keydown.enter="$event.repeat && $event.preventDefault()"
-                                            {# scroll-mt clears the sticky panel header when focus comes back here from the editor. #}
-                                            class="touch-reachable absolute top-1 left-1 p-0.5 hover:bg-white/10 rounded-full scroll-mt-28 focus:outline-hidden focus:ring-1 focus:ring-white"
+                                            class="touch-reachable absolute top-0 left-0 size-7 grid place-items-center hover:bg-white/15 active:bg-white/25 rounded-md focus:outline-hidden focus:ring-2 focus:ring-white"
+                                            title="Edit slot tags"
                                             :aria-label="'Add tags to slot ' + $store.lightbox.quickTagKeyLabel(idx)"
                                         >
-                                            <svg class="w-3 h-3 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <svg class="size-4 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
                                             </svg>
                                         </button>
@@ -1053,10 +1146,11 @@
                                     <template x-if="$store.lightbox.isQuickTab()">
                                         <button
                                             @click.stop="$store.lightbox.clearQuickTagSlot(idx)"
-                                            class="touch-reachable absolute top-1 right-1 p-0.5 hover:bg-white/10 rounded-full focus:outline-hidden focus:ring-1 focus:ring-white"
+                                            class="touch-reachable absolute top-0 right-0 size-7 grid place-items-center text-stone-400 hover:text-red-200 hover:bg-red-900/60 active:bg-red-800 rounded-md focus:outline-hidden focus:ring-2 focus:ring-white"
+                                            title="Clear slot"
                                             :aria-label="'Clear slot ' + $store.lightbox.quickTagKeyLabel(idx)"
                                         >
-                                            <svg class="w-3 h-3 text-stone-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                                             </svg>
                                         </button>
@@ -1068,19 +1162,19 @@
                             <template x-if="!isEditing && tags.length === 0 && $store.lightbox.isQuickTab()">
                                 <button type="button"
                                         :data-quick-slot-empty="idx"
-                                        class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 hover:border-stone-500 flex flex-col items-center justify-center gap-1 scroll-mt-28 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                        class="w-full h-full rounded-lg border border-dashed border-stone-700 hover:border-stone-400 hover:bg-stone-800 flex flex-col items-center justify-center gap-1 text-stone-400 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
                                         :class="$store.lightbox.slotDrag && !dropAction ? 'border-stone-500' : ''"
                                         @click="$store.lightbox.startEditingSlot(idx)"
                                         @keydown.enter="$event.repeat && $event.preventDefault()"
                                         :aria-label="'Slot ' + $store.lightbox.quickTagKeyLabel(idx) + ', click to assign'">
-                                    <kbd class="text-sm font-mono text-stone-600" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
-                                    <span class="text-[10px] text-stone-500 italic">click to assign</span>
+                                    <kbd class="text-sm font-mono" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
+                                    <span class="text-[10px] italic">click to assign</span>
                                 </button>
                             </template>
                             <template x-if="!isEditing && tags.length === 0 && !$store.lightbox.isQuickTab()">
-                                <div class="w-full aspect-[4/3] rounded-lg border border-dashed border-stone-700 flex flex-col items-center justify-center gap-1">
-                                    <kbd class="text-sm font-mono text-stone-600" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
-                                    <span class="text-[10px] text-stone-600 italic">empty</span>
+                                <div class="w-full h-full rounded-lg border border-dashed border-stone-700 flex flex-col items-center justify-center gap-1">
+                                    <kbd class="text-sm font-mono text-stone-400" x-text="$store.lightbox.quickTagKeyLabel(idx)"></kbd>
+                                    <span class="text-[10px] text-stone-400 italic">empty</span>
                                 </div>
                             </template>
                         </div>
@@ -1125,6 +1219,7 @@
                            x-text="$store.lightbox.expandedNameParts().prefix"></p>
 
                         <button type="button"
+                                :data-tag-action="$store.lightbox.expandedAllAction() + ':' + $store.lightbox.expandedSlotIndex"
                                 @click="$store.lightbox.applyExpandedCollection()"
                                 class="min-h-11 w-full rounded-lg px-3 flex items-center justify-between gap-2 text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-offset-stone-800"
                                 :class="$store.lightbox.expandedAllAction() === 'remove'
@@ -1152,6 +1247,7 @@
                                 get part() { return $store.lightbox.expandedNameParts().parts[cIdx] ?? { shared: '', tail: this.name } },
                             }">
                               <button type="button"
+                                      :data-tag-action="(tag.id ?? tag.ID) + ':' + isOn"
                                       @click="$store.lightbox.toggleExpandedTag(cIdx)"
                                       :title="name"
                                       class="w-full min-h-11 rounded-lg border px-3 py-1 flex items-center justify-between gap-2 text-sm font-semibold text-left transition-colors focus:outline-hidden focus:ring-2 focus:ring-stone-400"
@@ -1162,7 +1258,7 @@
                                       :aria-keyshortcuts="$store.lightbox.collectionKeyLabel(cIdx) || null"
                                       :aria-describedby="$store.lightbox.writeError('tags') ? 'lightbox-tag-write-error' : null">
                                 <span class="inline-flex min-w-0 items-center gap-1.5">
-                                  <svg x-show="isOn" class="w-3.5 h-3.5 shrink-0 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"></path></svg>
+                                  <svg :class="isOn ? '' : 'invisible'" class="w-3.5 h-3.5 shrink-0 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 17 19 7"></path></svg>
                                   {# The start this tag shares with a sibling sits small and faded above, and is cut #}
                                   {# first; the tail, unique in the collection, wraps under it rather than being cut. #}
                                   <span class="flex min-w-0 flex-col" data-collection-tag-label>
@@ -1190,8 +1286,6 @@
                            role="group"
                            :aria-label="'Edit slot ' + $store.lightbox.quickTagKeyLabel(idx)"
                            class="relative mt-1 rounded-xl border border-amber-500 bg-stone-800 p-3"
-                           {# Under the bottom row it opens below the fold; bring all of it into view. #}
-                           x-init="$nextTick(() => $el.scrollIntoView({ block: 'nearest' }))"
                            x-data="{ hadFocus: false }"
                            @focusin="hadFocus = true"
                            {# A click anywhere else closes it, once the click is done, so nothing moves under the pointer. #}
@@ -1245,28 +1339,14 @@
                                  {# Held keys: Backspace in the empty search removes the last tag, and one still clearing the query #}
                                  {# must not empty the slot; an Enter held since it opened the editor must not pick a suggestion. #}
                                  @keydown.capture="$event.repeat && ($event.key === 'Enter' || ($event.key === 'Backspace' && !$event.target.value)) && ($event.preventDefault(), $event.stopPropagation())">
-                              <ul x-show="tags.length" role="list" class="flex flex-wrap gap-1.5" aria-label="Tags in this slot">
-                                <template x-for="t in tags" :key="t.id">
-                                  <li class="inline-flex max-w-full items-center gap-1 rounded-md bg-stone-700 py-1 pl-2 pr-1 text-sm text-stone-100">
-                                    <span class="truncate" x-text="t.name" :title="t.name"></span>
-                                    <button type="button"
-                                            {# Focus moves to the search first: the chip goes, and focus on it would leave the editor, which closes it. #}
-                                            @click.stop="$refs.autocompleter.focus(); removeItem({ ID: t.id, Name: t.name })"
-                                            class="remove-target shrink-0 rounded px-1 leading-none text-stone-400 hover:bg-stone-600 hover:text-red-300 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
-                                            :aria-label="'Remove ' + t.name + ' from slot'">&times;</button>
-                                  </li>
-                                </template>
-                              </ul>
-                              <p x-show="!tags.length" class="text-xs text-stone-400">
-                                Pick tags for this slot. Two or more make it a collection, which you can name.
-                              </p>
+                              {# Keep the focused search above the chips so adding a row cannot push it out of view. #}
                               <div class="relative">
                                 <div class="flex items-center gap-1">
                                 <input
                                     x-ref="autocompleter"
                                     type="text"
                                     x-bind="inputEvents"
-                                    x-init="$nextTick(() => $el.focus())"
+                                    x-init="$nextTick(() => $store.lightbox.focusSlotEditor($el))"
                                     class="w-full min-w-0 px-3 py-2 bg-stone-900 border border-stone-600 rounded-md text-sm text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent"
                                     placeholder="Add tag..."
                                     :aria-label="'Add tag to slot ' + $store.lightbox.quickTagKeyLabel(idx)"
@@ -1279,7 +1359,7 @@
                                 >
                                 {% include "/partials/form/entityBrowseButton.tpl" %}
                                 </div>
-                                <div x-ref="dropdown" popover
+                                <div x-ref="dropdown" popover="manual"
                                      id="quick-tag-slot-listbox"
                                      class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
                                      role="listbox">
@@ -1299,6 +1379,21 @@
                                   </template>
                                 </div>
                               </div>
+                              <ul x-show="tags.length" role="list" class="flex flex-wrap gap-1.5" aria-label="Tags in this slot">
+                                <template x-for="t in tags" :key="t.id">
+                                  <li class="inline-flex max-w-full items-center gap-1 rounded-md bg-stone-700 py-1 pl-2 pr-1 text-sm text-stone-100">
+                                    <span class="truncate" x-text="t.name" :title="t.name"></span>
+                                    <button type="button"
+                                            {# Focus moves to the search first: the chip goes, and focus on it would leave the editor, which closes it. #}
+                                            @click.stop="$refs.autocompleter.focus(); removeItem({ ID: t.id, Name: t.name })"
+                                            class="remove-target shrink-0 rounded px-1 leading-none text-stone-400 hover:bg-stone-600 hover:text-red-300 focus:outline-hidden focus:ring-2 focus:ring-stone-400"
+                                            :aria-label="'Remove ' + t.name + ' from slot'">&times;</button>
+                                  </li>
+                                </template>
+                              </ul>
+                              <p x-show="!tags.length" class="text-xs text-stone-400">
+                                Pick tags for this slot. Two or more make it a collection, which you can name.
+                              </p>
                             </div>
                             {# A collection's name, saved as it is typed; blank shows its tags again. Below the search, so #}
                             {# it appearing as the second tag goes in does not push the search field down mid-typing. #}

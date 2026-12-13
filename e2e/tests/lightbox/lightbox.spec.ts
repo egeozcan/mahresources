@@ -2045,6 +2045,8 @@ test.describe('Lightbox on Group Detail Page', () => {
     await expect(appliedChip(panel, b1.Name)).toBeVisible();
     await expect(appliedChip(panel, b2.Name)).toBeVisible();
     await expect(appliedChip(panel, a1.Name)).toBeHidden();
+    const slot2 = panel.locator('[data-quick-slot="1"]');
+    await expect(slot2).not.toHaveAttribute('aria-busy', 'true');
 
     // Focus on another slot's Clear control: Enter still applies the collection the digit
     // opened, and does not clear that slot.
@@ -2057,8 +2059,7 @@ test.describe('Lightbox on Group Detail Page', () => {
     // Every tag was already on, so this press removed them.
     await expect(appliedChip(panel, b1.Name)).toBeHidden();
     // A slot ignores presses while its previous write is in flight; let that one settle.
-    await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('lightbox')._quickTagTogglingSlot))
-      .toBeNull();
+    await expect(slot2).not.toHaveAttribute('aria-busy', 'true');
 
     // Focus on the open drawer's own Close button, then a digit for a slot in the same row:
     // the drawer stays in the DOM, and Enter still applies the newly opened collection.
@@ -2069,8 +2070,7 @@ test.describe('Lightbox on Group Detail Page', () => {
     await page.keyboard.press('Enter');
     await expect(drawer2).toBeHidden();
     await expect(appliedChip(panel, b1.Name)).toBeVisible();
-    await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('lightbox')._quickTagTogglingSlot))
-      .toBeNull();
+    await expect(slot2).not.toHaveAttribute('aria-busy', 'true');
 
     // Focus on the panel's own Close button: Enter applies the collection, the panel stays.
     await panel.getByRole('button', { name: 'Close edit tags panel' }).focus();

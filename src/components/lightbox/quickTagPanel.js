@@ -98,41 +98,22 @@ export function splitSharedPrefix(names) {
 }
 const COLLECTION_DRAWER_ID = 'quick-tag-collection';
 
-// Short enough not to slow a keyboard run, long enough for the eye to follow where the grid went.
-const REVEAL_SCROLL_MS = 180;
 const REVEAL_MARGIN_PX = 8;
-let revealScrollFrame = 0;
 
 // Scrolls the quick-tag panel so `target` (a drawer opened under its slot's row) is in view,
 // without pushing `anchor` (the slot that opened it) up under the sticky header: when both do
 // not fit, the slot wins and the drawer's top part shows under it.
 export function revealInPanel(panel, target, anchor) {
   if (!panel || !target) return;
-  if (revealScrollFrame) cancelAnimationFrame(revealScrollFrame);
-  revealScrollFrame = 0;
   const box = panel.getBoundingClientRect();
   const header = panel.firstElementChild;
-  const top = box.top + (header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0);
+  const top = box.top + (header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0) + REVEAL_MARGIN_PX;
+  const bottom = box.bottom - REVEAL_MARGIN_PX;
   const t = target.getBoundingClientRect();
   const a = (anchor ?? target).getBoundingClientRect();
-  let delta = 0;
-  if (t.bottom > box.bottom - REVEAL_MARGIN_PX) delta = t.bottom - box.bottom + REVEAL_MARGIN_PX;
-  delta = Math.min(delta, a.top - top - REVEAL_MARGIN_PX);
-  if (a.top + delta < top) delta = a.top - top - REVEAL_MARGIN_PX;
-  const from = panel.scrollTop;
-  const to = Math.max(0, Math.min(from + delta, panel.scrollHeight - panel.clientHeight));
-  if (Math.abs(to - from) < 1) return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    panel.scrollTop = to;
-    return;
-  }
-  const start = performance.now();
-  const step = (now) => {
-    const p = Math.min(1, (now - start) / REVEAL_SCROLL_MS);
-    panel.scrollTop = from + (to - from) * (1 - (1 - p) ** 3);
-    revealScrollFrame = p < 1 ? requestAnimationFrame(step) : 0;
-  };
-  revealScrollFrame = requestAnimationFrame(step);
+  const delta = Math.min(a.top - top, Math.max(0, t.bottom - bottom));
+  // One adjustment before paint. No subsequent frame can undo a wheel scroll.
+  if (Math.abs(delta) >= 1) panel.scrollTop += delta;
 }
 
 const TAB_LABELS = [
@@ -230,7 +211,8 @@ export const quickTagPanelState = {
     Array(9).fill(null),
     Array(9).fill(null),
   ],
-  _quickTagTogglingSlot: null,
+  lastQuickTab: 0,
+  _pendingQuickSlots: new Set(),
   editingSlotIndex: null,
   // The collection (a slot holding several tags) open inline under its row, or null.
   expandedSlotIndex: null,
@@ -259,9 +241,6 @@ export const quickTagPanelState = {
   // ---- Batch tagging pipeline (Tier 1) ----
   // Auto-advance to the next image after a successful quick-slot add (Item 5).
   flowModeEnabled: false,
-  // One-shot prefix threaded into the next announcePosition() so the flow advance
-  // is announced together with the new position in a single live-region message.
-  _pendingFlowPrefix: '',
   // Snapshot of the previous image's tags so R can repeat them onto the next (Item 4).
   _carryForwardTags: [],
   _carryForwardName: '',
@@ -436,6 +415,7 @@ export const quickTagPanelMethods = {
     const panel = document.querySelector?.('[data-quick-tag-panel]');
     const hadFocus = !!panel?.contains(document.activeElement);
     this.activeTab = tabIndex;
+    if (this.isQuickTab()) this.lastQuickTab = tabIndex;
     this.editingSlotIndex = null;
     if (hadFocus) {
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -493,6 +473,7 @@ export const quickTagPanelMethods = {
   },
 
   closeQuickTagPanel() {
+    this._pendingQuickSlots = new Set();
     this.editingSlotIndex = null;
     this.collapseExpanded({ announce: false, restoreFocus: false });
     // The "Edit Tags" toggle is x-show'd on !quickTagPanelOpen. When focus was inside the
@@ -559,11 +540,6 @@ export const quickTagPanelMethods = {
       this.recentTags = [...this.recentTags];
     }
     this._saveQuickTagsToStorage({ slot: [tabIdx, index], recents: recentIdx !== -1 });
-
-    // Dismiss any open popovers in the quick-tag panel
-    document.querySelectorAll('[data-quick-tag-panel] [popover]').forEach(p => {
-      try { p.hidePopover(); } catch {}
-    });
   },
 
   removeTagFromSlot(index, tagId) {
@@ -744,7 +720,7 @@ export const quickTagPanelMethods = {
       const el = (addButton && root?.querySelector(`[data-quick-slot-add="${index}"]`))
         || root?.querySelector(`[data-quick-slot="${index}"]`)
         || root?.querySelector(`[data-quick-slot-empty="${index}"]`);
-      if (focusOn(el)) el.scrollIntoView({ block: 'nearest' });
+      if (focusOn(el)) revealInPanel(root, el);
     });
   },
 
@@ -896,6 +872,31 @@ export const quickTagPanelMethods = {
 
   // ==================== Recent Tags ====================
 
+  // whenLoaded also resolves after exhausting retries. In that case the
+  // settings store is memory-only and we can't know which slots are free.
+  recentSettingsFailed() {
+    return this._quickTagsReady && !userSettings.isLoaded();
+  },
+
+  // Unlike dropping a slot on a full tab, saving a recent tag never displaces one.
+  recentDestination() {
+    if (!this._quickTagsReady || this.recentSettingsFailed()) return null;
+    const tab = this.lastQuickTab;
+    const index = this.quickSlots[tab].indexOf(null);
+    return index < 0 ? null : { tab, index, key: TAB_LABELS[tab].key + (index + 1) };
+  },
+
+  saveRecentTag(index) {
+    const tag = this.recentTags[index];
+    const to = this.recentDestination();
+    if (this.isQuickTab() || !tag || !to) return;
+    this.switchTab(to.tab);
+    this.addTagToSlot(to.index, { ID: tag.id, Name: tag.name });
+    this._markSlotsLanded(to);
+    this._focusSlot(to.index);
+    this.announce(`Placed ${tag.name} in ${this.panelName(to.tab)} slot ${to.index + 1}`);
+  },
+
   recordRecentTag(tag) {
     // tag = { ID: number, Name: string }
     // Skip if this tag is in any quick-add slot
@@ -955,38 +956,52 @@ export const quickTagPanelMethods = {
     return 'none';
   },
 
-  // Wait until resourceDetails authoritatively describes the CURRENT image before an
-  // add/remove decision is read from it via slotMatchState()/isTagOnResource(). During a
-  // cache-miss navigation load window resourceDetails still holds the PREVIOUS image, so a
-  // decision made then can pick the wrong action — e.g. a no-op remove instead of the add the
-  // user intended (finding #1, decision path). We passively poll the reactive condition rather
-  // than firing our own fetchResourceDetails(): the navigation already has one in flight, and a
-  // competing fetch would be aborted by onQuickTagResourceChange's follow-up call (shared
-  // detailsAborter) — which is exactly what made an eager await unreliable. Display keeps using
-  // the stale details (no color flash); only the decision waits. Returns true once details
-  // match, false if the user navigated on or details never arrive within the budget.
-  async _ensureCurrentDetailsForDecision(maxWaitMs = 3000) {
+  // A cache hit is enough to paint, but the refresh may reveal a tag added
+  // elsewhere. Counting it as our own addition would make Undo delete it.
+  _detailsReadyForDecision(tags) {
+    const id = this.getCurrentItem()?.id;
+    if (!id || this.resourceDetails?.ID !== id || this.detailsLoading || this.detailsRevalidating
+      || this._refreshAfterWriteId === id || this.detailsErrorId === id) return false;
+    // A selector or another slot may still roll back an optimistic change.
+    // Wait only on writes touching these tags, including those that look
+    // present already. Unrelated slots can still be applied immediately.
+    return !tags.some(tag => this._tagWriteChains?.has(`${id}:${tag.ID}`));
+  },
+
+  // Wait for navigation's own request. A competing fetch shares its aborter.
+  // A failed refresh behind a cached copy has no visible Retry button, so
+  // the next press retries it here.
+  async _ensureCurrentDetailsForDecision(tags, maxWaitMs = 3000) {
     const targetId = this.getCurrentItem()?.id;
     if (!targetId) return false;
-    if (this.resourceDetails?.ID === targetId) return true;
+    if (this._detailsReadyForDecision(tags)) return true;
+    if (this.detailsErrorId === targetId && this.displayDetails()) this.fetchResourceDetails(targetId, true);
     const step = 30;
     for (let waited = 0; waited < maxWaitMs; waited += step) {
       await new Promise(r => setTimeout(r, step));
-      if (this.getCurrentItem()?.id !== targetId) return false; // navigated on — abandon
-      if (this.resourceDetails?.ID === targetId) return true;
+      if (this.getCurrentItem()?.id !== targetId || this.detailsErrorId === targetId) return false;
+      if (this._detailsReadyForDecision(tags)) return true;
     }
-    return this.resourceDetails?.ID === targetId;
+    return false;
   },
 
-  // intent 'add' (from an open collection's "Add all") never removes: the label promised an
-  // add, and it may have been read before the image's tags loaded.
+  slotPending(index) {
+    return this._pendingQuickSlots.has(`${this.activeTab}:${index}`);
+  },
+
+  // Both "Add all" and a single slot showing "Add" while details load
+  // promise an add, even if the image turns out to have every tag.
   async toggleTabTag(index, { intent = null } = {}) {
     const slots = this.getActiveTabSlots();
     const slot = slots[index];
     if (!slot) return;
 
-    if (this._quickTagTogglingSlot === index) return;
-    this._quickTagTogglingSlot = index;
+    // Each visit has its own pending presses. Returning to the same image
+    // must not let an earlier write advance Flow or block a new press.
+    const pending = this._pendingQuickSlots;
+    if (this.slotPending(index)) return;
+    const key = `${this.activeTab}:${index}`;
+    pending.add(key);
 
     // Normalize: RECENT entries are {id, name, ts}, QUICK entries are [{id, name}, ...].
     // Copied now, before the wait below: the slot array is edited in place, so a tag added
@@ -997,36 +1012,27 @@ export const quickTagPanelMethods = {
     }));
 
     try {
-      // Decide add-vs-remove only against the current image's authoritative tags — never a
-      // stale load-window snapshot of the previous image (finding #1, decision path).
-      if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
-        const ready = await this._ensureCurrentDetailsForDecision();
+      // Capture what the button promised before waiting. A tab switch can
+      // replace the slot and the refresh can change which tags are present.
+      const remove = intent ? intent === 'remove' : tags.every(t => this.isTagOnResource(t.ID));
+      if (!this._detailsReadyForDecision(tags)) {
+        const ready = await this._ensureCurrentDetailsForDecision(tags);
+        if (pending !== this._pendingQuickSlots) return;
         if (!ready) {
-          this.announce('Image still loading — tag not changed');
+          this.announce('Could not confirm image tags. Try again.');
           return;
         }
       }
 
-
-      // Decide from the tags this press captured, not from slotMatchState(index), which
-      // re-reads getActiveTabSlots() — a tab switch during the await above points that at a
-      // different slot, so the decision would be made about tags the user never pressed.
-      const allPresent = tags.length > 0 && tags.every(tag => this.isTagOnResource(tag.ID));
-
-      if (allPresent && intent === 'add') {
-        this.announce(`All ${tags.length} tags are already on this image`);
-      } else if (allPresent) {
-        await this._batchToggleTags(tags, 'remove');
-      } else {
-        const missing = tags.filter(tag => !this.isTagOnResource(tag.ID));
-        if (missing.length > 0) {
-          const ok = await this._batchToggleTags(missing, 'add');
-          // Flow mode: only advance on a confirmed add, never on remove or failure.
-          if (ok && this.flowModeEnabled) this._advanceFlow(missing);
-        }
+      const changed = tags.filter(t => this.isTagOnResource(t.ID) === remove);
+      if (!changed.length) {
+        this.announce(remove ? 'Tags already removed' : 'Tags already on this image');
+        return;
       }
+      const ok = await this._batchToggleTags(changed, remove ? 'remove' : 'add');
+      if (ok && !remove && this.flowModeEnabled && pending === this._pendingQuickSlots) this._advanceFlow(changed);
     } finally {
-      this._quickTagTogglingSlot = null;
+      pending.delete(key);
     }
   },
 
@@ -1213,7 +1219,10 @@ export const quickTagPanelMethods = {
     // details fetch to land rather than firing a competing one (which the shared detailsAborter
     // would let onQuickTagResourceChange abort, leaving isTagOnResource reading the previous
     // image — finding #1, decision path). Skip rather than repeat against stale tags.
-    if (!(await this._ensureCurrentDetailsForDecision())) {
+    const pending = this._pendingQuickSlots;
+    const ready = await this._ensureCurrentDetailsForDecision(this._carryForwardTags);
+    if (pending !== this._pendingQuickSlots) return;
+    if (!ready) {
       this.announce('Image still loading — tags not repeated');
       return;
     }
@@ -1238,24 +1247,15 @@ export const quickTagPanelMethods = {
     this.announce(`Flow mode ${this.flowModeEnabled ? 'on' : 'off'}`);
   },
 
-  // Advance to the next image after a flow-mode add. Threads a one-shot prefix into
-  // announcePosition so the applied tag(s) and the new position are announced together
-  // (the shared single-slot live region would otherwise clobber a separate message).
+  // Keep the announcement with this step so a later manual move can't inherit it.
   async _advanceFlow(addedTags) {
+    if (this.pageLoading) return;
     const names = addedTags.map(t => t.Name).join(', ');
-    if (this.currentIndex < this.items.length - 1 || this.hasNextPage) {
-      this._pendingFlowPrefix = `Added ${names}. `;
-      await this.next();
-      // next() consumes the prefix through announcePosition. If it could not advance after
-      // all (the next page came back empty), nothing consumed it, and leaving it set would
-      // attach this acknowledgement to whatever navigation happens next instead.
-      if (this._pendingFlowPrefix) {
-        this._pendingFlowPrefix = '';
-        this.announce(`Added ${names}. End of list`);
-      }
-    } else {
-      this.announce(`Added ${names}. End of list`);
-    }
+    const pending = this._pendingQuickSlots;
+    const canAdvance = () => this.flowModeEnabled && pending === this._pendingQuickSlots;
+    const advanced = await this.next({ prefix: `Added ${names}. `, canAdvance });
+    // A failed fetch or a page search that can resume has its own announcement.
+    if (!advanced && !this.hasNextPage && canAdvance()) this.announce(`Added ${names}. End of list`);
   },
 
   _pushUndo(entry) {
@@ -1314,6 +1314,18 @@ export const quickTagPanelMethods = {
     // can suggest a tag the resource already has, or miss one it should.
     this.suggestedTags = [];
     this.fetchSuggestedTags(undefined, true);
+  },
+
+  // The suggestion list lives in the top layer and can cover the sticky
+  // controls once its input scrolls away. Let normal blur close it. Scrolling
+  // inside the list itself never moves the input.
+  blurHiddenTagSearch({ currentTarget: panel, target }) {
+    const input = document.activeElement;
+    if (!input?.matches('input[role="combobox"]') || !target.contains(input)) return;
+    const box = input.getBoundingClientRect();
+    const viewport = target.getBoundingClientRect();
+    const header = panel.firstElementChild.getBoundingClientRect();
+    if (box.bottom <= Math.max(viewport.top, header.bottom) || box.top >= viewport.bottom) input.blur();
   },
 
   async focusTagEditor() {
@@ -1509,7 +1521,7 @@ export const quickTagPanelMethods = {
         if (this.expandedSlotIndex !== index) return;
         const panel = document.querySelector('[data-quick-tag-panel]');
         revealInPanel(panel, document.getElementById(COLLECTION_DRAWER_ID),
-          panel?.querySelector(`[data-quick-slot="${index}"]`));
+          panel?.querySelector(`[data-quick-slot-tile="${index}"]`));
       });
     }
     const label = this.quickTagKeyLabel(index);
@@ -1534,7 +1546,9 @@ export const quickTagPanelMethods = {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const now = focusedElement();
         if (now && now !== document.body && document.contains(now)) return;
-        focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${index}"]`));
+        const panel = document.querySelector('[data-quick-tag-panel]');
+        const slot = panel?.querySelector(`[data-quick-slot="${index}"]`);
+        if (focusOn(slot)) revealInPanel(panel, slot);
       }));
     }
     if (announce) this.announce(`Closed slot ${this.quickTagKeyLabel(index)}`);
@@ -1548,6 +1562,11 @@ export const quickTagPanelMethods = {
     if (!this.isQuickTab()) return;
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false, restoreFocus: false });
     this.editingSlotIndex = index;
+  },
+
+  focusSlotEditor(input) {
+    if (!input.isConnected || !focusOn(input)) return;
+    revealInPanel(input.closest('[data-quick-tag-panel]'), input.closest('[data-slot-editor]'));
   },
 
   // From the keyboard (Escape, Done), focus goes back to the control that opened the editor
@@ -1566,7 +1585,7 @@ export const quickTagPanelMethods = {
       const panel = document.querySelector('[data-quick-tag-panel]');
       const opener = panel?.querySelector(`[data-quick-slot-add="${index}"]`)
         ?? panel?.querySelector(`[data-quick-slot-empty="${index}"]`);
-      if (focusOn(opener)) opener.scrollIntoView({ block: 'nearest' });
+      if (focusOn(opener)) revealInPanel(panel, opener);
     }));
   },
 
@@ -1627,8 +1646,10 @@ export const quickTagPanelMethods = {
     const intended = this.displayDetails() && this.isTagOnResource(tagObj.ID) ? 'remove' : 'add';
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
     // load-window snapshot of the previous image (finding #1, decision path).
-    if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
-      const ready = await this._ensureCurrentDetailsForDecision();
+    if (!this._detailsReadyForDecision([tagObj])) {
+      const pending = this._pendingQuickSlots;
+      const ready = await this._ensureCurrentDetailsForDecision([tagObj]);
+      if (pending !== this._pendingQuickSlots) return;
       if (!ready) {
         this.announce('Image still loading — tag not changed');
         return;

@@ -21,6 +21,9 @@ export const editPanelState = {
   // the panel's blocking spinner: a stale-while-revalidate refresh happens on every navigation,
   // and flashing that overlay over content the user is reading each time would be noise.
   detailsRevalidating: false,
+  // A read invalidated by an overlapping write needs a fresh snapshot once
+  // the last writer settles, even if the writer populated the cache.
+  _refreshAfterWriteId: null,
   detailsCache: new Map(),
   // Ids whose tag details are being prefetched in the background, so fast paging
   // does not stampede duplicate /resource.json requests for the same resource.
@@ -198,13 +201,12 @@ export const editPanelMethods = {
     // started before it, and only this second edge rejects it.
     this._detailsGen.set(resourceId, ++this._detailsSeq);
 
-    // A write that could not leave an authoritative cache entry dropped it instead, so the
-    // panel may still be showing the pre-write copy. Converge now, but only in that case:
-    // a write that did update the cache has already left resourceDetails correct, which
-    // keeps batch tagging from firing a request per toggle.
+    // A write normally updates both the cache and the visible details. After paging
+    // away and back mid-write, the navigation read was fenced out and only the
+    // cache was updated. Paint it now or the panel stays on "Loading tags…".
     if ((this.editPanelOpen || this.quickTagPanelOpen || this.versionPanelOpen) &&
         this.getCurrentItem()?.id === resourceId &&
-        !this.detailsCache.has(resourceId) &&
+        (this._refreshAfterWriteId === resourceId || !this.detailsCache.has(resourceId) || !this.displayDetails()) &&
         !this._detailsWrites.has(resourceId)) {
       this.fetchResourceDetails(resourceId, true);
     }
@@ -475,6 +477,7 @@ export const editPanelMethods = {
     }
 
     const reqId = ++this._detailsReq;
+    this._refreshAfterWriteId = null;
     const generation = this._detailsGeneration(resourceId);
     // Something trustworthy for this resource is already on screen, so this is a revalidation.
     if (cached) this.detailsRevalidating = true;
@@ -509,14 +512,20 @@ export const editPanelMethods = {
         // The item entry is metadata too — and the one the <img> src is built from.
         this._syncItemFromDetails(fetchedDetails);
         this._cacheVersions?.(resourceId, data.versions);
+      } else if (reqId === this._detailsReq && this.quickTagPanelOpen && this.getCurrentItem()?.id === resourceId) {
+        // A write crossed this read. Its optimistic snapshot cannot tell a
+        // waiting slot about tags another client added. Refresh once after
+        // the writes settle, or now if they already did.
+        if (this._detailsWrites.has(resourceId)) this._refreshAfterWriteId = resourceId;
+        else return this.fetchResourceDetails(resourceId, true);
       }
       this.detailsAborter = null;
     } catch (err) {
       if (err.name !== 'AbortError') {
         console.error('Failed to fetch resource details:', err);
-        // Only a failure that leaves the panel with nothing to show is worth flagging: when a
-        // revalidation fails behind a painted copy, that copy is still this resource's.
-        if (!this._currentDetails(resourceId)) this.detailsErrorId = resourceId;
+        // Keep showing a cached copy, but remember that it could not be
+        // refreshed so a tag decision can retry before calculating its delta.
+        if (reqId === this._detailsReq) this.detailsErrorId = resourceId;
         this.announce('Failed to load resource details');
       }
     } finally {
@@ -565,7 +574,7 @@ export const editPanelMethods = {
   // revalidation behind already-painted content. Drives aria-busy so assistive tech is told
   // the panel's values are being checked, without the visual overlay that detailsLoading owns.
   detailsBusy() {
-    return this.detailsLoading || this.detailsRevalidating;
+    return this.detailsLoading || this.detailsRevalidating || this._refreshAfterWriteId === this.getCurrentItem()?.id;
   },
 
   // The current resource has nothing paintable and nothing in flight to change that: the fetch
@@ -658,6 +667,8 @@ export const editPanelMethods = {
     // round-trip they offered A's suggestions as one-tap writes onto B. The request token
     // drops any response still in flight for the previous image.
     if (this.quickTagPanelOpen) {
+      // Detach pending quick-slot decisions and Flow advances from this visit.
+      this._pendingQuickSlots = new Set();
       ++this._suggestedReq;
       this.suggestedTagsLoading = false;
       this.suggestedTags = [];
