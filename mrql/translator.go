@@ -26,10 +26,10 @@ type TranslateOptions struct {
 
 	// ResolveSubtree, when set, returns the IDs of the group subtree rooted at
 	// ScopeGroupID (root included) so the scope filter can name them inline
-	// instead of through the recursive CTE, whose row count the planner cannot
-	// see. ok=false keeps the CTE (no resolver, an error, or a subtree too large
-	// to inline). The translator never runs a query itself, so the executor
-	// supplies this; EXPLAIN-only callers may leave it nil.
+	// beside the recursive CTE, whose row count the planner cannot see. The
+	// CTE still decides membership. ok=false adds no list (an error, or a
+	// subtree too large to inline). The translator never runs a query itself,
+	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
 	ResolveSubtree SubtreeResolver
 
 	// VisibleRootID is the root of the subtree a confined principal may see;
@@ -129,7 +129,7 @@ func TranslateWithOptions(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.D
 		}
 	}
 
-	// Apply scope filter: the resolved subtree inline, else the recursive CTE
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
 		result = applyScope(result, entityType, opts)
 	}
@@ -2239,7 +2239,7 @@ func TranslateGroupBy(q *Query, db *gorm.DB, opts TranslateOptions) (*GroupByRes
 		}
 	}
 
-	// Apply scope filter: the resolved subtree inline, else the recursive CTE
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
 		result = applyScope(result, entityType, opts)
 	}

@@ -1,6 +1,7 @@
 package mrql
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -200,27 +201,37 @@ func ApplyScopeCTE(db *gorm.DB, entityType EntityType, scopeGroupID uint) *gorm.
 }
 
 // SubtreeResolver returns the IDs of the group subtree rooted at root, root
-// included. ok=false means "use the recursive CTE instead". An empty list with
+// included. ok=false means "no hint": the CTE alone filters. An empty list with
 // ok=true means the root does not exist, which matches nothing, as the CTE
 // would.
-type SubtreeResolver func(root uint) (ids []uint, ok bool)
+type SubtreeResolver func(ctx context.Context, root uint) (ids []uint, ok bool)
 
-// applyScope restricts db to the scope subtree, naming the subtree's group IDs
-// inline when opts.ResolveSubtree supplies them and falling back to
-// ApplyScopeCTE otherwise. Inline IDs let Postgres estimate the owner_id filter
-// from the owners' real row counts; behind the CTE it assumes ~121 groups and
-// can choose to walk a whole created_at index to fill a small LIMIT.
+// applyScope restricts db to the scope subtree with ApplyScopeCTE and, when
+// opts.ResolveSubtree supplies the subtree's group IDs, also names them inline.
+// The CTE stays the authority: it is evaluated in the statement's own
+// snapshot, so a group moved out of the subtree after the IDs were read is
+// still excluded. The inline list is a planner hint: behind the CTE alone
+// Postgres assumes ~121 groups and can walk a whole created_at index to fill a
+// small LIMIT, while the list lets it estimate from the owners' real row
+// counts.
 func applyScope(db *gorm.DB, entityType EntityType, opts TranslateOptions) *gorm.DB {
-	if opts.ResolveSubtree != nil {
-		if ids, ok := opts.ResolveSubtree(opts.ScopeGroupID); ok {
-			if len(ids) == 0 {
-				return db.Where("1 = 0")
-			}
-			if entityType == EntityGroup {
-				return db.Where("groups.id IN ?", ids)
-			}
-			return db.Where(fmt.Sprintf("%s.owner_id IN ?", entityTableName(entityType)), ids)
-		}
+	scoped := ApplyScopeCTE(db, entityType, opts.ScopeGroupID)
+	if opts.ResolveSubtree == nil {
+		return scoped
 	}
-	return ApplyScopeCTE(db, entityType, opts.ScopeGroupID)
+	ctx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		ctx = db.Statement.Context
+	}
+	ids, ok := opts.ResolveSubtree(ctx, opts.ScopeGroupID)
+	if !ok {
+		return scoped
+	}
+	if len(ids) == 0 {
+		return scoped.Where("1 = 0")
+	}
+	if entityType == EntityGroup {
+		return scoped.Where("groups.id IN ?", ids)
+	}
+	return scoped.Where(fmt.Sprintf("%s.owner_id IN ?", entityTableName(entityType)), ids)
 }

@@ -36,10 +36,8 @@ func TestExplainMRQLForcedScopeOverridesExplicitScope(t *testing.T) {
 	if len(result.Statements) != 1 {
 		t.Fatalf("statements = %#v", result.Statements)
 	}
-	// The executor resolves the subtree to its group IDs, so the filter names
-	// them inline rather than through the recursive CTE.
-	if !strings.Contains(result.Statements[0].SQL, "resources.owner_id IN (") {
-		t.Fatalf("forced scope filter missing: %s", result.Statements[0].SQL)
+	if !strings.Contains(strings.ToUpper(result.Statements[0].SQL), "RECURSIVE") {
+		t.Fatalf("forced scope CTE missing: %s", result.Statements[0].SQL)
 	}
 	foundRoot, foundOutside := false, false
 	for _, value := range result.Statements[0].Vars {

@@ -444,7 +444,7 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		AHashThreshold:       aThreshold,
 		FTSAvailable:         &ftsAvailable,
 		ReadyMetadataIndexes: readyIndexes,
-		ResolveSubtree:       ctx.mrqlScopeSubtree,
+		ResolveSubtree:       ctx.mrqlScopeSubtreeResolver(),
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.
@@ -460,20 +460,36 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 // A larger subtree keeps the recursive CTE.
 const maxInlinedScopeGroups = 1000
 
-// mrqlScopeSubtree resolves a SCOPE subtree to its group IDs for the
-// translator (mrql.TranslateOptions.ResolveSubtree). It reads the subtree with
-// mrql.SubtreeCTE, the definition the CTE fallback uses, so both name the same
-// groups. On an error, or past maxInlinedScopeGroups, it declines and the
-// query keeps the CTE.
-func (ctx *MahresourcesContext) mrqlScopeSubtree(root uint) ([]uint, bool) {
-	var ids []uint
-	if err := ctx.db.Raw(mrql.SubtreeCTE+" LIMIT ?", root, maxInlinedScopeGroups+1).Scan(&ids).Error; err != nil {
-		return nil, false
+// mrqlScopeSubtreeResolver returns the resolver for one set of translate
+// options (mrql.TranslateOptions.ResolveSubtree). It reads the subtree with
+// mrql.SubtreeCTE, the definition the CTE filter uses, under the query's own
+// context, and remembers each root's answer, so a bucketed GROUP BY that
+// translates once per bucket reads the subtree once. On an error, or past
+// maxInlinedScopeGroups, it declines and the CTE filters alone.
+func (ctx *MahresourcesContext) mrqlScopeSubtreeResolver() mrql.SubtreeResolver {
+	type answer struct {
+		ids []uint
+		ok  bool
 	}
-	if len(ids) > maxInlinedScopeGroups {
-		return nil, false
+	var mu sync.Mutex
+	seen := map[uint]answer{}
+	return func(reqCtx context.Context, root uint) ([]uint, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if a, hit := seen[root]; hit {
+			return a.ids, a.ok
+		}
+		var ids []uint
+		a := answer{}
+		if err := ctx.db.WithContext(reqCtx).Raw(mrql.SubtreeCTE+" LIMIT ?", root, maxInlinedScopeGroups+1).Scan(&ids).Error; err == nil && len(ids) <= maxInlinedScopeGroups {
+			if ids == nil {
+				ids = []uint{}
+			}
+			a = answer{ids: ids, ok: true}
+		}
+		seen[root] = a
+		return a.ids, a.ok
 	}
-	return ids, true
 }
 
 // mrqlQueryTranslateOptions resolves effective query scope without leaking

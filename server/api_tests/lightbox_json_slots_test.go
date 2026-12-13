@@ -92,13 +92,19 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 		t.Errorf("slots=lightbox must keep versions, which the version panel reads")
 	}
 
-	// With no CustomLightbox the sidebar is what the lightbox shows.
-	if err := tc.DB.Model(rc).Update("custom_lightbox", "").Error; err != nil {
-		t.Fatal(err)
-	}
-	lb = resourceCategoryOf(t, getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d&slots=lightbox", r.ID)))
-	if got := lb["CustomSidebar"]; got != "<p>sidebar lbslot-res</p>" {
-		t.Errorf("CustomSidebar fallback = %q", got)
+	// With no CustomLightbox, or one that renders nothing, the sidebar is what
+	// the lightbox shows: the panel tests the rendered value.
+	for _, lightbox := range []string{"", `[conditional field="Name" eq="never-this-name"]<b>x</b>[/conditional]`} {
+		if err := tc.DB.Model(rc).Update("custom_lightbox", lightbox).Error; err != nil {
+			t.Fatal(err)
+		}
+		lb = resourceCategoryOf(t, getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d&slots=lightbox", r.ID)))
+		if got := lb["CustomLightbox"]; got != "" {
+			t.Errorf("fixture: CustomLightbox %q should render empty, got %q", lightbox, got)
+		}
+		if got := lb["CustomSidebar"]; got != "<p>sidebar lbslot-res</p>" {
+			t.Errorf("CustomLightbox %q: CustomSidebar fallback = %q (CustomLightbox %q)", lightbox, got, lb["CustomLightbox"])
+		}
 	}
 	if v := lb["CustomDetailFooter"]; v != "" {
 		t.Errorf("CustomDetailFooter should be empty, got %q", v)

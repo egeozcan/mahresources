@@ -59,7 +59,7 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 		}
 	}
 
-	// Apply scope filter: the resolved subtree inline, else the recursive CTE
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
 		result = applyScope(result, entityType, opts)
 	}
@@ -136,7 +136,7 @@ func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts Tran
 		}
 	}
 
-	// Apply scope filter: the resolved subtree inline, else the recursive CTE
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
 		result = applyScope(result, entityType, opts)
 	}

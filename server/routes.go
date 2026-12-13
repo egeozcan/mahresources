@@ -416,12 +416,16 @@ func jsonSlotsFor(request *http.Request) jsonSlots {
 }
 
 // renderLightboxSlots expands the one slot the lightbox panel shows, by its own
-// rule (templates/partials/lightbox.tpl): CustomLightbox when set, otherwise
-// CustomSidebar. Every other slot is emptied rather than left as raw template
-// text, which a JSON consumer could mistake for rendered output.
+// rule (templates/partials/lightbox.tpl): the rendered CustomLightbox when it
+// is not empty, otherwise CustomSidebar. The rule tests rendered output, so a
+// CustomLightbox whose [conditional] renders nothing still falls back. Every
+// other slot is emptied rather than left as raw template text, which a JSON
+// consumer could mistake for rendered output.
 func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaShortcodeContext, processSlot func(string, shortcodes.MetaShortcodeContext) string) {
 	if rc.CustomLightbox != "" {
 		rc.CustomLightbox = processSlot(rc.CustomLightbox, metaCtx)
+	}
+	if rc.CustomLightbox != "" {
 		rc.CustomSidebar = ""
 	} else {
 		rc.CustomSidebar = processSlot(rc.CustomSidebar, metaCtx)
