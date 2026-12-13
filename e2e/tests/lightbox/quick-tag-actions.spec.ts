@@ -135,6 +135,49 @@ test.describe('Quick tag actions', () => {
     await expectStable(tracker);
   });
 
+  test('Undo preserves a tag added elsewhere while the cached image was away', async ({ page, apiClient }) => {
+    const panel = await open(page);
+    await panel.getByRole('button', { name: 'Next image' }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
+    await apiClient.addTagsToResources([first], [tags[1].ID]);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`**/resource.json?id=${first}`, async route => {
+      await gate;
+      await route.continue();
+    });
+    await panel.getByRole('button', { name: 'Previous image', exact: true }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(1);
+    await expect(panel).toHaveAttribute('aria-busy', 'true');
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    release();
+    await expect(add).toHaveText('✓ Added');
+    await panel.getByRole('button', { name: 'Undo last tag change' }).click();
+    await expect.poll(async () => (await apiClient.getResource(first)).Tags?.map(t => t.ID).sort((a, b) => a - b))
+      .toEqual([tags[0].ID, tags[1].ID]);
+  });
+
+  test('a failed refresh leaves the cached image visible and Add all retries safely', async ({ page, apiClient }) => {
+    const panel = await open(page);
+    await panel.getByRole('button', { name: 'Next image' }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
+    await apiClient.addTagsToResources([first], tags.slice(1, 5).map(t => t.ID));
+    await page.route(`**/resource.json?id=${first}`, route => route.fulfill({ status: 500 }), { times: 1 });
+    await panel.getByRole('button', { name: 'Previous image', exact: true }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(1);
+    await expect(panel).toHaveAttribute('aria-busy', 'false');
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/resources/addTags')) writes.push(req.url());
+    });
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    await expect(add).toHaveText('✓ Added');
+    await expect(panel.locator('.tag-pop')).toHaveCount(5);
+    expect(writes).toHaveLength(0);
+  });
+
   test('a failed keyboard add rolls back in place, and Flow advances only on retry', async ({ page }) => {
     const panel = await open(page);
     await panel.getByRole('button', { name: /Auto-advance/ }).click();

@@ -961,27 +961,28 @@ export const quickTagPanelMethods = {
     return 'none';
   },
 
-  // Wait until resourceDetails authoritatively describes the CURRENT image before an
-  // add/remove decision is read from it via slotMatchState()/isTagOnResource(). During a
-  // cache-miss navigation load window resourceDetails still holds the PREVIOUS image, so a
-  // decision made then can pick the wrong action — e.g. a no-op remove instead of the add the
-  // user intended (finding #1, decision path). We passively poll the reactive condition rather
-  // than firing our own fetchResourceDetails(): the navigation already has one in flight, and a
-  // competing fetch would be aborted by onQuickTagResourceChange's follow-up call (shared
-  // detailsAborter) — which is exactly what made an eager await unreliable. Display keeps using
-  // the stale details (no color flash); only the decision waits. Returns true once details
-  // match, false if the user navigated on or details never arrive within the budget.
+  // A cache hit is enough to paint, but the refresh may reveal a tag added
+  // elsewhere. Counting it as our own addition would make Undo delete it.
+  _detailsReadyForDecision() {
+    const id = this.getCurrentItem()?.id;
+    return !!id && this.resourceDetails?.ID === id && !this.detailsRevalidating && this.detailsErrorId !== id;
+  },
+
+  // Wait for navigation's own request. A competing fetch shares its aborter.
+  // A failed refresh behind a cached copy has no visible Retry button, so
+  // the next press retries it here.
   async _ensureCurrentDetailsForDecision(maxWaitMs = 3000) {
     const targetId = this.getCurrentItem()?.id;
     if (!targetId) return false;
-    if (this.resourceDetails?.ID === targetId) return true;
+    if (this._detailsReadyForDecision()) return true;
+    if (this.detailsErrorId === targetId && this.displayDetails()) this.fetchResourceDetails(targetId, true);
     const step = 30;
     for (let waited = 0; waited < maxWaitMs; waited += step) {
       await new Promise(r => setTimeout(r, step));
-      if (this.getCurrentItem()?.id !== targetId) return false; // navigated on — abandon
-      if (this.resourceDetails?.ID === targetId) return true;
+      if (this.getCurrentItem()?.id !== targetId || this.detailsErrorId === targetId) return false;
+      if (this._detailsReadyForDecision()) return true;
     }
-    return this.resourceDetails?.ID === targetId;
+    return false;
   },
 
   slotPending(index) {
@@ -999,7 +1000,6 @@ export const quickTagPanelMethods = {
     // must not let an earlier write advance Flow or block a new press.
     const pending = this._pendingQuickSlots;
     if (this.slotPending(index)) return;
-    const addOnly = intent === 'add' || !this.displayDetails();
     const key = `${this.activeTab}:${index}`;
     pending.add(key);
 
@@ -1012,34 +1012,25 @@ export const quickTagPanelMethods = {
     }));
 
     try {
-      // Decide add-vs-remove only against the current image's authoritative tags — never a
-      // stale load-window snapshot of the previous image (finding #1, decision path).
-      if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
+      // Capture what the button promised before waiting. A tab switch can
+      // replace the slot and the refresh can change which tags are present.
+      const remove = intent ? intent === 'remove' : tags.every(t => this.isTagOnResource(t.ID));
+      if (!this._detailsReadyForDecision()) {
         const ready = await this._ensureCurrentDetailsForDecision();
         if (pending !== this._pendingQuickSlots) return;
         if (!ready) {
-          this.announce('Image still loading — tag not changed');
+          this.announce('Could not confirm image tags. Try again.');
           return;
         }
       }
 
-      // Decide from the tags this press captured, not from slotMatchState(index), which
-      // re-reads getActiveTabSlots() — a tab switch during the await above points that at a
-      // different slot, so the decision would be made about tags the user never pressed.
-      const allPresent = tags.length > 0 && tags.every(tag => this.isTagOnResource(tag.ID));
-
-      if (allPresent && addOnly) {
-        this.announce(tags.length === 1 ? `${tags[0].Name} is already on this image` : `All ${tags.length} tags are already on this image`);
-      } else if (allPresent) {
-        await this._batchToggleTags(tags, 'remove');
-      } else {
-        const missing = tags.filter(tag => !this.isTagOnResource(tag.ID));
-        if (missing.length > 0) {
-          const ok = await this._batchToggleTags(missing, 'add');
-          // Flow mode: only advance on a confirmed add, never on remove or failure.
-          if (ok && this.flowModeEnabled && pending === this._pendingQuickSlots) this._advanceFlow(missing);
-        }
+      const changed = tags.filter(t => this.isTagOnResource(t.ID) === remove);
+      if (!changed.length) {
+        this.announce(remove ? 'Tags already removed' : 'Tags already on this image');
+        return;
       }
+      const ok = await this._batchToggleTags(changed, remove ? 'remove' : 'add');
+      if (ok && !remove && this.flowModeEnabled && pending === this._pendingQuickSlots) this._advanceFlow(changed);
     } finally {
       pending.delete(key);
     }
@@ -1643,7 +1634,7 @@ export const quickTagPanelMethods = {
     const intended = this.displayDetails() && this.isTagOnResource(tagObj.ID) ? 'remove' : 'add';
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
     // load-window snapshot of the previous image (finding #1, decision path).
-    if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
+    if (!this._detailsReadyForDecision()) {
       const pending = this._pendingQuickSlots;
       const ready = await this._ensureCurrentDetailsForDecision();
       if (pending !== this._pendingQuickSlots) return;

@@ -112,5 +112,11 @@ The grid now consumes the rest of that click sequence. All 24 focused
 browser checks passed, including pointer hit tests across paints and
 overlapping saves on the same digit in two tabs.
 
+An additional delayed-refresh test reproduced Undo removing a tag added
+elsewhere. A cached image still paints instantly, but slot actions wait for
+the current refresh before choosing which tags to write. A failed refresh
+leaves the cached copy visible and the next press retries the read. Both
+the delayed and failed refresh cases passed against an ephemeral server.
+
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.

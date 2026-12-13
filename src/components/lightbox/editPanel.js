@@ -513,9 +513,9 @@ export const editPanelMethods = {
     } catch (err) {
       if (err.name !== 'AbortError') {
         console.error('Failed to fetch resource details:', err);
-        // Only a failure that leaves the panel with nothing to show is worth flagging: when a
-        // revalidation fails behind a painted copy, that copy is still this resource's.
-        if (!this._currentDetails(resourceId)) this.detailsErrorId = resourceId;
+        // Keep showing a cached copy, but remember that it could not be
+        // refreshed so a tag decision can retry before calculating its delta.
+        if (reqId === this._detailsReq) this.detailsErrorId = resourceId;
         this.announce('Failed to load resource details');
       }
     } finally {
