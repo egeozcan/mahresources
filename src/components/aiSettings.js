@@ -5,7 +5,10 @@ const PROVIDERS = [
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'openai', label: 'OpenAI' },
   { id: 'anthropic', label: 'Anthropic' },
+  { id: 'custom', label: 'OpenAI-compatible (custom endpoint)' },
 ];
+
+const CUSTOM_BASE_URL = 'ai_custom_base_url';
 
 const KINDS = [
   { id: 'slot', label: 'CSS slot' },
@@ -56,6 +59,8 @@ export function aiSettings() {
       value: '', configured: false, bootConfigured: false, overridden: false, error: '', flash: '',
     }])),
     effective: {},
+    // The custom provider's base URL (ai_custom_base_url), saved on its own.
+    endpoint: { value: '', saved: '', reason: '', error: '', flash: '' },
     // The Generation run settings of template generation (ai_template_generation_mode,
     // _max_turns, _run_deadline, _run_token_budget), edited as strings.
     run: emptyRun(),
@@ -79,6 +84,7 @@ export function aiSettings() {
         this._loadProfile('mrql');
         this._loadProfile('template');
         this._loadRun();
+        this._loadEndpoint();
         this.loaded = true;
         await this._refreshEffective();
       } catch (error) {
@@ -104,6 +110,40 @@ export function aiSettings() {
         credential.bootConfigured = !!view?.bootConfigured;
         credential.overridden = !!view?.overridden;
       }
+      this.endpoint.saved = this.settings[CUSTOM_BASE_URL]?.current || '';
+    },
+
+    _loadEndpoint() {
+      this.endpoint.value = this.endpoint.saved;
+    },
+
+    async saveEndpoint() {
+      const endpoint = this.endpoint;
+      endpoint.error = '';
+      endpoint.flash = '';
+      const value = endpoint.value.trim();
+      if (value && !/^https?:\/\/[^/\s]/i.test(value)) {
+        endpoint.error = 'Enter an http or https URL such as http://host:8080/v1, or leave it empty.';
+        return;
+      }
+      if (await this._apply({ [CUSTOM_BASE_URL]: value }, [], endpoint.reason, endpoint)) {
+        this._loadEndpoint();
+        endpoint.flash = value ? 'Saved. New requests use this endpoint.' : 'Base URL cleared. The custom provider is unavailable until one is saved.';
+      }
+    },
+
+    async resetEndpoint() {
+      const endpoint = this.endpoint;
+      if (await this._apply({}, [CUSTOM_BASE_URL], endpoint.reason, endpoint)) {
+        this._loadEndpoint();
+        endpoint.flash = 'Base URL reset.';
+      }
+    },
+
+    unavailableHint(provider) {
+      return provider === 'custom'
+        ? 'Unavailable until the custom provider has a base URL and model.'
+        : 'Unavailable until the selected provider has a key and model.';
     },
 
     _loadProfile(feature, provider = this.settings[`ai_${feature}_provider`]?.current || 'deepseek') {

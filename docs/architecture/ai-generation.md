@@ -1,7 +1,8 @@
 # Runtime AI generation
 
 MRQL drafting and category-template generation select their provider separately.
-Both support `deepseek`, `openrouter`, `openai` and `anthropic`. An administrator
+Both support `deepseek`, `openrouter`, `openai`, `anthropic` and `custom`, an
+OpenAI-compatible server at an administrator-chosen URL. An administrator
 can save credentials, models and call budgets at `/admin/settings` without
 restarting, including on a server started with no credentials. The permissions,
 subtree checks and manual review required to use generation are unchanged.
@@ -13,7 +14,8 @@ runtime-settings service. The names are:
 
 | Key | Meaning |
 | --- | --- |
-| `ai_<provider>_api_key` | One write-only credential per provider |
+| `ai_<provider>_api_key` | One write-only credential per provider (optional for `custom`) |
+| `ai_custom_base_url` | API base of the `custom` provider; empty leaves it unconfigured |
 | `ai_mrql_provider`, `ai_template_provider` | Selected provider for each feature |
 | `ai_<feature>_<provider>_model` | Default model for that feature and provider |
 | `ai_<feature>_<provider>_max_tokens` | Output/completion-token cap; `0` inherits |
@@ -67,7 +69,7 @@ the shipped profile or DeepSeek boot settings. The admin UI and
 | Provider | MRQL | Template calls | Whole-template deadline |
 | --- | --- | --- | --- |
 | DeepSeek | 800 tokens, `DEEPSEEK_TIMEOUT` (20s) | Existing per-kind profiles: 4000 tokens for slot/pair/MetaSchema, 1200 for plan, 8000 for bundle; thinking raises these to 8192/16384 | 55s |
-| OpenRouter, OpenAI, Anthropic | 8192 tokens, 60s | 8192 tokens and 60s; bundle 16384 tokens and 120s | 120s |
+| OpenRouter, OpenAI, Anthropic, custom | 8192 tokens, 60s | 8192 tokens and 60s; bundle 16384 tokens and 120s | 120s |
 
 DeepSeek thinking and per-kind timeout boot overrides remain DeepSeek-specific.
 Other providers use model-default reasoning, disclosed as `provider_default`.
@@ -104,13 +106,37 @@ with the standard library. Runtime endpoints are fixed:
 | OpenAI | `https://api.openai.com/v1/chat/completions`; JSON-object chat completions, `max_completion_tokens` |
 | Anthropic | `https://api.anthropic.com/v1/messages`; native system/user messages, `max_tokens`, API version `2026-10-21`; JSON requested by the prompt |
 
-All requests are non-streaming and use Bearer authorization. The Anthropic
+| custom | `<ai_custom_base_url>/chat/completions`; the same chat completions as OpenRouter (JSON object in classic mode, tools in harness mode), `max_tokens`, no provider-specific fields |
+
+All requests are non-streaming and use Bearer authorization, except that a
+keyless `custom` provider sends no `Authorization` header and its Disclosure
+says `none`. The Anthropic
 version and authentication follow its [current Messages contract](https://platform.claude.com/docs/en/api/messages/create)
 and [version migration](https://platform.claude.com/docs/en/api/migration-2026-10-21).
 OpenAI's [completion-token cap](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 includes reasoning tokens. DeepSeek-only fields never go to another provider.
 The legacy DeepSeek constructors retain their explicit endpoint argument for
-tests and the eval harness; runtime settings cannot change endpoints.
+tests and the eval harness; runtime settings cannot change the four fixed
+endpoints.
+
+### The custom provider
+
+`custom` exists for self-hosted or third-party servers that speak Chat Completions
+(llama.cpp `llama-server`, vLLM, LM Studio, Ollama's `/v1`, LiteLLM). Its endpoint
+is the `ai_custom_base_url` setting with trailing slashes trimmed, plus
+`/chat/completions`; `pointProviderAt` sets it on the provider the runtime builds.
+The base must be an absolute `http` or `https` URL without user info, query or
+fragment: it is shown in the Disclosure, so it must never carry a credential.
+Plain `http` is allowed for LAN and tailnet servers. The setting is admin-only,
+and provider errors stay sanitized to the HTTP status, so the endpoint cannot
+read internal responses back.
+
+It is configured with a base URL and a model; the key is optional
+(`KeyOptional` in the generator configs). Reasoning is `provider_default`,
+history is not rewritable (the model behind the URL is unknown) and tool support
+is assumed. A slow local model usually needs a longer call timeout than the 60s
+default, and a harness run a longer `ai_template_run_deadline`. The base URL has
+its own Reset; resetting a feature leaves it alone.
 
 Clients refuse redirects, including when an injected client would allow them,
 and response reads stop at 4 MiB. Provider error bodies and arbitrary transport
@@ -147,7 +173,10 @@ and listed in `withheldFields`.
 
 `ai_provider_client_test.go` pins destinations, auth, options, text blocks,
 usage, truncation/refusal, sanitization, read bounds, cancellation and redirects
-for all four providers, and exercises locally validated MRQL/template drafts.
+for all four fixed providers, and exercises locally validated MRQL/template
+drafts. `ai_custom_provider_test.go` covers the custom provider's URL validation,
+configured state, keyless and keyed requests in MRQL, classic and harness mode,
+and its Disclosure.
 Existing DeepSeek tests pin compatibility. `ai_generation_test.go` covers live
 settings, provider-specific profiles, snapshots and shared admission.
 Runtime-settings tests cover masked views, load/set/clear/reset, audit, batch

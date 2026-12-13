@@ -31,7 +31,7 @@ const templateRunStubRetention = 3
 // discloseHarness validates and normalizes a harness request and assembles the
 // Seed, the Tools and the Disclosure. GenerateTemplate runs what this returns.
 func (g *defaultTemplateGenerator) discloseHarness(ctx context.Context, in TemplateGenerationInput, prompt string) (templateRequest, error) {
-	if strings.TrimSpace(g.config.APIKey) == "" || g.conversation == nil {
+	if (strings.TrimSpace(g.config.APIKey) == "" && !g.config.KeyOptional) || g.conversation == nil {
 		return templateRequest{}, ErrTemplateGenerationNotConfigured
 	}
 	prompt = strings.TrimSpace(prompt)

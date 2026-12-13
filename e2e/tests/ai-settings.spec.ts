@@ -58,6 +58,40 @@ test.describe('runtime AI settings', () => {
     expect(reset.configured).toBe(reset.bootConfigured);
   });
 
+  test('the custom provider is ready with a base URL and model and no key', async ({ page, request }) => {
+    await page.goto('/admin/settings');
+    const endpoint = page.getByTestId('ai-custom-endpoint');
+    const baseURL = endpoint.getByLabel('Base URL', { exact: true });
+    await expect(baseURL).toBeEnabled();
+
+    await baseURL.fill('http://user:secret@llm.invalid:8080/v1');
+    await baseURL.press('Enter');
+    await expect(endpoint.getByRole('status')).toContainText('user info');
+    await expect(baseURL).toHaveValue('http://user:secret@llm.invalid:8080/v1');
+
+    await baseURL.fill('http://llm.invalid:8080/v1');
+    await baseURL.press('Enter');
+    await expect(endpoint.getByRole('status')).toContainText('Saved. New requests use this endpoint.');
+    await expect(baseURL).toBeFocused();
+    const saved = (await (await request.get('/v1/admin/settings')).json()).find((entry: any) => entry.key === 'ai_custom_base_url');
+    expect(saved).toMatchObject({ current: 'http://llm.invalid:8080/v1', overridden: true });
+
+    const profile = page.getByTestId('ai-template-profile');
+    await profile.getByLabel('Provider', { exact: true }).selectOption('custom');
+    const model = profile.getByLabel('Model ID', { exact: true });
+    await model.fill('qwen4');
+    await model.press('Enter');
+    await expect(profile.getByRole('status')).toContainText('Saved. New generation requests use this profile.');
+    const effective = page.getByTestId('ai-template-effective');
+    await expect(effective).toContainText('OpenAI-compatible (custom endpoint)');
+    await expect(effective).toContainText('Ready to generate.');
+
+    await endpoint.getByRole('button', { name: 'Reset base URL', exact: true }).click();
+    await expect(endpoint.getByRole('status')).toContainText('Base URL reset.');
+    await expect(baseURL).toHaveValue('');
+    await expect(effective).toContainText('Unavailable until the custom provider has a base URL and model.');
+  });
+
   test('saves a profile with Enter and restores each provider’s saved model', async ({ page, request }) => {
     const seed = await request.put('/v1/admin/settings', {
       data: { values: { ai_mrql_openai_model: 'openai-saved-model', ai_mrql_deepseek_model: 'deepseek-saved-model' } },

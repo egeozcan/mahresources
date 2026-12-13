@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -14,7 +15,16 @@ import (
 
 const GroupAI SettingGroup = "ai"
 
-var aiProviders = []string{"deepseek", "openrouter", "openai", "anthropic"}
+var aiProviders = []string{"deepseek", "openrouter", "openai", "anthropic", aiCustomProvider}
+
+// aiCustomProvider is the OpenAI-compatible server an administrator names with
+// settingAICustomBaseURL (llama.cpp, vLLM, LM Studio and the like). Its key is
+// optional.
+const (
+	aiCustomProvider       = "custom"
+	settingAICustomBaseURL = "ai_custom_base_url"
+)
+
 var aiFeatures = []string{"mrql", "template"}
 
 func aiProfileKey(feature, provider, kind, field string) string {
@@ -30,6 +40,7 @@ func addAISettingSpecs(specs map[string]SettingSpec) {
 		key := "ai_" + provider + "_api_key"
 		specs[key] = SettingSpec{Key: key, Label: provider + " API key", Description: "Write-only provider credential. Clear disables the environment fallback; reset restores it.", Group: GroupAI, Type: SettingTypeString, Secret: true, StringValidator: validateAIKey}
 	}
+	specs[settingAICustomBaseURL] = SettingSpec{Key: settingAICustomBaseURL, Label: "custom provider base URL", Description: "API base of an OpenAI-compatible server, such as http://host:8080/v1; requests go to <base>/chat/completions. Empty leaves the custom provider unconfigured.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAICustomBaseURL}
 	for _, feature := range aiFeatures {
 		key := "ai_" + feature + "_provider"
 		specs[key] = SettingSpec{Key: key, Label: feature + " provider", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIProvider}
@@ -107,7 +118,32 @@ func validateAIProvider(value string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("provider must be deepseek, openrouter, openai or anthropic")
+	return fmt.Errorf("provider must be deepseek, openrouter, openai, anthropic or custom")
+}
+
+// validateAICustomBaseURL accepts an empty value or an absolute http(s) URL.
+// The base is shown in the Disclosure, so it may not carry credentials, a
+// query or a fragment.
+func validateAICustomBaseURL(value string) error {
+	if value == "" {
+		return nil
+	}
+	if strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("base URL must not contain whitespace or control characters")
+	}
+	if err := validateHTTPBaseURL(value); err != nil {
+		return err
+	}
+	u, _ := url.Parse(value)
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(value, "#") {
+		return fmt.Errorf("base URL must not contain user info, a query or a fragment")
+	}
+	return nil
+}
+
+// aiCustomEndpoint is the Chat Completions URL under a custom base URL.
+func aiCustomEndpoint(base string) string {
+	return strings.TrimRight(base, "/") + "/chat/completions"
 }
 
 func validateAIKey(value string) error {
@@ -135,6 +171,7 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 	values[settingTemplateMaxTurns] = DefaultTemplateMaxTurns
 	values[settingTemplateRunDeadline] = DefaultTemplateRunDeadline
 	values[settingTemplateRunTokenBudget] = DefaultTemplateRunTokenBudget
+	values[settingAICustomBaseURL] = ""
 	for _, provider := range aiProviders {
 		values["ai_"+provider+"_api_key"] = keys[provider]
 		if provider == "deepseek" {
@@ -228,9 +265,11 @@ func (g *runtimeAIGeneration) snapshot() map[string]any {
 
 type aiResolvedProfile struct {
 	provider, key, model string
-	maxTokens            int
-	timeout              time.Duration
-	template             TemplateGenerationConfig
+	// endpoint is set only for the custom provider, from its base URL.
+	endpoint  string
+	maxTokens int
+	timeout   time.Duration
+	template  TemplateGenerationConfig
 }
 
 func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiResolvedProfile {
@@ -249,6 +288,11 @@ func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiR
 	}
 	key, _ := values["ai_"+provider+"_api_key"].(string)
 	p := aiResolvedProfile{provider: provider, key: key, model: getString("", "model"), timeout: 60 * time.Second, maxTokens: 8192}
+	if provider == aiCustomProvider {
+		if base, _ := values[settingAICustomBaseURL].(string); base != "" {
+			p.endpoint = aiCustomEndpoint(base)
+		}
+	}
 	if provider == "deepseek" {
 		p.timeout = g.boot.Timeout
 		p.maxTokens = 800
@@ -264,6 +308,7 @@ func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiR
 	}
 	cfg := g.boot
 	cfg.APIKey, cfg.Model, cfg.Timeout = key, p.model, p.timeout
+	cfg.KeyOptional = provider == aiCustomProvider
 	cfg.Overrides = make(map[string]TemplateCallOverride, len(templateKinds))
 	if provider != "deepseek" {
 		cfg.BundleDeadline = 120 * time.Second
@@ -302,6 +347,9 @@ func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiR
 }
 
 func (p aiResolvedProfile) configured() bool {
+	if p.provider == aiCustomProvider {
+		return p.endpoint != "" && p.model != ""
+	}
 	return validateAIProvider(p.provider) == nil && strings.TrimSpace(p.key) != "" && p.model != ""
 }
 
@@ -311,7 +359,8 @@ func (g *runtimeAIGeneration) GenerateMRQL(ctx context.Context, prompt string) (
 		return nil, ErrMRQLGenerationNotConfigured
 	}
 	provider := NewGenerationMRQLDraftProvider(p.provider, p.key, p.model, p.maxTokens, g.client)
-	return NewMRQLGenerator(provider, MRQLGenerationConfig{APIKey: p.key, Model: p.model, Timeout: p.timeout, Postgres: g.boot.Postgres}).GenerateMRQL(ctx, prompt)
+	pointProviderAt(provider, p.endpoint)
+	return NewMRQLGenerator(provider, MRQLGenerationConfig{APIKey: p.key, KeyOptional: p.provider == aiCustomProvider, Model: p.model, Timeout: p.timeout, Postgres: g.boot.Postgres}).GenerateMRQL(ctx, prompt)
 }
 
 // newTemplateConversationProvider builds the tool-calling provider for a
@@ -355,6 +404,7 @@ func (g *runtimeAIGeneration) templateGenerator() (TemplateGenerationPrep, error
 		return TemplateGenerationPrep{GenerationMode: TemplateGenerationModeHarness, Generator: gen, PrivacyMode: privacyMode}, nil
 	}
 	provider := NewGenerationTemplateDraftProvider(p.provider, p.key, p.model, g.client)
+	pointProviderAt(provider, p.endpoint)
 	if g.wrapDraft != nil {
 		provider = g.wrapDraft(provider)
 	}
@@ -380,6 +430,7 @@ func (g *runtimeAIGeneration) conversationProviderFor(p aiResolvedProfile) (Temp
 		return nil, ErrTemplateGenerationNotConfigured
 	}
 	conv := newTemplateConversationProvider(p.provider, p.key, p.model, g.client)
+	pointProviderAt(conv, p.endpoint)
 	if g.wrapConversation != nil {
 		conv = g.wrapConversation(conv)
 	}

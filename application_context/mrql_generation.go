@@ -26,9 +26,12 @@ var (
 )
 
 type MRQLGenerationConfig struct {
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	APIKey string
+	// KeyOptional lets a generator run without APIKey: the custom provider's
+	// server may need none, and the runtime has checked its endpoint instead.
+	KeyOptional bool
+	Model       string
+	Timeout     time.Duration
 	// Postgres gates dialect-specific syntax in the generation prompt (the regex
 	// match operator ~* is PostgreSQL-only), so the model is never taught syntax
 	// the deployment would reject.
@@ -71,7 +74,7 @@ func NewMRQLGenerator(provider MRQLDraftProvider, cfg MRQLGenerationConfig) MRQL
 }
 
 func (g *defaultMRQLGenerator) GenerateMRQL(ctx context.Context, prompt string) (*MRQLGenerationResult, error) {
-	if strings.TrimSpace(g.config.APIKey) == "" || g.provider == nil {
+	if (strings.TrimSpace(g.config.APIKey) == "" && !g.config.KeyOptional) || g.provider == nil {
 		return nil, ErrMRQLGenerationNotConfigured
 	}
 	prompt = strings.TrimSpace(prompt)
