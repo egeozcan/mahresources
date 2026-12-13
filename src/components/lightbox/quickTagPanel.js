@@ -540,11 +540,6 @@ export const quickTagPanelMethods = {
       this.recentTags = [...this.recentTags];
     }
     this._saveQuickTagsToStorage({ slot: [tabIdx, index], recents: recentIdx !== -1 });
-
-    // Dismiss any open popovers in the quick-tag panel
-    document.querySelectorAll('[data-quick-tag-panel] [popover]').forEach(p => {
-      try { p.hidePopover(); } catch {}
-    });
   },
 
   removeTagFromSlot(index, tagId) {
@@ -1319,6 +1314,18 @@ export const quickTagPanelMethods = {
     // can suggest a tag the resource already has, or miss one it should.
     this.suggestedTags = [];
     this.fetchSuggestedTags(undefined, true);
+  },
+
+  // The suggestion list lives in the top layer and can cover the sticky
+  // controls once its input scrolls away. Let normal blur close it. Scrolling
+  // inside the list itself never moves the input.
+  blurHiddenTagSearch({ currentTarget: panel, target }) {
+    const input = document.activeElement;
+    if (!input?.matches('input[role="combobox"]') || !target.contains(input)) return;
+    const box = input.getBoundingClientRect();
+    const viewport = target.getBoundingClientRect();
+    const header = panel.firstElementChild.getBoundingClientRect();
+    if (box.bottom <= Math.max(viewport.top, header.bottom) || box.top >= viewport.bottom) input.blur();
   },
 
   async focusTagEditor() {

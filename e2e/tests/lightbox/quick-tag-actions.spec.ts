@@ -480,10 +480,43 @@ test.describe('Quick tag actions', () => {
       await expect(list).toBeVisible();
       await page.mouse.up();
       await expect(list.locator('[aria-selected="true"]')).toBeVisible();
+      if (field === 'slot') {
+        const option = list.getByRole('option').first();
+        const name = await option.innerText();
+        await option.click();
+        await expect(editor.getByRole('list', { name: 'Tags in this slot' })).toContainText(name);
+        await expect(list.getByRole('option', { name, exact: true })).toHaveCount(0);
+        await expect(list).toBeVisible();
+      }
       expect(await transitions.jsonValue()).toEqual(['open']);
       await expect(input).toBeFocused();
       await input.press('Escape');
       await expect(list).toBeHidden();
+    });
+
+    test(`scrolling the ${field} search out of view clears the suggestions from the header`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 520 });
+      const panel = await open(page);
+      if (field === 'slot') await panel.locator('[data-quick-slot-add="6"]').click();
+      const editor = panel.locator(field === 'slot' ? '[data-slot-editor]' : '[data-tag-overview]');
+      const input = editor.getByRole('combobox');
+      const list = editor.locator('[role="listbox"]');
+      await input.focus();
+      await expect(list).toBeVisible();
+      await list.hover();
+      await page.mouse.wheel(0, 40);
+      await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await expect(input).toBeFocused();
+      await input.hover();
+      await page.mouse.wheel(0, 200);
+      const undo = panel.getByRole('button', { name: 'Undo last tag change' });
+      await expect.poll(async () => {
+        const box = (await input.boundingBox())!;
+        return box.y + box.height;
+      }).toBeLessThan((await undo.boundingBox())!.y);
+      await expect(list).toBeHidden();
+      await expect(editor).toBeVisible();
+      await undo.click({ trial: true });
     });
   }
 

@@ -81,6 +81,13 @@ Keep the existing settings format, endpoints, selector, batch writer and shortcu
   open the list once and leave it usable. Leaving the field must dismiss it.
 - [x] Use the shared selector's manual popover mode. Verify the original
   click sequence, mouse selection, focus, Escape and the running demo.
+- [x] Follow the same click through picking a slot tag. With more results
+  available the list must remain open and omit the picked tag after refresh.
+  Remove the slot writer's separate dismissal of all panel popovers.
+- [x] Keep the sticky controls usable on a short screen. Scrolling the
+  suggestions must leave search alone. When the search itself scrolls fully
+  out of its panel or behind the sticky header, dismiss its suggestions
+  without scrolling back or closing the slot editor.
 
 ## Review
 
@@ -148,3 +155,9 @@ still had focus. If the search had already finished, the list stayed closed.
 With the selector controlling dismissal, both tests passed three times each
 and the original three-click replay showed no missing frames. The seeded
 server picked up both template changes without a restart.
+
+Clicking a result also closed and reopened the slot list. Removing the
+writer's blanket dismissal let the selector keep showing the remaining
+choices. The extended click test passed in Chromium, Firefox and WebKit.
+Both wheel tests reproduced a detached list covering the sticky controls
+and passed in Chromium after the panel began blurring fully hidden searches.
