@@ -98,41 +98,22 @@ export function splitSharedPrefix(names) {
 }
 const COLLECTION_DRAWER_ID = 'quick-tag-collection';
 
-// Short enough not to slow a keyboard run, long enough for the eye to follow where the grid went.
-const REVEAL_SCROLL_MS = 180;
 const REVEAL_MARGIN_PX = 8;
-let revealScrollFrame = 0;
 
 // Scrolls the quick-tag panel so `target` (a drawer opened under its slot's row) is in view,
 // without pushing `anchor` (the slot that opened it) up under the sticky header: when both do
 // not fit, the slot wins and the drawer's top part shows under it.
 export function revealInPanel(panel, target, anchor) {
   if (!panel || !target) return;
-  if (revealScrollFrame) cancelAnimationFrame(revealScrollFrame);
-  revealScrollFrame = 0;
   const box = panel.getBoundingClientRect();
   const header = panel.firstElementChild;
-  const top = box.top + (header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0);
+  const top = box.top + (header && getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().height : 0) + REVEAL_MARGIN_PX;
+  const bottom = box.bottom - REVEAL_MARGIN_PX;
   const t = target.getBoundingClientRect();
   const a = (anchor ?? target).getBoundingClientRect();
-  let delta = 0;
-  if (t.bottom > box.bottom - REVEAL_MARGIN_PX) delta = t.bottom - box.bottom + REVEAL_MARGIN_PX;
-  delta = Math.min(delta, a.top - top - REVEAL_MARGIN_PX);
-  if (a.top + delta < top) delta = a.top - top - REVEAL_MARGIN_PX;
-  const from = panel.scrollTop;
-  const to = Math.max(0, Math.min(from + delta, panel.scrollHeight - panel.clientHeight));
-  if (Math.abs(to - from) < 1) return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    panel.scrollTop = to;
-    return;
-  }
-  const start = performance.now();
-  const step = (now) => {
-    const p = Math.min(1, (now - start) / REVEAL_SCROLL_MS);
-    panel.scrollTop = from + (to - from) * (1 - (1 - p) ** 3);
-    revealScrollFrame = p < 1 ? requestAnimationFrame(step) : 0;
-  };
-  revealScrollFrame = requestAnimationFrame(step);
+  const delta = Math.min(a.top - top, Math.max(0, t.bottom - bottom));
+  // One adjustment before paint. No subsequent frame can undo a wheel scroll.
+  if (Math.abs(delta) >= 1) panel.scrollTop += delta;
 }
 
 const TAB_LABELS = [
@@ -230,7 +211,8 @@ export const quickTagPanelState = {
     Array(9).fill(null),
     Array(9).fill(null),
   ],
-  _quickTagTogglingSlot: null,
+  lastQuickTab: 0,
+  _pendingQuickSlots: new Set(),
   editingSlotIndex: null,
   // The collection (a slot holding several tags) open inline under its row, or null.
   expandedSlotIndex: null,
@@ -436,6 +418,7 @@ export const quickTagPanelMethods = {
     const panel = document.querySelector?.('[data-quick-tag-panel]');
     const hadFocus = !!panel?.contains(document.activeElement);
     this.activeTab = tabIndex;
+    if (this.isQuickTab()) this.lastQuickTab = tabIndex;
     this.editingSlotIndex = null;
     if (hadFocus) {
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -493,6 +476,7 @@ export const quickTagPanelMethods = {
   },
 
   closeQuickTagPanel() {
+    this._pendingQuickSlots = new Set();
     this.editingSlotIndex = null;
     this.collapseExpanded({ announce: false, restoreFocus: false });
     // The "Edit Tags" toggle is x-show'd on !quickTagPanelOpen. When focus was inside the
@@ -744,7 +728,7 @@ export const quickTagPanelMethods = {
       const el = (addButton && root?.querySelector(`[data-quick-slot-add="${index}"]`))
         || root?.querySelector(`[data-quick-slot="${index}"]`)
         || root?.querySelector(`[data-quick-slot-empty="${index}"]`);
-      if (focusOn(el)) el.scrollIntoView({ block: 'nearest' });
+      if (focusOn(el)) revealInPanel(root, el);
     });
   },
 
@@ -896,6 +880,25 @@ export const quickTagPanelMethods = {
 
   // ==================== Recent Tags ====================
 
+  // Unlike dropping a slot on a full tab, saving a recent tag never displaces one.
+  recentDestination() {
+    if (!this._quickTagsReady) return null;
+    const tab = this.lastQuickTab;
+    const index = this.quickSlots[tab].indexOf(null);
+    return index < 0 ? null : { tab, index, key: TAB_LABELS[tab].key + (index + 1) };
+  },
+
+  saveRecentTag(index) {
+    const tag = this.recentTags[index];
+    const to = this.recentDestination();
+    if (this.isQuickTab() || !tag || !to) return;
+    this.switchTab(to.tab);
+    this.addTagToSlot(to.index, { ID: tag.id, Name: tag.name });
+    this._markSlotsLanded(to);
+    this._focusSlot(to.index);
+    this.announce(`Saved ${tag.name} to ${this.panelName(to.tab)} slot ${to.index + 1}`);
+  },
+
   recordRecentTag(tag) {
     // tag = { ID: number, Name: string }
     // Skip if this tag is in any quick-add slot
@@ -978,15 +981,24 @@ export const quickTagPanelMethods = {
     return this.resourceDetails?.ID === targetId;
   },
 
-  // intent 'add' (from an open collection's "Add all") never removes: the label promised an
-  // add, and it may have been read before the image's tags loaded.
+  slotPending(index) {
+    return this._pendingQuickSlots.has(`${this.activeTab}:${index}`);
+  },
+
+  // Both "Add all" and a single slot showing "Add" while details load
+  // promise an add, even if the image turns out to have every tag.
   async toggleTabTag(index, { intent = null } = {}) {
     const slots = this.getActiveTabSlots();
     const slot = slots[index];
     if (!slot) return;
 
-    if (this._quickTagTogglingSlot === index) return;
-    this._quickTagTogglingSlot = index;
+    // Each visit has its own pending presses. Returning to the same image
+    // must not let an earlier write advance Flow or block a new press.
+    const pending = this._pendingQuickSlots;
+    if (this.slotPending(index)) return;
+    const addOnly = intent === 'add' || !this.displayDetails();
+    const key = `${this.activeTab}:${index}`;
+    pending.add(key);
 
     // Normalize: RECENT entries are {id, name, ts}, QUICK entries are [{id, name}, ...].
     // Copied now, before the wait below: the slot array is edited in place, so a tag added
@@ -1001,20 +1013,20 @@ export const quickTagPanelMethods = {
       // stale load-window snapshot of the previous image (finding #1, decision path).
       if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
         const ready = await this._ensureCurrentDetailsForDecision();
+        if (pending !== this._pendingQuickSlots) return;
         if (!ready) {
           this.announce('Image still loading — tag not changed');
           return;
         }
       }
 
-
       // Decide from the tags this press captured, not from slotMatchState(index), which
       // re-reads getActiveTabSlots() — a tab switch during the await above points that at a
       // different slot, so the decision would be made about tags the user never pressed.
       const allPresent = tags.length > 0 && tags.every(tag => this.isTagOnResource(tag.ID));
 
-      if (allPresent && intent === 'add') {
-        this.announce(`All ${tags.length} tags are already on this image`);
+      if (allPresent && addOnly) {
+        this.announce(tags.length === 1 ? `${tags[0].Name} is already on this image` : `All ${tags.length} tags are already on this image`);
       } else if (allPresent) {
         await this._batchToggleTags(tags, 'remove');
       } else {
@@ -1022,11 +1034,11 @@ export const quickTagPanelMethods = {
         if (missing.length > 0) {
           const ok = await this._batchToggleTags(missing, 'add');
           // Flow mode: only advance on a confirmed add, never on remove or failure.
-          if (ok && this.flowModeEnabled) this._advanceFlow(missing);
+          if (ok && this.flowModeEnabled && pending === this._pendingQuickSlots) this._advanceFlow(missing);
         }
       }
     } finally {
-      this._quickTagTogglingSlot = null;
+      pending.delete(key);
     }
   },
 
@@ -1509,7 +1521,7 @@ export const quickTagPanelMethods = {
         if (this.expandedSlotIndex !== index) return;
         const panel = document.querySelector('[data-quick-tag-panel]');
         revealInPanel(panel, document.getElementById(COLLECTION_DRAWER_ID),
-          panel?.querySelector(`[data-quick-slot="${index}"]`));
+          panel?.querySelector(`[data-quick-slot-tile="${index}"]`));
       });
     }
     const label = this.quickTagKeyLabel(index);
@@ -1534,7 +1546,9 @@ export const quickTagPanelMethods = {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const now = focusedElement();
         if (now && now !== document.body && document.contains(now)) return;
-        focusOn(document.querySelector(`[data-quick-tag-panel] [data-quick-slot="${index}"]`));
+        const panel = document.querySelector('[data-quick-tag-panel]');
+        const slot = panel?.querySelector(`[data-quick-slot="${index}"]`);
+        if (focusOn(slot)) revealInPanel(panel, slot);
       }));
     }
     if (announce) this.announce(`Closed slot ${this.quickTagKeyLabel(index)}`);
@@ -1548,6 +1562,11 @@ export const quickTagPanelMethods = {
     if (!this.isQuickTab()) return;
     if (this.expandedSlotIndex !== null) this.collapseExpanded({ announce: false, restoreFocus: false });
     this.editingSlotIndex = index;
+  },
+
+  focusSlotEditor(input) {
+    if (!input.isConnected || !focusOn(input)) return;
+    revealInPanel(input.closest('[data-quick-tag-panel]'), input.closest('[data-slot-editor]'));
   },
 
   // From the keyboard (Escape, Done), focus goes back to the control that opened the editor
@@ -1566,7 +1585,7 @@ export const quickTagPanelMethods = {
       const panel = document.querySelector('[data-quick-tag-panel]');
       const opener = panel?.querySelector(`[data-quick-slot-add="${index}"]`)
         ?? panel?.querySelector(`[data-quick-slot-empty="${index}"]`);
-      if (focusOn(opener)) opener.scrollIntoView({ block: 'nearest' });
+      if (focusOn(opener)) revealInPanel(panel, opener);
     }));
   },
 
@@ -1628,7 +1647,9 @@ export const quickTagPanelMethods = {
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
     // load-window snapshot of the previous image (finding #1, decision path).
     if (this.resourceDetails?.ID !== this.getCurrentItem()?.id) {
+      const pending = this._pendingQuickSlots;
       const ready = await this._ensureCurrentDetailsForDecision();
+      if (pending !== this._pendingQuickSlots) return;
       if (!ready) {
         this.announce('Image still loading — tag not changed');
         return;

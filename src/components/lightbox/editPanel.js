@@ -198,13 +198,12 @@ export const editPanelMethods = {
     // started before it, and only this second edge rejects it.
     this._detailsGen.set(resourceId, ++this._detailsSeq);
 
-    // A write that could not leave an authoritative cache entry dropped it instead, so the
-    // panel may still be showing the pre-write copy. Converge now, but only in that case:
-    // a write that did update the cache has already left resourceDetails correct, which
-    // keeps batch tagging from firing a request per toggle.
+    // A write normally updates both the cache and the visible details. After paging
+    // away and back mid-write, the navigation read was fenced out and only the
+    // cache was updated. Paint it now or the panel stays on "Loading tags…".
     if ((this.editPanelOpen || this.quickTagPanelOpen || this.versionPanelOpen) &&
         this.getCurrentItem()?.id === resourceId &&
-        !this.detailsCache.has(resourceId) &&
+        (!this.detailsCache.has(resourceId) || !this.displayDetails()) &&
         !this._detailsWrites.has(resourceId)) {
       this.fetchResourceDetails(resourceId, true);
     }
@@ -658,6 +657,8 @@ export const editPanelMethods = {
     // round-trip they offered A's suggestions as one-tap writes onto B. The request token
     // drops any response still in flight for the previous image.
     if (this.quickTagPanelOpen) {
+      // Detach pending quick-slot decisions and Flow advances from this visit.
+      this._pendingQuickSlots = new Set();
       ++this._suggestedReq;
       this.suggestedTagsLoading = false;
       this.suggestedTags = [];

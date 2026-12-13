@@ -1,0 +1,103 @@
+# Quick Tags in the lightbox
+
+Starting point is origin/master at `3bae22df123fee1f086bedce8936e095d7da668d`.
+The four goals apply to the lightbox's Edit Tags panel, including RECENT.
+Keep the existing settings format, endpoints, selector, batch writer and shortcuts.
+
+## Success criteria and decisions
+
+1. **Faster tagging.** Apply a collection in one click on its own **Add all**
+   button, with no drawer and one optimistic batch for just the missing tags.
+   Keep the tile face for opening or closing the individual choices. Show
+   progress on partial collections and a check plus **Added** at completion.
+   Keep the same button focused and aria-disabled at completion. A second
+   click can never remove tags. Removing all stays explicit in the drawer.
+   Preserve single-tag toggles, numeric and letter keys, Repeat, Undo and Flow.
+2. **More interactions.** Save a RECENT tag directly to the last QUICK tab
+   visited (initially Z). Preview the destination key and first empty digit on
+   the button and name the panel and tag for hover and assistive tech. Explain
+   the destination above the grid. A full panel says so and invites a tab change.
+   No swapping, overwriting, or image mutation. Use addTagToSlot so the tag
+   leaves RECENT and persists. Switch to the destination and mark and focus
+   the filled slot. Add previous/next buttons to Edit Tags for stepping through
+   the gallery without crossing the picture, with the current position and
+   the existing pagination and end conditions.
+3. **Easier with a mouse.** Keep the nav controls in the sticky header.
+   Use native buttons with distinct hover, press and visible focus treatments,
+   action names, keyboard activation and no new modifier or hover requirement.
+   Make edit and clear permanently visible targets at least 28px square, with
+   a separate band for the new actions at least 28px tall. Keep the centre
+   click and drag paths clear, including the 320px panel beside Info. Maintain
+   equal tile heights and border widths across states, legible truncated long
+   names with full titles, a non-colour selected cue, and no horizontal spill.
+   Keep the established dark stone, amber and green palette.
+4. **No scroll jank.** A stationary pointer over a slot or open drawer choice
+   must still hit it after adding/removing, undoing, a failed write, a slow
+   details or suggestions refresh, or paging between images with very different
+   tag counts (closed grid). Keep the search, applied pills and suggestions
+   together above the grid in a bounded area of constant height across loading,
+   retry and empty states. Give overflow a named, keyboard-accessible native
+   scroll area and a visible count, with normal wheel chaining to the panel.
+   This trades some empty space for stable targets. Keep errors readable and
+   dismissible within that budget. Contain overscroll at the panel, reserve
+   scrollbar space, and keep the panel name row height on RECENT. Reserve
+   checkmark space in the drawer so its labels do not rewrap on a toggle.
+   No animation fighting a wheel or focus. Opening a drawer makes at most
+   one minimum, panel-only scroll once laid out. Respect the sticky header,
+   keep the opening row visible if the drawer is tall, and show the focused
+   search in a tall slot editor. Focus without browser auto-scroll first.
+   Explicitly opening/closing a drawer changes layout, and collapsing can
+   clamp scroll to the new end. Preserve focus and never scroll the page.
+
+## Implementation and checks
+
+- [x] Reproduce moving targets against the base. Write Playwright tests with
+  seeded slots, two images, delayed responses and real pointer clicks. Compare
+  panel and page offsets and viewport coordinates (within 1 CSS pixel), sample
+  intermediate frames, and click again at unchanged coordinates. Exercise
+  actual wheel input after reveal, short and normal screens, and narrow widths.
+- [x] Implement in the lightbox template and quickTagPanel store. Use the
+  existing explicit add intent and captured slot tags. Guard pending operations
+  by image, session, tab and slot so independent presses still work. Abandon
+  deferred decisions on navigation or close. A late successful add may only
+  advance Flow once, from the image and session that initiated it, while the
+  panel remains open. Failures use the existing rollback, retry and error UI.
+  Keep RECENT's destination transient, guard settings hydration and check the
+  actual free position again when saving. Preserve drag/swap and focus return.
+- [x] Verify request count and IDs, optimistic and persisted state, no-op on
+  completion, failed POST and retry, Undo of just the delta, Flow, manual
+  navigation during a write, and promotion including reload and full panels.
+  Exercise keyboard parity and axe, inspect the rendered panel, and run the
+  existing drawer, shortcut, drag, focus, selector and stale data regressions.
+- [x] Build and run Vitest, CSS checks, tagged Go tests, browser and CLI tests
+  on ephemeral servers and Postgres checks. Record results here.
+
+## Review
+
+The independent plan evaluation scored each goal 9/10. On the base, clicking
+the same point after delayed suggestions arrived missed the intended slot.
+The regression now checks the hit target across paints and repeats the click
+without moving the mouse. The drawer test samples three consecutive frames
+and checks that a real wheel scroll still wins after the old animation window.
+
+Delaying responses also exposed two cases where the action needed to follow
+what the user saw. A single slot showing Add must never remove a tag when
+details arrive. Returning to an image during a save must show the saved tags
+without jumping ahead in Flow. Both are covered by browser tests.
+
+The tag overview reserves ten rem even when empty. Long lists scroll inside
+it. The full panel passed axe checks at 320px and 400px, including RECENT,
+an open drawer and a short-screen slot editor. The existing Browse Tags
+accessible name is preserved independently of the changing count.
+
+The build, CSS scan, 2,877 unit tests and tagged Go suite passed. The full
+SQLite browser and CLI run exposed the Browse Tags regression. Its failed
+test passed after the fix. All 632 selected SQLite cases, including all six
+that retried in the full run, passed with retries disabled. The Postgres run
+passed 618 browser and CLI cases and 13 focused checks on the final build.
+A standalone TypeScript check reported the same two
+existing errors in the server fixture and QueryPage for the new spec and
+an unchanged selector spec.
+
+Two independent full reviews of the same committed diff must clear P0 and P1
+before opening the PR.
