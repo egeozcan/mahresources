@@ -177,7 +177,7 @@ directory and the `PluginSource` row.
   prompt, approve, see v2 running; a no-new-permission update applies on one
   click. Axe scan of the manage page with an update pending.
 - [x] E2E CLI: install, check-updates, update (409 then confirmed), uninstall.
-- [ ] Postgres: Go api tests and E2E on Postgres.
+- [x] Postgres: Go api tests and E2E on Postgres.
 - [x] Docs updated; `./mr docs lint` and `check-examples` pass.
 
 ## Out of scope
@@ -205,4 +205,34 @@ Implemented as planned, with these differences and findings:
   to stderr through cobra's `cmd.Printf`; they now go to stdout.
 - `mr plugins list` prints `null` with no plugins installed. That predates
   this branch and is left alone.
+
+Five review rounds (pi, gpt-6.2-sol at high) until a round had no P0 or P1.
+What they changed beyond the plan:
+
+- Approval binds the commit and an `approval` token fingerprinting the delta
+  and commands shown; `mr plugin update` gained `--approval`.
+- The candidate's grants are recorded at check time and must match on every
+  later read, including in place after the swap (a plugin.lua can vary what
+  it declares, for example by reading its own path from an `error()` message).
+- The card's Enable button and the command confirmation form carry
+  fingerprints of what they displayed, so a page left open across an update
+  cannot grant permissions or commands it never showed.
+- Enable, disable and settings saves refuse while the same plugin updates,
+  and an update refuses while it is being enabled or disabled; a first
+  attempt with a global lock broke the manager's own overlap semantics.
+- Fetches are capped at 300 MB and 30,000 entries while they run, git runs in
+  its own process group, a subdirectory path may not cross a symlink, and
+  ls-remote runs outside any repository around the server.
+- The source row is written before the new version starts and restored first
+  on rollback; boot recovery uses it to settle an interrupted swap.
+
+Rejected, with reasons: a rollback restart making the updating admin the
+schedule owner (same as any admin enable); a candidate's top-level Lua
+exhausting memory during a check and a non-returning `init()` hanging an
+enable (the existing trust model for installed plugins; follow-ups).
+
+Final runs at cdb879f7: Go unit on SQLite and Postgres pass; E2E on SQLite
+3371 passed (the one CLI failure was this branch's spec edited mid-run, and it
+passes on rebuilt binaries); E2E on Postgres 3377 passed, 5 flaky, and one
+template-revisions failure that passes alone (27/27).
 
