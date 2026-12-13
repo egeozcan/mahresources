@@ -9,6 +9,8 @@ test.describe('Quick tag actions', () => {
   const tags: { ID: number, Name: string }[] = [];
   let categoryId: number, ownerId: number, first: number, second: number;
   const panelSelector = '[data-quick-tag-panel]';
+  const detailsFor = (id: number) => (url: URL) =>
+    url.pathname === '/resource.json' && url.searchParams.get('id') === String(id);
 
   test.beforeAll(async ({ apiClient }) => {
     categoryId = (await apiClient.createCategory(`Quick actions ${run}`)).ID;
@@ -142,7 +144,7 @@ test.describe('Quick tag actions', () => {
     await apiClient.addTagsToResources([first], [tags[1].ID]);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    await page.route(`**/resource.json?id=${first}`, async route => {
+    await page.route(detailsFor(first), async route => {
       await gate;
       await route.continue();
     });
@@ -202,7 +204,7 @@ test.describe('Quick tag actions', () => {
     const panel = await open(page);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    await page.route(`**/resource.json?id=${first}`, async route => {
+    await page.route(detailsFor(first), async route => {
       await gate;
       await route.continue();
     });
@@ -225,7 +227,7 @@ test.describe('Quick tag actions', () => {
     await panel.getByRole('button', { name: 'Next image' }).click();
     await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
     await apiClient.addTagsToResources([first], tags.slice(1, 5).map(t => t.ID));
-    await page.route(`**/resource.json?id=${first}`, route => route.fulfill({ status: 500 }), { times: 1 });
+    await page.route(detailsFor(first), route => route.fulfill({ status: 500 }), { times: 1 });
     await panel.getByRole('button', { name: 'Previous image', exact: true }).click();
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
     await expect(panel).toHaveAttribute('aria-busy', 'false');
@@ -312,7 +314,7 @@ test.describe('Quick tag actions', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     // Hold prefetch too, so no cached copy can settle the decision.
-    await page.route(`**/resource.json?id=${second}`, async route => {
+    await page.route(detailsFor(second), async route => {
       await gate;
       await route.continue();
     });
@@ -391,7 +393,7 @@ test.describe('Quick tag actions', () => {
   test('Repeat cannot start a write after Edit Tags has closed', async ({ page }) => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    await page.route(`**/resource.json?id=${first}`, async route => {
+    await page.route(detailsFor(first), async route => {
       await gate;
       await route.continue();
     });
