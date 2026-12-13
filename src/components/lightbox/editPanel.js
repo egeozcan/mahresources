@@ -487,7 +487,7 @@ export const editPanelMethods = {
     }
 
     try {
-      const { abort, ready } = abortableFetch(`/resource.json?id=${resourceId}`);
+      const { abort, ready } = abortableFetch(`/resource.json?id=${resourceId}&slots=lightbox`);
       this.detailsAborter = abort;
 
       const response = await ready;

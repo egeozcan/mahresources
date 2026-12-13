@@ -24,6 +24,14 @@ func (e *TranslateError) Error() string {
 type TranslateOptions struct {
 	ScopeGroupID uint // resolved scope group ID; 0 = no scope
 
+	// ResolveSubtree, when set, returns the IDs of the group subtree rooted at
+	// ScopeGroupID (root included) so the scope filter can name them inline
+	// beside the recursive CTE, whose row count the planner cannot see. The
+	// CTE still decides membership. ok=false adds no list (an error, or a
+	// subtree too large to inline). The translator never runs a query itself,
+	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
+	ResolveSubtree SubtreeResolver
+
 	// VisibleRootID is the root of the subtree a confined principal may see;
 	// 0 means the caller is not confined. ScopeGroupID limits the rows a
 	// query returns; this limits every row the query reaches through a join
@@ -121,9 +129,9 @@ func TranslateWithOptions(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.D
 		}
 	}
 
-	// Apply scope filter — inline recursive CTE, no separate query
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
-		result = ApplyScopeCTE(result, entityType, opts.ScopeGroupID)
+		result = applyScope(result, entityType, opts)
 	}
 
 	// Translate ORDER BY clauses
@@ -2231,9 +2239,9 @@ func TranslateGroupBy(q *Query, db *gorm.DB, opts TranslateOptions) (*GroupByRes
 		}
 	}
 
-	// Apply scope filter — inline recursive CTE, no separate query
+	// Apply scope filter: the recursive CTE, plus the resolved subtree inline
 	if opts.ScopeGroupID > 0 {
-		result = ApplyScopeCTE(result, entityType, opts.ScopeGroupID)
+		result = applyScope(result, entityType, opts)
 	}
 
 	if len(q.GroupBy.Aggregates) > 0 {
@@ -2270,7 +2278,7 @@ func BuildAggregatedGroupBy(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm
 		}
 	}
 	if opts.ScopeGroupID > 0 {
-		result = ApplyScopeCTE(result, entityType, opts.ScopeGroupID)
+		result = applyScope(result, entityType, opts)
 	}
 	return tc.buildAggregatedGroupByDB(result, q)
 }
