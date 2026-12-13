@@ -261,8 +261,11 @@ type PluginManager struct {
 	// cannot answer at all.
 	loading map[string]chan struct{} // pluginName -> closed when the load ends
 
-	// Discovery-phase data (immutable after construction).
+	// Discovery-phase data: what is on disk, loaded or not.
 	discovered     []DiscoveredPlugin
+	// discoveredMu guards discovered. The set was fixed at construction until
+	// plugins could be installed, updated and removed from git at run time.
+	discoveredMu sync.RWMutex
 	pluginSettings map[string]map[string]any // pluginName -> key -> value
 	enabling       sync.Map                  // pluginName -> struct{}, prevents concurrent EnablePlugin
 
@@ -383,7 +386,9 @@ func NewPluginManager(dir string) (*PluginManager, error) {
 	// Collect subdirectory names that contain plugin.lua, then sort.
 	var pluginDirs []string
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		// Dot directories are the git installer's staging and backup trees,
+		// which hold plugin.lua files that are not installed plugins.
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
 		entryPath := filepath.Join(dir, entry.Name(), "plugin.lua")
@@ -1998,24 +2003,28 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 
 // DiscoveredPlugins returns a copy of all discovered plugin metadata.
 func (pm *PluginManager) DiscoveredPlugins() []DiscoveredPlugin {
+	pm.discoveredMu.RLock()
+	defer pm.discoveredMu.RUnlock()
 	result := make([]DiscoveredPlugin, len(pm.discovered))
 	copy(result, pm.discovered)
 	return result
 }
 
-// GetDiscoveredPlugin returns a pointer to a discovered plugin by name,
-// or nil if not found. The discovered list is immutable after construction.
+// GetDiscoveredPlugin returns a copy of a discovered plugin by name, or nil if
+// not found.
 func (pm *PluginManager) GetDiscoveredPlugin(name string) *DiscoveredPlugin {
+	pm.discoveredMu.RLock()
+	defer pm.discoveredMu.RUnlock()
 	for i := range pm.discovered {
 		if pm.discovered[i].Name == name {
-			return &pm.discovered[i]
+			dp := pm.discovered[i]
+			return &dp
 		}
 	}
 	return nil
 }
 
 // EnablePlugin activates a discovered plugin by creating a Lua VM and calling init().
-// The discovered list is immutable after construction, so no lock is needed to read it.
 // loadPlugin handles its own locking for hook/injection/page/menu registration.
 func (pm *PluginManager) EnablePlugin(name string) error {
 	if pm.closed.Load() {
@@ -2037,14 +2046,7 @@ func (pm *PluginManager) EnablePlugin(name string) error {
 	}
 	pm.mu.RUnlock()
 
-	// Find in discovered (immutable after construction, no lock needed).
-	var dp *DiscoveredPlugin
-	for i := range pm.discovered {
-		if pm.discovered[i].Name == name {
-			dp = &pm.discovered[i]
-			break
-		}
-	}
+	dp := pm.GetDiscoveredPlugin(name)
 	if dp == nil {
 		return fmt.Errorf("plugin %q not found", name)
 	}

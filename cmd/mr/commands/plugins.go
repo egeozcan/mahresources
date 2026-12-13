@@ -20,12 +20,12 @@ import (
 //go:embed plugins_help/*.md
 var pluginsHelpFS embed.FS
 
-// NewPluginCmd returns the singular "plugin" command with enable/disable/scoped-access/settings/purge-data subcommands.
+// NewPluginCmd returns the singular "plugin" command: enable/disable/scoped-access/settings/purge-data, and install/check-updates/update/uninstall from git.
 func NewPluginCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin.md")
 	pluginCmd := &cobra.Command{
 		Use:         "plugin",
-		Short:       "Enable, disable, or configure a plugin",
+		Short:       "Enable, disable, configure, install or update a plugin",
 		Long:        help.Long,
 		Annotations: help.Annotations,
 	}
@@ -38,6 +38,10 @@ func NewPluginCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	pluginCmd.AddCommand(newPluginScheduleRunCmd(c, opts))
 	pluginCmd.AddCommand(newPluginSettingsCmd(c, opts))
 	pluginCmd.AddCommand(newPluginPurgeDataCmd(c, opts))
+	pluginCmd.AddCommand(newPluginInstallCmd(c, opts))
+	pluginCmd.AddCommand(newPluginCheckUpdatesCmd(c, opts))
+	pluginCmd.AddCommand(newPluginUpdateCmd(c, opts))
+	pluginCmd.AddCommand(newPluginUninstallCmd(c, opts))
 
 	return pluginCmd
 }
@@ -413,6 +417,216 @@ func newPluginPurgeDataCmd(c *client.Client, opts *output.Options) *cobra.Comman
 			return nil
 		},
 	}
+}
+
+func newPluginInstallCmd(c *client.Client, opts *output.Options) *cobra.Command {
+	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_install.md")
+	var ref, subdir string
+	cmd := &cobra.Command{
+		Use:         "install <repository-url>",
+		Short:       "Install a plugin from a git repository",
+		Long:        help.Long,
+		Example:     help.Example,
+		Annotations: help.Annotations,
+		Args:        cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			formData := url.Values{}
+			formData.Set("url", args[0])
+			formData.Set("ref", ref)
+			formData.Set("subdir", subdir)
+			var raw json.RawMessage
+			if err := c.PostForm("/v1/plugin/install", nil, formData, &raw); err != nil {
+				return err
+			}
+			if opts.JSON {
+				output.PrintSingle(*opts, nil, raw)
+				return nil
+			}
+			var res struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			}
+			_ = json.Unmarshal(raw, &res)
+			output.PrintMessage("Installed " + res.Name + " v" + res.Version + " (disabled). Enable it with: mr plugin enable " + res.Name)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&ref, "ref", "", "Branch, tag or full commit id (default: the repository's default branch)")
+	cmd.Flags().StringVar(&subdir, "subdir", "", "Folder of plugin.lua inside the repository (default: its root)")
+	return cmd
+}
+
+func newPluginCheckUpdatesCmd(c *client.Client, opts *output.Options) *cobra.Command {
+	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_check_updates.md")
+	return &cobra.Command{
+		Use:         "check-updates [name]",
+		Short:       "Check git-installed plugins for newer versions",
+		Long:        help.Long,
+		Example:     help.Example,
+		Annotations: help.Annotations,
+		Args:        cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			formData := url.Values{}
+			if len(args) == 1 {
+				formData.Set("name", args[0])
+			}
+			var raw json.RawMessage
+			if err := c.PostForm("/v1/plugin/check-updates", nil, formData, &raw); err != nil {
+				return err
+			}
+			if opts.JSON {
+				output.PrintSingle(*opts, nil, raw)
+				return nil
+			}
+			var res struct {
+				Plugins []struct {
+					Name            string `json:"name"`
+					UpdateAvailable bool   `json:"updateAvailable"`
+					Source          struct {
+						InstalledVersion string `json:"installedVersion"`
+						LastError        string `json:"lastError"`
+					} `json:"source"`
+					Candidate struct {
+						Version string `json:"version"`
+					} `json:"candidate"`
+				} `json:"plugins"`
+			}
+			_ = json.Unmarshal(raw, &res)
+			if len(res.Plugins) == 0 {
+				output.PrintMessage("No plugins were installed from git.")
+				return nil
+			}
+			for _, p := range res.Plugins {
+				switch {
+				case p.Source.LastError != "":
+					cmd.Printf("%s v%s: check failed: %s\n", p.Name, p.Source.InstalledVersion, p.Source.LastError)
+				case p.UpdateAvailable:
+					cmd.Printf("%s v%s: update available: v%s\n", p.Name, p.Source.InstalledVersion, p.Candidate.Version)
+				default:
+					cmd.Printf("%s v%s: up to date\n", p.Name, p.Source.InstalledVersion)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
+	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_update.md")
+	var commit string
+	var confirmPermissions, confirmCommands bool
+	cmd := &cobra.Command{
+		Use:         "update <name>",
+		Short:       "Apply the available update of a git-installed plugin",
+		Long:        help.Long,
+		Example:     help.Example,
+		Annotations: help.Annotations,
+		Args:        cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			formData := url.Values{}
+			formData.Set("name", args[0])
+			formData.Set("commit", commit)
+			if confirmPermissions {
+				formData.Set("confirm_permissions", "1")
+			}
+			if confirmCommands {
+				formData.Set("confirm_commands", "1")
+			}
+			var raw json.RawMessage
+			if err := c.PostForm("/v1/plugin/update", nil, formData, &raw); err != nil {
+				var apiErr *client.APIError
+				if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+					var refusal struct {
+						Commit           string `json:"commit"`
+						Version          string `json:"version"`
+						NeedsPermissions bool   `json:"requiresPermissionApproval"`
+						NeedsCommands    bool   `json:"requiresCommandConfirmation"`
+						NewPermissions   struct {
+							Description string `json:"description"`
+						} `json:"newPermissions"`
+						Commands []struct {
+							Name           string `json:"name"`
+							Argv           string `json:"argv"`
+							TimeoutSeconds int64  `json:"timeoutSeconds"`
+						} `json:"commands"`
+					}
+					if json.Unmarshal(apiErr.Body, &refusal) == nil && (refusal.NeedsPermissions || refusal.NeedsCommands) {
+						cmd.PrintErrf("v%s asks for more than was approved: %s\n", refusal.Version, refusal.NewPermissions.Description)
+						for _, command := range refusal.Commands {
+							cmd.PrintErrf("  command %s: %s (timeout %d seconds)\n", command.Name, command.Argv, command.TimeoutSeconds)
+						}
+						flags := " --confirm-permissions"
+						if !refusal.NeedsPermissions {
+							flags = ""
+						}
+						if refusal.NeedsCommands {
+							flags += " --confirm-commands"
+						}
+						cmd.PrintErrf("Review it, then re-run: mr plugin update %s --commit %s%s\n", args[0], refusal.Commit, flags)
+					}
+				}
+				return err
+			}
+			if opts.JSON {
+				output.PrintSingle(*opts, nil, raw)
+				return nil
+			}
+			var res struct {
+				Update struct {
+					Version  string `json:"version"`
+					Previous string `json:"previousVersion"`
+					Enabled  bool   `json:"enabled"`
+					Warning  string `json:"warning"`
+				} `json:"update"`
+			}
+			_ = json.Unmarshal(raw, &res)
+			state := "disabled"
+			if res.Update.Enabled {
+				state = "running"
+			}
+			output.PrintMessage("Updated " + args[0] + " from v" + res.Update.Previous + " to v" + res.Update.Version + " (" + state + ").")
+			if res.Update.Warning != "" {
+				cmd.PrintErrln("Warning: " + res.Update.Warning)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&commit, "commit", "", "Commit of the update you reviewed; required with --confirm-permissions or --confirm-commands")
+	cmd.Flags().BoolVar(&confirmPermissions, "confirm-permissions", false, "Approve the new permissions the update asks for")
+	cmd.Flags().BoolVar(&confirmCommands, "confirm-commands", false, "Acknowledge new or changed commands the update declares")
+	return cmd
+}
+
+func newPluginUninstallCmd(c *client.Client, opts *output.Options) *cobra.Command {
+	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_uninstall.md")
+	var purge bool
+	cmd := &cobra.Command{
+		Use:         "uninstall <name>",
+		Short:       "Uninstall a disabled git-installed plugin",
+		Long:        help.Long,
+		Example:     help.Example,
+		Annotations: help.Annotations,
+		Args:        cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			formData := url.Values{}
+			formData.Set("name", args[0])
+			if purge {
+				formData.Set("purge", "1")
+			}
+			var raw json.RawMessage
+			if err := c.PostForm("/v1/plugin/uninstall", nil, formData, &raw); err != nil {
+				return err
+			}
+			if opts.JSON {
+				output.PrintSingle(*opts, nil, raw)
+			} else {
+				output.PrintMessage("Plugin uninstalled.")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the plugin's settings, consent record and stored data")
+	return cmd
 }
 
 // NewPluginsCmd returns the plural "plugins" command with list subcommand.

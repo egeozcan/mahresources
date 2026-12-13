@@ -276,6 +276,8 @@ func main() {
 
 	// Plugin options
 	pluginPath := flag.String("plugin-path", getEnvOrDefault("PLUGIN_PATH", "./plugins"), "Path to plugin directory (env: PLUGIN_PATH)")
+	pluginGitSchemes := flag.String("plugin-git-schemes", getEnvOrDefault("PLUGIN_GIT_SCHEMES", "https"), "Comma-separated URL schemes plugins may be installed from with git: https, ssh, http, git, file (env: PLUGIN_GIT_SCHEMES)")
+	pluginUpdateInterval := flag.Duration("plugin-update-interval", parseDurationEnv("PLUGIN_UPDATE_INTERVAL", 24*time.Hour), "How often git-installed plugins are checked for updates; 0 disables the background check (env: PLUGIN_UPDATE_INTERVAL)")
 	pluginsDisabled := flag.Bool("plugins-disabled", os.Getenv("PLUGINS_DISABLED") == "1", "Disable all plugins (env: PLUGINS_DISABLED=1)")
 	pluginCommandPathEnv, pluginCommandPathEnvSet := os.LookupEnv("PLUGIN_COMMAND_PATH")
 	pluginCommandPathDefault := os.Getenv("PATH")
@@ -451,6 +453,8 @@ func main() {
 		HLSTempDir:                   *hlsTempDir,
 		PluginPath:                   *pluginPath,
 		PluginsDisabled:              *pluginsDisabled,
+		PluginGitSchemes:             strings.Split(*pluginGitSchemes, ","),
+		PluginUpdateInterval:         *pluginUpdateInterval,
 		HashWorkerEnabled:            !*hashWorkerDisabled,
 		HashWorkerCount:              *hashWorkerCount,
 		HashBatchSize:                *hashBatchSize,
@@ -1000,6 +1004,11 @@ func main() {
 	// construction; it is the same shape as the two worker queues above.
 	context.SetPluginScheduler(scheduler)
 
+	// Looks for newer versions of git-installed plugins. It only fetches and
+	// stages them; applying one is always the operator's click.
+	stopPluginUpdates := context.StartPluginUpdateChecker(cfg.PluginUpdateInterval)
+	defer stopPluginUpdates()
+
 	// Terminal job events for mah.on. Started here rather than in the context
 	// for the same reason the scheduler is: it owns a goroutine, so the place
 	// that can defer its Stop is the place that starts it. Stop is bounded, so a
@@ -1182,6 +1191,7 @@ func migrateModels(db *gorm.DB) error {
 		&models.NoteType{},
 		&models.LogEntry{},
 		&models.PluginState{},
+		&models.PluginSource{},
 		&models.PluginKV{},
 		&models.RuntimeSetting{},
 		&models.SavedMRQLQuery{},

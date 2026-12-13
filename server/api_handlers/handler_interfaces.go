@@ -296,3 +296,11 @@ type UserSettingsContext interface {
 	SetUserSetting(key string, value json.RawMessage) error
 	DeleteUserSetting(key string) error
 }
+
+// PluginSourceContext installs, checks, updates and uninstalls plugins from git.
+type PluginSourceContext interface {
+	InstallPluginFromGit(reqCtx context.Context, repoURL, ref, subdir string) (*models.PluginSource, error)
+	CheckPluginUpdates(reqCtx context.Context, name string) ([]models.PluginSource, error)
+	UpdatePlugin(reqCtx context.Context, name string, opts application_context.PluginUpdateOptions) (*application_context.PluginUpdateResult, error)
+	UninstallPlugin(name string, purge bool) error
+}

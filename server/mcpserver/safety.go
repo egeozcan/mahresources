@@ -120,6 +120,11 @@ var destructive = map[string]bool{
 	"purgePluginData":       true,
 	"setPluginScopedAccess": true,
 	"updatePluginSettings":  true,
+	// Installing puts code on the server; updating replaces the code of a
+	// plugin that may be running; uninstalling deletes it.
+	"installPluginFromGit": true,
+	"updatePlugin":         true,
+	"uninstallPlugin":      true,
 
 	// Jobs. A command can be "forget", which erases a job's stored inputs;
 	// the jobs package itself advertises it as destructive.
@@ -245,6 +250,8 @@ var mutating = map[string]bool{
 	"bulkRemoveTagsFromNotes": true,
 
 	"cancelPluginCommandRun": true, "cancelPluginScheduledDownload": true,
+	// Fetches and stages newer versions; applies nothing.
+	"checkPluginUpdates": true,
 
 	"createOrUpdateQuery": true, "editQueryDescription": true, "editQueryName": true,
 

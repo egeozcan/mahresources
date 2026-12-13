@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v4"
+	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/plugin_system"
 )
@@ -64,6 +65,22 @@ type pluginDisplay struct {
 	// ScheduledDownloads are one-shot deferred host downloads a plugin submitted.
 	// They are stored rows until the scheduler turns them into queue jobs.
 	ScheduledDownloads []scheduledDownloadDisplay
+
+	// Source is set for a plugin installed from git, and Update when a check
+	// found a newer version of it.
+	Source *models.PluginSource
+	Update *application_context.PluginUpdatePreview
+	// SourceLastChecked is Source.LastCheckedAt formatted, empty when never:
+	// the date filter does not take a pointer.
+	SourceLastChecked string
+}
+
+// pluginSourceLister is the optional capability this page uses to show git
+// sources and updates, kept optional for the same reason as scheduleLister.
+type pluginSourceLister interface {
+	PluginSources() (map[string]models.PluginSource, error)
+	PluginUpdatePreview(name string) *application_context.PluginUpdatePreview
+	PluginGitStatus() (available bool, schemes []string, reason string)
 }
 
 // scheduleRefRE is `<plugin>/<schedule>` in the grammars the two halves are
@@ -259,6 +276,18 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			}{s.Enabled, s.SettingsJSON, s.AllowScopedPrincipals}
 		}
 
+		sourceLister, _ := appCtx.(pluginSourceLister)
+		var sources map[string]models.PluginSource
+		if sourceLister != nil {
+			sources, _ = sourceLister.PluginSources()
+			available, schemes, reason := sourceLister.PluginGitStatus()
+			ctx["gitInstallShown"] = true
+			ctx["gitInstallAvailable"] = available
+			ctx["gitSchemes"] = strings.Join(schemes, ", ")
+			ctx["gitUnavailableReason"] = reason
+			ctx["gitSourceCount"] = len(sources)
+		}
+
 		var plugins []pluginDisplay
 		for _, dp := range discovered {
 			caps := dp.Manifest.Capabilities().Sorted()
@@ -281,6 +310,16 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 				Schedules:          buildScheduleDisplays(appCtx, pm, dp.Name),
 				ScheduledDownloads: buildScheduledDownloadDisplays(appCtx, dp.Name),
 			}
+			if src, ok := sources[dp.Name]; ok {
+				src := src
+				pd.Source = &src
+				if src.LastCheckedAt != nil {
+					pd.SourceLastChecked = src.LastCheckedAt.Format("2006-01-02 15:04")
+				}
+				if src.CandidateCommit != "" {
+					pd.Update = sourceLister.PluginUpdatePreview(dp.Name)
+				}
+			}
 			if s, ok := stateMap[dp.Name]; ok {
 				pd.Enabled = s.enabled
 				pd.AllowScopedPrincipals = s.allowScoped
@@ -292,6 +331,9 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 		}
 
 		ctx["plugins"] = plugins
+		// For the words of an update's new capabilities, the same ones the
+		// Access section uses.
+		ctx["capabilityLabels"] = plugin_system.CapabilityLabels
 		if confirmation := commandConfirmationPlugin(plugins, request.URL.Query().Get("confirm_commands")); confirmation != nil {
 			ctx["commandConfirmation"] = confirmation
 		}

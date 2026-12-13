@@ -203,6 +203,10 @@ func (ctx *MahresourcesContext) reconcileEnabledState(pluginName string) {
 
 type PluginEnableOptions struct {
 	ConfirmCommands bool
+	// forReload disables without refusing over enabled dependents, for an
+	// update that loads the new version straight after. Unexported: only the
+	// updater may stop a dependency under a running dependent.
+	forReload bool
 }
 
 // SetPluginCommandDispatcher is a narrow test seam. Production publication is
@@ -327,7 +331,11 @@ func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, e
 		// queued/running durable work untouched. Once the manager succeeds, no Lua
 		// call can create more work and the closed admission gate covers any
 		// replacement generation until the drain has completed.
-		if err := ctx.pluginManager.DisablePlugin(pluginName); err != nil {
+		disable := ctx.pluginManager.DisablePlugin
+		if opts.forReload {
+			disable = ctx.pluginManager.DisablePluginForReload
+		}
+		if err := disable(pluginName); err != nil {
 			// What the caller is told, only — the row is the reconcile's. A load in
 			// progress is never idempotent, and any still-enabled plugin means the
 			// manager refused rather than acted (including ErrDependencyInUse).

@@ -132,6 +132,12 @@ func TestPluginManagementEndpoints_AreAdminOnly(t *testing.T) {
 		{http.MethodPost, "/v1/plugin/settings?name=whatever"},
 		{http.MethodPost, "/v1/plugin/scopedAccess"},
 		{http.MethodPost, "/v1/plugin/purge-data"},
+		// Installing from git puts code on the server, and updating replaces
+		// the code of one that may be running.
+		{http.MethodPost, "/v1/plugin/install"},
+		{http.MethodPost, "/v1/plugin/check-updates"},
+		{http.MethodPost, "/v1/plugin/update"},
+		{http.MethodPost, "/v1/plugin/uninstall"},
 		// The one that runs plugin code rather than reading about it, which makes
 		// it the worst of these to leave off the list.
 		{http.MethodPost, "/v1/plugin/schedule/run"},

@@ -50,6 +50,19 @@ type pluginListItem struct {
 	// MinAppVersion is informational only: it is parsed and displayed, never
 	// enforced.
 	MinAppVersion string `json:"min_app_version,omitempty"`
+
+	// Source is where a git-installed plugin came from; absent for a plugin
+	// placed in the plugin directory by hand. Update is the newer version the
+	// last check found, with what it asks for beyond the stored consent.
+	Source *pluginSourceJSON `json:"source,omitempty"`
+	Update *pluginUpdateJSON `json:"update,omitempty"`
+}
+
+// pluginSourceReader is the optional capability the manage listing uses to
+// report git sources, kept optional so a context without it still lists.
+type pluginSourceReader interface {
+	PluginSources() (map[string]models.PluginSource, error)
+	PluginUpdatePreview(name string) *application_context.PluginUpdatePreview
 }
 
 // capabilityLabels maps each capability to its human sentence, skipping any
@@ -87,6 +100,12 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 			}{s.Enabled, s.SettingsJSON}
 		}
 
+		sourceReader, _ := ctx.(pluginSourceReader)
+		var sources map[string]models.PluginSource
+		if sourceReader != nil {
+			sources, _ = sourceReader.PluginSources()
+		}
+
 		var items []pluginListItem
 		for _, dp := range discovered {
 			caps := dp.Manifest.Capabilities().Sorted()
@@ -103,6 +122,12 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 				AllowPrivateHosts: dp.Manifest.AllowPrivateHosts,
 				Dependencies:      dp.Manifest.Dependencies,
 				MinAppVersion:     dp.Manifest.MinAppVersion,
+			}
+			if src, ok := sources[dp.Name]; ok {
+				item.Source = newPluginSourceJSON(src)
+				if src.CandidateCommit != "" {
+					item.Update = newPluginUpdateJSON(sourceReader.PluginUpdatePreview(dp.Name))
+				}
 			}
 			if s, ok := stateMap[dp.Name]; ok {
 				item.Enabled = s.enabled

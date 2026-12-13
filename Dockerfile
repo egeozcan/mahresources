@@ -21,7 +21,7 @@ RUN CGO_ENABLED=1 go build --tags 'json1 fts5' -o mahresources
 
 # Stage 3: Runtime
 FROM alpine:3.19
-RUN apk add --no-cache sqlite-libs ca-certificates
+RUN apk add --no-cache sqlite-libs ca-certificates git
 RUN addgroup -S mahres && adduser -S mahres -G mahres
 WORKDIR /app
 COPY --from=go-builder /app/mahresources .

@@ -211,7 +211,7 @@ func isSystemPath(path string) bool {
 	// registry. The cost of matching exactly is that a new management endpoint must
 	// be added here by hand, which /v1/plugin/schedules was not — see
 	// TestPluginManagementEndpoints_AreAdminOnly.
-	case "/v1/plugin/enable", "/v1/plugin/disable", "/v1/plugin/scopedAccess", "/v1/plugin/settings", "/v1/plugin/purge-data", "/v1/plugin/schedules", "/v1/plugin/schedule/run", "/v1/plugin/scheduled-downloads", "/v1/plugin/scheduled-downloads/cancel", "/v1/plugin/command-runs", "/v1/plugin/command-run", "/v1/plugin/command-run/cancel", "/v1/plugins/manage":
+	case "/v1/plugin/enable", "/v1/plugin/disable", "/v1/plugin/scopedAccess", "/v1/plugin/settings", "/v1/plugin/purge-data", "/v1/plugin/install", "/v1/plugin/check-updates", "/v1/plugin/update", "/v1/plugin/uninstall", "/v1/plugin/schedules", "/v1/plugin/schedule/run", "/v1/plugin/scheduled-downloads", "/v1/plugin/scheduled-downloads/cancel", "/v1/plugin/command-runs", "/v1/plugin/command-run", "/v1/plugin/command-run/cancel", "/v1/plugins/manage":
 		return true
 	// Registering a file already on the server's disk reads any path under the
 	// storage root, outside every subtree. AddLocalResource refuses it below

@@ -1,0 +1,473 @@
+package application_context
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"mahresources/models"
+	"mahresources/plugin_commands"
+	"mahresources/plugin_system"
+	"mahresources/plugingit"
+)
+
+// These drive the whole install/check/update chain against real repositories
+// on disk and a real plugin manager, because what matters is the combination:
+// files moved, the discovered set swapped, the VM reloaded, consent recorded.
+
+type gitPluginRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func newGitPluginRepo(t *testing.T) *gitPluginRepo {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	r := &gitPluginRepo{t: t, dir: t.TempDir()}
+	r.git("init", "--quiet", "-b", "main", ".")
+	return r
+}
+
+func (r *gitPluginRepo) git(args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// publish commits plugin.lua (at subdir, if given) and returns the commit.
+func (r *gitPluginRepo) publish(subdir, source string) string {
+	r.t.Helper()
+	dir := filepath.Join(r.dir, filepath.FromSlash(subdir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.lua"), []byte(source), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git("add", "-A")
+	r.git("commit", "--quiet", "-m", "release")
+	return r.git("rev-parse", "HEAD")
+}
+
+func gitPluginSource(name, version, caps, initBody string) string {
+	return `plugin = { name = "` + name + `", version = "` + version + `", api_version = 1, capabilities = {` + caps + `} }
+function init() ` + initBody + ` end
+`
+}
+
+func newGitSourceTestContext(t *testing.T) (*MahresourcesContext, string) {
+	t.Helper()
+	pluginDir := t.TempDir()
+	ctx := createTestContextWithPlugins(t, pluginDir)
+	if ctx.pluginManager == nil || ctx.pluginSources == nil {
+		t.Fatal("plugin manager not initialized")
+	}
+	t.Cleanup(ctx.pluginManager.Close)
+	ctx.pluginSources.git = plugingit.New([]string{"file"})
+
+	// A running command runtime, as in production: disabling a plugin revokes
+	// its durable command work through it.
+	if err := ctx.db.AutoMigrate(
+		&models.PluginSource{}, &models.PluginCommandRun{}, &models.PluginCommandRunOutput{},
+		&models.PluginCommandImport{}, &models.PluginCommandImportMap{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := plugin_commands.NewDispatcher(plugin_commands.Dependencies{
+		Store: ctx, Jobs: commandDisableJobs{}, Executor: commandDisableExecutor{},
+		Settings: commandDisableSettings{root: t.TempDir()},
+	})
+	if err := dispatcher.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx.SetPluginCommandDispatcher(dispatcher)
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = dispatcher.Stop(stopCtx)
+	})
+	return ctx, pluginDir
+}
+
+func runningVersion(ctx *MahresourcesContext, name string) string {
+	for _, p := range ctx.pluginManager.Plugins() {
+		if p.Name == name {
+			return p.Version
+		}
+	}
+	return ""
+}
+
+func storedGrants(t *testing.T, ctx *MahresourcesContext, name string) plugin_system.Grants {
+	t.Helper()
+	g, present, err := (&pluginConsentStore{ctx: ctx}).ConsentFor(name)
+	if err != nil || !present {
+		t.Fatalf("consent for %s: present=%v err=%v", name, present, err)
+	}
+	return g
+}
+
+func TestInstallPluginFromGitArrivesDisabled(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	commit := repo.publish("", gitPluginSource("gitplug", "1.0.0", `"kv"`, ""))
+
+	row, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.PluginName != "gitplug" || row.InstalledCommit != commit || row.TrackKind != plugingit.TrackBranch || row.Ref != "main" {
+		t.Fatalf("source row: %+v", row)
+	}
+	if ctx.pluginManager.GetDiscoveredPlugin("gitplug") == nil {
+		t.Fatal("installed plugin not discovered")
+	}
+	if ctx.pluginManager.IsEnabled("gitplug") {
+		t.Fatal("an installed plugin was enabled without the operator's consent")
+	}
+	state, err := ctx.GetPluginState("gitplug")
+	if err != nil || state.Enabled {
+		t.Fatalf("state: %+v %v", state, err)
+	}
+	if _, err := os.Stat(filepath.Join(pluginDir, "gitplug", "plugin.lua")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(pluginDir, "gitplug", ".git")); !os.IsNotExist(err) {
+		t.Fatal(".git left in the installed plugin")
+	}
+	if err := ctx.SetPluginEnabled("gitplug", true); err != nil {
+		t.Fatalf("enabling the installed plugin: %v", err)
+	}
+}
+
+func TestInstallPluginFromGitRefusesATakenName(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("dupe", "1.0.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	other := newGitPluginRepo(t)
+	other.publish("", gitPluginSource("dupe", "9.9.9", `"db:write"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), other.dir, "", ""); !errors.Is(err, plugin_system.ErrPluginNameTaken) {
+		t.Fatalf("a second plugin with a taken name was installed: %v", err)
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "dupe", "plugin.lua"))
+	if !strings.Contains(string(body), "1.0.0") {
+		t.Fatal("the existing plugin's files were replaced")
+	}
+}
+
+func TestInstallPluginFromGitSubdirectoryAndTag(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("plugins/inner", gitPluginSource("inner", "1.0.0", "", ""))
+	repo.git("tag", "v1.0.0")
+	repo.publish("plugins/inner", gitPluginSource("inner", "1.1.0", "", ""))
+	repo.git("tag", "v1.1.0")
+
+	row, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "v1.0.0", "plugins/inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.TrackKind != plugingit.TrackTag || row.InstalledVersion != "1.0.0" || row.Subdir != "plugins/inner" {
+		t.Fatalf("%+v", row)
+	}
+	rows, err := ctx.CheckPluginUpdates(context.Background(), "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].CandidateRef != "v1.1.0" || rows[0].CandidateVersion != "1.1.0" {
+		t.Fatalf("tag update not found: %+v", rows[0])
+	}
+	if ctx.PluginUpdateCount() != 1 {
+		t.Fatalf("update count = %d", ctx.PluginUpdateCount())
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "inner", PluginUpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := ctx.pluginSource("inner")
+	if src.Ref != "v1.1.0" || src.InstalledVersion != "1.1.0" || src.CandidateCommit != "" {
+		t.Fatalf("after update: %+v", src)
+	}
+	if ctx.PluginUpdateCount() != 0 {
+		t.Fatalf("update count after update = %d", ctx.PluginUpdateCount())
+	}
+}
+
+func TestUpdateOfAnEnabledPluginWithoutNewPermissionsGoesLive(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("live", "1.0.0", `"kv", "db:read"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("live", true); err != nil {
+		t.Fatal(err)
+	}
+	before := storedGrants(t, ctx, "live")
+
+	// Narrower: drops db:read. A narrowing never prompts.
+	c2 := repo.publish("", gitPluginSource("live", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := ctx.PluginUpdatePreview("live"); p == nil || p.Commit != c2 || p.NeedsPermissions || p.NeedsCommands {
+		t.Fatalf("preview: %+v", p)
+	}
+	res, err := ctx.UpdatePlugin(context.Background(), "live", PluginUpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Enabled || res.Version != "2.0.0" || res.Previous != "1.0.0" {
+		t.Fatalf("result: %+v", res)
+	}
+	if v := runningVersion(ctx, "live"); v != "2.0.0" {
+		t.Fatalf("running version = %q", v)
+	}
+	after := storedGrants(t, ctx, "live")
+	if len(after.Capabilities) >= len(before.Capabilities) {
+		t.Fatalf("consent was not re-recorded for the new version: before %v after %v", before.Capabilities, after.Capabilities)
+	}
+	if state, _ := ctx.GetPluginState("live"); !state.Enabled {
+		t.Fatal("the enabled column was left off after the update")
+	}
+}
+
+func TestUpdateAskingForNewPermissionsWaitsForApproval(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("wider", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("wider", true); err != nil {
+		t.Fatal(err)
+	}
+	c2 := repo.publish("", gitPluginSource("wider", "2.0.0", `"kv", "db:write"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "wider"); err != nil {
+		t.Fatal(err)
+	}
+
+	preview := ctx.PluginUpdatePreview("wider")
+	if preview == nil || !preview.NeedsPermissions || len(preview.Delta.NewCapabilities) == 0 {
+		t.Fatalf("preview does not show the new permissions: %+v", preview)
+	}
+
+	_, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{})
+	var consentErr *PluginUpdateConsentError
+	if !errors.As(err, &consentErr) || !consentErr.NeedsPermissions {
+		t.Fatalf("an update widening permissions was applied without approval: %v", err)
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "wider", "plugin.lua"))
+	if !strings.Contains(string(body), "1.0.0") || runningVersion(ctx, "wider") != "1.0.0" {
+		t.Fatal("a refused update changed the installed or running version")
+	}
+	for _, c := range storedGrants(t, ctx, "wider").Capabilities {
+		if c == "db:write" {
+			t.Fatal("a refused update widened the consent record")
+		}
+	}
+
+	// An approval must name the version it was given for.
+	if _, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
+		t.Fatalf("an approval without the reviewed commit was accepted: %v", err)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true, Commit: strings.Repeat("0", 40)}); !errors.Is(err, ErrPluginUpdateCandidateChanged) {
+		t.Fatalf("an approval of another commit was accepted: %v", err)
+	}
+
+	res, err := ctx.UpdatePlugin(context.Background(), "wider", PluginUpdateOptions{ConfirmPermissions: true, Commit: c2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Enabled || runningVersion(ctx, "wider") != "2.0.0" {
+		t.Fatalf("approved update not live: %+v", res)
+	}
+	found := false
+	for _, c := range storedGrants(t, ctx, "wider").Capabilities {
+		found = found || c == "db:write"
+	}
+	if !found {
+		t.Fatal("the approved permission was not recorded")
+	}
+}
+
+func TestUpdateOfADisabledPluginOnlySwapsFiles(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("idle", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("idle", "2.0.0", `"kv", "db:write"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "idle"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ctx.UpdatePlugin(context.Background(), "idle", PluginUpdateOptions{})
+	if err != nil {
+		t.Fatalf("updating a disabled plugin asked for approval: %v", err)
+	}
+	if res.Enabled || ctx.pluginManager.IsEnabled("idle") {
+		t.Fatal("updating a disabled plugin enabled it")
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "idle", "plugin.lua"))
+	if !strings.Contains(string(body), "2.0.0") {
+		t.Fatal("files not swapped")
+	}
+	if ctx.pluginManager.GetDiscoveredPlugin("idle").Version != "2.0.0" {
+		t.Fatal("discovered entry not replaced")
+	}
+}
+
+func TestUpdateWhoseNewVersionFailsToLoadRollsBack(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	c1 := repo.publish("", gitPluginSource("fragile", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("fragile", true); err != nil {
+		t.Fatal(err)
+	}
+	grantsBefore := consentTestState(t, ctx, "fragile").GrantsJSON
+
+	repo.publish("", gitPluginSource("fragile", "2.0.0", `"kv"`, `error("broken release")`))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "fragile"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ctx.UpdatePlugin(context.Background(), "fragile", PluginUpdateOptions{})
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
+		t.Fatalf("a broken update was not reported as rolled back: %v", err)
+	}
+	if v := runningVersion(ctx, "fragile"); v != "1.0.0" {
+		t.Fatalf("running version after rollback = %q", v)
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "fragile", "plugin.lua"))
+	if !strings.Contains(string(body), "1.0.0") {
+		t.Fatal("files not restored")
+	}
+	if got := consentTestState(t, ctx, "fragile").GrantsJSON; got != grantsBefore {
+		t.Fatalf("consent not restored: %s vs %s", got, grantsBefore)
+	}
+	src, _ := ctx.pluginSource("fragile")
+	if src.InstalledCommit != c1 || src.CandidateCommit == "" {
+		t.Fatalf("source after rollback: %+v", src)
+	}
+	if state, _ := ctx.GetPluginState("fragile"); !state.Enabled {
+		t.Fatal("the plugin was left disabled after the rollback")
+	}
+	// Still offered, and retrying fails the same way rather than wedging.
+	if p := ctx.PluginUpdatePreview("fragile"); p == nil || p.Error != "" {
+		t.Fatalf("candidate not kept after rollback: %+v", p)
+	}
+}
+
+func TestUpdateThatRenamesThePluginIsNotOffered(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("original", "1.0.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("renamed", "2.0.0", "", ""))
+	rows, err := ctx.CheckPluginUpdates(context.Background(), "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].CandidateCommit != "" || !strings.Contains(rows[0].LastError, "renamed") {
+		t.Fatalf("a renamed plugin was offered as an update: %+v", rows[0])
+	}
+}
+
+func TestUpdateRestartPicksTheNewVersion(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("durable", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("durable", true); err != nil {
+		t.Fatal(err)
+	}
+	c2 := repo.publish("", gitPluginSource("durable", "2.0.0", `"kv", "db:read"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "durable", PluginUpdateOptions{ConfirmPermissions: true, Commit: c2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fresh manager over the same directory and database is a restart. The
+	// consent recorded by the update must cover what is now on disk.
+	pm, err := plugin_system.NewPluginManager(pluginDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pm.Close)
+	pm.SetConsentStore(&pluginConsentStore{ctx: ctx})
+	if err := pm.EnablePlugin("durable"); err != nil {
+		t.Fatalf("the updated plugin did not load after a restart: %v", err)
+	}
+	for _, p := range pm.Plugins() {
+		if p.Name == "durable" && p.Version != "2.0.0" {
+			t.Fatalf("restart loaded %q", p.Version)
+		}
+	}
+}
+
+func TestUninstallRefusesAnEnabledPluginAndRemovesFiles(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("gone", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("gone", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("gone", false); !errors.Is(err, plugin_system.ErrPluginStillEnabled) {
+		t.Fatalf("an enabled plugin was uninstalled: %v", err)
+	}
+	if err := ctx.SetPluginEnabled("gone", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("gone", true); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.pluginManager.GetDiscoveredPlugin("gone") != nil {
+		t.Fatal("still discovered")
+	}
+	if _, err := os.Stat(filepath.Join(pluginDir, "gone")); !os.IsNotExist(err) {
+		t.Fatal("files left behind")
+	}
+	var n int64
+	ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", "gone").Count(&n)
+	if n != 0 {
+		t.Fatal("purge left the state row")
+	}
+	if err := ctx.UninstallPlugin("gone", false); !errors.Is(err, ErrPluginSourceNotFound) {
+		t.Fatalf("second uninstall: %v", err)
+	}
+}
+
+func TestUninstallRefusesAHandPlacedPlugin(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	writeConsentTestPlugin(t, ctx.Config.PluginPath, "manual", gitPluginSource("manual", "1.0.0", "", ""))
+	if err := ctx.UninstallPlugin("manual", false); !errors.Is(err, ErrPluginSourceNotFound) {
+		t.Fatalf("a plugin not installed from git was uninstalled: %v", err)
+	}
+}

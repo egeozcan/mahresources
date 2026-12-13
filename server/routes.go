@@ -211,6 +211,8 @@ func wrapContextWithPlugins(appContext *application_context.MahresourcesContext,
 		actionAccess := auth.PluginActionAccessFor(request.Context(), appContext.PluginAllowsScopedPrincipals)
 
 		setPrincipalTemplateFields(appContext, request, ctx)
+		// An atomic read, so the menu badge costs no query per page.
+		ctx["pluginUpdateCount"] = appContext.PluginUpdateCount()
 		ctx["jobCenterCutoverEnabled"] = template_context_providers.JobCenterCutoverEnabled
 		if p := auth.PrincipalFromContext(request.Context()); p != nil && !p.SuperUser {
 			// An administrator's Jobs drawer lists their own Jobs unless they
@@ -1148,6 +1150,13 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/plugin/disable").HandlerFunc(api_handlers.GetPluginDisableHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/plugin/settings").HandlerFunc(api_handlers.GetPluginSettingsHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/plugin/purge-data").HandlerFunc(api_handlers.GetPluginPurgeDataHandler(appContext))
+	// Installing and updating from git. Update is request-scoped for the same
+	// reason enable is: reloading an enabled plugin enables it again, and the
+	// schedules it declares are recorded against the operator who did that.
+	router.Methods(http.MethodPost).Path("/v1/plugin/install").HandlerFunc(api_handlers.GetPluginInstallHandler(appContext))
+	router.Methods(http.MethodPost).Path("/v1/plugin/check-updates").HandlerFunc(api_handlers.GetPluginCheckUpdatesHandler(appContext))
+	router.Methods(http.MethodPost).Path("/v1/plugin/update").HandlerFunc(scopedAPI(appContext, api_handlers.GetPluginUpdateHandler))
+	router.Methods(http.MethodPost).Path("/v1/plugin/uninstall").HandlerFunc(api_handlers.GetPluginUninstallHandler(appContext))
 
 	// Plugin block render endpoint (must be before the catch-all). Request-scoped
 	// so a group-limited principal can only render blocks whose owning note is in

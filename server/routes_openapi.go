@@ -3670,6 +3670,64 @@ func registerPluginRoutes(r *openapi.Registry) {
 
 	r.Register(openapi.RouteInfo{
 		Method:      http.MethodPost,
+		Path:        "/v1/plugin/install",
+		OperationID: "installPluginFromGit",
+		Summary:     "Install a plugin from a git repository",
+		Description: "Administrator-only. Fetches the repository with the server's git, validates the plugin and adds it disabled; enabling it is a separate step. The URL scheme must be in -plugin-git-schemes (https by default) and may not carry credentials.",
+		Tags:        []string{"plugins"},
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "url", Type: "string", Required: true, Description: "Repository URL"},
+			{Name: "ref", Type: "string", Description: "Branch, tag or full commit id. Empty follows the default branch; a branch follows its head; a semver tag follows newer semver tags; a commit is pinned."},
+			{Name: "subdir", Type: "string", Description: "Directory of plugin.lua inside the repository; empty for its root"},
+		},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:      http.MethodPost,
+		Path:        "/v1/plugin/check-updates",
+		OperationID: "checkPluginUpdates",
+		Summary:     "Check git-installed plugins for newer versions",
+		Description: "Administrator-only. Fetches and stages newer versions so their permissions can be reviewed; applies nothing.",
+		Tags:        []string{"plugins"},
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "name", Type: "string", Description: "Check one plugin; empty checks every git-installed plugin"},
+		},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:      http.MethodPost,
+		Path:        "/v1/plugin/update",
+		OperationID: "updatePlugin",
+		Summary:     "Apply the available update of a git-installed plugin",
+		Description: "Administrator-only. An enabled plugin is reloaded on the new version. An update that asks for more than was consented to returns 409 with the new permissions until it is resent with confirm_permissions (and confirm_commands for new or changed commands) and the reviewed commit. If the new version fails to load, the previous one is restored.",
+		Tags:        []string{"plugins"},
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "name", Type: "string", Required: true, Description: "Plugin name"},
+			{Name: "commit", Type: "string", Description: "Commit of the reviewed update; required with either confirmation"},
+			{Name: "confirm_permissions", Type: "boolean", Description: "Approve the new permissions the update asks for"},
+			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge new or changed commands the update declares"},
+		},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:      http.MethodPost,
+		Path:        "/v1/plugin/uninstall",
+		OperationID: "uninstallPlugin",
+		Summary:     "Uninstall a disabled git-installed plugin",
+		Description: "Administrator-only. Removes the plugin's files and git source. Its settings and stored data stay unless purge is set.",
+		Tags:        []string{"plugins"},
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "name", Type: "string", Required: true, Description: "Plugin name"},
+			{Name: "purge", Type: "boolean", Description: "Also delete the plugin's settings, consent record and stored data"},
+		},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:      http.MethodPost,
 		Path:        "/v1/plugin/disable",
 		OperationID: "disablePlugin",
 		Summary:     "Disable a plugin",

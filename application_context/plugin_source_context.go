@@ -1,0 +1,815 @@
+package application_context
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gorm.io/gorm"
+
+	"mahresources/models"
+	"mahresources/plugin_system"
+	"mahresources/plugingit"
+)
+
+// Installing and updating plugins from git. The design, and why each step is
+// where it is, is in docs/architecture/plugin-git-sources.md.
+
+const (
+	pluginStagingDir  = ".mah-staging"
+	pluginPreviousDir = ".mah-previous"
+	// The first background check waits this long after boot, so a restart
+	// loop does not turn into a fetch loop.
+	pluginUpdateFirstCheck = 5 * time.Minute
+)
+
+// ErrPluginSourceNotFound is returned for a plugin that was not installed from
+// git.
+var ErrPluginSourceNotFound = errors.New("plugin was not installed from git")
+
+// ErrNoPluginUpdate is returned when an update is requested and no newer
+// version has been found.
+var ErrNoPluginUpdate = errors.New("no update is available for this plugin")
+
+// ErrPluginUpdateCandidateChanged is returned when an approval names a version
+// other than the one that would be installed, so it cannot cover it.
+var ErrPluginUpdateCandidateChanged = errors.New("the available update changed since it was reviewed; review it again")
+
+// PluginUpdateConsentError is returned when an update asks for more than the
+// operator consented to. Nothing has changed on disk when it is returned.
+type PluginUpdateConsentError struct {
+	Plugin    string
+	Candidate string
+	Version   string
+	Delta     plugin_system.GrantDelta
+	// NeedsPermissions is a widening other than commands; NeedsCommands is a
+	// new or changed command, which keeps its own acknowledgement.
+	NeedsPermissions bool
+	NeedsCommands    bool
+	Commands         []plugin_system.CommandDisplay
+}
+
+func (e *PluginUpdateConsentError) Error() string {
+	return fmt.Sprintf("the update of %s to %s asks for more than was consented to: %s",
+		e.Plugin, e.Version, e.Delta.Describe())
+}
+
+// PluginUpdateOptions carry the operator's approval of an update.
+type PluginUpdateOptions struct {
+	// Commit is the candidate the operator reviewed. Required with either
+	// confirmation, so an approval cannot carry over to a different version.
+	Commit             string
+	ConfirmPermissions bool
+	ConfirmCommands    bool
+}
+
+// PluginUpdateResult describes an applied update.
+type PluginUpdateResult struct {
+	Plugin   string `json:"name"`
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`
+	Enabled  bool   `json:"enabled"`
+	Warning  string `json:"warning,omitempty"`
+	Previous string `json:"previousVersion"`
+}
+
+// PluginUpdatePreview is what the manage page shows about an available update.
+type PluginUpdatePreview struct {
+	Commit           string
+	Ref              string
+	Version          string
+	Delta            plugin_system.GrantDelta
+	NeedsPermissions bool
+	NeedsCommands    bool
+	Commands         []plugin_system.CommandDisplay
+	// Error is set when the staged candidate cannot be read; the update can
+	// still be retried, which fetches it again.
+	Error string
+}
+
+type pluginSourceService struct {
+	root string
+	git  *plugingit.Client
+	// mu serializes every change to the plugin directory made here. These are
+	// rare operator actions, so one lock is simpler than one per plugin and
+	// costs nothing.
+	mu sync.Mutex
+	// updates is the number of sources with a candidate, for the menu badge.
+	updates atomic.Int64
+}
+
+func newPluginSourceService(root string, schemes []string) *pluginSourceService {
+	if len(schemes) == 0 {
+		schemes = []string{"https"}
+	}
+	return &pluginSourceService{root: root, git: plugingit.New(schemes)}
+}
+
+func (s *pluginSourceService) stagingRoot() string  { return filepath.Join(s.root, pluginStagingDir) }
+func (s *pluginSourceService) previousRoot() string { return filepath.Join(s.root, pluginPreviousDir) }
+
+func (s *pluginSourceService) candidateDir(name, commit string) string {
+	return filepath.Join(s.stagingRoot(), "candidate-"+name+"-"+commit)
+}
+
+func (s *pluginSourceService) tempDir(prefix string) (string, error) {
+	if err := os.MkdirAll(s.stagingRoot(), 0o755); err != nil {
+		return "", fmt.Errorf("the plugin directory is not writable: %w", err)
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.stagingRoot(), prefix+"-"+hex.EncodeToString(b[:])), nil
+}
+
+// removeCandidates deletes every staged candidate of one plugin.
+func (s *pluginSourceService) removeCandidates(name string) {
+	matches, _ := filepath.Glob(filepath.Join(s.stagingRoot(), "candidate-"+name+"-*"))
+	for _, m := range matches {
+		_ = os.RemoveAll(m)
+	}
+}
+
+// PluginGitStatus reports whether plugins can be installed from git here, and
+// the schemes that are allowed.
+func (ctx *MahresourcesContext) PluginGitStatus() (available bool, schemes []string, reason string) {
+	if ctx.pluginManager == nil || ctx.pluginSources == nil {
+		return false, nil, "plugins are disabled"
+	}
+	if err := ctx.pluginSources.git.Available(); err != nil {
+		return false, ctx.pluginSources.git.Schemes(), err.Error()
+	}
+	return true, ctx.pluginSources.git.Schemes(), ""
+}
+
+// PluginUpdateCount is the number of git-installed plugins with an update
+// available, as of the last check.
+func (ctx *MahresourcesContext) PluginUpdateCount() int {
+	if ctx.pluginSources == nil {
+		return 0
+	}
+	return int(ctx.pluginSources.updates.Load())
+}
+
+func (ctx *MahresourcesContext) refreshPluginUpdateCount() {
+	var n int64
+	if err := ctx.db.Model(&models.PluginSource{}).Where("candidate_commit <> ''").Count(&n).Error; err != nil {
+		return
+	}
+	ctx.pluginSources.updates.Store(n)
+}
+
+// PluginSources returns every git source, keyed by plugin name.
+func (ctx *MahresourcesContext) PluginSources() (map[string]models.PluginSource, error) {
+	var rows []models.PluginSource
+	if err := ctx.db.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]models.PluginSource, len(rows))
+	for _, r := range rows {
+		out[r.PluginName] = r
+	}
+	return out, nil
+}
+
+func (ctx *MahresourcesContext) pluginSource(name string) (*models.PluginSource, error) {
+	var row models.PluginSource
+	if err := ctx.db.Where("plugin_name = ?", name).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (ctx *MahresourcesContext) pluginSourcesReady() (*pluginSourceService, error) {
+	if ctx.pluginManager == nil || ctx.pluginSources == nil {
+		return nil, fmt.Errorf("plugin manager not initialized")
+	}
+	if err := ctx.pluginSources.git.Available(); err != nil {
+		return nil, err
+	}
+	return ctx.pluginSources, nil
+}
+
+// stage fetches target into a new directory under the staging root and
+// validates the plugin tree in it. It returns the plugin directory (the
+// subdirectory when one is set), the fetched commit and the plugin's header.
+// The caller owns the returned holder directory.
+func (ctx *MahresourcesContext) stagePluginTree(reqCtx context.Context, svc *pluginSourceService, repoURL, subdir string, target plugingit.Target) (holder, pluginDir, commit string, dp plugin_system.DiscoveredPlugin, err error) {
+	holder, err = svc.tempDir("fetch")
+	if err != nil {
+		return "", "", "", dp, err
+	}
+	fail := func(e error) (string, string, string, plugin_system.DiscoveredPlugin, error) {
+		_ = os.RemoveAll(holder)
+		return "", "", "", plugin_system.DiscoveredPlugin{}, e
+	}
+	if err := os.MkdirAll(holder, 0o755); err != nil {
+		return fail(err)
+	}
+	tree := filepath.Join(holder, "tree")
+	commit, err = svc.git.Fetch(reqCtx, repoURL, target, tree)
+	if err != nil {
+		return fail(err)
+	}
+	pluginDir = tree
+	if subdir != "" {
+		pluginDir = filepath.Join(tree, filepath.FromSlash(subdir))
+	}
+	if info, statErr := os.Lstat(pluginDir); statErr != nil || !info.IsDir() {
+		return fail(fmt.Errorf("the repository has no directory %q", subdir))
+	}
+	if err := plugingit.ValidateTree(pluginDir); err != nil {
+		return fail(err)
+	}
+	if _, statErr := os.Stat(filepath.Join(pluginDir, "plugin.lua")); statErr != nil {
+		where := "its root"
+		if subdir != "" {
+			where = subdir
+		}
+		return fail(fmt.Errorf("the repository has no plugin.lua at %s", where))
+	}
+	dp, err = ctx.pluginManager.InspectPluginDir(pluginDir)
+	if err != nil {
+		return fail(fmt.Errorf("the plugin cannot be read: %w", err))
+	}
+	return holder, pluginDir, commit, dp, nil
+}
+
+// InstallPluginFromGit fetches a plugin and adds it, disabled. Enabling it is a
+// separate step, and remains the consent gesture it always was.
+func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, repoURL, ref, subdir string) (*models.PluginSource, error) {
+	svc, err := ctx.pluginSourcesReady()
+	if err != nil {
+		return nil, err
+	}
+	repoURL = strings.TrimSpace(repoURL)
+	ref = strings.TrimSpace(ref)
+	if err := svc.git.ValidateURL(repoURL); err != nil {
+		return nil, err
+	}
+	if err := plugingit.ValidateRef(ref); err != nil {
+		return nil, err
+	}
+	subdir, err = plugingit.CleanSubdir(subdir)
+	if err != nil {
+		return nil, err
+	}
+
+	refs, err := svc.git.LsRemote(reqCtx, repoURL)
+	if err != nil {
+		return nil, err
+	}
+	target, err := plugingit.ResolveInstall(refs, ref)
+	if err != nil {
+		return nil, err
+	}
+	holder, pluginDir, commit, dp, err := ctx.stagePluginTree(reqCtx, svc, repoURL, subdir, target)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(holder)
+
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+
+	if ctx.pluginManager.GetDiscoveredPlugin(dp.Name) != nil {
+		return nil, fmt.Errorf("%w: %q", plugin_system.ErrPluginNameTaken, dp.Name)
+	}
+	final := filepath.Join(svc.root, dp.Name)
+	if _, err := os.Lstat(final); err == nil {
+		return nil, fmt.Errorf("the plugin directory already has an entry named %q", dp.Name)
+	}
+	var existing int64
+	if err := ctx.db.Model(&models.PluginSource{}).Where("plugin_name = ?", dp.Name).Count(&existing).Error; err != nil {
+		return nil, err
+	}
+	if existing > 0 {
+		return nil, fmt.Errorf("a git source for %q is already recorded", dp.Name)
+	}
+
+	if err := os.Rename(pluginDir, final); err != nil {
+		return nil, fmt.Errorf("moving the plugin into place: %w", err)
+	}
+	installed, err := ctx.pluginManager.InspectPluginDir(final)
+	if err == nil && installed.Name != dp.Name {
+		err = fmt.Errorf("the plugin changed its name while being installed")
+	}
+	if err == nil {
+		err = ctx.pluginManager.AddDiscoveredPlugin(installed)
+	}
+	if err != nil {
+		_ = os.RemoveAll(final)
+		return nil, err
+	}
+
+	row := models.PluginSource{
+		PluginName:       dp.Name,
+		RepoURL:          repoURL,
+		Ref:              target.Ref,
+		TrackKind:        target.Kind,
+		Subdir:           subdir,
+		InstalledCommit:  commit,
+		InstalledVersion: installed.Version,
+		InstalledAt:      time.Now(),
+	}
+	if _, err := ctx.EnsurePluginStates(); err == nil {
+		err = ctx.db.Create(&row).Error
+	}
+	if err != nil {
+		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
+		_ = os.RemoveAll(final)
+		return nil, fmt.Errorf("recording the plugin: %w", err)
+	}
+	ctx.Logger().Info("system", "plugin", nil, dp.Name, "plugin installed from git", map[string]interface{}{
+		"url": repoURL, "ref": target.Ref, "commit": commit, "version": installed.Version,
+	})
+	return &row, nil
+}
+
+// CheckPluginUpdates looks for a newer version of one plugin, or of every
+// git-installed plugin when name is empty. A newer version is fetched and
+// staged so its permissions can be shown before it is applied. Errors are
+// recorded on each source; the returned error is only for the whole run.
+func (ctx *MahresourcesContext) CheckPluginUpdates(reqCtx context.Context, name string) ([]models.PluginSource, error) {
+	svc, err := ctx.pluginSourcesReady()
+	if err != nil {
+		return nil, err
+	}
+	var rows []models.PluginSource
+	q := ctx.db.Order("plugin_name")
+	if name != "" {
+		q = q.Where("plugin_name = ?", name)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if name != "" && len(rows) == 0 {
+		return nil, fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
+	}
+	for i := range rows {
+		ctx.checkOnePluginSource(reqCtx, svc, &rows[i])
+	}
+	ctx.refreshPluginUpdateCount()
+	return rows, nil
+}
+
+func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) {
+	now := time.Now()
+	installedAtStart := row.InstalledCommit
+	candidate := plugingit.Target{}
+	var candidateVersion, stagedDir, holder string
+	keep := false
+
+	err := func() error {
+		refs, err := svc.git.LsRemote(reqCtx, row.RepoURL)
+		if err != nil {
+			return err
+		}
+		target, newer, err := plugingit.Latest(refs, row.TrackKind, row.Ref, row.InstalledCommit)
+		if err != nil || !newer {
+			return err
+		}
+		if target.Commit == row.CandidateCommit && dirExists(svc.candidateDir(row.PluginName, row.CandidateCommit)) {
+			keep = true
+			return nil
+		}
+		var pluginDir, commit string
+		var dp plugin_system.DiscoveredPlugin
+		holder, pluginDir, commit, dp, err = ctx.stagePluginTree(reqCtx, svc, row.RepoURL, row.Subdir, target)
+		if err != nil {
+			return err
+		}
+		if dp.Name != row.PluginName {
+			return fmt.Errorf("the newer version calls itself %q, not %q, so it is a different plugin and is not offered as an update", dp.Name, row.PluginName)
+		}
+		if commit == row.InstalledCommit {
+			// The branch moved back between the listing and the fetch.
+			return nil
+		}
+		candidate = plugingit.Target{Kind: target.Kind, Ref: target.Ref, Commit: commit}
+		candidateVersion = dp.Version
+		stagedDir = pluginDir
+		return nil
+	}()
+	if holder != "" {
+		defer os.RemoveAll(holder)
+	}
+
+	// Recorded under the lock, and only if no update was applied while this
+	// check was fetching: a stale result would offer the installed version.
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	var current models.PluginSource
+	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil || current.InstalledCommit != installedAtStart {
+		return
+	}
+	*row = current
+	row.LastCheckedAt = &now
+	row.LastError = ""
+	switch {
+	case err != nil:
+		row.LastError = err.Error()
+	case keep:
+	case candidate.Commit != "":
+		svc.removeCandidates(row.PluginName)
+		if renameErr := os.Rename(stagedDir, svc.candidateDir(row.PluginName, candidate.Commit)); renameErr != nil {
+			row.LastError = renameErr.Error()
+			break
+		}
+		row.CandidateCommit, row.CandidateRef, row.CandidateVersion = candidate.Commit, candidate.Ref, candidateVersion
+	default:
+		svc.removeCandidates(row.PluginName)
+		row.CandidateCommit, row.CandidateRef, row.CandidateVersion = "", "", ""
+	}
+	if dbErr := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
+		"last_checked_at":   row.LastCheckedAt,
+		"last_error":        row.LastError,
+		"candidate_commit":  row.CandidateCommit,
+		"candidate_ref":     row.CandidateRef,
+		"candidate_version": row.CandidateVersion,
+	}).Error; dbErr != nil {
+		log.Printf("[plugin] warning: recording the update check of %s: %v", row.PluginName, dbErr)
+	}
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+// stagedCandidate returns the staged tree of a source's candidate, fetching it
+// again when the staged copy is gone.
+func (ctx *MahresourcesContext) stagedCandidate(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) (string, plugin_system.DiscoveredPlugin, error) {
+	dir := svc.candidateDir(row.PluginName, row.CandidateCommit)
+	if !dirExists(dir) {
+		target := plugingit.Target{Kind: plugingit.TrackCommit, Ref: row.CandidateCommit, Commit: row.CandidateCommit}
+		holder, pluginDir, _, _, err := ctx.stagePluginTree(reqCtx, svc, row.RepoURL, row.Subdir, target)
+		if err != nil {
+			return "", plugin_system.DiscoveredPlugin{}, err
+		}
+		defer os.RemoveAll(holder)
+		if err := os.Rename(pluginDir, dir); err != nil {
+			return "", plugin_system.DiscoveredPlugin{}, err
+		}
+	}
+	// Read again every time: the staged tree is on disk, and what is applied is
+	// what is checked.
+	if err := plugingit.ValidateTree(dir); err != nil {
+		return "", plugin_system.DiscoveredPlugin{}, err
+	}
+	dp, err := ctx.pluginManager.InspectPluginDir(dir)
+	if err != nil {
+		return "", plugin_system.DiscoveredPlugin{}, err
+	}
+	if dp.Name != row.PluginName {
+		return "", plugin_system.DiscoveredPlugin{}, fmt.Errorf("the staged version calls itself %q, not %q", dp.Name, row.PluginName)
+	}
+	return dir, dp, nil
+}
+
+// pluginUpdateDelta compares a candidate against what the operator consented
+// to. A plugin with no record was grandfathered with what it declares now, so
+// the current manifest stands in for the record.
+func (ctx *MahresourcesContext) pluginUpdateDelta(name string, candidate plugin_system.Manifest) (plugin_system.GrantDelta, error) {
+	consented, present, err := (&pluginConsentStore{ctx: ctx}).ConsentFor(name)
+	if err != nil {
+		return plugin_system.GrantDelta{}, err
+	}
+	if !present {
+		current := ctx.pluginManager.GetDiscoveredPlugin(name)
+		if current == nil {
+			return plugin_system.GrantDelta{}, fmt.Errorf("plugin %q not found", name)
+		}
+		consented = plugin_system.GrantsFromManifest(current.Manifest)
+	}
+	return plugin_system.CompareGrants(consented, candidate), nil
+}
+
+func splitDelta(d plugin_system.GrantDelta) (permissions, commands bool) {
+	commands = len(d.ChangedCommands) > 0
+	rest := d
+	rest.ChangedCommands = nil
+	return !rest.Empty(), commands
+}
+
+// PluginUpdatePreview reads the staged candidate of a plugin and compares it
+// with the stored consent. It returns nil when no update is available. The
+// comparison is made whether or not the plugin is enabled: a disabled plugin
+// is updated without a prompt, and the page says what enabling will grant.
+func (ctx *MahresourcesContext) PluginUpdatePreview(name string) *PluginUpdatePreview {
+	if ctx.pluginSources == nil || ctx.pluginManager == nil {
+		return nil
+	}
+	row, err := ctx.pluginSource(name)
+	if err != nil || row.CandidateCommit == "" {
+		return nil
+	}
+	preview := &PluginUpdatePreview{Commit: row.CandidateCommit, Ref: row.CandidateRef, Version: row.CandidateVersion}
+	dir := ctx.pluginSources.candidateDir(name, row.CandidateCommit)
+	if !dirExists(dir) {
+		preview.Error = "the new version is no longer staged; updating fetches it again"
+		return preview
+	}
+	dp, err := ctx.pluginManager.InspectPluginDir(dir)
+	if err != nil {
+		preview.Error = err.Error()
+		return preview
+	}
+	delta, err := ctx.pluginUpdateDelta(name, dp.Manifest)
+	if err != nil {
+		preview.Error = err.Error()
+		return preview
+	}
+	preview.Delta = delta
+	preview.NeedsPermissions, preview.NeedsCommands = splitDelta(delta)
+	if preview.NeedsCommands {
+		preview.Commands = plugin_system.CommandDisplays(dp.Manifest)
+	}
+	return preview
+}
+
+// UpdatePlugin applies the available update of a git-installed plugin.
+//
+// A disabled plugin only has its files replaced. An enabled one is reloaded
+// on the new version, which records consent for what that version declares;
+// an update asking for more than the operator consented to is refused with a
+// PluginUpdateConsentError until opts approves it. If the new version fails to
+// load, the old files, consent and running version are restored.
+func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string, opts PluginUpdateOptions) (*PluginUpdateResult, error) {
+	svc, err := ctx.pluginSourcesReady()
+	if err != nil {
+		return nil, err
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+
+	row, err := ctx.pluginSource(name)
+	if err != nil {
+		return nil, err
+	}
+	if row.CandidateCommit == "" {
+		return nil, fmt.Errorf("%w: %q", ErrNoPluginUpdate, name)
+	}
+	// An approval is of one version. Without the commit it was given for, it
+	// could carry over to whatever the next check staged.
+	if (opts.Commit != "" || opts.ConfirmPermissions || opts.ConfirmCommands) && opts.Commit != row.CandidateCommit {
+		return nil, ErrPluginUpdateCandidateChanged
+	}
+	current := ctx.pluginManager.GetDiscoveredPlugin(name)
+	if current == nil {
+		return nil, fmt.Errorf("plugin %q not found", name)
+	}
+	oldDP := *current
+
+	candDir, candDP, err := ctx.stagedCandidate(reqCtx, svc, row)
+	if err != nil {
+		return nil, err
+	}
+
+	state, err := ctx.GetPluginState(name)
+	if err != nil {
+		return nil, err
+	}
+	wantEnabled := state.Enabled || ctx.pluginManager.IsEnabled(name)
+	running := ctx.pluginManager.IsEnabled(name)
+
+	confirmCommands := opts.ConfirmCommands
+	if wantEnabled {
+		delta, err := ctx.pluginUpdateDelta(name, candDP.Manifest)
+		if err != nil {
+			return nil, err
+		}
+		needsPermissions, needsCommands := splitDelta(delta)
+		if (needsPermissions && !opts.ConfirmPermissions) || (needsCommands && !opts.ConfirmCommands) {
+			e := &PluginUpdateConsentError{
+				Plugin: name, Candidate: row.CandidateCommit, Version: candDP.Version, Delta: delta,
+				NeedsPermissions: needsPermissions, NeedsCommands: needsCommands,
+			}
+			if needsCommands {
+				e.Commands = plugin_system.CommandDisplays(candDP.Manifest)
+			}
+			return nil, e
+		}
+		// Unchanged commands were acknowledged before; CompareGrants reports
+		// every command as changed when they were not.
+		if !needsCommands {
+			confirmCommands = true
+		}
+	}
+
+	// The new version's required settings may not be filled in yet. It is still
+	// installed, but left disabled: settings are declared by the version that is
+	// installed, so the operator can only fill them in after this.
+	var warning string
+	if wantEnabled {
+		settings, _ := ctx.loadPluginSettingsMap(name)
+		if missing := plugin_system.CheckRequiredSettings(candDP.Settings, settings); len(missing) > 0 {
+			warning = fmt.Sprintf("the new version needs settings that are not filled in (%s); it was installed and left disabled", strings.Join(missing, ", "))
+			wantEnabled = false
+		}
+	}
+
+	previousGrants := state.GrantsJSON
+	live := oldDP.Dir
+	backup := filepath.Join(svc.previousRoot(), name)
+	if err := os.MkdirAll(svc.previousRoot(), 0o755); err != nil {
+		return nil, err
+	}
+	_ = os.RemoveAll(backup)
+
+	// The old generation stops before its files move, so nothing it does in
+	// its last moments reads the new tree.
+	if running {
+		// An error after the VM is gone (a quarantined command runtime) has
+		// been logged by the disable and does not stop the update; only a
+		// version still running does.
+		if err := ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true}); err != nil && ctx.pluginManager.IsEnabled(name) {
+			return nil, fmt.Errorf("stopping the running version: %w", err)
+		}
+	}
+	restart := func() {
+		if !running {
+			return
+		}
+		if err := ctx.SetPluginEnabledWithOptions(name, true, PluginEnableOptions{ConfirmCommands: true}); err != nil {
+			ctx.Logger().Error("system", "plugin", nil, name, "could not restart the previous version after a failed update", map[string]interface{}{"error": err.Error()})
+		}
+		ctx.restoreGrants(name, previousGrants)
+	}
+
+	if err := os.Rename(live, backup); err != nil {
+		restart()
+		return nil, fmt.Errorf("moving the installed version aside: %w", err)
+	}
+	if err := os.Rename(candDir, live); err != nil {
+		_ = os.Rename(backup, live)
+		restart()
+		return nil, fmt.Errorf("moving the new version into place: %w", err)
+	}
+	newDP, err := ctx.pluginManager.InspectPluginDir(live)
+	if err == nil && newDP.Name != name {
+		err = fmt.Errorf("the new version calls itself %q", newDP.Name)
+	}
+	if err == nil {
+		err = ctx.pluginManager.ReplaceDiscoveredPlugin(newDP)
+	}
+
+	rollback := func(cause error) error {
+		if ctx.pluginManager.IsEnabled(name) {
+			_ = ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true})
+		}
+		// The failed version goes back to staging, so it stays reviewable and
+		// can be retried: a failed load is often fixed by a setting.
+		_ = os.RemoveAll(candDir)
+		_ = os.Rename(live, candDir)
+		if renameErr := os.Rename(backup, live); renameErr != nil {
+			ctx.Logger().Error("system", "plugin", nil, name, "could not restore the previous version after a failed update", map[string]interface{}{"error": renameErr.Error()})
+			return fmt.Errorf("the update failed (%v) and the previous version could not be restored: %w", cause, renameErr)
+		}
+		_ = ctx.pluginManager.ReplaceDiscoveredPlugin(oldDP)
+		ctx.restoreGrants(name, previousGrants)
+		restart()
+		ctx.Logger().Warning("system", "plugin", nil, name, "plugin update failed and was rolled back", map[string]interface{}{
+			"error": cause.Error(), "version": candDP.Version, "commit": row.CandidateCommit,
+		})
+		return fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause)
+	}
+	if err != nil {
+		return nil, rollback(err)
+	}
+
+	if wantEnabled {
+		if err := ctx.SetPluginEnabledWithOptions(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands}); err != nil {
+			return nil, rollback(err)
+		}
+	} else if state.Enabled {
+		// Left disabled for missing settings: settle the row to match.
+		_ = ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true})
+	}
+
+	if err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
+		"installed_commit":  row.CandidateCommit,
+		"installed_version": newDP.Version,
+		"installed_at":      time.Now(),
+		"ref":               row.CandidateRef,
+		"candidate_commit":  "",
+		"candidate_ref":     "",
+		"candidate_version": "",
+	}).Error; err != nil {
+		ctx.Logger().Error("system", "plugin", nil, name, "the update was applied but could not be recorded", map[string]interface{}{"error": err.Error()})
+	}
+	_ = os.RemoveAll(backup)
+	svc.removeCandidates(name)
+	ctx.refreshPluginUpdateCount()
+	ctx.Logger().Info("system", "plugin", nil, name, "plugin updated from git", map[string]interface{}{
+		"from": oldDP.Version, "to": newDP.Version, "commit": row.CandidateCommit,
+	})
+	return &PluginUpdateResult{
+		Plugin: name, Version: newDP.Version, Commit: row.CandidateCommit,
+		Enabled: ctx.pluginManager.IsEnabled(name), Warning: warning, Previous: oldDP.Version,
+	}, nil
+}
+
+// restoreGrants writes a consent record back verbatim, including an empty one.
+func (ctx *MahresourcesContext) restoreGrants(name, grants string) {
+	if err := ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", name).
+		Update("grants_json", grants).Error; err != nil {
+		ctx.Logger().Error("system", "plugin", nil, name, "could not restore the consent record after a failed update", map[string]interface{}{"error": err.Error()})
+	}
+}
+
+// UninstallPlugin removes a disabled git-installed plugin's files and source
+// record. purge also deletes its settings, consent and stored data; without it
+// they stay, and a reinstall under the same name finds them.
+func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
+	if ctx.pluginManager == nil || ctx.pluginSources == nil {
+		return fmt.Errorf("plugin manager not initialized")
+	}
+	svc := ctx.pluginSources
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+
+	row, err := ctx.pluginSource(name)
+	if err != nil {
+		return err
+	}
+	if state, err := ctx.GetPluginState(name); err == nil && state.Enabled {
+		return fmt.Errorf("%w: disable %q first", plugin_system.ErrPluginStillEnabled, name)
+	}
+	dir := filepath.Join(svc.root, name)
+	if dp := ctx.pluginManager.GetDiscoveredPlugin(name); dp != nil {
+		dir = dp.Dir
+		if err := ctx.pluginManager.RemoveDiscoveredPlugin(name); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("removing the plugin's files: %w", err)
+	}
+	svc.removeCandidates(name)
+	if err := ctx.db.Delete(&models.PluginSource{}, row.ID).Error; err != nil {
+		return err
+	}
+	if purge {
+		if err := ctx.PluginKVPurge(name); err != nil {
+			return err
+		}
+		if err := ctx.db.Where("plugin_name = ?", name).Delete(&models.PluginState{}).Error; err != nil {
+			return err
+		}
+	}
+	ctx.refreshPluginUpdateCount()
+	ctx.Logger().Info("system", "plugin", nil, name, "git-installed plugin uninstalled", map[string]interface{}{"purged": purge})
+	return nil
+}
+
+// StartPluginUpdateChecker runs CheckPluginUpdates for every source on an
+// interval, the first time a few minutes after boot. The returned function
+// stops it. A zero interval, no plugin manager or no git returns a no-op.
+func (ctx *MahresourcesContext) StartPluginUpdateChecker(interval time.Duration) func() {
+	if interval <= 0 || ctx.pluginSources == nil || ctx.pluginManager == nil {
+		return func() {}
+	}
+	ctx.refreshPluginUpdateCount()
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := pluginUpdateFirstCheck
+		if interval < wait {
+			wait = interval
+		}
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-timer.C:
+			}
+			if ctx.pluginSources.git.Available() == nil {
+				if _, err := ctx.CheckPluginUpdates(runCtx, ""); err != nil {
+					log.Printf("[plugin] warning: background update check failed: %v", err)
+				}
+			}
+			timer.Reset(interval)
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
