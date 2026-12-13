@@ -373,3 +373,35 @@ func TestLatestPicksDeterministicallyAmongTagsOfOneVersion(t *testing.T) {
 		t.Fatal("a tag naming the installed version was offered as newer")
 	}
 }
+
+func TestFetchFromASHA256Repository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	r := &testRepo{t: t, dir: t.TempDir()}
+	cmd := exec.Command("git", "init", "--quiet", "--object-format=sha256", "-b", "main", ".")
+	cmd.Dir = r.dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("this git cannot create SHA-256 repositories: %s", out)
+	}
+	commit := r.commit(map[string]string{"plugin.lua": "-- sha256"})
+	if len(commit) != 64 {
+		t.Fatalf("commit id %q is not SHA-256", commit)
+	}
+	refs, err := fileClient().LsRemote(context.Background(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := ResolveInstall(refs, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "o")
+	got, err := fileClient().Fetch(context.Background(), r.dir, target, dest)
+	if err != nil {
+		t.Fatalf("fetch from a SHA-256 repository: %v", err)
+	}
+	if got != commit {
+		t.Fatalf("fetched %s, want %s", got, commit)
+	}
+}

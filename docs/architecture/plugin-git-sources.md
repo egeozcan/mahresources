@@ -47,7 +47,8 @@ Every invocation:
   processes go with it; `WaitDelay` is 5 seconds, so anything that still holds
   git's output pipes cannot hold the call past the timeout.
 
-A fetch is `init` + `fetch --depth 1 --no-tags <url> <refs/heads/x | refs/tags/x | sha>`
+A fetch is `init` (with `--object-format=sha256` when the commit id is 64
+characters, so SHA-256 repositories fetch) + `fetch --depth 1 --no-tags <url> <refs/heads/x | refs/tags/x | sha>`
 + `checkout --detach FETCH_HEAD`, then `.git` is deleted. Fetching the full ref
 name means a branch and a tag of the same name cannot be confused, and
 `ResolveInstall` refuses that ambiguity outright.
@@ -83,8 +84,9 @@ HTTP), special files, more than 10,000 files or 100 MB.
   missing (stopped between the two renames), the backup goes back. With both
   present and the source row still offering a candidate (swapped but never
   recorded), the new tree goes back to staging and the backup into place, so
-  files and record agree. With both present and no candidate (recorded, only
-  the backup's removal lost), the backup is removed. On a first boot this runs
+  files and record agree. With both present and no candidate (recorded), the
+  backup is kept: the new version may not have started before the crash, and
+  the next update replaces the backup anyway. On a first boot this runs
   before the migrations; without a source row, a present directory is left as
   it is (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`,
   `TestAnUnrecordedSwapIsUndoneAtBoot`).
@@ -149,8 +151,8 @@ Under the service lock:
    consent on record, which can change between review and click; a token that
    no longer matches is refused with `ErrPluginUpdateCandidateChanged`
    (`TestAnApprovalDoesNotCoverALargerDeltaForTheSameCommit`).
-4. A new required setting with no value, counting the new version's own
-   defaults: the update is applied and the plugin left disabled with a
+4. A new required setting with no value, counting the stored values and the
+   new version's own defaults (not the old version's): the update is applied and the plugin left disabled with a
    warning, because settings can only be filled in for the version that is
    installed.
 5. The running version is stopped first (`setPluginEnabled(false)`
@@ -187,7 +189,8 @@ move, so nothing it does in its last moments reads the new tree.
 The row is written before the enable, and restored before the files during a
 rollback, so that whenever both trees are on disk the row tells boot recovery
 which one it describes: a row still offering the candidate means the swap was
-not recorded (undo it), no candidate means it was (keep it). A crash between
+not recorded (undo it), no candidate means it was (keep it, and keep the
+backup too). A crash between
 step 5 and step 8 leaves the plugin disabled in the database with files and
 record agreeing; it does not leave a widened consent.
 
@@ -234,7 +237,9 @@ can replace a disabled plugin's files while a confirmation page is open
 Refused unless the plugin has a `PluginSource` row and is disabled. It takes
 the same per-plugin marker as an update, so no enable starts between its checks
 and the removal of the files (`TestUninstallDuringAnEnableIsRefused`).
-`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. With `purge`, KV data and the
+`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. Uninstall also removes a backup the plugin left in `.mah-previous`, which boot
+recovery would otherwise put back as a plugin placed by hand
+(`TestUninstallRemovesALeftoverBackup`). With `purge`, KV data and the
 state row are deleted before the source row, so a failed purge leaves a
 git-installed plugin that a retry can finish. Settings, consent and KV data
 stay unless `purge` is set, so a reinstall under the same

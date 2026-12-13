@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -249,8 +250,9 @@ func (s *pluginSourceService) removeCandidates(name string) {
 //     finished but was never recorded, so the row describes the backup. The
 //     new tree goes back to staging and the backup back into place, so files
 //     and record agree;
-//   - both are present and the row has no candidate: the update was recorded,
-//     and only the backup's removal was lost. It is removed.
+//   - both are present and the row has no candidate: the update was recorded.
+//     The backup is kept: the new version may not have started before the
+//     crash, and the next update replaces the backup anyway.
 //
 // db may be nil or not yet migrated (this runs before the migrations on a
 // first boot); without a row, a present directory is left as it is.
@@ -272,7 +274,9 @@ func recoverInterruptedPluginUpdates(db *gorm.DB, root string) {
 				continue
 			}
 			if row.CandidateCommit == "" {
-				_ = os.RemoveAll(backup)
+				// Recorded, but the new version may never have started; the
+				// backup stays as the last working copy until the next update
+				// replaces it.
 				continue
 			}
 			unrecorded := filepath.Join(root, pluginStagingDir, "candidate-"+e.Name()+"-"+row.CandidateCommit)
@@ -485,7 +489,11 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		return nil, fmt.Errorf("recording the plugin: %w", err)
 	}
 	undo := func(cause error) (*models.PluginSource, error) {
-		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
+		// An enable can have started the plugin in the meantime; then its
+		// files and record stay, and only the error is reported.
+		if err := ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name); err != nil && ctx.pluginManager.GetDiscoveredPlugin(dp.Name) != nil {
+			return nil, cause
+		}
 		_ = os.RemoveAll(final)
 		_ = ctx.db.Delete(&models.PluginSource{}, row.ID).Error
 		return nil, cause
@@ -837,9 +845,13 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	// installed, so the operator can only fill them in after this.
 	var warning string
 	if wantEnabled {
-		// With the new version's defaults: a required setting it adds with a
-		// default of its own is not missing.
-		settings, _ := ctx.loadPluginSettingsMap(name)
+		// The stored values with the new version's defaults only: a required
+		// setting it adds with a default is not missing, and one the old version
+		// defaulted but the new one does not is.
+		settings := map[string]any{}
+		if state.SettingsJSON != "" {
+			_ = json.Unmarshal([]byte(state.SettingsJSON), &settings)
+		}
 		settings = plugin_system.ApplyDefaults(candDP.Settings, settings)
 		if missing := plugin_system.CheckRequiredSettings(candDP.Settings, settings); len(missing) > 0 {
 			warning = fmt.Sprintf("the new version needs settings that are not filled in (%s); it was installed and left disabled", strings.Join(missing, ", "))
@@ -917,8 +929,8 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	// The record is restored first, while both trees are still on disk: a crash
 	// after it leaves the backup beside the new tree with the candidate still
 	// offered, which boot recovery reads as an unrecorded swap and undoes.
-	restoreRow := func() {
-		if err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
+	restoreRow := func() error {
+		err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
 			"installed_commit":  row.InstalledCommit,
 			"installed_version": row.InstalledVersion,
 			"installed_at":      row.InstalledAt,
@@ -927,15 +939,17 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 			"candidate_ref":     row.CandidateRef,
 			"candidate_version": row.CandidateVersion,
 			"candidate_grants":  row.CandidateGrants,
-		}).Error; err != nil {
+		}).Error
+		if err != nil {
 			ctx.Logger().Error("system", "plugin", nil, name, "could not restore the git source record after a failed update", map[string]interface{}{"error": err.Error()})
 		}
+		return err
 	}
 	rollback := func(cause error) error {
 		if ctx.pluginManager.IsEnabled(name) {
 			_ = ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true})
 		}
-		restoreRow()
+		rowErr := restoreRow()
 		ctx.restoreGrants(name, previousGrants)
 		// The failed version goes back to staging, so it stays reviewable and
 		// can be retried: a failed load is often fixed by a setting.
@@ -951,7 +965,11 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		ctx.Logger().Warning("system", "plugin", nil, name, "plugin update failed and was rolled back", map[string]interface{}{
 			"error": cause.Error(), "version": candDP.Version, "commit": row.CandidateCommit,
 		})
-		return restartFailed(fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause), restartErr)
+		result := restartFailed(fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause), restartErr)
+		if rowErr != nil {
+			result = fmt.Errorf("%w; the git source record could not be restored and may describe the failed version: %v", result, rowErr)
+		}
+		return result
 	}
 	// Recorded before the new version starts. A crash from here on leaves the
 	// record describing the files on disk, and the consent still the previous
@@ -1049,6 +1067,11 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 		return fmt.Errorf("removing the plugin's files: %w", err)
 	}
 	svc.removeCandidates(name)
+	// A backup left by an interrupted update would otherwise be put back by
+	// boot recovery, bringing the plugin back as one placed by hand.
+	if err := os.RemoveAll(filepath.Join(svc.previousRoot(), name)); err != nil {
+		return fmt.Errorf("removing the plugin's backup: %w", err)
+	}
 	// The purge comes before the source row goes: a failed purge leaves the
 	// row, so a retry still finds a git-installed plugin to finish.
 	if purge {

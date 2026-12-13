@@ -488,8 +488,14 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 	default:
 		return "", fmt.Errorf("unknown track kind %q", target.Kind)
 	}
+	// A repository's object format shows in its commit ids; the local one
+	// must match it, or the fetch fails with mismatched algorithms.
+	initArgs := []string{"init", "--quiet"}
+	if len(target.Commit) == 64 {
+		initArgs = append(initArgs, "--object-format=sha256")
+	}
 	steps := [][]string{
-		{"init", "--quiet", "."},
+		append(initArgs, "."),
 		{"fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", repoURL, want},
 		{"checkout", "--quiet", "--detach", "FETCH_HEAD"},
 	}

@@ -1022,8 +1022,9 @@ func TestAnUnrecordedSwapIsUndoneAtBoot(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "recorded", "plugin.lua")); string(b) != "v2" {
 		t.Fatalf("a recorded update was undone: %q", b)
 	}
-	if dirExists(filepath.Join(root, pluginPreviousDir, "recorded")) {
-		t.Fatal("the backup of a recorded update was kept")
+	// Kept: the recorded version may never have started before the crash.
+	if !dirExists(filepath.Join(root, pluginPreviousDir, "recorded")) {
+		t.Fatal("the backup of a recorded update was removed at boot")
 	}
 }
 
@@ -1132,5 +1133,56 @@ function init() end
 	}
 	if !res.Enabled || res.Warning != "" {
 		t.Fatalf("result: %+v", res)
+	}
+}
+
+// A setting the old version defaulted and the new one requires without a
+// default is missing: the update installs and leaves the plugin disabled
+// rather than failing to start and rolling back.
+func TestARequiredSettingTheOldVersionDefaultedIsMissing(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", `plugin = { name = "olddefault", version = "1.0.0", api_version = 1, capabilities = {"kv"},
+  settings = {{ name = "mode", type = "string", label = "Mode", default = "fast" }} }
+function init() end
+`)
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("olddefault", true); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", `plugin = { name = "olddefault", version = "2.0.0", api_version = 1, capabilities = {"kv"},
+  settings = {{ name = "mode", type = "string", label = "Mode", required = true }} }
+function init() end
+`)
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "olddefault"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ctx.UpdatePlugin(context.Background(), "olddefault", PluginUpdateOptions{})
+	if err != nil {
+		t.Fatalf("the update failed instead of installing disabled: %v", err)
+	}
+	if res.Enabled || !strings.Contains(res.Warning, "Mode") || res.Version != "2.0.0" {
+		t.Fatalf("result: %+v", res)
+	}
+}
+
+func TestUninstallRemovesALeftoverBackup(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("leftover", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(pluginDir, pluginPreviousDir, "leftover")
+	if err := os.MkdirAll(backup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("leftover", false); err != nil {
+		t.Fatal(err)
+	}
+	if dirExists(backup) {
+		t.Fatal("a backup survived uninstall; boot recovery would bring the plugin back")
 	}
 }
