@@ -169,7 +169,7 @@ export const cropPanelMethods = {
     const writeGeneration = this._beginDetailsWrite(targetId);
     let data;
     try {
-      const response = await fetch(`/resource.json?id=${targetId}`, {
+      const response = await fetch(`/resource.json?id=${targetId}&slots=lightbox`, {
         headers: { 'Accept': 'application/json' },
       });
       if (!response.ok) {

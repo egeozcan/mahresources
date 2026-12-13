@@ -1,0 +1,106 @@
+package api_tests
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"mahresources/models"
+)
+
+// The lightbox fetches /resource.json for the image on screen and, with a panel
+// open, for the next five too. Rendering every Custom* slot there ran the
+// category's DetailFooter, Header and Summary queries on each keypress although
+// the lightbox shows only CustomLightbox (or CustomSidebar when that is empty).
+// slots=lightbox renders just what the lightbox shows.
+
+func getResourceJSON(t *testing.T, tc *TestContext, url string) map[string]any {
+	t.Helper()
+	rr := doReq(tc, http.MethodGet, url, map[string]string{"Accept": "application/json"}, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("%s: %d %s", url, rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func resourceCategoryOf(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	res, _ := body["resource"].(map[string]any)
+	rc, _ := res["resourceCategory"].(map[string]any)
+	if rc == nil {
+		t.Fatalf("no resource.resourceCategory in %v", body)
+	}
+	return rc
+}
+
+func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) {
+	tc := SetupTestEnv(t)
+	rc := &models.ResourceCategory{
+		Name:               "lightbox-slots",
+		CustomLightbox:     `<p>lb [property path="Name"]</p>[lazy]<i>lazy-lb-marker</i>[/lazy]`,
+		CustomSidebar:      `<p>sidebar [property path="Name"]</p>`,
+		CustomDetailFooter: `<p>footer [property path="Name"]</p>`,
+		CustomHeader:       `<p>header [property path="Name"]</p>`,
+		CustomSummary:      `<p>summary [property path="Name"]</p>`,
+		CustomCSS:          `.lb-slot-css { color: red; }`,
+	}
+	mkSim(t, tc, rc)
+	r := &models.Resource{Name: "lbslot-res", ResourceCategoryId: rc.ID, Hash: "h-lbslot", Location: "lbslot.jpg"}
+	mkSim(t, tc, r)
+
+	// Without the parameter every slot renders, [lazy] inline, as before.
+	full := resourceCategoryOf(t, getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d", r.ID)))
+	if got := full["CustomDetailFooter"]; got != "<p>footer lbslot-res</p>" {
+		t.Errorf("default response CustomDetailFooter = %q", got)
+	}
+	if got, _ := full["CustomLightbox"].(string); !strings.Contains(got, "lazy-lb-marker") {
+		t.Errorf("default response renders [lazy] inline: %q", got)
+	}
+
+	body := getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d&slots=lightbox", r.ID))
+	lb := resourceCategoryOf(t, body)
+	got, _ := lb["CustomLightbox"].(string)
+	if !strings.Contains(got, "<p>lb lbslot-res</p>") {
+		t.Errorf("CustomLightbox not expanded: %q", got)
+	}
+	// [lazy] defers as it does on the display page: the lightbox panel hydrates
+	// <lazy-shortcode> through the same custom element.
+	if !strings.Contains(got, "<lazy-shortcode") || strings.Contains(got, "lazy-lb-marker") {
+		t.Errorf("[lazy] in the lightbox slot should defer: %q", got)
+	}
+	for _, slot := range []string{"CustomSidebar", "CustomDetailFooter", "CustomHeader", "CustomSummary"} {
+		if v := lb[slot]; v != "" {
+			t.Errorf("%s should be empty for slots=lightbox, got %q", slot, v)
+		}
+	}
+	if css, _ := lb["CustomCSS"].(string); !strings.Contains(css, ".lb-slot-css") {
+		t.Errorf("CustomCSS missing: %q", css)
+	}
+	// The response carries the resource once: mainEntity duplicated it.
+	for _, key := range []string{"mainEntity", "seriesSiblings"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("slots=lightbox should not send %s", key)
+		}
+	}
+	if _, ok := body["versions"]; !ok {
+		t.Errorf("slots=lightbox must keep versions, which the version panel reads")
+	}
+
+	// With no CustomLightbox the sidebar is what the lightbox shows.
+	if err := tc.DB.Model(rc).Update("custom_lightbox", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	lb = resourceCategoryOf(t, getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d&slots=lightbox", r.ID)))
+	if got := lb["CustomSidebar"]; got != "<p>sidebar lbslot-res</p>" {
+		t.Errorf("CustomSidebar fallback = %q", got)
+	}
+	if v := lb["CustomDetailFooter"]; v != "" {
+		t.Errorf("CustomDetailFooter should be empty, got %q", v)
+	}
+}

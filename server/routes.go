@@ -253,7 +253,7 @@ func wrapContextWithPlugins(appContext *application_context.MahresourcesContext,
 		if pm == nil {
 			if strings.HasSuffix(request.URL.Path, ".json") ||
 				strings.Contains(request.Header.Get("Accept"), constants.JSON) {
-				processShortcodesForJSON(ctx, nil, appContext, request.Context())
+				processShortcodesForJSON(ctx, nil, appContext, request.Context(), jsonSlotsFor(request))
 			}
 			return ctx
 		}
@@ -318,7 +318,7 @@ func wrapContextWithPlugins(appContext *application_context.MahresourcesContext,
 		// pongo2 template (and its {% process_shortcodes %} tag) won't execute.
 		if strings.HasSuffix(request.URL.Path, ".json") ||
 			strings.Contains(request.Header.Get("Accept"), constants.JSON) {
-			processShortcodesForJSON(ctx, pm, appContext, request.Context())
+			processShortcodesForJSON(ctx, pm, appContext, request.Context(), jsonSlotsFor(request))
 		}
 
 		return ctx
@@ -395,15 +395,57 @@ func resolveEntityScope(appCtx *application_context.MahresourcesContext, entityT
 // third is processed per table row against the carrier's field, not the entity's
 // category. This hook only ever has a single entity in hand, so any of the three
 // would be bound differently here than at the surface that renders it.
+// jsonSlots names which Custom* slots a JSON detail response renders.
+type jsonSlots int
+
+const (
+	// jsonSlotsAll renders every slot, for a generic JSON consumer.
+	jsonSlotsAll jsonSlots = iota
+	// jsonSlotsLightbox renders only the slots the lightbox panel shows, asked
+	// for with ?slots=lightbox. The lightbox fetches a resource for every image
+	// it steps to and prefetches the next five, so every slot it does not show
+	// (DetailFooter, Header, Summary, ...) would run its queries for nothing.
+	jsonSlotsLightbox
+)
+
+func jsonSlotsFor(request *http.Request) jsonSlots {
+	if request.URL.Query().Get("slots") == "lightbox" {
+		return jsonSlotsLightbox
+	}
+	return jsonSlotsAll
+}
+
+// renderLightboxSlots expands the one slot the lightbox panel shows, by its own
+// rule (templates/partials/lightbox.tpl): CustomLightbox when set, otherwise
+// CustomSidebar. Every other slot is emptied rather than left as raw template
+// text, which a JSON consumer could mistake for rendered output.
+func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaShortcodeContext, processSlot func(string, shortcodes.MetaShortcodeContext) string) {
+	if rc.CustomLightbox != "" {
+		rc.CustomLightbox = processSlot(rc.CustomLightbox, metaCtx)
+		rc.CustomSidebar = ""
+	} else {
+		rc.CustomSidebar = processSlot(rc.CustomSidebar, metaCtx)
+	}
+	rc.CustomHeader = ""
+	rc.CustomSummary = ""
+	rc.CustomAvatar = ""
+	rc.CustomDetailFooter = ""
+	rc.CustomHoverCard = ""
+	rc.CustomPanelSummary = ""
+	rc.CustomPreview = ""
+}
+
 // processShortcodesForJSON processes shortcode markup in Custom* fields of
 // entity categories/types so that JSON API consumers (e.g., the lightbox)
 // receive expanded HTML instead of raw [meta ...] shortcode text.
 // Only called for JSON responses — HTML responses use the process_shortcodes template tag.
-func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManager, appCtx *application_context.MahresourcesContext, reqCtx context.Context) {
+func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManager, appCtx *application_context.MahresourcesContext, reqCtx context.Context, slots jsonSlots) {
 	reqCtx = plugin_system.WithMRQLCache(reqCtx)
 	reqCtx = shortcodes.WithPartialResolver(reqCtx, template_filters.BuildPartialResolver(appCtx))
-	// [autorefresh] can be asked for again here, but [lazy]/[details] stay
-	// inline: no deferred signer is installed on this path.
+	// [autorefresh] can be asked for again here. [lazy]/[details] stay inline
+	// for a generic JSON consumer, which has nothing to hydrate a placeholder
+	// with; the lightbox does (its panel mounts <lazy-shortcode> and
+	// <details-shortcode> like a display page), so it gets them deferred.
 	if appCtx != nil {
 		// One query budget and render-data cache across every slot of the
 		// response, as the process_shortcodes tag gives an HTML page; without
@@ -411,7 +453,11 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
 		reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
 		reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
-		reqCtx = shortcodes.WithRefreshSigner(reqCtx, template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey()))
+		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
+		reqCtx = shortcodes.WithRefreshSigner(reqCtx, seal)
+		if slots == jsonSlotsLightbox {
+			reqCtx = shortcodes.WithDeferredSigner(reqCtx, seal)
+		}
 	}
 	mainEntity := ctx["mainEntity"]
 	entityType, _ := ctx["mainEntityType"].(string)
@@ -470,6 +516,16 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, r)
+			if slots == jsonSlotsLightbox {
+				renderLightboxSlots(r.ResourceCategory, metaCtx, processSlot)
+				r.ResourceCategory.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
+				// The lightbox reads data.resource and data.versions only.
+				// mainEntity is the same resource serialized a second time, and
+				// seriesSiblings carries each sibling's whole category.
+				delete(ctx, "mainEntity")
+				delete(ctx, "seriesSiblings")
+				return
+			}
 			r.ResourceCategory.CustomHeader = processSlot(r.ResourceCategory.CustomHeader, metaCtx)
 			r.ResourceCategory.CustomSidebar = processSlot(r.ResourceCategory.CustomSidebar, metaCtx)
 			r.ResourceCategory.CustomSummary = processSlot(r.ResourceCategory.CustomSummary, metaCtx)

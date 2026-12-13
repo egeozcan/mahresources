@@ -491,7 +491,7 @@ export const navigationMethods = {
       this._detailsInFlight.add(item.id);
       const generation = this._detailsGeneration(item.id);
       const session = this._session;
-      const { ready } = abortableFetch(`/resource.json?id=${item.id}`);
+      const { ready } = abortableFetch(`/resource.json?id=${item.id}&slots=lightbox`);
       ready
         .then(response => (response.ok ? response.json() : null))
         .then(data => {

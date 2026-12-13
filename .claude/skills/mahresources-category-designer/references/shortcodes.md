@@ -231,7 +231,7 @@ Both are block shortcodes that **defer server-side rendering** of their body to 
 - `[lazy]...[/lazy]` -- renders when the block scrolls into view. Reach for it in `CustomSummary` (per-card slots on list pages) so an entity-scoped `[mrql]` runs only for cards the user actually sees.
 - `[details summary="..." open="true|false"]...[/details]` -- a keyboard/screen-reader-accessible disclosure that renders its body the first time it is opened.
 
-Deferral applies only on the main display pages; on share pages, the live preview, and the carrier slots (`CustomListHeader`, `CustomListFooter`) the body renders inline (and `[details]` stays a plain collapsible `<details>`). Requires JavaScript; the deferred body renders against the entity, so an `[item]` from an enclosing `[each]` is not visible inside it.
+Deferral applies on the main display pages and in the lightbox's info panel (`CustomLightbox`, or `CustomSidebar` as its fallback); on share pages, the live preview, and the carrier slots (`CustomListHeader`, `CustomListFooter`) the body renders inline (and `[details]` stays a plain collapsible `<details>`). Requires JavaScript; the deferred body renders against the entity, so an `[item]` from an enclosing `[each]` is not visible inside it.
 
 ```
 [lazy][mrql query='type = "resource"' format="list"][/lazy]
