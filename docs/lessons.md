@@ -2295,3 +2295,11 @@ identification, while unconditional tile mocks hid the 403. Model required
 request headers in integration tests and assert that sensitive URL paths and
 query parameters are excluded. Keep necessary policy overrides on the specific
 external resource rather than relaxing privacy for the whole page.
+
+## Let the selector adapter control suggestion lists
+
+Use `popover="manual"`. In both lightbox tag searches, focus showed cached
+results, the browser dismissed the auto popover on `pointerup` over the input,
+and the search response reopened it. In Playwright, record `beforetoggle` events,
+wait for cached results between `mouse.down()` and `mouse.up()`, and assert the
+list never closed before fresh results arrived.

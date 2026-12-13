@@ -710,8 +710,8 @@
 
                         {% include "/partials/form/entityBrowseButton.tpl" %}
                         </div>
-                        <!-- Tag search results dropdown (popover) -->
-                        <div x-ref="dropdown" popover
+                        {# The selector owns both tag lists. Auto dismissal on mouseup would undo the open on focus. #}
+                        <div x-ref="dropdown" popover="manual"
                              id="lightbox-tag-listbox"
                              class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
                              role="listbox">
@@ -1335,7 +1335,7 @@
                                 >
                                 {% include "/partials/form/entityBrowseButton.tpl" %}
                                 </div>
-                                <div x-ref="dropdown" popover
+                                <div x-ref="dropdown" popover="manual"
                                      id="quick-tag-slot-listbox"
                                      class="bg-stone-800 border border-stone-700 rounded-md shadow-lg max-h-48 overflow-y-auto"
                                      role="listbox">

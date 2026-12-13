@@ -72,6 +72,16 @@ Keep the existing settings format, endpoints, selector, batch writer and shortcu
 - [x] Build and run Vitest, CSS checks, tagged Go tests, browser and CLI tests
   on ephemeral servers and Postgres checks. Record results here.
 
+## Follow-up on the Add tag dropdown
+
+- [x] Reproduce the recording by clicking back into a slot search that has
+  already shown suggestions. Track visibility through mouse release and
+  refresh, including a press held until the search has finished.
+- [x] Cover both lightbox tag searches with real mouse input. One click must
+  open the list once and leave it usable. Leaving the field must dismiss it.
+- [x] Use the shared selector's manual popover mode. Verify the original
+  click sequence, mouse selection, focus, Escape and the running demo.
+
 ## Review
 
 The independent plan evaluation scored each goal 9/10. On the base, clicking
@@ -131,3 +141,10 @@ All 29 focused checks passed, including Undo and Flow after those failures.
 
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.
+
+The dropdown regression tests caught an open, close and second open in both
+fields. The browser dismissed the list on pointer release while the input
+still had focus. If the search had already finished, the list stayed closed.
+With the selector controlling dismissal, both tests passed three times each
+and the original three-click replay showed no missing frames. The seeded
+server picked up both template changes without a restart.

@@ -456,6 +456,37 @@ test.describe('Quick tag actions', () => {
     expect((await apiClient.getResource(first)).Tags?.map(t => t.ID)).toEqual([tags[0].ID]);
   });
 
+  for (const field of ['slot', 'image']) {
+    test(`clicking back into the ${field} tag search keeps suggestions open through mouse release`, async ({ page }) => {
+      const panel = await open(page);
+      if (field === 'slot') await panel.locator('[data-quick-slot-add="6"]').click();
+      const editor = panel.locator(field === 'slot' ? '[data-slot-editor]' : '[data-tag-overview]');
+      const input = editor.getByRole('combobox');
+      const list = editor.locator('[role="listbox"]');
+      await input.focus();
+      await expect(list).toBeVisible();
+      await input.blur();
+      await expect(list).toBeHidden();
+
+      // Focus can show the previous results before mouseup. A final visibility
+      // check alone would miss a dismissal followed by the search reopening it.
+      const transitions = await list.evaluateHandle(el => {
+        const states: string[] = [];
+        el.addEventListener('beforetoggle', event => states.push((event as ToggleEvent).newState));
+        return states;
+      });
+      await input.hover();
+      await page.mouse.down();
+      await expect(list).toBeVisible();
+      await page.mouse.up();
+      await expect(list.locator('[aria-selected="true"]')).toBeVisible();
+      expect(await transitions.jsonValue()).toEqual(['open']);
+      await expect(input).toBeFocused();
+      await input.press('Escape');
+      await expect(list).toBeHidden();
+    });
+  }
+
   test('320px panel has separate click targets, keyboard access and no horizontal spill', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 740 });
     const panel = await open(page);
