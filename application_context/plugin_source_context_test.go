@@ -601,8 +601,9 @@ func TestInstallReportsAFailureToRecordTheSource(t *testing.T) {
 }
 
 // An enable arriving while an update of the disabled plugin is under way must
-// not start the old version in the middle of the swap.
-func TestEnableDuringAnUpdateWaitsForIt(t *testing.T) {
+// not start the old version in the middle of the swap. It is refused, as the
+// manager refuses overlapping enables, rather than queued.
+func TestEnableDuringAnUpdateIsRefused(t *testing.T) {
 	ctx, _ := newGitSourceTestContext(t)
 	repo := newGitPluginRepo(t)
 	repo.publish("", gitPluginSource("racer", "1.0.0", `"kv"`, ""))
@@ -629,24 +630,59 @@ func TestEnableDuringAnUpdateWaitsForIt(t *testing.T) {
 		updated <- err
 	}()
 	<-paused
-	enabled := make(chan error, 1)
-	go func() { enabled <- ctx.SetPluginEnabled("racer", true) }()
-	select {
-	case err := <-enabled:
-		close(release)
-		<-updated
-		t.Fatalf("enable finished inside the update (err=%v)", err)
-	case <-time.After(300 * time.Millisecond):
-	}
+	enableErr := ctx.SetPluginEnabled("racer", true)
 	close(release)
 	if err := <-updated; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-enabled; err != nil {
+	if !errors.Is(enableErr, ErrPluginUpdateInProgress) {
+		t.Fatalf("an enable inside the update returned %v, want ErrPluginUpdateInProgress", enableErr)
+	}
+	if ctx.pluginManager.IsEnabled("racer") {
+		t.Fatal("the plugin was started during the update")
+	}
+	if err := ctx.SetPluginEnabled("racer", true); err != nil {
 		t.Fatal(err)
 	}
 	if v := runningVersion(ctx, "racer"); v != "2.0.0" {
 		t.Fatalf("running %q while 2.0.0 is installed", v)
+	}
+}
+
+// The other order: an update arriving while an enable of the plugin is still
+// loading is refused, and changes nothing on disk.
+func TestUpdateDuringAnEnableIsRefused(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	slow := `local x = 0
+    for i = 1, 500000000 do x = x + i end`
+	repo.publish("", gitPluginSource("loader", "1.0.0", `"kv"`, slow))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("loader", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "loader"); err != nil {
+		t.Fatal(err)
+	}
+
+	enabled := make(chan error, 1)
+	go func() { enabled <- ctx.SetPluginEnabled("loader", true) }()
+	if !awaitEnableInFlight(t, ctx, "loader", 5*time.Second) {
+		t.Fatal("never observed the enable in flight; raise the spin count")
+	}
+	_, updateErr := ctx.UpdatePlugin(context.Background(), "loader", PluginUpdateOptions{})
+	if err := <-enabled; err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(updateErr, ErrPluginStateChangeInProgress) {
+		t.Fatalf("an update inside the enable returned %v, want ErrPluginStateChangeInProgress", updateErr)
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "loader", "plugin.lua"))
+	if !strings.Contains(string(body), "1.0.0") {
+		t.Fatal("the refused update changed the installed files")
+	}
+	if v := runningVersion(ctx, "loader"); v != "1.0.0" {
+		t.Fatalf("running %q", v)
 	}
 }
 

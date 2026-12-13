@@ -240,20 +240,24 @@ func (ctx *MahresourcesContext) SetPluginEnabled(pluginName string, enabled bool
 	return ctx.SetPluginEnabledWithOptions(pluginName, enabled, PluginEnableOptions{})
 }
 
-// SetPluginEnabledWithOptions enables or disables a plugin. It waits for any
-// git install, update or uninstall in progress: an update reads the enabled
-// state, then swaps the plugin's files, and an enable between the two would
-// start the old version over files that are about to change.
+// SetPluginEnabledWithOptions enables or disables a plugin. It is refused with
+// ErrPluginUpdateInProgress while the plugin is being updated from git: an
+// update reads the enabled state, then swaps the plugin's files, and an enable
+// between the two would start the old version over files about to change.
+// Like the manager's own in-flight refusals, it refuses rather than waits.
 func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, enabled bool, opts PluginEnableOptions) error {
 	if ctx.pluginSources != nil {
-		ctx.pluginSources.mu.Lock()
-		defer ctx.pluginSources.mu.Unlock()
+		done, err := ctx.pluginSources.beginStateChange(pluginName)
+		if err != nil {
+			return fmt.Errorf("plugin %q: %w", pluginName, err)
+		}
+		defer done()
 	}
 	return ctx.setPluginEnabled(pluginName, enabled, opts)
 }
 
-// setPluginEnabled is SetPluginEnabledWithOptions for a caller that already
-// holds the plugin-source lock.
+// setPluginEnabled is SetPluginEnabledWithOptions without the update guard,
+// for the update itself.
 func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool, opts PluginEnableOptions) error {
 	if ctx.pluginManager == nil {
 		return fmt.Errorf("plugin manager not initialized")

@@ -102,10 +102,62 @@ type pluginSourceService struct {
 	git  *plugingit.Client
 	// mu serializes every change to the plugin directory made here. These are
 	// rare operator actions, so one lock is simpler than one per plugin and
-	// costs nothing.
+	// costs nothing. Enable and disable do not take it; see busyMu.
 	mu sync.Mutex
 	// updates is the number of sources with a candidate, for the menu badge.
 	updates atomic.Int64
+
+	// busyMu guards the per-plugin markers that keep an update and an enable
+	// or disable of the same plugin from overlapping. Either refuses while the
+	// other is in flight; neither waits, so plugins are never serialized
+	// against each other and concurrent enables keep the manager's semantics.
+	busyMu       sync.Mutex
+	stateChanges map[string]int
+	updating     map[string]bool
+}
+
+// ErrPluginUpdateInProgress is returned by an enable or disable of a plugin
+// that is being updated from git.
+var ErrPluginUpdateInProgress = errors.New("an update of this plugin is in progress; try again when it finishes")
+
+// ErrPluginStateChangeInProgress is returned by an update of a plugin that is
+// being enabled or disabled.
+var ErrPluginStateChangeInProgress = errors.New("an enable or disable of this plugin is in progress; try again when it finishes")
+
+func (s *pluginSourceService) beginStateChange(name string) (func(), error) {
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	if s.updating[name] {
+		return nil, ErrPluginUpdateInProgress
+	}
+	if s.stateChanges == nil {
+		s.stateChanges = map[string]int{}
+	}
+	s.stateChanges[name]++
+	return func() {
+		s.busyMu.Lock()
+		defer s.busyMu.Unlock()
+		if s.stateChanges[name]--; s.stateChanges[name] <= 0 {
+			delete(s.stateChanges, name)
+		}
+	}, nil
+}
+
+func (s *pluginSourceService) beginUpdate(name string) (func(), error) {
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	if s.stateChanges[name] > 0 {
+		return nil, ErrPluginStateChangeInProgress
+	}
+	if s.updating == nil {
+		s.updating = map[string]bool{}
+	}
+	s.updating[name] = true
+	return func() {
+		s.busyMu.Lock()
+		defer s.busyMu.Unlock()
+		delete(s.updating, name)
+	}, nil
 }
 
 func newPluginSourceService(root string, schemes []string) *pluginSourceService {
@@ -579,6 +631,16 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	// could carry over to whatever the next check staged.
 	if (opts.Commit != "" || opts.ConfirmPermissions || opts.ConfirmCommands) && opts.Commit != row.CandidateCommit {
 		return nil, ErrPluginUpdateCandidateChanged
+	}
+	done, err := svc.beginUpdate(name)
+	if err != nil {
+		return nil, fmt.Errorf("plugin %q: %w", name, err)
+	}
+	defer done()
+	// An enable started some other way (boot reconciliation) is visible only
+	// to the manager.
+	if ctx.pluginManager.EnableInFlight(name) {
+		return nil, fmt.Errorf("plugin %q: %w", name, ErrPluginStateChangeInProgress)
 	}
 	current := ctx.pluginManager.GetDiscoveredPlugin(name)
 	if current == nil {

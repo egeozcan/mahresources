@@ -94,6 +94,7 @@ func pluginSourceErrorStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, application_context.ErrNoPluginUpdate),
 		errors.Is(err, application_context.ErrPluginUpdateCandidateChanged),
+		errors.Is(err, application_context.ErrPluginStateChangeInProgress),
 		errors.Is(err, plugin_system.ErrPluginNameTaken),
 		errors.Is(err, plugin_system.ErrPluginStillEnabled):
 		return http.StatusConflict

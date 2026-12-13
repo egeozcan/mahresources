@@ -164,17 +164,23 @@ install.
 ## Concurrency
 
 One process-wide mutex in the service (`pluginSourceService.mu`) serializes
-install, update, uninstall, the final write of each check, and every enable and
-disable through `SetPluginEnabledWithOptions`. The last matters because an
-update reads whether the plugin is enabled, then swaps its files: an enable in
-between would start the old version over files about to change
-(`TestEnableDuringAnUpdateWaitsForIt`). The update itself calls the unexported
-`setPluginEnabled`, which does not take the lock. An update whose staged
-candidate is gone fetches it again while holding the lock, so enables wait for
-that fetch. These are rare
+install, update, uninstall and the final write of each check. These are rare
 operator actions; a lock per plugin would buy nothing. The network part of a
 check runs outside it. The service is a pointer on the context, so the per-call
 context clones share the lock and the update count.
+
+Enable and disable do not take that lock. An update reads whether the plugin
+is enabled, then swaps its files, and an enable in between would start the old
+version over files about to change. Per-plugin markers (`busyMu`) keep the two
+apart without serializing plugins against each other: an enable or disable
+through `SetPluginEnabledWithOptions` is refused with
+`ErrPluginUpdateInProgress` while that plugin is updating, and an update is
+refused with `ErrPluginStateChangeInProgress` (409) while an enable or disable
+of it is in flight, or while the manager reports an enable in flight
+(`TestEnableDuringAnUpdateIsRefused`, `TestUpdateDuringAnEnableIsRefused`).
+Like the manager's `ErrEnableInProgress` and `ErrLoadInProgress`, these refuse
+rather than wait. The update calls the unexported `setPluginEnabled`, which
+skips the markers.
 
 The menu badge reads `PluginUpdateCount`, an atomic refreshed after each check,
 update and uninstall, so no page render queries for it.
