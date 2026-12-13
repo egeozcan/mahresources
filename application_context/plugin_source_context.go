@@ -57,6 +57,9 @@ type PluginUpdateConsentError struct {
 	NeedsPermissions bool
 	NeedsCommands    bool
 	Commands         []plugin_system.CommandDisplay
+	// Approval identifies exactly what is asked for here; sending it back with
+	// the confirmations approves this and nothing else.
+	Approval string
 }
 
 func (e *PluginUpdateConsentError) Error() string {
@@ -71,6 +74,11 @@ type PluginUpdateOptions struct {
 	Commit             string
 	ConfirmPermissions bool
 	ConfirmCommands    bool
+	// Approval is the token the preview or the 409 gave for what it showed.
+	// Required with either confirmation: the commit alone does not pin what is
+	// asked for, which depends on the consent on record as well as the
+	// candidate, and both can change between review and click.
+	Approval string
 }
 
 // PluginUpdateResult describes an applied update.
@@ -92,9 +100,22 @@ type PluginUpdatePreview struct {
 	NeedsPermissions bool
 	NeedsCommands    bool
 	Commands         []plugin_system.CommandDisplay
+	// Approval is the token to send back with the confirmations.
+	Approval string
 	// Error is set when the staged candidate cannot be read; the update can
 	// still be retried, which fetches it again.
 	Error string
+}
+
+// updateApproval identifies what an update asks for: the candidate, the
+// widening against the consent on record, and the commands when they need
+// acknowledging. An approval carrying it covers that and only that.
+func updateApproval(commit string, delta plugin_system.GrantDelta, commands []plugin_system.CommandDisplay) string {
+	return plugin_system.ApprovalFingerprint(struct {
+		Commit   string
+		Delta    plugin_system.GrantDelta
+		Commands []plugin_system.CommandDisplay
+	}{commit, delta, commands})
 }
 
 type pluginSourceService struct {
@@ -219,12 +240,21 @@ func (s *pluginSourceService) removeCandidates(name string) {
 	}
 }
 
-// recoverInterruptedPluginUpdates puts back the previous version of any
-// plugin whose update stopped between moving it aside and moving the new one
-// in, so the next discovery finds it. It runs before discovery. A backup with
-// the plugin directory present is left alone: the swap finished, and the next
-// update removes the backup.
-func recoverInterruptedPluginUpdates(root string) {
+// recoverInterruptedPluginUpdates settles the plugin directory after an update
+// that stopped part way, before discovery reads it:
+//
+//   - the plugin's directory is missing: the update stopped between its two
+//     renames, so the previous version goes back;
+//   - both are present and the source row still offers the candidate: the swap
+//     finished but was never recorded, so the row describes the backup. The
+//     new tree goes back to staging and the backup back into place, so files
+//     and record agree;
+//   - both are present and the row has no candidate: the update was recorded,
+//     and only the backup's removal was lost. It is removed.
+//
+// db may be nil or not yet migrated (this runs before the migrations on a
+// first boot); without a row, a present directory is left as it is.
+func recoverInterruptedPluginUpdates(db *gorm.DB, root string) {
 	previous := filepath.Join(root, pluginPreviousDir)
 	entries, err := os.ReadDir(previous)
 	if err != nil {
@@ -235,10 +265,25 @@ func recoverInterruptedPluginUpdates(root string) {
 			continue
 		}
 		live := filepath.Join(root, e.Name())
+		backup := filepath.Join(previous, e.Name())
 		if _, err := os.Lstat(live); !os.IsNotExist(err) {
-			continue
+			var row models.PluginSource
+			if db == nil || db.Where("plugin_name = ?", e.Name()).First(&row).Error != nil {
+				continue
+			}
+			if row.CandidateCommit == "" {
+				_ = os.RemoveAll(backup)
+				continue
+			}
+			unrecorded := filepath.Join(root, pluginStagingDir, "candidate-"+e.Name()+"-"+row.CandidateCommit)
+			_ = os.MkdirAll(filepath.Dir(unrecorded), 0o755)
+			_ = os.RemoveAll(unrecorded)
+			if err := os.Rename(live, unrecorded); err != nil {
+				log.Printf("[plugin] warning: could not undo the unrecorded update of %s: %v", e.Name(), err)
+				continue
+			}
 		}
-		if err := os.Rename(filepath.Join(previous, e.Name()), live); err != nil {
+		if err := os.Rename(backup, live); err != nil {
 			log.Printf("[plugin] warning: could not restore %s after an interrupted update: %v", e.Name(), err)
 			continue
 		}
@@ -410,6 +455,13 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		return nil, fmt.Errorf("a git source for %q is already recorded", dp.Name)
 	}
 
+	// A state row can outlive its plugin (removed by hand without a purge).
+	// Left enabled, it would start this install at the next boot without the
+	// enable that is the consent step. Cleared before the files are in place,
+	// so a crash in between cannot leave the new plugin enabled.
+	if err := ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", dp.Name).Update("enabled", false).Error; err != nil {
+		return nil, fmt.Errorf("recording the plugin: %w", err)
+	}
 	if err := os.Rename(pluginDir, final); err != nil {
 		return nil, fmt.Errorf("moving the plugin into place: %w", err)
 	}
@@ -438,12 +490,7 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 	if _, err = ctx.EnsurePluginStates(); err == nil {
 		err = ctx.db.Create(&row).Error
 	}
-	// A state row can outlive its plugin (removed by hand without a purge).
-	// Kept enabled, it would start this install at the next boot without the
-	// enable that is the consent step.
-	if err == nil {
-		err = ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", dp.Name).Update("enabled", false).Error
-	}
+
 	if err != nil {
 		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
 		_ = os.RemoveAll(final)
@@ -684,6 +731,7 @@ func (ctx *MahresourcesContext) PluginUpdatePreview(name string) *PluginUpdatePr
 	if preview.NeedsCommands {
 		preview.Commands = plugin_system.CommandDisplays(dp.Manifest)
 	}
+	preview.Approval = updateApproval(row.CandidateCommit, delta, preview.Commands)
 	return preview
 }
 
@@ -752,15 +800,20 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 			return nil, err
 		}
 		needsPermissions, needsCommands := splitDelta(delta)
+		var commands []plugin_system.CommandDisplay
+		if needsCommands {
+			commands = plugin_system.CommandDisplays(candDP.Manifest)
+		}
+		approval := updateApproval(row.CandidateCommit, delta, commands)
 		if (needsPermissions && !opts.ConfirmPermissions) || (needsCommands && !opts.ConfirmCommands) {
-			e := &PluginUpdateConsentError{
+			return nil, &PluginUpdateConsentError{
 				Plugin: name, Candidate: row.CandidateCommit, Version: candDP.Version, Delta: delta,
 				NeedsPermissions: needsPermissions, NeedsCommands: needsCommands,
+				Commands: commands, Approval: approval,
 			}
-			if needsCommands {
-				e.Commands = plugin_system.CommandDisplays(candDP.Manifest)
-			}
-			return nil, e
+		}
+		if (needsPermissions || needsCommands) && opts.Approval != approval {
+			return nil, ErrPluginUpdateCandidateChanged
 		}
 		// Unchanged commands were acknowledged before; CompareGrants reports
 		// every command as changed when they were not.
@@ -799,24 +852,32 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 			return nil, fmt.Errorf("stopping the running version: %w", err)
 		}
 	}
-	restart := func() {
+	restart := func() error {
 		if !running {
-			return
+			return nil
 		}
-		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true}); err != nil {
+		err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true})
+		if err != nil {
 			ctx.Logger().Error("system", "plugin", nil, name, "could not restart the previous version after a failed update", map[string]interface{}{"error": err.Error()})
 		}
 		ctx.restoreGrants(name, previousGrants)
+		return err
+	}
+	// restartFailed adds a failed restart to the error the caller returns: the
+	// previous version is back on disk but not running.
+	restartFailed := func(cause error, restartErr error) error {
+		if restartErr == nil {
+			return cause
+		}
+		return fmt.Errorf("%w; the previous version is restored but could not be started again: %v", cause, restartErr)
 	}
 
 	if err := os.Rename(live, backup); err != nil {
-		restart()
-		return nil, fmt.Errorf("moving the installed version aside: %w", err)
+		return nil, restartFailed(fmt.Errorf("moving the installed version aside: %w", err), restart())
 	}
 	if err := os.Rename(candDir, live); err != nil {
 		_ = os.Rename(backup, live)
-		restart()
-		return nil, fmt.Errorf("moving the new version into place: %w", err)
+		return nil, restartFailed(fmt.Errorf("moving the new version into place: %w", err), restart())
 	}
 	newDP, err := ctx.pluginManager.InspectPluginDir(live)
 	if err == nil && newDP.Name != name {
@@ -847,11 +908,11 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		}
 		_ = ctx.pluginManager.ReplaceDiscoveredPlugin(oldDP)
 		ctx.restoreGrants(name, previousGrants)
-		restart()
+		restartErr := restart()
 		ctx.Logger().Warning("system", "plugin", nil, name, "plugin update failed and was rolled back", map[string]interface{}{
 			"error": cause.Error(), "version": candDP.Version, "commit": row.CandidateCommit,
 		})
-		return fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause)
+		return restartFailed(fmt.Errorf("the update to %s failed and was rolled back: %w", candDP.Version, cause), restartErr)
 	}
 	if err != nil {
 		return nil, rollback(err)
@@ -918,6 +979,16 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 	row, err := ctx.pluginSource(name)
 	if err != nil {
 		return err
+	}
+	// The same marker as an update: an enable cannot start between the checks
+	// below and the files being removed.
+	done, err := svc.beginUpdate(name)
+	if err != nil {
+		return fmt.Errorf("plugin %q: %w", name, err)
+	}
+	defer done()
+	if ctx.pluginManager.EnableInFlight(name) || ctx.pluginManager.IsEnabled(name) {
+		return fmt.Errorf("%w: disable %q first", plugin_system.ErrPluginStillEnabled, name)
 	}
 	if state, err := ctx.GetPluginState(name); err == nil && state.Enabled {
 		return fmt.Errorf("%w: disable %q first", plugin_system.ErrPluginStillEnabled, name)

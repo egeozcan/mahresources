@@ -54,6 +54,7 @@
             <input type="hidden" name="name" value="{{ commandConfirmation.Name }}">
             <input type="hidden" name="confirm_commands" value="1">
             <input type="hidden" name="commands_fingerprint" value="{{ commandConfirmation.CommandsFingerprint }}">
+            <input type="hidden" name="grants_fingerprint" value="{{ commandConfirmation.GrantsFingerprint }}">
             <button type="submit"
                     class="inline-flex justify-center rounded-md border border-transparent bg-red-700 px-4 py-2 font-mono text-sm font-medium text-white shadow-sm hover:bg-red-800 focus:outline-hidden focus:ring-2 focus:ring-red-600 focus:ring-offset-2">
                 Confirm and enable
@@ -170,6 +171,7 @@
                     <form method="POST"
                           action="{% if plugin.Enabled %}/v1/plugin/disable{% else %}/v1/plugin/enable{% endif %}">
                         <input type="hidden" name="name" value="{{ plugin.Name }}">
+                        {% if not plugin.Enabled %}<input type="hidden" name="grants_fingerprint" value="{{ plugin.GrantsFingerprint }}">{% endif %}
                         <button type="submit"
                                 class="inline-flex justify-center py-2 px-4 border shadow-sm text-sm font-medium font-mono rounded-md focus:outline-hidden focus:ring-2 focus:ring-offset-2 {% if plugin.Enabled %}border-stone-300 text-stone-700 bg-white hover:bg-stone-50 focus:ring-amber-600{% else %}border-transparent text-white bg-amber-700 hover:bg-amber-800 focus:ring-amber-600{% endif %}"
                                 data-testid="plugin-toggle-{{ plugin.Name }}">
@@ -341,6 +343,7 @@
                       class="mt-3 flex flex-wrap items-center gap-2">
                     <input type="hidden" name="name" value="{{ plugin.Name }}">
                     <input type="hidden" name="commit" value="{{ update.Commit }}">
+                    {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}<input type="hidden" name="approval" value="{{ update.Approval }}">{% endif %}
                     {% if plugin.Enabled and update.NeedsPermissions %}<input type="hidden" name="confirm_permissions" value="1">{% endif %}
                     {% if plugin.Enabled and update.NeedsCommands %}<input type="hidden" name="confirm_commands" value="1">{% endif %}
                     <button type="submit" :disabled="busy" :aria-busy="busy.toString()"

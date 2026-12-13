@@ -12,6 +12,16 @@ import (
 // were replaced after the confirmation was shown.
 var ErrCommandsChangedSinceReview = errors.New("the plugin's commands changed since they were shown; review them again")
 
+// ErrPermissionsChangedSinceReview is returned when an enable names grants
+// other than the ones the plugin declares now: its files were replaced after
+// the page that offered the enable was shown.
+var ErrPermissionsChangedSinceReview = errors.New("the plugin's permissions changed since they were shown; review them again")
+
+// ApprovalFingerprint identifies an arbitrary review payload.
+func ApprovalFingerprint(v any) string {
+	return fingerprintJSON(v)
+}
+
 // CommandsFingerprint identifies the command review data an operator is shown
 // for m (names, argv, timeouts, input files). A confirmation that carries it
 // covers exactly those commands.

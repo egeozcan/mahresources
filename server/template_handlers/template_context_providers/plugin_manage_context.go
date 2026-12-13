@@ -57,6 +57,8 @@ type pluginDisplay struct {
 	Commands []plugin_system.CommandDisplay
 	// CommandsFingerprint binds the confirmation form to the commands above.
 	CommandsFingerprint string
+	// GrantsFingerprint binds the enable forms to the grants the card shows.
+	GrantsFingerprint string
 
 	// Schedules is what this plugin has recorded as recurring work. Rendered
 	// from the stored rows rather than from the live registry, because the two
@@ -310,6 +312,7 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 				MinAppVersion:       dp.Manifest.MinAppVersion,
 				Commands:            plugin_system.CommandDisplays(dp.Manifest),
 				CommandsFingerprint: plugin_system.CommandsFingerprint(dp.Manifest),
+				GrantsFingerprint:   plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)),
 				Schedules:           buildScheduleDisplays(appCtx, pm, dp.Name),
 				ScheduledDownloads:  buildScheduledDownloadDisplays(appCtx, dp.Name),
 			}

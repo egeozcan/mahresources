@@ -208,6 +208,10 @@ type PluginEnableOptions struct {
 	// plugin declares other commands now, so a confirmation page left open
 	// across a file change cannot acknowledge commands it never displayed.
 	CommandsFingerprint string
+	// GrantsFingerprint, when set, is the plugin_system.GrantsFingerprint of
+	// the grants the page offering the enable displayed. The enable is refused
+	// when the plugin declares other grants now.
+	GrantsFingerprint string
 	// forReload disables without refusing over enabled dependents, for an
 	// update that loads the new version straight after. Unexported: only the
 	// updater may stop a dependency under a running dependent.
@@ -288,6 +292,10 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 		//
 		// Before the enabled column too, so a consent write that fails leaves
 		// the row exactly as it was and there is nothing to revert.
+		if opts.GrantsFingerprint != "" &&
+			opts.GrantsFingerprint != plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)) {
+			return plugin_system.ErrPermissionsChangedSinceReview
+		}
 		if opts.ConfirmCommands && opts.CommandsFingerprint != "" &&
 			opts.CommandsFingerprint != plugin_system.CommandsFingerprint(dp.Manifest) {
 			return plugin_system.ErrCommandsChangedSinceReview

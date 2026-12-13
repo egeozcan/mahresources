@@ -92,14 +92,20 @@ test.describe('mr plugin install/update from git', () => {
     const refused = cli.run('plugin', 'update', PLUGIN);
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stderr).toContain('v2.0.0 asks for more than was approved');
-    expect(refused.stderr).toContain(`mr plugin update ${PLUGIN} --commit ${commit} --confirm-permissions`);
+    const hint = /mr plugin update (\S+) --commit ([0-9a-f]{40}) --approval ([0-9a-f]{64}) --confirm-permissions/.exec(refused.stderr);
+    expect(hint, refused.stderr).not.toBeNull();
+    expect(hint![1]).toBe(PLUGIN);
+    expect(hint![2]).toBe(commit);
+    const approval = hint![3];
     expect(await runningVersion(baseURL)).toBe('1.0.0');
 
-    const wrongCommit = cli.run('plugin', 'update', PLUGIN, '--commit', '0'.repeat(40), '--confirm-permissions');
+    const wrongCommit = cli.run('plugin', 'update', PLUGIN, '--commit', '0'.repeat(40), '--approval', approval, '--confirm-permissions');
     expect(wrongCommit.exitCode).not.toBe(0);
+    const noToken = cli.run('plugin', 'update', PLUGIN, '--commit', commit, '--confirm-permissions');
+    expect(noToken.exitCode).not.toBe(0);
     expect(await runningVersion(baseURL)).toBe('1.0.0');
 
-    const approved = cli.runOrFail('plugin', 'update', PLUGIN, '--commit', commit, '--confirm-permissions');
+    const approved = cli.runOrFail('plugin', 'update', PLUGIN, '--commit', commit, '--approval', approval, '--confirm-permissions');
     expect(approved.stdout).toContain(`Updated ${PLUGIN} from v1.0.0 to v2.0.0 (running).`);
     expect(await runningVersion(baseURL)).toBe('2.0.0');
   });

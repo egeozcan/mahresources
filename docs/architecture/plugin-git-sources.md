@@ -78,10 +78,16 @@ HTTP), special files, more than 10,000 files or 100 MB.
   `<plugin-path>/.mah-previous/<name>`. Both sit on the plugin directory's file
   system so the swaps are renames. Discovery skips every dot directory, so
   neither is ever discovered (`TestDiscoverySkipsDotDirectories`).
-- Before discovery at boot, `recoverInterruptedPluginUpdates` moves a backup
-  back into place when the plugin's own directory is missing: an update that
-  stopped between its two renames. A backup beside a present directory is left
-  for the next update to remove (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`).
+- Before discovery at boot, `recoverInterruptedPluginUpdates` settles a backup
+  left by an update that stopped part way. With the plugin's own directory
+  missing (stopped between the two renames), the backup goes back. With both
+  present and the source row still offering a candidate (swapped but never
+  recorded), the new tree goes back to staging and the backup into place, so
+  files and record agree. With both present and no candidate (recorded, only
+  the backup's removal lost), the backup is removed. On a first boot this runs
+  before the migrations; without a source row, a present directory is left as
+  it is (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`,
+  `TestAnUnrecordedSwapIsUndoneAtBoot`).
 
 ## Versions
 
@@ -131,7 +137,13 @@ Under the service lock:
    grandfathered with. A widening other than commands needs
    `confirm_permissions`; new or changed commands need `confirm_commands`, which
    keeps the separate command acknowledgement enable already has. Otherwise
-   `PluginUpdateConsentError` (409) and nothing has changed on disk.
+   `PluginUpdateConsentError` (409) and nothing has changed on disk. The
+   confirmations also need `approval`, the token the preview and the 409 give:
+   a fingerprint of the commit, the delta and the commands shown. The commit
+   alone does not pin what is asked for, since the delta also depends on the
+   consent on record, which can change between review and click; a token that
+   no longer matches is refused with `ErrPluginUpdateCandidateChanged`
+   (`TestAnApprovalDoesNotCoverALargerDeltaForTheSameCommit`).
 4. A new required setting with no value: the update is applied and the plugin
    left disabled with a warning, because settings can only be filled in for the
    version that is installed.
@@ -154,7 +166,8 @@ Under the service lock:
 8. Any failure from step 6 on rolls back: the new tree returns to staging (so
    the candidate stays reviewable), the backup returns to live, the old
    discovered entry is restored, the old consent record is written back
-   verbatim (empty included), and the old version is enabled again.
+   verbatim (empty included), and the old version is enabled again. If that
+   restart fails, the error says so rather than reporting a clean rollback.
 
 The order of 5 and 6 is deliberate: the old generation stops before its files
 move, so nothing it does in its last moments reads the new tree.
@@ -168,15 +181,24 @@ the new version (`TestUpdateRestartPicksTheNewVersion`).
 
 ## Install and leftover state
 
-Install sets `PluginState.Enabled` to false. A state row can outlive its plugin
-(a directory removed by hand, without a purge), and left enabled it would start
-the newly installed plugin at the next boot without an enable
-(`TestInstallOverALeftoverEnabledStateArrivesDisabled`).
+Install sets `PluginState.Enabled` to false before it moves the plugin into
+place. A state row can outlive its plugin (a directory removed by hand, without
+a purge), and left enabled it would start the newly installed plugin at the
+next boot without an enable; doing it first means a crash in between cannot
+leave that state behind (`TestInstallOverALeftoverEnabledStateArrivesDisabled`).
 
-## The command confirmation form
+## The enable forms
 
-The enable confirmation page posts `commands_fingerprint`, the
-`CommandsFingerprint` of the commands it displayed. An enable whose fingerprint
+The card's Enable button posts `grants_fingerprint`, the `GrantsFingerprint`
+of the permissions the card displayed, and an enable whose fingerprint differs
+from what the plugin declares now is refused with
+`ErrPermissionsChangedSinceReview` (409). Updates make that possible: another
+admin can replace a disabled plugin's files while the page is open, and the
+stale button would otherwise grant the new version's permissions
+(`TestAStaleEnableFormIsRefused`).
+
+The enable confirmation page posts the same field and `commands_fingerprint`,
+the `CommandsFingerprint` of the commands it displayed. An enable whose fingerprint
 differs from what the plugin declares now is refused with
 `ErrCommandsChangedSinceReview` (an HTML request is sent back to a fresh
 confirmation page; JSON gets 409). Updates make that possible: another admin
@@ -186,7 +208,9 @@ can replace a disabled plugin's files while a confirmation page is open
 
 ## Uninstall
 
-Refused unless the plugin has a `PluginSource` row and is disabled.
+Refused unless the plugin has a `PluginSource` row and is disabled. It takes
+the same per-plugin marker as an update, so no enable starts between its checks
+and the removal of the files (`TestUninstallDuringAnEnableIsRefused`).
 `RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. Settings,
 consent and KV data stay unless `purge` is set, so a reinstall under the same
 name finds them; that is the operator's choice, since only an administrator can

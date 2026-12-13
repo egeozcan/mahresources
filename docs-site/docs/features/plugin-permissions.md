@@ -206,6 +206,8 @@ The manifest alone cannot be the grant. If the live `plugin.lua` were the source
 
 A plugin installed from git is compared against its consent before an update is applied, by the same rules as the table above. An update that needs re-consent waits on the management page with the new permissions listed, and applying it with **Approve and update** records the new set. An update within the recorded set applies without a prompt. See [Installing from Git](./plugin-system.md#updates).
 
+An update of a disabled plugin replaces its files without a prompt, so the permissions a management page showed can be out of date by the time someone clicks **Enable** on it. The Enable button sends the permissions its card displayed, and an enable is refused when the plugin declares something else by then; reload the page to see what it asks for now.
+
 ### Upgrading
 
 Plugins enabled before this release have no consent on record. On the first load after upgrade each one is **grandfathered**: whatever it currently declares is recorded, and it loads. This happens once per plugin; every later widening prompts normally. Command declarations are the exception: they are never grandfathered and require persistent consent plus explicit command acknowledgement.

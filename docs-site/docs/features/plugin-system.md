@@ -68,7 +68,7 @@ Applying an update is always a click (or `mr plugin update`):
 
 - **A disabled plugin** has its files replaced. Enabling it afterwards shows what it will be granted.
 - **An enabled plugin** is stopped and started again on the new version straight away, with no restart. Work the old version was running is stopped as on disable.
-- **New permissions.** If the new version asks for more than you consented to when you enabled the plugin, by the rules in [Consent](./plugin-permissions.md#consent), the card lists what is new and the button reads **Approve and update**. Nothing changes until you approve. The approval names the exact commit you reviewed, so it cannot carry over to a newer version a later check finds. New or changed [server commands](#declared-server-commands) need their own acknowledgement, as on enable.
+- **New permissions.** If the new version asks for more than you consented to when you enabled the plugin, by the rules in [Consent](./plugin-permissions.md#consent), the card lists what is new and the button reads **Approve and update**. Nothing changes until you approve. The approval names the exact commit you reviewed and exactly what the card listed, so it cannot carry over to a newer version a later check finds, or cover more than was shown if the recorded consent changes in the meantime. In that case the update is refused and the card shows what it asks for now. New or changed [server commands](#declared-server-commands) need their own acknowledgement, as on enable.
 - **A version that fails to load** is rolled back: the previous files, the previous consent record and the previous version running again. The card says the update failed and why, and the update stays available to retry.
 - **A new required setting.** If the new version needs a setting that is not filled in, it is installed and left disabled, with a warning.
 - A newer version whose `plugin.lua` declares a different name is not offered as an update; the check records the reason on the card.
@@ -300,7 +300,7 @@ Navigate to the plugin management page to see all discovered plugins with their 
 | `POST` | `/v1/plugin/scheduled-downloads/cancel` | Cancel a pending deferred download |
 | `POST` | `/v1/plugin/install` | Install a plugin from git, disabled (form: `url`, optional `ref`, `subdir`) |
 | `POST` | `/v1/plugin/check-updates` | Look for newer versions of git-installed plugins (form: optional `name`) |
-| `POST` | `/v1/plugin/update` | Apply an available update (form: `name`; to approve new permissions also `commit`, `confirm_permissions`, and `confirm_commands` for changed commands). Answers 409 with `newPermissions` when approval is needed |
+| `POST` | `/v1/plugin/update` | Apply an available update (form: `name`; to approve new permissions also `commit`, the `approval` token from the 409 or the card, `confirm_permissions`, and `confirm_commands` for changed commands). Answers 409 with `newPermissions` and `approval` when approval is needed |
 | `POST` | `/v1/plugin/uninstall` | Uninstall a disabled git-installed plugin (form: `name`, optional `purge`) |
 
 ### Enable a Plugin

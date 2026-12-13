@@ -514,7 +514,7 @@ func newPluginCheckUpdatesCmd(c *client.Client, opts *output.Options) *cobra.Com
 
 func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_update.md")
-	var commit string
+	var commit, approval string
 	var confirmPermissions, confirmCommands bool
 	cmd := &cobra.Command{
 		Use:         "update <name>",
@@ -527,6 +527,7 @@ func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			formData := url.Values{}
 			formData.Set("name", args[0])
 			formData.Set("commit", commit)
+			formData.Set("approval", approval)
 			if confirmPermissions {
 				formData.Set("confirm_permissions", "1")
 			}
@@ -539,6 +540,7 @@ func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 				if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
 					var refusal struct {
 						Commit           string `json:"commit"`
+						Approval         string `json:"approval"`
 						Version          string `json:"version"`
 						NeedsPermissions bool   `json:"requiresPermissionApproval"`
 						NeedsCommands    bool   `json:"requiresCommandConfirmation"`
@@ -563,7 +565,7 @@ func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 						if refusal.NeedsCommands {
 							flags += " --confirm-commands"
 						}
-						cmd.PrintErrf("Review it, then re-run: mr plugin update %s --commit %s%s\n", args[0], refusal.Commit, flags)
+						cmd.PrintErrf("Review it, then re-run: mr plugin update %s --commit %s --approval %s%s\n", args[0], refusal.Commit, refusal.Approval, flags)
 					}
 				}
 				return err
@@ -593,6 +595,7 @@ func newPluginUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&commit, "commit", "", "Commit of the update you reviewed; required with --confirm-permissions or --confirm-commands")
+	cmd.Flags().StringVar(&approval, "approval", "", "Approval token the refusal printed for what you reviewed; required with --confirm-permissions or --confirm-commands")
 	cmd.Flags().BoolVar(&confirmPermissions, "confirm-permissions", false, "Approve the new permissions the update asks for")
 	cmd.Flags().BoolVar(&confirmCommands, "confirm-commands", false, "Acknowledge new or changed commands the update declares")
 	return cmd

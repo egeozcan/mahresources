@@ -15,10 +15,13 @@ Work the old version was running is stopped, as on `plugin disable`.
 If the new version asks for more than was approved when the plugin was
 enabled (a new capability, a new or wider network allowlist, private network
 addresses, a raised API version, or no manifest at all), the update is
-refused, nothing changes, and the new permissions are printed. Review them and
-re-run with `--confirm-permissions` and the `--commit` that was printed, so
-the approval covers only the version you reviewed. New or changed commands
-need `--confirm-commands` as well, as on `plugin enable`.
+refused, nothing changes, and the new permissions are printed with the command
+to re-run. Review them and re-run it: it adds `--confirm-permissions`, the
+`--commit` of the version and an `--approval` token for exactly what was
+printed. If what the update asks for changes before you re-run (a newer
+version is found, or the recorded consent changes), the token no longer
+matches and the update is refused again with the new permissions. New or
+changed commands need `--confirm-commands` as well, as on `plugin enable`.
 
 If the new version fails to load, the previous version, its files and its
 recorded consent are restored, and the command exits non-zero saying so. If
@@ -31,7 +34,7 @@ left disabled with a warning. Administrator only.
   mr plugin update weather
 
   # Approve the new permissions of the version you reviewed
-  mr plugin update weather --commit 3eec5cc21f6a4c0b8e1d2f3a4b5c6d7e8f9a0b1c --confirm-permissions
+  mr plugin update weather --commit 3eec5cc21f6a4c0b8e1d2f3a4b5c6d7e8f9a0b1c --approval 9f2c4e1ab7d03c5e8a6b2f1d4c7e9a0b3d5f7e1c2a4b6d8f0e3c5a7b9d1f2e4a --confirm-permissions
 
   # mr-doctest: a plugin that was not installed from git has no update to apply
   ! mr plugin update test-actions 2>/dev/null

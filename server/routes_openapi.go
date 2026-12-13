@@ -3664,6 +3664,7 @@ func registerPluginRoutes(r *openapi.Registry) {
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "name", Type: "string", Required: true, Description: "Plugin name to enable"},
 			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge the external commands a command-bearing plugin may run. Without it, enabling such a plugin is refused."},
+			{Name: "grants_fingerprint", Type: "string", Description: "Optional. The fingerprint of the permissions the page offering the enable displayed. When it differs from what the plugin declares now, the enable is refused with 409."},
 			{Name: "commands_fingerprint", Type: "string", Description: "Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409."},
 		},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
@@ -3707,6 +3708,7 @@ func registerPluginRoutes(r *openapi.Registry) {
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "name", Type: "string", Required: true, Description: "Plugin name"},
 			{Name: "commit", Type: "string", Description: "Commit of the reviewed update; required with either confirmation"},
+			{Name: "approval", Type: "string", Description: "The approval token the 409 response gave for what it listed; required with either confirmation. It no longer matches once what the update asks for changes."},
 			{Name: "confirm_permissions", Type: "boolean", Description: "Approve the new permissions the update asks for"},
 			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge new or changed commands the update declares"},
 		},

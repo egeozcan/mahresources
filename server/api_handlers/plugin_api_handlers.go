@@ -160,6 +160,7 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 		opts := application_context.PluginEnableOptions{
 			ConfirmCommands:     isTruthyFormValue(r.FormValue("confirm_commands")),
 			CommandsFingerprint: strings.TrimSpace(r.FormValue("commands_fingerprint")),
+			GrantsFingerprint:   strings.TrimSpace(r.FormValue("grants_fingerprint")),
 		}
 		if err := ctx.SetPluginEnabledWithOptions(name, true, opts); err != nil {
 			var confirmation *plugin_system.CommandConfirmationError
@@ -184,6 +185,9 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 					http.Redirect(w, r, "/plugins/manage?confirm_commands="+url.QueryEscape(name), http.StatusSeeOther)
 					return
 				}
+				status = http.StatusConflict
+			}
+			if errors.Is(err, plugin_system.ErrPermissionsChangedSinceReview) {
 				status = http.StatusConflict
 			}
 			http_utils.HandleError(err, w, r, status)

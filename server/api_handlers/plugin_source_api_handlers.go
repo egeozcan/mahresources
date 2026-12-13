@@ -68,6 +68,7 @@ type pluginUpdateJSON struct {
 	NeedsCommands    bool                           `json:"requiresCommandConfirmation"`
 	Delta            grantDeltaJSON                 `json:"newPermissions"`
 	Commands         []plugin_system.CommandDisplay `json:"commands,omitempty"`
+	Approval         string                         `json:"approval,omitempty"`
 	Error            string                         `json:"error,omitempty"`
 }
 
@@ -78,7 +79,7 @@ func newPluginUpdateJSON(p *application_context.PluginUpdatePreview) *pluginUpda
 	return &pluginUpdateJSON{
 		Commit: p.Commit, Ref: p.Ref, Version: p.Version,
 		NeedsPermissions: p.NeedsPermissions, NeedsCommands: p.NeedsCommands,
-		Delta: newGrantDeltaJSON(p.Delta), Commands: p.Commands, Error: p.Error,
+		Delta: newGrantDeltaJSON(p.Delta), Commands: p.Commands, Approval: p.Approval, Error: p.Error,
 	}
 }
 
@@ -165,6 +166,7 @@ func GetPluginUpdateHandler(ctx PluginSourceContext) func(http.ResponseWriter, *
 			Commit:             strings.TrimSpace(r.FormValue("commit")),
 			ConfirmPermissions: isTruthyFormValue(r.FormValue("confirm_permissions")),
 			ConfirmCommands:    isTruthyFormValue(r.FormValue("confirm_commands")),
+			Approval:           strings.TrimSpace(r.FormValue("approval")),
 		}
 		res, err := ctx.UpdatePlugin(r.Context(), name, opts)
 		if err != nil {
@@ -184,6 +186,7 @@ func GetPluginUpdateHandler(ctx PluginSourceContext) func(http.ResponseWriter, *
 					"requiresCommandConfirmation": consent.NeedsCommands,
 					"newPermissions":              newGrantDeltaJSON(consent.Delta),
 					"commands":                    consent.Commands,
+					"approval":                    consent.Approval,
 				})
 				return
 			}
