@@ -444,6 +444,7 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		AHashThreshold:       aThreshold,
 		FTSAvailable:         &ftsAvailable,
 		ReadyMetadataIndexes: readyIndexes,
+		ResolveSubtree:       ctx.mrqlScopeSubtree,
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.
@@ -453,6 +454,26 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		opts.VisibleRootID = mrql.UnresolvedScopeSentinel
 	}
 	return opts
+}
+
+// maxInlinedScopeGroups bounds how many group IDs a SCOPE filter names inline.
+// A larger subtree keeps the recursive CTE.
+const maxInlinedScopeGroups = 1000
+
+// mrqlScopeSubtree resolves a SCOPE subtree to its group IDs for the
+// translator (mrql.TranslateOptions.ResolveSubtree). It reads the subtree with
+// mrql.SubtreeCTE, the definition the CTE fallback uses, so both name the same
+// groups. On an error, or past maxInlinedScopeGroups, it declines and the
+// query keeps the CTE.
+func (ctx *MahresourcesContext) mrqlScopeSubtree(root uint) ([]uint, bool) {
+	var ids []uint
+	if err := ctx.db.Raw(mrql.SubtreeCTE+" LIMIT ?", root, maxInlinedScopeGroups+1).Scan(&ids).Error; err != nil {
+		return nil, false
+	}
+	if len(ids) > maxInlinedScopeGroups {
+		return nil, false
+	}
+	return ids, true
 }
 
 // mrqlQueryTranslateOptions resolves effective query scope without leaking

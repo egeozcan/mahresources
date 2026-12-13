@@ -198,3 +198,29 @@ func ApplyScopeCTE(db *gorm.DB, entityType EntityType, scopeGroupID uint) *gorm.
 	}
 	return db.Where(fmt.Sprintf("%s.owner_id IN (%s)", entityTableName(entityType), scopeCTE), scopeGroupID)
 }
+
+// SubtreeResolver returns the IDs of the group subtree rooted at root, root
+// included. ok=false means "use the recursive CTE instead". An empty list with
+// ok=true means the root does not exist, which matches nothing, as the CTE
+// would.
+type SubtreeResolver func(root uint) (ids []uint, ok bool)
+
+// applyScope restricts db to the scope subtree, naming the subtree's group IDs
+// inline when opts.ResolveSubtree supplies them and falling back to
+// ApplyScopeCTE otherwise. Inline IDs let Postgres estimate the owner_id filter
+// from the owners' real row counts; behind the CTE it assumes ~121 groups and
+// can choose to walk a whole created_at index to fill a small LIMIT.
+func applyScope(db *gorm.DB, entityType EntityType, opts TranslateOptions) *gorm.DB {
+	if opts.ResolveSubtree != nil {
+		if ids, ok := opts.ResolveSubtree(opts.ScopeGroupID); ok {
+			if len(ids) == 0 {
+				return db.Where("1 = 0")
+			}
+			if entityType == EntityGroup {
+				return db.Where("groups.id IN ?", ids)
+			}
+			return db.Where(fmt.Sprintf("%s.owner_id IN ?", entityTableName(entityType)), ids)
+		}
+	}
+	return ApplyScopeCTE(db, entityType, opts.ScopeGroupID)
+}
