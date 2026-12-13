@@ -20,8 +20,10 @@ to re-run. Review them and re-run it: it adds `--confirm-permissions`, the
 `--commit` of the version and an `--approval` token for exactly what was
 printed. If what the update asks for changes before you re-run (a newer
 version is found, or the recorded consent changes), the token no longer
-matches and the update is refused again with the new permissions. New or
-changed commands need `--confirm-commands` as well, as on `plugin enable`.
+matches and the update is refused. Check `mr plugins list` for the current
+candidate. Running `mr plugin update <name>` without approval flags prints
+the current review when approval is required and applies the update immediately
+otherwise. New or changed commands need `--confirm-commands` as on `plugin enable`.
 
 If the new version fails to load, the previous version, its files and its
 recorded consent are restored, and the command exits non-zero saying so. If

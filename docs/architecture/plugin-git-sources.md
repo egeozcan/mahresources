@@ -133,6 +133,11 @@ a check that started before an update finished would record the version just
 installed as an available update; without the second, a slow check would
 replace a newer candidate with its older find
 (`TestASlowCheckDoesNotOverwriteANewerCandidate`).
+Callers receive the current saved rows even when another check superseded
+theirs. A replacement keeps the previous tree until the database write
+succeeds. If the write fails, the check returns an error and the earlier
+candidate stays available. A higher version tag at the same commit reuses
+the files and updates the candidate ref.
 
 ## Update
 
@@ -164,7 +169,9 @@ Under the service lock:
 4. A new required setting with no value, counting the stored values and the
    new version's own defaults (not the old version's): the update is applied and the plugin left disabled with a
    warning, because settings can only be filled in for the version that is
-   installed.
+   installed. If another running plugin depends on this one, the ordinary
+   disable refusal applies instead. The operator must disable the dependents
+   before applying an update that cannot restart the plugin.
 5. The running version is stopped first (`setPluginEnabled(false)`
    with the unexported `forReload`, which uses `DisablePluginForReload` and so
    skips the "something depends on it" refusal: dependencies are only checked
@@ -246,7 +253,10 @@ can replace a disabled plugin's files while a confirmation page is open
 Refused unless the plugin has a `PluginSource` row and is disabled. It takes
 the same per-plugin marker as an update, so no enable starts between its checks
 and the removal of the files (`TestUninstallDuringAnEnableIsRefused`).
-`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. Uninstall also removes a backup the plugin left in `.mah-previous`, which boot
+`RemoveDiscoveredPlugin` refuses a plugin that is loaded or loading. Uninstall
+renames the owned directory to `.mah-staging/removing-<name>` before recursive
+deletion. A retry can finish deleting a partially removed tree even if its
+commit marker is gone. Uninstall also removes a backup the plugin left in `.mah-previous`, which boot
 recovery would otherwise put back as a plugin placed by hand
 (`TestUninstallRemovesALeftoverBackup`). With `purge`, KV data and the
 state row are deleted before the source row, so a failed purge leaves a

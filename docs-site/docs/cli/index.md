@@ -135,15 +135,19 @@ sidebar_label: CLI
 | `mr notes meta-keys` | List all unique metadata keys used across notes | [Details](./notes/meta-keys.md) |
 | `mr notes remove-tags` | Remove tags from multiple notes | [Details](./notes/remove-tags.md) |
 | `mr notes timeline` | Display a timeline of note activity | [Details](./notes/timeline.md) |
-| `mr plugin` | Enable, disable, or configure a plugin | [Details](./plugin/index.md) |
+| `mr plugin` | Enable, disable, configure, install or update a plugin | [Details](./plugin/index.md) |
+| `mr plugin check-updates` | Check git-installed plugins for newer versions | [Details](./plugin/check-updates.md) |
 | `mr plugin disable` | Disable a plugin | [Details](./plugin/disable.md) |
 | `mr plugin enable` | Enable a plugin | [Details](./plugin/enable.md) |
+| `mr plugin install` | Install a plugin from a git repository | [Details](./plugin/install.md) |
 | `mr plugin purge-data` | Purge all data for a plugin | [Details](./plugin/purge-data.md) |
 | `mr plugin schedule-run` | Run one of a plugin's schedules immediately | [Details](./plugin/schedule-run.md) |
 | `mr plugin scheduled-downloads` | List a plugin's deferred downloads | [Details](./plugin/scheduled-downloads.md) |
 | `mr plugin schedules` | List a plugin's recurring schedules | [Details](./plugin/schedules.md) |
 | `mr plugin scoped-access` | Open or close a plugin to group-limited accounts | [Details](./plugin/scoped-access.md) |
 | `mr plugin settings` | Update plugin settings (pass JSON via --data) | [Details](./plugin/settings.md) |
+| `mr plugin uninstall` | Uninstall a disabled git-installed plugin | [Details](./plugin/uninstall.md) |
+| `mr plugin update` | Apply the available update of a git-installed plugin | [Details](./plugin/update.md) |
 | `mr plugins` | List installed plugins | [Details](./plugins/index.md) |
 | `mr plugins list` | List plugins and management info | [Details](./plugins/list.md) |
 | `mr queries` | List saved queries | [Details](./queries/index.md) |

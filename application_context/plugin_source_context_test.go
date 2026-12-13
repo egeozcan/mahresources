@@ -203,11 +203,16 @@ func TestInstallPluginFromGitSubdirectoryAndTag(t *testing.T) {
 	if ctx.PluginUpdateCount() != 1 {
 		t.Fatalf("update count = %d", ctx.PluginUpdateCount())
 	}
+	repo.git("tag", "v1.2.0")
+	rows, err = ctx.CheckPluginUpdates(context.Background(), "inner")
+	if err != nil || rows[0].CandidateRef != "v1.2.0" {
+		t.Fatalf("higher tag on the staged commit: %+v, %v", rows, err)
+	}
 	if _, err := ctx.UpdatePlugin(context.Background(), "inner", contracts.PluginUpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	src, _ := ctx.pluginSource("inner")
-	if src.Ref != "v1.1.0" || src.InstalledVersion != "1.1.0" || src.CandidateCommit != "" {
+	if src.Ref != "v1.2.0" || src.InstalledVersion != "1.1.0" || src.CandidateCommit != "" {
 		t.Fatalf("after update: %+v", src)
 	}
 	if ctx.PluginUpdateCount() != 0 {
@@ -724,8 +729,10 @@ func TestASlowCheckDoesNotOverwriteANewerCandidate(t *testing.T) {
 	t.Cleanup(func() { pluginCheckTestHook = nil })
 
 	slow := make(chan error, 1)
+	var slowRows []models.PluginSource
 	go func() {
-		_, err := ctx.CheckPluginUpdates(context.Background(), "slowpoke")
+		var err error
+		slowRows, err = ctx.CheckPluginUpdates(context.Background(), "slowpoke")
 		slow <- err
 	}()
 	<-paused
@@ -736,6 +743,9 @@ func TestASlowCheckDoesNotOverwriteANewerCandidate(t *testing.T) {
 	close(release)
 	if err := <-slow; err != nil {
 		t.Fatal(err)
+	}
+	if len(slowRows) != 1 || slowRows[0].CandidateCommit != v3 {
+		t.Fatalf("slow check returned stale data: %+v", slowRows)
 	}
 	row, err := ctx.pluginSource("slowpoke")
 	if err != nil {
@@ -797,7 +807,7 @@ func TestAStaleCommandConfirmationIsRefused(t *testing.T) {
 	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	err := ctx.SetPluginEnabledWithOptions("plain", true, PluginEnableOptions{ConfirmCommands: true, CommandsFingerprint: stale})
+	err := ctx.SetPluginEnabledWithOptions("plain", true, PluginEnableOptions{ConfirmCommands: true, CommandsFingerprint: stale, GrantsFingerprint: stale})
 	if !errors.Is(err, plugin_system.ErrCommandsChangedSinceReview) {
 		t.Fatalf("enable with a fingerprint for other commands: %v", err)
 	}
@@ -869,7 +879,7 @@ func TestRemoveCandidatesLeavesOtherPluginsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc.removeCandidates("foo")
+	svc.removeCandidates("foo", "")
 	if dirExists(mine) {
 		t.Fatal("foo's candidate was kept")
 	}
@@ -1397,5 +1407,99 @@ func TestPluginInstallerReservesItsCommitMarker(t *testing.T) {
 	repo.publish("", gitPluginSource("reserved", "1.0", "", ""))
 	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err == nil || !strings.Contains(err.Error(), plugingit.SourceMarker) {
 		t.Fatalf("install over an existing commit marker: %v", err)
+	}
+}
+
+func TestPluginCheckReturnsPersistenceFailures(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("unsaved", "1.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	v2 := repo.publish("", gitPluginSource("unsaved", "2.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "unsaved"); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("unsaved", "3.0", "", ""))
+	if err := ctx.db.Exec(`CREATE TRIGGER refuse_plugin_check BEFORE UPDATE ON plugin_sources
+		BEGIN SELECT RAISE(ABORT, 'check failed to save'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ctx.CheckPluginUpdates(context.Background(), "unsaved")
+	if err == nil || !strings.Contains(err.Error(), "check failed to save") || len(rows) != 0 {
+		t.Fatalf("returned an unsaved check: %+v, %v", rows, err)
+	}
+	preview := ctx.PluginUpdatePreview("unsaved")
+	if ctx.PluginUpdateCount() != 1 || preview == nil || preview.Commit != v2 || preview.Error != "" {
+		t.Fatalf("the previous candidate was lost: %+v", preview)
+	}
+}
+
+func TestPluginUninstallCanRetryAfterPartialRemoval(t *testing.T) {
+	ctx, root := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("retry", "1.0", "", ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(root, "retry", "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("retry", false); err == nil {
+		t.Skip("this account can remove files in read-only directories")
+	}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Name() == "locked" {
+			return os.Chmod(path, 0o755)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.UninstallPlugin("retry", false); err != nil {
+		t.Fatalf("retry after fixing the directory permissions: %v", err)
+	}
+	if dirExists(filepath.Join(root, "retry")) {
+		t.Fatal("live directory survived uninstall")
+	}
+	if entries, err := os.ReadDir(ctx.pluginSources.stagingRoot()); err != nil || len(entries) != 0 {
+		t.Fatalf("uninstall left debris: %v, %v", entries, err)
+	}
+}
+
+func TestPluginUpdateCannotLeaveADependencyDisabled(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("provider", "1.0", "", ""))
+	dependent := newGitPluginRepo(t)
+	dependent.publish("", `plugin = { name = "consumer", api_version = 1, capabilities = {}, dependencies = {"provider"} }`)
+	for _, r := range []*gitPluginRepo{repo, dependent} {
+		row, err := ctx.InstallPluginFromGit(context.Background(), r.dir, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ctx.SetPluginEnabled(row.PluginName, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo.publish("", `plugin = { name = "provider", version = "2.0", api_version = 1, capabilities = {},
+		settings = {{ name = "mode", type = "string", required = true, label = "Mode" }} }`)
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "provider"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "provider", contracts.PluginUpdateOptions{}); !errors.Is(err, plugin_system.ErrDependencyInUse) {
+		t.Fatalf("update leaving an enabled dependent without its provider: %v", err)
+	}
+	if runningVersion(ctx, "provider") != "1.0" || !ctx.pluginManager.IsEnabled("consumer") {
+		t.Fatal("the refused update changed the running plugins")
 	}
 }

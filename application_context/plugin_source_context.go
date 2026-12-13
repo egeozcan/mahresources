@@ -204,15 +204,19 @@ func (s *pluginSourceService) tempDir(prefix string) (string, error) {
 	return filepath.Join(s.stagingRoot(), prefix+"-"+hex.EncodeToString(b[:])), nil
 }
 
-// removeCandidates deletes every staged candidate of one plugin. The commit
+func (s *pluginSourceService) removalDir(name string) string {
+	return filepath.Join(s.stagingRoot(), "removing-"+name)
+}
+
+// removeCandidates deletes superseded candidates of one plugin. The commit
 // must be all that follows the name: a prefix match on "foo" would also take
 // the candidates of "foo-bar".
-func (s *pluginSourceService) removeCandidates(name string) {
+func (s *pluginSourceService) removeCandidates(name, keepCommit string) {
 	entries, _ := os.ReadDir(s.stagingRoot())
 	prefix := "candidate-" + name + "-"
 	for _, e := range entries {
 		rest, ok := strings.CutPrefix(e.Name(), prefix)
-		if ok && plugingit.IsFullSHA(rest) {
+		if ok && rest != keepCommit && plugingit.IsFullSHA(rest) {
 			_ = os.RemoveAll(filepath.Join(s.stagingRoot(), e.Name()))
 		}
 	}
@@ -490,6 +494,9 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 	var existing models.PluginSource
 	switch err := ctx.db.Where("plugin_name = ?", dp.Name).First(&existing).Error; {
 	case err == nil:
+		if err := os.RemoveAll(svc.removalDir(dp.Name)); err != nil {
+			return nil, fmt.Errorf("finishing the previous uninstall: %w", err)
+		}
 		if err := ctx.db.Delete(&models.PluginSource{}, existing.ID).Error; err != nil {
 			return nil, err
 		}
@@ -572,15 +579,22 @@ func (ctx *MahresourcesContext) CheckPluginUpdates(reqCtx context.Context, name 
 		return nil, fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
 	}
 	for i := range rows {
-		ctx.checkOnePluginSource(reqCtx, svc, &rows[i])
+		if err = ctx.checkOnePluginSource(reqCtx, svc, &rows[i]); err != nil {
+			break
+		}
 	}
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	ctx.refreshPluginUpdateCount()
-	return rows, nil
+	if err != nil {
+		return nil, err
+	}
+	// A slower check can be superseded while fetching. Report what the
+	// operator can actually apply, including the result of a newer check.
+	return ctx.installedPluginSources(name)
 }
 
-func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) {
+func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) error {
 	now := time.Now()
 	seq := svc.beginCheck(row.PluginName)
 	installedAtStart := row.InstalledCommit
@@ -599,6 +613,7 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		}
 		if target.Commit == row.CandidateCommit && pluginTreeMatches(svc.candidateDir(row.PluginName, row.CandidateCommit), row.CandidateCommit) {
 			keep = true
+			candidate = target
 			return nil
 		}
 		var pluginDir, commit string
@@ -633,11 +648,17 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	if !svc.latestCheck(row.PluginName, seq) {
-		return
+		return nil
 	}
 	var current models.PluginSource
-	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil || current.InstalledCommit != installedAtStart {
-		return
+	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil {
+		if errors.Is(dbErr, gorm.ErrRecordNotFound) {
+			return nil // uninstalled while the check was running
+		}
+		return dbErr
+	}
+	if current.InstalledCommit != installedAtStart {
+		return nil
 	}
 	*row = current
 	row.LastCheckedAt = &now
@@ -646,16 +667,23 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 	case err != nil:
 		row.LastError = err.Error()
 	case keep:
+		if row.CandidateCommit != candidate.Commit {
+			return nil
+		}
+		row.CandidateRef = candidate.Ref
 	case candidate.Commit != "":
-		svc.removeCandidates(row.PluginName)
-		if renameErr := os.Rename(stagedDir, svc.candidateDir(row.PluginName, candidate.Commit)); renameErr != nil {
+		dest := svc.candidateDir(row.PluginName, candidate.Commit)
+		if err := os.RemoveAll(dest); err != nil {
+			row.LastError = err.Error()
+			break
+		}
+		if renameErr := os.Rename(stagedDir, dest); renameErr != nil {
 			row.LastError = renameErr.Error()
 			break
 		}
 		row.CandidateCommit, row.CandidateRef, row.CandidateVersion = candidate.Commit, candidate.Ref, candidateVersion
 		row.CandidateGrants = candidateGrants
 	default:
-		svc.removeCandidates(row.PluginName)
 		row.CandidateCommit, row.CandidateRef, row.CandidateVersion, row.CandidateGrants = "", "", "", ""
 	}
 	if dbErr := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
@@ -666,8 +694,12 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		"candidate_version": row.CandidateVersion,
 		"candidate_grants":  row.CandidateGrants,
 	}).Error; dbErr != nil {
-		log.Printf("[plugin] warning: recording the update check of %s: %v", row.PluginName, dbErr)
+		svc.removeCandidates(row.PluginName, current.CandidateCommit)
+		return fmt.Errorf("recording the update check of %s: %w", row.PluginName, dbErr)
 	}
+	// Never discard the previous candidate until its replacement is durable.
+	svc.removeCandidates(row.PluginName, row.CandidateCommit)
+	return nil
 }
 
 // stagedCandidate returns the staged tree of a source's candidate, fetching it
@@ -917,7 +949,9 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		// An error after the VM is gone (a quarantined command runtime) has
 		// been logged by the disable and does not stop the update; only a
 		// version still running does.
-		if err := ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true}); err != nil && ctx.pluginManager.IsEnabled(name) {
+		// If missing settings will leave the plugin disabled, its dependents
+		// need the same protection as on an ordinary disable.
+		if err := ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: wantEnabled}); err != nil && ctx.pluginManager.IsEnabled(name) {
 			return nil, fmt.Errorf("stopping the running version: %w", err)
 		}
 	}
@@ -1046,7 +1080,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	}
 
 	_ = os.RemoveAll(backup)
-	svc.removeCandidates(name)
+	svc.removeCandidates(name, "")
 	ctx.refreshPluginUpdateCount()
 	ctx.Logger().Info("system", "plugin", nil, name, "plugin updated from git", map[string]interface{}{
 		"from": oldDP.Version, "to": newDP.Version, "commit": row.CandidateCommit,
@@ -1102,15 +1136,32 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 	if (dp != nil && dp.Dir != dir) || (!os.IsNotExist(statErr) && !pluginTreeMatches(dir, row.InstalledCommit)) {
 		return fmt.Errorf("%w: %q", ErrPluginSourceNotFound, name)
 	}
+	// A partial recursive removal can delete the commit marker first. Move
+	// the entire owned tree aside so retries never have to guess who owns
+	// the remaining files or remove an unrelated replacement.
+	removing := svc.removalDir(name)
+	if statErr == nil {
+		if err := os.MkdirAll(svc.stagingRoot(), 0o755); err != nil {
+			return err
+		}
+		if err := os.Rename(dir, removing); err != nil {
+			return fmt.Errorf("moving the plugin aside for removal: %w", err)
+		}
+	}
 	if dp != nil {
 		if err := ctx.pluginManager.RemoveDiscoveredPlugin(name); err != nil {
+			if statErr == nil {
+				if restoreErr := os.Rename(removing, dir); restoreErr != nil {
+					return fmt.Errorf("%w; restoring the plugin: %v", err, restoreErr)
+				}
+			}
 			return err
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := os.RemoveAll(removing); err != nil {
 		return fmt.Errorf("removing the plugin's files: %w", err)
 	}
-	svc.removeCandidates(name)
+	svc.removeCandidates(name, "")
 	// A backup left by an interrupted update would otherwise be put back by
 	// boot recovery, bringing the plugin back as one placed by hand.
 	if err := os.RemoveAll(filepath.Join(svc.previousRoot(), name)); err != nil {
