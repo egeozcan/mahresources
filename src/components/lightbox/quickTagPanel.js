@@ -241,9 +241,6 @@ export const quickTagPanelState = {
   // ---- Batch tagging pipeline (Tier 1) ----
   // Auto-advance to the next image after a successful quick-slot add (Item 5).
   flowModeEnabled: false,
-  // One-shot prefix threaded into the next announcePosition() so the flow advance
-  // is announced together with the new position in a single live-region message.
-  _pendingFlowPrefix: '',
   // Snapshot of the previous image's tags so R can repeat them onto the next (Item 4).
   _carryForwardTags: [],
   _carryForwardName: '',
@@ -880,9 +877,15 @@ export const quickTagPanelMethods = {
 
   // ==================== Recent Tags ====================
 
+  // whenLoaded also resolves after exhausting retries. In that case the
+  // settings store is memory-only and we can't know which slots are free.
+  recentSettingsFailed() {
+    return this._quickTagsReady && !userSettings.isLoaded();
+  },
+
   // Unlike dropping a slot on a full tab, saving a recent tag never displaces one.
   recentDestination() {
-    if (!this._quickTagsReady) return null;
+    if (!this._quickTagsReady || this.recentSettingsFailed()) return null;
     const tab = this.lastQuickTab;
     const index = this.quickSlots[tab].indexOf(null);
     return index < 0 ? null : { tab, index, key: TAB_LABELS[tab].key + (index + 1) };
@@ -896,7 +899,7 @@ export const quickTagPanelMethods = {
     this.addTagToSlot(to.index, { ID: tag.id, Name: tag.name });
     this._markSlotsLanded(to);
     this._focusSlot(to.index);
-    this.announce(`Saved ${tag.name} to ${this.panelName(to.tab)} slot ${to.index + 1}`);
+    this.announce(`Placed ${tag.name} in ${this.panelName(to.tab)} slot ${to.index + 1}`);
   },
 
   recordRecentTag(tag) {
@@ -1225,7 +1228,10 @@ export const quickTagPanelMethods = {
     // details fetch to land rather than firing a competing one (which the shared detailsAborter
     // would let onQuickTagResourceChange abort, leaving isTagOnResource reading the previous
     // image — finding #1, decision path). Skip rather than repeat against stale tags.
-    if (!(await this._ensureCurrentDetailsForDecision())) {
+    const pending = this._pendingQuickSlots;
+    const ready = await this._ensureCurrentDetailsForDecision();
+    if (pending !== this._pendingQuickSlots) return;
+    if (!ready) {
       this.announce('Image still loading — tags not repeated');
       return;
     }
@@ -1250,24 +1256,14 @@ export const quickTagPanelMethods = {
     this.announce(`Flow mode ${this.flowModeEnabled ? 'on' : 'off'}`);
   },
 
-  // Advance to the next image after a flow-mode add. Threads a one-shot prefix into
-  // announcePosition so the applied tag(s) and the new position are announced together
-  // (the shared single-slot live region would otherwise clobber a separate message).
+  // Keep the announcement with this step so a later manual move can't inherit it.
   async _advanceFlow(addedTags) {
+    if (this.pageLoading) return;
     const names = addedTags.map(t => t.Name).join(', ');
-    if (this.currentIndex < this.items.length - 1 || this.hasNextPage) {
-      this._pendingFlowPrefix = `Added ${names}. `;
-      await this.next();
-      // next() consumes the prefix through announcePosition. If it could not advance after
-      // all (the next page came back empty), nothing consumed it, and leaving it set would
-      // attach this acknowledgement to whatever navigation happens next instead.
-      if (this._pendingFlowPrefix) {
-        this._pendingFlowPrefix = '';
-        this.announce(`Added ${names}. End of list`);
-      }
-    } else {
-      this.announce(`Added ${names}. End of list`);
-    }
+    const pending = this._pendingQuickSlots;
+    const canAdvance = () => this.flowModeEnabled && pending === this._pendingQuickSlots;
+    const advanced = await this.next({ prefix: `Added ${names}. `, canAdvance });
+    if (!advanced && canAdvance()) this.announce(`Added ${names}. End of list`);
   },
 
   _pushUndo(entry) {

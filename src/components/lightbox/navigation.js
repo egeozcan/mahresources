@@ -836,19 +836,18 @@ export const navigationMethods = {
     if (current() && !focusedElement()) this._refocusInList(trigger);
   },
 
-  async next() {
-    if (this.pageLoading) return;
-
-    if (this.currentIndex < this.items.length - 1) {
-      this._stepTo(this.currentIndex + 1);
-    } else if (this.hasNextPage) {
+  async next({ prefix = '', canAdvance } = {}) {
+    if (this.pageLoading) return false;
+    if (this.currentIndex === this.items.length - 1 && this.hasNextPage) {
       const loaded = await this.loadNextPage();
-      if (this.currentIndex < this.items.length - 1) {
-        // Combine the "loaded more" status with the position so the shared (single-slot)
-        // live region does not clobber the page-load message with the position (BH: M9).
-        this._stepTo(this.currentIndex + 1, loaded > 0 ? `Loaded ${loaded} more items. ` : '');
-      }
+      // The tagging panel can close during pagination. Keep the fetched page
+      // available for manual navigation, but cancel that automatic step.
+      if (canAdvance && !canAdvance()) return false;
+      if (loaded > 0) prefix += `Loaded ${loaded} more items. `;
     }
+    if (this.currentIndex >= this.items.length - 1) return false;
+    this._stepTo(this.currentIndex + 1, prefix);
+    return true;
   },
 
   async prev() {
@@ -919,11 +918,7 @@ export const navigationMethods = {
 
   announcePosition(prefix = '') {
     const item = this.getCurrentItem();
-    // Consume any pending flow-mode prefix once so the applied tag(s) and the new
-    // position are announced together in a single live-region message (Item 5).
-    const flow = this._pendingFlowPrefix || '';
-    this._pendingFlowPrefix = '';
-    this.announce(`${flow}${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}`);
+    this.announce(`${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}`);
   },
 
   async loadNextPage() {

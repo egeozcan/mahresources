@@ -48,13 +48,13 @@ test.describe('Quick tag actions', () => {
     for (const t of tags) await apiClient.deleteTag(t.ID);
   });
 
-  async function open(page: Page, pageSize = 2) {
+  async function open(page: Page, pageSize = 2, resourceId = first) {
     await page.goto(`/resources?OwnerId=${ownerId}&pageSize=${pageSize}&sort=ID&order=desc`);
-    await page.locator(`[data-lightbox-item][data-resource-id="${first}"]`).first().click();
+    await page.locator(`[data-lightbox-item][data-resource-id="${resourceId}"]`).first().click();
     await page.locator('[data-edit-tags-toggle]').click();
     const panel = page.locator(panelSelector);
     await expect(panel.locator('[data-tag-editor-input]')).toBeVisible();
-    await expect(panel.locator('[data-quick-slot="6"]')).toBeVisible();
+    await expect(panel.locator('[data-quick-slot-cell]')).toHaveCount(9);
     await panel.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(a => a.finished)));
     return panel;
   }
@@ -219,6 +219,59 @@ test.describe('Quick tag actions', () => {
     await prev.click();
     await expect(panel.locator('.tag-pop')).toHaveCount(1);
     expect((await tracker.evaluate(t => t.stop())).drift).toBeLessThanOrEqual(1);
+  });
+
+  test('closing Edit Tags cancels a Flow step still waiting for the next page', async ({ page }) => {
+    const panel = await open(page, 1);
+    await panel.getByRole('button', { name: /Auto-advance/ }).click();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/resources.json?*', async route => {
+      await gate;
+      await route.continue();
+    });
+    await panel.locator('[data-quick-add-all="6"]').click();
+    await expect(panel.getByRole('button', { name: 'Next image' })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Close edit tags panel' }).click();
+    release();
+    await page.locator('[data-edit-tags-toggle]').click();
+    await expect(panel).toContainText('1 / 2');
+    await expect(panel.locator('.tag-pop')).toHaveCount(5);
+  });
+
+  test('Repeat cannot start a write after Edit Tags has closed', async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`**/resource.json?id=${first}`, async route => {
+      await gate;
+      await route.continue();
+    });
+    const panel = await open(page, 2, second);
+    await page.getByRole('button', { name: 'Resource info', exact: true }).click();
+    await panel.getByRole('button', { name: 'Previous image', exact: true }).click();
+    await expect(panel).toContainText('Loading tags');
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/resources/addTags')) writes.push(req.url());
+    });
+    await panel.getByRole('button', { name: /Repeat previous/ }).click();
+    await panel.getByRole('button', { name: 'Close edit tags panel' }).click();
+    release();
+    await expect(panel).toBeHidden();
+    await page.locator('[data-edit-tags-toggle]').click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(1);
+    expect(writes).toHaveLength(0);
+  });
+
+  test('RECENT keeps new tags available when settings failed to load', async ({ page }) => {
+    await page.route('**/v1/account/settings', route => route.fulfill({ status: 503 }));
+    await page.route('**/v1/resource/suggestedTags?*', route => route.fulfill({ json: { suggestions: [tags[1]] } }));
+    const panel = await open(page);
+    await panel.locator('[data-suggested-tag]').click();
+    await panel.locator('[data-quick-tab="4"]').click();
+    await expect(panel.locator('[data-save-recent]').first()).toBeDisabled();
+    await expect(panel).toContainText('Reload to save');
+    await expect(panel.locator('[data-quick-slot]').first()).toContainText(tags[1].Name);
   });
 
   test('RECENT saves into a named panel without swapping, tagging or losing focus', async ({ page, apiClient }) => {

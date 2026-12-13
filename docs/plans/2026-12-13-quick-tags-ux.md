@@ -94,10 +94,15 @@ The build, CSS scan, 2,877 unit tests and tagged Go suite passed. The full
 SQLite browser and CLI run exposed the Browse Tags regression. Its failed
 test passed after the fix. All 632 selected SQLite cases, including all six
 that retried in the full run, passed with retries disabled. The Postgres run
-passed 618 browser and CLI cases and 13 focused checks on the final build.
-A standalone TypeScript check reported the same two
-existing errors in the server fixture and QueryPage for the new spec and
-an unchanged selector spec.
+passed 618 browser and CLI cases. A standalone TypeScript check reported
+the same two existing errors in the server fixture and QueryPage for the
+new spec and an unchanged selector spec.
+
+Three more regression tests failed before the fixes and passed afterwards.
+After a failed settings load, RECENT keeps the tag and explains that saving
+needs a reload. Closing Edit Tags cancels a Repeat waiting for details and a
+Flow step waiting for another page. The fetched page remains available to
+the viewer for a manual step.
 
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.

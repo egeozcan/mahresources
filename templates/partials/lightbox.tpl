@@ -884,11 +884,14 @@
             <!-- Slot grid in numpad order (7 8 9 / 4 5 6 / 1 2 3), one row at a time so an open
                  collection can open under its own row and leave the other slots where they are. -->
             <div class="flex flex-col gap-2" role="tabpanel" :aria-label="$store.lightbox.panelName($store.lightbox.activeTab)"
-                 x-data="{ get destination() { return $store.lightbox.recentDestination() } }">
+                 x-data="{
+                   get destination() { return $store.lightbox.recentDestination() },
+                   get settingsFailed() { return $store.lightbox.recentSettingsFailed() },
+                 }">
                 <template x-if="!$store.lightbox.isQuickTab()">
                   <p class="h-8 flex items-center gap-1 text-xs text-stone-300">
-                    <span class="truncate" x-text="$store.lightbox.panelName($store.lightbox.lastQuickTab)"></span>
-                    <span class="shrink-0" x-text="!$store.lightbox._quickTagsReady ? '· Loading…' : destination
+                    <span x-show="!settingsFailed" class="truncate" x-text="$store.lightbox.panelName($store.lightbox.lastQuickTab)"></span>
+                    <span class="shrink-0" x-text="settingsFailed ? 'Settings unavailable. Reload to save.' : !$store.lightbox._quickTagsReady ? '· Loading…' : destination
                         ? '· Save to ' + destination.key : 'is full. Choose another tab first.'"></span>
                   </p>
                 </template>
@@ -978,6 +981,7 @@
                             get dropAction() { return $store.lightbox.isSlotDropTarget(this.idx) ? $store.lightbox.slotDropAction(this.idx) : null },
                             tagNames() { return this.tags.map(t => t.name ?? t.Name).join(', ') },
                             saveLabel() {
+                                if (settingsFailed) return 'Reload to save ' + this.tagNames();
                                 return 'Save ' + this.tagNames() + ' to ' + $store.lightbox.panelName($store.lightbox.lastQuickTab)
                                     + (destination ? ' slot ' + (destination.index + 1) : '');
                             },
@@ -1082,7 +1086,7 @@
                                                 :aria-label="saveLabel()"
                                                 :title="saveLabel()"
                                                 class="h-7 shrink-0 rounded-b-lg border-t border-current/20 text-xs font-semibold text-amber-200 enabled:hover:bg-amber-500 enabled:hover:text-stone-950 enabled:active:bg-amber-400 disabled:text-stone-400 focus:outline-hidden focus:ring-2 focus:ring-white"
-                                                x-text="destination ? 'Save → ' + destination.key : ($store.lightbox._quickTagsReady ? 'Full' : 'Loading…')"></button>
+                                                x-text="settingsFailed ? 'Unavailable' : destination ? 'Save → ' + destination.key : ($store.lightbox._quickTagsReady ? 'Full' : 'Loading…')"></button>
                                     </template>
                                     <!-- Add button (QUICK tabs only) -->
                                     {# Deferred-work item 8: this was `opacity-0 group-hover:opacity-100`, #}
