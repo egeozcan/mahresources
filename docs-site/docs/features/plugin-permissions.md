@@ -202,6 +202,10 @@ The manifest alone cannot be the grant. If the live `plugin.lua` were the source
 
 **`network` inverts**: an absent list means *any public host*, the broadest policy, so dropping the list is a widening even though the list got shorter. **Legacy is the maximum grant**, so gaining a manifest is a narrowing and loads quietly -- except `allow_private_hosts`, which legacy never had.
 
+### Updates installed from git
+
+A plugin installed from git is compared against its consent before an update is applied, by the same rules as the table above. An update that needs re-consent waits on the management page with the new permissions listed, and applying it with **Approve and update** records the new set. An update within the recorded set applies without a prompt. See [Installing from Git](./plugin-system.md#updates).
+
 ### Upgrading
 
 Plugins enabled before this release have no consent on record. On the first load after upgrade each one is **grandfathered**: whatever it currently declares is recorded, and it loads. This happens once per plugin; every later widening prompts normally. Command declarations are the exception: they are never grandfathered and require persistent consent plus explicit command acknowledgement.

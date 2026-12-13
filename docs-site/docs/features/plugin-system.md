@@ -13,6 +13,8 @@ Lua-based plugins extend Mahresources with custom actions, hooks, pages, JSON AP
 |------|-------------|---------|-------------|
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Directory to scan for plugin subdirectories |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable the plugin system entirely |
+| `-plugin-git-schemes` | `PLUGIN_GIT_SCHEMES` | `https` | URL schemes plugins may be installed from with git: any of `https`, `ssh`, `http`, `git`, `file` |
+| `-plugin-update-interval` | `PLUGIN_UPDATE_INTERVAL` | `24h` | How often git-installed plugins are checked for a newer version; `0` turns the background check off |
 | `-plugin-schedule-tick` | `PLUGIN_SCHEDULE_TICK` | `30s` | How often the plugin scheduler looks for due work; bounds the resolution of every plugin schedule |
 | `-plugin-command-path` | `PLUGIN_COMMAND_PATH` | startup `PATH` snapshot | Trusted absolute directories searched for declared command executables |
 | `-plugin-command-staging-path` | `PLUGIN_COMMAND_STAGING_PATH` | data directory or private temporary root | OS-backed command exchange/import root, exclusively leased by one active server process |
@@ -34,6 +36,44 @@ plugins/
 ```
 
 During discovery, a temporary Lua VM executes only the top-level code of `plugin.lua` (not `init()`) to read the `plugin` global table for metadata and settings. The temporary VM is then closed.
+
+Directories whose names start with `.` are skipped. The git installer keeps its staging and backup trees in `.mah-staging/` and `.mah-previous/` inside the plugin directory.
+
+## Installing from Git
+
+An administrator can install a plugin from a git repository, from the **Install from git** panel at the top of the management page, `POST /v1/plugin/install`, or `mr plugin install`. The server needs the `git` binary on its `PATH`; the Docker image includes it. Without it, the panel says that installing from git is unavailable.
+
+1. The server fetches the repository with a shallow clone and finds `plugin.lua` at its root, or in the folder you name.
+2. It refuses the tree if it contains a symbolic link or a special file, or holds more than 10,000 files or 100 MB.
+3. It reads the plugin's name from `plugin.lua` and installs the files at `<plugin-path>/<name>/`, without the `.git` directory. A name another plugin already uses is refused.
+4. The plugin is installed **disabled**. Enabling it is where its permissions are granted, as for any plugin.
+
+The branch, tag or commit you give decides what counts as a newer version:
+
+| You give | The plugin follows | An update is |
+|---|---|---|
+| nothing | the repository's default branch | a new commit on that branch |
+| a branch name | that branch | a new commit on that branch |
+| a version tag such as `v1.2.0` | newer version tags | the highest `MAJOR.MINOR.PATCH` tag above the installed one; pre-release tags are skipped |
+| a tag that is not a version | that tag | the tag moving to another commit |
+| a full commit id | nothing | never; the plugin is pinned |
+
+Only the URL schemes in `-plugin-git-schemes` are allowed, `https` by default. A URL that contains credentials (`https://user:token@host/...`) is refused, so a token is never stored or shown. The server's fetches ignore the host's git configuration, run no hooks, never fetch submodules, and never prompt, so a repository that needs a password fails. A private repository can be reached over `ssh` once that scheme is allowed, with a key the server's account already has.
+
+### Updates
+
+The server checks every git-installed plugin for a newer version every `-plugin-update-interval` (24 hours by default), and the management page has **Check for updates** buttons. A check fetches the newer version and keeps it staged so its permissions can be shown; it never applies anything. The **Plugins** menu shows how many updates are available, and the plugin's card shows the new version.
+
+Applying an update is always a click (or `mr plugin update`):
+
+- **A disabled plugin** has its files replaced. Enabling it afterwards shows what it will be granted.
+- **An enabled plugin** is stopped and started again on the new version straight away, with no restart. Work the old version was running is stopped as on disable.
+- **New permissions.** If the new version asks for more than you consented to when you enabled the plugin, by the rules in [Consent](./plugin-permissions.md#consent), the card lists what is new and the button reads **Approve and update**. Nothing changes until you approve. The approval names the exact commit you reviewed, so it cannot carry over to a newer version a later check finds. New or changed [server commands](#declared-server-commands) need their own acknowledgement, as on enable.
+- **A version that fails to load** is rolled back: the previous files, the previous consent record and the previous version running again. The card says the update failed and why, and the update stays available to retry.
+- **A new required setting.** If the new version needs a setting that is not filled in, it is installed and left disabled, with a warning.
+- A newer version whose `plugin.lua` declares a different name is not offered as an update; the check records the reason on the card.
+
+A git-installed plugin can be **uninstalled** once it is disabled. Its files are deleted; its settings and stored data are kept unless you tick **Also delete its settings and data**. A plugin placed in the plugin directory by hand cannot be uninstalled from the page.
 
 ## Plugin Metadata
 
@@ -242,6 +282,7 @@ Navigate to the plugin management page to see all discovered plugins with their 
 - Inspect one-shot deferred downloads submitted by `mah.download.submit`
 - Purge its stored data
 - Open its generated documentation page
+- Install a plugin from a git repository, check for updates, apply one, and uninstall a git-installed plugin (see [Installing from Git](#installing-from-git))
 
 ## Management API
 
@@ -257,6 +298,10 @@ Navigate to the plugin management page to see all discovered plugins with their 
 | `POST` | `/v1/plugin/schedule/run` | Run one schedule now; answers once the run has started, or 409 when it could not start within 10 seconds or the account it runs as may not run it |
 | `GET` | `/v1/plugin/scheduled-downloads` | List one-shot deferred downloads for a plugin |
 | `POST` | `/v1/plugin/scheduled-downloads/cancel` | Cancel a pending deferred download |
+| `POST` | `/v1/plugin/install` | Install a plugin from git, disabled (form: `url`, optional `ref`, `subdir`) |
+| `POST` | `/v1/plugin/check-updates` | Look for newer versions of git-installed plugins (form: optional `name`) |
+| `POST` | `/v1/plugin/update` | Apply an available update (form: `name`; to approve new permissions also `commit`, `confirm_permissions`, and `confirm_commands` for changed commands). Answers 409 with `newPermissions` when approval is needed |
+| `POST` | `/v1/plugin/uninstall` | Uninstall a disabled git-installed plugin (form: `name`, optional `purge`) |
 
 ### Enable a Plugin
 

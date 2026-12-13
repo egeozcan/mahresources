@@ -471,3 +471,45 @@ func TestUninstallRefusesAHandPlacedPlugin(t *testing.T) {
 		t.Fatalf("a plugin not installed from git was uninstalled: %v", err)
 	}
 }
+
+func TestUpdateNeedingANewRequiredSettingIsInstalledAndLeftDisabled(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("needy", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("needy", true); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", `plugin = { name = "needy", version = "2.0.0", api_version = 1, capabilities = {"kv"},
+  settings = {{ name = "token", type = "string", label = "Token", required = true }} }
+function init() end
+`)
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "needy"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ctx.UpdatePlugin(context.Background(), "needy", PluginUpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Enabled || !strings.Contains(res.Warning, "Token") {
+		t.Fatalf("result: %+v", res)
+	}
+	if ctx.pluginManager.IsEnabled("needy") {
+		t.Fatal("the new version was started without its required setting")
+	}
+	if state, _ := ctx.GetPluginState("needy"); state.Enabled {
+		t.Fatal("the enabled column still says enabled")
+	}
+	body, _ := os.ReadFile(filepath.Join(pluginDir, "needy", "plugin.lua"))
+	if !strings.Contains(string(body), "2.0.0") {
+		t.Fatal("the new version was not installed")
+	}
+	if _, err := ctx.SavePluginSettings("needy", map[string]any{"token": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("needy", true); err != nil {
+		t.Fatalf("enabling once the setting is filled in: %v", err)
+	}
+}

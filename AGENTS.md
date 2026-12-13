@@ -142,6 +142,7 @@ Design notes for individual subsystems are in `docs/architecture/`. Each records
 - `plugin-downloads-and-media.md`: `mah.download.submit` and `mah.media`, and the capability, egress, scope and role checks on each.
 - `plugin-download-pacing.md`: manifest `download_limits` and deferred (`start_at` / `delay`) plugin downloads.
 - `job-lifecycle-events.md`: the `after_job_*` hooks and their asynchronous dispatcher.
+- `plugin-git-sources.md`: installing, checking, updating and uninstalling plugins from git; the git invocation, consent on update, rollback and the staging layout.
 - `plugin-command-staging.md`: plugin-declared host commands, the staging root, quotas and recovery of abandoned runs.
 - `plugin-static-assets.md`: serving a plugin's `public/` directory at `/plugins/<name>/public/*`.
 - `plugin-work-admission.md`: the order in which plugin work takes its lane, a job slot, the VM and the host's admission.

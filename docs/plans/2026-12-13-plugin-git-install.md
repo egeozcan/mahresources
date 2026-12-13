@@ -48,7 +48,7 @@ permission model.
 
 ## Behaviour
 
-### Install — `POST /v1/plugin/install` (`url`, optional `ref`, optional `subdir`)
+### Install: `POST /v1/plugin/install` (`url`, optional `ref`, optional `subdir`)
 
 1. Validate: scheme in the allowlist, no userinfo, URL not starting with `-`,
    `ref` and `subdir` against a strict grammar (no `..`, no leading `-`).
@@ -68,7 +68,7 @@ permission model.
 Discovery skips directories whose name starts with `.`, so staging and backup
 trees are never discovered.
 
-### Check — background every 24h, and `POST /v1/plugin/check-updates` (optional `name`)
+### Check: background every 24h, and `POST /v1/plugin/check-updates` (optional `name`)
 
 For each `PluginSource`: `ls-remote`, pick the target commit per decision 2.
 Equal to the installed commit clears the candidate. Otherwise, if the target
@@ -97,7 +97,7 @@ from an in-memory count the checker maintains (no query per page).
 `GET /v1/plugins/manage` gains `source` and `update` objects per plugin, the
 update carrying the structured delta.
 
-### Update — `POST /v1/plugin/update` (`name`, `confirm_permissions`, `confirm_commands`)
+### Update: `POST /v1/plugin/update` (`name`, `confirm_permissions`, `confirm_commands`)
 
 Serialized per plugin with install and uninstall.
 
@@ -119,7 +119,7 @@ Serialized per plugin with install and uninstall.
 6. On success: record the installed commit and version, clear the candidate,
    delete the backup, write an audit log entry.
 
-### Uninstall — `POST /v1/plugin/uninstall` (`name`)
+### Uninstall: `POST /v1/plugin/uninstall` (`name`)
 
 Refused unless git-installed and disabled. Removes the discovered entry, the
 directory and the `PluginSource` row.
@@ -152,15 +152,15 @@ directory and the `PluginSource` row.
 
 ## Success criteria and verification
 
-- [ ] Baseline: Go unit, E2E browser + CLI on SQLite before any change.
-- [ ] `plugingit` tests against local repos (`file` scheme): branch, tag and
+- [x] Baseline: Go unit, E2E browser + CLI on SQLite before any change.
+- [x] `plugingit` tests against local repos (`file` scheme): branch, tag and
   SHA resolution; default branch; semver pick ignores pre-release and
   non-semver; credentials, `-` prefix, `..` and bad schemes refused; symlink and
   size limits refused.
-- [ ] Manager tests: added plugin is listed and enables; replace requires same
+- [x] Manager tests: added plugin is listed and enables; replace requires same
   name; remove refuses an enabled plugin; dot dirs are not discovered; reload of
   a dependency with an enabled dependent succeeds.
-- [ ] Context tests: install yields a disabled plugin and a source row; name
+- [x] Context tests: install yields a disabled plugin and a source row; name
   collision refused; check finds a new branch commit and a new tag; update of an
   enabled plugin with no new permissions makes the new version live without
   restart and leaves consent equal; update adding a capability returns the delta
@@ -168,17 +168,17 @@ directory and the `PluginSource` row.
   widened; changed commands need `confirm_commands`; a new version whose
   `init()` fails rolls back to the old version, old consent, old files; update
   of a disabled plugin only swaps files; uninstall refuses an enabled plugin.
-- [ ] After an update, a restart loads the new version (consent on record
+- [x] After an update, a restart loads the new version (consent on record
   matches it).
-- [ ] API tests: editor, user and guest get 403 on install, check, update and
+- [x] API tests: editor, user and guest get 403 on install, check, update and
   uninstall under `-auth`; MCP catalog builds with the new routes classified.
-- [ ] E2E browser: install from a local repo through the form, enable, push v2
+- [x] E2E browser: install from a local repo through the form, enable, push v2
   with a new capability, check for updates, see the badge and the permission
   prompt, approve, see v2 running; a no-new-permission update applies on one
   click. Axe scan of the manage page with an update pending.
-- [ ] E2E CLI: install, check-updates, update (409 then confirmed), uninstall.
+- [x] E2E CLI: install, check-updates, update (409 then confirmed), uninstall.
 - [ ] Postgres: Go api tests and E2E on Postgres.
-- [ ] Docs updated; `./mr docs lint` and `check-examples` pass.
+- [x] Docs updated; `./mr docs lint` and `check-examples` pass.
 
 ## Out of scope
 
@@ -187,3 +187,22 @@ verification of commits or tags, rollback to an arbitrary older version,
 installing from archives.
 
 ## Review
+
+Implemented as planned, with these differences and findings:
+
+- Approval is bound to the reviewed commit: `confirm_permissions` and
+  `confirm_commands` require `commit`, and the update is refused with
+  `ErrPluginUpdateCandidateChanged` when it no longer names the staged
+  candidate. Without this, a check between review and click could swap what
+  gets approved.
+- An update whose new version declares a required setting that is not filled
+  in is installed and left disabled, with a warning, instead of failing to
+  start and rolling back.
+- Stopping the running version continues when its VM is already gone (a
+  quarantined command runtime returns an error from disable but leaves
+  nothing running).
+- The E2E CLI spec found `mr plugin check-updates` printing its status lines
+  to stderr through cobra's `cmd.Printf`; they now go to stdout.
+- `mr plugins list` prints `null` with no plugins installed. That predates
+  this branch and is left alone.
+

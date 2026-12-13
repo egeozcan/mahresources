@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -499,11 +500,11 @@ func newPluginCheckUpdatesCmd(c *client.Client, opts *output.Options) *cobra.Com
 			for _, p := range res.Plugins {
 				switch {
 				case p.Source.LastError != "":
-					cmd.Printf("%s v%s: check failed: %s\n", p.Name, p.Source.InstalledVersion, p.Source.LastError)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s v%s: check failed: %s\n", p.Name, p.Source.InstalledVersion, p.Source.LastError)
 				case p.UpdateAvailable:
-					cmd.Printf("%s v%s: update available: v%s\n", p.Name, p.Source.InstalledVersion, p.Candidate.Version)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s v%s: update available: v%s\n", p.Name, p.Source.InstalledVersion, p.Candidate.Version)
 				default:
-					cmd.Printf("%s v%s: up to date\n", p.Name, p.Source.InstalledVersion)
+					fmt.Fprintf(cmd.OutOrStdout(), "%s v%s: up to date\n", p.Name, p.Source.InstalledVersion)
 				}
 			}
 			return nil
