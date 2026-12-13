@@ -269,8 +269,8 @@ Nothing reaches an editor until the user presses Apply.
 ## Provider layer
 
 `TemplateConversationProvider` (`ai_conversation.go`) is the harness seam beside
-the classic `TemplateDraftProvider`. Three wire adapters serve four providers:
-Chat Completions with tools (DeepSeek and OpenRouter), OpenAI Responses, and
+the classic `TemplateDraftProvider`. Three wire adapters serve five providers:
+Chat Completions with tools (DeepSeek, OpenRouter and custom), OpenAI Responses, and
 Anthropic Messages. The OpenAI endpoint differs from classic mode
 (`generationConversationProvider.Endpoint`): tool calling on current OpenAI
 reasoning models needs Responses. All adapters share the classic client's

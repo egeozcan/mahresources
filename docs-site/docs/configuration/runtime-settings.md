@@ -54,7 +54,8 @@ boot value.
 ## AI providers, models and credentials
 
 The **AI generation** section at `/admin/settings` configures DeepSeek,
-OpenRouter, OpenAI and Anthropic. Save one credential per provider, then select
+OpenRouter, OpenAI, Anthropic and a custom OpenAI-compatible endpoint. Save one
+credential per provider, then select
 the provider and model separately for **MRQL generation** and **Template
 generation**. Changes apply to the next generation operation without a restart,
 even if the server started without a key, and survive a restart. Configuration
@@ -66,6 +67,23 @@ Enter the provider's model ID directly. OpenRouter IDs include their namespace
 model access. Each provider keeps its own saved models, so switching providers
 cannot accidentally inherit another provider's model. A provider needs both a
 key and a default model; otherwise generation returns "not configured".
+
+### Custom OpenAI-compatible endpoint
+
+The **OpenAI-compatible (custom endpoint)** provider sends Chat Completions
+requests to a server you run or choose, such as llama.cpp (`llama-server`),
+vLLM, LM Studio or Ollama. Save its **Base URL**, the API base such as
+`http://host:8080/v1`; requests go to that URL followed by `/chat/completions`.
+The URL must use `http` or `https` and may not contain user info, a query or a
+fragment. It needs a base URL and a model, and a key only if the server asks
+for one. Harness mode needs a model and server that support tool calling (for
+llama.cpp, start `llama-server` with `--jinja`).
+
+Local models are often slower than hosted ones. Raise the call timeout under
+**Advanced limits** (up to `10m`) and, for template harness runs, the **Run
+deadline** (up to `15m`). Over plain `http`, template data crosses the network
+unencrypted unless the network itself is (a VPN such as Tailscale, or
+localhost).
 
 Credential fields are write-only and stay empty after loading or saving.
 **Replace** stores a new key; leaving the field untouched preserves it.
@@ -81,14 +99,15 @@ are `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and
 `ANTHROPIC_API_KEY`.
 
 These keys also work with the existing settings API and CLI. Replace
-`<provider>` with `deepseek`, `openrouter`, `openai` or `anthropic`, `<feature>`
+`<provider>` with `deepseek`, `openrouter`, `openai`, `anthropic` or `custom`, `<feature>`
 with `mrql` or `template`, and `<kind>` with `slot`, `pair`, `plan`, `bundle` or
 `metaschema`:
 
 | Key | Value |
 | --- | --- |
 | `ai_<provider>_api_key` | Secret string, at most 8192 bytes, no whitespace/control characters; empty clears |
-| `ai_mrql_provider`, `ai_template_provider` | One of the four provider IDs; default `deepseek` |
+| `ai_custom_base_url` | API base URL of the custom provider (`http`/`https`, no user info, query or fragment); empty leaves it unconfigured |
+| `ai_mrql_provider`, `ai_template_provider` | One of the five provider IDs; default `deepseek` |
 | `ai_<feature>_<provider>_model` | Model ID, at most 256 bytes, no whitespace/control characters |
 | `ai_<feature>_<provider>_max_tokens` | 1–65536 output/completion tokens; `0` inherits |
 | `ai_<feature>_<provider>_timeout` | Positive Go duration up to `10m`; `0s` inherits |

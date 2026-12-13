@@ -48,9 +48,12 @@ var (
 )
 
 type TemplateGenerationConfig struct {
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	APIKey string
+	// KeyOptional lets a generator run without APIKey: the custom provider's
+	// server may need none, and the runtime has checked its endpoint instead.
+	KeyOptional bool
+	Model       string
+	Timeout     time.Duration
 	// Postgres gates dialect-specific MRQL in the prompt's reference, as
 	// MRQLGenerationConfig.Postgres does for the MRQL generator.
 	Postgres bool
@@ -414,7 +417,7 @@ func normalizeSlotMode(in TemplateGenerationInput) TemplateGenerationInput {
 // can make. GenerateTemplate sends what this returns, so the hash the user
 // approved covers the messages that go out.
 func (g *defaultTemplateGenerator) disclose(in TemplateGenerationInput, prompt string) (templateRequest, error) {
-	if strings.TrimSpace(g.config.APIKey) == "" || g.provider == nil {
+	if (strings.TrimSpace(g.config.APIKey) == "" && !g.config.KeyOptional) || g.provider == nil {
 		return templateRequest{}, ErrTemplateGenerationNotConfigured
 	}
 	prompt = strings.TrimSpace(prompt)

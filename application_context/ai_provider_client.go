@@ -42,6 +42,8 @@ func newGenerationProviderClient(provider, apiKey, model string, client *http.Cl
 	case "anthropic":
 		endpoint = defaultAnthropicMessagesURL
 	}
+	// The custom provider has no fixed endpoint: pointProviderAt sets it from
+	// the base URL, and until then every call fails as an unknown provider.
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -50,6 +52,33 @@ func newGenerationProviderClient(provider, apiKey, model string, client *http.Cl
 	protectedClient := *client
 	protectedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &generationProviderClient{provider: provider, endpoint: endpoint, apiKey: apiKey, model: model, client: &protectedClient}
+}
+
+// pointProviderAt sends a provider this package built to endpoint instead of
+// its fixed one. The runtime uses it for the custom provider's base URL; an
+// empty endpoint, or a provider built elsewhere (a test's scripted one), is
+// left alone.
+func pointProviderAt(provider any, endpoint string) {
+	if endpoint == "" {
+		return
+	}
+	switch p := provider.(type) {
+	case *generationMRQLDraftProvider:
+		p.transport.endpoint = endpoint
+	case *generationTemplateDraftProvider:
+		p.transport.endpoint = endpoint
+	case *generationConversationProvider:
+		p.transport.endpoint = endpoint
+	}
+}
+
+// authorizationDisclosure is how the Disclosure describes the Authorization
+// header: the custom provider may run without a key and then sends none.
+func (p *generationProviderClient) authorizationDisclosure() string {
+	if p.apiKey == "" {
+		return "none"
+	}
+	return "Bearer (your API key, not shown)"
 }
 
 type generationMRQLDraftProvider struct {
@@ -107,7 +136,7 @@ func (p *generationTemplateDraftProvider) SkeletonStrings() []string { return cl
 func (p *generationTemplateDraftProvider) ProviderName() string { return p.transport.provider }
 
 func (p *generationTemplateDraftProvider) Transport() TemplateTransport {
-	transport := TemplateTransport{Stream: false, ResponseFormat: "json_object", ContentType: "application/json", Authorization: "Bearer (your API key, not shown)"}
+	transport := TemplateTransport{Stream: false, ResponseFormat: "json_object", ContentType: "application/json", Authorization: p.transport.authorizationDisclosure()}
 	if p.transport.provider == "anthropic" {
 		transport.ResponseFormat = "prompt_json"
 		transport.APIVersion = AnthropicGenerationAPIVersion
@@ -363,7 +392,9 @@ func (p *generationProviderClient) postPayload(ctx context.Context, endpoint str
 		return newGenerationFailure("provider request is invalid", GenerationErrorClassTransport, 0)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 	if p.provider == "anthropic" {
 		req.Header.Set("Anthropic-Version", AnthropicGenerationAPIVersion)
 	}

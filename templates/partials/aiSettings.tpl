@@ -81,7 +81,7 @@
             <template x-if="effective[feature.id]">
               <div class="text-xs text-stone-600 space-y-1" :data-testid="'ai-' + feature.id + '-effective'">
                 <p><span class="font-medium">Currently saved:</span> <span x-text="providerLabel(effective[feature.id].provider)"></span> / <span class="font-mono" x-text="effective[feature.id].model || 'no model configured'"></span></p>
-                <p x-text="effective[feature.id].configured ? 'Ready to generate.' : 'Unavailable until the selected provider has a key and model.'"></p>
+                <p x-text="effective[feature.id].configured ? 'Ready to generate.' : unavailableHint(effective[feature.id].provider)"></p>
                 <template x-if="feature.id === 'mrql'">
                   <p x-text="effective.mrql.maxTokens + ' output tokens; ' + effective.mrql.timeout + ' timeout.'"></p>
                 </template>
@@ -158,6 +158,32 @@
       <div class="text-xs mt-2 min-h-[1.25rem]" role="status" aria-live="polite">
         <span x-show="run.flash" x-text="run.flash" class="text-green-700"></span>
         <span x-show="run.error" x-text="run.error" class="text-red-700"></span>
+      </div>
+    </form>
+
+    <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate data-testid="ai-custom-endpoint" @submit.prevent="saveEndpoint()">
+      <fieldset class="min-w-0 space-y-3" :disabled="busy || loading">
+        <legend class="font-semibold text-stone-800 mb-1">OpenAI-compatible endpoint</legend>
+        <p class="text-xs text-stone-600">The custom provider sends Chat Completions requests to a server you run or choose, such as llama.cpp, vLLM, LM Studio or Ollama. Requests go to the base URL followed by /chat/completions. An API key is optional: save one under Provider API keys if the server needs it. Local models are often slow: raise the call timeout under Advanced limits and, for template generation, the run deadline. Over plain http, your data crosses the network unencrypted unless the network itself is. Saving does not contact the server.</p>
+        <div>
+          <label for="ai-custom-base-url" class="block text-sm font-medium text-stone-800">Base URL</label>
+          <input type="url" id="ai-custom-base-url" x-model="endpoint.value" autocomplete="off" spellcheck="false" aria-describedby="ai-custom-base-url-hint"
+                 class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+          <p id="ai-custom-base-url-hint" class="text-xs text-stone-500 mt-1">Such as http://host:8080/v1. No user info, query or fragment. Empty leaves the custom provider unavailable.</p>
+        </div>
+        <div>
+          <label for="ai-custom-base-url-reason" class="block text-xs font-medium text-stone-700">Reason (optional)</label>
+          <input type="text" id="ai-custom-base-url-reason" x-model="endpoint.reason"
+                 class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">Save base URL</button>
+          <button type="button" @click="resetEndpoint()" class="inline-flex items-center px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-stone-400">Reset base URL</button>
+        </div>
+      </fieldset>
+      <div class="text-xs mt-2 min-h-[1.25rem]" role="status" aria-live="polite">
+        <span x-show="endpoint.flash" x-text="endpoint.flash" class="text-green-700"></span>
+        <span x-show="endpoint.error" x-text="endpoint.error" class="text-red-700"></span>
       </div>
     </form>
 

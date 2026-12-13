@@ -16,13 +16,14 @@ const defaultOpenAIResponsesURL = "https://api.openai.com/v1/responses"
 
 // generationConversationProvider is the tool-calling seam over the existing
 // generationProviderClient, so redirect blocking, the response size cap and
-// sanitized errors are shared with classic mode. Three wire adapters serve four
-// providers: Chat Completions with tools (DeepSeek, OpenRouter), OpenAI
+// sanitized errors are shared with classic mode. Three wire adapters serve five
+// providers: Chat Completions with tools (DeepSeek, OpenRouter, custom), OpenAI
 // Responses, and Anthropic Messages.
 type generationConversationProvider struct{ transport *generationProviderClient }
 
 // NewGenerationConversationProvider builds the harness-mode provider. The
-// endpoint is fixed per provider, like classic mode's.
+// endpoint is fixed per provider, like classic mode's; the custom provider's
+// comes from pointProviderAt.
 func NewGenerationConversationProvider(provider, apiKey, model string, client *http.Client) TemplateConversationProvider {
 	return &generationConversationProvider{transport: newGenerationProviderClient(provider, apiKey, model, client)}
 }
@@ -52,7 +53,7 @@ func (p *generationConversationProvider) ReasoningMode() string {
 }
 
 func (p *generationConversationProvider) Transport() TemplateTransport {
-	t := TemplateTransport{Stream: false, ResponseFormat: "tools", ContentType: "application/json", Authorization: "Bearer (your API key, not shown)"}
+	t := TemplateTransport{Stream: false, ResponseFormat: "tools", ContentType: "application/json", Authorization: p.transport.authorizationDisclosure()}
 	switch p.transport.provider {
 	case "anthropic":
 		t.APIVersion = AnthropicGenerationAPIVersion

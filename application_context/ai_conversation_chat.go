@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// Chat Completions with tools: DeepSeek and OpenRouter.
+// Chat Completions with tools: DeepSeek, OpenRouter and the custom provider,
+// which gets no provider-specific fields.
 
 // chatSkeleton is every string the Chat Completions adapter writes outside the
 // message content, the Tool catalogue and the model identifier: roles, type

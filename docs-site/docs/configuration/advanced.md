@@ -191,7 +191,7 @@ The default of 200 is generous -- a three-query summary on a 20-card page is onl
 
 ## MRQL Natural-Language Generation
 
-MRQL generation is optional. Configure a provider, model and key in the **AI generation** section at `/admin/settings`; DeepSeek, OpenRouter, OpenAI and Anthropic are supported. MRQL and templates can select different providers and models. Changes apply without restarting, and the [runtime settings reference](./runtime-settings.md#ai-providers-models-and-credentials) explains credential replacement, clearing/resetting and advanced call budgets. There are no boot flags for provider credentials.
+MRQL generation is optional. Configure a provider, model and key in the **AI generation** section at `/admin/settings`; DeepSeek, OpenRouter, OpenAI, Anthropic and a [custom OpenAI-compatible endpoint](./runtime-settings.md#custom-openai-compatible-endpoint) (llama.cpp, vLLM, LM Studio, Ollama) are supported. MRQL and templates can select different providers and models. Changes apply without restarting, and the [runtime settings reference](./runtime-settings.md#ai-providers-models-and-credentials) explains credential replacement, clearing/resetting and advanced call budgets. There are no boot flags for provider credentials.
 
 | Env Variable | Default | Description |
 |--------------|---------|-------------|
@@ -223,7 +223,7 @@ Each kind of template call can have a runtime model, output-token and timeout ov
 | `DEEPSEEK_TEMPLATE_<KIND>_TIMEOUT` | `DEEPSEEK_TIMEOUT` | Positive Go duration for one provider call, including time waiting for a provider slot. With thinking on, the default is `60s`, or `120s` for `BUNDLE`. |
 | `DEEPSEEK_TEMPLATE_REPAIR` | `on` | One repair attempt for lint errors or incomplete pairs, when time permits. Accepts the same switch values as thinking. |
 
-Invalid environment settings fail startup. With DeepSeek thinking off, the output budget is 4,000 tokens for `SLOT`, `PAIR` and `METASCHEMA`, 1,200 for `PLAN`, and 8,000 for `BUNDLE`. With thinking on it is 8,192 tokens, or 16,384 for `BUNDLE`. OpenRouter, OpenAI and Anthropic default to 8,192 tokens and 60s per call, or 16,384 tokens and 120s for `BUNDLE`, to leave room for model-default reasoning before visible output. Advanced runtime overrides can tune token caps and call timeouts.
+Invalid environment settings fail startup. With DeepSeek thinking off, the output budget is 4,000 tokens for `SLOT`, `PAIR` and `METASCHEMA`, 1,200 for `PLAN`, and 8,000 for `BUNDLE`. With thinking on it is 8,192 tokens, or 16,384 for `BUNDLE`. OpenRouter, OpenAI, Anthropic and the custom endpoint default to 8,192 tokens and 60s per call, or 16,384 tokens and 120s for `BUNDLE`, to leave room for model-default reasoning before visible output. Advanced runtime overrides can tune token caps and call timeouts.
 
 A whole-template request uses a planning call followed by section pairs whenever it includes multiple sections or shared CSS. Its deadline is 55s for DeepSeek and 120s for other providers, independent of per-call overrides. At most five section calls run at once per request and eight template provider calls across the server. Repairs share the request's budget and use no extra rate-limit slot.
 

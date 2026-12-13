@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { aiSettings } from './aiSettings.js';
 
-const providers = ['deepseek', 'openrouter', 'openai', 'anthropic'];
+const providers = ['deepseek', 'openrouter', 'openai', 'anthropic', 'custom'];
 const kinds = ['slot', 'pair', 'plan', 'bundle', 'metaschema'];
 
 function setting(key: string, current: string | number | null, type = 'string') {
@@ -25,6 +25,7 @@ function settings() {
       }
     }
   }
+  rows.push(setting('ai_custom_base_url', ''));
   rows.push(setting('ai_mrql_provider', 'deepseek'), setting('ai_template_provider', 'deepseek'));
   rows.push(setting('ai_template_generation_mode', 'harness'), setting('ai_template_max_turns', 10, 'int'),
     setting('ai_template_run_deadline', 300e9, 'duration'), setting('ai_template_run_token_budget', 400000, 'int'));
@@ -134,7 +135,7 @@ describe('AI settings profiles', () => {
     expect(payload.reset).toContain('ai_mrql_provider');
     expect(payload.reset).toContain('ai_mrql_openai_model');
     expect(payload.reset).toContain('ai_mrql_anthropic_timeout');
-    expect(payload.reset).toHaveLength(13);
+    expect(payload.reset).toHaveLength(16);
     expect(payload.reset.every((key: string) => key.startsWith('ai_mrql_'))).toBe(true);
     expect(payload.values).toEqual({});
   });
@@ -351,5 +352,66 @@ describe('AI settings generation runs', () => {
     await component.init();
     await component.resetProfile('mrql');
     expect(lastPayload(fetcher).reset.some((key: string) => key.includes('max_turns'))).toBe(false);
+  });
+});
+
+describe('custom provider endpoint', () => {
+  test('offers the custom provider and loads its saved base URL', async () => {
+    const rows = settings();
+    rows.find(row => row.key === 'ai_custom_base_url').current = 'http://100.70.71.55:8080/v1';
+    serve(rows);
+    const component = aiSettings();
+    await component.init();
+    expect(component.providers.map(provider => provider.id)).toContain('custom');
+    expect(component.endpoint.value).toBe('http://100.70.71.55:8080/v1');
+    expect(component.endpoint.saved).toBe('http://100.70.71.55:8080/v1');
+  });
+
+  test('Save sends only the trimmed base URL', async () => {
+    const fetcher = serve();
+    const component = aiSettings();
+    await component.init();
+    component.endpoint.value = '  http://host:8080/v1  ';
+    component.endpoint.reason = 'local model';
+    await component.saveEndpoint();
+    expect(lastPayload(fetcher)).toEqual({ values: { ai_custom_base_url: 'http://host:8080/v1' }, reset: [], reason: 'local model' });
+    expect(component.endpoint.flash).toContain('Saved');
+  });
+
+  test('refuses a value that is not an http or https URL before submitting', async () => {
+    const fetcher = serve();
+    const component = aiSettings();
+    await component.init();
+    component.endpoint.value = 'host:8080/v1';
+    await component.saveEndpoint();
+    expect(component.endpoint.error).toContain('http');
+    expect(fetcher.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0);
+  });
+
+  test('Clear saves an empty base URL and Reset removes the override', async () => {
+    const fetcher = serve();
+    const component = aiSettings();
+    await component.init();
+    component.endpoint.value = '';
+    await component.saveEndpoint();
+    expect(lastPayload(fetcher).values).toEqual({ ai_custom_base_url: '' });
+    await component.resetEndpoint();
+    expect(lastPayload(fetcher)).toMatchObject({ values: {}, reset: ['ai_custom_base_url'] });
+  });
+
+  test('resetting a feature does not reset the base URL', async () => {
+    const fetcher = serve();
+    const component = aiSettings();
+    await component.init();
+    await component.resetProfile('template');
+    expect(lastPayload(fetcher).reset).not.toContain('ai_custom_base_url');
+  });
+
+  test('the unavailable hint names what the custom provider needs', async () => {
+    serve();
+    const component = aiSettings();
+    await component.init();
+    expect(component.unavailableHint('custom')).toContain('base URL');
+    expect(component.unavailableHint('openai')).toContain('key');
   });
 });
