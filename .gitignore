@@ -66,3 +66,7 @@ docs-site/.docusaurus/
 /.playwright-cli/
 /.superpowers/
 /e2e/.playwright-cli/
+
+# Staging and backup trees of plugins installed from git
+plugins/.mah-staging/
+plugins/.mah-previous/

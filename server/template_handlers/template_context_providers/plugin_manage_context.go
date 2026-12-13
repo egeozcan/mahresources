@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v4"
+	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/plugin_system"
+	"mahresources/plugingit"
 )
 
 type pluginDisplay struct {
@@ -54,6 +56,10 @@ type pluginDisplay struct {
 	// Commands is the exact command review data derived from the manifest. It is
 	// display-only; execution always uses the declaration's argv vector.
 	Commands []plugin_system.CommandDisplay
+	// CommandsFingerprint binds the confirmation form to the commands above.
+	CommandsFingerprint string
+	// GrantsFingerprint binds the enable forms to the grants the card shows.
+	GrantsFingerprint string
 
 	// Schedules is what this plugin has recorded as recurring work. Rendered
 	// from the stored rows rather than from the live registry, because the two
@@ -64,6 +70,24 @@ type pluginDisplay struct {
 	// ScheduledDownloads are one-shot deferred host downloads a plugin submitted.
 	// They are stored rows until the scheduler turns them into queue jobs.
 	ScheduledDownloads []scheduledDownloadDisplay
+
+	// Source is set for a plugin installed from git, and Update when a check
+	// found a newer version of it.
+	Source *models.PluginSource
+	Update *application_context.PluginUpdatePreview
+	// SourceLastChecked is Source.LastCheckedAt formatted, empty when never:
+	// the date filter does not take a pointer.
+	SourceLastChecked  string
+	FollowsVersionTags bool
+	MissingSettings    []string
+}
+
+// pluginSourceLister is the optional capability this page uses to show git
+// sources and updates, kept optional for the same reason as scheduleLister.
+type pluginSourceLister interface {
+	PluginSources() (map[string]models.PluginSource, error)
+	PluginUpdatePreview(name string) *application_context.PluginUpdatePreview
+	PluginGitStatus() (available bool, schemes []string, reason string)
 }
 
 // scheduleRefRE is `<plugin>/<schedule>` in the grammars the two halves are
@@ -259,27 +283,52 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			}{s.Enabled, s.SettingsJSON, s.AllowScopedPrincipals}
 		}
 
+		sourceLister, _ := appCtx.(pluginSourceLister)
+		var sources map[string]models.PluginSource
+		if sourceLister != nil {
+			sources, _ = sourceLister.PluginSources()
+			available, schemes, reason := sourceLister.PluginGitStatus()
+			ctx["gitInstallShown"] = true
+			ctx["gitInstallAvailable"] = available
+			ctx["gitSchemes"] = strings.Join(schemes, ", ")
+			ctx["gitUnavailableReason"] = reason
+			ctx["gitSourceCount"] = len(sources)
+		}
+
 		var plugins []pluginDisplay
 		for _, dp := range discovered {
 			caps := dp.Manifest.Capabilities().Sorted()
 			pd := pluginDisplay{
-				Name:               dp.Name,
-				Version:            dp.Version,
-				Description:        dp.Description,
-				HasDocs:            pm.PluginHasDocs(dp.Name),
-				Settings:           dp.Settings,
-				Values:             make(map[string]any),
-				Legacy:             !dp.Manifest.Declared,
-				APIVersion:         dp.Manifest.APIVersion,
-				Capabilities:       caps,
-				CapabilityLabels:   capabilityLabels(caps),
-				Network:            dp.Manifest.NetworkDisplay(),
-				AllowPrivateHosts:  dp.Manifest.AllowPrivateHosts,
-				Dependencies:       dp.Manifest.Dependencies,
-				MinAppVersion:      dp.Manifest.MinAppVersion,
-				Commands:           plugin_system.CommandDisplays(dp.Manifest),
-				Schedules:          buildScheduleDisplays(appCtx, pm, dp.Name),
-				ScheduledDownloads: buildScheduledDownloadDisplays(appCtx, dp.Name),
+				Name:                dp.Name,
+				Version:             dp.Version,
+				Description:         dp.Description,
+				HasDocs:             pm.PluginHasDocs(dp.Name),
+				Settings:            dp.Settings,
+				Values:              make(map[string]any),
+				Legacy:              !dp.Manifest.Declared,
+				APIVersion:          dp.Manifest.APIVersion,
+				Capabilities:        caps,
+				CapabilityLabels:    capabilityLabels(caps),
+				Network:             dp.Manifest.NetworkDisplay(),
+				AllowPrivateHosts:   dp.Manifest.AllowPrivateHosts,
+				Dependencies:        dp.Manifest.Dependencies,
+				MinAppVersion:       dp.Manifest.MinAppVersion,
+				Commands:            plugin_system.CommandDisplays(dp.Manifest),
+				CommandsFingerprint: plugin_system.CommandsFingerprint(dp.Manifest),
+				GrantsFingerprint:   plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)),
+				Schedules:           buildScheduleDisplays(appCtx, pm, dp.Name),
+				ScheduledDownloads:  buildScheduledDownloadDisplays(appCtx, dp.Name),
+			}
+			if src, ok := sources[dp.Name]; ok {
+				src := src
+				pd.Source = &src
+				pd.FollowsVersionTags = src.TrackKind == plugingit.TrackTag && plugingit.IsSemver(src.Ref)
+				if src.LastCheckedAt != nil {
+					pd.SourceLastChecked = src.LastCheckedAt.Format("2006-01-02 15:04")
+				}
+				if src.CandidateCommit != "" {
+					pd.Update = sourceLister.PluginUpdatePreview(dp.Name)
+				}
 			}
 			if s, ok := stateMap[dp.Name]; ok {
 				pd.Enabled = s.enabled
@@ -288,10 +337,19 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 					json.Unmarshal([]byte(s.settings), &pd.Values)
 				}
 			}
+			// A new required setting can leave an updated plugin disabled.
+			// Keep the warning until the saved values or defaults satisfy it.
+			if pd.Source != nil && !pd.Enabled {
+				pd.Values = plugin_system.ApplyDefaults(pd.Settings, pd.Values)
+				pd.MissingSettings = plugin_system.CheckRequiredSettings(pd.Settings, pd.Values)
+			}
 			plugins = append(plugins, pd)
 		}
 
 		ctx["plugins"] = plugins
+		// For the words of an update's new capabilities, the same ones the
+		// Access section uses.
+		ctx["capabilityLabels"] = plugin_system.CapabilityLabels
 		if confirmation := commandConfirmationPlugin(plugins, request.URL.Query().Get("confirm_commands")); confirmation != nil {
 			ctx["commandConfirmation"] = confirmation
 		}

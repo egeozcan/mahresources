@@ -31,6 +31,7 @@ var (
 	_ MRQLExportContext           = (*application_context.MahresourcesContext)(nil)
 	_ PluginAPIContext            = (*application_context.MahresourcesContext)(nil)
 	_ PluginEnableContext         = (*application_context.MahresourcesContext)(nil)
+	_ PluginSourceContext         = (*application_context.MahresourcesContext)(nil)
 	_ TimelineContext             = (*application_context.MahresourcesContext)(nil)
 	_ UserAdminContext            = (*application_context.MahresourcesContext)(nil)
 	_ AccountContext              = (*application_context.MahresourcesContext)(nil)
@@ -295,4 +296,12 @@ type UserSettingsContext interface {
 	GetUserSettings() (map[string]json.RawMessage, error)
 	SetUserSetting(key string, value json.RawMessage) error
 	DeleteUserSetting(key string) error
+}
+
+// PluginSourceContext installs, checks, updates and uninstalls plugins from git.
+type PluginSourceContext interface {
+	InstallPluginFromGit(reqCtx context.Context, repoURL, ref, subdir string) (*models.PluginSource, error)
+	CheckPluginUpdates(reqCtx context.Context, name string) ([]models.PluginSource, error)
+	UpdatePlugin(reqCtx context.Context, name string, opts contracts.PluginUpdateOptions) (*contracts.PluginUpdateResult, error)
+	UninstallPlugin(name string, purge bool) error
 }

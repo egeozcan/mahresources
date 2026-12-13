@@ -63,8 +63,37 @@ func TestPluginCommandWarningAndConfirmationStayExplicit(t *testing.T) {
 			t.Errorf("%s appears %d times; the warning panel and the confirmation step must both name the declared input files", testid, got)
 		}
 	}
-	if got := strings.Count(text, `name="confirm_commands"`); got != 1 {
-		t.Fatalf("confirm_commands appears %d times; only the separate confirmation form may carry it", got)
+	// Two forms carry confirm_commands: the separate enable confirmation, and
+	// the update form of a git-installed plugin whose new version declares new
+	// or changed commands. The update's warning must say everything the
+	// enable confirmation says.
+	if got := strings.Count(text, `name="confirm_commands"`); got != 2 {
+		t.Fatalf("confirm_commands appears %d times; only the enable confirmation and the update form may carry it", got)
+	}
+	start := strings.Index(text, `data-testid="plugin-update-commands-`)
+	end := strings.Index(text, `action="/v1/plugin/update"`)
+	if start < 0 || end < start {
+		t.Fatal("the update form's command warning is missing or follows the form")
+	}
+	updateWarning := text[start:end]
+	for _, phrase := range []string{
+		"server service account",
+		"operator-configured plugin-command path",
+		"not sandboxed",
+		"unrestricted networking including private and",
+		"loopback addresses",
+		"anything the OS account can read",
+		"sibling plugin exchange folders",
+		"Plugin-supplied parameter values",
+		"interpreted as flags",
+		"executable may itself be an interpreter",
+		"db:write",
+		"Input files:",
+		"contents are not shown and are not reviewable",
+	} {
+		if !strings.Contains(updateWarning, phrase) {
+			t.Errorf("the update form's command warning does not contain %q", phrase)
+		}
 	}
 	if strings.Contains(text, "command.DisplayArgv|safe") {
 		t.Fatal("command argv bypasses Pongo2 escaping")

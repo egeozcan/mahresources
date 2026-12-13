@@ -203,6 +203,19 @@ func (ctx *MahresourcesContext) reconcileEnabledState(pluginName string) {
 
 type PluginEnableOptions struct {
 	ConfirmCommands bool
+	// CommandsFingerprint, when set, is the plugin_system.CommandsFingerprint
+	// of the commands the confirmation showed. The enable is refused when the
+	// plugin declares other commands now, so a confirmation page left open
+	// across a file change cannot acknowledge commands it never displayed.
+	CommandsFingerprint string
+	// GrantsFingerprint, when set, is the plugin_system.GrantsFingerprint of
+	// the grants the page offering the enable displayed. The enable is refused
+	// when the plugin declares other grants now.
+	GrantsFingerprint string
+	// forReload disables without refusing over enabled dependents, for an
+	// update that loads the new version straight after. Unexported: only the
+	// updater may stop a dependency under a running dependent.
+	forReload bool
 }
 
 // SetPluginCommandDispatcher is a narrow test seam. Production publication is
@@ -236,7 +249,25 @@ func (ctx *MahresourcesContext) SetPluginEnabled(pluginName string, enabled bool
 	return ctx.SetPluginEnabledWithOptions(pluginName, enabled, PluginEnableOptions{})
 }
 
+// SetPluginEnabledWithOptions enables or disables a plugin. It is refused with
+// ErrPluginUpdateInProgress while the plugin is being updated from git: an
+// update reads the enabled state, then swaps the plugin's files, and an enable
+// between the two would start the old version over files about to change.
+// Like the manager's own in-flight refusals, it refuses rather than waits.
 func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, enabled bool, opts PluginEnableOptions) error {
+	if ctx.pluginSources != nil {
+		done, err := ctx.pluginSources.beginStateChange(pluginName)
+		if err != nil {
+			return fmt.Errorf("plugin %q: %w", pluginName, err)
+		}
+		defer done()
+	}
+	return ctx.setPluginEnabled(pluginName, enabled, opts)
+}
+
+// setPluginEnabled is SetPluginEnabledWithOptions without the update guard,
+// for the update itself.
+func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool, opts PluginEnableOptions) error {
 	if ctx.pluginManager == nil {
 		return fmt.Errorf("plugin manager not initialized")
 	}
@@ -261,6 +292,16 @@ func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, e
 		//
 		// Before the enabled column too, so a consent write that fails leaves
 		// the row exactly as it was and there is nothing to revert.
+		// Commands are also part of the grants. Report a stale command
+		// confirmation first so the browser can show the new command list.
+		if opts.ConfirmCommands && opts.CommandsFingerprint != "" &&
+			opts.CommandsFingerprint != plugin_system.CommandsFingerprint(dp.Manifest) {
+			return plugin_system.ErrCommandsChangedSinceReview
+		}
+		if opts.GrantsFingerprint != "" &&
+			opts.GrantsFingerprint != plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)) {
+			return plugin_system.ErrPermissionsChangedSinceReview
+		}
 		consent, err := plugin_system.GrantsForEnable(dp.Manifest, opts.ConfirmCommands)
 		if err != nil {
 			return err
@@ -327,7 +368,11 @@ func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, e
 		// queued/running durable work untouched. Once the manager succeeds, no Lua
 		// call can create more work and the closed admission gate covers any
 		// replacement generation until the drain has completed.
-		if err := ctx.pluginManager.DisablePlugin(pluginName); err != nil {
+		disable := ctx.pluginManager.DisablePlugin
+		if opts.forReload {
+			disable = ctx.pluginManager.DisablePluginForReload
+		}
+		if err := disable(pluginName); err != nil {
 			// What the caller is told, only — the row is the reconcile's. A load in
 			// progress is never idempotent, and any still-enabled plugin means the
 			// manager refused rather than acted (including ErrDependencyInUse).
@@ -363,6 +408,15 @@ func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, e
 func (ctx *MahresourcesContext) SavePluginSettings(pluginName string, values map[string]any) ([]plugin_system.ValidationError, error) {
 	if ctx.pluginManager == nil {
 		return nil, fmt.Errorf("plugin manager not initialized")
+	}
+	// Settings are validated against the installed version's declarations; a
+	// save that straddled an update would apply v1's rules to v2.
+	if ctx.pluginSources != nil {
+		done, err := ctx.pluginSources.beginStateChange(pluginName)
+		if err != nil {
+			return nil, fmt.Errorf("plugin %q: %w", pluginName, err)
+		}
+		defer done()
 	}
 
 	dp := ctx.findDiscoveredPlugin(pluginName)

@@ -84,6 +84,9 @@
                     :aria-expanded="pluginsOpen.toString()"
                     aria-haspopup="true">
                 <span>Plugins</span>
+                {% if pluginUpdateCount and (not authEnabled or currentUser.IsAdmin) %}
+                <span class="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-amber-700 px-1.5 text-xs font-semibold text-white" data-testid="plugin-update-count">{{ pluginUpdateCount }}<span class="sr-only"> plugin update{{ pluginUpdateCount|pluralize }} available</span></span>
+                {% endif %}
                 <svg class="navbar-dropdown-arrow" :class="{ 'rotate-180': pluginsOpen }" width="10" height="10" viewBox="0 0 10 10" fill="none">
                     <path d="M2 4L5 7L8 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
@@ -101,7 +104,7 @@
                 <a href="/plugins/manage"
                    class="navbar-dropdown-item {% if '/plugins/manage' == currentPath %}navbar-dropdown-item--active{% endif %}"
                    @click="pluginsOpen = false">
-                    Manage Plugins
+                    Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
                 </a>
                 {% if pluginMenuItems %}
                 <div class="navbar-dropdown-divider" role="separator"></div>
@@ -199,7 +202,7 @@
             <a href="/plugins/manage"
                class="navbar-mobile-link {% if '/plugins/manage' == currentPath %}navbar-mobile-link--active{% endif %}"
                @click="mobileOpen = false">
-                Manage Plugins
+                Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
             </a>
             {% endif %}
             {% for pi in pluginMenuItems %}

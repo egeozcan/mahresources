@@ -78,6 +78,7 @@ var savedSQLTables = map[string]bool{
 	// Plugin state: settings hold secrets in plaintext.
 	"plugin_states":                             false,
 	"plugin_kvs":                                false,
+	"plugin_sources":                            false,
 	"plugin_schedules":                          false,
 	"plugin_command_runs":                       false,
 	"plugin_command_run_outputs":                false,

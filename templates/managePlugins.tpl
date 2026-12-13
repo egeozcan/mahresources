@@ -53,6 +53,8 @@
         <form method="POST" action="/v1/plugin/enable" class="mt-4">
             <input type="hidden" name="name" value="{{ commandConfirmation.Name }}">
             <input type="hidden" name="confirm_commands" value="1">
+            <input type="hidden" name="commands_fingerprint" value="{{ commandConfirmation.CommandsFingerprint }}">
+            <input type="hidden" name="grants_fingerprint" value="{{ commandConfirmation.GrantsFingerprint }}">
             <button type="submit"
                     class="inline-flex justify-center rounded-md border border-transparent bg-red-700 px-4 py-2 font-mono text-sm font-medium text-white shadow-sm hover:bg-red-800 focus:outline-hidden focus:ring-2 focus:ring-red-600 focus:ring-offset-2">
                 Confirm and enable
@@ -61,12 +63,83 @@
     </section>
     {% endif %}
 
+    {% if gitInstallShown %}
+    <section class="card mb-4" aria-labelledby="plugin-git-install-heading" data-testid="plugin-git-install">
+        <div class="card-body">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <h2 id="plugin-git-install-heading" class="text-lg font-semibold">Install from git</h2>
+                {% if gitInstallAvailable and gitSourceCount %}
+                <form method="POST" action="/v1/plugin/check-updates"
+                      x-data="pluginGitAction()" @submit.prevent="submit"
+                      data-busy-label="Checking for updates&hellip;"
+                      class="flex flex-wrap items-center gap-2">
+                    <button type="submit" :disabled="busy" :aria-busy="busy.toString()"
+                            class="inline-flex justify-center py-2 px-4 border border-stone-300 shadow-sm text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600"
+                            data-testid="plugin-check-updates-all">
+                        Check all for updates
+                    </button>
+                    <span role="status" class="text-sm text-stone-600" x-text="status"></span>
+                    <span role="alert" class="text-sm text-red-700" x-text="error"></span>
+                </form>
+                {% endif %}
+            </div>
+            {% if gitInstallAvailable %}
+            <form method="POST" action="/v1/plugin/install"
+                  x-data="pluginGitAction()" @submit.prevent="submit"
+                  data-busy-label="Fetching and checking the plugin&hellip;"
+                  data-done-label="Installed. Reloading&hellip;"
+                  class="mt-3 grid gap-3 md:grid-cols-[3fr_2fr_2fr_auto] md:items-end"
+                  data-testid="plugin-git-install-form">
+                <div>
+                    <label for="plugin-git-url" class="form-label font-mono">Repository URL</label>
+                    <input id="plugin-git-url" name="url" type="text" inputmode="url" required aria-required="true"
+                           autocomplete="off" spellcheck="false"
+                           placeholder="https://github.com/owner/plugin.git"
+                           aria-describedby="plugin-git-help"
+                           class="form-input w-full" data-testid="plugin-git-url">
+                </div>
+                <div>
+                    <label for="plugin-git-ref" class="form-label font-mono">Branch or tag</label>
+                    <input id="plugin-git-ref" name="ref" type="text" autocomplete="off" spellcheck="false"
+                           placeholder="default branch" aria-describedby="plugin-git-help"
+                           class="form-input w-full" data-testid="plugin-git-ref">
+                </div>
+                <div>
+                    <label for="plugin-git-subdir" class="form-label font-mono">Folder</label>
+                    <input id="plugin-git-subdir" name="subdir" type="text" autocomplete="off" spellcheck="false"
+                           placeholder="repository root" aria-describedby="plugin-git-help"
+                           class="form-input w-full" data-testid="plugin-git-subdir">
+                </div>
+                <button type="submit" :disabled="busy" :aria-busy="busy.toString()"
+                        class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium font-mono rounded-md text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600"
+                        data-testid="plugin-git-install-submit">
+                    Install
+                </button>
+                <div class="md:col-span-4">
+                    <p id="plugin-git-help" class="text-xs text-stone-600">
+                        Allowed URL schemes: <span class="font-mono">{{ gitSchemes }}</span>.
+                        A branch is followed to its newest commit, a version tag such as <span class="font-mono">v1.2.0</span> to newer version tags, and a full commit id stays pinned. Leave it empty for the default branch, and the folder empty when <span class="font-mono">plugin.lua</span> is at the repository root.
+                        The plugin is installed disabled; enabling it shows what it will be granted.
+                    </p>
+                    <p role="status" class="mt-1 text-sm text-stone-600" x-text="status" data-testid="plugin-git-install-status"></p>
+                    <p role="alert" class="mt-1 text-sm text-red-700" x-text="error" data-testid="plugin-git-install-error"></p>
+                </div>
+            </form>
+            {% else %}
+            <p class="mt-2 text-sm text-stone-600" data-testid="plugin-git-unavailable">
+                Installing plugins from git is not available on this server: {{ gitUnavailableReason }}.
+            </p>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
     {% if not plugins %}
     <p class="text-stone-500 italic">No plugins discovered. Place plugin directories in the plugins folder.</p>
     {% endif %}
 
     {% for plugin in plugins %}
-    <div class="card mb-4" data-testid="plugin-card-{{ plugin.Name }}">
+    <div class="card mb-4" id="plugin-card-{{ plugin.Name }}" data-testid="plugin-card-{{ plugin.Name }}">
         <div class="card-header">
             <div class="flex items-start justify-between gap-4 w-full">
                 <div class="min-w-0">
@@ -75,6 +148,9 @@
                         <span class="card-badge">v{{ plugin.Version }}</span>
                         {% if plugin.Enabled %}
                         <span class="card-badge card-badge--relation">Enabled</span>
+                        {% endif %}
+                        {% if plugin.Update %}
+                        <span class="card-badge card-badge--relation" data-testid="plugin-update-badge-{{ plugin.Name }}">Update available</span>
                         {% endif %}
                         {% if plugin.AllowScopedPrincipals %}
                         <span class="card-badge" data-testid="plugin-scoped-badge-{{ plugin.Name }}">Open to limited users</span>
@@ -95,6 +171,7 @@
                     <form method="POST"
                           action="{% if plugin.Enabled %}/v1/plugin/disable{% else %}/v1/plugin/enable{% endif %}">
                         <input type="hidden" name="name" value="{{ plugin.Name }}">
+                        {% if not plugin.Enabled %}<input type="hidden" name="grants_fingerprint" value="{{ plugin.GrantsFingerprint }}">{% endif %}
                         <button type="submit"
                                 class="inline-flex justify-center py-2 px-4 border shadow-sm text-sm font-medium font-mono rounded-md focus:outline-hidden focus:ring-2 focus:ring-offset-2 {% if plugin.Enabled %}border-stone-300 text-stone-700 bg-white hover:bg-stone-50 focus:ring-amber-600{% else %}border-transparent text-white bg-amber-700 hover:bg-amber-800 focus:ring-amber-600{% endif %}"
                                 data-testid="plugin-toggle-{{ plugin.Name }}">
@@ -129,6 +206,166 @@
                 </div>
             </div>
         </div>
+
+        {% if plugin.Source %}
+        <div class="card-body border-t border-stone-200 pt-3" data-testid="plugin-source-{{ plugin.Name }}">
+            {% if plugin.MissingSettings %}
+            <p role="alert" class="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+               data-testid="plugin-missing-settings-{{ plugin.Name }}">
+                <strong class="font-semibold">{{ plugin.Name }} is disabled.</strong>
+                Fill in {{ plugin.MissingSettings|join:", " }} and save the settings before enabling it.
+            </p>
+            {% endif %}
+            <div class="flex flex-wrap items-start justify-between gap-2">
+                <h3 class="text-sm font-semibold mb-2 text-stone-700 font-mono">Source</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                    {% if gitInstallAvailable %}
+                    <form method="POST" action="/v1/plugin/check-updates"
+                          x-data="pluginGitAction()" @submit.prevent="submit"
+                          data-busy-label="Checking&hellip;" class="flex flex-wrap items-center gap-2">
+                        <input type="hidden" name="name" value="{{ plugin.Name }}">
+                        <button type="submit" :disabled="busy" :aria-busy="busy.toString()"
+                                class="inline-flex justify-center py-1 px-3 border border-stone-300 shadow-sm text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600"
+                                aria-label="Check {{ plugin.Name }} for updates"
+                                data-testid="plugin-check-updates-{{ plugin.Name }}">
+                            Check for updates
+                        </button>
+                        <span role="status" class="text-sm text-stone-600" x-text="status"></span>
+                        <span role="alert" class="text-sm text-red-700" x-text="error"></span>
+                    </form>
+                    {% endif %}
+                    {% if not plugin.Enabled %}
+                    <form method="POST" action="/v1/plugin/uninstall"
+                          x-data="confirmAction()" x-bind="events"
+                          data-confirm-message="Uninstall {{ plugin.Name }}? Its files are deleted. Its settings and stored data are kept unless you tick the box beside the button."
+                          class="flex flex-wrap items-center gap-2">
+                        <input type="hidden" name="name" value="{{ plugin.Name }}">
+                        <label class="inline-flex items-center gap-1 text-sm text-stone-700">
+                            <input type="checkbox" name="purge" value="1" class="form-checkbox" data-testid="plugin-uninstall-purge-{{ plugin.Name }}">
+                            Also delete its settings and data
+                        </label>
+                        <button type="submit"
+                                class="inline-flex justify-center py-1 px-3 border border-transparent shadow-sm text-sm font-medium font-mono rounded-md text-white bg-red-700 hover:bg-red-800 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-red-600"
+                                data-testid="plugin-uninstall-{{ plugin.Name }}">
+                            Uninstall
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            <dl class="grid gap-x-4 gap-y-1 text-sm text-stone-700 sm:grid-cols-[auto_1fr]">
+                <dt class="font-semibold text-stone-800">Repository</dt>
+                <dd class="break-all font-mono text-xs" data-testid="plugin-source-url-{{ plugin.Name }}">{{ plugin.Source.RepoURL }}{% if plugin.Source.Subdir %} &middot; {{ plugin.Source.Subdir }}{% endif %}</dd>
+                <dt class="font-semibold text-stone-800">Follows</dt>
+                <dd data-testid="plugin-source-track-{{ plugin.Name }}">
+                    {% if plugin.Source.TrackKind == "branch" %}the newest commit on branch <span class="font-mono">{{ plugin.Source.Ref }}</span>
+                    {% elif plugin.FollowsVersionTags %}tag <span class="font-mono">{{ plugin.Source.Ref }}</span> and newer version tags
+                    {% elif plugin.Source.TrackKind == "tag" %}the newest commit on tag <span class="font-mono">{{ plugin.Source.Ref }}</span>
+                    {% else %}nothing: pinned to commit <span class="font-mono">{{ plugin.Source.Ref|slice:":12" }}</span>, so it is never offered an update{% endif %}
+                </dd>
+                <dt class="font-semibold text-stone-800">Installed</dt>
+                <dd data-testid="plugin-source-installed-{{ plugin.Name }}">v{{ plugin.Source.InstalledVersion }} at commit <span class="font-mono">{{ plugin.Source.InstalledCommit|slice:":12" }}</span>, {{ plugin.Source.InstalledAt|date:"2006-01-02 15:04" }}</dd>
+                <dt class="font-semibold text-stone-800">Last checked</dt>
+                <dd data-testid="plugin-source-checked-{{ plugin.Name }}">{% if plugin.SourceLastChecked %}{{ plugin.SourceLastChecked }}{% else %}not yet{% endif %}</dd>
+                {% if plugin.Source.LastError %}
+                <dt class="font-semibold text-red-800">Last check failed</dt>
+                <dd class="text-red-800" data-testid="plugin-source-error-{{ plugin.Name }}">{{ plugin.Source.LastError }}</dd>
+                {% endif %}
+            </dl>
+
+            {% if plugin.Update %}
+            {% with update=plugin.Update %}
+            <div class="mt-3 rounded-md border-2 {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}border-red-400 bg-red-50 text-red-950{% else %}border-amber-400 bg-amber-50 text-stone-900{% endif %} p-3"
+                 role="group" aria-labelledby="plugin-update-heading-{{ plugin.Name }}"
+                 data-testid="plugin-update-{{ plugin.Name }}">
+                <h4 id="plugin-update-heading-{{ plugin.Name }}" class="font-semibold">
+                    Update available: v{{ update.Version }}
+                    <span class="font-normal text-sm">({% if update.Ref and update.Ref != plugin.Source.Ref %}<span class="font-mono">{{ update.Ref }}</span>, {% endif %}commit <span class="font-mono">{{ update.Commit|slice:":12" }}</span>)</span>
+                </h4>
+                {% if update.Error %}
+                <p class="mt-1 text-sm">{{ update.Error }}</p>
+                {% elif plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}
+                <p class="mt-1 text-sm" data-testid="plugin-update-permissions-{{ plugin.Name }}">
+                    This version asks for more than you approved when you enabled the plugin.
+                    It stays on v{{ plugin.Version }} until you approve:
+                </p>
+                <ul class="mt-2 list-disc space-y-1 pl-5 text-sm" data-testid="plugin-update-delta-{{ plugin.Name }}">
+                    {% if update.Delta.LostManifest %}
+                    <li>It no longer declares a manifest, so it asks for the full plugin surface: every capability, and requests to any public host.</li>
+                    {% endif %}
+                    {% for capability in update.Delta.NewCapabilities %}
+                    <li data-testid="plugin-update-capability-{{ plugin.Name }}-{{ capability }}">{{ capabilityLabels|lookup:capability|default:capability }} <span class="font-mono text-xs">({{ capability }})</span></li>
+                    {% endfor %}
+                    {% if update.Delta.NetworkWidened %}
+                    <li>It drops its network allowlist, so it may reach <strong class="font-semibold">any public host</strong>.</li>
+                    {% endif %}
+                    {% for host in update.Delta.NewNetwork %}
+                    <li>Connect to <span class="font-mono text-xs">{{ host }}</span></li>
+                    {% endfor %}
+                    {% if update.Delta.PrivateHosts %}
+                    <li><strong class="font-semibold">Reach private network addresses</strong>, including services running on this machine.</li>
+                    {% endif %}
+                    {% if update.Delta.APIVersionRaised %}
+                    <li>A newer plugin API version.</li>
+                    {% endif %}
+                </ul>
+                {% if update.NeedsCommands %}
+                <div class="mt-2 text-sm" data-testid="plugin-update-commands-{{ plugin.Name }}">
+                    <p>
+                        The new version declares new or changed commands. It can run the following commands on the server as the server service account.
+                        Executable basenames are searched only in the operator-configured plugin-command path.
+                        These processes are not sandboxed, have unrestricted networking including private and
+                        loopback addresses, and can read anything the OS account can read, including sibling plugin exchange folders.
+                        Plugin-supplied parameter values may be interpreted as flags or otherwise alter program behavior,
+                        and the executable may itself be an interpreter that executes scripts or code.
+                        Importing command output additionally requires separate
+                        <span class="font-mono">db:write</span> consent.
+                    </p>
+                    <ul class="mt-1 list-disc space-y-2 pl-5">
+                        {% for command in update.Commands %}
+                        <li>
+                            <span class="font-semibold">{{ command.Name }}</span>
+                            <code class="block break-all font-mono text-xs">{{ command.DisplayArgv }}</code>
+                            <span class="text-xs">Timeout: {{ command.TimeoutSeconds }} seconds</span>
+                            {% if command.Inputs %}
+                            <span class="block text-xs" data-testid="plugin-update-command-inputs-{{ command.Name }}">Input files: {% for input in command.Inputs %}{{ input }}{% if not forloop.Last %}, {% endif %}{% endfor %} &mdash; contents are not shown and are not reviewable; they stay in the private run folder until it is swept unless the plugin discards them.</span>
+                            {% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+                {% elif plugin.Enabled %}
+                <p class="mt-1 text-sm">It asks for nothing beyond what the plugin already has. Updating replaces v{{ plugin.Version }} and restarts the plugin unless it needs new settings.</p>
+                {% else %}
+                <p class="mt-1 text-sm">The plugin is disabled, so updating only replaces its files. Enabling it afterwards shows what it will be granted.</p>
+                {% endif %}
+
+                {% if gitInstallAvailable %}
+                <form method="POST" action="/v1/plugin/update"
+                      x-data="pluginGitAction()" @submit.prevent="submit"
+                      data-busy-label="Updating {{ plugin.Name }}&hellip;"
+                      data-done-label="Updated. Reloading&hellip;"
+                      class="mt-3 flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="name" value="{{ plugin.Name }}">
+                    <input type="hidden" name="commit" value="{{ update.Commit }}">
+                    {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}<input type="hidden" name="approval" value="{{ update.Approval }}">{% endif %}
+                    {% if plugin.Enabled and update.NeedsPermissions %}<input type="hidden" name="confirm_permissions" value="1">{% endif %}
+                    {% if plugin.Enabled and update.NeedsCommands %}<input type="hidden" name="confirm_commands" value="1">{% endif %}
+                    <button type="submit" :disabled="busy" :aria-busy="busy.toString()"
+                            class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium font-mono rounded-md text-white {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}bg-red-700 hover:bg-red-800 focus:ring-red-600{% else %}bg-amber-700 hover:bg-amber-800 focus:ring-amber-600{% endif %} focus:outline-hidden focus:ring-2 focus:ring-offset-2"
+                            data-testid="plugin-update-submit-{{ plugin.Name }}">
+                        {% if plugin.Enabled and (update.NeedsPermissions or update.NeedsCommands) %}Approve and update to v{{ update.Version }}{% else %}Update to v{{ update.Version }}{% endif %}
+                    </button>
+                    <span role="status" class="text-sm" x-text="status" data-testid="plugin-update-status-{{ plugin.Name }}"></span>
+                    <span role="alert" class="text-sm text-red-700" x-text="error" data-testid="plugin-update-error-{{ plugin.Name }}"></span>
+                </form>
+                {% endif %}
+            </div>
+            {% endwith %}
+            {% endif %}
+        </div>
+        {% endif %}
 
         {# Access: what the plugin is granted, always rendered, so enabling is an informed decision. #}
         <div class="card-body border-t border-stone-200 pt-3" data-testid="plugin-access-{{ plugin.Name }}">

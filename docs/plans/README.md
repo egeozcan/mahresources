@@ -87,6 +87,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-09-relations-any-entity.md](2026-12-09-relations-any-entity.md)
 - [2026-12-11-category-template-editor-ux.md](2026-12-11-category-template-editor-ux.md)
 - [2026-12-12-performance.md](2026-12-12-performance.md)
+- [2026-12-13-plugin-git-install.md](2026-12-13-plugin-git-install.md)
 - [2026-12-13-quick-tags-ux.md](2026-12-13-quick-tags-ux.md)
 
 ## Archive

@@ -123,6 +123,12 @@ type MahresourcesConfig struct {
 	PluginPath string
 	// PluginsDisabled disables all plugin loading when true
 	PluginsDisabled bool
+	// PluginGitSchemes are the URL schemes plugins may be installed from with
+	// git (default: https only).
+	PluginGitSchemes []string
+	// PluginUpdateInterval is how often git-installed plugins are checked for a
+	// newer version. Zero turns the background check off.
+	PluginUpdateInterval time.Duration
 	// HashWorkerEnabled indicates whether the background hash worker is running
 	HashWorkerEnabled bool
 	// HashWorkerCount is the number of concurrent hash calculation workers
@@ -329,6 +335,12 @@ type MahresourcesInputConfig struct {
 	PluginPath string
 	// PluginsDisabled disables all plugin loading when true
 	PluginsDisabled bool
+	// PluginGitSchemes are the URL schemes plugins may be installed from with
+	// git (default: https only).
+	PluginGitSchemes []string
+	// PluginUpdateInterval is how often git-installed plugins are checked for a
+	// newer version. Zero turns the background check off.
+	PluginUpdateInterval time.Duration
 	// HashWorkerEnabled indicates whether the background hash worker is running
 	HashWorkerEnabled bool
 	// HashWorkerCount is the number of concurrent hash calculation workers
@@ -529,6 +541,9 @@ type MahresourcesContext struct {
 	icsCache *ICSCache
 	// pluginManager manages Lua plugin loading and hook execution
 	pluginManager *plugin_system.PluginManager
+	// pluginSources installs and updates plugins from git. A pointer, so the
+	// per-call clones of this context share its lock and update count.
+	pluginSources *pluginSourceService
 	// pluginCommandController owns runtime activation, quarantine and shutdown.
 	// It is a pointer so every shallow request/transaction clone observes the
 	// same atomic active snapshot and lifecycle state.
@@ -1121,11 +1136,13 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		if pluginPath == "" {
 			pluginPath = "./plugins"
 		}
+		recoverInterruptedPluginUpdates(ctx.db, pluginPath)
 		pm, pmErr := plugin_system.NewPluginManager(pluginPath)
 		if pmErr != nil {
 			log.Printf("[plugin] WARNING: failed to initialize plugin system: %v", pmErr)
 		} else {
 			ctx.pluginManager = pm
+			ctx.pluginSources = newPluginSourceService(pluginPath, config.PluginGitSchemes)
 			if discovered := pm.DiscoveredPlugins(); len(discovered) > 0 {
 				log.Printf("[plugin] Discovered %d plugin(s)", len(discovered))
 				for _, p := range discovered {
@@ -1945,6 +1962,8 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 		VideoThumbnailConcurrency:    cfg.VideoThumbnailConcurrency,
 		PluginPath:                   cfg.PluginPath,
 		PluginsDisabled:              cfg.PluginsDisabled,
+		PluginGitSchemes:             cfg.PluginGitSchemes,
+		PluginUpdateInterval:         cfg.PluginUpdateInterval,
 		HashWorkerEnabled:            cfg.HashWorkerEnabled,
 		HashWorkerCount:              cfg.HashWorkerCount,
 		HashBatchSize:                cfg.HashBatchSize,

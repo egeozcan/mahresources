@@ -144,6 +144,8 @@ export interface StartServerOptions {
   timezone?: string;
   /** Extra environment variables for the server process, over the harness's own. */
   env?: Record<string, string>;
+  /** Plugin directory, instead of e2e/test-plugins: for specs that install into it. */
+  pluginPath?: string;
 }
 
 /**
@@ -222,7 +224,7 @@ function startServerProcessWithDatabase(
       '-skip-version-migration',
       // The CLI suites drive `mr mcp` against the MCP endpoint.
       '-mcp',
-      '-plugin-path=./e2e/test-plugins',
+      `-plugin-path=${opts.pluginPath ?? './e2e/test-plugins'}`,
       allowPrivateFetch,
       ...authArgs,
     ];
@@ -259,7 +261,7 @@ function startServerProcessWithDatabase(
       // make the suite less able to notice a genuine slowdown, which is the
       // opposite of what a timeout is for.
       '-max-db-connections=2',
-      '-plugin-path=./e2e/test-plugins',
+      `-plugin-path=${opts.pluginPath ?? './e2e/test-plugins'}`,
       allowPrivateFetch,
       ...authArgs,
     ];

@@ -68,6 +68,7 @@ func createTestContextWithPlugins(t *testing.T, pluginDir string) *MahresourcesC
 		&models.LogEntry{},
 		&models.PluginKV{},
 		&models.PluginState{},
+		&models.PluginSource{},
 		// The stamp callback falls back to the root admin when no actor is on
 		// the context, and resolving root reads this table.
 		&models.User{},

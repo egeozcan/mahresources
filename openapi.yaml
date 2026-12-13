@@ -11215,6 +11215,24 @@ paths:
             summary: Get available plugin actions
             tags:
                 - plugins
+    /v1/plugin/check-updates:
+        post:
+            description: Administrator-only. Fetches and stages newer versions so their permissions can be reviewed; applies nothing.
+            operationId: checkPluginUpdates
+            parameters:
+                - description: Check one plugin; empty checks every git-installed plugin
+                  in: query
+                  name: name
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Check git-installed plugins for newer versions
+            tags:
+                - plugins
     /v1/plugin/command-run:
         get:
             description: Administrator-only run detail including imports and the redacted output row when it has not been pruned.
@@ -11315,12 +11333,51 @@ paths:
                   name: confirm_commands
                   schema:
                     type: boolean
+                - description: Optional. The fingerprint of the permissions the page offering the enable displayed. When it differs from what the plugin declares now, the enable is refused with 409.
+                  in: query
+                  name: grants_fingerprint
+                  schema:
+                    type: string
+                - description: Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409.
+                  in: query
+                  name: commands_fingerprint
+                  schema:
+                    type: string
             responses:
                 "200":
                     content:
                         application/json: {}
                     description: Successful response
             summary: Enable a plugin
+            tags:
+                - plugins
+    /v1/plugin/install:
+        post:
+            description: Administrator-only. Fetches the repository with the server's git, validates the plugin and adds it disabled; enabling it is a separate step. The URL scheme must be in -plugin-git-schemes (https by default) and may not carry credentials.
+            operationId: installPluginFromGit
+            parameters:
+                - description: Repository URL
+                  in: query
+                  name: url
+                  required: true
+                  schema:
+                    type: string
+                - description: Branch, tag or full commit id. Empty follows the default branch; a branch follows its head; a semver tag follows newer semver tags; a commit is pinned.
+                  in: query
+                  name: ref
+                  schema:
+                    type: string
+                - description: Directory of plugin.lua inside the repository; empty for its root
+                  in: query
+                  name: subdir
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Install a plugin from a git repository
             tags:
                 - plugins
     /v1/plugin/purge-data:
@@ -11463,6 +11520,69 @@ paths:
                         application/json: {}
                     description: Successful response
             summary: Update plugin settings
+            tags:
+                - plugins
+    /v1/plugin/uninstall:
+        post:
+            description: Administrator-only. Removes the plugin's files and git source. Its settings and stored data stay unless purge is set.
+            operationId: uninstallPlugin
+            parameters:
+                - description: Plugin name
+                  in: query
+                  name: name
+                  required: true
+                  schema:
+                    type: string
+                - description: Also delete the plugin's settings, consent record and stored data
+                  in: query
+                  name: purge
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Uninstall a disabled git-installed plugin
+            tags:
+                - plugins
+    /v1/plugin/update:
+        post:
+            description: Administrator-only. An enabled plugin is reloaded on the new version. An update that asks for more than was consented to returns 409 with the new permissions until it is resent with confirm_permissions (and confirm_commands for new or changed commands) and the reviewed commit. If the new version fails to load, the previous one is restored.
+            operationId: updatePlugin
+            parameters:
+                - description: Plugin name
+                  in: query
+                  name: name
+                  required: true
+                  schema:
+                    type: string
+                - description: Commit of the reviewed update; required with either confirmation
+                  in: query
+                  name: commit
+                  schema:
+                    type: string
+                - description: The approval token the 409 response gave for what it listed; required with either confirmation. It no longer matches once what the update asks for changes.
+                  in: query
+                  name: approval
+                  schema:
+                    type: string
+                - description: Approve the new permissions the update asks for
+                  in: query
+                  name: confirm_permissions
+                  schema:
+                    type: boolean
+                - description: Acknowledge new or changed commands the update declares
+                  in: query
+                  name: confirm_commands
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Apply the available update of a git-installed plugin
             tags:
                 - plugins
     /v1/plugins/{pluginName}/block/render:

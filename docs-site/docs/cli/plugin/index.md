@@ -1,6 +1,6 @@
 ---
 title: mr plugin
-description: Enable, disable, or configure a plugin
+description: Enable, disable, configure, install or update a plugin
 sidebar_label: plugin
 ---
 
@@ -19,7 +19,10 @@ whether group-limited users and guests may reach the plugin at all,
 `schedules` lists the recurring work the plugin has registered,
 `schedule-run` runs one of those straight away, `settings` writes the
 plugin's configuration values, and `purge-data` wipes the plugin's
-persisted state. Use `plugins list` to discover the names of installed
+persisted state. `install` adds a plugin from a git repository,
+`check-updates` looks for newer versions of plugins installed that way,
+`update` applies one (asking for approval when it wants new permissions),
+and `uninstall` removes one. Use `plugins list` to discover the names of installed
 plugins and inspect their current enablement and stored settings.
 
 ## Usage

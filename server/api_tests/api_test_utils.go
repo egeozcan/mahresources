@@ -154,6 +154,7 @@ func setupTestEnvOn(t *testing.T, db *gorm.DB, mutate func(*application_context.
 		&models.ReductionExtentResource{}, &models.ReductionExtentGroup{}, &models.ReductionExtentRow{}, &models.ReductionSeed{}, &models.ReductionMigrationRow{},
 		&models.LogEntry{},
 		&models.PluginState{},
+		&models.PluginSource{},
 		&models.PluginKV{},
 		&models.SavedMRQLQuery{},
 		&models.TemplatePartial{},
