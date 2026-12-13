@@ -34,6 +34,7 @@ test.describe('Quick tag actions', () => {
     slots[0][7] = [saved[5]];
     slots[0][0] = saved.slice(0, 10);
     slots[1][0] = [saved[0]];
+    slots[1][6] = [saved[10]];
     slots[2].fill([saved[1]]);
     await seedQuickTags(page, {
       version: 3, quickSlots: slots, panelNames: [null, 'Travel'],
@@ -153,6 +154,30 @@ test.describe('Quick tag actions', () => {
     await add.click();
     await expect(panel.locator('.tag-pop')).toHaveCount(tags.length);
     await expect(panel.getByRole('button', { name: 'Next image' })).toBeDisabled();
+  });
+
+  test('the same digit on two tabs can save independently', async ({ page, apiClient }) => {
+    const panel = await open(page);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/v1/resources/addTags', async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    await expect(add).toHaveText('Saving…');
+    await panel.locator('[data-quick-tab="1"]').click();
+    const single = panel.locator('[data-quick-slot="6"]');
+    await expect(single).toHaveAccessibleName('Add ' + tags[10].Name);
+    await single.click();
+    await expect(single).toHaveText(/Added/);
+    await panel.locator('[data-quick-tab="0"]').click();
+    await expect(add).toHaveText('Saving…');
+    release();
+    await expect(add).toHaveText('✓ Added');
+    const saved = (await apiClient.getResource(first)).Tags?.map(t => t.ID).sort((a, b) => a - b);
+    expect(saved).toEqual([...tags.slice(0, 5), tags[10]].map(t => t.ID));
   });
 
   test('late Flow completion respects a manual trip away and back', async ({ page }) => {
@@ -306,12 +331,16 @@ test.describe('Quick tag actions', () => {
     await expect(save).toHaveText('Save → X2');
     await expect(save).toHaveAccessibleName(`Save ${tags[11].Name} to Travel slot 2`);
     await expectComponentNoViolations(page, panelSelector);
-    await save.click();
+    // Saving switches tabs under the pointer. The second click would hit
+    // Travel slot 1 and remove its tag from this image.
+    const box = (await save.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2, { delay: 80 });
     const saved = panel.locator('[data-quick-slot="1"]');
     await expect(saved).toBeFocused();
     await expect(saved).toContainText(tags[11].Name);
     await expect.poll(async () => (await (await page.request.get('/v1/account/settings')).json())
       .quickTags.quickSlots[1][1]).toEqual([{ id: tags[11].ID, name: tags[11].Name }]);
+    await expect(panel.locator('.tag-pop')).toHaveCount(1);
     await open(page);
     await travel.click();
     await expect(saved).toContainText(tags[11].Name);

@@ -885,7 +885,12 @@
             <!-- Slot grid in numpad order (7 8 9 / 4 5 6 / 1 2 3), one row at a time so an open
                  collection can open under its own row and leave the other slots where they are. -->
             <div class="flex flex-col gap-2" role="tabpanel" :aria-label="$store.lightbox.panelName($store.lightbox.activeTab)"
+                 {# Save replaces RECENT under the pointer. Keep a double-click's second press #}
+                 {# from focusing or activating the unrelated slot now in the same place. #}
+                 @mousedown.capture="savedByClick && $event.detail > 1 && $event.preventDefault()"
+                 @click.capture="if (savedByClick && $event.detail > 1) $event.stopPropagation(); else savedByClick = false"
                  x-data="{
+                   savedByClick: false,
                    get destination() { return $store.lightbox.recentDestination() },
                    get settingsFailed() { return $store.lightbox.recentSettingsFailed() },
                  }">
@@ -1082,7 +1087,7 @@
                                     </template>
                                     <template x-if="!$store.lightbox.isQuickTab()">
                                         <button type="button" :data-save-recent="idx"
-                                                @click.stop="$store.lightbox.saveRecentTag(idx)"
+                                                @click.stop="savedByClick = $event.detail > 0; $store.lightbox.saveRecentTag(idx)"
                                                 :disabled="!destination"
                                                 :aria-label="saveLabel()"
                                                 :title="saveLabel()"

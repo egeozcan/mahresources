@@ -106,8 +106,11 @@ the viewer for a manual step.
 
 Two further failures covered pagination. Keyboard focus now stays on the
 navigation button while a page loads and at the end of the gallery. Flow
-preserves a page-load error for screen readers. All 23 focused browser
-checks passed, including repeated pointer hit tests across paints.
+preserves a page-load error for screen readers. A double-click on RECENT
+Save used to apply the second click to a different tag under the pointer.
+The grid now consumes the rest of that click sequence. All 24 focused
+browser checks passed, including pointer hit tests across paints and
+overlapping saves on the same digit in two tabs.
 
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.
