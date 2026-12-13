@@ -1443,6 +1443,10 @@ func TestPluginUninstallCanRetryAfterPartialRemoval(t *testing.T) {
 	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
 		t.Fatal(err)
 	}
+	repo.publish("", gitPluginSource("retry", "2.0", "", ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "retry"); err != nil || ctx.PluginUpdateCount() != 1 {
+		t.Fatalf("expected an update before uninstall: %v", err)
+	}
 	locked := filepath.Join(root, "retry", "locked")
 	if err := os.Mkdir(locked, 0o755); err != nil {
 		t.Fatal(err)
@@ -1455,6 +1459,9 @@ func TestPluginUninstallCanRetryAfterPartialRemoval(t *testing.T) {
 	}
 	if err := ctx.UninstallPlugin("retry", false); err == nil {
 		t.Skip("this account can remove files in read-only directories")
+	}
+	if ctx.PluginUpdateCount() != 0 {
+		t.Error("the badge still counts the removed plugin")
 	}
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err == nil && d.Name() == "locked" {

@@ -28,7 +28,8 @@ otherwise. New or changed commands need `--confirm-commands` as on `plugin enabl
 If the new version fails to load, the previous version, its files and its
 recorded consent are restored, and the command exits non-zero saying so. If
 the new version needs a setting that is not filled in yet, it is installed and
-left disabled with a warning. Administrator only.
+left disabled with a warning. If another enabled plugin depends on this one,
+that update is refused until you disable the dependent plugin. Administrator only.
 
 ## Usage
 

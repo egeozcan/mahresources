@@ -1158,6 +1158,8 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 			return err
 		}
 	}
+	// The plugin has left discovery even if cleanup has to be retried.
+	defer ctx.refreshPluginUpdateCount()
 	if err := os.RemoveAll(removing); err != nil {
 		return fmt.Errorf("removing the plugin's files: %w", err)
 	}
@@ -1180,7 +1182,6 @@ func (ctx *MahresourcesContext) UninstallPlugin(name string, purge bool) error {
 	if err := ctx.db.Delete(&models.PluginSource{}, row.ID).Error; err != nil {
 		return err
 	}
-	ctx.refreshPluginUpdateCount()
 	ctx.Logger().Info("system", "plugin", nil, name, "git-installed plugin uninstalled", map[string]interface{}{"purged": purge})
 	return nil
 }
