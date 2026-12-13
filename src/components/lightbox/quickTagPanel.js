@@ -963,25 +963,29 @@ export const quickTagPanelMethods = {
 
   // A cache hit is enough to paint, but the refresh may reveal a tag added
   // elsewhere. Counting it as our own addition would make Undo delete it.
-  _detailsReadyForDecision() {
+  _detailsReadyForDecision(tags) {
     const id = this.getCurrentItem()?.id;
-    return !!id && this.resourceDetails?.ID === id && !this.detailsLoading && !this.detailsRevalidating
-      && this._refreshAfterWriteId !== id && this.detailsErrorId !== id;
+    if (!id || this.resourceDetails?.ID !== id || this.detailsLoading || this.detailsRevalidating
+      || this._refreshAfterWriteId === id || this.detailsErrorId === id) return false;
+    // A selector or another slot may still roll back an optimistic change.
+    // Wait only on writes touching these tags, including those that look
+    // present already. Unrelated slots can still be applied immediately.
+    return !tags.some(tag => this._tagWriteChains?.has(`${id}:${tag.ID}`));
   },
 
   // Wait for navigation's own request. A competing fetch shares its aborter.
   // A failed refresh behind a cached copy has no visible Retry button, so
   // the next press retries it here.
-  async _ensureCurrentDetailsForDecision(maxWaitMs = 3000) {
+  async _ensureCurrentDetailsForDecision(tags, maxWaitMs = 3000) {
     const targetId = this.getCurrentItem()?.id;
     if (!targetId) return false;
-    if (this._detailsReadyForDecision()) return true;
+    if (this._detailsReadyForDecision(tags)) return true;
     if (this.detailsErrorId === targetId && this.displayDetails()) this.fetchResourceDetails(targetId, true);
     const step = 30;
     for (let waited = 0; waited < maxWaitMs; waited += step) {
       await new Promise(r => setTimeout(r, step));
       if (this.getCurrentItem()?.id !== targetId || this.detailsErrorId === targetId) return false;
-      if (this._detailsReadyForDecision()) return true;
+      if (this._detailsReadyForDecision(tags)) return true;
     }
     return false;
   },
@@ -1016,8 +1020,8 @@ export const quickTagPanelMethods = {
       // Capture what the button promised before waiting. A tab switch can
       // replace the slot and the refresh can change which tags are present.
       const remove = intent ? intent === 'remove' : tags.every(t => this.isTagOnResource(t.ID));
-      if (!this._detailsReadyForDecision()) {
-        const ready = await this._ensureCurrentDetailsForDecision();
+      if (!this._detailsReadyForDecision(tags)) {
+        const ready = await this._ensureCurrentDetailsForDecision(tags);
         if (pending !== this._pendingQuickSlots) return;
         if (!ready) {
           this.announce('Could not confirm image tags. Try again.');
@@ -1221,7 +1225,7 @@ export const quickTagPanelMethods = {
     // would let onQuickTagResourceChange abort, leaving isTagOnResource reading the previous
     // image — finding #1, decision path). Skip rather than repeat against stale tags.
     const pending = this._pendingQuickSlots;
-    const ready = await this._ensureCurrentDetailsForDecision();
+    const ready = await this._ensureCurrentDetailsForDecision(this._carryForwardTags);
     if (pending !== this._pendingQuickSlots) return;
     if (!ready) {
       this.announce('Image still loading — tags not repeated');
@@ -1635,9 +1639,9 @@ export const quickTagPanelMethods = {
     const intended = this.displayDetails() && this.isTagOnResource(tagObj.ID) ? 'remove' : 'add';
     // Decide add-vs-remove against the current image's authoritative tags, not a stale
     // load-window snapshot of the previous image (finding #1, decision path).
-    if (!this._detailsReadyForDecision()) {
+    if (!this._detailsReadyForDecision([tagObj])) {
       const pending = this._pendingQuickSlots;
-      const ready = await this._ensureCurrentDetailsForDecision();
+      const ready = await this._ensureCurrentDetailsForDecision([tagObj]);
       if (pending !== this._pendingQuickSlots) return;
       if (!ready) {
         this.announce('Image still loading — tag not changed');

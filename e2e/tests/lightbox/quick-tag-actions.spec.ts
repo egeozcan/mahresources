@@ -161,6 +161,43 @@ test.describe('Quick tag actions', () => {
       .toEqual([tags[0].ID, tags[1].ID, tags[10].ID]);
   });
 
+  test('Undo skips a tag whose pending removal failed while Add all was pressed', async ({ page, apiClient }) => {
+    const panel = await open(page);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/v1/resources/removeTags', async route => {
+      await gate;
+      await route.fulfill({ status: 400 });
+    }, { times: 1 });
+    await panel.getByRole('button', { name: 'Remove tag ' + tags[0].Name }).click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(0);
+    const add = panel.locator('[data-quick-add-all="6"]');
+    await add.click();
+    release();
+    await expect(add).toHaveText('✓ Added');
+    await panel.getByRole('button', { name: 'Undo last tag change' }).click();
+    await expect.poll(async () => (await apiClient.getResource(first)).Tags?.map(t => t.ID)).toEqual([tags[0].ID]);
+  });
+
+  test('Flow waits for a pending tag and includes it in Add all if its first save fails', async ({ page, apiClient }) => {
+    await page.route('**/v1/resource/suggestedTags?*', route => route.fulfill({ json: { suggestions: [tags[1]] } }));
+    const panel = await open(page);
+    await panel.getByRole('button', { name: /Auto-advance/ }).click();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/v1/resources/addTags', async route => {
+      await gate;
+      await route.fulfill({ status: 400 });
+    }, { times: 1 });
+    await panel.locator('[data-suggested-tag]').click();
+    await expect(panel.locator('.tag-pop')).toHaveCount(2);
+    await panel.locator('[data-quick-add-all="6"]').click();
+    release();
+    await expect(panel).toContainText('2 / 2');
+    const saved = (await apiClient.getResource(first)).Tags?.map(t => t.ID).sort((a, b) => a - b);
+    expect(saved).toEqual(tags.slice(0, 5).map(t => t.ID));
+  });
+
   test('retry after a failed write waits for the rollback refresh before calculating Undo', async ({ page, apiClient }) => {
     const panel = await open(page);
     let release!: () => void;

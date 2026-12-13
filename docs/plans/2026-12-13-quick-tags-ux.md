@@ -124,5 +124,10 @@ in both cases and offers Retry even when cached tags remain visible. All 27
 focused checks passed. As with other tag edits, the existing API provides
 no atomic comparison against edits made after that read.
 
+Pending writes to the same tags also have to settle before calculating a
+batch. Failed additions and failed removals both reproduced incorrect
+results with the optimistic state. The slot now waits for those tags only.
+All 29 focused checks passed, including Undo and Flow after those failures.
+
 Two independent full reviews of the same committed diff must clear P0 and P1
 before opening the PR.
