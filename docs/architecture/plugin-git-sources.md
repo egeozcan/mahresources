@@ -38,12 +38,30 @@ Every invocation:
   (remote-helper syntax such as `ext::`), whitespace, and credentials in the
   URL. A token in the URL would be stored in `PluginSource.RepoURL` and shown on
   the page;
-- is bounded at 2 minutes, with stdout capped.
+- runs in a new empty directory when it has no repository of its own (the
+  `ls-remote` listing), with `GIT_CEILING_DIRECTORIES` at that directory's
+  parent, so a checkout around the server's working directory cannot lend its
+  `.git/config` (`TestLsRemoteIgnoresTheWorkingDirectorysRepository`);
+- is bounded at 2 minutes, with stdout capped. `WaitDelay` is 5 seconds, so a
+  helper process that keeps git's output pipes open cannot hold the call past
+  the timeout.
 
 A fetch is `init` + `fetch --depth 1 --no-tags <url> <refs/heads/x | refs/tags/x | sha>`
 + `checkout --detach FETCH_HEAD`, then `.git` is deleted. Fetching the full ref
 name means a branch and a tag of the same name cannot be confused, and
 `ResolveInstall` refuses that ambiguity outright.
+
+While the fetch and checkout run, the destination's size is polled every 250
+ms, and git is stopped once it passes `MaxFetchBytes` (300 MB, objects and
+checkout together); the size is checked once more when they finish
+(`TestFetchStopsAtTheSizeLimit`). A background check therefore cannot fill the
+disk the live plugins share before `ValidateTree` sees the tree.
+
+A plugin folder inside the repository is checked component by component with
+`Lstat`: a symlink at any level, not only the last, is refused. Otherwise
+`sub` linking outside the checkout would make `sub/inner` a directory elsewhere
+on disk, which install would then move into the plugin root
+(`TestInstallRefusesASubdirectoryReachedThroughASymlink`).
 
 `ValidateTree` refuses symbolic links (a plugin's `public/` is served over
 HTTP), special files, more than 10,000 files or 100 MB.
@@ -78,9 +96,11 @@ header. A candidate whose header names another plugin is an error on the row,
 never a candidate: it would inherit this plugin's settings, data and consent.
 
 The result is written under the service lock and only if
-`InstalledCommit` is unchanged since the check began. Without that, a check
-that started before an update finished would record the version just installed
-as an available update.
+`InstalledCommit` is unchanged since the check began and no check that began
+later has recorded its result. Without the first, a check that started before
+an update finished would record the version just installed as an available
+update; without the second, a slow check would replace a newer candidate with
+its older find (`TestASlowCheckDoesNotOverwriteANewerCandidate`).
 
 ## Update
 
@@ -109,7 +129,12 @@ Under the service lock:
    revoked like any disable. If that disable reports an error after the VM is
    already gone (a quarantined command runtime), the update continues; only a
    version still running stops it.
-6. Rename live to backup, candidate to live, `ReplaceDiscoveredPlugin`.
+6. Rename live to backup, candidate to live, read the header again in place,
+   `ReplaceDiscoveredPlugin`. The header in place must declare exactly the
+   grants the staged one did: `plugin.lua` runs to declare itself and can tell
+   where it runs from (its path is the chunk name `error()` reports), so a file
+   could declare less in staging than once installed. A difference is a failure
+   of this step (`TestUpdateWhoseManifestChangesWithItsPathIsRolledBack`).
 7. Enable through `SetPluginEnabledWithOptions(true)`, which records consent
    for the new manifest. This is the consent step: either nothing widened, or
    the operator approved it in step 3.
@@ -139,7 +164,14 @@ install.
 ## Concurrency
 
 One process-wide mutex in the service (`pluginSourceService.mu`) serializes
-install, update, uninstall and the final write of each check. These are rare
+install, update, uninstall, the final write of each check, and every enable and
+disable through `SetPluginEnabledWithOptions`. The last matters because an
+update reads whether the plugin is enabled, then swaps its files: an enable in
+between would start the old version over files about to change
+(`TestEnableDuringAnUpdateWaitsForIt`). The update itself calls the unexported
+`setPluginEnabled`, which does not take the lock. An update whose staged
+candidate is gone fetches it again while holding the lock, so enables wait for
+that fetch. These are rare
 operator actions; a lock per plugin would buy nothing. The network part of a
 check runs outside it. The service is a pointer on the context, so the per-call
 context clones share the lock and the update count.
@@ -152,7 +184,8 @@ update and uninstall, so no page render queries for it.
 - `plugingit/plugingit_test.go`: URL, ref and folder validation; ls-remote
   parsing (annotated tags peeled); resolution of branch, tag, commit and default
   branch; `Latest` for each kind; fetch by branch, tag and commit; scheme
-  refusal; host git config ignored; tree validation.
+  refusal; host and working-directory git config ignored; the fetch size limit;
+  tree validation.
 - `plugin_system/discovery_runtime_test.go`: dot directories, add, name
   collision, cycle refusal, replace, remove of an enabled plugin, reload of a
   dependency under an enabled dependent.
@@ -160,6 +193,9 @@ update and uninstall, so no page render queries for it.
   local repositories and a real manager, including approval binding, rollback
   and restart.
 - `server/api_tests/forbidden_page_test.go`: the four routes are admin-only.
+- `e2e/tests/cli/cli-plugin-git.spec.ts`: `mr plugin install`,
+  `check-updates`, `update` (refused, wrong commit, approved, one-step) and
+  `uninstall` on a server of its own.
 - `e2e/tests/plugins/plugin-git-install.spec.ts`: install, enable, permission
   prompt (with an axe scan), approve, one-click update, rollback message,
   uninstall, on a server of its own with `PLUGIN_GIT_SCHEMES=file` and a

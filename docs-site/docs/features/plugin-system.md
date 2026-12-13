@@ -44,7 +44,7 @@ Directories whose names start with `.` are skipped. The git installer keeps its 
 An administrator can install a plugin from a git repository, from the **Install from git** panel at the top of the management page, `POST /v1/plugin/install`, or `mr plugin install`. The server needs the `git` binary on its `PATH`; the Docker image includes it. Without it, the panel says that installing from git is unavailable.
 
 1. The server fetches the repository with a shallow clone and finds `plugin.lua` at its root, or in the folder you name.
-2. It refuses the tree if it contains a symbolic link or a special file, or holds more than 10,000 files or 100 MB.
+2. It stops the fetch if the repository takes more than 300 MB on disk. It refuses the plugin's folder if the path to it passes through a symbolic link, or if the folder contains a symbolic link or a special file, or holds more than 10,000 files or 100 MB.
 3. It reads the plugin's name from `plugin.lua` and installs the files at `<plugin-path>/<name>/`, without the `.git` directory. A name another plugin already uses is refused.
 4. The plugin is installed **disabled**. Enabling it is where its permissions are granted, as for any plugin.
 

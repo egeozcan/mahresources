@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -224,12 +225,16 @@ func (ctx *MahresourcesContext) stagePluginTree(reqCtx context.Context, svc *plu
 	if err != nil {
 		return fail(err)
 	}
+	// Every component is checked, not only the last: Lstat follows a symlink
+	// in an earlier one, which could point the plugin folder anywhere on disk.
 	pluginDir = tree
 	if subdir != "" {
-		pluginDir = filepath.Join(tree, filepath.FromSlash(subdir))
-	}
-	if info, statErr := os.Lstat(pluginDir); statErr != nil || !info.IsDir() {
-		return fail(fmt.Errorf("the repository has no directory %q", subdir))
+		for _, part := range strings.Split(subdir, "/") {
+			pluginDir = filepath.Join(pluginDir, part)
+			if info, statErr := os.Lstat(pluginDir); statErr != nil || !info.IsDir() {
+				return fail(fmt.Errorf("the repository has no directory %q", subdir))
+			}
+		}
 	}
 	if err := plugingit.ValidateTree(pluginDir); err != nil {
 		return fail(err)
@@ -325,7 +330,7 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 		InstalledVersion: installed.Version,
 		InstalledAt:      time.Now(),
 	}
-	if _, err := ctx.EnsurePluginStates(); err == nil {
+	if _, err = ctx.EnsurePluginStates(); err == nil {
 		err = ctx.db.Create(&row).Error
 	}
 	if err != nil {
@@ -408,12 +413,19 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		defer os.RemoveAll(holder)
 	}
 
-	// Recorded under the lock, and only if no update was applied while this
-	// check was fetching: a stale result would offer the installed version.
+	if pluginCheckTestHook != nil {
+		pluginCheckTestHook()
+	}
+	// Recorded under the lock, and only if no update was applied and no later
+	// check was recorded while this one was fetching: either would make this
+	// result stale, offering the installed version or an older candidate.
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	var current models.PluginSource
 	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil || current.InstalledCommit != installedAtStart {
+		return
+	}
+	if current.LastCheckedAt != nil && current.LastCheckedAt.After(now) {
 		return
 	}
 	*row = current
@@ -585,6 +597,9 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	}
 	wantEnabled := state.Enabled || ctx.pluginManager.IsEnabled(name)
 	running := ctx.pluginManager.IsEnabled(name)
+	if pluginUpdateTestHook != nil {
+		pluginUpdateTestHook("state-read")
+	}
 
 	confirmCommands := opts.ConfirmCommands
 	if wantEnabled {
@@ -636,7 +651,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		// An error after the VM is gone (a quarantined command runtime) has
 		// been logged by the disable and does not stop the update; only a
 		// version still running does.
-		if err := ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true}); err != nil && ctx.pluginManager.IsEnabled(name) {
+		if err := ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true}); err != nil && ctx.pluginManager.IsEnabled(name) {
 			return nil, fmt.Errorf("stopping the running version: %w", err)
 		}
 	}
@@ -644,7 +659,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		if !running {
 			return
 		}
-		if err := ctx.SetPluginEnabledWithOptions(name, true, PluginEnableOptions{ConfirmCommands: true}); err != nil {
+		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true}); err != nil {
 			ctx.Logger().Error("system", "plugin", nil, name, "could not restart the previous version after a failed update", map[string]interface{}{"error": err.Error()})
 		}
 		ctx.restoreGrants(name, previousGrants)
@@ -663,13 +678,20 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	if err == nil && newDP.Name != name {
 		err = fmt.Errorf("the new version calls itself %q", newDP.Name)
 	}
+	// plugin.lua runs to declare itself, and can tell where it runs from (its
+	// path is the chunk name error() reports). What was reviewed in staging
+	// must be exactly what it declares in place, or the approval was of
+	// something else.
+	if err == nil && !reflect.DeepEqual(plugin_system.GrantsFromManifest(newDP.Manifest), plugin_system.GrantsFromManifest(candDP.Manifest)) {
+		err = fmt.Errorf("the new version declares different permissions in place than it did when it was reviewed")
+	}
 	if err == nil {
 		err = ctx.pluginManager.ReplaceDiscoveredPlugin(newDP)
 	}
 
 	rollback := func(cause error) error {
 		if ctx.pluginManager.IsEnabled(name) {
-			_ = ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true})
+			_ = ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true})
 		}
 		// The failed version goes back to staging, so it stays reviewable and
 		// can be retried: a failed load is often fixed by a setting.
@@ -692,12 +714,12 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 	}
 
 	if wantEnabled {
-		if err := ctx.SetPluginEnabledWithOptions(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands}); err != nil {
+		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands}); err != nil {
 			return nil, rollback(err)
 		}
 	} else if state.Enabled {
 		// Left disabled for missing settings: settle the row to match.
-		_ = ctx.SetPluginEnabledWithOptions(name, false, PluginEnableOptions{forReload: true})
+		_ = ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true})
 	}
 
 	if err := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
@@ -710,6 +732,12 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		"candidate_version": "",
 	}).Error; err != nil {
 		ctx.Logger().Error("system", "plugin", nil, name, "the update was applied but could not be recorded", map[string]interface{}{"error": err.Error()})
+		recordWarning := "the update was applied, but its git source could not be recorded (" + err.Error() + "); the page may still offer it"
+		if warning == "" {
+			warning = recordWarning
+		} else {
+			warning += "; " + recordWarning
+		}
 	}
 	_ = os.RemoveAll(backup)
 	svc.removeCandidates(name)
@@ -813,3 +841,10 @@ func (ctx *MahresourcesContext) StartPluginUpdateChecker(interval time.Duration)
 		<-done
 	}
 }
+
+// Test hooks: an injected pause at a named point, so tests can interleave
+// operations deterministically instead of racing them.
+var (
+	pluginUpdateTestHook func(stage string)
+	pluginCheckTestHook  func()
+)

@@ -2,6 +2,8 @@ package plugingit
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -283,5 +285,45 @@ func TestParseLsRemote(t *testing.T) {
 	refs := parseLsRemote([]byte(out))
 	if refs.DefaultBranch != "trunk" || refs.Heads["trunk"] != sha || refs.Tags["v1.0.0"] != peel {
 		t.Fatalf("%+v", refs)
+	}
+}
+
+func TestLsRemoteIgnoresTheWorkingDirectorysRepository(t *testing.T) {
+	// The server may run from inside a checkout. Its .git/config must not
+	// redirect the listing, or refs would come from one repository and the
+	// fetch from another.
+	repo := newTestRepo(t)
+	repo.commit(map[string]string{"plugin.lua": "-- real"})
+	decoy := newTestRepo(t)
+	decoy.commit(map[string]string{"plugin.lua": "-- decoy"})
+	decoy.git("branch", "only-in-decoy")
+
+	host := newTestRepo(t)
+	host.git("config", "url."+decoy.dir+".insteadOf", repo.dir)
+	t.Chdir(host.dir)
+
+	refs, err := fileClient().LsRemote(context.Background(), repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := refs.Heads["only-in-decoy"]; ok {
+		t.Fatal("the working directory's repository config redirected ls-remote")
+	}
+}
+
+func TestFetchStopsAtTheSizeLimit(t *testing.T) {
+	repo := newTestRepo(t)
+	big := make([]byte, 2<<20)
+	if _, err := rand.Read(big); err != nil {
+		t.Fatal(err)
+	}
+	repo.commit(map[string]string{"plugin.lua": "-- p", "blob.bin": string(big)})
+
+	old := MaxFetchBytes
+	MaxFetchBytes = 256 << 10
+	t.Cleanup(func() { MaxFetchBytes = old })
+	dest := filepath.Join(t.TempDir(), "o")
+	if _, err := fileClient().Fetch(context.Background(), repo.dir, Target{Kind: TrackBranch, Ref: "main"}, dest); !errors.Is(err, errFetchTooLarge) {
+		t.Fatalf("fetch of an oversized repository: %v", err)
 	}
 }

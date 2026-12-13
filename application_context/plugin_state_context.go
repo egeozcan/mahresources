@@ -240,7 +240,21 @@ func (ctx *MahresourcesContext) SetPluginEnabled(pluginName string, enabled bool
 	return ctx.SetPluginEnabledWithOptions(pluginName, enabled, PluginEnableOptions{})
 }
 
+// SetPluginEnabledWithOptions enables or disables a plugin. It waits for any
+// git install, update or uninstall in progress: an update reads the enabled
+// state, then swaps the plugin's files, and an enable between the two would
+// start the old version over files that are about to change.
 func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, enabled bool, opts PluginEnableOptions) error {
+	if ctx.pluginSources != nil {
+		ctx.pluginSources.mu.Lock()
+		defer ctx.pluginSources.mu.Unlock()
+	}
+	return ctx.setPluginEnabled(pluginName, enabled, opts)
+}
+
+// setPluginEnabled is SetPluginEnabledWithOptions for a caller that already
+// holds the plugin-source lock.
+func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool, opts PluginEnableOptions) error {
 	if ctx.pluginManager == nil {
 		return fmt.Errorf("plugin manager not initialized")
 	}

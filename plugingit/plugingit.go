@@ -229,47 +229,72 @@ func baseArgs() []string {
 	}
 }
 
-// run executes git and returns stdout, capped at limit bytes.
+// run executes git and returns stdout, capped at limit bytes. With no dir it
+// runs in a new empty directory, so no repository around the server's working
+// directory lends git its config (an insteadOf there would redirect the URL).
 func (c *Client) run(ctx context.Context, dir string, limit int64, args ...string) ([]byte, error) {
 	if err := c.Available(); err != nil {
 		return nil, err
+	}
+	if dir == "" {
+		tmp, err := os.MkdirTemp("", "mah-git-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(tmp)
+		dir = tmp
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, append(baseArgs(), args...)...)
 	cmd.Dir = dir
-	cmd.Env = c.env()
+	cmd.Env = append(c.env(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	cmd.Stdin = nil
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 8 << 10}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	out, readErr := io.ReadAll(io.LimitReader(stdout, limit+1))
-	// Drain anything past the cap so git is not blocked writing to a full pipe.
-	_, _ = io.Copy(io.Discard, stdout)
-	waitErr := cmd.Wait()
+	stdout := &cappedBuffer{limit: limit}
+	cmd.Stdout = stdout
+	// A helper git started (a credential or transport helper) can keep the
+	// output pipes open after git itself is killed; without a delay, Wait
+	// would block on them past the timeout.
+	cmd.WaitDelay = 5 * time.Second
+	waitErr := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		return nil, fmt.Errorf("git %s timed out after %s", args[0], commandTimeout)
 	}
-	if waitErr != nil {
+	if waitErr != nil && !errors.Is(waitErr, exec.ErrWaitDelay) {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = waitErr.Error()
 		}
 		return nil, fmt.Errorf("git %s failed: %s", args[0], msg)
 	}
-	if readErr != nil {
-		return nil, readErr
-	}
-	if int64(len(out)) > limit {
+	if stdout.over {
 		return nil, fmt.Errorf("git %s produced more output than allowed", args[0])
 	}
-	return out, nil
+	return stdout.buf.Bytes(), nil
+}
+
+// cappedBuffer keeps the first limit bytes written to it and notes whether
+// there were more. It never fails a write, so git is not blocked on a full
+// pipe.
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int64
+	over  bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	room := b.limit - int64(b.buf.Len())
+	if int64(len(p)) > room {
+		b.over = true
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	b.buf.Write(p)
+	return len(p), nil
 }
 
 type limitedWriter struct {
@@ -460,10 +485,24 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 		{"fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", repoURL, want},
 		{"checkout", "--quiet", "--detach", "FETCH_HEAD"},
 	}
+	// A repository can be far larger than a plugin may be. The fetch and the
+	// checkout are watched, and stopped once the destination passes
+	// MaxFetchBytes, rather than letting them fill the disk the live plugins
+	// share before ValidateTree sees the result.
+	watchCtx, stopWatch := context.WithCancelCause(ctx)
+	defer stopWatch(nil)
+	go watchDirSize(watchCtx, dest, MaxFetchBytes, stopWatch)
 	for _, args := range steps {
-		if _, err := c.run(ctx, dest, 1<<20, args...); err != nil {
+		if _, err := c.run(watchCtx, dest, 1<<20, args...); err != nil {
+			if cause := context.Cause(watchCtx); errors.Is(cause, errFetchTooLarge) {
+				return "", cause
+			}
 			return "", err
 		}
+	}
+	stopWatch(nil)
+	if size, _ := dirSize(dest); size > MaxFetchBytes {
+		return "", errFetchTooLarge
 	}
 	out, err := c.run(ctx, dest, 1<<10, "rev-parse", "HEAD")
 	if err != nil {
@@ -477,6 +516,48 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 		return "", err
 	}
 	return commit, nil
+}
+
+// MaxFetchBytes caps what a fetch may put on disk, repository objects and
+// checkout together. It is a variable so tests can lower it.
+var MaxFetchBytes int64 = 3 * MaxTreeBytes
+
+var errFetchTooLarge = fmt.Errorf("the repository is larger than %d MB; a plugin may be at most %d MB", (3*MaxTreeBytes)>>20, MaxTreeBytes>>20)
+
+// watchDirSize cancels with errFetchTooLarge once dir holds more than max
+// bytes, checking until ctx is done.
+func watchDirSize(ctx context.Context, dir string, max int64, cancel context.CancelCauseFunc) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if size, _ := dirSize(dir); size > max {
+				cancel(errFetchTooLarge)
+				return
+			}
+		}
+	}
+}
+
+// dirSize sums the sizes of the regular files under dir, without following
+// links. Files that vanish mid-walk (git renames as it goes) are skipped.
+func dirSize(dir string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if info, infoErr := d.Info(); infoErr == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total, err
 }
 
 // ValidateTree refuses a fetched tree with symlinks, special files, or more

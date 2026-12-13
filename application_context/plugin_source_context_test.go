@@ -513,3 +513,187 @@ function init() end
 		t.Fatalf("enabling once the setting is filled in: %v", err)
 	}
 }
+
+// A plugin.lua can tell where it is being read from: the header runs with the
+// file's path as its chunk name, and error() puts that in its message. A
+// version that declares less in staging than at its live path must not get
+// the wider set recorded as consented.
+func TestUpdateWhoseManifestChangesWithItsPathIsRolledBack(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("shifty", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("shifty", true); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", `local _, where = pcall(function() error("where") end)
+local caps = {"kv"}
+if not string.find(tostring(where), ".mah-staging", 1, true) then caps = {"kv", "db:write"} end
+plugin = { name = "shifty", version = "2.0.0", api_version = 1, capabilities = caps }
+function init() end
+`)
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "shifty"); err != nil {
+		t.Fatal(err)
+	}
+	if p := ctx.PluginUpdatePreview("shifty"); p == nil || p.NeedsPermissions {
+		t.Fatalf("the staged copy should look harmless, so the test exercises the swap: %+v", p)
+	}
+	if _, err := ctx.UpdatePlugin(context.Background(), "shifty", PluginUpdateOptions{}); err == nil {
+		t.Fatal("an update that declared more once in place was applied")
+	}
+	for _, c := range storedGrants(t, ctx, "shifty").Capabilities {
+		if c == plugin_system.CapDBWrite {
+			t.Fatal("db:write was recorded as consented without approval")
+		}
+	}
+	if v := runningVersion(ctx, "shifty"); v != "1.0.0" {
+		t.Fatalf("running %q, want the previous version", v)
+	}
+}
+
+// Lstat on the subdirectory follows a symlink in any earlier component, so a
+// repository could point its plugin folder anywhere on the server's disk and
+// have that directory moved into the plugin root.
+func TestInstallRefusesASubdirectoryReachedThroughASymlink(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "inner")
+	if err := os.MkdirAll(victim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(victim, "plugin.lua"), []byte(gitPluginSource("victim", "1.0.0", `"kv"`, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("decoy", "1.0.0", `"kv"`, ""))
+	if err := os.Symlink(outside, filepath.Join(repo.dir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	repo.git("add", "-A")
+	repo.git("commit", "--quiet", "-m", "link")
+
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", "sub/inner"); err == nil {
+		t.Fatal("a subdirectory behind a symlink was installed")
+	}
+	if _, err := os.Stat(filepath.Join(victim, "plugin.lua")); err != nil {
+		t.Fatalf("a directory outside the checkout was moved: %v", err)
+	}
+}
+
+func TestInstallReportsAFailureToRecordTheSource(t *testing.T) {
+	ctx, pluginDir := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("unrecorded", "1.0.0", `"kv"`, ""))
+	if err := ctx.db.Migrator().DropTable(&models.PluginSource{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err == nil {
+		t.Fatal("install reported success without a source row")
+	}
+	if ctx.pluginManager.GetDiscoveredPlugin("unrecorded") != nil {
+		t.Fatal("the plugin stayed discovered")
+	}
+	if _, err := os.Stat(filepath.Join(pluginDir, "unrecorded")); !os.IsNotExist(err) {
+		t.Fatalf("the plugin's files stayed: %v", err)
+	}
+}
+
+// An enable arriving while an update of the disabled plugin is under way must
+// not start the old version in the middle of the swap.
+func TestEnableDuringAnUpdateWaitsForIt(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("racer", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("racer", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "racer"); err != nil {
+		t.Fatal(err)
+	}
+
+	paused, release := make(chan struct{}), make(chan struct{})
+	pluginUpdateTestHook = func(stage string) {
+		if stage == "state-read" {
+			close(paused)
+			<-release
+		}
+	}
+	t.Cleanup(func() { pluginUpdateTestHook = nil })
+
+	updated := make(chan error, 1)
+	go func() {
+		_, err := ctx.UpdatePlugin(context.Background(), "racer", PluginUpdateOptions{})
+		updated <- err
+	}()
+	<-paused
+	enabled := make(chan error, 1)
+	go func() { enabled <- ctx.SetPluginEnabled("racer", true) }()
+	select {
+	case err := <-enabled:
+		close(release)
+		<-updated
+		t.Fatalf("enable finished inside the update (err=%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-updated; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-enabled; err != nil {
+		t.Fatal(err)
+	}
+	if v := runningVersion(ctx, "racer"); v != "2.0.0" {
+		t.Fatalf("running %q while 2.0.0 is installed", v)
+	}
+}
+
+// A check that finishes after a later one must not replace the later one's
+// candidate with its older find.
+func TestASlowCheckDoesNotOverwriteANewerCandidate(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("slowpoke", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("slowpoke", "2.0.0", `"kv"`, ""))
+
+	paused, release := make(chan struct{}), make(chan struct{})
+	first := true
+	pluginCheckTestHook = func() {
+		if first {
+			first = false
+			close(paused)
+			<-release
+		}
+	}
+	t.Cleanup(func() { pluginCheckTestHook = nil })
+
+	slow := make(chan error, 1)
+	go func() {
+		_, err := ctx.CheckPluginUpdates(context.Background(), "slowpoke")
+		slow <- err
+	}()
+	<-paused
+	v3 := repo.publish("", gitPluginSource("slowpoke", "3.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "slowpoke"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-slow; err != nil {
+		t.Fatal(err)
+	}
+	row, err := ctx.pluginSource("slowpoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.CandidateCommit != v3 || row.CandidateVersion != "3.0.0" {
+		t.Fatalf("candidate %s v%s, want v3.0.0", row.CandidateCommit, row.CandidateVersion)
+	}
+	if !dirExists(ctx.pluginSources.candidateDir("slowpoke", v3)) {
+		t.Fatal("the newer candidate's staged tree was removed")
+	}
+}

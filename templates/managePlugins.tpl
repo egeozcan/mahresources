@@ -303,9 +303,14 @@
                 {% if update.NeedsCommands %}
                 <div class="mt-2 text-sm" data-testid="plugin-update-commands-{{ plugin.Name }}">
                     <p>
-                        New or changed commands it may run on the server as the server service account.
-                        They are not sandboxed, have unrestricted networking including private and loopback addresses,
-                        and can read anything the OS account can read.
+                        The new version declares new or changed commands. It can run the following commands on the server as the server service account.
+                        Executable basenames are searched only in the operator-configured plugin-command path.
+                        These processes are not sandboxed, have unrestricted networking including private and
+                        loopback addresses, and can read anything the OS account can read, including sibling plugin exchange folders.
+                        Plugin-supplied parameter values may be interpreted as flags or otherwise alter program behavior,
+                        and the executable may itself be an interpreter that executes scripts or code.
+                        Importing command output additionally requires separate
+                        <span class="font-mono">db:write</span> consent.
                     </p>
                     <ul class="mt-1 list-disc space-y-2 pl-5">
                         {% for command in update.Commands %}
@@ -313,6 +318,9 @@
                             <span class="font-semibold">{{ command.Name }}</span>
                             <code class="block break-all font-mono text-xs">{{ command.DisplayArgv }}</code>
                             <span class="text-xs">Timeout: {{ command.TimeoutSeconds }} seconds</span>
+                            {% if command.Inputs %}
+                            <span class="block text-xs" data-testid="plugin-update-command-inputs-{{ command.Name }}">Input files: {% for input in command.Inputs %}{{ input }}{% if not forloop.Last %}, {% endif %}{% endfor %} &mdash; contents are not shown and are not reviewable; they stay in the private run folder until it is swept unless the plugin discards them.</span>
+                            {% endif %}
                         </li>
                         {% endfor %}
                     </ul>
