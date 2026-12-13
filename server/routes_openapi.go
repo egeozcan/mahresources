@@ -3664,6 +3664,7 @@ func registerPluginRoutes(r *openapi.Registry) {
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "name", Type: "string", Required: true, Description: "Plugin name to enable"},
 			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge the external commands a command-bearing plugin may run. Without it, enabling such a plugin is refused."},
+			{Name: "commands_fingerprint", Type: "string", Description: "Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409."},
 		},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})

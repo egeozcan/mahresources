@@ -248,6 +248,7 @@ func (c *Client) run(ctx context.Context, dir string, limit int64, args ...strin
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, append(baseArgs(), args...)...)
 	cmd.Dir = dir
+	inOwnProcessGroup(cmd)
 	cmd.Env = append(c.env(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	cmd.Stdin = nil
 	var stderr bytes.Buffer
@@ -501,7 +502,7 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 		}
 	}
 	stopWatch(nil)
-	if size, _ := dirSize(dest); size > MaxFetchBytes {
+	if size, files := dirSize(dest); size > MaxFetchBytes || files > MaxFetchFiles {
 		return "", errFetchTooLarge
 	}
 	out, err := c.run(ctx, dest, 1<<10, "rev-parse", "HEAD")
@@ -518,11 +519,15 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 	return commit, nil
 }
 
-// MaxFetchBytes caps what a fetch may put on disk, repository objects and
-// checkout together. It is a variable so tests can lower it.
-var MaxFetchBytes int64 = 3 * MaxTreeBytes
+// MaxFetchBytes and MaxFetchFiles cap what a fetch may put on disk,
+// repository objects and checkout together: bytes against filling the disk,
+// files against running it out of inodes. Variables so tests can lower them.
+var (
+	MaxFetchBytes int64 = 3 * MaxTreeBytes
+	MaxFetchFiles       = 3 * MaxTreeFiles
+)
 
-var errFetchTooLarge = fmt.Errorf("the repository is larger than %d MB; a plugin may be at most %d MB", (3*MaxTreeBytes)>>20, MaxTreeBytes>>20)
+var errFetchTooLarge = fmt.Errorf("the repository is larger than %d MB or %d files; a plugin may be at most %d MB and %d files", (3*MaxTreeBytes)>>20, 3*MaxTreeFiles, MaxTreeBytes>>20, MaxTreeFiles)
 
 // watchDirSize cancels with errFetchTooLarge once dir holds more than max
 // bytes, checking until ctx is done.
@@ -534,7 +539,7 @@ func watchDirSize(ctx context.Context, dir string, max int64, cancel context.Can
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if size, _ := dirSize(dir); size > max {
+			if size, files := dirSize(dir); size > max || files > MaxFetchFiles {
 				cancel(errFetchTooLarge)
 				return
 			}
@@ -542,14 +547,15 @@ func watchDirSize(ctx context.Context, dir string, max int64, cancel context.Can
 	}
 }
 
-// dirSize sums the sizes of the regular files under dir, without following
-// links. Files that vanish mid-walk (git renames as it goes) are skipped.
-func dirSize(dir string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+// dirSize sums the sizes of the regular files under dir and counts its
+// entries, without following links. Entries that vanish mid-walk (git renames
+// as it goes) are skipped.
+func dirSize(dir string) (total int64, entries int) {
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		entries++
 		if d.Type().IsRegular() {
 			if info, infoErr := d.Info(); infoErr == nil {
 				total += info.Size()
@@ -557,7 +563,7 @@ func dirSize(dir string) (int64, error) {
 		}
 		return nil
 	})
-	return total, err
+	return total, entries
 }
 
 // ValidateTree refuses a fetched tree with symlinks, special files, or more

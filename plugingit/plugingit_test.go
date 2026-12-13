@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -325,5 +326,22 @@ func TestFetchStopsAtTheSizeLimit(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "o")
 	if _, err := fileClient().Fetch(context.Background(), repo.dir, Target{Kind: TrackBranch, Ref: "main"}, dest); !errors.Is(err, errFetchTooLarge) {
 		t.Fatalf("fetch of an oversized repository: %v", err)
+	}
+}
+
+func TestFetchStopsAtTheFileLimit(t *testing.T) {
+	repo := newTestRepo(t)
+	files := map[string]string{"plugin.lua": "-- p"}
+	for i := 0; i < 300; i++ {
+		files[filepath.Join("many", strings.Repeat("f", 1)+string(rune('a'+i%26))+strconv.Itoa(i))] = "x"
+	}
+	repo.commit(files)
+
+	old := MaxFetchFiles
+	MaxFetchFiles = 100
+	t.Cleanup(func() { MaxFetchFiles = old })
+	dest := filepath.Join(t.TempDir(), "o")
+	if _, err := fileClient().Fetch(context.Background(), repo.dir, Target{Kind: TrackBranch, Ref: "main"}, dest); !errors.Is(err, errFetchTooLarge) {
+		t.Fatalf("fetch of a repository with too many files: %v", err)
 	}
 }

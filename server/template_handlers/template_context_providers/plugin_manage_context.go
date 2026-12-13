@@ -55,6 +55,8 @@ type pluginDisplay struct {
 	// Commands is the exact command review data derived from the manifest. It is
 	// display-only; execution always uses the declaration's argv vector.
 	Commands []plugin_system.CommandDisplay
+	// CommandsFingerprint binds the confirmation form to the commands above.
+	CommandsFingerprint string
 
 	// Schedules is what this plugin has recorded as recurring work. Rendered
 	// from the stored rows rather than from the live registry, because the two
@@ -292,23 +294,24 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 		for _, dp := range discovered {
 			caps := dp.Manifest.Capabilities().Sorted()
 			pd := pluginDisplay{
-				Name:               dp.Name,
-				Version:            dp.Version,
-				Description:        dp.Description,
-				HasDocs:            pm.PluginHasDocs(dp.Name),
-				Settings:           dp.Settings,
-				Values:             make(map[string]any),
-				Legacy:             !dp.Manifest.Declared,
-				APIVersion:         dp.Manifest.APIVersion,
-				Capabilities:       caps,
-				CapabilityLabels:   capabilityLabels(caps),
-				Network:            dp.Manifest.NetworkDisplay(),
-				AllowPrivateHosts:  dp.Manifest.AllowPrivateHosts,
-				Dependencies:       dp.Manifest.Dependencies,
-				MinAppVersion:      dp.Manifest.MinAppVersion,
-				Commands:           plugin_system.CommandDisplays(dp.Manifest),
-				Schedules:          buildScheduleDisplays(appCtx, pm, dp.Name),
-				ScheduledDownloads: buildScheduledDownloadDisplays(appCtx, dp.Name),
+				Name:                dp.Name,
+				Version:             dp.Version,
+				Description:         dp.Description,
+				HasDocs:             pm.PluginHasDocs(dp.Name),
+				Settings:            dp.Settings,
+				Values:              make(map[string]any),
+				Legacy:              !dp.Manifest.Declared,
+				APIVersion:          dp.Manifest.APIVersion,
+				Capabilities:        caps,
+				CapabilityLabels:    capabilityLabels(caps),
+				Network:             dp.Manifest.NetworkDisplay(),
+				AllowPrivateHosts:   dp.Manifest.AllowPrivateHosts,
+				Dependencies:        dp.Manifest.Dependencies,
+				MinAppVersion:       dp.Manifest.MinAppVersion,
+				Commands:            plugin_system.CommandDisplays(dp.Manifest),
+				CommandsFingerprint: plugin_system.CommandsFingerprint(dp.Manifest),
+				Schedules:           buildScheduleDisplays(appCtx, pm, dp.Name),
+				ScheduledDownloads:  buildScheduledDownloadDisplays(appCtx, dp.Name),
 			}
 			if src, ok := sources[dp.Name]; ok {
 				src := src

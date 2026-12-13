@@ -114,6 +114,26 @@ type pluginSourceService struct {
 	busyMu       sync.Mutex
 	stateChanges map[string]int
 	updating     map[string]bool
+	// checkSeq numbers the checks of each plugin as they start. Only the most
+	// recently started check records its result: an older one finishing later
+	// would replace a newer find with an older one.
+	checkSeq map[string]uint64
+}
+
+func (s *pluginSourceService) beginCheck(name string) uint64 {
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	if s.checkSeq == nil {
+		s.checkSeq = map[string]uint64{}
+	}
+	s.checkSeq[name]++
+	return s.checkSeq[name]
+}
+
+func (s *pluginSourceService) latestCheck(name string, seq uint64) bool {
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	return s.checkSeq[name] == seq
 }
 
 // ErrPluginUpdateInProgress is returned by an enable or disable of a plugin
@@ -185,11 +205,44 @@ func (s *pluginSourceService) tempDir(prefix string) (string, error) {
 	return filepath.Join(s.stagingRoot(), prefix+"-"+hex.EncodeToString(b[:])), nil
 }
 
-// removeCandidates deletes every staged candidate of one plugin.
+// removeCandidates deletes every staged candidate of one plugin. The commit
+// must be all that follows the name: a prefix match on "foo" would also take
+// the candidates of "foo-bar".
 func (s *pluginSourceService) removeCandidates(name string) {
-	matches, _ := filepath.Glob(filepath.Join(s.stagingRoot(), "candidate-"+name+"-*"))
-	for _, m := range matches {
-		_ = os.RemoveAll(m)
+	entries, _ := os.ReadDir(s.stagingRoot())
+	prefix := "candidate-" + name + "-"
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), prefix)
+		if ok && plugingit.IsFullSHA(rest) {
+			_ = os.RemoveAll(filepath.Join(s.stagingRoot(), e.Name()))
+		}
+	}
+}
+
+// recoverInterruptedPluginUpdates puts back the previous version of any
+// plugin whose update stopped between moving it aside and moving the new one
+// in, so the next discovery finds it. It runs before discovery. A backup with
+// the plugin directory present is left alone: the swap finished, and the next
+// update removes the backup.
+func recoverInterruptedPluginUpdates(root string) {
+	previous := filepath.Join(root, pluginPreviousDir)
+	entries, err := os.ReadDir(previous)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		live := filepath.Join(root, e.Name())
+		if _, err := os.Lstat(live); !os.IsNotExist(err) {
+			continue
+		}
+		if err := os.Rename(filepath.Join(previous, e.Name()), live); err != nil {
+			log.Printf("[plugin] warning: could not restore %s after an interrupted update: %v", e.Name(), err)
+			continue
+		}
+		log.Printf("[plugin] restored the previous version of %s after an interrupted update", e.Name())
 	}
 }
 
@@ -385,6 +438,12 @@ func (ctx *MahresourcesContext) InstallPluginFromGit(reqCtx context.Context, rep
 	if _, err = ctx.EnsurePluginStates(); err == nil {
 		err = ctx.db.Create(&row).Error
 	}
+	// A state row can outlive its plugin (removed by hand without a purge).
+	// Kept enabled, it would start this install at the next boot without the
+	// enable that is the consent step.
+	if err == nil {
+		err = ctx.db.Model(&models.PluginState{}).Where("plugin_name = ?", dp.Name).Update("enabled", false).Error
+	}
 	if err != nil {
 		_ = ctx.pluginManager.RemoveDiscoveredPlugin(dp.Name)
 		_ = os.RemoveAll(final)
@@ -425,9 +484,10 @@ func (ctx *MahresourcesContext) CheckPluginUpdates(reqCtx context.Context, name 
 
 func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc *pluginSourceService, row *models.PluginSource) {
 	now := time.Now()
+	seq := svc.beginCheck(row.PluginName)
 	installedAtStart := row.InstalledCommit
 	candidate := plugingit.Target{}
-	var candidateVersion, stagedDir, holder string
+	var candidateVersion, candidateGrants, stagedDir, holder string
 	keep := false
 
 	err := func() error {
@@ -458,6 +518,7 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		}
 		candidate = plugingit.Target{Kind: target.Kind, Ref: target.Ref, Commit: commit}
 		candidateVersion = dp.Version
+		candidateGrants = plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest))
 		stagedDir = pluginDir
 		return nil
 	}()
@@ -468,16 +529,16 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 	if pluginCheckTestHook != nil {
 		pluginCheckTestHook()
 	}
-	// Recorded under the lock, and only if no update was applied and no later
-	// check was recorded while this one was fetching: either would make this
-	// result stale, offering the installed version or an older candidate.
+	// Recorded under the lock, and only if no update was applied and no check
+	// started after this one: either would make this result stale, offering
+	// the installed version or an older candidate.
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	var current models.PluginSource
-	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil || current.InstalledCommit != installedAtStart {
+	if !svc.latestCheck(row.PluginName, seq) {
 		return
 	}
-	if current.LastCheckedAt != nil && current.LastCheckedAt.After(now) {
+	var current models.PluginSource
+	if dbErr := ctx.db.Where("id = ?", row.ID).First(&current).Error; dbErr != nil || current.InstalledCommit != installedAtStart {
 		return
 	}
 	*row = current
@@ -494,9 +555,10 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 			break
 		}
 		row.CandidateCommit, row.CandidateRef, row.CandidateVersion = candidate.Commit, candidate.Ref, candidateVersion
+		row.CandidateGrants = candidateGrants
 	default:
 		svc.removeCandidates(row.PluginName)
-		row.CandidateCommit, row.CandidateRef, row.CandidateVersion = "", "", ""
+		row.CandidateCommit, row.CandidateRef, row.CandidateVersion, row.CandidateGrants = "", "", "", ""
 	}
 	if dbErr := ctx.db.Model(&models.PluginSource{}).Where("id = ?", row.ID).Updates(map[string]interface{}{
 		"last_checked_at":   row.LastCheckedAt,
@@ -504,6 +566,7 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		"candidate_commit":  row.CandidateCommit,
 		"candidate_ref":     row.CandidateRef,
 		"candidate_version": row.CandidateVersion,
+		"candidate_grants":  row.CandidateGrants,
 	}).Error; dbErr != nil {
 		log.Printf("[plugin] warning: recording the update check of %s: %v", row.PluginName, dbErr)
 	}
@@ -541,7 +604,22 @@ func (ctx *MahresourcesContext) stagedCandidate(reqCtx context.Context, svc *plu
 	if dp.Name != row.PluginName {
 		return "", plugin_system.DiscoveredPlugin{}, fmt.Errorf("the staged version calls itself %q, not %q", dp.Name, row.PluginName)
 	}
+	if err := candidateDeclaresWhatWasChecked(row, dp); err != nil {
+		return "", plugin_system.DiscoveredPlugin{}, err
+	}
 	return dir, dp, nil
+}
+
+// errCandidateUnstable is returned for a candidate that declares other grants
+// than when the check staged it. plugin.lua runs to declare itself, so it can
+// vary its answer; what is approved must be what is applied.
+var errCandidateUnstable = errors.New("the new version declares different permissions than when it was checked, so what it asks for cannot be reviewed; it is not applied")
+
+func candidateDeclaresWhatWasChecked(row *models.PluginSource, dp plugin_system.DiscoveredPlugin) error {
+	if plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)) != row.CandidateGrants {
+		return errCandidateUnstable
+	}
+	return nil
 }
 
 // pluginUpdateDelta compares a candidate against what the operator consented
@@ -589,6 +667,10 @@ func (ctx *MahresourcesContext) PluginUpdatePreview(name string) *PluginUpdatePr
 	}
 	dp, err := ctx.pluginManager.InspectPluginDir(dir)
 	if err != nil {
+		preview.Error = err.Error()
+		return preview
+	}
+	if err := candidateDeclaresWhatWasChecked(row, dp); err != nil {
 		preview.Error = err.Error()
 		return preview
 	}
@@ -792,6 +874,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		"candidate_commit":  "",
 		"candidate_ref":     "",
 		"candidate_version": "",
+		"candidate_grants":  "",
 	}).Error; err != nil {
 		ctx.Logger().Error("system", "plugin", nil, name, "the update was applied but could not be recorded", map[string]interface{}{"error": err.Error()})
 		recordWarning := "the update was applied, but its git source could not be recorded (" + err.Error() + "); the page may still offer it"
@@ -898,9 +981,15 @@ func (ctx *MahresourcesContext) StartPluginUpdateChecker(interval time.Duration)
 			timer.Reset(interval)
 		}
 	}()
+	// Bounded: a check waits for the service lock, and an update holding it
+	// is only as quick as the plugin's init(). Shutdown does not wait on that.
 	return func() {
 		cancel()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			log.Printf("[plugin] warning: the update checker did not stop within 10s; not waiting for it")
+		}
 	}
 }
 

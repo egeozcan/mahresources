@@ -42,9 +42,10 @@ Every invocation:
   `ls-remote` listing), with `GIT_CEILING_DIRECTORIES` at that directory's
   parent, so a checkout around the server's working directory cannot lend its
   `.git/config` (`TestLsRemoteIgnoresTheWorkingDirectorysRepository`);
-- is bounded at 2 minutes, with stdout capped. `WaitDelay` is 5 seconds, so a
-  helper process that keeps git's output pipes open cannot hold the call past
-  the timeout.
+- is bounded at 2 minutes, with stdout capped. On Unix git runs in its own
+  process group and cancelling kills the group, so transport, pack and helper
+  processes go with it; `WaitDelay` is 5 seconds, so anything that still holds
+  git's output pipes cannot hold the call past the timeout.
 
 A fetch is `init` + `fetch --depth 1 --no-tags <url> <refs/heads/x | refs/tags/x | sha>`
 + `checkout --detach FETCH_HEAD`, then `.git` is deleted. Fetching the full ref
@@ -53,8 +54,9 @@ name means a branch and a tag of the same name cannot be confused, and
 
 While the fetch and checkout run, the destination's size is polled every 250
 ms, and git is stopped once it passes `MaxFetchBytes` (300 MB, objects and
-checkout together); the size is checked once more when they finish
-(`TestFetchStopsAtTheSizeLimit`). A background check therefore cannot fill the
+checkout together) or `MaxFetchFiles` (30,000 entries, against running out of
+inodes); both are checked once more when they finish
+(`TestFetchStopsAtTheSizeLimit`, `TestFetchStopsAtTheFileLimit`). A background check therefore cannot fill the
 disk the live plugins share before `ValidateTree` sees the tree.
 
 A plugin folder inside the repository is checked component by component with
@@ -76,6 +78,10 @@ HTTP), special files, more than 10,000 files or 100 MB.
   `<plugin-path>/.mah-previous/<name>`. Both sit on the plugin directory's file
   system so the swaps are renames. Discovery skips every dot directory, so
   neither is ever discovered (`TestDiscoverySkipsDotDirectories`).
+- Before discovery at boot, `recoverInterruptedPluginUpdates` moves a backup
+  back into place when the plugin's own directory is missing: an update that
+  stopped between its two renames. A backup beside a present directory is left
+  for the next update to remove (`TestInterruptedUpdateIsRecoveredBeforeDiscovery`).
 
 ## Versions
 
@@ -94,13 +100,16 @@ HTTP), special files, more than 10,000 files or 100 MB.
 version as `candidate-<name>-<commit>` after validating it and reading its
 header. A candidate whose header names another plugin is an error on the row,
 never a candidate: it would inherit this plugin's settings, data and consent.
+The row also records `CandidateGrants`, the fingerprint of the grants the
+candidate declared when it was staged.
 
 The result is written under the service lock and only if
-`InstalledCommit` is unchanged since the check began and no check that began
-later has recorded its result. Without the first, a check that started before
-an update finished would record the version just installed as an available
-update; without the second, a slow check would replace a newer candidate with
-its older find (`TestASlowCheckDoesNotOverwriteANewerCandidate`).
+`InstalledCommit` is unchanged since the check began and no other check of the
+plugin started after it (an in-memory sequence per plugin). Without the first,
+a check that started before an update finished would record the version just
+installed as an available update; without the second, a slow check would
+replace a newer candidate with its older find
+(`TestASlowCheckDoesNotOverwriteANewerCandidate`).
 
 ## Update
 
@@ -111,7 +120,11 @@ Under the service lock:
    (`ErrPluginUpdateCandidateChanged`), so approving what the page showed cannot
    apply something a later check staged.
 2. The staged tree is validated and its header read again; what is applied is
-   what is checked.
+   what is checked. Its grants must still match `CandidateGrants`, and the
+   preview applies the same test before showing a delta. `plugin.lua` runs to
+   declare itself and could answer differently on each read; without this, the
+   operator could approve one answer and the update apply another
+   (`TestACandidateDeclaringSomethingElseLaterIsRefused`).
 3. If the plugin is enabled (in the database or in the manager),
    `CompareGrants(storedConsent, candidate)` decides. A plugin with no record
    uses its current manifest as the record, because that is what it was
@@ -153,6 +166,24 @@ widened consent.
 After an update the consent record matches the files, so the next boot loads
 the new version (`TestUpdateRestartPicksTheNewVersion`).
 
+## Install and leftover state
+
+Install sets `PluginState.Enabled` to false. A state row can outlive its plugin
+(a directory removed by hand, without a purge), and left enabled it would start
+the newly installed plugin at the next boot without an enable
+(`TestInstallOverALeftoverEnabledStateArrivesDisabled`).
+
+## The command confirmation form
+
+The enable confirmation page posts `commands_fingerprint`, the
+`CommandsFingerprint` of the commands it displayed. An enable whose fingerprint
+differs from what the plugin declares now is refused with
+`ErrCommandsChangedSinceReview` (an HTML request is sent back to a fresh
+confirmation page; JSON gets 409). Updates make that possible: another admin
+can replace a disabled plugin's files while a confirmation page is open
+(`TestAStaleCommandConfirmationIsRefused`). `mr plugin enable
+--confirm-commands` does not send a fingerprint and keeps its earlier behavior.
+
 ## Uninstall
 
 Refused unless the plugin has a `PluginSource` row and is disabled.
@@ -180,7 +211,13 @@ of it is in flight, or while the manager reports an enable in flight
 (`TestEnableDuringAnUpdateIsRefused`, `TestUpdateDuringAnEnableIsRefused`).
 Like the manager's `ErrEnableInProgress` and `ErrLoadInProgress`, these refuse
 rather than wait. The update calls the unexported `setPluginEnabled`, which
-skips the markers.
+skips the markers. `SavePluginSettings` takes the same marker, since it
+validates against the installed version's declarations
+(`TestSavingSettingsDuringAnUpdateIsRefused`).
+
+The background checker's stop function waits at most 10 seconds: a check can
+be waiting for the service lock behind an update, which is only as quick as the
+plugin's `init()`.
 
 The menu badge reads `PluginUpdateCount`, an atomic refreshed after each check,
 update and uninstall, so no page render queries for it.

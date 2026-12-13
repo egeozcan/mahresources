@@ -733,3 +733,157 @@ func TestASlowCheckDoesNotOverwriteANewerCandidate(t *testing.T) {
 		t.Fatal("the newer candidate's staged tree was removed")
 	}
 }
+
+// What the check staged is what the preview shows and the approval covers. A
+// candidate that declares something else on a later read is refused, not
+// applied under an approval given for the earlier answer.
+func TestACandidateDeclaringSomethingElseLaterIsRefused(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("fickle", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.SetPluginEnabled("fickle", true); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("fickle", "2.0.0", `"kv", "http"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "fickle"); err != nil {
+		t.Fatal(err)
+	}
+	row, err := ctx.pluginSource("fickle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stands in for a plugin.lua whose answer varies from read to read.
+	staged := filepath.Join(ctx.pluginSources.candidateDir("fickle", row.CandidateCommit), "plugin.lua")
+	if err := os.WriteFile(staged, []byte(gitPluginSource("fickle", "2.0.0", `"kv", "http", "db:write"`, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p := ctx.PluginUpdatePreview("fickle"); p == nil || p.Error == "" {
+		t.Fatalf("the preview showed a delta for what the check did not see: %+v", p)
+	}
+	_, err = ctx.UpdatePlugin(context.Background(), "fickle", PluginUpdateOptions{Commit: row.CandidateCommit, ConfirmPermissions: true})
+	if !errors.Is(err, errCandidateUnstable) {
+		t.Fatalf("update of a candidate that changed its declaration: %v", err)
+	}
+	if v := runningVersion(ctx, "fickle"); v != "1.0.0" {
+		t.Fatalf("running %q", v)
+	}
+}
+
+// A confirmation page left open across a file change must not acknowledge
+// commands it never displayed.
+func TestAStaleCommandConfirmationIsRefused(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	stale := strings.Repeat("0", 64)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("plain", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	err := ctx.SetPluginEnabledWithOptions("plain", true, PluginEnableOptions{ConfirmCommands: true, CommandsFingerprint: stale})
+	if !errors.Is(err, plugin_system.ErrCommandsChangedSinceReview) {
+		t.Fatalf("enable with a fingerprint for other commands: %v", err)
+	}
+	current := plugin_system.CommandsFingerprint(ctx.pluginManager.GetDiscoveredPlugin("plain").Manifest)
+	if err := ctx.SetPluginEnabledWithOptions("plain", true, PluginEnableOptions{ConfirmCommands: true, CommandsFingerprint: current}); err != nil {
+		t.Fatalf("enable with the current fingerprint: %v", err)
+	}
+}
+
+// A state row left by a plugin removed by hand must not start a new install
+// under the same name at the next boot.
+func TestInstallOverALeftoverEnabledStateArrivesDisabled(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	if err := ctx.db.Create(&models.PluginState{PluginName: "ghost", Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("ghost", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := ctx.GetPluginState("ghost"); err != nil || state.Enabled {
+		t.Fatalf("state after install: %+v, %v", state, err)
+	}
+}
+
+func TestSavingSettingsDuringAnUpdateIsRefused(t *testing.T) {
+	ctx, _ := newGitSourceTestContext(t)
+	repo := newGitPluginRepo(t)
+	repo.publish("", gitPluginSource("setty", "1.0.0", `"kv"`, ""))
+	if _, err := ctx.InstallPluginFromGit(context.Background(), repo.dir, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	repo.publish("", gitPluginSource("setty", "2.0.0", `"kv"`, ""))
+	if _, err := ctx.CheckPluginUpdates(context.Background(), "setty"); err != nil {
+		t.Fatal(err)
+	}
+	paused, release := make(chan struct{}), make(chan struct{})
+	pluginUpdateTestHook = func(stage string) {
+		if stage == "state-read" {
+			close(paused)
+			<-release
+		}
+	}
+	t.Cleanup(func() { pluginUpdateTestHook = nil })
+	updated := make(chan error, 1)
+	go func() {
+		_, err := ctx.UpdatePlugin(context.Background(), "setty", PluginUpdateOptions{})
+		updated <- err
+	}()
+	<-paused
+	_, saveErr := ctx.SavePluginSettings("setty", map[string]any{})
+	close(release)
+	if err := <-updated; err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(saveErr, ErrPluginUpdateInProgress) {
+		t.Fatalf("settings save inside the update: %v", saveErr)
+	}
+}
+
+func TestRemoveCandidatesLeavesOtherPluginsAlone(t *testing.T) {
+	svc := newPluginSourceService(t.TempDir(), nil)
+	sha := strings.Repeat("a", 40)
+	mine := svc.candidateDir("foo", sha)
+	theirs := svc.candidateDir("foo-bar", sha)
+	for _, d := range []string{mine, theirs} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.removeCandidates("foo")
+	if dirExists(mine) {
+		t.Fatal("foo's candidate was kept")
+	}
+	if !dirExists(theirs) {
+		t.Fatal("foo-bar's candidate was removed with foo's")
+	}
+}
+
+func TestInterruptedUpdateIsRecoveredBeforeDiscovery(t *testing.T) {
+	root := t.TempDir()
+	backup := filepath.Join(root, pluginPreviousDir, "halfway")
+	if err := os.MkdirAll(backup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "plugin.lua"), []byte(gitPluginSource("halfway", "1.0.0", `"kv"`, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	finished := filepath.Join(root, pluginPreviousDir, "done")
+	if err := os.MkdirAll(finished, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "done"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recoverInterruptedPluginUpdates(root)
+	if _, err := os.Stat(filepath.Join(root, "halfway", "plugin.lua")); err != nil {
+		t.Fatalf("the previous version was not put back: %v", err)
+	}
+	if !dirExists(finished) {
+		t.Fatal("a backup beside a finished swap was moved")
+	}
+}

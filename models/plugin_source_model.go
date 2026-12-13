@@ -32,6 +32,12 @@ type PluginSource struct {
 	CandidateCommit  string
 	CandidateRef     string
 	CandidateVersion string
+	// CandidateGrants is the plugin_system.GrantsFingerprint of what the
+	// candidate declared when the check staged it. The preview shows that, and
+	// an update applies the candidate only while it still declares it: a
+	// plugin.lua that declares something different on another read cannot have
+	// one version approved and another applied.
+	CandidateGrants string
 
 	LastCheckedAt *time.Time
 	LastError     string `gorm:"type:text"`

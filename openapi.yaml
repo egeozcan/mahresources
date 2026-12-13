@@ -11333,6 +11333,11 @@ paths:
                   name: confirm_commands
                   schema:
                     type: boolean
+                - description: Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409.
+                  in: query
+                  name: commands_fingerprint
+                  schema:
+                    type: string
             responses:
                 "200":
                     content:

@@ -203,6 +203,11 @@ func (ctx *MahresourcesContext) reconcileEnabledState(pluginName string) {
 
 type PluginEnableOptions struct {
 	ConfirmCommands bool
+	// CommandsFingerprint, when set, is the plugin_system.CommandsFingerprint
+	// of the commands the confirmation showed. The enable is refused when the
+	// plugin declares other commands now, so a confirmation page left open
+	// across a file change cannot acknowledge commands it never displayed.
+	CommandsFingerprint string
 	// forReload disables without refusing over enabled dependents, for an
 	// update that loads the new version straight after. Unexported: only the
 	// updater may stop a dependency under a running dependent.
@@ -283,6 +288,10 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 		//
 		// Before the enabled column too, so a consent write that fails leaves
 		// the row exactly as it was and there is nothing to revert.
+		if opts.ConfirmCommands && opts.CommandsFingerprint != "" &&
+			opts.CommandsFingerprint != plugin_system.CommandsFingerprint(dp.Manifest) {
+			return plugin_system.ErrCommandsChangedSinceReview
+		}
 		consent, err := plugin_system.GrantsForEnable(dp.Manifest, opts.ConfirmCommands)
 		if err != nil {
 			return err
@@ -389,6 +398,15 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 func (ctx *MahresourcesContext) SavePluginSettings(pluginName string, values map[string]any) ([]plugin_system.ValidationError, error) {
 	if ctx.pluginManager == nil {
 		return nil, fmt.Errorf("plugin manager not initialized")
+	}
+	// Settings are validated against the installed version's declarations; a
+	// save that straddled an update would apply v1's rules to v2.
+	if ctx.pluginSources != nil {
+		done, err := ctx.pluginSources.beginStateChange(pluginName)
+		if err != nil {
+			return nil, fmt.Errorf("plugin %q: %w", pluginName, err)
+		}
+		defer done()
 	}
 
 	dp := ctx.findDiscoveredPlugin(pluginName)

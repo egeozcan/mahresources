@@ -1136,6 +1136,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		if pluginPath == "" {
 			pluginPath = "./plugins"
 		}
+		recoverInterruptedPluginUpdates(pluginPath)
 		pm, pmErr := plugin_system.NewPluginManager(pluginPath)
 		if pmErr != nil {
 			log.Printf("[plugin] WARNING: failed to initialize plugin system: %v", pmErr)

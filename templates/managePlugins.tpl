@@ -53,6 +53,7 @@
         <form method="POST" action="/v1/plugin/enable" class="mt-4">
             <input type="hidden" name="name" value="{{ commandConfirmation.Name }}">
             <input type="hidden" name="confirm_commands" value="1">
+            <input type="hidden" name="commands_fingerprint" value="{{ commandConfirmation.CommandsFingerprint }}">
             <button type="submit"
                     class="inline-flex justify-center rounded-md border border-transparent bg-red-700 px-4 py-2 font-mono text-sm font-medium text-white shadow-sm hover:bg-red-800 focus:outline-hidden focus:ring-2 focus:ring-red-600 focus:ring-offset-2">
                 Confirm and enable
