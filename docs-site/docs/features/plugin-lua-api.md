@@ -5,7 +5,7 @@ title: Plugin Lua API Reference
 
 # Plugin Lua API Reference
 
-The `mah` module is assembled from the capabilities the plugin's manifest declares. A module or function the plugin was not granted is absent rather than stubbed: reaching into an ungranted module fails with `attempt to index a non-table object(nil)`, and calling an ungranted function with `attempt to call a non-function object`. Only `mah.json`, `mah.util`, `mah.log`, `mah.html_escape`, `mah.sleep`, `mah.abort`, `mah.doc` and `mah.get_setting` are always installed. [Plugin Permissions](./plugin-permissions.md) lists which capability installs which module.
+The `mah` module is assembled from the capabilities the plugin's manifest declares. A module or function the plugin was not granted is absent rather than stubbed: reaching into an ungranted module fails with `attempt to index a non-table object(nil)`, and calling an ungranted function with `attempt to call a non-function object`. Only `mah.json`, `mah.util`, `mah.log`, `mah.html_escape`, `mah.sleep`, `mah.abort`, `mah.doc`, `mah.get_setting` and `mah.vm_contended` are always installed. [Plugin Permissions](./plugin-permissions.md) lists which capability installs which module.
 
 ## VM Sandboxing
 
@@ -2248,6 +2248,77 @@ local safe = mah.html_escape('<script>alert("xss")</script>')
 ```
 
 Use this in `render_view` and `render_edit` functions to prevent XSS when rendering user-provided content.
+
+## mah.inject(slot, fn, [opts])
+
+Registers `fn` to render HTML into an injection slot; call it from `init()`. The
+slots, the context `fn` receives and how the results are combined are described
+in [Injections](./plugin-hooks.md#injections). Requires the `inject` capability.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `slot` | string | One of the [slot names](./plugin-hooks.md#slot-names); any other name fails the load |
+| `fn` | function | Receives the context table and returns an HTML string |
+| `opts` | table | Optional. The only key is `max_wait` |
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `max_wait` | number | Seconds a render waits for this plugin's VM before it skips this injection, more than `0` and at most `5`. Without it a render waits for as long as the request does. |
+
+A `max_wait` outside that range or of another type, any other key, or an `opts`
+that is not a table fails the plugin's load with an error naming `max_wait`.
+Skipping is the plugin's call to make, which is why it is per injection: use
+`max_wait` on optional widgets, never on output the page depends on, such as a
+`head` stylesheet. See [Optional Injections](./plugin-hooks.md#optional-injections-max_wait).
+
+```lua
+mah.inject("group_detail_sidebar", render_card, { max_wait = 0.25 })
+```
+
+## mah.vm_contended()
+
+Returns `true` when somebody has waited for this plugin's VM while the current
+call holds it, that is since this call last took the VM: an injection or another
+render, a hook, a page or an API request of the same plugin, or one of its own
+callbacks -- an async `mah.http` callback or a command callback, so a job that
+starts an async request and keeps working will see its own callback waiting.
+It stays `true` for the rest of the call, even if the waiter has since given up
+-- an injection that waited out its `max_wait` and was skipped still counts. It
+is always installed and reads nothing but the plugin's own VM.
+
+A plugin's VM runs one call at a time, so a long job step holds up every page
+that renders the plugin's injections. A job loop that checks `mah.vm_contended()`
+can stop early, hand the VM back and pick up where it left off:
+
+```lua
+-- pending_items() and process() are the plugin's own; process() records each
+-- item as done (in mah.kv, say), so a new run starts where this one stopped.
+local function drain(job_id)
+    local done = 0
+    for item in pending_items() do
+        process(item)
+        done = done + 1
+        -- Always do some work per run, so a busy page cannot starve the job,
+        -- then yield as soon as somebody is waiting for the VM.
+        if done >= 25 and mah.vm_contended and mah.vm_contended() then
+            mah.job_complete(job_id, { processed = done, message = "Yielded; continuing in a new job." })
+            -- start_job raises when the plugin is being disabled -- likely
+            -- here, since a disable waits for the VM too. This run is already
+            -- complete, and the next one starts where it stopped.
+            pcall(mah.start_job, "Drain (continued)", drain)
+            return
+        end
+    end
+    mah.job_complete(job_id, { processed = done })
+end
+```
+
+Jobs, async actions and schedule runs of the same plugin wait in the plugin's
+own queue rather than on its VM, so they do not set the signal for each other:
+it reports the calls that do not queue there -- renders, hooks, pages, API
+requests and callbacks. The job at the head of the queue waits on the VM like any other call,
+so it does set the signal for whatever is holding the VM ahead of it. The `mah.vm_contended and` guard keeps the loop working on hosts
+older than this function, where it is absent.
 
 ## Job Progress Functions
 
