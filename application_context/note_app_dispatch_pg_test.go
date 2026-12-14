@@ -1,0 +1,56 @@
+//go:build postgres && json1 && fts5
+
+package application_context
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"mahresources/models"
+)
+
+// The dispatcher bodies from note_app_dispatch_test.go against Postgres, where
+// nothing cascades (the cleanup is explicit Go code), reservations race on a
+// real row lock, and JSON filters use jsonb.
+
+func newNoteAppPGContext(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	ctx := newMassEditPGContext(t)
+	require.NoError(t, ctx.db.AutoMigrate(&models.User{}, &models.Session{}, &models.ApiToken{}))
+	migrateNoteAppTables(t, ctx.db)
+	return ctx
+}
+
+func TestNoteAppDispatchPG_EntryLifecycle(t *testing.T) {
+	runNoteAppEntryLifecycle(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_ValidationRefusals(t *testing.T) {
+	runNoteAppValidationRefusals(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_Gates(t *testing.T) { runNoteAppGates(t, newNoteAppPGContext) }
+func TestNoteAppDispatchPG_AuthPrincipal(t *testing.T) {
+	runNoteAppAuthPrincipal(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_MaxEntriesRace(t *testing.T) {
+	runNoteAppMaxEntriesRace(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_ParallelUpdates(t *testing.T) {
+	runNoteAppParallelUpdates(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_AllScope(t *testing.T) { runNoteAppAllScope(t, newNoteAppPGContext) }
+func TestNoteAppDispatchPG_RevokeMidCall(t *testing.T) {
+	runNoteAppPausedMidCreate(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_DeleteCleanup(t *testing.T) {
+	runNoteAppDeleteCleanup(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_Queries(t *testing.T)      { runNoteAppQueries(t, newNoteAppPGContext) }
+func TestNoteAppDispatchPG_ScopedSharer(t *testing.T) { runNoteAppScopedSharer(t, newNoteAppPGContext) }
+func TestNoteAppDispatchPG_PrivateFieldAfterMove(t *testing.T) {
+	runNoteAppPrivateFieldAfterMove(t, newNoteAppPGContext)
+}
+func TestNoteAppDispatchPG_DraftMode(t *testing.T) { runNoteAppDraftMode(t, newNoteAppPGContext) }
+func TestNoteAppDispatchPG_SearchableDescription(t *testing.T) {
+	runNoteAppSearchableDescription(t, newNoteAppPGContext)
+}
