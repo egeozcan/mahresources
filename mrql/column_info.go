@@ -19,7 +19,7 @@ type ColumnInfo struct {
 	// field's base unit (bytes for fileSize).
 	BinWidth    *float64 `json:"binWidth,omitempty"`
 	BinDecimals *int     `json:"binDecimals,omitempty"`
-	// Measure is count, percent or value, on aggregates.
+	// Measure is count, percent, percent_if or value, on aggregates.
 	Measure string `json:"measure,omitempty"`
 	// Unit is "bytes" or "percent"; absent when the unit is not known.
 	Unit string `json:"unit,omitempty"`
@@ -111,8 +111,14 @@ func aggregateColumnInfo(entity EntityType, agg AggregateFunc) ColumnInfo {
 	switch agg.Name {
 	case "COUNT", "COUNT_IF":
 		ci.Measure = "count"
-	case "PERCENT", "PERCENT_IF":
+	case "PERCENT":
+		// A share of the whole result: a bin or period with no rows is 0%.
 		ci.Measure = "percent"
+		ci.Unit = "percent"
+	case "PERCENT_IF":
+		// A share within the group: a group with no rows has no share, so a
+		// chart leaves its missing bins and periods blank instead of 0%.
+		ci.Measure = "percent_if"
 		ci.Unit = "percent"
 	default:
 		ci.Measure = "value"

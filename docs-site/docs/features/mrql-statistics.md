@@ -269,7 +269,7 @@ The chart is chosen from `columnInfo` alone:
 Rules:
 
 - With several numeric aggregates, a **Measure** list chooses which one is drawn. The first is the default.
-- Missing periods between the first and last date, and missing bins between the lowest and highest bin, are drawn as 0 only when a missing row really means zero: the measure is a count or a percent, the query text has no `HAVING`, and the result is not truncated. Otherwise they are left blank, and a note says why ("Periods removed by HAVING are left blank."). Beyond 500 periods or bins only the rows that exist are drawn, with a note.
+- Missing periods between the first and last date, and missing bins between the lowest and highest bin, are drawn as 0 only when a missing row really means zero: the measure is a count or `PERCENT` (a share of the whole; `PERCENT_IF` and every other measure are gaps, since a bin with no rows has no in-group share), the query text has no `HAVING`, and the result is not truncated. Otherwise they are left blank, and a note says why ("Periods removed by HAVING are left blank."). Beyond 500 periods or bins only the rows that exist are drawn, with a note.
 - A NULL measure is a gap, not a zero. A NULL key on a date or bin axis has no position, so it is left off and a note reports it ("1 bucket with no value (count 7) is in the table"). On a bar chart a NULL key is a bar labelled `(null)`.
 - Bar charts show the first 50 rows ("Showing 50 of N").
 - A `noteType` or `category` key is drawn with the name as well as the ID (`Meeting (#2)`). The table and CSV keep the ID.
@@ -321,7 +321,7 @@ An aggregated response (a `GROUP BY` with aggregates, or a summary) from `POST /
 | `field` | The source field (`fileSize`, `meta.rating`, `tags.count`); absent for `COUNT()` and `PERCENT()` |
 | `period` | `day`, `week`, `month` or `year`, on a date key |
 | `binWidth`, `binDecimals` | On a bin key: the width in the field's base unit (bytes for `fileSize`) and the decimal places the width was written with |
-| `measure` | On an aggregate: `count` (the COUNT forms), `percent` (`PERCENT`, `PERCENT_IF`) or `value` (everything else) |
+| `measure` | On an aggregate: `count` (the COUNT forms), `percent` (`PERCENT`), `percent_if` (`PERCENT_IF`, a share within each group) or `value` (everything else) |
 | `unit` | `bytes` (a `fileSize` key, or `SUM`, `AVG`, `MIN`, `MAX`, `MEDIAN`, `PERCENTILE`, `IQR`, `STDDEV` or `STDDEV_POP` of `fileSize`; not the variances, whose unit is bytes squared) or `percent`. Absent when the unit is not known, which includes every meta key |
 | `label` | The condition text behind a `COUNT_IF` or `PERCENT_IF`, useful when its alias is short |
 | `labels` | On a `noteType` or `category` key, an object from ID to name for the IDs in the returned rows. An ID with no row is left out |

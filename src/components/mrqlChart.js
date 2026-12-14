@@ -143,8 +143,10 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
     return formatNumber(v);
   };
   const valueOf = row => numberOrNull(row[measureCol.name]);
-  // A missing slot means "zero" only for a measure where no rows is zero, and
-  // only when nothing could have removed or cut the slot.
+  // A missing slot means "zero" only for a measure where no rows is zero (a
+  // count, or PERCENT's share of the whole; PERCENT_IF is a share within the
+  // group, undefined for a group with no rows), and only when nothing could
+  // have removed or cut the slot.
   const zeroFill = (measureCol.measure === 'count' || measureCol.measure === 'percent') && !hasHaving && !truncated;
 
   let points = [];

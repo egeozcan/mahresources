@@ -162,6 +162,18 @@ describe('buildChartModel: histogram bins', () => {
     expect(m.points.map(p => p.value)).toEqual([10, null, 30]);
   });
 
+  it('leaves missing bins blank for PERCENT_IF: an absent bin has no rows, so its share is undefined', () => {
+    const info = [histInfo[0], { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent_if', unit: 'percent' }];
+    const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ bin_fileSize: 0, png_pct: 50 }, { bin_fileSize: 10 * MB, png_pct: 20 }] });
+    expect(m.points.map(p => p.value)).toEqual([50, null, 20]);
+  });
+
+  it('fills missing bins with zero for PERCENT() and PERCENT(field), a share of the whole', () => {
+    const info = [histInfo[0], { name: 'percent', role: 'aggregate', kind: 'number', measure: 'percent', unit: 'percent' }];
+    const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ bin_fileSize: 0, percent: 50 }, { bin_fileSize: 10 * MB, percent: 50 }] });
+    expect(m.points.map(p => p.value)).toEqual([50, 0, 50]);
+  });
+
   it('leaves missing bins blank when HAVING removed them, and says so', () => {
     const m = buildChartModel({ ...histogram, rows: [{ bin_fileSize: 0, count: 2 }, { bin_fileSize: 10 * MB, count: 1 }] }, undefined, { hasHaving: true });
     expect(m.points.map(p => p.value)).toEqual([2, null, 1]);
@@ -202,6 +214,12 @@ describe('buildChartModel: histogram bins', () => {
 });
 
 describe('buildChartModel: time series', () => {
+  it('leaves missing periods blank for PERCENT_IF', () => {
+    const info = [monthInfo[0], { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent_if', unit: 'percent' }];
+    const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ 'created.month': '2026-01', png_pct: 10 }, { 'created.month': '2026-03', png_pct: 30 }] });
+    expect(m.points.map(p => p.value)).toEqual([10, null, 30]);
+  });
+
   it('leaves gaps for a value measure and under HAVING', () => {
     const info = [monthInfo[0], { name: 'avg_width', role: 'aggregate', kind: 'number', measure: 'value' }];
     const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ 'created.month': '2026-01', avg_width: 5 }, { 'created.month': '2026-03', avg_width: 7 }] });
@@ -287,7 +305,7 @@ describe('buildChartModel: measures and formatting', () => {
     { name: 'contentType', role: 'key', kind: 'category', field: 'contentType' },
     countCol,
     { name: 'median_fileSize', role: 'aggregate', kind: 'number', measure: 'value', unit: 'bytes', field: 'fileSize' },
-    { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent', unit: 'percent', label: 'contentType = "image/png"' },
+    { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent_if', unit: 'percent', label: 'contentType = "image/png"' },
     { name: 'min_created', role: 'aggregate', kind: 'datetime', measure: 'value', field: 'created' },
   ];
   const rows = [{ contentType: 'a', count: 3, median_fileSize: 1.5 * MB, png_pct: 12.5, min_created: '2026-01-02T03:04:00Z' }];

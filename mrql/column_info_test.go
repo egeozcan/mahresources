@@ -22,7 +22,7 @@ func TestAggregatedColumnInfo(t *testing.T) {
 		{`type = resource GROUP BY BIN(meta.score, 0.25) COUNT_IF(tags IS EMPTY) AS untagged PERCENT_IF(contentType = "image/png") AS png_pct`,
 			`[{"name":"bin_meta.score","role":"key","kind":"bin","field":"meta.score","binWidth":0.25,"binDecimals":2},` +
 				`{"name":"untagged","role":"aggregate","kind":"number","field":"tags","measure":"count","label":"tags IS EMPTY"},` +
-				`{"name":"png_pct","role":"aggregate","kind":"number","field":"contentType","measure":"percent","unit":"percent","label":"contentType = \"image/png\""}]`},
+				`{"name":"png_pct","role":"aggregate","kind":"number","field":"contentType","measure":"percent_if","unit":"percent","label":"contentType = \"image/png\""}]`},
 		{`type = resource COUNT() MIN(created) PERCENTILE(width, 90)`,
 			`[{"name":"count","role":"aggregate","kind":"number","measure":"count"},` +
 				`{"name":"min_created","role":"aggregate","kind":"datetime","field":"created","measure":"value"},` +

@@ -270,7 +270,7 @@ type = resource GROUP BY created.year
 
 An aggregated response (grouped or summary) has `columns` (query order), `rows`, and:
 
-- `columnInfo`: one entry per column with `name`, `role` (`key` or `aggregate`), `kind` (`category`, `date`, `bin`, `number`, `datetime`, `text`) and, where they apply, `field`, `period`, `binWidth`, `binDecimals`, `measure` (`count`, `percent`, `value`), `unit` (`bytes`, `percent`), `label` (the condition behind a `COUNT_IF`/`PERCENT_IF`) and `labels` (ID to name for `noteType` and `category` keys).
+- `columnInfo`: one entry per column with `name`, `role` (`key` or `aggregate`), `kind` (`category`, `date`, `bin`, `number`, `datetime`, `text`) and, where they apply, `field`, `period`, `binWidth`, `binDecimals`, `measure` (`count`, `percent`, `percent_if`, `value`), `unit` (`bytes`, `percent`), `label` (the condition behind a `COUNT_IF`/`PERCENT_IF`) and `labels` (ID to name for `noteType` and `category` keys).
 - `truncated`: `true` only when `LIMIT` cut off at least one more row; omitted otherwise, and never set for a summary.
 
 On `/mrql` the result gets a chart above the table: a time series for one date key, a histogram for one `BIN` key, horizontal bars (in result order) for any other single key, and no chart for a summary, for two or more keys, or for a key with no numeric aggregate. Arrow keys, Home, End and Escape work on the focused chart; the **Dark chart** button switches the card to a dark palette. Details are in [MRQL Statistics](https://egeozcan.github.io/mahresources/features/mrql-statistics).
