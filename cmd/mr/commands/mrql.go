@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"sort"
@@ -668,10 +669,18 @@ func aggregatedToTable(order []string, rows []map[string]any) ([]string, [][]str
 }
 
 // aggregatedCell formats one aggregated value. NULL prints as (null), matching
-// the /mrql table, where Go's %v would print <nil>.
+// the /mrql table, where Go's %v would print <nil>. Whole numbers print in full.
 func aggregatedCell(v any) string {
-	if v == nil {
+	switch n := v.(type) {
+	case nil:
 		return "(null)"
+	case float64:
+		// The response decodes every JSON number to a float64, which %v prints
+		// with an exponent from a million up. A whole number below 1e15 is
+		// exact, so it prints in full.
+		if n == math.Trunc(n) && math.Abs(n) < 1e15 {
+			return strconv.FormatFloat(n, 'f', -1, 64)
+		}
 	}
 	return fmt.Sprintf("%v", v)
 }
