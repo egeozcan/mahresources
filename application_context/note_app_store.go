@@ -125,6 +125,14 @@ func SetNoteAppGrantState(db *gorm.DB, grantID uint, state string) error {
 	return nil
 }
 
+// EnableNoteAppGrants enables every grant of a block, approved for the given
+// published hash. The visitor-surface tests and the E2E seed helper use it; the
+// owner approval route of milestone 4 records the approver on top of the same write.
+func EnableNoteAppGrants(db *gorm.DB, blockID uint, contentHash string) error {
+	return db.Model(&models.NoteAppGrant{}).Where("block_id = ?", blockID).
+		Updates(map[string]any{"state": models.NoteAppGrantEnabled, "approved_content_hash": contentHash}).Error
+}
+
 // UpsertNoteAppPublished records the content a human approved as the live app.
 func UpsertNoteAppPublished(db *gorm.DB, blockID uint, contentHash string, content json.RawMessage, byUser *uint) error {
 	row := models.NoteAppPublished{BlockID: blockID, ContentHash: contentHash, Content: types.JSON(content),

@@ -7,12 +7,18 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strings"
 	"time"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"mahresources/auth"
 	"mahresources/models"
+	"mahresources/models/types"
 )
 
 // The visitor and preview dispatcher for note apps
@@ -358,3 +364,254 @@ func (ctx *MahresourcesContext) NoteAppLimiter() *NoteAppLimiter { return ctx.no
 
 // SetNoteAppLimiter replaces the limiter (tests inject a fake clock).
 func (ctx *MahresourcesContext) SetNoteAppLimiter(l *NoteAppLimiter) { ctx.noteAppLimiter = l }
+
+// ---- Call body --------------------------------------------------------------
+
+// DecodeNoteAppCallBody reads a bridge call's envelope, {grant, op, args}, with
+// exact keys: nothing is folded, an unknown or repeated key is invalid, and grant
+// and op must be strings. args is returned as it was sent (the dispatcher decodes
+// it per operation); a missing args is {}.
+func DecodeNoteAppCallBody(raw []byte) (grant, op string, args []byte, nerr *NoteAppError) {
+	var errs AppGrantErrors
+	obj, ok := decodeExactObject(raw, []string{"grant", "op", "args"}, "body", &errs)
+	if !ok {
+		fe := map[string]string{}
+		for _, e := range errs {
+			msg := e.Message
+			if strings.HasPrefix(msg, "unknown key") {
+				msg = "Not a field this call accepts."
+			}
+			fe[e.Path] = msg
+		}
+		return "", "", nil, errAppInvalid(fe)
+	}
+	fe := map[string]string{}
+	if v, present := obj["grant"]; present {
+		if json.Unmarshal(v, &grant) != nil {
+			fe["grant"] = "Must be text."
+		}
+	}
+	if v, present := obj["op"]; present {
+		if json.Unmarshal(v, &op) != nil {
+			fe["op"] = "Must be text."
+		}
+	} else {
+		fe["op"] = "Required."
+	}
+	if len(fe) > 0 {
+		return "", "", nil, errAppInvalid(fe)
+	}
+	args = obj["args"]
+	return grant, op, args, nil
+}
+
+// ---- App health -------------------------------------------------------------
+
+// The fixed lists a health report may name. Anything else is counted as "other",
+// so no visitor-typed text reaches the owner through this channel.
+var (
+	noteAppHealthClasses = []string{"SyntaxError", "TypeError", "ReferenceError", "RangeError", "Error", "other"}
+	noteAppHealthRules   = []string{"label", "image-alt", "button-name", "color-contrast", "other"}
+	noteAppHealthCodes   = []string{NoteAppNotFound, NoteAppForbidden, NoteAppInvalid, NoteAppRateLimited,
+		NoteAppLimitReached, NoteAppUnavailable, NoteAppTooLarge, NoteAppTimeout, "other"}
+)
+
+const (
+	noteAppHealthMaxItems  = 10
+	noteAppHealthMaxCount  = 1000
+	noteAppHealthMaxCoord  = 1_000_000
+	noteAppHealthWindow    = 24 * time.Hour
+	noteAppHealthMaxRecent = 10
+)
+
+// NoteAppScriptError is one runtime script error, by fixed class and position.
+type NoteAppScriptError struct {
+	Class string `json:"class"`
+	Line  int    `json:"line"`
+	Col   int    `json:"col"`
+}
+
+// NoteAppHealthReport is what a visitor's browser reports about an app: fixed
+// codes, counts and positions, never text.
+type NoteAppHealthReport struct {
+	ScriptErrors []NoteAppScriptError
+	// A11y maps a runtime accessibility rule id to how many nodes failed it.
+	A11y map[string]int
+	// Refused maps a refusal code to how many calls were refused with it.
+	Refused map[string]int
+}
+
+func healthName(list []string, s string) string {
+	if containsString(list, s) {
+		return s
+	}
+	return "other"
+}
+
+func healthCount(raw json.RawMessage) (int, bool) {
+	var f float64
+	if json.Unmarshal(raw, &f) != nil || f != math.Trunc(f) || f < 0 || f > noteAppHealthMaxCoord {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// DecodeNoteAppHealthReport reads a health report body with exact keys. Values
+// outside the fixed lists become "other"; counts and positions must be integers
+// in range; lists longer than 10 are refused.
+func DecodeNoteAppHealthReport(raw []byte) (*NoteAppHealthReport, *NoteAppError) {
+	var errs AppGrantErrors
+	obj, ok := decodeExactObject(raw, []string{"scriptErrors", "a11y", "refused"}, "report", &errs)
+	if !ok {
+		return nil, errAppInvalid(map[string]string{"report": "Not a health report."})
+	}
+	bad := errAppInvalid(map[string]string{"report": "Not a health report."})
+	rep := &NoteAppHealthReport{A11y: map[string]int{}, Refused: map[string]int{}}
+
+	if v, present := obj["scriptErrors"]; present {
+		var list []json.RawMessage
+		if json.Unmarshal(v, &list) != nil || len(list) > noteAppHealthMaxItems {
+			return nil, bad
+		}
+		for _, item := range list {
+			o, ok := decodeExactObject(item, []string{"class", "line", "col"}, "scriptErrors", &errs)
+			if !ok {
+				return nil, bad
+			}
+			var class string
+			if c, present := o["class"]; present {
+				_ = json.Unmarshal(c, &class)
+			}
+			line, lok := healthCount(o["line"])
+			col, cok := healthCount(o["col"])
+			if !lok || !cok {
+				return nil, bad
+			}
+			rep.ScriptErrors = append(rep.ScriptErrors, NoteAppScriptError{
+				Class: healthName(noteAppHealthClasses, class), Line: line, Col: col})
+		}
+	}
+	if v, present := obj["a11y"]; present {
+		var list []json.RawMessage
+		if json.Unmarshal(v, &list) != nil || len(list) > noteAppHealthMaxItems {
+			return nil, bad
+		}
+		for _, item := range list {
+			o, ok := decodeExactObject(item, []string{"rule", "count"}, "a11y", &errs)
+			if !ok {
+				return nil, bad
+			}
+			var rule string
+			if r, present := o["rule"]; present {
+				_ = json.Unmarshal(r, &rule)
+			}
+			n, nok := healthCount(o["count"])
+			if !nok {
+				return nil, bad
+			}
+			if n > noteAppHealthMaxCount {
+				n = noteAppHealthMaxCount
+			}
+			rep.A11y[healthName(noteAppHealthRules, rule)] += n
+		}
+	}
+	if v, present := obj["refused"]; present {
+		o, ok := decodeExactObject(v, nil, "refused", &errs)
+		if !ok || len(o) > noteAppHealthMaxItems {
+			return nil, bad
+		}
+		for code, raw := range o {
+			n, nok := healthCount(raw)
+			if !nok {
+				return nil, bad
+			}
+			if n > noteAppHealthMaxCount {
+				n = noteAppHealthMaxCount
+			}
+			rep.Refused[healthName(noteAppHealthCodes, code)] += n
+		}
+	}
+	return rep, nil
+}
+
+type noteAppHealthCounters struct {
+	ScriptErrors map[string]int `json:"scriptErrors"`
+	A11y         map[string]int `json:"a11y"`
+	Refused      map[string]int `json:"refused"`
+}
+
+// RecordNoteAppHealth adds a report to the block's counters. It stores nothing
+// (and says so) for a block that is paused or has no published code. Counters
+// roll over after 24 hours; the last 10 distinct (class, line, col) tuples are
+// kept. A visitor can at most inflate a counter.
+func (ctx *MahresourcesContext) RecordNoteAppHealth(ref *AppShareRef, rep *NoteAppHealthReport) (stored bool, err error) {
+	db := ctx.unscopedDB()
+	pub, err := GetNoteAppPublished(db, ref.BlockID)
+	if err != nil || pub == nil {
+		return false, err
+	}
+	paused, err := NoteAppPaused(db, ref.BlockID)
+	if err != nil || paused {
+		return false, err
+	}
+	now := time.Now()
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// Make sure the row exists, then lock it (Postgres) before the
+		// read-modify-write; SQLite's IMMEDIATE transaction already serializes.
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.NoteAppHealth{
+			BlockID: ref.BlockID, Counters: []byte(`{}`), RecentErrors: []byte(`[]`), WindowStartedAt: now,
+		}).Error; err != nil {
+			return err
+		}
+		var row models.NoteAppHealth
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("block_id = ?", ref.BlockID).First(&row).Error; err != nil {
+			return err
+		}
+		var c noteAppHealthCounters
+		var recent []NoteAppScriptError
+		if now.Sub(row.WindowStartedAt) <= noteAppHealthWindow {
+			_ = json.Unmarshal(row.Counters, &c)
+			_ = json.Unmarshal(row.RecentErrors, &recent)
+		} else {
+			row.WindowStartedAt = now
+		}
+		if c.ScriptErrors == nil {
+			c.ScriptErrors = map[string]int{}
+		}
+		if c.A11y == nil {
+			c.A11y = map[string]int{}
+		}
+		if c.Refused == nil {
+			c.Refused = map[string]int{}
+		}
+		for _, e := range rep.ScriptErrors {
+			c.ScriptErrors[e.Class]++
+			dup := false
+			for _, r := range recent {
+				if r == e {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				recent = append(recent, e)
+				if len(recent) > noteAppHealthMaxRecent {
+					recent = recent[len(recent)-noteAppHealthMaxRecent:]
+				}
+			}
+		}
+		for k, n := range rep.A11y {
+			c.A11y[k] += n
+		}
+		for k, n := range rep.Refused {
+			c.Refused[k] += n
+		}
+		counters, _ := json.Marshal(c)
+		recentJSON, _ := json.Marshal(recent)
+		return tx.Model(&models.NoteAppHealth{}).Where("block_id = ?", ref.BlockID).Updates(map[string]any{
+			"counters": types.JSON(counters), "recent_errors": types.JSON(recentJSON),
+			"window_started_at": row.WindowStartedAt, "updated_at": now,
+		}).Error
+	})
+	return err == nil, err
+}
