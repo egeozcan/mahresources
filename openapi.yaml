@@ -1668,6 +1668,120 @@ components:
                     nullable: true
                     type: string
             type: object
+        NoteAppBlockRequest:
+            properties:
+                blockId:
+                    type: integer
+            type: object
+        NoteAppCallRequest:
+            properties:
+                args:
+                    additionalProperties: true
+                    description: Arbitrary JSON data
+                    type: object
+                blockId:
+                    type: integer
+                grant:
+                    type: string
+                mode:
+                    type: string
+                op:
+                    type: string
+            type: object
+        NoteAppCheckRequest:
+            properties:
+                blockId:
+                    type: integer
+                contentHash:
+                    type: string
+                findings:
+                    items:
+                        additionalProperties: true
+                        description: Arbitrary JSON data
+                        type: object
+                    type: array
+            type: object
+        NoteAppContentRequest:
+            properties:
+                blockId:
+                    type: integer
+                html:
+                    nullable: true
+                    type: string
+                lang:
+                    nullable: true
+                    type: string
+                title:
+                    nullable: true
+                    type: string
+            type: object
+        NoteAppCreateRequest:
+            properties:
+                grants:
+                    items:
+                        additionalProperties: true
+                        description: Arbitrary JSON data
+                        type: object
+                    type: array
+                html:
+                    type: string
+                lang:
+                    type: string
+                name:
+                    type: string
+                noteId:
+                    type: integer
+                ownerId:
+                    type: integer
+                title:
+                    type: string
+            type: object
+        NoteAppDisableRequest:
+            properties:
+                blockId:
+                    type: integer
+                names:
+                    items:
+                        type: string
+                    type: array
+            type: object
+        NoteAppEnableRequest:
+            properties:
+                acknowledgeCheck:
+                    type: string
+                blockId:
+                    type: integer
+                contentHash:
+                    type: string
+                grants:
+                    items:
+                        $ref: '#/components/schemas/NoteAppGrantRefRequestPartial'
+                    type: array
+                share:
+                    type: boolean
+            type: object
+        NoteAppGrantRefRequestPartial:
+            properties:
+                id:
+                    type: integer
+            type: object
+        NoteAppGrantsRequest:
+            properties:
+                blockId:
+                    type: integer
+                dryRun:
+                    type: boolean
+                expectedVersions:
+                    additionalProperties:
+                        type: integer
+                    type: object
+                grants:
+                    items:
+                        additionalProperties: true
+                        description: Arbitrary JSON data
+                        type: object
+                    type: array
+            type: object
         NoteBlock:
             properties:
                 content:
@@ -1820,6 +1934,11 @@ components:
                     type: string
                 UpdatedBefore:
                     type: string
+            type: object
+        NoteShareRotateRequest:
+            properties:
+                noteId:
+                    type: integer
             type: object
         NoteType:
             properties:
@@ -2996,6 +3115,8 @@ components:
                     type: boolean
                 type:
                     type: string
+                unavailable:
+                    type: boolean
                 updatedAt:
                     format: date-time
                     nullable: true
@@ -9631,6 +9752,245 @@ paths:
             summary: Create or update a note
             tags:
                 - notes
+    /v1/note/app:
+        get:
+            description: The draft (html included), published and draft hashes, every grant with its summary, entry count and problem, the lint, the stored accessibility check, visitors' health report (untrusted), and the next steps. Add include=diff for the published code.
+            operationId: getNoteApp
+            parameters:
+                - description: ID of the app block.
+                  in: query
+                  name: blockId
+                  required: true
+                  schema:
+                    type: integer
+                - description: Set to diff to include the published code.
+                  in: query
+                  name: include
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Read a note app
+            tags:
+                - note-apps
+        post:
+            description: Creates the note when noteId is omitted and appends an app block, with any proposed grants (always pending), in one transaction. Needs permission to edit the note. Returns {noteId, blockId, contentHash, grants, lint, approveUrl}.
+            operationId: createNoteApp
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppCreateRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Create a note app
+            tags:
+                - note-apps
+    /v1/note/app/call:
+        post:
+            description: mode draft uses sample data and touches no database; mode published runs the real dispatcher as the caller, limited to enabled grants, and writes are real. op delete is refused there.
+            operationId: noteAppCall
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppCallRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Call a note app's data bridge as the caller
+            tags:
+                - note-apps
+    /v1/note/app/check:
+        post:
+            description: Browser sessions only. Stores the findings for the draft's hash; it changes no exposure.
+            operationId: recordNoteAppCheck
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppCheckRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Record a draft's accessibility check
+            tags:
+                - note-apps
+    /v1/note/app/content:
+        put:
+            description: A partial update of title, html and lang. Lint errors give 422 and an oversize app 413. Visitors keep the published version until a person publishes this one.
+            operationId: updateNoteAppContent
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppContentRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Edit a note app's draft
+            tags:
+                - note-apps
+    /v1/note/app/entries:
+        get:
+            description: The owner's view of a collection grant's live entries, with every field including private ones, newest first, 50 per page.
+            operationId: listNoteAppEntries
+            parameters:
+                - description: ID of the app block.
+                  in: query
+                  name: blockId
+                  required: true
+                  schema:
+                    type: integer
+                - description: Grant name.
+                  in: query
+                  name: grant
+                  required: true
+                  schema:
+                    type: string
+                - description: Page, from 1.
+                  in: query
+                  name: page
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: List a grant's entries
+            tags:
+                - note-apps
+    /v1/note/app/frame:
+        get:
+            description: 'Returns HTML (not JSON) with Cache-Control: private, no-store. mode is published (default; never the draft) or draft.'
+            operationId: noteAppFrame
+            parameters:
+                - description: ID of the app block.
+                  in: query
+                  name: blockId
+                  required: true
+                  schema:
+                    type: integer
+                - description: published or draft.
+                  in: query
+                  name: mode
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: The sandboxed app document for the owner's preview
+            tags:
+                - note-apps
+    /v1/note/app/grant/disable:
+        post:
+            description: Turns the named grants off at once. Enabling them again needs approval.
+            operationId: disableNoteAppGrants
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppDisableRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Disable grants of a note app
+            tags:
+                - note-apps
+    /v1/note/app/grant/enable:
+        post:
+            description: 'Publishes the draft at contentHash and enables each grant at the {id, version} shown, in one transaction; any stale hash or version gives 409. Needs a person: a cookie browser session, or an MCP call whose confirmation succeeded (refused in browser-approval mode). Refused calls answer 403 with approveUrl. Structural accessibility findings give 409 a11y_problems unless acknowledgeCheck is "problems". share: true also shares the note and returns the link.'
+            operationId: enableNoteAppGrants
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppEnableRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: 'Approve a note app: publish the draft and enable grants'
+            tags:
+                - note-apps
+    /v1/note/app/grants:
+        put:
+            description: Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Grants accept only name, kind, label and config.
+            operationId: putNoteAppGrants
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppGrantsRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Propose the grants of a note app
+            tags:
+                - note-apps
+    /v1/note/app/pause:
+        post:
+            description: Visitors' calls are refused until the app is resumed. Grants and approvals are untouched.
+            operationId: pauseNoteApp
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppBlockRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Pause a note app
+            tags:
+                - note-apps
+    /v1/note/app/resume:
+        post:
+            description: Restores exactly what was approved before the pause. Needs a person, like enableNoteAppGrants.
+            operationId: resumeNoteApp
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteAppBlockRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Resume a paused note app
+            tags:
+                - note-apps
     /v1/note/block:
         delete:
             operationId: deleteBlock
@@ -10166,6 +10526,24 @@ paths:
             summary: Share a note via public link
             tags:
                 - notes
+    /v1/note/share/rotate:
+        post:
+            description: Issues a new share token and kills the old one in one commit. The note must be shared. Returns {shareToken, shareUrl}.
+            operationId: rotateNoteShare
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/NoteShareRotateRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+            summary: Replace a note's share link
+            tags:
+                - note-apps
     /v1/noteType/editDescription:
         post:
             operationId: editNoteTypeDescription
@@ -15624,6 +16002,8 @@ tags:
       name: logs
     - description: Operations related to mrql
       name: mrql
+    - description: Operations related to note-apps
+      name: note-apps
     - description: Operations related to notes
       name: notes
     - description: Operations related to plugins

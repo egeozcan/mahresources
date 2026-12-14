@@ -1,0 +1,833 @@
+package application_context
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"time"
+
+	"mahresources/auth"
+	"mahresources/models"
+	"mahresources/models/block_types"
+	"mahresources/noteapplint"
+)
+
+// noteAppTestFail lets a test fail an owner operation at a named point inside
+// its transaction, to prove the whole operation rolls back.
+var noteAppTestFail func(point string) error
+
+func noteAppFailAt(point string) error {
+	if noteAppTestFail != nil {
+		return noteAppTestFail(point)
+	}
+	return nil
+}
+
+// ---- PUT grants -------------------------------------------------------------
+
+// PutNoteAppGrantsInput is PUT /v1/note/app/grants: the complete list of the
+// block's grants, the versions the caller read, and whether to only preview.
+type PutNoteAppGrantsInput struct {
+	BlockID uint
+	Grants  json.RawMessage
+	// ExpectedVersions maps every existing grant's name to the version the
+	// caller read. A missing or different one is a 409.
+	ExpectedVersions map[string]uint
+	DryRun           bool
+}
+
+// PutNoteAppGrantsResult is its response.
+type PutNoteAppGrantsResult struct {
+	DryRun  bool                 `json:"dryRun"`
+	Grants  []NoteAppGrantResult `json:"grants"`
+	Removed []string             `json:"removed"`
+	// TakenOffline names the previously enabled grants this save widened, which
+	// stop serving visitors until a person approves them again.
+	TakenOffline []string        `json:"takenOffline"`
+	Lint         NoteAppLintView `json:"lint"`
+}
+
+func (ctx *MahresourcesContext) noteAppSubtreeFunc() AppSubtreeFunc {
+	env := ctx.NoteAppGrantEnv()
+	return func(child, ancestor uint) bool {
+		if child == ancestor {
+			return false
+		}
+		ok, err := env.GroupInSubtree(child, ancestor)
+		return err == nil && ok
+	}
+}
+
+// PutNoteAppGrants replaces the block's grants. A change that only narrows what
+// visitors can do keeps an enabled grant enabled; any other changed grant goes
+// back to pending; a label-only change keeps the state. With DryRun nothing is
+// written and no group is created: the answer says what would happen.
+func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*PutNoteAppGrantsResult, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(in.BlockID)
+	if e != nil {
+		return nil, e
+	}
+	if len(in.Grants) == 0 || string(in.Grants) == "null" {
+		return nil, ownerBadRequest("grants is required (an empty list removes every grant)")
+	}
+	var note noteRef
+	if err := ctx.unscopedDB().Table("notes").Select("id, name, owner_id").Where("id = ?", block.NoteID).Take(&note).Error; err != nil {
+		return nil, ownerInternal(err)
+	}
+
+	var out *PutNoteAppGrantsResult
+	var refusal *NoteAppOwnerError
+	work := func(tx *MahresourcesContext) error {
+		if !in.DryRun {
+			// Write first: the lock every approve and save takes.
+			if err := tx.unscopedDB().Model(&models.NoteBlock{}).Where("id = ?", block.ID).Update("updated_at", time.Now()).Error; err != nil {
+				return err
+			}
+		}
+		stored, err := ListNoteAppGrants(tx.unscopedDB(), block.ID)
+		if err != nil {
+			return err
+		}
+		for _, g := range stored {
+			v, ok := in.ExpectedVersions[g.Row.Name]
+			if !ok || v != g.Row.Version {
+				current := map[string]uint{}
+				for _, s := range stored {
+					current[s.Row.Name] = s.Row.Version
+				}
+				refusal = ownerStale("the grants changed since you read them; read them again", "versions", current)
+				return errNoteAppRefusal
+			}
+		}
+		for name := range in.ExpectedVersions {
+			found := false
+			for _, g := range stored {
+				found = found || g.Row.Name == name
+			}
+			if !found {
+				refusal = ownerStale("a grant you listed no longer exists: " + name)
+				return errNoteAppRefusal
+			}
+		}
+		grants, verrs := ValidateAppGrants(tx.NoteAppGrantEnv(), AppGrantValidation{NoteID: block.NoteID, BlockID: block.ID, AllowNewGroup: true}, in.Grants)
+		if len(verrs) > 0 {
+			refusal = grantErrorsToOwner(verrs)
+			return errNoteAppRefusal
+		}
+
+		old := map[string]StoredAppGrant{}
+		for _, g := range stored {
+			old[g.Row.Name] = g
+		}
+		inSubtree := tx.noteAppSubtreeFunc()
+		type decision struct {
+			grant  AppGrant
+			change string
+			prev   *StoredAppGrant
+			group  string
+		}
+		decisions := make([]decision, 0, len(grants))
+		kept := map[string]bool{}
+		res := &PutNoteAppGrantsResult{DryRun: in.DryRun, Grants: []NoteAppGrantResult{}, Removed: []string{}, TakenOffline: []string{}}
+		for _, g := range grants {
+			kept[g.Name] = true
+			d := decision{grant: g}
+			if p, ok := old[g.Name]; ok {
+				pp := p
+				d.prev = &pp
+				d.change = string(ClassifyAppGrantChange(p.Grant, g, inSubtree))
+				if d.change == string(AppChangeWidened) && p.Row.State == models.NoteAppGrantEnabled {
+					res.TakenOffline = append(res.TakenOffline, g.Name)
+				}
+			} else {
+				d.change = "added"
+			}
+			if g.NewGroup {
+				d.group = noteAppDedicatedGroupName(note.Name, g)
+			}
+			decisions = append(decisions, d)
+		}
+		for _, g := range stored {
+			if !kept[g.Row.Name] {
+				res.Removed = append(res.Removed, g.Row.Name)
+			}
+		}
+		sort.Strings(res.Removed)
+
+		if in.DryRun {
+			names := tx.noteAppSummaryNames(grants)
+			for _, d := range decisions {
+				r := NoteAppGrantResult{Name: d.grant.Name, State: models.NoteAppGrantPending, Change: d.change,
+					Summary: noteAppSummaryView(d.grant, names), WillCreateGroup: d.group}
+				if d.prev != nil {
+					r.ID, r.Version = d.prev.Row.ID, d.prev.Row.Version
+					r.State = predictedGrantState(d.change, d.prev.Row.State)
+					if d.change != string(AppChangeUnchanged) {
+						r.Version++
+					}
+				}
+				if d.grant.Query != nil {
+					r.Sample = tx.noteAppSampleQuery(block.NoteID, d.grant.Query)
+				}
+				res.Grants = append(res.Grants, r)
+			}
+			res.Grants = append(res.Grants, removedGrantResults(stored, kept)...)
+			out = res
+			return nil
+		}
+
+		var nn models.Note
+		nn.ID, nn.Name = note.ID, note.Name
+		nn.OwnerId = note.OwnerID
+		if err := tx.noteAppCreateNewGroups(grants, &nn); err != nil {
+			refusal = ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+			return errNoteAppRefusal
+		}
+		if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
+			return err
+		}
+		after, err := ListNoteAppGrants(tx.unscopedDB(), block.ID)
+		if err != nil {
+			return err
+		}
+		for _, a := range after {
+			for _, d := range decisions {
+				if d.grant.Name == a.Row.Name && d.prev != nil && d.change == string(AppChangeNarrowed) && a.Row.State != d.prev.Row.State {
+					if err := SetNoteAppGrantState(tx.unscopedDB(), a.Row.ID, d.prev.Row.State); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := noteAppFailAt("put-grants:after-write"); err != nil {
+			return err
+		}
+		after, err = ListNoteAppGrants(tx.unscopedDB(), block.ID)
+		if err != nil {
+			return err
+		}
+		names := tx.noteAppSummaryNames(grantsOf(after))
+		changeOf := map[string]string{}
+		for _, d := range decisions {
+			changeOf[d.grant.Name] = d.change
+		}
+		for _, a := range after {
+			res.Grants = append(res.Grants, NoteAppGrantResult{ID: a.Row.ID, Name: a.Row.Name, State: a.Row.State,
+				Version: a.Row.Version, Change: changeOf[a.Row.Name], Summary: noteAppSummaryView(a.Grant, names)})
+		}
+		res.Grants = append(res.Grants, removedGrantResults(stored, kept)...)
+		out = res
+		return nil
+	}
+
+	var err error
+	if in.DryRun {
+		err = work(ctx)
+	} else {
+		err = ctx.WithTransaction(work)
+	}
+	if refusal != nil {
+		return nil, refusal
+	}
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+
+	gnames := []string{}
+	write := false
+	for _, g := range out.Grants {
+		gnames = append(gnames, g.Name)
+	}
+	if list, lerr := ListNoteAppGrants(ctx.unscopedDB(), block.ID); lerr == nil && !in.DryRun {
+		for _, g := range list {
+			if g.Grant.Collection != nil && (g.Grant.Collection.Permits(AppPermCreate) || g.Grant.Collection.Permits(AppPermUpdate)) {
+				write = true
+			}
+		}
+	}
+	if res, lerr := LintNoteAppContent(json.RawMessage(block.Content), gnames, write); lerr == nil {
+		out.Lint = NoteAppLintView{Errors: nonNilFindings(res.Errors), Warnings: nonNilFindings(res.Warnings)}
+	} else {
+		out.Lint = NoteAppLintView{Errors: []noteapplint.Finding{}, Warnings: []noteapplint.Finding{}}
+	}
+	if !in.DryRun {
+		id := block.NoteID
+		ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Saved a note app's grants", map[string]interface{}{
+			"blockId": block.ID, "grants": gnames, "removed": out.Removed, "takenOffline": out.TakenOffline})
+	}
+	return out, nil
+}
+
+type noteRef struct {
+	ID      uint
+	Name    string
+	OwnerID *uint
+}
+
+func predictedGrantState(change, prev string) string {
+	switch change {
+	case string(AppChangeUnchanged), string(AppChangeNeutral), string(AppChangeNarrowed):
+		return prev
+	}
+	return models.NoteAppGrantPending
+}
+
+// noteAppSampleQuery runs a query grant as the caller (the preview principal),
+// so the owner sees what the grant would return. Failures yield nil.
+func (ctx *MahresourcesContext) noteAppSampleQuery(noteID uint, q *AppQueryConfig) any {
+	note := models.Note{ID: noteID}
+	actor, e := ctx.appPrincipalFor(ctx.requestContext(), &note, true)
+	if e != nil {
+		return nil
+	}
+	params, fe := decodeAppQueryParams(q, nil)
+	if fe != nil {
+		return map[string]any{"error": "a parameter has no default, so the query was not run"}
+	}
+	qctx, e := actor.queryContext(q)
+	if e != nil {
+		return map[string]any{"error": e.Message}
+	}
+	body, e := qctx.noteAppRunQuery(actor.r, q, params, 1)
+	if e != nil {
+		return map[string]any{"error": e.Message}
+	}
+	if items, ok := body["items"].([]map[string]any); ok && len(items) > 5 {
+		body["items"] = items[:5]
+	} else if items, ok := body["items"].([]any); ok && len(items) > 5 {
+		body["items"] = items[:5]
+	}
+	return body
+}
+
+func (ctx *MahresourcesContext) requestContext() context.Context {
+	if ctx.currentRequest != nil {
+		return ctx.currentRequest.Context()
+	}
+	return context.Background()
+}
+
+// ---- Approve / disable / pause / resume -------------------------------------
+
+// ApproveNoteAppInput is POST /v1/note/app/grant/enable.
+type ApproveNoteAppInput struct {
+	BlockID uint
+	// ContentHash is the draft hash the person was shown.
+	ContentHash string
+	Grants      []NoteAppGrantRef
+	// AcknowledgeCheck is "problems" to publish despite structural findings.
+	AcknowledgeCheck string
+	// Share also shares the note (or takes the share over) in the same step.
+	Share bool
+}
+
+// ApproveNoteAppResult is its response.
+type ApproveNoteAppResult struct {
+	BlockID     uint                 `json:"blockId"`
+	NoteID      uint                 `json:"noteId"`
+	ContentHash string               `json:"contentHash"`
+	Published   bool                 `json:"published"`
+	Grants      []NoteAppGrantResult `json:"grants"`
+	Shared      bool                 `json:"shared"`
+	ShareToken  string               `json:"shareToken,omitempty"`
+	ShareURL    string               `json:"shareUrl,omitempty"`
+}
+
+// ApproveNoteApp publishes the draft and enables the named grants, each pinned
+// at the version the person saw, in one transaction. reqCtx is the request's
+// context: it carries how the request authenticated, which the human gate reads.
+func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in ApproveNoteAppInput) (*ApproveNoteAppResult, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(in.BlockID)
+	if e != nil {
+		return nil, e
+	}
+	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID); e != nil {
+		return nil, e
+	}
+	if in.ContentHash == "" {
+		return nil, ownerBadRequest("contentHash is required: the hash of the draft you reviewed")
+	}
+	if len(in.Grants) == 0 {
+		return nil, ownerBadRequest("grants is required: the {id, version} of each grant to enable")
+	}
+	if in.AcknowledgeCheck != "" && in.AcknowledgeCheck != "problems" {
+		return nil, ownerBadRequest(`acknowledgeCheck must be "problems" or omitted`)
+	}
+	approver := ctx.noteAppActingUser()
+
+	var out *ApproveNoteAppResult
+	var refusal *NoteAppOwnerError
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		db := tx.unscopedDB()
+		if err := db.Model(&models.NoteBlock{}).Where("id = ?", block.ID).Update("updated_at", time.Now()).Error; err != nil {
+			return err
+		}
+		noteAppHook("approve:locked")
+
+		var cur models.NoteBlock
+		if err := db.Where("id = ?", block.ID).Take(&cur).Error; err != nil {
+			return err
+		}
+		hash, err := block_types.AppContentHashFromJSON(json.RawMessage(cur.Content))
+		if err != nil {
+			refusal = appContentError(err)
+			return errNoteAppRefusal
+		}
+		if hash != in.ContentHash {
+			refusal = ownerStale("the draft changed after you reviewed it", "contentHash", hash)
+			return errNoteAppRefusal
+		}
+		stored, err := ListNoteAppGrants(db, block.ID)
+		if err != nil {
+			return err
+		}
+		byID := map[uint]StoredAppGrant{}
+		for _, g := range stored {
+			byID[g.Row.ID] = g
+		}
+		chosen := make([]StoredAppGrant, 0, len(in.Grants))
+		for _, ref := range in.Grants {
+			g, ok := byID[ref.ID]
+			if !ok || g.Row.Version != ref.Version {
+				refusal = ownerStale("a grant changed after you reviewed it", "grantId", ref.ID)
+				return errNoteAppRefusal
+			}
+			chosen = append(chosen, g)
+		}
+		names := make([]string, 0, len(stored))
+		write := false
+		for _, g := range stored {
+			names = append(names, g.Row.Name)
+			if g.Grant.Collection != nil && (g.Grant.Collection.Permits(AppPermCreate) || g.Grant.Collection.Permits(AppPermUpdate)) {
+				write = true
+			}
+		}
+		if lint, lerr := LintNoteAppContent(json.RawMessage(cur.Content), names, write); lerr == nil && len(lint.Errors) > 0 {
+			refusal = ownerErr(http.StatusUnprocessableEntity, "lint", "the draft has errors that block publishing", "errors", lint.Errors)
+			return errNoteAppRefusal
+		}
+		check, err := tx.noteAppCheckFor(block.ID, hash)
+		if err != nil {
+			return err
+		}
+		if check != nil && check.Structural > 0 && in.AcknowledgeCheck != "problems" {
+			refusal = ownerErr(http.StatusConflict, "a11y_problems", "the draft preview reported accessibility problems; fix them or send acknowledgeCheck \"problems\"",
+				"findings", check.Findings)
+			return errNoteAppRefusal
+		}
+		env := tx.NoteAppGrantEnv()
+		for _, g := range chosen {
+			if c := g.Grant.Collection; c != nil {
+				writes := c.Permits(AppPermCreate) || c.Permits(AppPermUpdate) || c.Permits(AppPermDelete)
+				ok, cerr := env.CanSeeGroup(c.GroupID)
+				if writes {
+					ok, cerr = env.CanWriteGroup(c.GroupID)
+				}
+				if cerr != nil {
+					return cerr
+				}
+				if !ok {
+					verb := "see"
+					if writes {
+						verb = "write to"
+					}
+					refusal = ownerErr(http.StatusForbidden, fmt.Sprintf("you cannot %s group '%s', so you cannot approve grant %s", verb, tx.noteAppGroupName(c.GroupID), g.Row.Name), "")
+					return errNoteAppRefusal
+				}
+			}
+			if q := g.Grant.Query; q != nil {
+				ok := true
+				var cerr error
+				if q.Scope == AppScopeEverything {
+					ok = env.Unconfined()
+				} else if q.ScopeGroupID != 0 {
+					ok, cerr = env.CanSeeGroup(q.ScopeGroupID)
+				}
+				if cerr != nil {
+					return cerr
+				}
+				if !ok {
+					refusal = ownerErr(http.StatusForbidden, "you cannot run the query of grant "+g.Row.Name+", so you cannot approve it", "")
+					return errNoteAppRefusal
+				}
+			}
+		}
+
+		if err := UpsertNoteAppPublished(db, block.ID, hash, json.RawMessage(cur.Content), approver); err != nil {
+			return err
+		}
+		if err := ApproveNoteAppGrantRows(db, block.ID, hash, approver, in.Grants); err != nil {
+			if errors.Is(err, ErrNoteAppGrantStale) {
+				refusal = ownerStale("a grant changed after you reviewed it")
+				return errNoteAppRefusal
+			}
+			return err
+		}
+		res := &ApproveNoteAppResult{BlockID: block.ID, NoteID: block.NoteID, ContentHash: hash, Published: true, Grants: []NoteAppGrantResult{}}
+		if in.Share {
+			var note models.Note
+			if err := db.Where("id = ?", block.NoteID).Take(&note).Error; err != nil {
+				return err
+			}
+			token := ""
+			if note.ShareToken == nil {
+				t, err := tx.ShareNote(block.NoteID)
+				if err != nil {
+					return err
+				}
+				token = t
+			} else {
+				token = *note.ShareToken
+				if tx.AuthEnabled() && approver != nil && (note.ShareCreatedByUserId == nil || *note.ShareCreatedByUserId != *approver) {
+					if err := db.Model(&models.Note{}).Where("id = ?", block.NoteID).Update("share_created_by_user_id", *approver).Error; err != nil {
+						return err
+					}
+				}
+			}
+			res.Shared, res.ShareToken, res.ShareURL = true, token, "/s/"+token
+		}
+		if err := noteAppFailAt("approve:after-share"); err != nil {
+			return err
+		}
+		after, err := ListNoteAppGrants(db, block.ID)
+		if err != nil {
+			return err
+		}
+		sn := tx.noteAppSummaryNames(grantsOf(after))
+		for _, g := range after {
+			res.Grants = append(res.Grants, NoteAppGrantResult{ID: g.Row.ID, Name: g.Row.Name, State: g.Row.State,
+				Version: g.Row.Version, Summary: noteAppSummaryView(g.Grant, sn)})
+		}
+		out = res
+		return nil
+	})
+	if refusal != nil {
+		return nil, refusal
+	}
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	id := block.NoteID
+	details := map[string]interface{}{"blockId": block.ID, "contentHash": out.ContentHash, "grants": grantNamesOf(out.Grants), "shared": out.Shared}
+	if approver != nil {
+		details["approvedByUserId"] = *approver
+	}
+	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Approved a note app", details)
+	return out, nil
+}
+
+// DisableNoteAppGrants turns the named grants off. Visitors lose them at once.
+func (ctx *MahresourcesContext) DisableNoteAppGrantsByName(blockID uint, names []string) ([]string, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return nil, e
+	}
+	if len(names) == 0 {
+		return nil, ownerBadRequest("grants is required: the names of the grants to disable")
+	}
+	stored, err := ListNoteAppGrants(ctx.unscopedDB(), block.ID)
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	have := map[string]bool{}
+	for _, g := range stored {
+		have[g.Row.Name] = true
+	}
+	for _, n := range names {
+		if !have[n] {
+			return nil, ownerErr(http.StatusNotFound, "no such grant: "+n, "")
+		}
+	}
+	if _, err := DisableNoteAppGrants(ctx.unscopedDB(), block.ID, names); err != nil {
+		return nil, ownerInternal(err)
+	}
+	id := block.NoteID
+	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Disabled note app grants", map[string]interface{}{"blockId": block.ID, "grants": names})
+	return names, nil
+}
+
+// PauseNoteApp refuses every visitor call until the app is resumed. Anyone who
+// can edit the note may pause: it only removes access.
+func (ctx *MahresourcesContext) PauseNoteApp(blockID uint) *NoteAppOwnerError {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return e
+	}
+	if err := SetNoteAppPaused(ctx.unscopedDB(), block.ID, true, ctx.noteAppActingUser()); err != nil {
+		return ownerInternal(err)
+	}
+	id := block.NoteID
+	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Paused a note app", map[string]interface{}{"blockId": block.ID})
+	return nil
+}
+
+// ResumeNoteApp lifts a pause. It restores access, so it passes the same human
+// gate as enabling.
+func (ctx *MahresourcesContext) ResumeNoteApp(reqCtx context.Context, blockID uint) *NoteAppOwnerError {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return e
+	}
+	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID); e != nil {
+		return e
+	}
+	if err := SetNoteAppPaused(ctx.unscopedDB(), block.ID, false, ctx.noteAppActingUser()); err != nil {
+		return ownerInternal(err)
+	}
+	id := block.NoteID
+	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Resumed a note app", map[string]interface{}{"blockId": block.ID})
+	return nil
+}
+
+// ---- Check ------------------------------------------------------------------
+
+const (
+	noteAppMaxCheckFindings = 50
+	noteAppMaxCheckBytes    = 16 << 10
+)
+
+// RecordNoteAppCheck stores the accessibility result of the owner's draft
+// preview. Only a browser session may send it: the findings gate publishing, and
+// an agent could otherwise record an empty result for itself.
+func (ctx *MahresourcesContext) RecordNoteAppCheck(reqCtx context.Context, blockID uint, hash string, findings []NoteAppCheckFinding) *NoteAppOwnerError {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return e
+	}
+	if e := ctx.requireBrowserSession(reqCtx); e != nil {
+		return e
+	}
+	content, err := noteAppContentFromBlock(block)
+	if err != nil {
+		return ownerInternal(err)
+	}
+	if hash == "" || hash != content.Hash() {
+		return ownerStale("the draft changed since this check ran", "contentHash", content.Hash())
+	}
+	if len(findings) > noteAppMaxCheckFindings {
+		return ownerBadRequest(fmt.Sprintf("at most %d findings", noteAppMaxCheckFindings))
+	}
+	for i := range findings {
+		f := &findings[i]
+		if f.Kind != "structural" && f.Kind != "contrast" {
+			return ownerBadRequest(`finding kind must be "structural" or "contrast"`)
+		}
+		if f.Rule == "" {
+			return ownerBadRequest("finding rule is required")
+		}
+		f.Message = appTruncateRunes(f.Message, 300)
+		f.Rule = appTruncateRunes(f.Rule, 80)
+	}
+	if findings == nil {
+		findings = []NoteAppCheckFinding{}
+	}
+	raw, _ := json.Marshal(findings)
+	if len(raw) > noteAppMaxCheckBytes {
+		return ownerBadRequest("the findings are too large")
+	}
+	if err := UpsertNoteAppCheck(ctx.unscopedDB(), block.ID, hash, raw); err != nil {
+		return ownerInternal(err)
+	}
+	return nil
+}
+
+// ---- Rotate -----------------------------------------------------------------
+
+// RotateNoteShareResult is the rotate response.
+type RotateNoteShareResult struct {
+	ShareToken string `json:"shareToken"`
+	ShareURL   string `json:"shareUrl"`
+}
+
+// RotateNoteShare replaces the note's share token. The old link stops working at
+// once; the grants stay as they are. The swap is a compare-and-set on the token
+// read first, so two concurrent rotations cannot both succeed. The new token
+// is a public link, not an account credential, and is never logged.
+func (ctx *MahresourcesContext) RotateNoteShare(noteID uint) (*RotateNoteShareResult, *NoteAppOwnerError) {
+	if e := ownerFromGuard(ctx.RequireNoteEditable(noteID)); e != nil {
+		return nil, e
+	}
+	var note models.Note
+	if err := ctx.unscopedDB().Select("id, name, share_token").Where("id = ?", noteID).Take(&note).Error; err != nil {
+		return nil, ownerNotFound()
+	}
+	if note.ShareToken == nil {
+		return nil, ownerErr(http.StatusConflict, "this note is not shared", "")
+	}
+	token := auth.GenerateShareToken()
+	var lost bool
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		res := tx.unscopedDB().Model(&models.Note{}).Where("id = ? AND share_token = ?", noteID, *note.ShareToken).Updates(map[string]any{
+			"share_token":              token,
+			"share_created_at":         time.Now(),
+			"share_created_by_user_id": sharerID(tx.principal),
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			lost = true
+			return errNoteAppRefusal
+		}
+		return nil
+	})
+	if lost {
+		return nil, ownerStale("the share link changed while rotating; read the note again")
+	}
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	ctx.Logger().Info(models.LogActionUpdate, "note", &noteID, note.Name, "Rotated the share token", nil)
+	return &RotateNoteShareResult{ShareToken: token, ShareURL: "/s/" + token}, nil
+}
+
+// ---- Entries ----------------------------------------------------------------
+
+// NoteAppEntryView is one entry as the owner sees it, private fields included.
+type NoteAppEntryView struct {
+	PublicID  string          `json:"publicId"`
+	NoteID    uint            `json:"noteId"`
+	Name      string          `json:"name"`
+	Source    string          `json:"source"`
+	CreatedAt time.Time       `json:"createdAt"`
+	Fields    json.RawMessage `json:"fields"`
+}
+
+// NoteAppEntriesView is the entries listing of one grant.
+type NoteAppEntriesView struct {
+	Grant    string             `json:"grant"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"pageSize"`
+	Total    int64              `json:"total"`
+	OverCap  bool               `json:"overCap"`
+	Entries  []NoteAppEntryView `json:"entries"`
+}
+
+// ListNoteAppEntries pages the live entries of one collection grant.
+func (ctx *MahresourcesContext) ListNoteAppEntries(blockID uint, grant string, page int) (*NoteAppEntriesView, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return nil, e
+	}
+	if grant == "" {
+		return nil, ownerBadRequest("grant is required")
+	}
+	if page < 1 {
+		page = 1
+	}
+	stored, err := ListNoteAppGrants(ctx.unscopedDB(), block.ID)
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	var g *StoredAppGrant
+	for i := range stored {
+		if stored[i].Row.Name == grant {
+			g = &stored[i]
+		}
+	}
+	if g == nil {
+		return nil, ownerErr(http.StatusNotFound, "no such grant: "+grant, "")
+	}
+	if g.Grant.Collection == nil {
+		return nil, ownerBadRequest("grant " + grant + " is not a collection grant")
+	}
+	total, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID)
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	rows, err := ListNoteAppEntryRows(ctx.unscopedDB(), g.Row.ID, (page-1)*noteAppEntriesPageSize, noteAppEntriesPageSize)
+	if err != nil {
+		return nil, ownerInternal(err)
+	}
+	out := &NoteAppEntriesView{Grant: grant, Page: page, PageSize: noteAppEntriesPageSize, Total: total,
+		OverCap: total > int64(g.Grant.Collection.MaxEntries), Entries: []NoteAppEntryView{}}
+	for _, r := range rows {
+		meta := json.RawMessage(r.Meta)
+		if len(meta) == 0 {
+			meta = json.RawMessage("{}")
+		}
+		out.Entries = append(out.Entries, NoteAppEntryView{PublicID: r.PublicID, NoteID: r.NoteID, Name: r.NoteName,
+			Source: r.Source, CreatedAt: r.CreatedAt, Fields: meta})
+	}
+	return out, nil
+}
+
+func removedGrantResults(stored []StoredAppGrant, kept map[string]bool) []NoteAppGrantResult {
+	var out []NoteAppGrantResult
+	for _, g := range stored {
+		if !kept[g.Row.Name] {
+			out = append(out, NoteAppGrantResult{ID: g.Row.ID, Name: g.Row.Name, State: g.Row.State, Version: g.Row.Version,
+				Change: "removed", Summary: noteAppSummaryView(g.Grant, AppSummaryNames{})})
+		}
+	}
+	return out
+}
+
+// OwnerFrameApp is what the owner frame route serves: the code of one app block
+// in published or draft form. Published never falls back to the draft.
+type OwnerFrameApp struct {
+	Title, Lang, HTML, ContentHash string
+	// Published is false when mode is published and nothing was published.
+	Published bool
+}
+
+// OwnerFrame resolves the frame the caller may open.
+func (ctx *MahresourcesContext) OwnerFrame(blockID uint, mode string) (*OwnerFrameApp, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return nil, e
+	}
+	switch mode {
+	case "draft":
+		c, err := noteAppContentFromBlock(block)
+		if err != nil {
+			return nil, ownerInternal(err)
+		}
+		return &OwnerFrameApp{Title: c.Title, Lang: c.Lang, HTML: c.HTML, ContentHash: c.Hash(), Published: true}, nil
+	case "published":
+		pub, err := GetNoteAppPublished(ctx.unscopedDB(), block.ID)
+		if err != nil {
+			return nil, ownerInternal(err)
+		}
+		if pub == nil {
+			c, _ := noteAppContentFromBlock(block)
+			return &OwnerFrameApp{Title: c.Title}, nil
+		}
+		c, err := block_types.ParseAppContent(json.RawMessage(pub.Content))
+		if err != nil {
+			return nil, ownerInternal(err)
+		}
+		return &OwnerFrameApp{Title: c.Title, Lang: c.Lang, HTML: c.HTML, ContentHash: pub.ContentHash, Published: true}, nil
+	}
+	return nil, ownerBadRequest(`mode must be "published" or "draft"`)
+}
+
+// OwnerNoteAppCall checks the caller may use the owner call route for the block
+// and returns the dispatcher input's note id and mode. A never-published app is
+// refused in published mode, and delete is refused there.
+func (ctx *MahresourcesContext) OwnerNoteAppCall(blockID uint, mode, op string) (uint, NoteAppMode, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(blockID)
+	if e != nil {
+		return 0, "", e
+	}
+	switch mode {
+	case "draft":
+		return block.NoteID, NoteAppModeDraft, nil
+	case "published":
+		if op == "delete" {
+			return 0, "", ownerErr(http.StatusUnprocessableEntity, "Delete entries from the entries view", "")
+		}
+		pub, err := GetNoteAppPublished(ctx.unscopedDB(), block.ID)
+		if err != nil {
+			return 0, "", ownerInternal(err)
+		}
+		if pub == nil {
+			return 0, "", ownerErr(http.StatusConflict, "not published yet", "")
+		}
+		return block.NoteID, NoteAppModePreview, nil
+	}
+	return 0, "", ownerBadRequest(`mode must be "published" or "draft"`)
+}

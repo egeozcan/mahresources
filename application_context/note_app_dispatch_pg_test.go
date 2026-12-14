@@ -54,3 +54,13 @@ func TestNoteAppDispatchPG_DraftMode(t *testing.T) { runNoteAppDraftMode(t, newN
 func TestNoteAppDispatchPG_SearchableDescription(t *testing.T) {
 	runNoteAppSearchableDescription(t, newNoteAppPGContext)
 }
+
+func TestNoteAppOwnerPG_UnshareIsOneTransaction(t *testing.T) {
+	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppPGContext)
+}
+func TestNoteAppOwnerPG_ApproveShareRollsBack(t *testing.T) {
+	runNoteAppOwnerApproveShareRollsBack(t, newNoteAppPGContext)
+}
+func TestNoteAppOwnerPG_ConditionalApproveWrite(t *testing.T) {
+	runNoteAppOwnerConditionalApproveWrite(t, newNoteAppPGContext)
+}

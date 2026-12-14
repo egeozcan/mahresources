@@ -735,6 +735,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// Note sharing routes
 	router.Methods(http.MethodPost).Path("/v1/note/share").HandlerFunc(scopedAPI(appContext, api_handlers.GetShareNoteHandler))
 	router.Methods(http.MethodDelete).Path("/v1/note/share").HandlerFunc(scopedAPI(appContext, api_handlers.GetUnshareNoteHandler))
+	registerNoteAppOwnerRoutes(router, appContext)
 	// BH-035: centralized /admin/shares dashboard bulk-revoke endpoint. Accepts
 	// form-encoded ids=<noteId> repeats; redirects browser-form consumers back
 	// to /admin/shares, answers JSON for Accept: application/json callers.

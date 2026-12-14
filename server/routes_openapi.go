@@ -35,6 +35,7 @@ func RegisterAPIRoutesWithOpenAPI(registry *openapi.Registry) {
 
 	// Note Sharing
 	registerNoteShareRoutes(registry)
+	registerNoteAppOwnerRoutesOpenAPI(registry)
 
 	// Note Blocks
 	registerBlockRoutes(registry)
@@ -4157,4 +4158,56 @@ type templateGuideRequestDoc struct {
 	CategoryID uint   `json:"categoryId"`
 	EntityID   uint   `json:"entityId"`
 	Slot       string `json:"slot"`
+}
+
+func registerNoteAppOwnerRoutesOpenAPI(r *openapi.Registry) {
+	jsonReq := []openapi.ContentType{openapi.ContentTypeJSON}
+	jsonRes := []openapi.ContentType{openapi.ContentTypeJSON}
+	blockQuery := openapi.QueryParam{Name: "blockId", Type: "integer", Required: true, Description: "ID of the app block."}
+	reg := func(method, path, id, summary, desc string, req any, extra ...openapi.QueryParam) {
+		info := openapi.RouteInfo{
+			Method: method, Path: path, OperationID: id, Summary: summary, Description: desc,
+			Tags: []string{"note-apps"}, ExtraQueryParams: extra, ResponseContentTypes: jsonRes,
+		}
+		if req != nil {
+			info.RequestType = reflect.TypeOf(req)
+			info.RequestContentTypes = jsonReq
+		}
+		r.Register(info)
+	}
+	reg(http.MethodPost, "/v1/note/app", "createNoteApp", "Create a note app",
+		"Creates the note when noteId is omitted and appends an app block, with any proposed grants (always pending), in one transaction. Needs permission to edit the note. Returns {noteId, blockId, contentHash, grants, lint, approveUrl}.",
+		query_models.NoteAppCreateRequest{})
+	reg(http.MethodGet, "/v1/note/app", "getNoteApp", "Read a note app",
+		"The draft (html included), published and draft hashes, every grant with its summary, entry count and problem, the lint, the stored accessibility check, visitors' health report (untrusted), and the next steps. Add include=diff for the published code.",
+		nil, blockQuery, openapi.QueryParam{Name: "include", Type: "string", Description: "Set to diff to include the published code."})
+	reg(http.MethodPut, "/v1/note/app/content", "updateNoteAppContent", "Edit a note app's draft",
+		"A partial update of title, html and lang. Lint errors give 422 and an oversize app 413. Visitors keep the published version until a person publishes this one.",
+		query_models.NoteAppContentRequest{})
+	reg(http.MethodPut, "/v1/note/app/grants", "putNoteAppGrants", "Propose the grants of a note app",
+		"Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Grants accept only name, kind, label and config.",
+		query_models.NoteAppGrantsRequest{})
+	reg(http.MethodPost, "/v1/note/app/grant/enable", "enableNoteAppGrants", "Approve a note app: publish the draft and enable grants",
+		"Publishes the draft at contentHash and enables each grant at the {id, version} shown, in one transaction; any stale hash or version gives 409. Needs a person: a cookie browser session, or an MCP call whose confirmation succeeded (refused in browser-approval mode). Refused calls answer 403 with approveUrl. Structural accessibility findings give 409 a11y_problems unless acknowledgeCheck is \"problems\". share: true also shares the note and returns the link.",
+		query_models.NoteAppEnableRequest{})
+	reg(http.MethodPost, "/v1/note/app/grant/disable", "disableNoteAppGrants", "Disable grants of a note app",
+		"Turns the named grants off at once. Enabling them again needs approval.", query_models.NoteAppDisableRequest{})
+	reg(http.MethodPost, "/v1/note/app/pause", "pauseNoteApp", "Pause a note app",
+		"Visitors' calls are refused until the app is resumed. Grants and approvals are untouched.", query_models.NoteAppBlockRequest{})
+	reg(http.MethodPost, "/v1/note/app/resume", "resumeNoteApp", "Resume a paused note app",
+		"Restores exactly what was approved before the pause. Needs a person, like enableNoteAppGrants.", query_models.NoteAppBlockRequest{})
+	reg(http.MethodGet, "/v1/note/app/entries", "listNoteAppEntries", "List a grant's entries",
+		"The owner's view of a collection grant's live entries, with every field including private ones, newest first, 50 per page.",
+		nil, blockQuery, openapi.QueryParam{Name: "grant", Type: "string", Required: true, Description: "Grant name."},
+		openapi.QueryParam{Name: "page", Type: "integer", Description: "Page, from 1."})
+	reg(http.MethodGet, "/v1/note/app/frame", "noteAppFrame", "The sandboxed app document for the owner's preview",
+		"Returns HTML (not JSON) with Cache-Control: private, no-store. mode is published (default; never the draft) or draft.",
+		nil, blockQuery, openapi.QueryParam{Name: "mode", Type: "string", Description: "published or draft."})
+	reg(http.MethodPost, "/v1/note/app/call", "noteAppCall", "Call a note app's data bridge as the caller",
+		"mode draft uses sample data and touches no database; mode published runs the real dispatcher as the caller, limited to enabled grants, and writes are real. op delete is refused there.",
+		query_models.NoteAppCallRequest{})
+	reg(http.MethodPost, "/v1/note/app/check", "recordNoteAppCheck", "Record a draft's accessibility check",
+		"Browser sessions only. Stores the findings for the draft's hash; it changes no exposure.", query_models.NoteAppCheckRequest{})
+	reg(http.MethodPost, "/v1/note/share/rotate", "rotateNoteShare", "Replace a note's share link",
+		"Issues a new share token and kills the old one in one commit. The note must be shared. Returns {shareToken, shareUrl}.", query_models.NoteShareRotateRequest{})
 }
