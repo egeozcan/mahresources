@@ -11,12 +11,13 @@ import (
 
 	"mahresources/constants"
 	"mahresources/models"
+	"mahresources/models/sqlitestats"
 )
 
 func setupMRQLRenderDataTest(t *testing.T) (*MahresourcesContext, *gorm.DB) {
 	t.Helper()
 	dsn := testSQLiteMemoryDSN("mrql_render_data")
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: dsn}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
