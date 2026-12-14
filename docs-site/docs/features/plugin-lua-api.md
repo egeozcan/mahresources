@@ -2277,8 +2277,8 @@ mah.inject("group_detail_sidebar", render_card, { max_wait = 0.25 })
 
 ## mah.vm_contended()
 
-Returns `true` when somebody has waited for this plugin's VM since the current
-call began: an injection or another render, a hook, a page or an API request of
+Returns `true` when somebody has waited for this plugin's VM while the current
+call holds it, that is since this call last took the VM: an injection or another render, a hook, a page or an API request of
 the same plugin.
 It stays `true` for the rest of the call, even if the waiter has since given up
 -- an injection that waited out its `max_wait` and was skipped still counts. It

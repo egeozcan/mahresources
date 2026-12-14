@@ -357,13 +357,14 @@ func TestRenderSlot_MaxWaitWithNilRequestContext(t *testing.T) {
 // prevent.
 func TestInject_InvalidMaxWaitFailsTheLoad(t *testing.T) {
 	cases := map[string]string{
-		"zero":        `{ max_wait = 0 }`,
-		"negative":    `{ max_wait = -1 }`,
-		"over five":   `{ max_wait = 5.5 }`,
-		"string":      `{ max_wait = "1" }`,
-		"nan":         `{ max_wait = 0/0 }`,
-		"not a table": `"fast"`,
-		"unknown key": `{ maxwait = 1 }`,
+		"zero":           `{ max_wait = 0 }`,
+		"negative":       `{ max_wait = -1 }`,
+		"over five":      `{ max_wait = 5.5 }`,
+		"string":         `{ max_wait = "1" }`,
+		"nan":            `{ max_wait = 0/0 }`,
+		"sub-nanosecond": `{ max_wait = 1e-10 }`,
+		"not a table":    `"fast"`,
+		"unknown key":    `{ maxwait = 1 }`,
 	}
 	for name, opts := range cases {
 		t.Run(name, func(t *testing.T) {

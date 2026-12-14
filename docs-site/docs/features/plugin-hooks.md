@@ -266,6 +266,11 @@ widgets on plugins that run long background work, and pair it with
 [`mah.vm_contended()`](./plugin-lua-api.md#mahvm_contended) in that work so a
 waiting page gets the VM back sooner.
 
+The bound is per injection, not per page. A plugin with several waiting
+injections on one page can hold that page up to `max_wait` for each of them, one
+after the other, while its VM stays busy; keep one optional injection per page
+where you can.
+
 Hosts older than this option take two arguments and ignore a third, so a plugin
 that passes it still loads there, and its injection waits as before.
 

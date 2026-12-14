@@ -59,7 +59,13 @@ func parseInjectOptions(value lua.LValue) (time.Duration, error) {
 	if !(f > 0 && f <= maxInjectWait.Seconds()) {
 		return 0, fmt.Errorf("max_wait must be more than 0 and at most %g seconds, got %v", maxInjectWait.Seconds(), raw)
 	}
-	return time.Duration(f * float64(time.Second)), nil
+	// A value below a nanosecond would round to a zero Duration, which RenderSlot
+	// reads as "no max_wait" — an unbounded wait. Refuse it instead.
+	d := time.Duration(f * float64(time.Second))
+	if d <= 0 {
+		return 0, fmt.Errorf("max_wait must be at least one nanosecond, got %v", raw)
+	}
+	return d, nil
 }
 
 // logInjectionSkipped says that a plugin's injection was left out of a render

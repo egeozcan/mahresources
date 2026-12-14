@@ -161,6 +161,16 @@ func TestVMMutexContended_WaiterQueuedBehindEarlierHolder(t *testing.T) {
 	}
 	waitForBlocked(t, m, 2)
 	heldBy := m.epoch.Load()
+	// A waiter raises the blocked count before it marks the epoch, so wait for
+	// the mark too: one still pending when H1 ends could land on J2's holding
+	// and make this test's setup check fail by chance.
+	deadline := time.Now().Add(2 * time.Second)
+	for m.waitedEpoch.Load() < heldBy {
+		if time.Now().After(deadline) {
+			t.Fatal("the waiters never marked H1's holding")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	m.Unlock() // H1 ends; one waiter becomes J2.
 	holder := <-results
