@@ -23,3 +23,7 @@ func TestMCPMRQLStatisticsRowsPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestMRQLStatisticsPropertyPostgres(t *testing.T) {
+	runMRQLStatisticsProperty(t, SetupPostgresTestEnv)
+}
