@@ -360,8 +360,17 @@ func (a appActor) compensate(resID uint, note *models.Note, g *StoredAppGrant, w
 func (a appActor) logWrite(action string, note *models.Note, in NoteAppCallInput, g *StoredAppGrant, msg string) {
 	id := note.ID
 	a.ctx.Logger().Info(action, "note", &id, note.Name, msg, map[string]interface{}{
-		"via": "note-app", "appNoteId": in.NoteID, "blockId": in.BlockID, "grant": g.Row.Name,
+		"via": a.via(), "appNoteId": in.NoteID, "blockId": in.BlockID, "grant": g.Row.Name,
 	})
+}
+
+// via is the activity log's "via" value: the owner's preview writes are told
+// apart from a visitor's.
+func (a appActor) via() string {
+	if a.preview {
+		return "note-app-preview"
+	}
+	return "note-app"
 }
 
 // ---- update ----------------------------------------------------------------
@@ -490,7 +499,7 @@ func (a appActor) remove(snap *appSnapshot, gp appGateParams, in NoteAppCallInpu
 	}
 	id := entry.NoteID
 	a.ctx.Logger().Info(models.LogActionDelete, "note", &id, "", "Deleted entry through a note app", map[string]interface{}{
-		"via": "note-app", "appNoteId": in.NoteID, "blockId": in.BlockID, "grant": g.Row.Name,
+		"via": a.via(), "appNoteId": in.NoteID, "blockId": in.BlockID, "grant": g.Row.Name,
 	})
 	return NoteAppCallResult{Body: map[string]any{}}, nil
 }

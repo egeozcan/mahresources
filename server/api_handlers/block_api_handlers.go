@@ -14,8 +14,10 @@ import (
 	"github.com/jmoiron/sqlx"
 	"gorm.io/gorm"
 	"mahresources/application_context"
+	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/contracts"
+	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
 	"mahresources/plugin_system"
@@ -36,6 +38,11 @@ func GetBlocksHandler(ctx contracts.BlockReader) func(http.ResponseWriter, *http
 			return
 		}
 
+		// An app block's content is its draft code: only editors read it.
+		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+			blocks = models.BlocksWithoutAppDrafts(blocks)
+		}
+
 		writer.Header().Set("Content-Type", constants.JSON)
 		_ = json.NewEncoder(writer).Encode(blocks)
 	}
@@ -53,6 +60,11 @@ func GetBlockHandler(ctx contracts.BlockReader) func(http.ResponseWriter, *http.
 		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusNotFound)
 			return
+		}
+
+		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+			stripped := block.WithoutAppDraft()
+			block = &stripped
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)

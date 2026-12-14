@@ -537,3 +537,45 @@ func TestNoteAppOwner_ActivityLogRecordsOwnerActions(t *testing.T) {
 	assert.Contains(t, strings.Join(msgs, "|"), "Created a note app")
 	assert.Contains(t, strings.Join(msgs, "|"), "Approved a note app")
 }
+
+// An approval may name no grants: it publishes the code and enables nothing.
+func TestNoteAppOwner_EnableWithNoGrantsPublishesOnly(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, true)
+	body := fmt.Sprintf(`{"blockId":%d,"contentHash":%q,"grants":[]}`, app.blockID, app.hash)
+	w := e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, true, decodeOwnerJSON(t, w)["published"])
+	var pub models.NoteAppPublished
+	require.NoError(t, e.tc.DB.Where("block_id = ?", app.blockID).First(&pub).Error)
+	assert.Equal(t, app.hash, pub.ContentHash)
+	var row models.NoteAppGrant
+	require.NoError(t, e.tc.DB.First(&row, app.grantID).Error)
+	assert.Equal(t, models.NoteAppGrantPending, row.State, "no grant was named, so none was enabled")
+
+	t.Run("a stale hash still refuses an empty list", func(t *testing.T) {
+		w := e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable",
+			fmt.Sprintf(`{"blockId":%d,"contentHash":%q,"grants":[]}`, app.blockID, strings.Repeat("0", 64)))
+		assert.Equal(t, http.StatusConflict, w.Code)
+	})
+}
+
+// Writes made through the owner's published preview are logged as previews, and
+// the entry is marked so the entries dialog can find it.
+func TestNoteAppOwner_PreviewWritesAreLoggedAndMarkedAsPreview(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, true)
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody("")).Code)
+	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Ann"}}}`, app.blockID)
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/call", call).Code)
+
+	var row models.AppEntry
+	require.NoError(t, e.tc.DB.Where("grant_id = ?", app.grantID).First(&row).Error)
+	assert.Equal(t, models.AppEntrySourcePreview, row.Source)
+
+	var logs []models.LogEntry
+	require.NoError(t, e.tc.DB.Where("message = ?", "Created entry through a note app").Find(&logs).Error)
+	require.Len(t, logs, 1)
+	assert.Contains(t, string(logs[0].Details), `"via":"note-app-preview"`)
+	assert.NotContains(t, string(logs[0].Details), `"via":"note-app"`)
+}

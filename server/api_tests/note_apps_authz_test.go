@@ -276,3 +276,33 @@ func TestNoteAppOwner_SharedByAnotherIsAProblemUntilApprovedAgain(t *testing.T) 
 	assert.Contains(t, problem, "approve again")
 	assert.Contains(t, problem, "ed3")
 }
+
+// An app block's content is its draft code. Someone who can read the note but
+// not edit it must not receive it, in the page's embedded blocks or from the
+// block routes; the editor still gets it.
+func TestNoteAppOwner_DraftHTMLIsNotSentToViewersWhoCannotEdit(t *testing.T) {
+	e := newOwnerEnv(t, true)
+	secret := `<p id="draft-secret-7f3">DRAFT-ONLY-MARKER</p>`
+	app := e.createApp(ownerBearer, secret, false)
+	home := e.tc.CreateDummyGroup("home")
+	require.NoError(t, e.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("owner_id", home.ID).Error)
+	ro, err := e.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "ro2", Password: "password1", Role: models.RoleGuest, ScopeGroupId: &home.ID})
+	require.NoError(t, err)
+	raw, _, err := e.tc.AppCtx.CreateApiToken(ro.ID, "t", nil)
+	require.NoError(t, err)
+	get := func(bearer, path string) string {
+		w := doReq(e.tc, http.MethodGet, path, map[string]string{"Authorization": bearer}, nil, strings.NewReader(""))
+		require.Equal(t, http.StatusOK, w.Code, path+" "+w.Body.String())
+		return w.Body.String()
+	}
+	paths := []string{
+		fmt.Sprintf("/note?id=%d", app.noteID),
+		fmt.Sprintf("/v1/note/blocks?noteId=%d", app.noteID),
+		fmt.Sprintf("/v1/note/block?id=%d", app.blockID),
+		fmt.Sprintf("/v1/note?id=%d", app.noteID),
+	}
+	for _, p := range paths {
+		assert.NotContains(t, get("Bearer "+raw, p), "DRAFT-ONLY-MARKER", "viewer, "+p)
+		assert.Contains(t, get(e.bearer, p), "DRAFT-ONLY-MARKER", "editor, "+p)
+	}
+}

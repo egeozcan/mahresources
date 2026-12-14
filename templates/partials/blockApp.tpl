@@ -6,7 +6,8 @@
         shareBaseUrl: '{{ shareBaseUrl|default:''|escapejs }}',
         shareUrlConfigured: {% if shareUrlConfigured %}true{% else %}false{% endif %},
         assetVersion: '{{ assetVersion|escapejs }}',
-        isFirstApp: () => (blocks.find(b => b.type === 'app') || {}).id === block.id
+        isFirstApp: () => (blocks.find(b => b.type === 'app') || {}).id === block.id,
+        isEditing: () => editMode
     })" class="note-app-block space-y-4" data-testid="note-app-block" role="group" :aria-labelledby="'note-app-title-' + block.id">
     <h3 :id="'note-app-title-' + block.id" class="text-lg font-semibold font-mono text-stone-900" x-text="view ? view.title : ((block.content || {}).title || 'App')"></h3>
     <p x-show="loading" class="text-sm text-stone-600" role="status">Loading app…</p>
@@ -28,7 +29,7 @@
             </template>
 
             {# Published preview: the published code against live grants, as visitors run it. #}
-            <template x-if="hasPublished">
+            <template x-if="hasPublished && liveShown">
                 <section data-note-app data-app-state="live" x-init="attachPreview($el, 'published')" aria-label="Live preview" class="space-y-1">
                     <p class="text-xs text-stone-700">Live preview: writes are real.<span x-show="view.approvingTakesOverShare"> Previewing with your rights; visitors use <span x-text="view.sharerName"></span>'s.</span></p>
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
@@ -47,11 +48,12 @@
 
             {# Draft preview: sample data only, inert until the owner chooses to interact. #}
             <template x-if="draftLoaded">
-                <section x-show="draftOpen" data-note-app data-app-state="live" x-init="attachPreview($el, 'draft')" aria-label="Draft preview" class="space-y-1 border border-dashed border-stone-400 rounded p-2" data-testid="app-draft-preview">
+                <section x-show="draftOpen" :id="'note-app-draft-' + block.id" data-note-app data-app-state="live" x-init="attachPreview($el, 'draft')" aria-label="Draft preview" class="space-y-1 border border-dashed border-stone-400 rounded p-2" data-testid="app-draft-preview">
                     <p class="text-sm font-semibold text-stone-900" x-show="!hasPublished">Not published yet: showing your draft with sample data</p>
                     <p class="text-xs text-stone-700" data-testid="app-draft-label">Draft with sample data. Not the live app; don't type real information here.</p>
                     <div class="flex flex-wrap gap-2">
                         <button type="button" x-show="!draftInteractive" @click="draftInteractive = true" class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600">Interact with draft</button>
+                        <button type="button" @click="runDraft()" data-testid="app-run-draft" class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600">Run draft</button>
                         <button type="button" x-show="!hasPublished" @click="openApprove({ names: null, opener: $el })" class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Review and publish</button>
                     </div>
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
@@ -70,6 +72,98 @@
             <button type="button" x-show="hasPublished" @click="draftOpen ? draftOpen = false : showDraft()" :aria-expanded="draftOpen.toString()"
                     class="px-3 py-1 text-sm rounded border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600"
                     x-text="draftOpen ? 'Hide draft preview' : 'Show draft preview'"></button>
+
+            {# ---- Edit mode: the code and the grants ---- #}
+            <template x-if="editing">
+                <div class="space-y-4" data-testid="app-editors">
+                    <section :aria-labelledby="'note-app-code-heading-' + block.id" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
+                        <h3 :id="'note-app-code-heading-' + block.id" class="m-0 text-sm font-semibold font-mono text-stone-900">App code</h3>
+                        <p class="text-xs text-stone-700 m-0">Saving changes the draft only. Visitors keep running the published version until you review and publish.</p>
+                        <div>
+                            <label :for="'note-app-title-input-' + block.id" class="block text-xs font-medium text-stone-800">Title</label>
+                            <input :id="'note-app-title-input-' + block.id" type="text" x-model="editor.title" maxlength="120" data-testid="app-title-input"
+                                   class="w-full px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                        </div>
+                        <div>
+                            <label :for="'note-app-html-' + block.id" class="block text-xs font-medium text-stone-800">HTML, CSS and JS (a body fragment)</label>
+                            <textarea :id="'note-app-html-' + block.id" x-model="editor.html" rows="14" spellcheck="false" data-testid="app-html-input"
+                                      :aria-describedby="'note-app-html-size-' + block.id + (editor.errors.length ? ' note-app-html-errors-' + block.id : '')"
+                                      :aria-invalid="(editor.errors.length > 0).toString()"
+                                      class="w-full px-2 py-1 border border-stone-400 rounded font-mono text-xs leading-relaxed focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"></textarea>
+                            <p :id="'note-app-html-size-' + block.id" class="text-xs m-0" :class="htmlTooLarge ? 'text-red-800 font-medium' : 'text-stone-700'" data-testid="app-html-size"
+                               x-text="htmlSizeText + (htmlTooLarge ? ': too large to save' : '')"></p>
+                        </div>
+                        <div x-show="editor.errors.length > 0" :id="'note-app-html-errors-' + block.id" role="alert" data-testid="app-lint-errors" class="border-l-4 border-red-700 bg-red-50 p-2 text-sm text-red-950">
+                            <p class="m-0 font-semibold">These problems block saving:</p>
+                            <ul class="list-disc pl-5 m-0">
+                                <template x-for="(f, i) in editor.errors" :key="i"><li x-text="(f.line ? 'Line ' + f.line + ': ' : '') + f.message"></li></template>
+                            </ul>
+                        </div>
+                        <template x-if="view.lint.warnings.length > 0">
+                            <details data-testid="app-lint-warnings">
+                                <summary class="cursor-pointer text-sm py-1 text-stone-900" x-text="view.lint.warnings.length + (view.lint.warnings.length === 1 ? ' lint warning' : ' lint warnings') + ' in the saved draft'"></summary>
+                                <ul class="list-disc pl-5 text-sm m-0">
+                                    <template x-for="(f, i) in view.lint.warnings" :key="i"><li x-text="(f.line ? 'Line ' + f.line + ': ' : '') + f.message"></li></template>
+                                </ul>
+                            </details>
+                        </template>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" @click="saveCode()" :disabled="editor.busy || htmlTooLarge || !codeDirty" data-testid="app-save-code"
+                                    class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Save code</button>
+                            <p role="status" data-testid="app-code-status" class="m-0 text-sm" :class="editor.statusIsError ? 'text-red-800' : 'text-stone-800'" x-text="editor.status"></p>
+                        </div>
+                    </section>
+
+                    <section :aria-labelledby="'note-app-grants-heading-' + block.id" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
+                        <h3 :id="'note-app-grants-heading-' + block.id" class="m-0 text-sm font-semibold font-mono text-stone-900">Grants (JSON)</h3>
+                        <p class="text-xs text-stone-700 m-0">What the app may read and write, as a list of {name, kind, label, config}. A new grant, or a change that gives visitors more, saves as pending and needs your approval. Narrowing keeps a grant's state. Adding <code>"searchable": true</code> to a field adds that answer to what global search finds; private fields can't be searchable.</p>
+                        <div>
+                            <label :for="'note-app-grants-json-' + block.id" class="block text-xs font-medium text-stone-800">Grants as JSON</label>
+                            <textarea :id="'note-app-grants-json-' + block.id" x-model="grantsEditor.text" rows="12" spellcheck="false" data-testid="app-grants-input"
+                                      :aria-describedby="grantsEditor.errors.length ? 'note-app-grants-errors-' + block.id : null"
+                                      :aria-invalid="(grantsEditor.errors.length > 0).toString()"
+                                      class="w-full px-2 py-1 border border-stone-400 rounded font-mono text-xs leading-relaxed focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"></textarea>
+                        </div>
+                        <div x-show="grantsEditor.errors.length > 0" :id="'note-app-grants-errors-' + block.id" role="alert" data-testid="app-grants-errors" class="border-l-4 border-red-700 bg-red-50 p-2 text-sm text-red-950">
+                            <p class="m-0 font-semibold">These problems need fixing:</p>
+                            <ul class="list-disc pl-5 m-0">
+                                <template x-for="(er, i) in grantsEditor.errors" :key="i"><li><span x-show="er.path" class="font-mono" x-text="er.path + ': '"></span><span x-text="er.message"></span></li></template>
+                            </ul>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" @click="reviewGrants()" :disabled="grantsEditor.busy" data-testid="app-review-grants"
+                                    class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Review changes</button>
+                            <button type="button" @click="saveGrantsText()" :disabled="grantsEditor.busy || !grantsDirty" data-testid="app-save-grants"
+                                    class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Save grants</button>
+                            <p role="status" data-testid="app-grants-status" class="m-0 text-sm" :class="grantsEditor.statusIsError ? 'text-red-800' : 'text-stone-800'" x-text="grantsEditor.status"></p>
+                        </div>
+                        <template x-if="grantsReviewIsCurrent">
+                            <div data-testid="app-grants-review" class="border border-stone-300 rounded p-2 space-y-2 bg-stone-50 text-sm">
+                                <p class="m-0 font-semibold">What saving would do</p>
+                                <template x-if="grantsEditor.review.takenOffline.length > 0">
+                                    <p class="m-0 border-l-4 border-amber-700 bg-amber-50 text-amber-950 p-2" data-testid="app-review-offline"
+                                       x-text="'Saving this takes ' + grantsEditor.review.takenOffline.map((n) => '\'' + reviewLabel(n) + '\'').join(', ') + ' offline for visitors until you approve ' + (grantsEditor.review.takenOffline.length === 1 ? 'it' : 'them') + ' again.'"></p>
+                                </template>
+                                <ul class="list-none p-0 m-0 space-y-2">
+                                    <template x-for="r in grantsEditor.review.grants" :key="r.name">
+                                        <li class="border border-stone-200 bg-white rounded p-2" data-testid="app-review-grant">
+                                            <p class="m-0 font-medium"><span x-text="reviewLabel(r.name)"></span>: <span data-testid="app-review-change" x-text="changeText(r.change)"></span></p>
+                                            <template x-for="(line, li) in r.summary.lines" :key="li">
+                                                <p class="m-0" :class="line.strong ? 'font-bold' : ''" x-text="line.text"></p>
+                                            </template>
+                                            <pre x-show="r.summary.mrql" class="m-0 p-2 bg-stone-100 rounded text-xs whitespace-pre-wrap break-words" x-text="r.summary.mrql"></pre>
+                                            <p x-show="r.willCreateGroup" class="m-0 text-xs" x-text="'Creates the group \'' + r.willCreateGroup + '\' when saved.'"></p>
+                                        </li>
+                                    </template>
+                                </ul>
+                                <template x-if="grantsEditor.review.removed.length > 0">
+                                    <p class="m-0" x-text="'Removes ' + grantsEditor.review.removed.map((n) => '\'' + reviewLabel(n) + '\'').join(', ') + '. Entries visitors already saved stay as notes: nothing is deleted.'"></p>
+                                </template>
+                            </div>
+                        </template>
+                    </section>
+                </div>
+            </template>
 
             {# ---- The Exposure panel ---- #}
             <section :aria-labelledby="'note-app-exposure-' + block.id" class="border border-stone-200 rounded-lg bg-stone-50" data-testid="app-exposure">
@@ -204,6 +298,82 @@
                                     </div>
                                 </details>
 
+                                <details class="text-sm" x-show="g.kind === 'collection' || g.kind === 'query'">
+                                    <summary class="cursor-pointer inline-block py-1 px-1 mb-1 text-amber-900 font-medium focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Widen this grant</summary>
+                                    <div class="mt-2 space-y-3" x-show="widen[g.name]">
+                                        <p class="text-xs text-stone-700 m-0">Each of these saves the grant as pending: nothing changes for visitors until you approve it. <span x-show="g.state === 'enabled'">Saving takes it offline until then.</span></p>
+
+                                        <fieldset x-show="isCollection(g) && missingPermissions(g).length > 0" class="border border-stone-200 rounded p-2">
+                                            <legend class="px-1 text-xs font-medium">Let visitors do more</legend>
+                                            <template x-for="perm in missingPermissions(g)" :key="perm">
+                                                <label class="mr-4 inline-flex items-center gap-1">
+                                                    <input type="checkbox" :disabled="busy" @change="togglePermission(g, perm, $event.target)" class="rounded border-stone-400">
+                                                    <span x-text="'Allow visitors to ' + perm"></span>
+                                                </label>
+                                            </template>
+                                        </fieldset>
+
+                                        <div class="flex flex-wrap items-end gap-2">
+                                            <div>
+                                                <label :for="'note-app-raise-' + block.id + '-' + g.name" class="block text-xs font-medium" x-text="'Raise ' + (g.kind === 'collection' ? 'the entry cap' : 'rows per page') + ' above ' + g.config[limitKey(g)]"></label>
+                                                <input :id="'note-app-raise-' + block.id + '-' + g.name" type="number" min="1" x-model="widen[g.name].limit" :disabled="busy" data-testid="app-raise-input"
+                                                       class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                            </div>
+                                            <button type="button" :disabled="busy" @click="raiseLimit(g)" :aria-label="'Raise the limit of ' + g.label"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Raise</button>
+                                        </div>
+
+                                        <fieldset x-show="isCollection(g)" class="border border-stone-200 rounded p-2 space-y-2">
+                                            <legend class="px-1 text-xs font-medium">Add a field</legend>
+                                            <div class="flex flex-wrap gap-3">
+                                                <div>
+                                                    <label :for="'note-app-nf-name-' + block.id + '-' + g.name" class="block text-xs font-medium">New field name</label>
+                                                    <input :id="'note-app-nf-name-' + block.id + '-' + g.name" type="text" x-model="widen[g.name].name" maxlength="40" autocomplete="off"
+                                                           class="w-40 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                </div>
+                                                <div>
+                                                    <label :for="'note-app-nf-type-' + block.id + '-' + g.name" class="block text-xs font-medium">New field type</label>
+                                                    <select :id="'note-app-nf-type-' + block.id + '-' + g.name" x-model="widen[g.name].type"
+                                                            class="px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                        <option value="string">string (one line)</option>
+                                                        <option value="text">text (many lines)</option>
+                                                        <option value="number">number</option>
+                                                        <option value="boolean">boolean</option>
+                                                        <option value="enum">enum (choose one)</option>
+                                                        <option value="date">date</option>
+                                                    </select>
+                                                </div>
+                                                <div x-show="widen[g.name].type === 'string' || widen[g.name].type === 'text'">
+                                                    <label :for="'note-app-nf-len-' + block.id + '-' + g.name" class="block text-xs font-medium">Longest allowed, in characters</label>
+                                                    <input :id="'note-app-nf-len-' + block.id + '-' + g.name" type="number" min="1" x-model="widen[g.name].maxLength"
+                                                           class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                </div>
+                                                <div x-show="widen[g.name].type === 'enum'">
+                                                    <label :for="'note-app-nf-opts-' + block.id + '-' + g.name" class="block text-xs font-medium">Options, separated by commas</label>
+                                                    <input :id="'note-app-nf-opts-' + block.id + '-' + g.name" type="text" x-model="widen[g.name].options"
+                                                           class="w-48 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                </div>
+                                                <div x-show="widen[g.name].type === 'number'">
+                                                    <label :for="'note-app-nf-min-' + block.id + '-' + g.name" class="block text-xs font-medium">Smallest allowed number</label>
+                                                    <input :id="'note-app-nf-min-' + block.id + '-' + g.name" type="number" x-model="widen[g.name].min"
+                                                           class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                </div>
+                                                <div x-show="widen[g.name].type === 'number'">
+                                                    <label :for="'note-app-nf-max-' + block.id + '-' + g.name" class="block text-xs font-medium">Largest allowed number</label>
+                                                    <input :id="'note-app-nf-max-' + block.id + '-' + g.name" type="number" x-model="widen[g.name].max"
+                                                           class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                                </div>
+                                            </div>
+                                            <div class="flex flex-wrap items-center gap-4">
+                                                <label class="inline-flex items-center gap-1"><input type="checkbox" x-model="widen[g.name].required" class="rounded border-stone-400"> <span>New field is required</span></label>
+                                                <label class="inline-flex items-center gap-1"><input type="checkbox" x-model="widen[g.name].private" class="rounded border-stone-400"> <span>New field is write-only (never shown to visitors)</span></label>
+                                                <button type="button" :disabled="busy" @click="addField(g)" :aria-label="'Add the field to ' + g.label" data-testid="app-add-field"
+                                                        class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Add field</button>
+                                            </div>
+                                        </fieldset>
+                                    </div>
+                                </details>
+
                                 <div class="flex flex-wrap gap-2">
                                     <button type="button" x-show="g.state === 'pending'" @click="openApprove({ names: [g.name], opener: $el })" :aria-label="'Approve ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Approve</button>
@@ -240,11 +410,27 @@
             <template x-if="approve.open">
                 <div class="fixed inset-0 z-50 flex items-center justify-center p-4" @keydown.escape.window="closeApprove()">
                     <div class="absolute inset-0 bg-black/50"></div>
-                    <div x-init="mountApprove($el)" role="dialog" aria-modal="true" :aria-labelledby="'note-app-approve-title-' + block.id" data-testid="app-approve-dialog"
+                    <div x-init="mountApprove($el)" :id="'note-app-approve-' + block.id" role="dialog" aria-modal="true" :aria-labelledby="'note-app-approve-title-' + block.id" data-testid="app-approve-dialog"
                          class="relative flex flex-col max-h-full w-full max-w-2xl bg-white rounded-xl shadow-2xl ring-1 ring-black/5 overflow-hidden">
                         <div class="px-5 pt-5 pb-3 overflow-y-auto space-y-3 text-sm text-stone-800">
                             <h2 :id="'note-app-approve-title-' + block.id" data-approve-heading tabindex="-1" class="text-lg font-medium font-mono text-stone-900 focus:outline-hidden" x-text="'Approve ' + view.title"></h2>
+                            <p x-show="approve.diffStats || approve.metaChanges.length" class="m-0 text-xs text-stone-700" data-testid="app-approve-step"
+                               x-text="approve.step === 'diff' ? 'Step 1 of 2: what changes in the code' : 'Step 2 of 2: what visitors can do'"></p>
 
+                            {# Step 1 after a code change: the draft against what visitors run now. #}
+                            <div x-show="approve.step === 'diff'" class="space-y-2" data-testid="app-diff">
+                                <p class="font-medium m-0">Code changes visitors will run once you publish</p>
+                                <p class="m-0" data-testid="app-diff-summary" x-text="diffSummary"></p>
+                                <template x-for="(m, mi) in approve.metaChanges" :key="mi"><p class="m-0" x-text="m"></p></template>
+                                <div tabindex="0" role="region" aria-label="Code changes" class="max-h-80 overflow-auto border border-stone-300 rounded bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                    <pre class="m-0 text-xs font-mono"><template x-for="(op, oi) in approve.diff" :key="oi"><span class="block px-2 whitespace-pre-wrap break-words"
+                                          :class="op.type === 'add' ? 'bg-green-100 text-green-950' : (op.type === 'del' ? 'bg-red-100 text-red-950' : (op.type === 'fold' ? 'text-stone-700 italic' : 'text-stone-800'))"
+                                          :data-diff-type="op.type"><span class="sr-only" x-text="diffMarker(op)"></span><span aria-hidden="true" x-text="op.type === 'add' ? '+ ' : (op.type === 'del' ? '- ' : '  ')"></span><span x-text="op.type === 'fold' ? '… ' + op.count + ' unchanged lines …' : op.text"></span></span></template></pre>
+                                </div>
+                                <p x-show="approve.diffHidden > 0" class="m-0 text-xs" x-text="'The diff is long: ' + approve.diffHidden + ' more sections are not shown. Read the full code in the editor.'"></p>
+                            </div>
+
+                            <div x-show="approve.step === 'grants'" class="space-y-3">
                             <p data-testid="app-check-line" x-text="checkLine"></p>
                             <template x-if="view.check && view.check.findings.length > 0">
                                 <ul class="list-disc pl-5">
@@ -323,17 +509,24 @@
                                 <span>Also share this note publicly at a link: anyone with the link can use the app.</span>
                             </label>
 
+                            <p x-show="!selectedGrants.length && hasCodeToPublish" class="m-0" data-testid="app-publish-only">No grants are selected: this publishes the code and changes no data access.</p>
                             <p x-show="approve.error" role="alert" class="text-red-800 bg-red-50 border border-red-200 rounded p-2" x-text="approve.error"></p>
                             <p x-show="approveBlockedBy" class="text-xs text-stone-700" x-text="approveBlockedBy"></p>
+                            </div>
                         </div>
                         <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
                             <button type="button" @click="closeApprove()" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Cancel</button>
-                            <button type="button" :disabled="!!approveBlockedBy || approve.busy" @click="doApprove()" data-testid="app-approve-confirm"
-                                    class="py-2 px-4 text-sm font-medium font-mono rounded-md text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Approve</button>
+                            <button type="button" x-show="approve.step === 'grants' && (approve.diffStats || approve.metaChanges.length)" @click="backToDiff()"
+                                    class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Back to code changes</button>
+                            <button type="button" x-show="approve.step === 'diff'" @click="continueToGrants()" data-testid="app-approve-continue"
+                                    class="py-2 px-4 text-sm font-medium font-mono rounded-md text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Continue to grants</button>
+                            <button type="button" x-show="approve.step === 'grants'" :disabled="!!approveBlockedBy || approve.busy" @click="doApprove()" data-testid="app-approve-confirm"
+                                    class="py-2 px-4 text-sm font-medium font-mono rounded-md text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600" x-text="approveConfirmLabel"></button>
                         </div>
                     </div>
                 </div>
             </template>
+
         </div>
     </template>
 </div>

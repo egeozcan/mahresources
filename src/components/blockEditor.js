@@ -5,6 +5,14 @@ const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
 const SAVE_DEBOUNCE_MS = 500;
 
+// What a new note app block holds: a page that passes the lint (no controls, so
+// nothing to label) and says what to do next.
+const APP_STARTER_CONTENT = {
+  title: 'My app',
+  lang: 'en',
+  html: '<h2>My app</h2>\n<p>Edit this code in the app code editor on this page, then review and publish it. It can read and write nothing until you add grants and approve them.</p>',
+};
+
 // A string as it reads back from an HTML attribute: the parser turns CR LF
 // and lone CR into LF, and NUL into U+FFFD. renderedSource comes from one.
 const asParsed = (str) => str.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
@@ -291,10 +299,7 @@ export function blockEditor(noteId, initialBlocks = []) {
      * disappear.
      */
     get allowedBlockTypes() {
-      // 'app' is hidden until the note-app block UI exists (note apps
-      // milestone 5): the server already knows the type, but the editor has no
-      // component for it, so offering it would add a blank block.
-      return this.blockTypes.filter(bt => bt.allowed !== false && bt.type !== 'app');
+      return this.blockTypes.filter(bt => bt.allowed !== false);
     },
 
     _formatLabel(type) {
@@ -317,7 +322,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         todos: '☑️',
         table: '📊',
         calendar: '📅',
-        spreadsheet: '🧮'
+        spreadsheet: '🧮',
+        app: '🧩'
       };
       return icons[type] || '📦';
     },
@@ -1038,6 +1044,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     getDefaultContent(type) {
+      // A new app starts as a small working page, so the preview shows something
+      // and the owner has code to change. It has no grants, so it reads and writes
+      // nothing until the owner adds and approves some.
+      if (type === 'app') return APP_STARTER_CONTENT;
       // First check if we have server-provided defaults
       const blockType = this.blockTypes.find(bt => bt.type === type);
       if (blockType && blockType.defaultContent) {

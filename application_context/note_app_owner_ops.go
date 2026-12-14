@@ -350,9 +350,7 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 	if in.ContentHash == "" {
 		return nil, ownerBadRequest("contentHash is required: the hash of the draft you reviewed")
 	}
-	if len(in.Grants) == 0 {
-		return nil, ownerBadRequest("grants is required: the {id, version} of each grant to enable")
-	}
+	// An empty list is allowed: it publishes the code and enables nothing.
 	if in.AcknowledgeCheck != "" && in.AcknowledgeCheck != "problems" {
 		return nil, ownerBadRequest(`acknowledgeCheck must be "problems" or omitted`)
 	}

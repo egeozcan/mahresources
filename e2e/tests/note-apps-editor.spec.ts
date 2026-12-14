@@ -1,0 +1,349 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
+import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
+
+// The owner's editing side of a note app (docs/plans/2026-12-14-note-apps.md, milestone 5b): adding
+// an app from the block picker, the code editor with its lint errors, the grants editor with its
+// dry-run review, the diff-first Approve dialog and the widening form. Sign-in is off, so the
+// browser is the implicit administrator.
+
+const LABELLED = '<h2>Notes app</h2><label for="n">Your name</label><input id="n"><p role="status" id="s"></p>';
+const UNLABELLED = '<h2>Notes app</h2><input id="n"><p role="status" id="s"></p>';
+
+const grantsJSON = (groupId: number, extra: Record<string, unknown> = {}) => JSON.stringify([{
+  name: 'rsvps', kind: 'collection', label: 'Party RSVPs',
+  config: {
+    groupId, titleField: 'name', permissions: ['list', 'create'], listScope: 'own', editScope: 'own', maxEntries: 200,
+    fields: [{ name: 'name', type: 'string', required: true, maxLength: 80 }], ...extra,
+  },
+}], null, 2);
+
+interface EditorApp { noteId: number; blockId: number; groupId: number; }
+
+/** A note with one app block holding `html`, and no grants. */
+async function plainApp(server: NoteAppServer, html = LABELLED): Promise<EditorApp> {
+  const group = await createEntriesGroup(server, 'Editor entries');
+  const note = await server.api.createNote({ name: `Editor app ${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
+  const block = await server.api.createBlock(note.ID, 'app', 'a', { title: 'Notes app', html });
+  return { noteId: note.ID, blockId: block.id, groupId: group.ID };
+}
+
+/** A published app with one enabled grant, ready to be edited. */
+async function liveApp(server: NoteAppServer): Promise<EditorApp & { hash: string }> {
+  const app = await plainApp(server);
+  const put = await server.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: JSON.parse(grantsJSON(app.groupId)) } });
+  expect(put.ok(), await put.text()).toBe(true);
+  const view = await (await server.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+  const en = await server.request.post('/v1/note/app/grant/enable', {
+    data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })), share: true },
+  });
+  expect(en.ok(), await en.text()).toBe(true);
+  return { ...app, hash: view.draftContentHash };
+}
+
+const panel = (page: Page) => page.getByTestId('app-exposure');
+const editors = (page: Page) => page.getByTestId('app-editors');
+const grantRow = (page: Page, label: string) => panel(page).getByTestId('app-grant').filter({ has: page.getByRole('heading', { name: label }) });
+
+async function openNote(page: Page, app: EditorApp, edit = false) {
+  await page.goto(`/note?id=${app.noteId}`);
+  await expect(panel(page)).toBeVisible();
+  if (edit) {
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await expect(editors(page)).toBeVisible();
+  }
+}
+
+async function press(locator: Locator) {
+  await locator.focus();
+  await expect(locator).toBeFocused();
+  await locator.press('Enter');
+}
+
+const viewOf = async (server: NoteAppServer, app: EditorApp) => (await server.request.get(`/v1/note/app?blockId=${app.blockId}&include=diff`)).json();
+
+test.describe('adding an app from the block picker', () => {
+  test('a new app block starts as a working page with no grants, and the picker offers it', async ({ page, appServer }) => {
+    const note = await appServer.api.createNote({ name: `Picker app ${Date.now()}` });
+    await page.goto(`/note?id=${note.ID}`);
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await page.getByTestId('add-block-trigger').click();
+    const option = page.locator('[role="option"][data-block-type="app"]');
+    await expect(option).toBeVisible();
+    await option.focus();
+    await option.press('Enter');
+
+    await expect(panel(page)).toBeVisible();
+    await expect(editors(page).getByTestId('app-title-input')).toHaveValue('My app');
+    await expect(editors(page).getByTestId('app-html-input')).toHaveValue(/<h2>My app<\/h2>/);
+    await expect(page.getByTestId('app-draft-preview').frameLocator('iframe').getByRole('heading', { name: 'My app' })).toBeVisible();
+    await expect(panel(page)).toContainText('No grants: visitors can look at the app but it reads and writes nothing.');
+    const blocks = await (await appServer.request.get(`/v1/note/blocks?noteId=${note.ID}`)).json();
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe('app');
+  });
+});
+
+test.describe('the code editor', () => {
+  test('a lint error is shown, the fix saves as a draft, and publishing shows the diff first', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app, true);
+    const html = editors(page).getByTestId('app-html-input');
+    await expect(html).toHaveValue(LABELLED);
+    await expect(editors(page).getByTestId('app-html-size')).toContainText(`${LABELLED.length.toLocaleString('en-US')} of 524,288 bytes`);
+
+    // An unlabelled control cannot be saved, and the error says where.
+    await html.fill(UNLABELLED);
+    await press(editors(page).getByTestId('app-save-code'));
+    const errors = editors(page).getByTestId('app-lint-errors');
+    await expect(errors).toBeVisible();
+    await expect(errors).toContainText('Line 1:');
+    await expect(html).toHaveAttribute('aria-invalid', 'true');
+    await expect(html).toHaveAttribute('aria-describedby', /note-app-html-errors-/);
+    expect((await viewOf(appServer, app)).html).toBe(LABELLED);
+
+    // Fix it: it saves as a draft, visitors keep the old version.
+    const fixed = '<h2>Notes app v2</h2><label for="n">Your name</label><input id="n"><p role="status" id="s"></p>';
+    await html.fill(fixed);
+    await press(editors(page).getByTestId('app-save-code'));
+    await expect(editors(page).getByTestId('app-code-status')).toHaveText('Code saved as a draft. Visitors keep running the published version until you publish.');
+    await expect(errors).toBeHidden();
+    const saved = await viewOf(appServer, app);
+    expect(saved.html).toBe(fixed);
+    expect(saved.publishedContentHash).toBe(app.hash);
+    expect(saved.draftContentHash).not.toBe(app.hash);
+    // The draft preview re-ran the saved code.
+    await expect(page.getByTestId('app-draft-preview').frameLocator('iframe').getByRole('heading', { name: 'Notes app v2' })).toBeVisible();
+
+    // Review changes: the dialog opens on the diff, before the grants.
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog.getByTestId('app-diff')).toBeVisible();
+    await expect(dialog.getByTestId('app-diff-summary')).toHaveText('1 line added, 1 line removed.');
+    await expect(dialog.locator('[data-diff-type="del"]')).toContainText('Notes app</h2>');
+    await expect(dialog.locator('[data-diff-type="add"]')).toContainText('Notes app v2</h2>');
+    await expect(dialog.getByTestId('app-check-line')).toBeHidden();
+    await expect(dialog.getByTestId('app-approve-confirm')).toBeHidden();
+
+    // Continue shows the grants it would re-enable, then Approve puts it live.
+    await press(dialog.getByTestId('app-approve-continue'));
+    await expect(dialog.getByTestId('app-check-line')).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('app-message')).toHaveText('Approved. Visitors run the version published just now.');
+    const live = await viewOf(appServer, app);
+    expect(live.publishedContentHash).toBe(live.draftContentHash);
+    expect(live.grants[0].state).toBe('enabled');
+    expect(live.grants[0].approvedForPublished).toBe(true);
+    await expect(page.locator('iframe[title="Live preview of Notes app"]').contentFrame().getByRole('heading', { name: 'Notes app v2' })).toBeVisible();
+  });
+
+  test('with no grants ticked, an approval publishes the code and enables nothing', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    const edited = '<h2>Only the code changed</h2>';
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: edited } });
+    expect(put.ok(), await put.text()).toBe(true);
+    await openNote(page, app);
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await press(dialog.getByTestId('app-approve-continue'));
+    const approve = dialog.getByTestId('app-approve-confirm');
+    await expect(approve).toHaveText('Approve');
+    await dialog.getByRole('button', { name: 'Clear' }).click();
+    await expect(approve).toHaveText('Publish code only');
+    await expect(approve).toBeEnabled();
+    await expect(dialog.getByTestId('app-publish-only')).toHaveText('No grants are selected: this publishes the code and changes no data access.');
+    await press(approve);
+    await expect(dialog).toBeHidden();
+    const live = await viewOf(appServer, app);
+    expect(live.publishedContentHash).toBe(live.draftContentHash);
+    // The grant was left alone: still enabled, but approved for the older code, so it waits.
+    expect(live.grants[0].state).toBe('enabled');
+    expect(live.grants[0].approvedForPublished).toBe(false);
+  });
+
+  test('with nothing to publish and no grant ticked there is nothing to approve', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await page.goto(`/note?id=${app.noteId}&appApprove=${app.blockId}`);
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('app-diff')).toBeHidden();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).not.toBeChecked();
+    await expect(dialog.getByTestId('app-approve-confirm')).toBeDisabled();
+    await expect(dialog).toContainText('Choose at least one grant to approve.');
+  });
+});
+
+test.describe('the grants editor', () => {
+  test('Review changes names what saving does, including the grants it takes offline, before anything is saved', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app, true);
+    const text = editors(page).getByTestId('app-grants-input');
+    const original = JSON.parse(await text.inputValue());
+    expect(original[0].name).toBe('rsvps');
+
+    // Invalid JSON is listed, linked to the textarea, and nothing is sent.
+    await text.fill('[{"name": ');
+    await press(editors(page).getByTestId('app-review-grants'));
+    const errs = editors(page).getByTestId('app-grants-errors');
+    await expect(errs).toContainText('The grants are not valid JSON');
+    await expect(text).toHaveAttribute('aria-describedby', /note-app-grants-errors-/);
+
+    // A server-side validation error carries its JSON path.
+    const bad = structuredClone(original);
+    bad[0].config.maxEntries = 0;
+    await text.fill(JSON.stringify(bad));
+    await press(editors(page).getByTestId('app-review-grants'));
+    await expect(errs).toContainText('config.maxEntries');
+
+    // A widening is reviewed with its consequence, and still not saved.
+    const wider = structuredClone(original);
+    wider[0].config.maxEntries = 900;
+    await text.fill(JSON.stringify(wider));
+    await press(editors(page).getByTestId('app-review-grants'));
+    const review = editors(page).getByTestId('app-grants-review');
+    await expect(review.getByTestId('app-review-change')).toHaveText('Widened: pending approval');
+    await expect(review.getByTestId('app-review-offline')).toHaveText("Saving this takes 'Party RSVPs' offline for visitors until you approve it again.");
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(200);
+
+    // Saving asks first, and the grant is pending afterwards.
+    await press(editors(page).getByTestId('app-save-grants'));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText("Saving this takes 'Party RSVPs' offline for visitors until you approve it again.");
+    await confirm.getByRole('button', { name: 'Take offline and save' }).click();
+    await expect(editors(page).getByTestId('app-grants-status')).toContainText('Party RSVPs is offline for visitors until you approve it again.');
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Pending approval');
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(900);
+
+    // A narrowing keeps the state.
+    const narrower = JSON.parse(await text.inputValue());
+    narrower[0].config.maxEntries = 100;
+    await text.fill(JSON.stringify(narrower));
+    await press(editors(page).getByTestId('app-review-grants'));
+    await expect(review.getByTestId('app-review-offline')).toHaveCount(0);
+    await press(editors(page).getByTestId('app-save-grants'));
+    await expect(editors(page).getByTestId('app-grants-status')).toHaveText('Grants saved.');
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(100);
+  });
+
+  test('a grant set written for a new app is reviewed, saved as pending and approved', async ({ page, appServer }) => {
+    const app = await plainApp(appServer, RSVP_HTML);
+    await openNote(page, app, true);
+    await editors(page).getByTestId('app-grants-input').fill(grantsJSON(app.groupId));
+    await press(editors(page).getByTestId('app-review-grants'));
+    await expect(editors(page).getByTestId('app-review-change')).toHaveText('New, pending approval');
+    await press(editors(page).getByTestId('app-save-grants'));
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Pending approval');
+    await press(grantRow(page, 'Party RSVPs').getByRole('button', { name: 'Approve Party RSVPs' }));
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog.getByTestId('app-diff')).toBeHidden();
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled');
+  });
+});
+
+test.describe('the widening form', () => {
+  test('adding a field saves the grant as pending, and Approve puts it live', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    await row.getByText('Widen this grant').click();
+
+    await row.getByLabel('New field name').fill('diet');
+    await row.getByLabel('New field type').selectOption('string');
+    await row.getByLabel('Longest allowed, in characters').fill('40');
+    await row.getByLabel('New field is write-only').check();
+    await press(row.getByRole('button', { name: 'Add the field to Party RSVPs' }));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText("Saving this takes 'Party RSVPs' offline for visitors until you approve it again.");
+    await confirm.getByRole('button', { name: 'Take offline and save' }).click();
+
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Pending approval');
+    const pending = (await viewOf(appServer, app)).grants[0];
+    expect(pending.state).toBe('pending');
+    expect(pending.config.fields.find((f: any) => f.name === 'diet')).toMatchObject({ type: 'string', private: true, maxLength: 40 });
+
+    await press(row.getByRole('button', { name: 'Approve Party RSVPs' }));
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog).toContainText('diet');
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    expect((await viewOf(appServer, app)).grants[0].state).toBe('enabled');
+  });
+
+  test('an enum field, a higher limit and a new permission each save as pending', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Widen this grant').click();
+
+    await row.getByLabel('New field name').fill('going');
+    await row.getByLabel('New field type').selectOption('enum');
+    await row.getByLabel('Options, separated by commas').fill('yes, no, maybe');
+    await row.getByRole('button', { name: 'Add the field to Party RSVPs' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Take offline and save' }).click();
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Pending approval');
+    expect((await viewOf(appServer, app)).grants[0].config.fields.find((f: any) => f.name === 'going').options).toEqual(['yes', 'no', 'maybe']);
+
+    // A pending grant needs no "offline" confirmation: the save is immediate.
+    await row.getByLabel('Raise the entry cap above 200').fill('150');
+    await row.getByRole('button', { name: 'Raise the limit of Party RSVPs' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('Enter a whole number above the current limit of 200.');
+    await row.getByLabel('Raise the entry cap above 200').fill('600');
+    await row.getByRole('button', { name: 'Raise the limit of Party RSVPs' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('Limit raised to 600.');
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(600);
+
+    await row.getByRole('checkbox', { name: 'Allow visitors to update' }).check();
+    await expect(page.getByTestId('app-message')).toContainText('Saved. Approve it to turn the new permission on.');
+    expect((await viewOf(appServer, app)).grants[0].config.permissions).toEqual(['list', 'create', 'update']);
+    await expect(row.getByRole('checkbox', { name: 'Allow visitors to update' })).toBeHidden();
+
+    // A bad name is the server's refusal, shown with its path.
+    await row.getByLabel('New field name').fill('bad name!');
+    await row.getByRole('button', { name: 'Add the field to Party RSVPs' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('fields');
+    expect((await viewOf(appServer, app)).grants[0].config.fields.map((f: any) => f.name)).toEqual(['name', 'going']);
+  });
+});
+
+test.describe('keyboard and accessibility', () => {
+  test('the editors and the diff step have no axe violations, and the diff dialog is keyboard operable', async ({ page, appServer }) => {
+    await page.setViewportSize({ width: 1280, height: 3600 });
+    const app = await liveApp(appServer);
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: LABELLED.replace('Notes app', 'Notes app, edited') } });
+    expect(put.ok(), await put.text()).toBe(true);
+    await openNote(page, app, true);
+    await editors(page).getByTestId('app-review-grants').click();
+    await expect(editors(page).getByTestId('app-grants-review')).toBeVisible();
+    await grantRow(page, 'Party RSVPs').getByText('Widen this grant').click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const scan = async (label: string, include?: string) => {
+      let b = new AxeBuilder({ page }).withTags(WCAG_AA_TAGS);
+      if (include) b = b.include(include);
+      const results = await b.analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`), label).toEqual([]);
+    };
+    await scan('editors and the widening form');
+
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog.getByTestId('app-diff')).toBeVisible();
+    // Focus lands on the heading and Tab stays inside the dialog.
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    }
+    await scan('diff step', '[data-testid="app-approve-dialog"]');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    // Focus returns to the control that opened it.
+    await expect(page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' })).toBeFocused();
+  });
+});

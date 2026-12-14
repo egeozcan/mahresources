@@ -8,8 +8,10 @@
 import { focusedElement, restoreFocus } from '../../utils/focus.js';
 import { containFocus } from '../../utils/containFocus.js';
 import { askToConfirm } from '../confirmDialog.js';
+import { diffLines, foldUnchanged } from '../../utils/lineDiff.js';
 
 const PERMISSION_ORDER = ['list', 'create', 'update', 'delete'];
+const MAX_DIFF_ROWS = 1500;
 
 // Runtime accessibility rules the frame reports. The first three are exact and
 // block publishing until a person acknowledges them; contrast is a heuristic.
@@ -67,6 +69,25 @@ function describeError(r) {
 
 function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
+const MAX_HTML_BYTES = 512 << 10;
+const byteLength = (text) => new TextEncoder().encode(text || '').length;
+
+/** The editable form of the grants: what a PUT takes, from what GET returned. */
+function grantsAsEditable(grants) {
+    return JSON.stringify(grants.map((g) => ({ name: g.name, kind: g.kind, label: g.label, config: g.config })), null, 2);
+}
+
+function blankFieldForm() {
+    return { name: '', type: 'string', required: false, private: false, maxLength: '', options: '', min: '', max: '', limit: '' };
+}
+
+/** A field value as one line of table text. */
+function cellText(v) {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+}
+
 export function blockApp(blockSource, cfg) {
     return {
         cfg,
@@ -79,12 +100,22 @@ export function blockApp(blockSource, cfg) {
         busy: false,
         panelOpen: true,
         draftLoaded: false,
+        liveShown: true,
         draftOpen: false,
         draftInteractive: false,
         limitDrafts: {},
+        // The code editor (edit mode): the draft's title and html as typed, and the
+        // lint errors the last save was refused with.
+        editor: { title: '', html: '', savedTitle: '', savedHtml: '', busy: false, errors: [], status: '', statusIsError: false },
+        // The grants editor: the grants as JSON, the versions it was loaded at (so a
+        // concurrent change is a 409, never overwritten), and the dry-run result.
+        grantsEditor: { text: '', savedText: '', versions: {}, busy: false, review: null, reviewedText: null, errors: [], status: '', statusIsError: false },
+        // The widening forms, one per grant: add a field, raise the limit.
+        widen: {},
+        publishedCode: null,
         approve: {
-            open: false, selected: {}, share: false, ack: false, busy: false, error: '',
-            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '',
+            open: false, step: 'grants', selected: {}, share: false, ack: false, busy: false, error: '',
+            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffStats: null, metaChanges: [],
         },
         _ready: null,
         _lastCheckKey: '',
@@ -92,6 +123,7 @@ export function blockApp(blockSource, cfg) {
         get block() { return typeof blockSource === 'function' ? blockSource() : blockSource; },
         get blockId() { return this.block.id; },
         get frameBase() { return '/v1/note/app/frame?blockId=' + this.blockId; },
+        get editing() { return !!this.cfg.isEditing && !!this.cfg.isEditing(); },
         get hasPublished() { return !!(this.view && this.view.publishedContentHash); },
         get authOff() { return !!this.view && !this.view.actingUserId; },
         get shareLink() {
@@ -109,8 +141,8 @@ export function blockApp(blockSource, cfg) {
 
         // ---- Loading ---------------------------------------------------------
 
-        async reload(first = false) {
-            const r = await send('GET', '/v1/note/app?blockId=' + this.blockId);
+        async reload(first = false, withPublished = false) {
+            const r = await send('GET', '/v1/note/app?blockId=' + this.blockId + (withPublished ? '&include=diff' : ''));
             this.loading = false;
             if (!r.ok) {
                 this.loadError = describeError(r);
@@ -118,6 +150,8 @@ export function blockApp(blockSource, cfg) {
             }
             this.loadError = '';
             this.view = r.data;
+            this.publishedCode = r.data.published || null;
+            this.syncEditors();
             const drafts = {};
             for (const g of this.view.grants) {
                 const cap = this.limitKey(g);
@@ -131,6 +165,34 @@ export function blockApp(blockSource, cfg) {
                 this.draftLoaded = !this.hasPublished || deep || !this.view.check;
                 this.draftOpen = !this.hasPublished || deep;
             }
+        },
+
+        /** Bring the code and grants editors up to date unless the owner is mid-edit. */
+        syncEditors() {
+            const v = this.view;
+            const e = this.editor;
+            if (e.title === e.savedTitle && e.html === e.savedHtml) {
+                e.title = e.savedTitle = v.title;
+                e.html = e.savedHtml = v.html;
+            } else {
+                e.savedTitle = v.title;
+                e.savedHtml = v.html;
+            }
+            const ge = this.grantsEditor;
+            const text = grantsAsEditable(v.grants);
+            const versions = {};
+            for (const g of v.grants) versions[g.name] = g.version;
+            if (ge.text === ge.savedText) {
+                ge.text = text;
+                ge.review = null;
+                ge.reviewedText = null;
+                ge.errors = [];
+                ge.versions = versions;
+            }
+            ge.savedText = text;
+            const forms = {};
+            for (const g of v.grants) forms[g.name] = this.widen[g.name] || blankFieldForm();
+            this.widen = forms;
         },
 
         isDeepLink() {
@@ -236,6 +298,187 @@ export function blockApp(blockSource, cfg) {
             return g.entryCount + ' of ' + cfg.maxEntries + ' used';
         },
 
+        // ---- The code editor (edit mode) ---------------------------------------
+
+        get htmlBytes() { return byteLength(this.editor.html); },
+        get htmlTooLarge() { return this.htmlBytes > MAX_HTML_BYTES; },
+        get htmlSizeText() {
+            return this.htmlBytes.toLocaleString('en-US') + ' of ' + MAX_HTML_BYTES.toLocaleString('en-US') + ' bytes';
+        },
+        get codeDirty() { return this.editor.title !== this.editor.savedTitle || this.editor.html !== this.editor.savedHtml; },
+
+        async saveCode() {
+            const e = this.editor;
+            if (e.busy || this.htmlTooLarge || !this.codeDirty) return;
+            const body = { blockId: this.blockId };
+            if (e.title !== e.savedTitle) body.title = e.title;
+            if (e.html !== e.savedHtml) body.html = e.html;
+            e.busy = true;
+            const r = await send('PUT', '/v1/note/app/content', body);
+            e.busy = false;
+            if (r.status === 422 && Array.isArray(r.data.errors) && r.data.errors.length) {
+                e.errors = r.data.errors;
+                e.status = r.data.errors.length === 1 ? 'Not saved: 1 problem to fix.' : 'Not saved: ' + r.data.errors.length + ' problems to fix.';
+                e.statusIsError = true;
+                return;
+            }
+            if (!r.ok) {
+                e.errors = [];
+                e.status = describeError(r);
+                e.statusIsError = true;
+                return;
+            }
+            e.errors = [];
+            e.savedTitle = e.title;
+            e.savedHtml = e.html;
+            await this.reload();
+            e.status = this.hasPublished
+                ? 'Code saved as a draft. Visitors keep running the published version until you publish.'
+                : 'Code saved as a draft.';
+            e.statusIsError = false;
+            this.runDraft();
+        },
+
+        /** Remount the published preview so it runs the code just published. */
+        async restartLive() {
+            this.liveShown = false;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            this.liveShown = true;
+        },
+
+        /** Run the saved draft again, in a fresh frame, against sample data. */
+        async runDraft() {
+            this.draftLoaded = false;
+            this.draftInteractive = false;
+            // The section is an x-if: unmounting and mounting it again gives a new
+            // frame and a new attach, which a frame reload would not.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            this.showDraft();
+        },
+
+        // ---- The grants editor (edit mode) -------------------------------------
+
+        get grantsDirty() { return this.grantsEditor.text !== this.grantsEditor.savedText; },
+        get grantsReviewIsCurrent() {
+            const ge = this.grantsEditor;
+            return !!ge.review && ge.reviewedText === ge.text;
+        },
+
+        reviewLabel(name) {
+            const g = (this.grantsEditor.labels || {})[name];
+            return g || name;
+        },
+
+        /** Parse the textarea; on a mistake, list it and return null. */
+        parseGrantsText() {
+            const ge = this.grantsEditor;
+            let parsed;
+            try {
+                parsed = JSON.parse(ge.text);
+            } catch (err) {
+                ge.errors = [{ path: '', message: 'The grants are not valid JSON: ' + err.message }];
+                ge.review = null;
+                return null;
+            }
+            if (!Array.isArray(parsed)) {
+                ge.errors = [{ path: '', message: 'The grants must be a JSON list of {name, kind, label, config}.' }];
+                ge.review = null;
+                return null;
+            }
+            ge.labels = {};
+            for (const g of parsed) {
+                if (g && typeof g === 'object' && typeof g.name === 'string') ge.labels[g.name] = typeof g.label === 'string' && g.label ? g.label : g.name;
+            }
+            return parsed;
+        },
+
+        /** The dry run: what saving these grants would do, with nothing written. */
+        async reviewGrants() {
+            const ge = this.grantsEditor;
+            const grants = this.parseGrantsText();
+            if (!grants) return null;
+            ge.busy = true;
+            const r = await send('PUT', '/v1/note/app/grants', { blockId: this.blockId, grants, expectedVersions: ge.versions, dryRun: true });
+            ge.busy = false;
+            if (r.status === 409) {
+                await this.grantsChangedUnderneath();
+                return null;
+            }
+            if (!r.ok) {
+                ge.errors = Array.isArray(r.data.errors) && r.data.errors.length ? r.data.errors : [{ path: '', message: describeError(r) }];
+                ge.review = null;
+                ge.reviewedText = null;
+                ge.status = ge.errors.length === 1 ? 'Review found 1 problem.' : 'Review found ' + ge.errors.length + ' problems.';
+                ge.statusIsError = true;
+                return null;
+            }
+            ge.errors = [];
+            ge.review = r.data;
+            ge.reviewedText = ge.text;
+            ge.status = 'Review done: nothing has been saved yet.';
+            ge.statusIsError = false;
+            return r.data;
+        },
+
+        async grantsChangedUnderneath() {
+            const ge = this.grantsEditor;
+            ge.text = ge.savedText;
+            await this.reload();
+            ge.status = 'Someone changed this app\'s grants after you opened the editor. It now shows the current grants; your edit was not saved.';
+            ge.statusIsError = true;
+        },
+
+        async saveGrantsText() {
+            const ge = this.grantsEditor;
+            if (ge.busy) return;
+            const review = this.grantsReviewIsCurrent ? ge.review : await this.reviewGrants();
+            if (!review) return;
+            if ((review.takenOffline || []).length) {
+                const names = review.takenOffline.map((n) => '\'' + this.reviewLabel(n) + '\'').join(', ');
+                const ok = await this.askConfirm('Saving this takes ' + names + ' offline for visitors until you approve ' +
+                    (review.takenOffline.length === 1 ? 'it' : 'them') + ' again.', 'Take offline and save', false);
+                if (!ok) return;
+            }
+            const grants = this.parseGrantsText();
+            if (!grants) return;
+            ge.busy = true;
+            const r = await send('PUT', '/v1/note/app/grants', { blockId: this.blockId, grants, expectedVersions: ge.versions });
+            ge.busy = false;
+            if (r.status === 409) {
+                await this.grantsChangedUnderneath();
+                return;
+            }
+            if (!r.ok) {
+                ge.errors = Array.isArray(r.data.errors) && r.data.errors.length ? r.data.errors : [{ path: '', message: describeError(r) }];
+                ge.status = 'Not saved.';
+                ge.statusIsError = true;
+                return;
+            }
+            // The editor now matches what was saved, so the reload replaces it with
+            // the stored form of the grants.
+            ge.errors = [];
+            ge.savedText = ge.text;
+            await this.reload();
+            const parts = ['Grants saved.'];
+            if ((r.data.takenOffline || []).length) {
+                parts.push(r.data.takenOffline.map((n) => this.reviewLabel(n)).join(', ') + ' is offline for visitors until you approve it again.');
+            }
+            if ((r.data.removed || []).length) parts.push('Removed grants keep their entries: they are still notes.');
+            ge.status = parts.join(' ');
+            ge.statusIsError = false;
+        },
+
+        changeText(change) {
+            return {
+                added: 'New, pending approval',
+                widened: 'Widened: pending approval',
+                narrowed: 'Narrowed: keeps its state',
+                neutral: 'Label only: keeps its state',
+                unchanged: 'Unchanged',
+                removed: 'Removed',
+            }[change] || change;
+        },
+
         // ---- Narrowing: every control is one versioned save -------------------
 
         isCollection(g) { return g.kind === 'collection'; },
@@ -310,6 +553,55 @@ export function blockApp(blockSource, cfg) {
                 // A collection's fields are objects; a query's are projected names.
                 c.fields = c.fields.filter((x) => (typeof x === 'string' ? x : x.name) !== name);
             }, 'Removed \'' + name + '\' from \'' + g.label + '\'.');
+        },
+
+        // ---- Widening: saved as pending, live once approved --------------------
+
+        /** The permissions the grant does not have yet. */
+        missingPermissions(g) { return PERMISSION_ORDER.filter((p) => !this.permits(g, p)); },
+
+        /** Ask first when saving would take an enabled grant offline. */
+        confirmOffline(g) {
+            if (g.state !== 'enabled') return Promise.resolve(true);
+            return this.askConfirm('Saving this takes \'' + g.label + '\' offline for visitors until you approve it again.', 'Take offline and save', false);
+        },
+
+        async addField(g) {
+            const f = this.widen[g.name];
+            const name = f.name.trim();
+            if (!name) {
+                this.say('Enter a name for the new field.', true);
+                return;
+            }
+            const field = { name, type: f.type };
+            if (f.required) field.required = true;
+            if (f.private) field.private = true;
+            if ((f.type === 'string' || f.type === 'text') && String(f.maxLength).trim() !== '') field.maxLength = Number(f.maxLength);
+            if (f.type === 'enum') field.options = f.options.split(',').map((o) => o.trim()).filter(Boolean);
+            if (f.type === 'number') {
+                if (String(f.min).trim() !== '') field.min = Number(f.min);
+                if (String(f.max).trim() !== '') field.max = Number(f.max);
+            }
+            if (!(await this.confirmOffline(g))) return;
+            const ok = await this.saveGrants((grants) => {
+                grants.find((x) => x.name === g.name).config.fields.push(field);
+            }, 'Added \'' + name + '\' to \'' + g.label + '\'. Approve it to turn the new field on.');
+            if (ok) this.widen[g.name] = blankFieldForm();
+        },
+
+        async raiseLimit(g) {
+            const key = this.limitKey(g);
+            const have = g.config[key];
+            const want = Number(this.widen[g.name].limit);
+            if (!Number.isInteger(want) || want <= have) {
+                this.say('Enter a whole number above the current limit of ' + have + '. To lower it, use Narrow this grant.', true);
+                return;
+            }
+            if (!(await this.confirmOffline(g))) return;
+            const ok = await this.saveGrants((grants) => {
+                grants.find((x) => x.name === g.name).config[key] = want;
+            }, 'Limit raised to ' + want + '. Approve it to turn the new limit on.');
+            if (ok) this.widen[g.name] = blankFieldForm();
         },
 
         async lowerLimit(g) {
@@ -436,8 +728,8 @@ export function blockApp(blockSource, cfg) {
         },
 
         /** The app's one destructive-confirmation dialog, resolved true on accept. */
-        askConfirm(text, confirmLabel, destructive = true) {
-            return askToConfirm(text, { confirmLabel, destructive, opener: focusedElement() });
+        askConfirm(text, confirmLabel, destructive = true, fallbackFocus = null) {
+            return askToConfirm(text, { confirmLabel, destructive, opener: focusedElement(), fallbackFocus });
         },
 
         // ---- Approve ----------------------------------------------------------
@@ -454,18 +746,27 @@ export function blockApp(blockSource, cfg) {
             return 'Checked: ' + total + (total === 1 ? ' problem' : ' problems') + ' (reported by the draft preview, which the app\'s own code could influence).';
         },
 
+        /** True when the draft is not what visitors run, so publishing alone is a change. */
+        get hasCodeToPublish() {
+            return !!this.view && (!this.hasPublished || this.view.draftDiffersFromPublished);
+        },
+
+        get approveConfirmLabel() {
+            return this.selectedGrants.length ? 'Approve' : 'Publish code only';
+        },
+
         get approveBlockedBy() {
             const v = this.view;
             if (!v) return '';
             if (v.lint.errors.length) return 'The draft has errors that block publishing.';
-            if (!this.selectedGrants.length) return 'Choose at least one grant to approve.';
+            if (!this.selectedGrants.length && !this.hasCodeToPublish) return 'Choose at least one grant to approve.';
             if (v.check && v.check.structural > 0 && !this.approve.ack) return 'Tick "Publish anyway" to publish code with known accessibility problems.';
             return '';
         },
 
         async openApprove({ names = null, opener = null } = {}) {
             await this._ready;
-            await this.reload();
+            await this.reload(false, true);
             const a = this.approve;
             a.opener = opener || focusedElement();
             a.error = '';
@@ -474,15 +775,68 @@ export function blockApp(blockSource, cfg) {
             a.share = false;
             a.samples = {};
             const selected = {};
+            // Publishing new code leaves every grant approved for the old code waiting,
+            // so a code change selects the enabled grants too: leaving one out would
+            // take it offline.
+            const codeChanges = this.hasPublished && this.view.draftDiffersFromPublished;
             for (const g of this.view.grants) {
                 const want = names
                     ? names.includes(g.name)
-                    : (g.state === 'pending' || (g.state === 'enabled' && !g.approvedForPublished));
+                    : (g.state === 'pending' || (g.state === 'enabled' && (!g.approvedForPublished || codeChanges)));
                 selected[g.name] = want;
             }
             a.selected = selected;
+            this.buildDiff();
             a.open = true;
             this.loadSamples();
+        },
+
+        /**
+         * After a code change the dialog opens on the diff of the draft against what
+         * visitors run now, and only then lists the grants it would re-enable.
+         */
+        buildDiff() {
+            const a = this.approve;
+            a.step = 'grants';
+            a.diff = [];
+            a.diffStats = null;
+            a.metaChanges = [];
+            const pub = this.publishedCode;
+            if (!this.hasPublished || !pub || !this.view.draftDiffersFromPublished) return;
+            const ops = diffLines(pub.html, this.view.html);
+            const added = ops.filter((o) => o.type === 'add').length;
+            const removed = ops.filter((o) => o.type === 'del').length;
+            if (pub.title !== this.view.title) a.metaChanges.push('The title changes from \'' + pub.title + '\' to \'' + this.view.title + '\'.');
+            if (pub.lang !== this.view.lang) a.metaChanges.push('The language changes from ' + pub.lang + ' to ' + this.view.lang + '.');
+            if (!added && !removed && !a.metaChanges.length) return;
+            const folded = foldUnchanged(ops, 3);
+            a.diff = folded.slice(0, MAX_DIFF_ROWS);
+            a.diffHidden = Math.max(0, folded.length - MAX_DIFF_ROWS);
+            a.diffStats = { added, removed };
+            a.step = 'diff';
+        },
+
+        diffMarker(op) {
+            if (op.type === 'add') return 'Added line ' + op.newLine + ': ';
+            if (op.type === 'del') return 'Removed line ' + op.oldLine + ': ';
+            return '';
+        },
+
+        get diffSummary() {
+            const st = this.approve.diffStats;
+            if (!st) return '';
+            const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+            return plural(st.added, 'line') + ' added, ' + plural(st.removed, 'line') + ' removed.';
+        },
+
+        continueToGrants() {
+            this.approve.step = 'grants';
+            setTimeout(() => document.querySelector('#note-app-approve-' + this.blockId + ' [data-approve-heading]')?.focus(), 0);
+        },
+
+        backToDiff() {
+            this.approve.step = 'diff';
+            setTimeout(() => document.querySelector('#note-app-approve-' + this.blockId + ' [data-approve-heading]')?.focus(), 0);
         },
 
         async loadSamples() {
@@ -556,6 +910,7 @@ export function blockApp(blockSource, cfg) {
                 // dialog was opened from, and focus parked on a hidden control is lost.
                 const opener = this.closeApprove(false);
                 await this.reload();
+                this.restartLive();
                 this.returnFocus(opener);
                 this.say(r.data.shared
                     ? 'Approved and shared. The app is live at the link.'
