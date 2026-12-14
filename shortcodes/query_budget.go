@@ -246,6 +246,9 @@ func cloneQueryResult(r *QueryResult) *QueryResult {
 	if r.Rows != nil {
 		cp.Rows = append([]map[string]any(nil), r.Rows...)
 	}
+	if r.Columns != nil {
+		cp.Columns = append([]string(nil), r.Columns...)
+	}
 	if r.Groups != nil {
 		cp.Groups = make([]QueryResultGroup, len(r.Groups))
 		for i := range r.Groups {
