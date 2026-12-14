@@ -24,7 +24,9 @@ plugin directory by hand.
 - a full commit id: pinned, never offered an update.
 
 The URL scheme must be one the server allows (`PLUGIN_GIT_SCHEMES`, https only
-by default) and the URL may not contain credentials. Administrator only.
+by default) and the URL may not contain credentials. For a private repository
+over https, the server operator sets a token for its host in
+`PLUGIN_GIT_TOKENS`; the URL stays plain. Administrator only.
 
 # Example
 

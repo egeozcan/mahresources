@@ -23,15 +23,58 @@ the page says so).
 
 Every invocation:
 
-- runs with the parent environment minus every `GIT_*` variable, plus
-  `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`, so no host
-  `insteadOf` rule or credential helper can redirect or authenticate a fetch.
+- runs with the parent environment minus every `GIT_*` variable (compared
+  case-insensitively, for Windows) and `SSH_ASKPASS` (git runs it for
+  credentials even with prompts off), plus `GIT_CONFIG_NOSYSTEM=1` and
+  `GIT_CONFIG_GLOBAL=/dev/null`, so no host `insteadOf` rule or credential
+  helper can redirect or authenticate a fetch.
   `TestFetchIgnoresHostGitConfig` plants a global `insteadOf` and checks the
-  fetch is not redirected;
+  fetch is not redirected. `HOME` and `XDG_CONFIG_HOME` point at a new empty
+  directory per call: git before 2.32 reads `~/.gitconfig` despite
+  `GIT_CONFIG_GLOBAL`, and libcurl reads `~/.netrc`
+  (`TestTheAccountsNetrcIsIgnored`); `NETRC`, a netrc path libcurl 8.16+
+  reads, is dropped. ssh finds `~/.ssh` through the password database, not
+  `$HOME`, so ssh keys keep working, and `GIT_SSH_COMMAND` hands ssh the
+  server's own `HOME` and `XDG_CONFIG_HOME` back (or unsets the latter) for
+  an `ssh_config` that names them (`TestSSHGetsTheServersOwnHome`). That
+  prefix hides `ssh` from git's variant detection, which would then fall back
+  to the "simple" variant and refuse a port for a wrapper without `-G`, so
+  `GIT_SSH_VARIANT=ssh` is set (`TestSSHWithAnExplicitPortReachesSSH`);
 - sets `GIT_ALLOW_PROTOCOL` to the operator's schemes. Git applies it to every
   transport it opens, including redirects and submodule URLs, so the
   allowlist does not rest on `ValidateURL` alone;
 - sets `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes`: nothing prompts;
+- when the URL is `https://` on a host with a `PLUGIN_GIT_TOKENS` entry
+  (`forURL`; `:443` and case normalized), passes that one token, and no other,
+  as `-c credential.https://<host>.helper=<shell function>` (and for
+  `<host>:443` too, for older git that compares hosts literally). In a fetch
+  only the `fetch` step gets it; `init`, `checkout` and `rev-parse` do not
+  (`TestFetchFromAPrivateRepositoryWithAToken` records it per call). A call for any
+  other URL holds no token, so a redirect from another host into a token host
+  is not answered (`TestARedirectIntoATokenHostGetsNoToken`,
+  `TestEachCallCarriesOnlyItsOwnHostsToken`). The function answers
+  `get` with `$MAH_PLUGIN_GIT_USER_<i>` / `$MAH_PLUGIN_GIT_TOKEN_<i>`, which
+  are set only in git's environment (any inherited `MAH_PLUGIN_GIT_*` is
+  dropped first), so the token is never in a process's argv
+  (`TestTokenIsNeverInGitArguments`). Git asks a helper only after a 401 and
+  matches `credential.<url>` against the server it is talking to, so the token
+  goes only to its host over https: `TestATokenIsOnlyGivenToItsOwnHost`,
+  `TestATokenDoesNotFollowARedirectToAnotherHost` and
+  `TestATokenIsNeverSentOverPlainHTTP` run git against a local `git
+  http-backend` behind Basic auth, and each fails if the helper is left
+  unscoped. Also per token host: `http.https://<host>.followRedirects=false`,
+  because git does follow a redirect issued after authentication and only
+  libcurl decides whether the credentials go along (the redirect test fails
+  without it, before and after auth). An empty `credential.helper` comes first
+  and clears earlier helpers, since git before 2.32 ignores
+  `GIT_CONFIG_GLOBAL` and would hand a working token to a `store` helper in
+  `~/.gitconfig`. The environment filter compares names case-insensitively
+  (Windows). A call that carries a token also drops `SHELLOPTS`, `BASHOPTS`,
+  `BASH_ENV`, `ENV` and `PS4`, so the helper cannot be made to trace its token
+  to stderr (a tokenless call keeps them, for ssh wrappers). Stderr has the
+  token, raw and as a Basic authorization value, replaced (including a copy
+  cut off at the 8 KiB stderr cap) before it becomes an error, which is stored in `last_error`. `http.<url>.extraHeader` was rejected: it is sent before any
+  challenge. `Credential` prints without its token;
 - passes `core.hooksPath=/dev/null`, `submodule.recurse=false`,
   `fetch.recurseSubmodules=false`, `transfer.fsckObjects=true`;
 - puts `--` before the URL, and `ValidateURL` refuses a leading `-`, `::`

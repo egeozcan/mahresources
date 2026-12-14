@@ -179,11 +179,11 @@ func (s *pluginSourceService) beginUpdate(name string) (func(), error) {
 	}, nil
 }
 
-func newPluginSourceService(root string, schemes []string) *pluginSourceService {
+func newPluginSourceService(root string, schemes []string, creds []plugingit.Credential) *pluginSourceService {
 	if len(schemes) == 0 {
 		schemes = []string{"https"}
 	}
-	return &pluginSourceService{root: root, git: plugingit.New(schemes)}
+	return &pluginSourceService{root: root, git: plugingit.New(schemes).WithCredentials(creds)}
 }
 
 func (s *pluginSourceService) stagingRoot() string  { return filepath.Join(s.root, pluginStagingDir) }

@@ -30,6 +30,7 @@ import (
 	"mahresources/jobs"
 	"mahresources/models"
 	"mahresources/plugin_system"
+	"mahresources/plugingit"
 	"mahresources/search"
 	"mahresources/storage"
 )
@@ -126,6 +127,9 @@ type MahresourcesConfig struct {
 	// PluginGitSchemes are the URL schemes plugins may be installed from with
 	// git (default: https only).
 	PluginGitSchemes []string
+	// PluginGitCredentials are access tokens for private repositories, each
+	// offered only to https://<host> when that server asks for credentials.
+	PluginGitCredentials []plugingit.Credential
 	// PluginUpdateInterval is how often git-installed plugins are checked for a
 	// newer version. Zero turns the background check off.
 	PluginUpdateInterval time.Duration
@@ -338,6 +342,9 @@ type MahresourcesInputConfig struct {
 	// PluginGitSchemes are the URL schemes plugins may be installed from with
 	// git (default: https only).
 	PluginGitSchemes []string
+	// PluginGitCredentials are access tokens for private repositories, each
+	// offered only to https://<host> when that server asks for credentials.
+	PluginGitCredentials []plugingit.Credential
 	// PluginUpdateInterval is how often git-installed plugins are checked for a
 	// newer version. Zero turns the background check off.
 	PluginUpdateInterval time.Duration
@@ -1142,7 +1149,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 			log.Printf("[plugin] WARNING: failed to initialize plugin system: %v", pmErr)
 		} else {
 			ctx.pluginManager = pm
-			ctx.pluginSources = newPluginSourceService(pluginPath, config.PluginGitSchemes)
+			ctx.pluginSources = newPluginSourceService(pluginPath, config.PluginGitSchemes, config.PluginGitCredentials)
 			if discovered := pm.DiscoveredPlugins(); len(discovered) > 0 {
 				log.Printf("[plugin] Discovered %d plugin(s)", len(discovered))
 				for _, p := range discovered {
@@ -1963,6 +1970,7 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 		PluginPath:                   cfg.PluginPath,
 		PluginsDisabled:              cfg.PluginsDisabled,
 		PluginGitSchemes:             cfg.PluginGitSchemes,
+		PluginGitCredentials:         cfg.PluginGitCredentials,
 		PluginUpdateInterval:         cfg.PluginUpdateInterval,
 		HashWorkerEnabled:            cfg.HashWorkerEnabled,
 		HashWorkerCount:              cfg.HashWorkerCount,

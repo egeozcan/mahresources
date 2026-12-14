@@ -14,6 +14,7 @@ Lua-based plugins extend Mahresources with custom actions, hooks, pages, JSON AP
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Directory to scan for plugin subdirectories |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable the plugin system entirely |
 | `-plugin-git-schemes` | `PLUGIN_GIT_SCHEMES` | `https` | URL schemes plugins may be installed from with git: any of `https`, `ssh`, `http`, `git`, `file` |
+| (none, environment only) | `PLUGIN_GIT_TOKENS` | (none) | Access tokens for private repositories over `https`: comma-separated `host=token` or `host=user:token` entries. See [Private repositories](#private-repositories) |
 | `-plugin-update-interval` | `PLUGIN_UPDATE_INTERVAL` | `24h` | How often git-installed plugins are checked for a newer version; `0` turns the background check off |
 | `-plugin-schedule-tick` | `PLUGIN_SCHEDULE_TICK` | `30s` | How often the plugin scheduler looks for due work; bounds the resolution of every plugin schedule |
 | `-plugin-command-path` | `PLUGIN_COMMAND_PATH` | startup `PATH` snapshot | Trusted absolute directories searched for declared command executables |
@@ -60,7 +61,24 @@ The branch, tag or commit you give decides what counts as a newer version:
 | a tag that is not a version | that tag | the tag moving to another commit |
 | a full commit id | nothing | never; the plugin is pinned |
 
-Only the URL schemes in `-plugin-git-schemes` are allowed, `https` by default. A URL that contains credentials (`https://user:token@host/...`) is refused, so a token is never stored or shown. The server's fetches ignore the host's git configuration, run no hooks, never fetch submodules, and never prompt, so a repository that needs a password fails. A private repository can be reached over `ssh` once that scheme is allowed, with a key the server's account already has.
+Only the URL schemes in `-plugin-git-schemes` are allowed, `https` by default. A URL that contains credentials (`https://user:token@host/...`) is refused, so a token is never stored or shown. The server's fetches ignore the host's git configuration and `~/.netrc`, run no hooks, never fetch submodules, and never prompt, so a repository that needs a password fails unless a token is configured for its host.
+
+### Private repositories
+
+Give the server an access token for the repository's host in `PLUGIN_GIT_TOKENS`, then install from the plain `https://` URL:
+
+```bash
+PLUGIN_GIT_TOKENS=github.com=github_pat_xxx ./mahresources
+```
+
+- Each entry is `host=token` or `host=user:token`, separated by commas. The host is a host name with an optional port (`git.example.com:8443`), without a scheme or path. `host` and `host:443` are the same host. Without a user name the server sends `x-access-token`, which GitHub accepts with a token. A host that checks the user name needs `host=user:token`.
+- A token is offered only when the repository URL is `https://` on its own host, and only after that server asks for credentials, so public repositories on the same host are still fetched without it. It is never sent over `http`. Git does not follow redirects for any repository, public or private, on a host that has a token, so a repository that was renamed or moved on that host must be installed again from its new URL: disable the plugin, uninstall it without ticking **Also delete its settings and data**, install it from the new URL, and enable it.
+- The token is not stored in the database or shown on the page, and is removed from git's error messages. There is no command-line flag for it, because other users on the machine could read a flag in the process list. The server removes the variable from its own environment after reading it, so the programs it starts do not inherit it.
+- For GitHub, a fine-grained personal access token with read-only **Contents** permission on the plugin repositories is enough. Update checks use the same token, so a token that expires or is revoked makes the checks fail until it is replaced.
+- A malformed entry, an empty token or a host given twice stops the server at startup.
+- With Docker Compose, add `PLUGIN_GIT_TOKENS` to the service's `environment:` list, and recreate the container after changing it.
+
+A private repository can also be reached over `ssh` once that scheme is allowed, with a key the server's account already has. The server's `~/.ssh/known_hosts` must already list the host, because nothing prompts to accept a new host key. The Docker image does not include an ssh client.
 
 ### Updates
 

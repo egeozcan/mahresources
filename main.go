@@ -29,6 +29,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/seed"
 	"mahresources/plugin_system"
+	"mahresources/plugingit"
 	"mahresources/server"
 	"mahresources/server/template_handlers/template_context_providers"
 	"mahresources/storage"
@@ -389,6 +390,16 @@ func main() {
 		return
 	}
 
+	// Env-only, unlike its neighbours: a flag's value shows in the process
+	// list, and a flag defaulting to the variable prints it in -h. Unset once
+	// read, so no child process (ffmpeg, plugin commands) inherits it.
+	pluginGitCredentials, err := plugingit.ParseCredentials(os.Getenv("PLUGIN_GIT_TOKENS"))
+	if err != nil {
+		fail("invalid PLUGIN_GIT_TOKENS: %v", err)
+		return
+	}
+	_ = os.Unsetenv("PLUGIN_GIT_TOKENS")
+
 	// Checked at startup for the same reason: a User-Agent net/http refuses
 	// breaks *every* host fetch, and the runtime setting's own validator does
 	// not see a value that arrived by flag or environment.
@@ -454,6 +465,7 @@ func main() {
 		PluginPath:                   *pluginPath,
 		PluginsDisabled:              *pluginsDisabled,
 		PluginGitSchemes:             strings.Split(*pluginGitSchemes, ","),
+		PluginGitCredentials:         pluginGitCredentials,
 		PluginUpdateInterval:         *pluginUpdateInterval,
 		HashWorkerEnabled:            !*hashWorkerDisabled,
 		HashWorkerCount:              *hashWorkerCount,

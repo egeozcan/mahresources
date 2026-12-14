@@ -12,7 +12,9 @@
 //   - No system or global git configuration is read, so an insteadOf rule or a
 //     credential helper on the host cannot redirect or authenticate a fetch the
 //     operator did not configure here. Hooks are pointed at an empty path.
-//   - Nothing prompts: a repository that needs credentials fails.
+//   - Nothing prompts. A repository that needs credentials fails unless the
+//     operator configured a token for its host (WithCredentials), which is
+//     offered only over https and only to that host.
 //   - Submodules are never fetched.
 package plugingit
 
@@ -60,6 +62,10 @@ var ErrGitUnavailable = errors.New("git is not installed on the server")
 type Client struct {
 	bin     string
 	schemes []string
+	creds   []Credential
+	// extraConfig is appended to the -c options; tests use it to trust a
+	// local HTTPS server's certificate.
+	extraConfig []string
 }
 
 // New builds a client that may reach only the given URL schemes. Unknown
@@ -197,26 +203,69 @@ var shaGrammar = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 func IsFullSHA(ref string) bool { return shaGrammar.MatchString(ref) }
 
 // env is the environment every git process runs with: the parent's, minus any
-// GIT_* variable that could redirect it, plus the restrictions.
-func (c *Client) env() []string {
+// GIT_* variable that could redirect it, plus the restrictions. HOME and
+// XDG_CONFIG_HOME point at home, an empty directory, so neither a ~/.gitconfig
+// (which git before 2.32 reads despite GIT_CONFIG_GLOBAL) nor a ~/.netrc can
+// configure or authenticate a fetch; ssh finds ~/.ssh through the password
+// database, not $HOME, so keys keep working, and gets the original HOME and
+// XDG_CONFIG_HOME back for an ssh_config that names them. NETRC (a netrc path
+// libcurl 8.16+ reads) is dropped too. SSH_ASKPASS is dropped because
+// git runs it for credentials even with GIT_TERMINAL_PROMPT=0. A call that
+// carries a token also drops the shell settings that could make its helper
+// trace the token to stderr. Names compare case-insensitively: Windows
+// environment names are.
+func (c *Client) env(home string) []string {
 	var out []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "GIT_") {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name)
+		if strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "MAH_PLUGIN_GIT_") ||
+			name == "HOME" || name == "XDG_CONFIG_HOME" || name == "SSH_ASKPASS" || name == "NETRC" ||
+			(len(c.creds) > 0 && droppedShellVars[name]) {
 			continue
 		}
 		out = append(out, kv)
 	}
+	out = append(out, c.credentialEnv()...)
 	return append(out,
+		"HOME="+home,
+		"XDG_CONFIG_HOME="+home,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL="+strings.Join(c.schemes, ":"),
-		"GIT_SSH_COMMAND=ssh -o BatchMode=yes",
+		"GIT_SSH_COMMAND="+sshCommand(),
+		"GIT_SSH_VARIANT=ssh",
 		"LC_ALL=C",
 	)
 }
 
-// baseArgs are the -c options that precede every subcommand.
+// sshCommand runs ssh without prompts, with the server's own HOME and
+// XDG_CONFIG_HOME (unset if the server had none), which git's environment
+// replaces. The prefix hides "ssh" from git's variant detection, so env sets
+// GIT_SSH_VARIANT=ssh alongside it.
+func sshCommand() string {
+	var prefix string
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME"} {
+		if v, ok := os.LookupEnv(name); ok {
+			prefix += name + "=" + shellQuote(v) + "; export " + name + "; "
+		} else {
+			prefix += "unset " + name + "; "
+		}
+	}
+	return prefix + "ssh -o BatchMode=yes"
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+var droppedShellVars = map[string]bool{"SHELLOPTS": true, "BASHOPTS": true, "BASH_ENV": true, "ENV": true, "PS4": true}
+
+// configArgs are the -c options that precede every subcommand.
+func (c *Client) configArgs() []string {
+	args := append(baseArgs(), c.credentialArgs()...)
+	return append(args, c.extraConfig...)
+}
+
 func baseArgs() []string {
 	return []string{
 		"-c", "core.hooksPath=" + os.DevNull,
@@ -236,6 +285,11 @@ func (c *Client) run(ctx context.Context, dir string, limit int64, args ...strin
 	if err := c.Available(); err != nil {
 		return nil, err
 	}
+	home, err := os.MkdirTemp("", "mah-git-home-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(home)
 	if dir == "" {
 		tmp, err := os.MkdirTemp("", "mah-git-")
 		if err != nil {
@@ -246,10 +300,10 @@ func (c *Client) run(ctx context.Context, dir string, limit int64, args ...strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.bin, append(baseArgs(), args...)...)
+	cmd := exec.CommandContext(ctx, c.bin, append(c.configArgs(), args...)...)
 	cmd.Dir = dir
 	inOwnProcessGroup(cmd)
-	cmd.Env = append(c.env(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
+	cmd.Env = append(c.env(home), "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	cmd.Stdin = nil
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 8 << 10}
@@ -268,7 +322,7 @@ func (c *Client) run(ctx context.Context, dir string, limit int64, args ...strin
 		if msg == "" {
 			msg = waitErr.Error()
 		}
-		return nil, fmt.Errorf("git %s failed: %s", args[0], msg)
+		return nil, fmt.Errorf("git %s failed: %s", args[0], c.redact(msg))
 	}
 	if stdout.over {
 		return nil, fmt.Errorf("git %s produced more output than allowed", args[0])
@@ -330,7 +384,7 @@ func (c *Client) LsRemote(ctx context.Context, repoURL string) (RemoteRefs, erro
 	if err := c.ValidateURL(repoURL); err != nil {
 		return RemoteRefs{}, err
 	}
-	out, err := c.run(ctx, "", maxLsRemoteOut, "ls-remote", "--symref", "--", repoURL, "HEAD", "refs/heads/*", "refs/tags/*")
+	out, err := c.forURL(repoURL).run(ctx, "", maxLsRemoteOut, "ls-remote", "--symref", "--", repoURL, "HEAD", "refs/heads/*", "refs/tags/*")
 	if err != nil {
 		return RemoteRefs{}, err
 	}
@@ -477,6 +531,9 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return "", err
 	}
+	// Only the network step gets the token; init, checkout and rev-parse
+	// never see it.
+	network, local := c.forURL(repoURL), c.forURL("")
 	var want string
 	switch target.Kind {
 	case TrackBranch:
@@ -507,7 +564,11 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 	defer stopWatch(nil)
 	go watchDirSize(watchCtx, dest, MaxFetchBytes, stopWatch)
 	for _, args := range steps {
-		if _, err := c.run(watchCtx, dest, 1<<20, args...); err != nil {
+		step := local
+		if args[0] == "fetch" {
+			step = network
+		}
+		if _, err := step.run(watchCtx, dest, 1<<20, args...); err != nil {
 			if cause := context.Cause(watchCtx); errors.Is(cause, errFetchTooLarge) {
 				return "", cause
 			}
@@ -518,7 +579,7 @@ func (c *Client) Fetch(ctx context.Context, repoURL string, target Target, dest 
 	if size, files := dirSize(dest); size > MaxFetchBytes || files > MaxFetchFiles {
 		return "", errFetchTooLarge
 	}
-	out, err := c.run(ctx, dest, 1<<10, "rev-parse", "HEAD")
+	out, err := local.run(ctx, dest, 1<<10, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
 	}

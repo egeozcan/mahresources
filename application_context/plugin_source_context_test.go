@@ -870,7 +870,7 @@ func TestSavingSettingsDuringAnUpdateIsRefused(t *testing.T) {
 }
 
 func TestRemoveCandidatesLeavesOtherPluginsAlone(t *testing.T) {
-	svc := newPluginSourceService(t.TempDir(), nil)
+	svc := newPluginSourceService(t.TempDir(), nil, nil)
 	sha := strings.Repeat("a", 40)
 	mine := svc.candidateDir("foo", sha)
 	theirs := svc.candidateDir("foo-bar", sha)
@@ -1327,7 +1327,7 @@ func TestManualChecksKeepThePluginUpdateBadgeAfterRestart(t *testing.T) {
 	if _, err := ctx.CheckPluginUpdates(context.Background(), "manualcheck"); err != nil {
 		t.Fatal(err)
 	}
-	ctx.pluginSources = newPluginSourceService(root, []string{"file"})
+	ctx.pluginSources = newPluginSourceService(root, []string{"file"}, nil)
 	stop := ctx.StartPluginUpdateChecker(0)
 	defer stop()
 	if got := ctx.PluginUpdateCount(); got != 1 {
