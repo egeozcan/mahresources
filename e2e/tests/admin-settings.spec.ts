@@ -1,7 +1,7 @@
 import { test, expect } from '../fixtures/base.fixture';
 
 test.describe('/admin/settings', () => {
-  test('renders every registered setting, grouped across 8 sections', async ({ page }) => {
+  test('renders every registered setting inside a task section with a nav link', async ({ page }) => {
     await page.goto('/admin/settings');
     // Level 2, not 1: /admin/settings rendered two <h1>s — partials/title.tpl's
     // "Settings" plus this "Runtime Settings" — and heading navigation reported two
@@ -9,8 +9,16 @@ test.describe('/admin/settings', () => {
     // that was demoted; title.tpl's h1 is every page's, and there is now exactly one.
     await expect(page.getByRole('heading', { name: 'Runtime Settings', level: 2 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
-    const groupCount = await page.locator('section[aria-labelledby^="grp-"]').count();
-    expect(groupCount).toBe(8);
+    // Every runtime row sits in one of the page's task sections, and every
+    // section has exactly one link in the section nav.
+    const outsideSection = await page.locator('[data-testid^="setting-row-"]').evaluateAll(
+      rows => rows.filter(row => !row.closest('[data-settings-section]')).length);
+    expect(outsideSection).toBe(0);
+    const sectionIds = await page.locator('section[data-settings-section]').evaluateAll(
+      sections => sections.map(section => section.id));
+    expect(sectionIds.length).toBeGreaterThanOrEqual(8);
+    const nav = page.getByRole('navigation', { name: 'Settings sections' });
+    for (const id of sectionIds) await expect(nav.locator(`a[href="#${id}"]`)).toHaveCount(1);
 
     // Compared against the registry rather than a literal: the claim is that the
     // page renders one row per registered setting, and a hardcoded number only
@@ -34,8 +42,11 @@ test.describe('/admin/settings', () => {
     await row.locator('#setting-max_upload_size').fill('1048576');
     await row.getByPlaceholder('Reason (optional)').fill('e2e-save');
     await row.getByRole('button', { name: 'Save' }).click();
-    await expect(row.getByText(/Saved — took effect/)).toBeVisible({ timeout: 5000 });
-    await expect(row.getByText('Override')).toBeVisible();
+    // "Saved at <time>. <when it takes effect>": the old "took effect" was wrong
+    // for settings that apply at the next sweep or render.
+    await expect(row.getByText(/Saved at .*On the next upload\./)).toBeVisible({ timeout: 5000 });
+    await expect(row.getByText('Changed from default')).toBeVisible();
+    await expect(row.locator('#setting-max_upload_size')).toHaveValue('1 MB');
 
     // Verify via API
     const listResp = await request.get('/v1/admin/settings');
@@ -47,8 +58,10 @@ test.describe('/admin/settings', () => {
 
     // Reset
     await row.getByRole('button', { name: 'Reset' }).click();
-    await expect(row.getByText(/Reset to boot default/)).toBeVisible({ timeout: 5000 });
-    await expect(row.getByText('Override')).not.toBeVisible();
+    await expect(row.getByText(/Reset to the startup default/)).toBeVisible({ timeout: 5000 });
+    await expect(row.getByText('Changed from default')).not.toBeVisible();
+    // Reset disappears with the override, so focus goes back to the value.
+    await expect(row.locator('#setting-max_upload_size')).toBeFocused();
   });
 
   test('out-of-bounds value shows inline error; nothing persisted', async ({ page, request }) => {
@@ -71,7 +84,7 @@ test.describe('/admin/settings', () => {
 
     // The status region (role=status, aria-live=polite) shows the error
     const status = row.getByRole('status');
-    await expect(status).toContainText(/out of bounds|invalid|error|HTTP 400/i, { timeout: 5000 });
+    await expect(status).toContainText('Out of bounds: allowed 1 KB to 1 TB, or 0 for unlimited.', { timeout: 5000 });
 
     // Nothing persisted — verify via API
     const listResp = await request.get('/v1/admin/settings');
@@ -80,10 +93,12 @@ test.describe('/admin/settings', () => {
     expect(mus.overridden).toBe(false);
   });
 
-  test('boot-only section lists restart-required settings', async ({ page }) => {
+  test('requires-restart section lists restart-required settings and how to change them', async ({ page }) => {
     await page.goto('/admin/settings');
-    await page.getByText('Boot-only settings (require restart to change)').click();
-    await expect(page.getByText('Bind address', { exact: false })).toBeVisible();
-    await expect(page.getByText('File save path', { exact: false })).toBeVisible();
+    const restart = page.locator('#section-restart');
+    await expect(restart.getByRole('heading', { name: 'Requires restart' })).toBeVisible();
+    await expect(restart.getByTestId('boot-row-bind-address')).toContainText('Bind address');
+    await expect(restart.getByTestId('boot-row-bind-address')).toContainText('-bind-address or BIND_ADDRESS');
+    await expect(restart.getByTestId('boot-row-file-save-path')).toContainText('File save path');
   });
 });

@@ -98,7 +98,7 @@ describe('display and bounds', () => {
     expect(displayValue({ type: 'duration' }, 7 * 24 * H)).toBe('7 days');
     expect(displayValue({ type: 'int', unit: 'files at once' }, 4)).toBe('4 files at once');
     expect(displayValue({ type: 'int', unit: 'rows' }, 100000)).toBe('100,000 rows');
-    expect(displayValue({ type: 'string', emptyMeans: 'a browser-like default' }, '')).toBe('empty (a browser-like default)');
+    expect(displayValue({ type: 'string', emptyMeans: 'a browser-like default' }, '')).toBe('empty, so a browser-like default');
     expect(displayValue({ type: 'string' }, '')).toBe('empty');
   });
   test('describeBounds', () => {

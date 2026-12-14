@@ -8,6 +8,28 @@ test.describe('a11y: /admin/settings', () => {
     await checkA11y();
   });
 
+  test('a search with auto-opened details passes axe checks', async ({ page, checkA11y }) => {
+    await page.goto('/admin/settings');
+    await page.locator('#settings-search').fill('403');
+    await expect(page.locator('#row-remote_user_agent details[data-more-detail]')).toHaveAttribute('open', '');
+    await checkA11y();
+  });
+
+  test('the no-results state passes axe checks', async ({ page, checkA11y }) => {
+    await page.goto('/admin/settings');
+    await page.locator('#settings-search').fill('zzqqxx');
+    await expect(page.getByTestId('settings-empty-state')).toBeVisible();
+    await checkA11y();
+  });
+
+  test('the scrolled rail at 1280x600 passes axe checks', async ({ page, checkA11y }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto('/admin/settings');
+    await expect(page.getByTestId('ai-mrql-profile').getByLabel('Provider', { exact: true })).toBeEnabled();
+    await page.mouse.wheel(0, 2500);
+    await checkA11y();
+  });
+
   test('AI settings with advanced controls expanded pass axe checks', async ({ page, checkA11y }) => {
     await page.goto('/admin/settings');
     const ai = page.getByTestId('ai-settings');

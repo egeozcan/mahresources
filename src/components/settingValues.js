@@ -142,7 +142,7 @@ function kindOf(row) {
 export function displayValue(row, value) {
   const kind = kindOf(row);
   if (kind === 'string') {
-    if (value === '' || value == null) return row.emptyMeans ? `empty (${row.emptyMeans})` : 'empty';
+    if (value === '' || value == null) return row.emptyMeans ? `empty, so ${row.emptyMeans}` : 'empty';
     return String(value);
   }
   if (value == null) return '';

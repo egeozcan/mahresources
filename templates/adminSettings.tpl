@@ -37,15 +37,18 @@
         {% for sec in settingsSections %}
         <li x-show="navVisible('{{ sec.ID }}')">
           <a href="#section-{{ sec.ID }}" @click="jump($event, 'section-{{ sec.ID }}')"
-             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">
-            <span>{{ sec.Heading }}</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('{{ sec.ID }}', {{ sec.Rows|length }})">{{ sec.Rows|length }} settings</span><span class="sr-only" x-text="', ' + navCount('{{ sec.ID }}', {{ sec.Rows|length }})"></span>
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             data-nav-label="{{ sec.Heading }}" aria-label="{{ sec.Heading }}, {{ sec.Rows|length }} settings"
+             :aria-label="$el.dataset.navLabel + ', ' + navCount('{{ sec.ID }}', {{ sec.Rows|length }})">
+            <span>{{ sec.Heading }}</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('{{ sec.ID }}', {{ sec.Rows|length }})">{{ sec.Rows|length }} settings</span>
           </a>
         </li>
         {% endfor %}
         <li x-show="navVisible('ai')">
           <a href="#section-ai" @click="jump($event, 'section-ai')"
-             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">
-            <span>AI generation</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('ai', 0) : ''"></span><span class="sr-only" x-text="filtering ? ', ' + navCount('ai', 0) : ''"></span>
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'AI generation' + (filtering ? ', ' + navCount('ai', 0) : '')">
+            <span>AI generation</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('ai', 0) : ''"></span>
           </a>
           <ul class="pl-3 space-y-0.5" x-show="aiReady" style="display:none">
             <li x-show="navVisible('ai-models')"><a href="#ai-models" @click="jump($event, 'ai-models')" class="flex min-h-[1.5rem] items-center rounded px-1 text-stone-700 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Models</a></li>
@@ -56,15 +59,17 @@
         </li>
         <li x-show="navVisible('index-builds')">
           <a href="#section-index-builds" @click="jump($event, 'section-index-builds')"
-             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">
-            <span>Metadata index builds</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('index-builds', 1) : ''"></span><span class="sr-only" x-text="filtering ? ', ' + navCount('index-builds', 1) : ''"></span>
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'Metadata index builds' + (filtering ? ', ' + navCount('index-builds', 1) : '')">
+            <span>Metadata index builds</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('index-builds', 1) : ''"></span>
           </a>
         </li>
         {% if bootOnly %}
         <li x-show="navVisible('restart')">
           <a href="#section-restart" @click="jump($event, 'section-restart')"
-             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">
-            <span>Requires restart</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('restart', {{ bootOnly|length }})">{{ bootOnly|length }} settings</span><span class="sr-only" x-text="', ' + navCount('restart', {{ bootOnly|length }})"></span>
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'Requires restart, ' + navCount('restart', {{ bootOnly|length }})" aria-label="Requires restart, {{ bootOnly|length }} settings">
+            <span>Requires restart</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('restart', {{ bootOnly|length }})">{{ bootOnly|length }} settings</span>
           </a>
         </li>
         {% endif %}
@@ -156,7 +161,7 @@
             <span x-show="overridden" style="display:none">Current: <span x-text="currentText"></span> · Default (set at startup): <span x-text="defaultText"></span><span x-show="changedAgo"> · changed <span x-text="changedAgo"></span></span></span>
             <span x-show="boundsText"> · Allowed: <span x-text="boundsText"></span></span>
             {% if row.Format == "bytes" %}<span> · 1 KB = 1024 bytes here</span>{% endif %}
-            {% if row.EmptyMeans %}<span> · Empty = {{ row.EmptyMeans }}</span>{% endif %}
+            {% if row.EmptyMeans %}<span x-show="current !== ''"> · Empty = {{ row.EmptyMeans }}</span>{% endif %}
             <span x-show="echo" class="block text-stone-800" x-text="echo"></span>
           </p>
           <div class="text-xs mt-1 min-h-[1.25rem]" role="status" aria-live="polite">
