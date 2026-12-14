@@ -260,6 +260,14 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
 
 // Indices of the key-axis labels to draw: all when they fit, otherwise evenly
 // spaced, never more than MAX_KEY_LABELS, always including the first and last.
+// Whether the query text has a HAVING clause. String literals are blanked
+// first so `name ~ "having"` does not count; MRQL strings are double-quoted
+// with backslash escapes.
+export function queryHasHaving(query) {
+  const bare = String(query || '').replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return /\bHAVING\b/i.test(bare);
+}
+
 export function thinIndices(n, plotWidth, spacing) {
   if (n <= 1) return n === 1 ? [0] : [];
   const band = plotWidth / n;
@@ -481,7 +489,7 @@ export function mrqlChart() {
       const r = this.pageResult;
       if (!r || r.mode !== 'aggregated' || !r.columnInfo) return;
       const query = (this.executedQuery && this.executedQuery.query) || '';
-      this.model = buildChartModel(r, this.measureName || undefined, { hasHaving: /\bHAVING\b/i.test(query) });
+      this.model = buildChartModel(r, this.measureName || undefined, { hasHaving: queryHasHaving(query) });
       if (this.model.type !== 'none') this.measureName = this.model.measure;
       this.activeIndex = -1;
       this.tooltipOpen = false;

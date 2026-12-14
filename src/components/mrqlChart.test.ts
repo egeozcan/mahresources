@@ -9,6 +9,7 @@ import {
   niceTicks,
   renderChartSVG,
   thinIndices,
+  queryHasHaving,
 } from './mrqlChart.js';
 
 const MB = 1048576;
@@ -534,5 +535,23 @@ describe('chart palette contrast', () => {
     expect(dark.bg).not.toBe(light.bg);
     expect(lum(dark.bg)).toBeLessThan(0.1);
     expect(lum(light.bg)).toBeGreaterThan(0.9);
+  });
+});
+
+describe('queryHasHaving', () => {
+  it('finds the HAVING clause, in any case', () => {
+    expect(queryHasHaving('type = resource GROUP BY contentType COUNT() HAVING COUNT() > 2')).toBe(true);
+    expect(queryHasHaving('type = resource group by contentType count() having count() > 2')).toBe(true);
+  });
+
+  it('ignores the word inside a string literal, escaped quotes included', () => {
+    expect(queryHasHaving('type = resource AND name ~ "having" GROUP BY contentType COUNT()')).toBe(false);
+    expect(queryHasHaving('type = resource AND name ~ "a \\"having\\" b" GROUP BY contentType COUNT()')).toBe(false);
+    expect(queryHasHaving('name ~ "having" GROUP BY contentType COUNT() HAVING COUNT() > 1')).toBe(true);
+  });
+
+  it('is false for an empty query', () => {
+    expect(queryHasHaving('')).toBe(false);
+    expect(queryHasHaving(undefined)).toBe(false);
   });
 });
