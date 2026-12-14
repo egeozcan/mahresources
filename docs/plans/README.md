@@ -92,6 +92,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-13-quick-tags-ux.md](2026-12-13-quick-tags-ux.md)
 - [2026-12-14-admin-settings-findability.md](2026-12-14-admin-settings-findability.md)
 - [2026-12-14-plugin-git-tokens.md](2026-12-14-plugin-git-tokens.md)
+- [2026-12-14-queries-page-ux.md](2026-12-14-queries-page-ux.md)
 
 ## Archive
 

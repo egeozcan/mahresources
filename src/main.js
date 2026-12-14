@@ -115,6 +115,7 @@ import { massEditModal } from './components/massEdit.js';
 import { cardActionMenu } from './components/cardActionMenu.js';
 import { mentionTextarea } from './components/mentionTextarea.js';
 import { adminExport } from './components/adminExport.js';
+import { savedQueryRunner, syncQueryParams } from './components/savedQueryRunner.js';
 import { mobileNav } from './components/mobileNav.js';
 import { adminImport } from './components/adminImport.js';
 import { adminOverview } from './components/adminOverview.js';
@@ -171,6 +172,8 @@ window.errorMessageFromResponse = errorMessageFromResponse;
 window.generateParamNameForMeta = generateParamNameForMeta;
 window.renderMentions = renderMentions;
 window.getJSONValue = getJSONValue;
+// The query page's run form refreshes queryParams from its inputs on every input event.
+window.syncQueryParams = syncQueryParams;
 window.getJSONOrObjValue = getJSONOrObjValue;
 // Lets a shared form field declare a `parameters` callback over sibling controls.
 window.selectorFormParameters = selectorFormParameters;
@@ -276,6 +279,7 @@ Alpine.data('massEditModal', massEditModal);
 Alpine.data('cardActionMenu', cardActionMenu);
 Alpine.data('mentionTextarea', mentionTextarea);
 Alpine.data('adminExport', adminExport);
+Alpine.data('savedQueryRunner', savedQueryRunner);
 Alpine.data('adminImport', adminImport);
 Alpine.data('adminOverview', adminOverview);
 Alpine.data('aiSettings', aiSettings);

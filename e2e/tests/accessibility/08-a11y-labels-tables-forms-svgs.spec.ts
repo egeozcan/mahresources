@@ -22,25 +22,15 @@ test.describe('Bug 1: Query parameter inputs have accessible names', () => {
     queryWithParamsId = query.ID;
   });
 
-  test('query parameter inputs should have aria-label', async ({ page }) => {
+  test('query parameter inputs have real labels', async ({ page }) => {
     await page.goto(`/query?id=${queryWithParamsId}`);
     await page.waitForLoadState('load');
 
-    // Wait for Alpine.js to render the template x-for loop
-    // The inputs are rendered by Alpine from parsed query params (:searchTerm, :maxResults)
-    // Alpine renders x-for children as siblings of the <template> tag
-    const paramInputs = page.locator('[x-init*="parseQueryParams"] input[type="text"]');
-    await paramInputs.first().waitFor({ state: 'visible', timeout: 5000 });
-    const count = await paramInputs.count();
-
-    // We expect at least 2 parameter inputs (from :searchTerm, :maxResults)
-    expect(count).toBeGreaterThanOrEqual(2);
-
-    // Each input should have an aria-label attribute
-    for (let i = 0; i < count; i++) {
-      const input = paramInputs.nth(i);
-      const ariaLabel = await input.getAttribute('aria-label');
-      expect(ariaLabel, `Query param input ${i} should have aria-label`).toBeTruthy();
+    // The inputs are server-rendered in the run form, one <label for> each.
+    const paramInputs = page.locator('form.query-run-form input[type="text"]');
+    await expect(paramInputs).toHaveCount(2);
+    for (const name of ['searchTerm', 'maxResults']) {
+      await expect(page.getByLabel(name, { exact: true }), `the ${name} input has no label`).toBeVisible();
     }
   });
 

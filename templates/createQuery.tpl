@@ -27,7 +27,7 @@
                     <p>Use <code class="bg-stone-200 px-1 rounded">:paramName</code> for named parameters. When the query runs, each parameter gets an input field. Example:</p>
                     <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">SELECT * FROM resources WHERE name LIKE :search</pre>
                     {% if dbType == "POSTGRES" %}
-                    <p class="mt-1">PostgreSQL type casts (<code class="bg-stone-200 px-1 rounded">::</code>) work normally &mdash; they are handled automatically.</p>
+                    <p class="mt-1">PostgreSQL type casts on columns and literals work, as in <code class="bg-stone-200 px-1 rounded">x::int</code>. A parameter followed directly by a cast, as in <code class="bg-stone-200 px-1 rounded">:id::int</code>, cannot run; write <code class="bg-stone-200 px-1 rounded">CAST(:id AS int)</code> instead.</p>
                     {% endif %}
                 </div>
                 <div>
@@ -144,7 +144,7 @@ ORDER BY resource_count DESC</pre>
             <div x-show="open" x-collapse class="mt-2 text-sm text-stone-600 bg-stone-50 border border-stone-200 rounded-md p-4 space-y-3 font-sans">
                 <div>
                     <h4 class="font-semibold text-stone-700">Overview</h4>
-                    <p>The template is raw HTML rendered below the results table after the query runs. Use it to add custom visualizations, summaries, or actions based on the query results.</p>
+                    <p>The template is raw HTML rendered above the results table after each run. Use it to add custom visualizations, summaries, or actions based on the query results.</p>
                 </div>
                 <div>
                     <h4 class="font-semibold text-stone-700">Accessing results</h4>
@@ -156,7 +156,8 @@ ORDER BY resource_count DESC</pre>
                 </div>
                 <div>
                     <h4 class="font-semibold text-stone-700">Visibility</h4>
-                    <p>The template container is only shown when results are non-empty. It is wrapped in an Alpine.js <code class="bg-stone-200 px-1 rounded">x-if="!error && results && results.length > 0"</code> block.</p>
+                    <p>The template container is only shown when results are non-empty. It is wrapped in an Alpine.js <code class="bg-stone-200 px-1 rounded">x-if="!error && results && results.length > 0"</code> block inside a block that is redrawn after every run, so scripts in the template run again each time.</p>
+                    <p class="mt-1"><code class="bg-stone-200 px-1 rounded">$refs.output</code> is the results box. It already holds the new table when the template renders. The query's parameter names are listed in <code class="bg-stone-200 px-1 rounded">ui.paramNames</code>, and the values sent are in <code class="bg-stone-200 px-1 rounded">queryParams</code>.</p>
                 </div>
                 <div>
                     <h4 class="font-semibold text-stone-700">Examples</h4>

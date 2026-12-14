@@ -50,15 +50,22 @@ WHERE t.name = :tagName
 ORDER BY r.created_at DESC
 ```
 
-Running this Query prompts for a `tagName` value. The UI parses input as JSON, so:
-- Numbers: `123`
-- Strings: `"my value"` (with quotes) or bare text
-- Booleans: `true` / `false`
-- Null: `null`
+Running this Query prompts for a `tagName` value. The page converts each value before sending it, checking these rules in order:
+
+1. A date written `YYYY-MM-DD` (one-digit month and day are accepted) is sent as `YYYY-MM-DD` text. Write two digits for the month and day: the one-digit form is read in the browser's time zone and can come out a day early.
+2. Digits with an optional decimal part (`123`, `0.5`, `007`) become a number. A sign is not accepted, so `-5` stays text.
+3. `true` and `false`, in lower case, become booleans.
+4. `null`, in any case, becomes null.
+5. A value wrapped in double quotes is sent as the text between them, so `"123"` is the text `123`.
+6. Anything else is sent as typed. An empty input sends empty text.
+
+### Where a parameter starts
+
+Every single `:` starts a parameter name, including one inside a string literal or a comment. `::` and `:=` are left as written. A colon followed by a space or symbol, as in `'Re: x'`, makes the run fail, and one followed by digits, as in `'12:30'`, adds a parameter named `30`. To match text that contains a colon, pass it as a parameter value instead of writing it in the SQL.
 
 ### PostgreSQL Type Casts
 
-PostgreSQL `::` casts work normally in saved queries. Write them as usual:
+PostgreSQL `::` casts on columns and literals work:
 
 ```sql
 SELECT meta::jsonb
@@ -66,20 +73,54 @@ FROM resources
 WHERE id = :id
 ```
 
-The query runner escapes casts automatically before named-parameter binding.
+A parameter followed directly by a cast cannot run: `:id::int` fails with an error. Write `CAST(:id AS int)` instead.
+
+## The Queries List
+
+Each card shows the Query's description, its parameter names (the first eight, then "+N more") and the start of its SQL. A **Run** button opens the Query and runs it at once. When the Query takes parameters the button reads **Run…**: it opens the Query with the cursor in the first parameter field and the line "Enter a value for NAME, then press Enter." The button is not shown to accounts that cannot run saved SQL, or for a Query with no SQL.
 
 ## Running Queries
 
 1. Navigate to the Query detail page
 2. Fill in parameter values
-3. Click **Run** (or press Enter in any parameter field)
+3. Click **Run**, or press Enter in any parameter field
+
+The keyboard works without the mouse:
+
+- **Enter** in a parameter field runs the Query.
+- **Ctrl+Enter** (**⌘+Enter** on a Mac) runs it from anywhere in the run form, or with nothing focused.
+- **Escape** while a run is in progress cancels it. The page stops waiting and keeps the previous results; the database may still finish the statement.
+- **Jump to results**, the link after the status line, moves focus to the results table. From the last parameter field after a run: Tab, Tab, Enter.
+
+These keys act only in the run form and when nothing is focused, so Escape still closes dialogs and editors elsewhere on the page.
+
+The status line under the Run button is announced to screen readers. It reads `Running… Press Escape to cancel.` during a run, `Run cancelled.` after Escape, and after a successful run the row count and the round-trip time in seconds (for example `12 rows · 0.08 s`, or `No rows returned · 0.08 s`). It adds `· 1 empty value` (or `N empty values`) when parameter fields were left empty, which often explains an empty result. A failed run shows a **Query failed** alert with the error message.
 
 Results display as a table with JSON formatting for complex fields, collapsible nested objects, clickable URLs, and copy-on-click cells. Results are also available as `window.results` in the browser console.
 
+### Copying and exporting
+
+- **Copy SQL**, above the SQL, copies the Query text.
+- **Copy CSV** and **Export CSV**, above the results table, copy the results or download them as a file named from the Query's name in lower case with hyphens (for example `photo-report.csv`), or `query-ID.csv` when the name has no ASCII letters or digits.
+
+The CSV follows RFC 4180: commas, CRLF line ends, and quotes around any field that holds a comma, a quote or a line break. Objects and arrays are written as JSON, and null as an empty field. A result with no rows gives the header line alone. The file has no byte-order mark and no spreadsheet-formula escaping, as on the MRQL page.
+
+### Values in the page address
+
+After a run that finishes, successfully or not, the page address holds the values, as `p.NAME=value` for each parameter, for example `/query?id=3&p.tagName=photography`. Reloading the page, going Back or opening a bookmark fills the fields again without running the Query. Because the values sit in the address, they also appear in browser history, and in the access log of any proxy that records URLs.
+
+A link that adds `run=1` runs the Query as soon as the page opens when it carries a `p.NAME` value for every parameter. The card's **Run** button is such a link. When a value is missing, the page focuses that field instead and waits.
+
+### Accounts that cannot run saved SQL
+
+When the account cannot run saved SQL, the Query page shows the reason in place of the run form, for example `This account can't run saved SQL: saved SQL queries are not available for group-limited accounts.` The same happens when no read-only connection is configured or, on PostgreSQL with `-auth`, when the read-only role fails the server's check. See [Security](#security).
+
 ## Custom Result Templates
 
-The `template` field accepts HTML with Alpine.js. The `results` variable contains the rows as
+The `template` field accepts HTML with Alpine.js. It renders above the results table after each run that returns rows, and is redrawn on every run, so a `<script>` in it runs again each time. The `results` variable contains the rows as
 objects keyed by column name, which is what these templates have always iterated.
+
+`$refs.output` is the results box and already holds the new table when the template renders. `queryParams` holds the values sent, and `ui.paramNames` lists the Query's parameter names.
 
 Two further variables carry the response exactly as the API sends it: `columns` (the `SELECT` list
 in order) and `rows` (one array of values per row, index-aligned with `columns`). `results` is a

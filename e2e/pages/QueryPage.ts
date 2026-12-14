@@ -111,10 +111,10 @@ export class QueryPage extends BasePage {
 
   async runQuery(id: number): Promise<void> {
     await this.gotoDisplay(id);
-    const runButton = this.page.locator('button:has-text("Run"), input[type="submit"][value="Run"]');
+    const runButton = this.page.getByRole('button', { name: 'Run', exact: true });
     if (await runButton.isVisible()) {
       await runButton.click();
-      await this.page.waitForLoadState('load');
+      await expect(this.page.locator('.query-status')).not.toContainText('Running');
     }
   }
 }

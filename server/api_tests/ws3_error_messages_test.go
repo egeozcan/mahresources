@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 )
@@ -35,10 +36,20 @@ func TestQueryRunner_ReadsTheErrorMessageNotTheBody(t *testing.T) {
 	if !strings.Contains(body, "ws3-broken-query") {
 		t.Fatalf("control failed: /query?id=1 is not the query just created")
 	}
-	if strings.Contains(body, "x.text()") {
+	// The runner moved from an inline x-data literal into a component
+	// (queries page UX pass, 2026-12-14); the page wires it and the component
+	// holds the code.
+	if !strings.Contains(body, `x-data="savedQueryRunner"`) {
+		t.Fatal("the query page no longer wires the savedQueryRunner component")
+	}
+	src, err := os.ReadFile("../../src/components/savedQueryRunner.js")
+	if err != nil {
+		t.Fatalf("read the runner: %v", err)
+	}
+	if strings.Contains(string(src), "x.text()") || strings.Contains(body, "x.text()") {
 		t.Error("the runner should parse the JSON error, not render the raw response body")
 	}
-	if !strings.Contains(body, "errorMessageFromResponse") {
+	if !strings.Contains(string(src), "errorMessageFromResponse") {
 		t.Error("the runner should route failures through the shared message reader")
 	}
 }

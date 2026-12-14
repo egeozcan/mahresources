@@ -95,6 +95,29 @@ func runPostgresReadOnly(db *sqlx.DB, text string, params map[string]any, read f
 	return read(rows)
 }
 
+// SavedSQLUnavailableReason says why this principal cannot run saved SQL, or
+// "" when it can. It checks what RunReadOnlyQuery refuses, in the same order,
+// plus the missing read-only handle; the role verdict comes from the cache
+// savedSQLRefusal already keeps, so it adds no database work on a page view.
+func (ctx *MahresourcesContext) SavedSQLUnavailableReason() string {
+	if ctx.readOnlyDB == nil {
+		return "no read-only connection is configured"
+	}
+	if ctx.isScopedPrincipal() {
+		return ErrSavedSQLScoped.Error()
+	}
+	if err := ctx.savedSQLRefusal(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// CanRunSavedSQL reports whether this principal can run saved SQL; the queries
+// pages offer Run only when it does.
+func (ctx *MahresourcesContext) CanRunSavedSQL() bool {
+	return ctx.SavedSQLUnavailableReason() == ""
+}
+
 func (ctx *MahresourcesContext) RunReadOnlyQueryByName(queryName string, params map[string]any, read func(*sqlx.Rows) error) error {
 	if ctx.isScopedPrincipal() {
 		return ErrSavedSQLScoped
