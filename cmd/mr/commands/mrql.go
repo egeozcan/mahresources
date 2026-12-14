@@ -653,7 +653,7 @@ func aggregatedToTable(order []string, rows []map[string]any) ([]string, [][]str
 	for _, row := range rows {
 		var cells []string
 		for _, col := range columns {
-			cells = append(cells, fmt.Sprintf("%v", row[col]))
+			cells = append(cells, aggregatedCell(row[col]))
 		}
 		tableRows = append(tableRows, cells)
 	}
@@ -665,6 +665,15 @@ func aggregatedToTable(order []string, rows []map[string]any) ([]string, [][]str
 	}
 
 	return headers, tableRows
+}
+
+// aggregatedCell formats one aggregated value. NULL prints as (null), matching
+// the /mrql table, where Go's %v would print <nil>.
+func aggregatedCell(v any) string {
+	if v == nil {
+		return "(null)"
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 // bucketKeyParts formats a bucket's key as "name=value" pairs, ordered by the
