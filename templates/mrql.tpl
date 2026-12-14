@@ -586,6 +586,56 @@
                 {# GROUP BY written in reverse. `pageResult.columns` is the authored order,   #}
                 {# the same list the CSV export has always used. The Object.keys fallback #}
                 {# keeps an older cached response rendering rather than blank.            #}
+                {# The chart above the table (src/components/mrqlChart.js). It sits inside its own   #}
+                {# x-if so it is created and destroyed with the aggregated result, and reads         #}
+                {# pageResult through the scope chain. The table below stays the complete fallback. #}
+                {# Nothing here may use x-if: $refs would be cached empty before it renders.        #}
+                <template x-if="pageResult.mode === 'aggregated' && pageResult.rows && pageResult.rows.length > 0 && pageResult.columnInfo">
+                    <section x-data="mrqlChart" x-show="visible" class="mrql-chart"
+                             :data-chart-theme="darkChart ? 'dark' : null"
+                             aria-label="Result chart" data-testid="mrql-chart">
+                        <p class="mrql-chart__message" data-testid="mrql-chart-message"
+                           x-show="model && model.type === 'none'" x-text="model && model.message"></p>
+                        <div x-show="model && model.type !== 'none'">
+                            <div class="mrql-chart__header">
+                                <h3 class="mrql-chart__heading">Chart</h3>
+                                <div class="mrql-chart__controls">
+                                    <label class="mrql-chart__measure" x-show="model && model.measures && model.measures.length > 1">Measure
+                                        <select x-model="measureName" @change="setMeasure()" data-testid="mrql-chart-measure">
+                                            <template x-for="m in (model && model.measures ? model.measures : [])" :key="m">
+                                                <option :value="m" x-text="m"></option>
+                                            </template>
+                                        </select>
+                                    </label>
+                                    <button type="button" class="mrql-chart__btn" data-testid="mrql-chart-dark"
+                                            :aria-pressed="darkChart ? 'true' : 'false'" @click="toggleDark()">Dark chart</button>
+                                </div>
+                            </div>
+                            <figure class="mrql-chart__figure">
+                                <figcaption data-testid="mrql-chart-caption" x-text="model && model.caption"></figcaption>
+                                <div class="mrql-chart__plot" data-chart-plot>
+                                    <div class="mrql-chart__canvas" @mousemove="pointer($event)" @click="pointer($event)" @mouseleave="leave()">
+                                        <svg x-ignore aria-hidden="true" focusable="false" class="mrql-chart__svg" data-testid="mrql-chart-svg"></svg>
+                                        <div role="group" tabindex="0" aria-roledescription="chart"
+                                             :aria-label="model && model.title" aria-describedby="mrql-chart-help"
+                                             class="mrql-chart__overlay" data-testid="mrql-chart-overlay"
+                                             @keydown="key($event)" @blur="blur()"></div>
+                                        <div class="mrql-chart__tooltip" data-chart-tooltip data-testid="mrql-chart-tooltip"
+                                             x-show="tooltipOpen" :style="{ left: tooltipLeft, top: tooltipTop, transform: tooltipTransform }" x-text="tooltipText"></div>
+                                    </div>
+                                </div>
+                            </figure>
+                            <ul class="mrql-chart__notes" data-testid="mrql-chart-notes" x-show="model && model.notes && model.notes.length > 0">
+                                <template x-for="note in (model && model.notes ? model.notes : [])" :key="note">
+                                    <li x-text="note"></li>
+                                </template>
+                            </ul>
+                            <p id="mrql-chart-help" class="sr-only">Use the arrow keys to move between data points, Home and End to jump to the first and last, and Escape to clear. The table below has every row.</p>
+                            <div role="status" aria-live="polite" class="sr-only" data-testid="mrql-chart-live" x-text="liveText"></div>
+                        </div>
+                    </section>
+                </template>
+
                 <template x-if="pageResult.mode === 'aggregated' && pageResult.rows && pageResult.rows.length > 0">
                     <div class="overflow-x-auto" x-data="{ get cols() { return (pageResult.columns && pageResult.columns.length) ? pageResult.columns : Object.keys(pageResult.rows?.[0] || {}); } }">
                         <table class="min-w-full text-sm font-mono border border-stone-200 rounded-md">
