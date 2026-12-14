@@ -56,3 +56,26 @@ func TestDateBucketsAreUTC_PG(t *testing.T) {
 		}
 	})
 }
+
+func TestStatisticsTranslate_PG(t *testing.T) {
+	for _, s := range statisticsSuites {
+		t.Run(s.name, func(t *testing.T) { s.run(t, setupPostgresStatsDB(t)) })
+	}
+}
+
+func TestBinRealBranchSweep_PG(t *testing.T) {
+	values := append(sweepValues(300, 400, 6), namedBinCases...)
+	runBinRealSweep(t, setupPostgresStatsDB(t), values, sweepWidths)
+}
+
+func TestBinOutOfRangeIsNull_PG(t *testing.T) { runBinOutOfRangeIsNull(t, setupPostgresStatsDB(t)) }
+
+func TestStatisticsEdges_PG(t *testing.T) {
+	for name, fn := range map[string]func(*testing.T, *gorm.DB){
+		"count distinct meta": runStatisticsCountDistinctMeta,
+		"overflow":            runStatisticsOverflow,
+		"order by and nulls":  runStatisticsOrderByAndNulls,
+	} {
+		t.Run(name, func(t *testing.T) { fn(t, setupPostgresStatsDB(t)) })
+	}
+}

@@ -325,7 +325,7 @@ func TestHavingSQLShape(t *testing.T) {
 	}
 
 	tc := &translateContext{db: db, entityType: EntityResource, tableName: "resources"}
-	sqlStr, vals, err := tc.buildHavingClause(q.GroupBy.Having)
+	sqlStr, vals, err := tc.buildHavingClause(q, q.GroupBy.Having)
 	if err != nil {
 		t.Fatalf("buildHavingClause error: %v", err)
 	}
