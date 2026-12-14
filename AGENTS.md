@@ -208,7 +208,7 @@ go test ./...
 make test-go-sharded
 ```
 
-No test in the slow packages calls `t.Parallel`, so `go test ./...` takes as long as `application_context` alone. CI splits every package's tests across three runners with `scripts/go-test-shard.sh <index> <total>`, and the browser E2E project across four with Playwright's `--shard`.
+No test in the slow packages calls `t.Parallel`, so `go test ./...` takes as long as `application_context` alone. CI splits every package's tests across three runners with `scripts/go-test-shard.sh <index> <total>`, and the browser E2E project across six with Playwright's `--shard`.
 
 ### E2E Tests (Playwright)
 

@@ -195,20 +195,25 @@ jobs:
   # have both landed. Widening WCAG_AA_TAGS (docs/deferred-work.md item 4) was
   # sequenced after this job is green, and is the remaining step.
   #
-  # Four runners, each taking a quarter of the spec files (Playwright --shard).
-  # Unsharded, the project took 25-36 min at --workers=2 (2941 tests, ~3000 s of
-  # test time) and was the whole run's critical path.
+  # Six runners (Playwright --shard). Unsharded, the project took 25-36 min at
+  # --workers=2 (~3300 s of test time) and was the whole run's critical path.
+  # Playwright hands each shard an equal count of tests in whole files, in file
+  # order, not an equal amount of time, so shards differ by up to 2x. On the
+  # per-test times of a 4-shard run, the slowest shard's tests take 551 s at 4
+  # shards, 422 s at 5, 360 s at 6, 344 s at 7 and 312 s at 8, and every runner
+  # also spends ~2.5 min on setup and the build. Six is where more runners stop
+  # paying for themselves.
   e2e-browser:
-    name: E2E browser (default project, ${{ matrix.shard }}/4)
+    name: E2E browser (default project, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    # A quarter of the 25-36 min the unsharded job took, with room to spare. A
-    # ceiling set too tight makes a slow run read as a regression; this one is
-    # loose enough that a timeout here means something is actually wrong.
+    # A shard takes ~9 min. A ceiling set too tight makes a slow run read as a
+    # regression; this one is loose enough that a timeout here means something
+    # is actually wrong.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
 
@@ -272,7 +277,7 @@ jobs:
       # than edited, so local runs stay byte-identical to today.
       - name: Run the default project
         working-directory: e2e
-        run: node scripts/run-tests.js test --project=default --workers=2 --retries=2 --shard=${{ matrix.shard }}/4
+        run: node scripts/run-tests.js test --project=default --workers=2 --retries=2 --shard=${{ matrix.shard }}/6
 
       # A flake passes on retry, so CI stays green and -- because the upload below
       # was `if: failure()` -- kept no artifact either: a genuine intermittent
@@ -285,7 +290,7 @@ jobs:
         id: flakes-default
         if: always()
         working-directory: e2e
-        run: node scripts/report-flakes.js test-results/results.json "default project ${{ matrix.shard }}/4"
+        run: node scripts/report-flakes.js test-results/results.json "default project ${{ matrix.shard }}/6"
 
       - name: Upload Playwright report
         if: failure() || steps.flakes-default.outputs.flaky == 'true'
