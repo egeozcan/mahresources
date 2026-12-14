@@ -344,7 +344,7 @@ func TestRenderSlot_MaxWaitWithNilRequestContext(t *testing.T) {
 	pm, L := maxWaitPlugins(t, `{ max_wait = 0.01 }`)
 	holdVMLock(t, pm, L)
 
-	//nolint:staticcheck // RenderSlot documents nil as "no request".
+	//lint:ignore SA1012 RenderSlot documents nil as "no request", and this test covers it
 	out := pm.RenderSlot(nil, "page_bottom", map[string]any{}, nil)
 	if out != "<b>bravo</b>" {
 		t.Fatalf("got %q, want only bravo's injection", out)
