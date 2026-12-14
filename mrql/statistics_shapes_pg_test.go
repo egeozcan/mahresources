@@ -37,3 +37,7 @@ func TestStatisticsShapes_PG(t *testing.T) {
 func TestSumIntegerColumnIsInt64_PG(t *testing.T) {
 	runSumIntegerColumnIsInt64(t, setupPostgresStatsDB(t))
 }
+
+func TestSumAvgMetaFollowNumericRule_PG(t *testing.T) {
+	runSumAvgMetaFollowNumericRule(t, setupPostgresStatsDB(t))
+}

@@ -108,15 +108,22 @@ func (tc *translateContext) numericArg(f *FieldExpr) (string, bool) {
 		}
 	}
 	if strings.HasPrefix(name, "meta.") {
-		segments := metaSubpathSegments(name)
-		if tc.isPostgres() {
-			inner := pgMetaNumericExpr(tc.tableName, segments)
-			return fmt.Sprintf("CASE WHEN abs(%[1]s) < %[2]s THEN %[1]s END", inner, metaAbsLimit), false
-		}
-		return sqliteMetaNumericExpr(tc.tableName, segments), false
+		return tc.numericMetaExpr(metaSubpathSegments(name)), false
 	}
 	if fd, ok := LookupField(tc.entityType, name); ok {
 		return tc.qualifiedColumn(fd.Column), true
 	}
 	return tc.tableName + "." + name, true
+}
+
+// numericMetaExpr is the numeric meta rule for the entity's own meta column:
+// every numeric aggregate (SUM, AVG, MEDIAN, STDDEV, ...), BIN and PERCENT(field)
+// read a meta key through it, so both dialects agree on which values are
+// numbers. Comparisons in WHERE keep their own type-aware extraction.
+func (tc *translateContext) numericMetaExpr(segments []string) string {
+	if tc.isPostgres() {
+		inner := pgMetaNumericExpr(tc.tableName, segments)
+		return fmt.Sprintf("CASE WHEN abs(%[1]s) < %[2]s THEN %[1]s END", inner, metaAbsLimit)
+	}
+	return sqliteMetaNumericExpr(tc.tableName, segments)
 }

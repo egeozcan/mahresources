@@ -47,3 +47,30 @@ func runSumIntegerColumnIsInt64(t *testing.T, db *gorm.DB) {
 func TestSumIntegerColumnIsInt64_SQLite(t *testing.T) {
 	runSumIntegerColumnIsInt64(t, setupTestDB(t))
 }
+
+// runSumAvgMetaFollowNumericRule: SUM and AVG over a meta key read only the
+// values the numeric meta rule accepts (JSON numbers and plain-decimal strings).
+// A non-numeric string, a boolean or "1e3" is NULL, so it adds nothing to the
+// sum and does not count in AVG's denominator, on SQLite as on PostgreSQL.
+func runSumAvgMetaFollowNumericRule(t *testing.T, db *gorm.DB) {
+	want := metaNumericFixtureRows(t, db)
+	var sum float64
+	var n int
+	for _, v := range want {
+		if v != nil {
+			sum += *v
+			n++
+		}
+	}
+	row := runAggregateTypes(t, db, `type = resource SUM(meta.p) AVG(meta.p)`)
+	if got := asFloat(t, row["sum_meta.p"]); got != sum {
+		t.Errorf("sum_meta.p = %v, want %v", got, sum)
+	}
+	if got := asFloat(t, row["avg_meta.p"]); got < sum/float64(n)-1e-9 || got > sum/float64(n)+1e-9 {
+		t.Errorf("avg_meta.p = %v, want %v (%d numeric values)", got, sum/float64(n), n)
+	}
+}
+
+func TestSumAvgMetaFollowNumericRule_SQLite(t *testing.T) {
+	runSumAvgMetaFollowNumericRule(t, setupTestDB(t))
+}

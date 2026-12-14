@@ -1439,11 +1439,6 @@ func (tc *translateContext) metaJsonTextExprOn(alias string, segments []string) 
 	return tc.metaJsonExprOn(alias, segments)
 }
 
-// metaNumericExpr builds a safe numeric cast expression for a meta subpath.
-func (tc *translateContext) metaNumericExpr(segments []string) string {
-	return tc.metaNumericExprOn(tc.tableName, segments)
-}
-
 // metaNumericExprOn builds a safe numeric cast expression using a specific table alias.
 func (tc *translateContext) metaNumericExprOn(alias string, segments []string) string {
 	if tc.isPostgres() {
@@ -2785,7 +2780,7 @@ func (tc *translateContext) resolveAggregateColumn(fieldName string, numericCast
 	if strings.HasPrefix(fieldName, "meta.") {
 		segments := metaSubpathSegments(fieldName)
 		if numericCast {
-			return tc.metaNumericExpr(segments)
+			return tc.numericMetaExpr(segments)
 		}
 		return tc.metaJsonExpr(segments)
 	}
