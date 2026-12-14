@@ -6958,7 +6958,7 @@ progress.export-progress-bar::-moz-progress-bar {
     --chart-fg: #f5f5f4;
     --chart-muted: #d6d3d1;
     --chart-axis: #a8a29e;
-    --chart-grid: #44403c;
+    --chart-grid: #57534e;
     --chart-bar: #60a5fa;
     --chart-bar-active: #bfdbfe;
     --chart-border: #78716c;
@@ -7006,6 +7006,12 @@ progress.export-progress-bar::-moz-progress-bar {
 .mrql-chart__btn[aria-pressed="true"] {
     background: var(--chart-fg);
     color: var(--chart-bg);
+}
+
+/* A visible on-state beside the inverted colours; the empty alt text keeps the
+   accessible name "Dark chart" (the state is announced via aria-pressed). */
+.mrql-chart__btn[aria-pressed="true"]::before {
+    content: "\2713\00a0" / "";
 }
 
 .mrql-chart__btn:focus-visible,
