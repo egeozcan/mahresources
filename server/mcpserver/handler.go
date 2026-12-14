@@ -44,6 +44,9 @@ type Options struct {
 	// called per tool call, because the default limit is a runtime setting.
 	// Nil leaves the facts out.
 	MRQL func() MRQLFacts
+	// HumanGated adds operation IDs to the built-in humanGated set. Only tests
+	// set it.
+	HumanGated map[string]bool
 }
 
 // Handler serves POST /mcp.

@@ -124,7 +124,7 @@ func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName str
 		return toolError(err.Error()), false
 	}
 	if effectiveSafety(op, args) != Destructive {
-		return c.execute(op, args), true
+		return c.execute(c.r, op, args), true
 	}
 
 	if err := refuseUnpinnedSelection(op, args); err != nil {
@@ -161,7 +161,14 @@ func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName str
 		if err := c.h.confirmer.redeem(req.Params.RequestState, want); err != nil {
 			return toolError(err.Error()), false
 		}
-		return c.execute(op, args), true
+		// The confirmation just redeemed covers exactly this operation and
+		// argument hash. A human-gated operation runs on a derived request
+		// that carries that fact; c.r itself is never mutated.
+		parent := c.r
+		if c.h.humanGated(op.ID) {
+			parent = c.r.WithContext(auth.WithHumanConfirmation(c.r.Context()))
+		}
+		return c.execute(parent, op, args), true
 	}
 
 	preview := c.preview(op, args)
@@ -409,10 +416,9 @@ func (c *caller) readOnly() *http.Request {
 
 // execute dispatches op and turns the response into a tool result. A
 // read-only operation runs under the read-only mark.
-func (c *caller) execute(op *Operation, args map[string]any) *mcp.CallToolResult {
-	parent := c.r
+func (c *caller) execute(parent *http.Request, op *Operation, args map[string]any) *mcp.CallToolResult {
 	if effectiveSafety(op, args) == ReadOnly {
-		parent = c.readOnly()
+		parent = parent.WithContext(plugin_system.WithModelPreview(parent.Context()))
 	}
 	switch op.Response {
 	case ResponseLink:

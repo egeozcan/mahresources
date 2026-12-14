@@ -1,0 +1,5 @@
+[
+  { "rule": "landmark-one-main", "target": ["html"] },
+  { "rule": "region", "target": ["article"] },
+  { "rule": "heading-order", "target": ["h3"] }
+]

@@ -8,6 +8,7 @@ type contextKey struct{ name string }
 var principalKey = contextKey{"principal"}
 var csrfTokenKey = contextKey{"csrfToken"}
 var authenticationMechanismKey = contextKey{"authenticationMechanism"}
+var humanConfirmedKey = contextKey{"humanConfirmed"}
 
 // AuthenticationMechanism records which credential middleware actually used.
 // Handlers must consume this fact instead of reparsing Authorization headers,
@@ -87,4 +88,25 @@ func DescribeContext(ctx context.Context) map[string]any {
 		"scopeGroupId": scopeGroupID,
 		"superUser":    p.SuperUser,
 	}
+}
+
+// WithHumanConfirmation returns a child context recording that a person
+// approved this exact operation: the MCP server calls it, once, in the
+// confirmed branch of a destructive call, after the sealed confirmation for
+// that operation and argument hash has been redeemed. It is a Go context value,
+// so no HTTP input (header, query, body) can set it. Nothing else may call it;
+// internal/arch pins that.
+func WithHumanConfirmation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, humanConfirmedKey, true)
+}
+
+// HumanConfirmed reports whether the context came from a dispatch a person
+// confirmed through an MCP elicitation. A cookie-session request is a person
+// too, but that is told apart with AuthenticationMechanismFromContext.
+func HumanConfirmed(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(humanConfirmedKey).(bool)
+	return v
 }

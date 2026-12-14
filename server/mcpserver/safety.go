@@ -337,3 +337,15 @@ func ClassifiedOperationIDs() []string {
 	}
 	return ids
 }
+
+// humanGated lists the destructive operations whose confirmed dispatch carries
+// auth.WithHumanConfirmation, so their handlers can tell a call a person
+// approved from any other bearer request. It is deliberately not every
+// destructive operation: an operation joins it only when its handler checks
+// auth.HumanConfirmed. Options.HumanGated extends it for tests.
+var humanGated = map[string]bool{}
+
+// humanGated reports whether op's confirmed dispatch carries the flag.
+func (h *Handler) humanGated(operationID string) bool {
+	return humanGated[operationID] || h.opts.HumanGated[operationID]
+}

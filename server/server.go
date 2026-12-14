@@ -77,6 +77,14 @@ func BuildPrimaryRouter(appContext *application_context.MahresourcesContext, fs 
 	return router
 }
 
+// BuildRequestChain wraps router in the primary server's request middleware:
+// body limits, authentication, CSRF, authorization. CreateServer and the MCP
+// dispatcher both use it, and tests that need the real chain around their own
+// routes call it too.
+func BuildRequestChain(appContext *application_context.MahresourcesContext, router http.Handler) http.Handler {
+	return withRouteBodyLimit(withAuthentication(appContext, withCSRFProtection(appContext, withAuthorization(appContext, withJSONBodyLimit(appContext, router)))))
+}
+
 func CreateServer(appContext *application_context.MahresourcesContext, fs afero.Fs, altFs map[string]string) *http.Server {
 	router := BuildPrimaryRouter(appContext, fs, altFs)
 
@@ -96,7 +104,7 @@ func CreateServer(appContext *application_context.MahresourcesContext, fs afero.
 	// auth is disabled it injects an implicit administrator so behaviour matches
 	// the historical no-auth deployment. CSRF runs after auth (so the session
 	// token is on the context) and before authz; it is a no-op when auth is off.
-	chain := withRouteBodyLimit(withAuthentication(appContext, withCSRFProtection(appContext, withAuthorization(appContext, withJSONBodyLimit(appContext, router)))))
+	chain := BuildRequestChain(appContext, router)
 
 	// The MCP endpoint dispatches every tool call back through chain as the
 	// caller, so it sees exactly the authentication, roles, scope and limits
