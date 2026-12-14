@@ -54,6 +54,7 @@ export function savedQueryRunner() {
             const address = new URLSearchParams(location.search);
             this.paramValues = this.ui.paramNames.map(n => address.get('p.' + n) ?? '');
             syncQueryParams(this);
+            if (address.get('run') === '1') this.$nextTick(() => arrive(this, address));
         },
 
         query() {
@@ -120,6 +121,7 @@ export function savedQueryRunner() {
                 .finally(() => {
                     this.loading = false;
                     this.ui.abort = null;
+                    if (outcome !== 'cancelled') rememberValues(this);
                     if (outcome === 'cancelled') {
                         setStatus(this, 'Run cancelled.', '');
                     } else if (outcome === 'failed') {
@@ -179,6 +181,34 @@ export function savedQueryRunner() {
             if (box) box.focus();
         },
     };
+}
+
+// arrive handles a link with run=1 (a card's Run): with a value for every
+// parameter it runs at once; otherwise it focuses the first input the link
+// left out and says what to do. It runs once per page load.
+function arrive(runner, address) {
+    if (runner.ui.autoRunDone || !runner.ui.canRun) return;
+    runner.ui.autoRunDone = true;
+    const missing = runner.ui.paramNames.findIndex(n => !address.has('p.' + n));
+    if (missing < 0) {
+        const button = runner.ui._root.querySelector('#query-run-button');
+        if (button && (document.activeElement === document.body || document.activeElement === null)) button.focus();
+        runner.query();
+        return;
+    }
+    const input = runner.ui._root.querySelector('#query-param-input-' + missing);
+    if (input) input.focus();
+    setStatus(runner, 'Enter a value for ' + runner.ui.paramNames[missing] + ', then press Enter.', '');
+}
+
+// rememberValues writes the values just run into the page address (p.NAME),
+// so reload, Back and bookmarks reopen them. It drops run=1, so neither ever
+// runs the query again by itself, and keeps any #fragment.
+function rememberValues(runner) {
+    const address = new URLSearchParams();
+    address.set('id', runner.ui.queryId);
+    runner.ui.paramNames.forEach((n, i) => address.append('p.' + n, String(runner.paramValues[i] ?? '')));
+    history.replaceState(history.state, '', location.pathname + '?' + address.toString() + location.hash);
 }
 
 // setStatus sets the spoken status line. Text equal to what it already says is

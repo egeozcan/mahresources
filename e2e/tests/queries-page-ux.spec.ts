@@ -528,3 +528,88 @@ test.describe('Saved query page', () => {
     await checkA11y();
   });
 });
+
+// Parameter values live in the page address, so reload and bookmarks keep
+// them; a card's Run link (run=1) runs on arrival when it can.
+test.describe('Saved query page address', () => {
+  const ids: Record<string, number> = {};
+  const isRun = (url: string) => url.includes('/v1/query/run');
+  const status = (page: Page) => page.locator('.query-status > span').first();
+
+  test.beforeAll(async ({ apiClient }) => {
+    const make = async (key: string, text: string) => {
+      ids[key] = (await apiClient.createQuery({ name: `qux url ${key} ${run}`, text })).ID;
+    };
+    await make('two', 'SELECT :a AS a, :b AS b');
+    await make('zero', 'SELECT 1 AS one');
+    await make('names', 'SELECT :constructor AS a, :__proto__ AS b, :hint AS c');
+  });
+
+  test.afterAll(async ({ apiClient }) => {
+    for (const id of Object.values(ids)) await apiClient.deleteQuery(id).catch(() => {});
+  });
+
+  test('a run writes every value to the address; reload fills them and does not run', async ({ page }) => {
+    await page.goto(`/query?id=${ids.two}#notes`);
+    await page.getByLabel('a', { exact: true }).fill('x y');
+    await page.getByLabel('b', { exact: true }).press('Enter');
+    await expect(status(page)).toHaveText(/^1 row/);
+    const url = new URL(page.url());
+    expect(url.searchParams.get('id')).toBe(String(ids.two));
+    expect(url.searchParams.get('p.a')).toBe('x y');
+    expect(url.searchParams.get('p.b')).toBe('');
+    expect(url.searchParams.has('run')).toBe(false);
+    expect(url.hash).toBe('#notes');
+    let runs = 0;
+    page.on('request', r => { if (isRun(r.url())) runs++; });
+    await page.reload();
+    await expect(page.getByLabel('a', { exact: true })).toHaveValue('x y');
+    await expect(status(page)).toHaveText('Not run yet.');
+    expect(runs).toBe(0);
+  });
+
+  test('a run=1 link with every value runs on arrival and drops run=1', async ({ page }) => {
+    const sent = page.waitForRequest(r => isRun(r.url()));
+    await page.goto(`/query?id=${ids.two}&run=1&p.a=1&p.b=2`);
+    expect((await sent).postDataJSON()).toEqual({ a: 1, b: 2 });
+    await expect(status(page)).toHaveText(/^1 row/);
+    await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeFocused();
+    expect(new URL(page.url()).searchParams.has('run')).toBe(false);
+  });
+
+  test("a zero-parameter card's Run runs in one click", async ({ page }) => {
+    await page.goto(`/queries?Name=${encodeURIComponent(`qux url zero ${run}`)}`);
+    await page.getByRole('link', { name: `Run qux url zero ${run}`, exact: true }).click();
+    await expect(status(page)).toHaveText(/^1 row · [\d.]+ s$/);
+    await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeFocused();
+    await expect(page.locator('.query-results table')).toHaveCount(1);
+  });
+
+  test("a parameterised card's Run… asks for the first missing value and does not run", async ({ page }) => {
+    let runs = 0;
+    page.on('request', r => { if (isRun(r.url())) runs++; });
+    await page.goto(`/queries?Name=${encodeURIComponent(`qux url two ${run}`)}`);
+    await page.getByRole('link', { name: `Run qux url two ${run}: enter parameters first` }).click();
+    await expect(page.getByLabel('a', { exact: true })).toBeFocused();
+    await expect(status(page)).toHaveText('Enter a value for a, then press Enter.');
+    await page.goto(`/query?id=${ids.two}&run=1&p.a=5`);
+    await expect(page.getByLabel('b', { exact: true })).toBeFocused();
+    await expect(status(page)).toHaveText('Enter a value for b, then press Enter.');
+    expect(runs).toBe(0);
+    await page.keyboard.type('6');
+    await page.keyboard.press('Enter');
+    await expect(status(page)).toHaveText(/^1 row/);
+  });
+
+  test('parameters named constructor, __proto__ and hint round-trip', async ({ page }) => {
+    await page.goto(`/query?id=${ids.names}&p.constructor=c1&p.__proto__=p1&p.hint=h1`);
+    await expect(page.getByLabel('constructor', { exact: true })).toHaveValue('c1');
+    await expect(page.getByLabel('__proto__', { exact: true })).toHaveValue('p1');
+    const sent = page.waitForRequest(r => isRun(r.url()));
+    await page.getByLabel('hint', { exact: true }).press('Enter');
+    expect((await sent).postData()).toBe('{"constructor":"c1","__proto__":"p1","hint":"h1"}');
+    await expect(status(page)).toHaveText(/^1 row/);
+    const url = new URL(page.url());
+    expect([url.searchParams.get('p.constructor'), url.searchParams.get('p.__proto__'), url.searchParams.get('p.hint')]).toEqual(['c1', 'p1', 'h1']);
+  });
+});
