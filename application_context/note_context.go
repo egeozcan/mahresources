@@ -349,6 +349,12 @@ func (ctx *MahresourcesContext) deleteNoteInTransaction(noteID uint) (noteDelete
 	if err := ctx.db.First(&note, noteID).Error; err != nil {
 		return noteDeleteEffect{}, err
 	}
+	// Explicit, not a cascade: Postgres migrates with foreign keys disabled. An
+	// entry note's app_entries row and the app rows of any app block the note
+	// owns go in the same transaction as the note.
+	if err := ctx.deleteNoteAppRowsForNote(ctx.db, noteID); err != nil {
+		return noteDeleteEffect{}, err
+	}
 	if err := ctx.db.Select(clause.Associations).Delete(&note).Error; err != nil {
 		return noteDeleteEffect{}, err
 	}

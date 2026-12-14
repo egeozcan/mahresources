@@ -85,8 +85,16 @@ func CreateBlockHandler(ctx contracts.BlockWriter) func(http.ResponseWriter, *ht
 // outside the writer's group scope is a permission refusal (403), anything
 // else is a bad request.
 func blockWriteErrorStatus(err error) int {
-	if errors.Is(err, application_context.ErrBlockReferenceOutOfScope) {
+	var lintErr *application_context.NoteAppLintError
+	switch {
+	case errors.Is(err, application_context.ErrBlockReferenceOutOfScope):
 		return http.StatusForbidden
+	case errors.As(err, &lintErr):
+		// An app block whose HTML the lint refuses: the same 422 as
+		// PUT /v1/note/app/content.
+		return http.StatusUnprocessableEntity
+	case errors.Is(err, block_types.ErrAppContentTooLarge):
+		return http.StatusRequestEntityTooLarge
 	}
 	return http.StatusBadRequest
 }

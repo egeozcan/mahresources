@@ -86,6 +86,11 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 	} else if err := ctx.checkBlockReferencesInScope(editor.Type, editor.Content); err != nil {
 		return nil, err
 	}
+	if editor.Type == "app" {
+		if err := ctx.lintAppBlock(editor.Content, 0); err != nil {
+			return nil, err
+		}
+	}
 
 	// Auto-assign position after all existing blocks if none provided
 	if editor.Position == "" {
@@ -210,6 +215,11 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 	if err := ctx.checkBlockReferencesInScope(block.Type, content); err != nil {
 		return nil, err
 	}
+	if block.Type == "app" {
+		if err := ctx.lintAppBlock(content, block.ID); err != nil {
+			return nil, err
+		}
+	}
 
 	block.Content = types.JSON(content)
 
@@ -288,6 +298,13 @@ func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 
 	// Use transaction to ensure atomicity of deletion and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if block.Type == "app" {
+			// Explicit, not a cascade: Postgres migrates with foreign keys
+			// disabled. The entry notes themselves stay.
+			if err := DeleteNoteAppRowsForBlock(tx, block.ID); err != nil {
+				return err
+			}
+		}
 		if err := tx.Delete(&block).Error; err != nil {
 			return err
 		}
