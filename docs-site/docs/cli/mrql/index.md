@@ -34,6 +34,14 @@ the same way a typed literal would be (`--param since=-7d` is a relative
 date; wrap in quotes like `--param n='"42"'` to force a string). Every
 placeholder must be supplied; unknown `--param` names are rejected.
 
+An aggregated query (a `GROUP BY` with aggregates, or aggregates alone,
+such as `type = resource COUNT() MEDIAN(fileSize)`) prints one row per
+group, or one row in all. The table and CSV print the raw numbers, never
+humanized sizes, and a NULL cell prints as `(null)`. With `--json` the
+response also carries `columnInfo` (the kind, unit and bin width of each
+column) and `truncated`, which is true only when a LIMIT cut off at least
+one more row; the table mode says so on stderr.
+
 ## Usage
 
 ```bash
