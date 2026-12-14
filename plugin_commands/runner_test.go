@@ -1096,6 +1096,10 @@ func TestRunnerDoesNotPublishWhileGroupInspectionCannotProveDeath(t *testing.T) 
 	inspector := &controlledFailingProcessInspector{}
 	executor := NewExecutor(RunnerDependencies{Store: store, Settings: settings, Inspector: inspector})
 	executor.(*commandExecutor).cleanupTimeout = 50 * time.Millisecond
+	// Once forced cleanup starts, only the stuck-group ticker inspects. At its
+	// 1 s default the observation that proves death can land after the 1 s wait
+	// below whenever the helper starts slowly, as it does on a loaded runner.
+	executor.(*commandExecutor).stuckPollInterval = 20 * time.Millisecond
 	run := seedRunnerRun(t, executor, store, settings, "inspect-fail", []string{"mah-helper", helperProcessFlag, "sleep"}, 50*time.Millisecond)
 
 	result := make(chan Outcome, 1)
