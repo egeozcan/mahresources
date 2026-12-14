@@ -130,17 +130,23 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 	create(child)
 	outsideNote := &models.Note{Name: "OUTSIDE-note", OwnerId: &other.ID}
 	create(outsideNote)
-	outsideRes := &models.Resource{Name: "OUTSIDE-res", OwnerId: &other.ID, Hash: "outside-hash", Location: "outside"}
+	// File sizes, content types, meta numbers and tag counts feed the statistics
+	// cases below: the outside resource is far from every inside one, so any
+	// leak into an aggregate, a bin, a share or a denominator moves a number.
+	statTag := &models.Tag{Name: "stat-tag"}
+	create(statTag)
+	outsideRes := &models.Resource{Name: "OUTSIDE-res", OwnerId: &other.ID, Hash: "outside-hash", Location: "outside",
+		FileSize: 1000000, ContentType: "image/png", Meta: types.JSON(`{"n":1000}`), Tags: []*models.Tag{outsideTag, statTag}}
 	create(outsideRes)
 	// inside-res has only hidden associations: two outside groups and an
 	// outside note. It must group like inside-res2, which has none.
-	insideRes := &models.Resource{Name: "inside-res", OwnerId: &root.ID, Hash: "inside-hash", Location: "inside", Groups: []*models.Group{other, other2}, Notes: []*models.Note{outsideNote}}
+	insideRes := &models.Resource{Name: "inside-res", OwnerId: &root.ID, Hash: "inside-hash", Location: "inside", FileSize: 100, ContentType: "image/png", Meta: types.JSON(`{"n":10}`), Tags: []*models.Tag{outsideTag}, Groups: []*models.Group{other, other2}, Notes: []*models.Note{outsideNote}}
 	create(insideRes)
-	insideRes2 := &models.Resource{Name: "inside-res2", OwnerId: &root.ID, Hash: "h2", Location: "l2"}
+	insideRes2 := &models.Resource{Name: "inside-res2", OwnerId: &root.ID, Hash: "h2", Location: "l2", FileSize: 200, ContentType: "image/png", Meta: types.JSON(`{"n":20}`)}
 	create(insideRes2)
-	insideRes3 := &models.Resource{Name: "inside-res3", OwnerId: &root.ID, Hash: "h3", Location: "l3"}
+	insideRes3 := &models.Resource{Name: "inside-res3", OwnerId: &root.ID, Hash: "h3", Location: "l3", FileSize: 300, ContentType: "image/jpeg", Meta: types.JSON(`{"n":30}`)}
 	create(insideRes3)
-	insideRes4 := &models.Resource{Name: "inside-res4", OwnerId: &root.ID, Hash: "h4", Location: "l4"}
+	insideRes4 := &models.Resource{Name: "inside-res4", OwnerId: &root.ID, Hash: "h4", Location: "l4", FileSize: 400, ContentType: "image/jpeg", Meta: types.JSON(`{"n":40}`)}
 	create(insideRes4)
 	insideNote := &models.Note{Name: "inside-note", OwnerId: &root.ID, Groups: []*models.Group{other}, Resources: []*models.Resource{outsideRes}}
 	create(insideNote)
@@ -281,6 +287,26 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 		{fmt.Sprintf(`type = resource AND owner = %d`, root.ID), allRes, allRes},
 		{fmt.Sprintf(`type = note AND owner = %d`, other.ID), "", "OUTSIDE-note"},
 		{`type = note AND owner IS NOT EMPTY`, "inside-note", "OUTSIDE-note,inside-note"},
+		// Statistics: every aggregate, bin, share and denominator is computed
+		// over the rows the principal can see, never the outside resource.
+		{`type = resource COUNT() MEDIAN(fileSize)`, "count=4 median_fileSize=250", "count=5 median_fileSize=300"},
+		{`type = resource COUNT() AVG(tags.count)`, "avg_tags.count=0.25 count=4", "avg_tags.count=0.6 count=5"},
+		{`type = resource COUNT() AVG(meta.n)`, "avg_meta.n=25 count=4", "avg_meta.n=220 count=5"},
+		{`type = resource GROUP BY contentType COUNT() PERCENT()`,
+			"contentType=image/jpeg count=2 percent=50; contentType=image/png count=2 percent=50",
+			"contentType=image/jpeg count=2 percent=40; contentType=image/png count=3 percent=60"},
+		{`type = resource COUNT_IF(contentType = "image/png") PERCENT_IF(contentType = "image/png")`,
+			"count_if_contentType=2 percent_if_contentType=50",
+			"count_if_contentType=3 percent_if_contentType=60"},
+		{`type = resource GROUP BY BIN(fileSize, 250) COUNT()`,
+			"bin_fileSize=0 count=2; bin_fileSize=250 count=2",
+			"bin_fileSize=0 count=2; bin_fileSize=1e+06 count=1; bin_fileSize=250 count=2"},
+		{`type = resource GROUP BY tags.count COUNT()`,
+			"count=1 tags.count=1; count=3 tags.count=0",
+			"count=1 tags.count=1; count=1 tags.count=2; count=3 tags.count=0"},
+		{`type = resource GROUP BY contentType COUNT() HAVING PERCENT() > 45`,
+			"contentType=image/jpeg count=2; contentType=image/png count=2",
+			"contentType=image/png count=3"},
 		// Cross-entity: the merged order.
 		{`name ~ "inside-r*" ORDER BY name ASC`, "order:" + allRes + ",inside-root", "order:" + allRes + ",inside-root"},
 		{`name ~ "OUTSIDE*" ORDER BY name ASC`, "", "order:OUTSIDE-note,OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,OUTSIDE-res"},
@@ -301,6 +327,136 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 		hidden := run(scoped, fmt.Sprintf(`type = resource AND NOT SIMILAR TO resource(%d) WITHIN 2 ORDER BY distance %s, name ASC`, outsideRes.ID, dir))
 		if hidden != missing {
 			t.Errorf("%s: a hidden target orders %q, a missing one %q", dir, hidden, missing)
+		}
+	}
+	runMRQLStatisticsStayInsideTheSubtree(t, tc, root.ID, outsideRes.ID, other.ID)
+}
+
+// statisticsLeakQueries are the statistics constructs that must see only the
+// principal's subtree. Each is run confined before and after the outside rows
+// are rewritten: a leak into an aggregate, bin, share or denominator would move
+// the number.
+var statisticsLeakQueries = []string{
+	`type = resource COUNT() MEDIAN(fileSize) STDDEV(fileSize) VARIANCE(fileSize) IQR(fileSize)`,
+	`type = resource COUNT() PERCENTILE(fileSize, 90) AVG(tags.count) STDDEV(tags.count)`,
+	`type = resource COUNT() STDDEV(meta.n) MEDIAN(meta.n) COUNT(DISTINCT meta.n)`,
+	`type = resource GROUP BY contentType COUNT() PERCENT()`,
+	`type = resource GROUP BY contentType COUNT() PERCENT(fileSize) PERCENT_IF(fileSize > 150)`,
+	`type = resource GROUP BY BIN(fileSize, 250) COUNT() PERCENT()`,
+	`type = resource GROUP BY BIN(meta.n, 15) COUNT() AVG(fileSize)`,
+	`type = resource GROUP BY tags.count COUNT() PERCENT()`,
+	`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(tags IS EMPTY)`,
+	`type = resource GROUP BY created.year COUNT() MEDIAN(fileSize)`,
+}
+
+// runMRQLStatisticsStayInsideTheSubtree rewrites everything outside the
+// principal's subtree (sizes, meta, tags, content types, even deleting the
+// outside resource's tags) and adds more outside resources, then requires the
+// confined result of every statistics query to be byte-identical, while the
+// unconfined one moves. It also checks that the confined statement carries the
+// confinement predicate on the outer table and on the PERCENT denominator and
+// _IF subqueries, not only that the rows happen to match.
+func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID uint, outsideResID uint, outsideOwnerID uint) {
+	principal := &auth.Principal{UserID: 1, Username: "guest", Role: models.RoleGuest, ScopeGroupID: &rootID}
+	scoped := tc.AppCtx.WithPrincipal(principal)
+	run := func(appCtx *application_context.MahresourcesContext, query string) string {
+		t.Helper()
+		parsed, err := mrql.Parse(query)
+		if err == nil {
+			err = mrql.Validate(parsed)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		parsed.EntityType = mrql.ExtractEntityType(parsed)
+		res, err := appCtx.ExecuteMRQLGroupedWithScope(context.Background(), parsed, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return summarizeMRQLResult(t, res)
+	}
+	before := map[string]string{}
+	unscopedBefore := map[string]string{}
+	for _, q := range statisticsLeakQueries {
+		before[q] = run(scoped, q)
+		unscopedBefore[q] = run(tc.AppCtx, q)
+	}
+
+	// Rewrite the outside world.
+	if err := tc.DB.Exec(`UPDATE resources SET file_size = 7777777, content_type = 'video/mp4', meta = '{"n":123456}' WHERE id = ?`, outsideResID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.DB.Exec(`DELETE FROM resource_tags WHERE resource_id = ?`, outsideResID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		extra := &models.Resource{Name: fmt.Sprintf("OUTSIDE-extra-%d", i), OwnerId: &outsideOwnerID, Hash: fmt.Sprintf("x%d", i), Location: fmt.Sprintf("x%d", i),
+			FileSize: int64(5000000 + i), ContentType: "audio/mpeg", Meta: types.JSON(`{"n":999}`)}
+		if err := tc.DB.Create(extra).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved := 0
+	for _, q := range statisticsLeakQueries {
+		if after := run(scoped, q); after != before[q] {
+			t.Errorf("%s\n a change outside the subtree moved the confined result:\n before %s\n after  %s", q, before[q], after)
+		}
+		if run(tc.AppCtx, q) != unscopedBefore[q] {
+			moved++
+		}
+	}
+	if moved < len(statisticsLeakQueries)-1 {
+		t.Errorf("only %d of %d unconfined results changed: the fixture does not prove the confinement", moved, len(statisticsLeakQueries))
+	}
+
+	// The shares of a confined result add to 100 over the scoped denominator.
+	parsed, err := mrql.Parse(`type = resource GROUP BY contentType COUNT() PERCENT()`)
+	if err == nil {
+		err = mrql.Validate(parsed)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.EntityType = mrql.EntityResource
+	res, err := scoped.ExecuteMRQLGroupedWithScope(context.Background(), parsed, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0.0
+	for _, row := range res.Rows {
+		f, ok := row["percent"].(float64)
+		if !ok {
+			t.Fatalf("percent = %T", row["percent"])
+		}
+		total += f
+	}
+	if total < 99.999999 || total > 100.000001 {
+		t.Errorf("confined shares add to %v, want 100: %v", total, res.Rows)
+	}
+
+	// The statement a confined principal runs carries the confinement on the
+	// outer table and inside every subquery the statistics add.
+	for _, q := range []string{
+		`type = resource GROUP BY contentType COUNT() PERCENT()`,
+		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`,
+	} {
+		parsed, err := mrql.Parse(q)
+		if err == nil {
+			err = mrql.Validate(parsed)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed.EntityType = mrql.EntityResource
+		explain, err := scoped.ExplainMRQL(context.Background(), parsed)
+		if err != nil || len(explain.Statements) != 1 {
+			t.Fatalf("%s: %v %+v", q, err, explain)
+		}
+		sql := explain.Statements[0].SQL
+		outer := strings.Count(sql, "FROM `resources`") + strings.Count(sql, `FROM "resources"`)
+		confined := strings.Count(sql, "owner_id")
+		if outer < 2 || confined < outer {
+			t.Errorf("%s: %d resources reads but %d owner_id predicates:\n%s", q, outer, confined, sql)
 		}
 	}
 }

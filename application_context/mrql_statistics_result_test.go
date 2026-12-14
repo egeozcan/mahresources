@@ -117,3 +117,23 @@ func TestMRQLStatisticsResult_Labels(t *testing.T) {
 		t.Errorf("name key labelled: %v", other.ColumnInfo[0].Labels)
 	}
 }
+
+// Bucketed GROUP BY (no aggregates) accepts BIN and .count keys: the bucket key
+// is named by GroupKeyAlias and holds the bin's lower edge / the count.
+func TestMRQLStatisticsResult_BucketedStatKeys(t *testing.T) {
+	ctx, _ := setupMRQLRenderDataTest(t)
+	scope := seedSummaryResources(t, ctx) // sizes 1000..4000
+	for _, s := range []uint{0, scope} {
+		res := execGrouped(t, ctx, `type = resource GROUP BY BIN(fileSize, 2000)`, s)
+		if res.Mode != "bucketed" || len(res.Groups) != 3 {
+			t.Fatalf("scope %d: mode=%s groups=%d", s, res.Mode, len(res.Groups))
+		}
+		if _, ok := res.Groups[0].Key["bin_fileSize"]; !ok || res.KeyColumns[0] != "bin_fileSize" {
+			t.Errorf("scope %d: key %v columns %v", s, res.Groups[0].Key, res.KeyColumns)
+		}
+		res = execGrouped(t, ctx, `type = resource GROUP BY tags.count`, s)
+		if len(res.Groups) != 1 {
+			t.Fatalf("scope %d: tags.count groups = %d", s, len(res.Groups))
+		}
+	}
+}

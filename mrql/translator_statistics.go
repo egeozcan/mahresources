@@ -392,6 +392,12 @@ func (tc *translateContext) conditionIDs(agg AggregateFunc) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The outer query already confines which rows are counted; the subquery
+	// carries the same confinement so no id outside it is ever produced, the
+	// way the PERCENT denominator does.
+	if tc.opts.ScopeGroupID > 0 {
+		db = applyScope(db, tc.entityType, tc.opts)
+	}
 	return db, nil
 }
 
