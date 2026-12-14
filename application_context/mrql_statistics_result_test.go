@@ -6,6 +6,7 @@ import (
 
 	"mahresources/models"
 	"mahresources/mrql"
+	"mahresources/plugin_system"
 )
 
 func execGrouped(t *testing.T, ctx *MahresourcesContext, src string, scope uint) *MRQLGroupedResult {
@@ -135,5 +136,27 @@ func TestMRQLStatisticsResult_BucketedStatKeys(t *testing.T) {
 		if len(res.Groups) != 1 {
 			t.Fatalf("scope %d: tags.count groups = %d", s, len(res.Groups))
 		}
+	}
+}
+
+// The plugin API (mah.db.mrql_query) gets the same rows as the REST run, a NULL
+// cell as nil, and no columnInfo: its result type has no such field.
+func TestMRQLStatisticsPluginAdapter(t *testing.T) {
+	ctx, _ := setupMRQLRenderDataTest(t)
+	seedSummaryResources(t, ctx)
+	adapter := &pluginMRQLAdapter{ctx: ctx}
+	res, err := adapter.ExecuteMRQL(context.Background(), `type = resource COUNT() MEDIAN(fileSize) PERCENTILE(meta.missing, 90)`, plugin_system.MRQLExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != "aggregated" || len(res.Rows) != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	row := res.Rows[0]
+	if row["median_fileSize"] != 2500.0 {
+		t.Errorf("median = %v (%T)", row["median_fileSize"], row["median_fileSize"])
+	}
+	if v, ok := row["p90_meta.missing"]; !ok || v != nil {
+		t.Errorf("an all-NULL percentile = %v (present %v), want a nil cell", v, ok)
 	}
 }
