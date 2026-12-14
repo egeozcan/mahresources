@@ -1,7 +1,7 @@
-# Plan v6 (simplified): make /admin/settings findable and understandable
+# Make /admin/settings findable and understandable
 
 Worktree: /Users/egecan/Code/mahresources-settings-ux, branch feat/settings-page-ux, base ccd9ae15 (= origin/master).
-This file is the single source. It will be checked in as docs/plans/2026-12-14-admin-settings-findability.md (then ./docs/plans/generate-index.sh), with items ticked as done and a closing review section, per agents.md "Plan and define done".
+Status: done. Items are ticked below and the closing review is at the end, per agents.md "Plan and define done".
 
 ## Request
 "The /admin/settings is too unorganized and I'd like to be able to easily find the setting I wanna change and understand what it does."
@@ -200,5 +200,31 @@ Hard floor, never cut: search, section nav, "Only changed", the typed-value echo
 ## Scope and why each piece is needed
 Every piece maps to a criterion: search, nav, skip links, "Only changed" (C1); presentation table, values module, row hints, boot-only summaries, AI summaries/defaults (C2); frozen DOM contract, drift guards, listed test updates (C3); live regions, focus handling, keyboard E2E, axe states (C4). The overflow fix is its own commit (M0) because this page now invites suffixed input, and it can be reverted on its own. No API, schema or CLI behaviour changes.
 
-## Milestones (each committed separately)
-M0 parseIntWithByteSuffix overflow check + Go test. M1 presentation table + view types + Go guards. M2 template + components: sections, nav, rows, formatters, normalization, boot-only, AI card summaries/defaults/chips. M3 search, filter, details auto-open, keyboard. M4 tests and docs, full runs.
+## Milestones
+- [x] M0 parseIntWithByteSuffix overflow check + Go test (0420d8e5).
+- [x] M1 presentation table + view types + Go guards, and M2 template + components (2ae2fbce; one commit, because the old template could not render the new context).
+- [x] M3 search, filter, details auto-open, keyboard, and M4 E2E tests (dca4476f), docs (21a302ed).
+- [x] Review fixes (40421418, c13f73d7, 282b5004 and the commit that adds this review).
+
+## Review
+
+What shipped matches the design above, with these differences:
+- "Only changed" reads each item's live `data-changed` attribute (rows bind it to `overridden`, AI cards to `cardChanged(...)`) instead of a `settings:row-changed` event and a map. Same behaviour, less code.
+- Nav link names come from a bound `aria-label` that starts with the visible label. An sr-only suffix inside a flex link made Chrome insert a space ("Uploads & imports , 5 settings").
+- The page copy field is `SummaryText`, not `Summary`: the arch guard against bare `types.JSON` fields matches by field name, and the job model has a JSON `Summary`.
+- Search text is split three ways: everything searchable (including hidden keywords), the visible text, and the More detail text. More detail opens only for a word found in it and not on screen; a hidden keyword such as "forbidden" finds the row without opening anything.
+- Duration fields show every non-zero unit ("1h30s"), not `nanosToShort`, so an unchanged Save cannot truncate a stored value. Fractional days ("1.5d") are converted exactly.
+- A byte value too large for int64 now reads "Too large: allowed ..." rather than a parse error.
+- Nothing on the cut list was cut.
+
+Tests changed on purpose:
+- e2e admin-settings.spec.ts: section count became "every row in a section, one nav link per section"; "Override" became "Changed from default"; "Saved — took effect" became "Saved at ... On the next upload." because several settings apply at the next sweep or render; "Reset to boot default" became "Reset to the startup default"; the boot-only test reads the always-shown Requires restart section; the out-of-bounds test asserts the humanised message.
+- server/api_tests/ws14_long_tail_test.go: the new section headings and `id="section-downloads"`.
+- e2e ai-settings.spec.ts: "Reset this feature to its startup defaults."
+
+Known limits, left as they are:
+- A one-character query is ignored without a message.
+- With "Only changed" on, a row saved or reset stays in or out of the list until the next query or checkbox change, so it never vanishes under the focused control.
+- The duration echo names the two largest units ("1 hour 30 minutes" for 1h30m5s); the saved value is exact.
+
+Checks run on the final commit are listed in the pull request.

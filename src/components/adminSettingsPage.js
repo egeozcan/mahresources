@@ -125,7 +125,8 @@ export function settingRow(initial) {
         const bytes = parseBytesForEcho(text);
         if (bytes === null) return SIZE_HELP;
         if (bytes === 0n && initial.zeroMeans) return `= ${initial.zeroMeans}`;
-        let out = `= ${formatBytesHuman(Number(bytes))} (${bytes.toLocaleString('en-US')} bytes)`;
+        const human = formatBytesHuman(Number(bytes));
+        let out = bytes > -1024n && bytes < 1024n ? `= ${human}` : `= ${human} (${bytes.toLocaleString('en-US')} bytes)`;
         if (initial.maxNumeric != null && bytes > BigInt(initial.maxNumeric)) {
           out += ` (above the maximum of ${formatBytesHuman(initial.maxNumeric)})`;
         }
@@ -142,7 +143,11 @@ export function settingRow(initial) {
         const bounds = describeBounds(initial);
         return bounds ? `Out of bounds: allowed ${bounds}.` : text;
       }
-      if (kind === 'bytes' && /strconv\.ParseInt|invalid syntax|too large/i.test(text)) return SIZE_HELP;
+      if (kind === 'bytes' && /too large/i.test(text)) {
+        const bounds = describeBounds(initial);
+        return bounds ? `Too large: allowed ${bounds}.` : text;
+      }
+      if (kind === 'bytes' && /strconv\.ParseInt|invalid syntax/i.test(text)) return SIZE_HELP;
       if (kind === 'duration' && /invalid duration|unknown unit|missing unit/i.test(text)) return DURATION_HELP;
       return text;
     },
@@ -404,7 +409,12 @@ export function settingsPage() {
     _rescroll() {
       if (this._rescrolled || this._userMoved || !location.hash) return;
       this._rescrolled = true;
-      const id = decodeURIComponent(location.hash.slice(1));
+      let id;
+      try {
+        id = decodeURIComponent(location.hash.slice(1));
+      } catch {
+        return;
+      }
       let target = document.getElementById(id);
       const ai = document.getElementById('section-ai');
       if (!target || !ai) return;

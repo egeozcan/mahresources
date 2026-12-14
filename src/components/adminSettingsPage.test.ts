@@ -64,6 +64,9 @@ describe('settingRow', () => {
     await row.save();
     expect(row.error).toBe('Out of bounds: allowed 1 KB to 1 TB, or 0 for unlimited.');
     expect(row.describeError('strconv.ParseInt: parsing "1.5": invalid syntax')).toBe('Not a size we recognise. Try 512MB or 2GB.');
+    expect(row.describeError('value "9999999999T" is too large')).toBe('Too large: allowed 1 KB to 1 TB, or 0 for unlimited.');
+    row.value = '2';
+    expect(row.echo).toBe('= 2 bytes');
   });
 
   test('flags round-trip as 1/0 from a checkbox', async () => {
