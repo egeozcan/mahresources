@@ -218,11 +218,9 @@ func TestSummaryConsumers_PluginAdapter(t *testing.T) {
 	}
 }
 
-func TestSummaryConsumers_StatisticsAggregatesAreRejectedUntilExecutionLands(t *testing.T) {
-	// The language accepts MEDIAN, BIN and friends; their SQL arrives with the
-	// execution milestone. Until then the translator says so instead of
-	// emitting SQL for a name it does not know.
+func TestSummaryConsumers_StatisticsAggregatesExecute(t *testing.T) {
 	ctx, _ := setupMRQLRenderDataTest(t)
+	seedSummaryResources(t, ctx)
 	for _, src := range []string{
 		`type = resource MEDIAN(fileSize)`,
 		`type = resource GROUP BY BIN(fileSize, 5mb) COUNT()`,
@@ -231,9 +229,9 @@ func TestSummaryConsumers_StatisticsAggregatesAreRejectedUntilExecutionLands(t *
 		`type = resource GROUP BY contentType COUNT() HAVING MEDIAN(fileSize) > 1`,
 		`type = resource AVG(tags.count)`,
 	} {
-		_, err := ctx.ExecuteMRQLGrouped(context.Background(), parseSummary(t, src))
-		if err == nil || !strings.Contains(err.Error(), "cannot be executed yet") {
-			t.Errorf("%s: err = %v", src, err)
+		res, err := ctx.ExecuteMRQLGrouped(context.Background(), parseSummary(t, src))
+		if err != nil || res.Mode != "aggregated" || len(res.Rows) == 0 {
+			t.Errorf("%s: err = %v, result = %+v", src, err, res)
 		}
 	}
 }

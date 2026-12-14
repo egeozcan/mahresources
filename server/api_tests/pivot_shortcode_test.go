@@ -228,9 +228,10 @@ func checkPivotLinkCountsMatchCells(t *testing.T, tc *TestContext, postgres bool
 	checkEveryLinkCountsItsCell(t, tc, admin, rows)
 }
 
-// checkPivotSumSemantics pins what value="sum" adds on each database: numbers
-// always; a string holding a decimal too; a JSON true counts 1 on SQLite and
-// nothing on Postgres; other strings nothing.
+// checkPivotSumSemantics pins what value="sum" adds, the same on both databases:
+// JSON numbers and strings holding a plain decimal; a JSON true and any other
+// string add nothing (the numeric meta rule, which SQLite used to break for
+// true, counting it 1).
 func checkPivotSumSemantics(t *testing.T, tc *TestContext, postgres bool) {
 	f := buildPivotFixture(t, tc)
 	admin := roleBearer(t, tc, models.RoleAdmin)
@@ -240,11 +241,8 @@ func checkPivotSumSemantics(t *testing.T, tc *TestContext, postgres bool) {
 		t.Errorf("a sum pivot has no links: %s", out)
 	}
 	rows := pivotRows(t, out)
-	// Inbox: 1.5 + "2" + 3 + "x", and true on SQLite only.
+	// Inbox: 1.5 + "2" + 3 + "x" + true = 6.5.
 	want := "[Inbox 6.5 6.5]"
-	if !postgres {
-		want = "[Inbox 7.5 7.5]"
-	}
 	if got := strings.ToLower(fmt.Sprint(pivotTexts(rows["inbox"]))); got != strings.ToLower(want) {
 		t.Errorf("Inbox hours: %s, want %s", got, want)
 	}
@@ -282,7 +280,9 @@ func checkPivotRunsOneAggregateStatement(t *testing.T, tc *TestContext) {
 	if len(grouped) != 1 {
 		t.Fatalf("two identical pivots ran %d GROUP BY statements, want 1: %q", len(grouped), grouped)
 	}
-	if !strings.Contains(grouped[0], "LIMIT 5001") && !(strings.Contains(grouped[0], "LIMIT $") && strings.HasSuffix(grouped[0], "5001")) {
+	// The pivot asks for 5001 rows (its own overflow sentinel) and the executor
+	// fetches one more than that to learn whether the result was cut.
+	if !strings.Contains(grouped[0], "LIMIT 5002") && !(strings.Contains(grouped[0], "LIMIT $") && strings.HasSuffix(grouped[0], "5002")) {
 		t.Errorf("the statement is bounded: %s", grouped[0])
 	}
 }

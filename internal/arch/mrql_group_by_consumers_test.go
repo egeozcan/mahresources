@@ -27,7 +27,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/translator.go":                         "aggregated SQL builder",
 	"mrql/translator_groupby.go":                 "bucketed key discovery",
 	"mrql/translator_statistics.go":              "statistics SQL: summaries, the new aggregates, BIN and .count keys",
-	"mrql/translator_statistics_guard.go":        "rejects constructs whose SQL is not built yet",
+	"mrql/column_info.go":                        "AggregatedColumnInfo: kind, unit and bin width per output column",
 	"mrql/validator.go":                          "GROUP BY and summary validation",
 	"application_context/mrql_context.go":        "execution paths, default LIMIT, EXPLAIN",
 	"application_context/mass_edit_mrql.go":      "rejects aggregated queries (summaries included)",
