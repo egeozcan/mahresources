@@ -26,7 +26,7 @@
         <div class="sidebar-group">
             {% include "/partials/sideTitle.tpl" with title="Filter" %}
             {% include "/partials/form/textInput.tpl" with name='Name' label='Name' value=queryValues.Name.0 %}
-            {% include "/partials/form/textInput.tpl" with name='Text' label='Text' value=queryValues.Text.0 %}
+            {% include "/partials/form/textInput.tpl" with name='Text' label='SQL' value=queryValues.Text.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedBefore' label='Created Before' value=queryValues.CreatedBefore.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedAfter' label='Created After' value=queryValues.CreatedAfter.0 %}
         </div>

@@ -2232,6 +2232,24 @@ html {
     overflow-wrap: anywhere;
 }
 
+/* A card is a preview: long SQL stops after six lines, three when the card
+   also shows a description. */
+.query-card-sql {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    overflow: hidden;
+}
+
+.query-card-sql--short {
+    -webkit-line-clamp: 3;
+}
+
+/* Parameter chips are labels, not controls: no hover change. */
+.query-card-params .card-badge--muted:hover {
+    background: #e7e5e4;
+}
+
 /* Override description partial's own box (bg/border/padding) when inside a card */
 .card-description .description {
     background: none;
