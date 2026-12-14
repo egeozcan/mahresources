@@ -1,0 +1,36 @@
+name: Set up Go with a build cache
+description: >
+  actions/setup-go, then a restore of the module and build caches that the last
+  master push saved under this cache name. The job that owns the name saves it
+  with actions/cache/save, keyed by the `key` output, on master pushes only.
+
+  Why not setup-go's own cache: its key is the go.sum hash alone, shared by every
+  job. The first job to finish saved it (cli-docs-fresh, which builds nothing but
+  the untagged CLI), and nothing ever replaced it until go.sum changed, so every
+  other job compiled go-sqlite3's cgo and the whole module from scratch.
+inputs:
+  cache:
+    description: Cache name. Jobs that compile the same build configuration share one.
+    required: true
+outputs:
+  key:
+    description: The key to save this job's cache under.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          go-${{ inputs.cache }}-${{ runner.os }}-
