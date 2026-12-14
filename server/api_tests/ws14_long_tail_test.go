@@ -315,9 +315,11 @@ func TestSettingsSectionHeadingsAreHumanReadable(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /admin/settings = %d, want 200", code)
 	}
+	// The page groups settings by task (admin_settings_presentation.go); the
+	// headings are those sections' names, HTML-escaped.
 	for _, heading := range []string{
-		">Uploads<", ">Queries<", ">Remote downloads<", ">Sharing<",
-		">Docs<", ">Deduplication<", ">Exports<",
+		">Uploads &amp; imports<", ">Downloads from URLs<", ">Jobs<", ">Cleanup &amp; retention<",
+		">Queries (MRQL)<", ">Similar images<", ">Links &amp; sharing<", ">Requires restart<",
 	} {
 		if !strings.Contains(body, heading) {
 			t.Errorf("missing humanised settings heading %s", heading)
@@ -326,10 +328,9 @@ func TestSettingsSectionHeadingsAreHumanReadable(t *testing.T) {
 	if strings.Contains(body, ">remote_downloads<") {
 		t.Error("/admin/settings still prints the raw config group key remote_downloads")
 	}
-	// The machine key still identifies the section for aria-labelledby, so the
-	// humanising must not have moved it.
-	if !strings.Contains(body, `id="grp-remote_downloads"`) {
-		t.Error("the stable group id was renamed along with the label")
+	// Each section has a stable id the nav and aria-labelledby point at.
+	if !strings.Contains(body, `id="section-downloads"`) {
+		t.Error("the downloads section lost its stable id")
 	}
 }
 

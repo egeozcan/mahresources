@@ -3,6 +3,7 @@ package template_context_providers
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/flosch/pongo2/v4"
@@ -10,22 +11,21 @@ import (
 	"mahresources/application_context"
 )
 
-// AdminSettingsContextProvider builds the context for /admin/settings.
-// Returns the settings grouped by SettingGroup (preserves the display order
-// from RuntimeSettings.List), plus a read-only snapshot of boot-only settings
-// for the reference section.
+// AdminSettingsContextProvider builds the context for /admin/settings: the
+// runtime settings in their page sections (admin_settings_presentation.go),
+// the AI cards' search data, and a read-only snapshot of boot-only settings.
 func AdminSettingsContextProvider(ctx AdminSettingsPageContext) func(r *http.Request) pongo2.Context {
 	return func(r *http.Request) pongo2.Context {
 		baseContext := StaticTemplateCtx(r)
 
 		views := ctx.Settings().List()
-		groups := groupSettings(views)
 
 		return pongo2.Context{
-			"pageTitle":       "Settings",
-			"hideSidebar":     true,
-			"settingsByGroup": groups,
-			"bootOnly":        bootOnlyFields(ctx.Configuration(), !ctx.ShareServerListening()),
+			"pageTitle":        "Settings",
+			"hideSidebar":      true,
+			"settingsSections": buildSettingsSections(views),
+			"aiCards":          buildAICards(views),
+			"bootOnly":         bootOnlyFields(ctx.Configuration(), !ctx.ShareServerListening()),
 		}.Update(baseContext)
 	}
 }
@@ -34,7 +34,7 @@ func AdminSettingsContextProvider(ctx AdminSettingsPageContext) func(r *http.Req
 //
 // Finding 104: /admin/export printed `time.Duration.String()` — "24h0m0s" — for
 // the very setting /admin/settings shows as "24h", because the settings page
-// formats it in the browser (`nanosToShort` in templates/adminSettings.tpl) and
+// formats it in the browser (`nanosToShort` in src/components/settingValues.js) and
 // the export page did not format it at all. This is the Go twin of that
 // function, deliberately rule-for-rule: change one and change the other.
 func ShortDuration(d time.Duration) string {
@@ -63,75 +63,26 @@ func ShortDuration(d time.Duration) string {
 	return fmt.Sprintf("%dh", h)
 }
 
-// settingsGroupView clusters one display group of settings for the template.
-// Group stays the machine key — it is the section's `id` and what
-// `aria-labelledby` points at — while Label is what a reader sees.
-type settingsGroupView struct {
-	Group string
-	Label string
-	Items []application_context.SettingView
-}
-
-// settingsGroupLabels gives each config group a human title. Finding 112: the
-// template printed the raw key with `text-transform: capitalize`, which cannot
-// reach an underscore, so the section above the remote-download settings read
-// "Remote_downloads". A map rather than a string transform because "MRQL" and
-// "Docs" are not what any general rule would produce from "mrql" and "docs".
-var settingsGroupLabels = map[application_context.SettingGroup]string{
-	application_context.GroupUploads:         "Uploads",
-	application_context.GroupQueries:         "Queries",
-	application_context.GroupRemoteDownloads: "Remote downloads",
-	application_context.GroupSharing:         "Sharing",
-	application_context.GroupDocs:            "Docs",
-	application_context.GroupDeduplication:   "Deduplication",
-	application_context.GroupExports:         "Exports",
-	application_context.GroupJobs:            "Jobs",
-}
-
-// settingsGroupLabel falls back to the key itself, so a group added without a
-// label still renders something rather than an empty heading.
-func settingsGroupLabel(g application_context.SettingGroup) string {
-	if label, ok := settingsGroupLabels[g]; ok {
-		return label
-	}
-	return string(g)
-}
-
-// groupSettings clusters views by Group while preserving their order in the list.
-// Relies on RuntimeSettings.List returning views ordered by (Group, Key).
-func groupSettings(views []application_context.SettingView) []settingsGroupView {
-	if len(views) == 0 {
-		return nil
-	}
-	newGroup := func(v application_context.SettingView) settingsGroupView {
-		return settingsGroupView{
-			Group: string(v.Group),
-			Label: settingsGroupLabel(v.Group),
-			Items: []application_context.SettingView{v},
-		}
-	}
-	groups := make([]settingsGroupView, 0, 6)
-	cur := newGroup(views[0])
-	for _, v := range views[1:] {
-		if string(v.Group) == cur.Group {
-			cur.Items = append(cur.Items, v)
-			continue
-		}
-		groups = append(groups, cur)
-		cur = newGroup(v)
-	}
-	groups = append(groups, cur)
-	return groups
-}
-
-// bootOnlyField is a label/value pair for the "Requires restart" reference table.
+// bootOnlyField is one row of the "Requires restart" section.
 type bootOnlyField struct {
-	Label string
-	Value string
+	Slug    string
+	Label   string
+	Summary string
+	Value   string
+	// HowTo says how to change it; Flags and EnvVars are drift-tested
+	// against main.go and searched.
+	HowTo   string
+	Flags   []string
+	EnvVars []string
+}
+
+// SearchText is what the page search matches for a boot-only row.
+func (f bootOnlyField) SearchText() string {
+	return strings.ToLower(strings.Join(append(append([]string{f.Label, f.Summary, f.Value, f.HowTo, "restart startup"}, f.Flags...), f.EnvVars...), " "))
 }
 
 // bootOnlyFields returns a read-only snapshot of restart-only settings, shown
-// in the collapsible "Requires restart" reference section.
+// in the "Requires restart" section.
 func bootOnlyFields(cfg *application_context.MahresourcesConfig, shareFailed bool) []bootOnlyField {
 	if cfg == nil {
 		return nil
@@ -147,13 +98,20 @@ func bootOnlyFields(cfg *application_context.MahresourcesConfig, shareFailed boo
 		sharePort += " (NOT serving — the share server failed to start)"
 	}
 	return []bootOnlyField{
-		{Label: "DB type", Value: cfg.DbType},
-		{Label: "Bind address", Value: cfg.BindAddress},
-		{Label: "File save path", Value: cfg.FileSavePath},
-		{Label: "Ephemeral mode", Value: boolStr(cfg.EphemeralMode || cfg.MemoryDB || cfg.MemoryFS)},
-		{Label: "Share port", Value: sharePort},
-		{Label: "FTS enabled", Value: boolStr(!cfg.SkipFTS)},
-		{Label: "Plugin path", Value: cfg.PluginPath},
+		{Slug: "db-type", Label: "DB type", Summary: "Which database engine stores your data.", Value: cfg.DbType,
+			HowTo: "-db-type or DB_TYPE", Flags: []string{"-db-type"}, EnvVars: []string{"DB_TYPE"}},
+		{Slug: "bind-address", Label: "Bind address", Summary: "The address and port this web interface listens on.", Value: cfg.BindAddress,
+			HowTo: "-bind-address or BIND_ADDRESS", Flags: []string{"-bind-address"}, EnvVars: []string{"BIND_ADDRESS"}},
+		{Slug: "file-save-path", Label: "File save path", Summary: "The folder where uploaded files are stored.", Value: cfg.FileSavePath,
+			HowTo: "-file-save-path or FILE_SAVE_PATH", Flags: []string{"-file-save-path"}, EnvVars: []string{"FILE_SAVE_PATH"}},
+		{Slug: "ephemeral", Label: "Ephemeral mode", Summary: "Keeps the database and files in memory only; everything is lost on restart.", Value: boolStr(cfg.EphemeralMode || cfg.MemoryDB || cfg.MemoryFS),
+			HowTo: "-ephemeral or EPHEMERAL=1, or -memory-db and -memory-fs", Flags: []string{"-ephemeral", "-memory-db", "-memory-fs"}, EnvVars: []string{"EPHEMERAL", "MEMORY_DB", "MEMORY_FS"}},
+		{Slug: "share-port", Label: "Share port", Summary: "The port of the separate public server for shared notes.", Value: sharePort,
+			HowTo: "-share-port or SHARE_PORT", Flags: []string{"-share-port"}, EnvVars: []string{"SHARE_PORT"}},
+		{Slug: "fts", Label: "FTS enabled", Summary: "Whether full-text search indexes are built and used.", Value: boolStr(!cfg.SkipFTS),
+			HowTo: "on unless -skip-fts or SKIP_FTS=1", Flags: []string{"-skip-fts"}, EnvVars: []string{"SKIP_FTS"}},
+		{Slug: "plugin-path", Label: "Plugin path", Summary: "The folder plugins are loaded from.", Value: cfg.PluginPath,
+			HowTo: "-plugin-path or PLUGIN_PATH", Flags: []string{"-plugin-path"}, EnvVars: []string{"PLUGIN_PATH"}},
 	}
 }
 

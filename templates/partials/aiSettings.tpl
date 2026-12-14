@@ -1,14 +1,18 @@
-<section class="rounded-lg bg-white border border-stone-200 p-5 space-y-5"
+<section id="section-ai" data-settings-section="ai" class="rounded-lg bg-white border border-stone-200 p-5 space-y-5"
          aria-labelledby="ai-settings-heading" data-testid="ai-settings" x-data="aiSettings()" :aria-busy="loading || busy">
   <header class="space-y-1">
-    <h2 id="ai-settings-heading" class="text-base font-semibold font-mono text-stone-800">AI generation</h2>
-    <p class="text-sm text-stone-600">Choose providers and models for new generation requests. Each provider keeps its own saved models. Model IDs must support text generation; saving does not make a provider call.</p>
+    <h2 id="ai-settings-heading" tabindex="-1" class="text-base font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">AI generation</h2>
+    <p class="text-sm text-stone-600">Choose providers and models for new generation requests. Saving does not make a provider call.</p>
   </header>
   <p x-show="loading" class="text-sm text-stone-600" role="status">Loading AI settings…</p>
   <p x-show="error" x-text="error" class="text-sm text-red-700" role="alert"></p>
   <p x-show="effectiveError" x-text="effectiveError" class="text-sm text-amber-800" role="status"></p>
 
   <div x-show="loaded" x-cloak class="space-y-6">
+    <div id="ai-models" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+         data-search-text="{{ aiCards.Models.SearchText }}" data-search-visible="{{ aiCards.Models.SearchText }}" data-search-details="{{ aiCards.Models.SearchDetails }}"
+         :data-changed="cardChanged('{{ aiCards.Models.Keys }}') ? 'true' : 'false'">
+      <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Models.Summary }}</p><span x-show="cardChanged('{{ aiCards.Models.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
       <template x-for="feature in features" :key="feature.id">
         <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate
@@ -29,46 +33,57 @@
               <input type="text" :id="'ai-' + feature.id + '-model'" x-model="profiles[feature.id].model" required autocomplete="off" spellcheck="false"
                      :aria-describedby="'ai-' + feature.id + '-model-hint'"
                      class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
-              <p :id="'ai-' + feature.id + '-model-hint'" class="text-xs text-stone-500 mt-1">Enter the exact model ID from the selected provider.</p>
+              <p :id="'ai-' + feature.id + '-model-hint'" class="text-xs text-stone-600 mt-1">Enter the exact model ID from the selected provider. Default (set at startup): <span class="font-mono" x-text="fieldStartupDefault(feature.id, '', 'model')"></span></p>
             </div>
+            <p class="text-xs text-stone-600">Default (set at startup): <span x-text="startupProfile(feature.id)"></span></p>
 
-            <details class="border-t border-stone-200 pt-3">
-              <summary class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500">Advanced limits and template call profiles</summary>
+            <details data-advanced class="border-t border-stone-200 pt-3">
+              <summary @click="releaseDetails($event)" class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500">Advanced limits and template call profiles</summary>
               <div class="space-y-4 mt-3">
-                <p class="text-xs text-stone-500">A limit of 0 or timeout of 0s uses the provider default. Timeouts use durations such as 60s or 2m. Output limits include reasoning where the provider counts it.</p>
+                <p class="text-xs text-stone-600">Output limits include reasoning where the provider counts it.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label :for="'ai-' + feature.id + '-tokens'" class="block text-sm font-medium text-stone-800">Default output token limit</label>
                     <input type="number" min="0" max="65536" step="1" :id="'ai-' + feature.id + '-tokens'" x-model="profiles[feature.id].max_tokens"
+                           :aria-describedby="'ai-' + feature.id + '-tokens-hint'"
                            class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                    <p :id="'ai-' + feature.id + '-tokens-hint'" class="text-xs text-stone-600 mt-1">Most tokens one reply may use. 0 = the provider's default. Default (set at startup): <span x-text="fieldStartupDefault(feature.id, '', 'max_tokens')"></span></p>
                   </div>
                   <div>
                     <label :for="'ai-' + feature.id + '-timeout'" class="block text-sm font-medium text-stone-800">Default call timeout</label>
                     <input type="text" :id="'ai-' + feature.id + '-timeout'" x-model="profiles[feature.id].timeout" spellcheck="false"
+                           :aria-describedby="'ai-' + feature.id + '-timeout-hint'"
                            class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                    <p :id="'ai-' + feature.id + '-timeout-hint'" class="text-xs text-stone-600 mt-1">Longest one call may take, such as 60s or 2m. 0s = the provider's default. Default (set at startup): <span x-text="fieldStartupDefault(feature.id, '', 'timeout')"></span> <span class="block text-stone-800" x-text="timeoutEcho(profiles[feature.id].timeout)"></span></p>
                   </div>
                 </div>
                 <template x-if="feature.id === 'template'">
                   <div class="space-y-3">
-                    <p class="text-xs text-stone-500">Leave a call's model empty to use the default model. Its 0 limits inherit the call profile shown below.</p>
+                    <p class="text-xs text-stone-600">Leave a call's model empty to use the default model. Its 0 limits inherit the call profile shown below.</p>
                     <template x-for="kind in kinds" :key="kind.id">
                       <fieldset class="border border-stone-200 rounded p-3 min-w-0 space-y-2">
                         <legend class="text-sm font-medium text-stone-700 px-1" x-text="kind.label"></legend>
                         <div>
                           <label :for="'ai-template-' + kind.id + '-model'" class="block text-xs font-medium text-stone-700">Model override</label>
                           <input type="text" :id="'ai-template-' + kind.id + '-model'" x-model="profiles.template.kinds[kind.id].model" autocomplete="off" spellcheck="false"
+                                 :aria-describedby="'ai-template-' + kind.id + '-model-hint'"
                                  class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                          <p :id="'ai-template-' + kind.id + '-model-hint'" class="text-xs text-stone-600 mt-1">Empty = use the default model above. Default (set at startup): <span class="font-mono" x-text="fieldStartupDefault('template', kind.id, 'model')"></span></p>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label :for="'ai-template-' + kind.id + '-tokens'" class="block text-xs font-medium text-stone-700">Output token limit</label>
                             <input type="number" min="0" max="65536" step="1" :id="'ai-template-' + kind.id + '-tokens'" x-model="profiles.template.kinds[kind.id].max_tokens"
+                                   :aria-describedby="'ai-template-' + kind.id + '-tokens-hint'"
                                    class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                            <p :id="'ai-template-' + kind.id + '-tokens-hint'" class="text-xs text-stone-600 mt-1">0 = use the default above. Default (set at startup): <span x-text="fieldStartupDefault('template', kind.id, 'max_tokens')"></span></p>
                           </div>
                           <div>
                             <label :for="'ai-template-' + kind.id + '-timeout'" class="block text-xs font-medium text-stone-700">Call timeout</label>
                             <input type="text" :id="'ai-template-' + kind.id + '-timeout'" x-model="profiles.template.kinds[kind.id].timeout" spellcheck="false"
+                                   :aria-describedby="'ai-template-' + kind.id + '-timeout-hint'"
                                    class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                            <p :id="'ai-template-' + kind.id + '-timeout-hint'" class="text-xs text-stone-600 mt-1">0s = use the default above. Default (set at startup): <span x-text="fieldStartupDefault('template', kind.id, 'timeout')"></span> <span class="block text-stone-800" x-text="timeoutEcho(profiles.template.kinds[kind.id].timeout)"></span></p>
                           </div>
                         </div>
                       </fieldset>
@@ -115,11 +130,22 @@
         </form>
       </template>
     </div>
+      <details data-more-detail class="text-xs text-stone-600">
+        <summary @click="releaseDetails($event)" class="cursor-pointer w-fit min-h-[1.5rem] rounded text-stone-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500">More detail</summary>
+        <dl class="mt-1 space-y-1 pl-3 border-l border-stone-200">
+          {% for d in aiCards.Models.Details %}<div><dt class="inline font-medium text-stone-700">{{ d.Label }}:</dt> <dd class="inline">{{ d.Text }}</dd></div>{% endfor %}
+        </dl>
+      </details>
+    </div>
 
+    <div id="ai-runs" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+         data-search-text="{{ aiCards.Runs.SearchText }}" data-search-visible="{{ aiCards.Runs.SearchText }}"
+         :data-changed="cardChanged('{{ aiCards.Runs.Keys }}') ? 'true' : 'false'">
+      <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Runs.Summary }}</p><span x-show="cardChanged('{{ aiCards.Runs.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate data-testid="ai-template-run" @submit.prevent="saveRun()">
       <fieldset class="min-w-0 space-y-3" :disabled="busy || loading">
         <legend class="font-semibold text-stone-800 mb-1">Template generation runs</legend>
-        <p class="text-xs text-stone-600">Harness mode lets the model read your data with Tools over several Turns before it submits a draft. Classic mode makes the single-call draft with repair and fan-out. Saving does not make a provider call. Reset feature on Template generation above also resets these four settings to their defaults (harness, 10 Turns, 5m, 400000 tokens); saving here changes only these four.</p>
+        <p class="text-xs text-stone-600">Reset feature on Template generation above also resets these four settings to their defaults (harness, 10 Turns, 5m, 400000 tokens) and the template privacy mode; saving here changes only these four.</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           <div>
             <label for="ai-template-run-mode" class="block text-sm font-medium text-stone-800">Mode</label>
@@ -160,16 +186,26 @@
         <span x-show="run.error" x-text="run.error" class="text-red-700"></span>
       </div>
     </form>
+      <details data-more-detail class="text-xs text-stone-600">
+        <summary @click="releaseDetails($event)" class="cursor-pointer w-fit min-h-[1.5rem] rounded text-stone-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500">More detail</summary>
+        <dl class="mt-1 space-y-1 pl-3 border-l border-stone-200">
+          {% for d in aiCards.Runs.Details %}<div><dt class="inline font-medium text-stone-700">{{ d.Label }}:</dt> <dd class="inline">{{ d.Text }}</dd></div>{% endfor %}
+        </dl>
+      </details>
+    </div>
 
+    <div id="ai-endpoint" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+         data-search-text="{{ aiCards.Endpoint.SearchText }}" data-search-visible="{{ aiCards.Endpoint.SearchText }}"
+         :data-changed="cardChanged('{{ aiCards.Endpoint.Keys }}') ? 'true' : 'false'">
+      <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Endpoint.Summary }}</p><span x-show="cardChanged('{{ aiCards.Endpoint.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate data-testid="ai-custom-endpoint" @submit.prevent="saveEndpoint()">
       <fieldset class="min-w-0 space-y-3" :disabled="busy || loading">
         <legend class="font-semibold text-stone-800 mb-1">OpenAI-compatible endpoint</legend>
-        <p class="text-xs text-stone-600">The custom provider sends Chat Completions requests to a server you run or choose, such as llama.cpp, vLLM, LM Studio or Ollama. Requests go to the base URL followed by /chat/completions. An API key is optional: save one under Provider API keys if the server needs it. Local models are often slow: raise the call timeout under Advanced limits and, for template generation, the run deadline. Over plain http, your data crosses the network unencrypted unless the network itself is. Saving does not contact the server.</p>
         <div>
           <label for="ai-custom-base-url" class="block text-sm font-medium text-stone-800">Base URL</label>
           <input type="url" id="ai-custom-base-url" x-model="endpoint.value" autocomplete="off" spellcheck="false" aria-describedby="ai-custom-base-url-hint"
                  class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
-          <p id="ai-custom-base-url-hint" class="text-xs text-stone-500 mt-1">Such as http://host:8080/v1. No user info, query or fragment. Empty leaves the custom provider unavailable.</p>
+          <p id="ai-custom-base-url-hint" class="text-xs text-stone-600 mt-1">Such as http://host:8080/v1. Empty leaves the custom provider unavailable. Default (set at startup): <span class="font-mono" x-text="settings.ai_custom_base_url?.bootDefault || '(none)'"></span></p>
         </div>
         <div>
           <label for="ai-custom-base-url-reason" class="block text-xs font-medium text-stone-700">Reason (optional)</label>
@@ -186,10 +222,19 @@
         <span x-show="endpoint.error" x-text="endpoint.error" class="text-red-700"></span>
       </div>
     </form>
+      <details data-more-detail class="text-xs text-stone-600">
+        <summary @click="releaseDetails($event)" class="cursor-pointer w-fit min-h-[1.5rem] rounded text-stone-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500">More detail</summary>
+        <dl class="mt-1 space-y-1 pl-3 border-l border-stone-200">
+          {% for d in aiCards.Endpoint.Details %}<div><dt class="inline font-medium text-stone-700">{{ d.Label }}:</dt> <dd class="inline">{{ d.Text }}</dd></div>{% endfor %}
+        </dl>
+      </details>
+    </div>
 
-    <div class="space-y-3">
-      <h3 class="text-sm font-semibold text-stone-800">Provider API keys</h3>
-      <p class="text-xs text-stone-600">Saved keys are never sent back to this page. Replace changes a key; Clear disables its environment fallback; Reset restores that fallback. Keys persist unencrypted in the server database.</p>
+    <div id="ai-keys" data-settings-item data-ai-item tabindex="-1" aria-labelledby="ai-keys-heading" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+         data-search-text="{{ aiCards.Keys.SearchText }}" data-search-visible="{{ aiCards.Keys.SearchText }}"
+         :data-changed="cardChanged('{{ aiCards.Keys.Keys }}') ? 'true' : 'false'">
+      <h3 id="ai-keys-heading" tabindex="-1" class="text-sm font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">Provider API keys</h3>
+      <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Keys.Summary }}</p><span x-show="cardChanged('{{ aiCards.Keys.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <template x-for="provider in providers" :key="provider.id">
           <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate
@@ -216,6 +261,12 @@
           </form>
         </template>
       </div>
+      <details data-more-detail class="text-xs text-stone-600">
+        <summary @click="releaseDetails($event)" class="cursor-pointer w-fit min-h-[1.5rem] rounded text-stone-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500">More detail</summary>
+        <dl class="mt-1 space-y-1 pl-3 border-l border-stone-200">
+          {% for d in aiCards.Keys.Details %}<div><dt class="inline font-medium text-stone-700">{{ d.Label }}:</dt> <dd class="inline">{{ d.Text }}</dd></div>{% endfor %}
+        </dl>
+      </details>
     </div>
   </div>
 </section>
