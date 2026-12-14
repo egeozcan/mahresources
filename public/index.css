@@ -1847,6 +1847,12 @@ html {
     margin-bottom: 0;
 }
 
+/* After a run the Results header is scrolled into view when it is off screen;
+   the margin brings the first rows with it rather than stopping at its edge. */
+.query-toolbar {
+    scroll-margin-bottom: 6rem;
+}
+
 /* Busy while a query runs; aria-disabled rather than disabled keeps focus on
    it. Only the look changes, so the focus ring is untouched. */
 #query-run-button[aria-disabled="true"] {

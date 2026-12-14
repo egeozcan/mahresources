@@ -4,7 +4,10 @@
     {% include "/partials/savedSQLWarning.tpl" %}
     {# savedQueryRunner (src/components/savedQueryRunner.js) owns the names a saved Template reads. #}
     <div x-data="savedQueryRunner"
+        @keydown.window="onKeydown($event)"
         data-query-id="{{ query.ID }}"
+        data-query-name="{{ query.Name }}"
+        data-can-run="{% if canRunQueries && query.HasText %}true{% endif %}"
         data-query-params='{{ query.Parameters|json }}'>
         {# The description spans the column at body size here: prose's 65ch cap and lg:prose-xl made a one-line summary narrower than and twice the size of the panels below. #}
         <div class="query-description">
@@ -12,6 +15,12 @@
         </div>
         <div class="query-sql-header flex items-center justify-between gap-2 mt-4 mb-2">
             <span class="text-xs font-mono uppercase tracking-wide text-stone-600">SQL</span>
+            {# Rendered hidden and shown by Alpine, so it never appears where it cannot work. #}
+            <div class="flex items-center gap-2" hidden :hidden="false">
+                <span class="text-xs font-mono text-stone-600" aria-live="polite" x-text="ui.copyStatus"></span>
+                <button type="button" @click="copySql()"
+                        class="inline-flex items-center px-3 py-1.5 border border-stone-300 rounded-md text-xs font-mono font-medium text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600 cursor-pointer">Copy SQL</button>
+            </div>
         </div>
         {# No whitespace around the value: the block is pre-wrap, so an indent or newline here shows as a blank first line. #}
         <code x-ref="query" class="query-code">{{ query.Text }}</code>
@@ -43,10 +52,16 @@
             </fieldset>
             {% endif %}
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2{% if paramFields %} mt-4{% endif %}">
+                {# The kbd is the MRQL page's Run hint, unchanged; aria-hidden, so the button's name stays exactly "Run". #}
                 <button type="submit" id="query-run-button"
+                        aria-keyshortcuts="Control+Enter Meta+Enter"
                         :aria-disabled="loading ? 'true' : null"
-                        class="inline-flex items-center px-4 py-2 border border-stone-300 rounded-md shadow-sm text-sm font-mono font-medium text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600 cursor-pointer">Run</button>
-                <p class="query-status text-sm text-stone-700 font-mono" role="status"><span x-text="ui.status">Not run yet.</span></p>
+                        class="inline-flex items-center px-4 py-2 border border-stone-300 rounded-md shadow-sm text-sm font-mono font-medium text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600 cursor-pointer">Run<kbd class="ml-2 text-xs" aria-hidden="true" x-text="navigator.platform.indexOf('Mac') > -1 ? '⌘↵' : 'Ctrl+Enter'"></kbd></button>
+                <p class="query-status text-sm text-stone-700 font-mono" role="status"><span x-text="ui.status">Not run yet.</span><span class="text-stone-600" aria-hidden="true" x-text="ui.statusDetail"></span></p>
+                {# adminSettings.tpl's "Jump to first result" pattern: Tab from Run, Enter, and focus is on the table. A :hidden binding, not x-show, which reveals a frame late and lets a quick Tab skip the link. #}
+                <a href="#query-output" class="text-sm font-mono text-amber-800 underline focus:outline-hidden focus:ring-2 focus:ring-amber-600 rounded"
+                   hidden :hidden="loading || !(columns && columns.length > 0)"
+                   @click.prevent="jumpToResults()">Jump to results</a>
             </div>
         </form>
         {% endif %}
@@ -61,6 +76,18 @@
                         {% endautoescape %}
                     </div>
                 </template>
+                <template x-if="columns && columns.length > 0">
+                    <div class="query-toolbar flex flex-wrap items-center justify-between gap-2 mt-4 mb-2">
+                        <h2 class="text-base font-semibold font-mono text-stone-800">Results <span class="text-sm font-normal text-stone-600" x-text="'· ' + rows.length + (rows.length === 1 ? ' row' : ' rows')"></span></h2>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-xs font-mono text-stone-600" aria-live="polite" x-text="ui.csvStatus"></span>
+                            <button type="button" @click="copyCsv()"
+                                    class="inline-flex items-center px-3 py-1.5 border border-stone-300 rounded-md text-xs font-mono font-medium text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600 cursor-pointer">Copy CSV</button>
+                            <button type="button" @click="exportCsv()"
+                                    class="inline-flex items-center px-3 py-1.5 border border-stone-300 rounded-md text-xs font-mono font-medium text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-amber-600 cursor-pointer">Export CSV</button>
+                        </div>
+                    </div>
+                </template>
                 {# Finding 24: this box was overflow-x:visible around a table  #}
                 {# with width:100%, so 16 columns were crushed into 790px —    #}
                 {# header cells wrapped to one character per line, 269px tall — #}
@@ -71,7 +98,7 @@
                 {# Gated on columns, not rows: finding 147's shape names the    #}
                 {# columns even for an empty result, so a header-only table is  #}
                 {# drawn — and a wide one still needs to scroll.                #}
-                <div class="query-results output mt-2"
+                <div class="query-results output mt-2" id="query-output"
                      x-ref="output"
                      :tabindex="columns && columns.length > 0 ? '0' : null"
                      :role="columns && columns.length > 0 ? 'region' : null"
