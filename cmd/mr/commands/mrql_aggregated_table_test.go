@@ -1,6 +1,14 @@
 package commands
 
-import "testing"
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"mahresources/cmd/mr/output"
+)
 
 // An aggregate over no values is NULL (a summary of zero rows, MEDIAN of an
 // empty set, STDDEV of one value). The table printed it as Go's "<nil>", while
@@ -25,5 +33,34 @@ func TestAggregatedToTablePrintsWholeNumbersInFull(t *testing.T) {
 	want := []string{"3584100", "1.5", "1e+15", "0", "-2500000"}
 	if len(cells) != 1 || !equalSlices(cells[0], want) {
 		t.Errorf("cells = %v, want %v", cells, want)
+	}
+}
+
+// A result the LIMIT cut short says so on stderr, in table mode only, so a
+// script parsing stdout (or --json) sees the same bytes as before.
+func TestPrintMRQLResponseNotesATruncatedAggregate(t *testing.T) {
+	capture := func(raw string, opts output.Options) string {
+		old := os.Stderr
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stderr = w
+		printMRQLResponse(opts, json.RawMessage(raw))
+		w.Close()
+		os.Stderr = old
+		data, _ := io.ReadAll(r)
+		return string(data)
+	}
+	cut := `{"entityType":"resource","mode":"aggregated","columns":["count"],"rows":[{"count":1},{"count":2}],"truncated":true}`
+	if got := capture(cut, output.Options{}); !strings.Contains(got, "Showing the first 2 rows; more exist") {
+		t.Errorf("stderr = %q", got)
+	}
+	if got := capture(cut, output.Options{JSON: true}); got != "" {
+		t.Errorf("--json wrote %q to stderr", got)
+	}
+	whole := `{"entityType":"resource","mode":"aggregated","columns":["count"],"rows":[{"count":1}]}`
+	if got := capture(whole, output.Options{}); got != "" {
+		t.Errorf("an uncut result wrote %q to stderr", got)
 	}
 }
