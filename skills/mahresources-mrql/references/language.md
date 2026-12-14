@@ -204,7 +204,7 @@ type = resource AVG(tags.count) STDDEV(meta.rating) COUNT(DISTINCT meta.camera)
 - **NULLs.** Every aggregate skips NULL (and non-numeric) values, in `AVG`'s denominator, in percentile ranks and in n for the variance. A `<relation>.count` is never NULL; a row with no related rows counts as 0.
 - **Empty sets.** `COUNT()`, `COUNT(field)`, `COUNT(DISTINCT field)` and `COUNT_IF` return 0. Every other aggregate returns NULL.
 - **Alias key.** An aggregate may end with `AS name` to replace its output key everywhere (columns, `ORDER BY`, CSV, chart). Not allowed on `BIN` keys; not usable inside `HAVING` (repeat the aggregate there).
-- **Duplicates.** Two aggregates with the same output key are an error (a repeated bare `COUNT()` or `SUM(x)` is still accepted).
+- **Duplicates.** Two aggregates with the same output key are an error (a repeated bare `COUNT()` or `SUM(x)` is still accepted). Output keys, including `GROUP BY` keys, are compared case-insensitively: `GROUP BY meta.Rating, meta.rating` is a duplicate, because SQLite treats column names case-insensitively.
 - **SQLite cap.** On SQLite, `MEDIAN`, `PERCENTILE` and `IQR` fail for a group of more than 10,000,000 values; PostgreSQL has no such cap.
 - **Junction keys.** With a relation key such as `tags`, rows are join rows, so `COUNT()`, `PERCENT()` and `COUNT_IF` count a resource once per tag; rows with no tag form a NULL group.
 - **NULL ordering.** `BIN` keys, `.count` keys and every aggregate other than a bare `COUNT()`, `SUM(x)`, `AVG(x)`, `MIN(x)`, `MAX(x)` sort NULLs last on both databases; older keys keep each database's own placement.

@@ -167,7 +167,7 @@ A value is numeric when it is:
 
 Everything else is not numeric, so it is skipped like a NULL: JSON `true` and `false`, JSON `null`, objects, arrays, a missing key, and strings such as `"12abc"`, `"1e3"`, `"+5"`, `".5"`, `"5."`, `" 5"`, `"abc"` and `""`. A numeric value with a magnitude of 1e300 or more is also treated as not numeric, so it can never overflow a double-precision calculation.
 
-Skipped values are not counted anywhere: not in the denominator of `AVG`, not in the percentile's ranks, not in n for the variance. `SUM`, `AVG` and `BIN` on a meta key used to differ between the databases: SQLite counted `"abc"` as 0, `true` as 1 and `"1e3"` as 1000. SQLite now follows the rule above, as PostgreSQL always did.
+Skipped values are not counted anywhere: not in the denominator of `AVG`, not in the percentile's ranks, not in n for the variance. `SUM` and `AVG` on a meta key used to differ between the databases: SQLite counted `"abc"` as 0, `true` as 1 and `"1e3"` as 1000. SQLite now follows the rule above, as PostgreSQL always did.
 
 Numeric columns (`fileSize`, `width`, `height`) skip NULL rows, such as a resource with no known `width`. A `<relation>.count` is never NULL: a resource with no tags has `tags.count` 0, and it is part of the average.
 
@@ -433,12 +433,13 @@ type = resource GROUP BY created.year COUNT() PERCENT_IF(contentType = "image/pn
 
 ## Changes to existing queries
 
-Adding statistics changed five behaviours that older queries could see:
+Adding statistics changed six behaviours that older queries could see:
 
 - SQLite: `SUM(meta.x)` and `AVG(meta.x)` follow the [numeric rule](#which-meta-values-count-as-numbers). A non-numeric string no longer counts as 0 (and no longer counts in `AVG`'s denominator), `true` no longer counts as 1, and `"1e3"` no longer counts as 1000. PostgreSQL always behaved this way.
 - PostgreSQL: date buckets (`created.month` and the others) are UTC. They used the database session's time zone before, which is the same thing when that zone is UTC.
 - PostgreSQL: `SUM` over an integer column (`fileSize`, `width`) returns an integer. It was a floating-point number that `mr mrql run` printed as `3.5841e+06`. In JSON the number is the same.
 - Any output key longer than 63 bytes is a validation error, including `GROUP BY` keys (`bin_meta.some_long_key`, `meta.some_long_key`) and the derived keys of aggregates that existed before (`SUM(meta.some_long_key)`). SQLite used to accept them and PostgreSQL cut them silently. Shorten an aggregate's key with `AS`: `SUM(meta.some_very_long_key) AS total`. A `GROUP BY` key and a `BIN` key cannot take `AS`, so a query that groups by a field with a long name needs a shorter field or meta key.
+- Output keys are compared case-insensitively, so two keys that differ only in case are a duplicate. `type = resource GROUP BY meta.Rating, meta.rating` is a validation error that starts `duplicate output key "meta.rating"`. SQLite treats column names case-insensitively, so `ORDER BY` on either key was ambiguous. Rename one of them, with `AS` on an aggregate or a different meta key.
 - `mr mrql run` prints NULL as `(null)` instead of `<nil>`, and whole numbers without an exponent.
 
 ## Not supported
