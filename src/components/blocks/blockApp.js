@@ -117,6 +117,9 @@ export function blockApp(blockSource, cfg) {
             open: false, step: 'grants', selected: {}, share: false, ack: false, busy: false, error: '',
             findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffStats: null, metaChanges: [],
         },
+        entries: {
+            open: false, grant: null, data: null, page: 1, loading: false, error: '', busy: false, opener: null, containment: null, message: '',
+        },
         _ready: null,
         _lastCheckKey: '',
 
@@ -730,6 +733,119 @@ export function blockApp(blockSource, cfg) {
         /** The app's one destructive-confirmation dialog, resolved true on accept. */
         askConfirm(text, confirmLabel, destructive = true, fallbackFocus = null) {
             return askToConfirm(text, { confirmLabel, destructive, opener: focusedElement(), fallbackFocus });
+        },
+
+        // ---- Entries ------------------------------------------------------------
+
+        get entriesTotalPages() {
+            const d = this.entries.data;
+            return d ? Math.max(1, Math.ceil(d.total / d.pageSize)) : 1;
+        },
+
+        get entriesNotesLink() {
+            const d = this.entries.data;
+            if (!d) return '';
+            return '/notes?ownerId=' + d.groupId + (d.noteTypeId ? '&noteTypeId=' + d.noteTypeId : '');
+        },
+
+        get searchableFieldNames() {
+            const d = this.entries.data;
+            return d ? d.fields.filter((f) => f.searchable && !f.private).map((f) => f.name) : [];
+        },
+
+        entryCell(entry, field) { return cellText((entry.fields || {})[field.name]); },
+
+        entryWhen(entry) { return new Date(entry.createdAt).toLocaleString(); },
+
+        async openEntries(g, opener = null) {
+            const e = this.entries;
+            e.opener = opener || focusedElement();
+            e.grant = { name: g.name, label: g.label };
+            e.data = null;
+            e.error = '';
+            e.message = '';
+            e.page = 1;
+            e.open = true;
+            await this.loadEntries(1);
+        },
+
+        async loadEntries(page) {
+            const e = this.entries;
+            e.loading = true;
+            const r = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(e.grant.name) + '&page=' + page);
+            e.loading = false;
+            if (!r.ok) {
+                e.error = describeError(r);
+                return false;
+            }
+            e.error = '';
+            e.data = r.data;
+            e.page = r.data.page;
+            return true;
+        },
+
+        mountEntries(root) {
+            this.entries.containment?.stop();
+            this.entries.containment = containFocus(root);
+            root.querySelector('[data-entries-heading]')?.focus();
+        },
+
+        /** Escape closes the dialog, unless a confirmation on top of it is the one answering. */
+        entriesEscape() {
+            if (globalThis.Alpine?.store('confirmDialog')?.isOpen) return;
+            this.closeEntries();
+        },
+
+        closeEntries() {
+            const e = this.entries;
+            if (!e.open) return;
+            e.containment?.stop();
+            e.containment = null;
+            e.open = false;
+            const opener = e.opener;
+            e.opener = null;
+            this.returnFocus(opener);
+            // The panel's counts may have moved while the dialog was open.
+            this.reload();
+        },
+
+        /** Delete the grant's entry notes (every one, or just the owner's tests) through the bulk note delete. */
+        async deleteEntries(kind) {
+            const e = this.entries;
+            const d = e.data;
+            if (!d || e.busy) return;
+            const preview = kind === 'preview';
+            const count = preview ? d.previewCount : d.total;
+            if (!count) return;
+            const noun = preview ? (count === 1 ? 'test entry' : 'test entries') : (count === 1 ? 'entry' : 'entries');
+            const text = 'Delete ' + count + ' ' + noun + ' from \'' + (d.groupName || e.grant.label) + '\'? ' +
+                (preview ? 'Entries visitors made are not touched. ' : 'They are notes, and this deletes those notes. ') +
+                'This cannot be undone.';
+            const ok = await this.askConfirm(text, preview ? 'Delete test entries' : 'Delete all entries', true,
+                () => document.querySelector('#note-app-entries-' + this.blockId + ' [data-entries-heading]'));
+            if (!ok) return;
+            e.busy = true;
+            e.message = '';
+            const ids = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(e.grant.name) +
+                '&idsOnly=true' + (preview ? '&source=preview' : ''));
+            if (!ids.ok) {
+                e.busy = false;
+                e.error = describeError(ids);
+                return;
+            }
+            const list = ids.data.noteIds || [];
+            if (list.length) {
+                const del = await send('POST', '/v1/notes/delete', { ID: list });
+                if (!del.ok) {
+                    e.busy = false;
+                    e.error = describeError(del);
+                    return;
+                }
+            }
+            e.busy = false;
+            await this.loadEntries(1);
+            await this.reload();
+            e.message = 'Deleted ' + list.length + ' ' + (list.length === 1 ? (preview ? 'test entry' : 'entry') : (preview ? 'test entries' : 'entries')) + '.';
         },
 
         // ---- Approve ----------------------------------------------------------

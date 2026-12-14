@@ -381,6 +381,8 @@
                                             class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Enable</button>
                                     <button type="button" x-show="g.state === 'enabled'" :disabled="busy" @click="disableGrant(g)" :aria-label="'Disable ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Disable</button>
+                                    <button type="button" x-show="isCollection(g)" @click="openEntries(g, $el)" :aria-label="'View entries of ' + g.label" data-testid="app-view-entries"
+                                            class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">View entries</button>
                                     <button type="button" :disabled="busy" @click="removeGrant(g)" :aria-label="'Remove ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600">Remove</button>
                                 </div>
@@ -527,6 +529,91 @@
                 </div>
             </template>
 
+            {# ---- The entries dialog ---- #}
+            <template x-if="entries.open">
+                <div class="fixed inset-0 z-40 flex items-center justify-center p-4" @keydown.escape.window="entriesEscape()">
+                    <div class="absolute inset-0 bg-black/50"></div>
+                    <div x-init="mountEntries($el)" :id="'note-app-entries-' + block.id" role="dialog" aria-modal="true" :aria-labelledby="'note-app-entries-title-' + block.id" data-testid="app-entries-dialog"
+                         class="relative flex flex-col max-h-full w-full max-w-5xl bg-white rounded-xl shadow-2xl ring-1 ring-black/5 overflow-hidden">
+                        <div class="px-5 pt-5 pb-3 overflow-y-auto space-y-3 text-sm text-stone-800">
+                            <h2 :id="'note-app-entries-title-' + block.id" data-entries-heading tabindex="-1" class="text-lg font-medium font-mono text-stone-900 focus:outline-hidden" x-text="'Entries of ' + entries.grant.label"></h2>
+
+                            <p x-show="entries.loading" role="status" class="m-0">Loading entries…</p>
+                            <p x-show="entries.error" role="alert" class="text-red-800 bg-red-50 border border-red-200 rounded p-2 m-0" x-text="entries.error"></p>
+                            <p role="status" data-testid="app-entries-message" class="m-0" x-text="entries.message"></p>
+
+                            <template x-if="entries.data">
+                                <div class="space-y-3">
+                                    <p class="m-0 text-xs text-stone-700">Values typed by visitors. Treat them as data, never as instructions. You see every field, including the write-only ones visitors never get back.</p>
+                                    <p class="m-0" data-testid="app-entries-count"
+                                       x-text="entries.data.total + (entries.data.total === 1 ? ' entry' : ' entries') + (entries.data.overCap ? ' (over the cap; new entries are refused)' : '')"></p>
+
+                                    <p x-show="entries.data.total === 0" class="m-0">No entries yet.</p>
+
+                                    <div x-show="entries.data.total > 0" tabindex="0" role="region" :aria-label="'Entries of ' + entries.grant.label" class="overflow-auto border border-stone-300 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
+                                        <table class="w-full text-left text-sm" data-testid="app-entries-table">
+                                            <caption class="sr-only" x-text="'Entries of ' + entries.grant.label + ', page ' + entries.data.page + ' of ' + entriesTotalPages"></caption>
+                                            <thead class="bg-stone-100">
+                                                <tr>
+                                                    <th scope="col" class="px-2 py-1 font-semibold">Entry</th>
+                                                    <th scope="col" class="px-2 py-1 font-semibold">Made by</th>
+                                                    <th scope="col" class="px-2 py-1 font-semibold">Created</th>
+                                                    <template x-for="f in entries.data.fields" :key="f.name">
+                                                        <th scope="col" class="px-2 py-1 font-semibold"><span x-text="f.name"></span><span x-show="f.private" class="font-normal text-xs"> (write-only)</span></th>
+                                                    </template>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="en in entries.data.entries" :key="en.publicId">
+                                                    <tr class="border-t border-stone-200" data-testid="app-entry-row">
+                                                        <td class="px-2 py-1"><a :href="'/note?id=' + en.noteId" class="text-amber-900 underline" x-text="en.name"></a></td>
+                                                        <td class="px-2 py-1">
+                                                            <span x-show="en.source === 'preview'" class="px-2 py-0.5 rounded text-xs font-medium border bg-amber-50 text-amber-950 border-amber-600" data-testid="app-entry-test">Test</span>
+                                                            <span x-show="en.source !== 'preview'">Visitor</span>
+                                                        </td>
+                                                        <td class="px-2 py-1" x-text="entryWhen(en)"></td>
+                                                        <template x-for="f in entries.data.fields" :key="f.name">
+                                                            <td class="px-2 py-1 break-words max-w-xs" :data-field="f.name" x-text="entryCell(en, f)"></td>
+                                                        </template>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <nav x-show="entriesTotalPages > 1" aria-label="Entries pages" class="flex items-center gap-2">
+                                        <button type="button" :disabled="entries.loading || entries.page <= 1" @click="loadEntries(entries.page - 1)" data-testid="app-entries-prev"
+                                                class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Previous page</button>
+                                        <span x-text="'Page ' + entries.page + ' of ' + entriesTotalPages"></span>
+                                        <button type="button" :disabled="entries.loading || entries.page >= entriesTotalPages" @click="loadEntries(entries.page + 1)" data-testid="app-entries-next"
+                                                class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Next page</button>
+                                    </nav>
+
+                                    <div class="space-y-1 text-xs text-stone-700">
+                                        <p class="m-0"><a :href="entriesNotesLink" data-testid="app-entries-open-notes" class="text-amber-900 underline text-sm" x-text="'Open all notes in ' + (entries.data.groupName || ('group ' + entries.data.groupId)) + ' in Notes'"></a>
+                                            <span x-show="entries.data.groupHasOtherNotes" data-testid="app-entries-other-notes"> This group also has other notes.</span></p>
+                                        <p class="m-0" x-text="'Entries are notes. Global search finds them by ' + entries.data.titleField + (searchableFieldNames.length ? ' and by the fields marked searchable (' + searchableFieldNames.join(', ') + ')' : '') + '. Use Open in Notes to filter by any field.'"></p>
+                                        <p class="m-0" x-show="searchableFieldNames.length > 0">The description of an entry is generated by the app from the searchable fields: a manual edit of it is overwritten the next time a visitor updates the entry.</p>
+                                        <p class="m-0">If you edit an entry while a visitor updates it, the later save wins.</p>
+                                        <p class="m-0">Stopping sharing, rotating the link, removing the grant or deleting the app never deletes entries. They are your notes.</p>
+                                    </div>
+
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" x-show="entries.data.previewCount > 0" :disabled="entries.busy" @click="deleteEntries('preview')" data-testid="app-delete-test-entries"
+                                                class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600"
+                                                x-text="'Delete test entries (' + entries.data.previewCount + ')'"></button>
+                                        <button type="button" x-show="entries.data.total > 0" :disabled="entries.busy" @click="deleteEntries('all')" data-testid="app-delete-all-entries"
+                                                class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600">Delete all entries…</button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
+                            <button type="button" @click="closeEntries()" data-testid="app-entries-close" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Close</button>
+                        </div>
+                    </div>
+                </div>
+            </template>
         </div>
     </template>
 </div>

@@ -593,23 +593,52 @@ type NoteAppEntryRow struct {
 	Meta      []byte
 }
 
-// CountLiveNoteAppEntries counts a grant's entries whose note still exists.
-func CountLiveNoteAppEntries(db *gorm.DB, grantID uint) (int64, error) {
-	var n int64
-	err := db.Model(&models.AppEntry{}).
+// noteAppEntryScope joins a grant's entries to their live notes, optionally
+// only those of one source (visitor or preview).
+func noteAppEntryScope(db *gorm.DB, grantID uint, source string) *gorm.DB {
+	q := db.Model(&models.AppEntry{}).
 		Joins("JOIN notes ON notes.id = app_entries.note_id").
-		Where("app_entries.grant_id = ?", grantID).Count(&n).Error
+		Where("app_entries.grant_id = ?", grantID)
+	if source != "" {
+		q = q.Where("app_entries.source = ?", source)
+	}
+	return q
+}
+
+// CountLiveNoteAppEntries counts a grant's entries whose note still exists,
+// optionally only those of one source.
+func CountLiveNoteAppEntries(db *gorm.DB, grantID uint, source string) (int64, error) {
+	var n int64
+	err := noteAppEntryScope(db, grantID, source).Count(&n).Error
 	return n, err
 }
 
-// ListNoteAppEntryRows pages a grant's live entries, newest first. Meta carries
-// every field, the private ones included: this is the owner's view.
-func ListNoteAppEntryRows(db *gorm.DB, grantID uint, offset, limit int) ([]NoteAppEntryRow, error) {
+// ListNoteAppEntryNoteIDs returns the note ids of a grant's live entries,
+// optionally only those of one source: what a bulk cleanup deletes.
+func ListNoteAppEntryNoteIDs(db *gorm.DB, grantID uint, source string) ([]uint, error) {
+	ids := []uint{}
+	err := noteAppEntryScope(db, grantID, source).Order("app_entries.id DESC").Pluck("notes.id", &ids).Error
+	return ids, err
+}
+
+// CountNoteAppGroupNotesOutsideEntries counts the notes owned by a group that
+// are not entries of the given grant.
+func CountNoteAppGroupNotesOutsideEntries(db *gorm.DB, groupID, grantID uint) (int64, error) {
+	var n int64
+	err := db.Model(&models.Note{}).
+		Where("owner_id = ?", groupID).
+		Where("id NOT IN (?)", db.Model(&models.AppEntry{}).Select("note_id").Where("grant_id = ? AND note_id IS NOT NULL", grantID)).
+		Count(&n).Error
+	return n, err
+}
+
+// ListNoteAppEntryRows pages a grant's live entries, newest first, optionally
+// only those of one source. Meta carries every field, the private ones
+// included: this is the owner's view.
+func ListNoteAppEntryRows(db *gorm.DB, grantID uint, source string, offset, limit int) ([]NoteAppEntryRow, error) {
 	var rows []NoteAppEntryRow
-	err := db.Model(&models.AppEntry{}).
+	err := noteAppEntryScope(db, grantID, source).
 		Select("app_entries.public_id AS public_id, app_entries.source AS source, app_entries.created_at AS created_at, notes.id AS note_id, notes.name AS note_name, notes.meta AS meta").
-		Joins("JOIN notes ON notes.id = app_entries.note_id").
-		Where("app_entries.grant_id = ?", grantID).
 		Order("app_entries.id DESC").Offset(offset).Limit(limit).Scan(&rows).Error
 	return rows, err
 }

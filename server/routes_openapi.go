@@ -4199,7 +4199,9 @@ func registerNoteAppOwnerRoutesOpenAPI(r *openapi.Registry) {
 	reg(http.MethodGet, "/v1/note/app/entries", "listNoteAppEntries", "List a grant's entries",
 		"The owner's view of a collection grant's live entries, with every field including private ones, newest first, 50 per page.",
 		nil, blockQuery, openapi.QueryParam{Name: "grant", Type: "string", Required: true, Description: "Grant name."},
-		openapi.QueryParam{Name: "page", Type: "integer", Description: "Page, from 1."})
+		openapi.QueryParam{Name: "page", Type: "integer", Description: "Page, from 1."},
+		openapi.QueryParam{Name: "source", Type: "string", Description: "visitor or preview: only entries made by visitors, or only the test entries the owner's preview made."},
+		openapi.QueryParam{Name: "idsOnly", Type: "boolean", Description: "Return the matching entries' note ids (noteIds) instead of a page of entries."})
 	reg(http.MethodGet, "/v1/note/app/frame", "noteAppFrame", "The sandboxed app document for the owner's preview",
 		"Returns HTML (not JSON) with Cache-Control: private, no-store. mode is published (default; never the draft) or draft.",
 		nil, blockQuery, openapi.QueryParam{Name: "mode", Type: "string", Description: "published or draft."})

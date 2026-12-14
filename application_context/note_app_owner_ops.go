@@ -694,25 +694,62 @@ type NoteAppEntryView struct {
 	Fields    json.RawMessage `json:"fields"`
 }
 
+// NoteAppEntryFieldView is one declared field of the grant, so the dialog can
+// label its columns and mark the write-only and searchable ones.
+type NoteAppEntryFieldView struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	Private    bool   `json:"private"`
+	Searchable bool   `json:"searchable"`
+}
+
 // NoteAppEntriesView is the entries listing of one grant.
 type NoteAppEntriesView struct {
-	Grant    string             `json:"grant"`
-	Page     int                `json:"page"`
-	PageSize int                `json:"pageSize"`
-	Total    int64              `json:"total"`
-	OverCap  bool               `json:"overCap"`
-	Entries  []NoteAppEntryView `json:"entries"`
+	Grant    string `json:"grant"`
+	Page     int    `json:"page"`
+	PageSize int    `json:"pageSize"`
+	// Total counts the entries the Source filter selects.
+	Total   int64 `json:"total"`
+	OverCap bool  `json:"overCap"`
+	// PreviewCount counts the grant's entries made in the owner's preview.
+	PreviewCount int64                   `json:"previewCount"`
+	GroupID      uint                    `json:"groupId"`
+	GroupName    string                  `json:"groupName"`
+	NoteTypeID   uint                    `json:"noteTypeId,omitempty"`
+	TitleField   string                  `json:"titleField"`
+	Fields       []NoteAppEntryFieldView `json:"fields"`
+	// GroupHasOtherNotes is true when the group holds notes that are not this
+	// grant's entries, so "Open in Notes" shows more than the entries.
+	GroupHasOtherNotes bool               `json:"groupHasOtherNotes"`
+	Entries            []NoteAppEntryView `json:"entries,omitempty"`
+	// NoteIDs is set instead of Entries by an ids-only read.
+	NoteIDs []uint `json:"noteIds,omitempty"`
+}
+
+// NoteAppEntriesQuery is GET /v1/note/app/entries.
+type NoteAppEntriesQuery struct {
+	BlockID uint
+	Grant   string
+	Page    int
+	// Source limits the listing to "visitor" or "preview" entries.
+	Source string
+	// IDsOnly returns the matching entries' note ids instead of a page.
+	IDsOnly bool
 }
 
 // ListNoteAppEntries pages the live entries of one collection grant.
-func (ctx *MahresourcesContext) ListNoteAppEntries(blockID uint, grant string, page int) (*NoteAppEntriesView, *NoteAppOwnerError) {
-	block, e := ctx.noteAppOwnerBlock(blockID)
+func (ctx *MahresourcesContext) ListNoteAppEntries(q NoteAppEntriesQuery) (*NoteAppEntriesView, *NoteAppOwnerError) {
+	block, e := ctx.noteAppOwnerBlock(q.BlockID)
 	if e != nil {
 		return nil, e
 	}
-	if grant == "" {
+	if q.Grant == "" {
 		return nil, ownerBadRequest("grant is required")
 	}
+	if q.Source != "" && q.Source != models.AppEntrySourceVisitor && q.Source != models.AppEntrySourcePreview {
+		return nil, ownerBadRequest(`source must be "visitor" or "preview"`)
+	}
+	page := q.Page
 	if page < 1 {
 		page = 1
 	}
@@ -722,26 +759,59 @@ func (ctx *MahresourcesContext) ListNoteAppEntries(blockID uint, grant string, p
 	}
 	var g *StoredAppGrant
 	for i := range stored {
-		if stored[i].Row.Name == grant {
+		if stored[i].Row.Name == q.Grant {
 			g = &stored[i]
 		}
 	}
 	if g == nil {
-		return nil, ownerErr(http.StatusNotFound, "no such grant: "+grant, "")
+		return nil, ownerErr(http.StatusNotFound, "no such grant: "+q.Grant, "")
 	}
-	if g.Grant.Collection == nil {
-		return nil, ownerBadRequest("grant " + grant + " is not a collection grant")
+	c := g.Grant.Collection
+	if c == nil {
+		return nil, ownerBadRequest("grant " + q.Grant + " is not a collection grant")
 	}
-	total, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID)
+	db := ctx.unscopedDB()
+	all, err := CountLiveNoteAppEntries(db, g.Row.ID, "")
 	if err != nil {
 		return nil, ownerInternal(err)
 	}
-	rows, err := ListNoteAppEntryRows(ctx.unscopedDB(), g.Row.ID, (page-1)*noteAppEntriesPageSize, noteAppEntriesPageSize)
+	total := all
+	if q.Source != "" {
+		if total, err = CountLiveNoteAppEntries(db, g.Row.ID, q.Source); err != nil {
+			return nil, ownerInternal(err)
+		}
+	}
+	previews := total
+	if q.Source != models.AppEntrySourcePreview {
+		if previews, err = CountLiveNoteAppEntries(db, g.Row.ID, models.AppEntrySourcePreview); err != nil {
+			return nil, ownerInternal(err)
+		}
+	}
+	out := &NoteAppEntriesView{Grant: q.Grant, Page: page, PageSize: noteAppEntriesPageSize, Total: total,
+		OverCap: all > int64(c.MaxEntries), PreviewCount: previews, GroupID: c.GroupID, NoteTypeID: c.NoteTypeID,
+		TitleField: c.TitleField, Fields: make([]NoteAppEntryFieldView, 0, len(c.Fields))}
+	for _, f := range c.Fields {
+		out.Fields = append(out.Fields, NoteAppEntryFieldView{Name: f.Name, Type: f.Type, Private: f.Private, Searchable: f.Searchable})
+	}
+	out.GroupName = ctx.noteAppGroupName(c.GroupID)
+	if n, err := CountNoteAppGroupNotesOutsideEntries(db, c.GroupID, g.Row.ID); err == nil {
+		out.GroupHasOtherNotes = n > 0
+	}
+
+	if q.IDsOnly {
+		ids, err := ListNoteAppEntryNoteIDs(db, g.Row.ID, q.Source)
+		if err != nil {
+			return nil, ownerInternal(err)
+		}
+		out.NoteIDs = ids
+		out.Page, out.PageSize = 1, len(ids)
+		return out, nil
+	}
+	rows, err := ListNoteAppEntryRows(db, g.Row.ID, q.Source, (page-1)*noteAppEntriesPageSize, noteAppEntriesPageSize)
 	if err != nil {
 		return nil, ownerInternal(err)
 	}
-	out := &NoteAppEntriesView{Grant: grant, Page: page, PageSize: noteAppEntriesPageSize, Total: total,
-		OverCap: total > int64(g.Grant.Collection.MaxEntries), Entries: []NoteAppEntryView{}}
+	out.Entries = []NoteAppEntryView{}
 	for _, r := range rows {
 		meta := json.RawMessage(r.Meta)
 		if len(meta) == 0 {

@@ -503,7 +503,7 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 			gv.LabelChangedSinceApproval = true
 		}
 		if g.Grant.Collection != nil {
-			n, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID)
+			n, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID, "")
 			if err != nil {
 				return nil, ownerInternal(err)
 			}

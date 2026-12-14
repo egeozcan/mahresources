@@ -386,7 +386,17 @@ func handleNoteAppEntries(ctx *application_context.MahresourcesContext, w http.R
 		}
 		page = n
 	}
-	v, e := ctx.ListNoteAppEntries(id, r.URL.Query().Get("grant"), page)
+	idsOnly := false
+	if raw := r.URL.Query().Get("idsOnly"); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			ownerBad(w, "idsOnly must be true or false")
+			return
+		}
+		idsOnly = b
+	}
+	v, e := ctx.ListNoteAppEntries(application_context.NoteAppEntriesQuery{BlockID: id, Grant: r.URL.Query().Get("grant"), Page: page,
+		Source: r.URL.Query().Get("source"), IDsOnly: idsOnly})
 	if e != nil {
 		writeOwnerError(w, e)
 		return

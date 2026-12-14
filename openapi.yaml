@@ -9869,6 +9869,16 @@ paths:
                   name: page
                   schema:
                     type: integer
+                - description: 'visitor or preview: only entries made by visitors, or only the test entries the owner''s preview made.'
+                  in: query
+                  name: source
+                  schema:
+                    type: string
+                - description: Return the matching entries' note ids (noteIds) instead of a page of entries.
+                  in: query
+                  name: idsOnly
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     content:

@@ -579,3 +579,75 @@ func TestNoteAppOwner_PreviewWritesAreLoggedAndMarkedAsPreview(t *testing.T) {
 	assert.Contains(t, string(logs[0].Details), `"via":"note-app-preview"`)
 	assert.NotContains(t, string(logs[0].Details), `"via":"note-app"`)
 }
+
+// The entries view carries what the dialog needs: the group, the declared fields
+// with their private flags, which entries are tests, and the ids for a cleanup.
+func TestNoteAppOwner_EntriesViewForTheDialog(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, false)
+	body := fmt.Sprintf(`[{"name":"rsvps","kind":"collection","label":"RSVPs","config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
+		`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80},`+
+		`{"name":"email","type":"string","maxLength":200,"private":true},{"name":"going","type":"enum","options":["yes","no"],"searchable":true}]}}]`, app.group)
+	w := e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/grants", fmt.Sprintf(`{"blockId":%d,"grants":%s,"expectedVersions":{}}`, app.blockID, body))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	g := decodeOwnerJSON(t, w)["grants"].([]any)[0].(map[string]any)
+	app.grantID, app.grantVersion = uint(g["id"].(float64)), uint(g["version"].(float64))
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody("")).Code)
+
+	// One test entry made through the preview, one visitor entry, one unrelated note in the group.
+	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Test Ann","email":"ann@example.com","going":"yes"}}}`, app.blockID)
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/call", call).Code)
+	vn := &models.Note{Name: "Visitor Bob", OwnerId: &app.group, Meta: []byte(`{"name":"Visitor Bob","email":"bob@example.com","going":"no"}`)}
+	require.NoError(t, e.tc.DB.Create(vn).Error)
+	require.NoError(t, e.tc.DB.Create(&models.AppEntry{GrantID: app.grantID, NoteID: &vn.ID, PublicID: "visitorentry000000000000a", Source: models.AppEntrySourceVisitor}).Error)
+
+	url := func(extra string) string {
+		return fmt.Sprintf("/v1/note/app/entries?blockId=%d&grant=rsvps%s", app.blockID, extra)
+	}
+	m := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, url(""), ""))
+	assert.EqualValues(t, 2, m["total"])
+	assert.EqualValues(t, 1, m["previewCount"])
+	assert.EqualValues(t, app.group, m["groupId"])
+	assert.Equal(t, "Party", m["groupName"])
+	assert.Equal(t, "name", m["titleField"])
+	assert.Equal(t, false, m["groupHasOtherNotes"], "the group holds only entries")
+	fields := m["fields"].([]any)
+	require.Len(t, fields, 3)
+	email := fields[1].(map[string]any)
+	assert.Equal(t, "email", email["name"])
+	assert.Equal(t, true, email["private"])
+	assert.Equal(t, true, fields[2].(map[string]any)["searchable"])
+	var sawPrivate bool
+	for _, raw := range m["entries"].([]any) {
+		ent := raw.(map[string]any)
+		if ent["source"] == "preview" {
+			assert.Equal(t, "ann@example.com", ent["fields"].(map[string]any)["email"], "the owner sees private values")
+			sawPrivate = true
+		}
+	}
+	assert.True(t, sawPrivate)
+
+	t.Run("source filter", func(t *testing.T) {
+		m := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, url("&source=preview"), ""))
+		assert.EqualValues(t, 1, m["total"])
+		require.Len(t, m["entries"], 1)
+		assert.Equal(t, "preview", m["entries"].([]any)[0].(map[string]any)["source"])
+		assert.Equal(t, http.StatusBadRequest, e.req(ownerNoAuth, http.MethodGet, url("&source=nope"), "").Code)
+	})
+	t.Run("ids only", func(t *testing.T) {
+		m := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, url("&source=preview&idsOnly=true"), ""))
+		ids := m["noteIds"].([]any)
+		require.Len(t, ids, 1)
+		var ent models.AppEntry
+		require.NoError(t, e.tc.DB.Where("source = ?", "preview").First(&ent).Error)
+		assert.EqualValues(t, *ent.NoteID, ids[0])
+		assert.Nil(t, m["entries"], "no rows come with an ids-only read")
+		all := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, url("&idsOnly=true"), ""))
+		assert.Len(t, all["noteIds"], 2)
+	})
+	t.Run("a note in the group that is not an entry is flagged", func(t *testing.T) {
+		require.NoError(t, e.tc.DB.Create(&models.Note{Name: "Plain", OwnerId: &app.group}).Error)
+		m := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, url(""), ""))
+		assert.Equal(t, true, m["groupHasOtherNotes"])
+	})
+}
