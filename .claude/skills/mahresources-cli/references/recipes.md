@@ -260,7 +260,7 @@ mr admin settings reset max_upload_size
 ```
 
 - Log filters use **RFC3339** timestamps (`2026-01-01T00:00:00Z`); list filters AND together and page 50 at a time.
-- Runtime `admin settings` overrides persist to the DB and take effect immediately. `--reason` records an audit trail. Size values accept suffixes (`2G`, `500M`); durations use Go syntax (`30s`, `5m`).
+- Runtime `admin settings` overrides persist to the DB and take effect at each setting's next use, without a restart. `--reason` records an audit trail. Size values accept suffixes (`2G`, `500M`); durations use Go syntax (`30s`, `5m`).
 
 ---
 
