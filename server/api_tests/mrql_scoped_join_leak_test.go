@@ -347,6 +347,11 @@ var statisticsLeakQueries = []string{
 	`type = resource GROUP BY tags.count COUNT() PERCENT()`,
 	`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(tags IS EMPTY)`,
 	`type = resource GROUP BY created.year COUNT() MEDIAN(fileSize)`,
+	// Notes and groups: the same confinement for the other two entity types.
+	`type = note GROUP BY owner COUNT() PERCENT()`,
+	`type = group COUNT_IF(parent.name ~ "OUTSIDE*")`,
+	`type = group GROUP BY BIN(resources.count, 1) COUNT() PERCENT()`,
+	`type = group AVG(children.count) MEDIAN(resources.count)`,
 }
 
 // runMRQLStatisticsStayInsideTheSubtree rewrites everything outside the
@@ -393,6 +398,26 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 		extra := &models.Resource{Name: fmt.Sprintf("OUTSIDE-extra-%d", i), OwnerId: &outsideOwnerID, Hash: fmt.Sprintf("x%d", i), Location: fmt.Sprintf("x%d", i),
 			FileSize: int64(5000000 + i), ContentType: "audio/mpeg", Meta: types.JSON(`{"n":999}`)}
 		if err := tc.DB.Create(extra).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Notes and groups outside the subtree: more notes under the outside
+		// owner, groups whose parent is outside, and resources in an outside
+		// group, so the note, group and relation-count statistics all move.
+		var outsideParentID uint
+		if err := tc.DB.Raw(`SELECT id FROM groups WHERE name = 'OUTSIDE-P'`).Scan(&outsideParentID).Error; err != nil || outsideParentID == 0 {
+			t.Fatalf("outside parent group: %v (id %d)", err, outsideParentID)
+		}
+		if err := tc.DB.Create(&models.Note{Name: fmt.Sprintf("OUTSIDE-extra-note-%d", i), OwnerId: &outsideOwnerID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		extraGroup := &models.Group{Name: fmt.Sprintf("OUTSIDE-extra-group-%d", i), OwnerId: &outsideParentID}
+		if err := tc.DB.Create(extraGroup).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := tc.DB.Create(&models.Group{Name: fmt.Sprintf("OUTSIDE-extra-child-%d", i), OwnerId: &extraGroup.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := tc.DB.Model(extra).Association("Groups").Append(&models.Group{ID: outsideOwnerID}); err != nil {
 			t.Fatal(err)
 		}
 	}
