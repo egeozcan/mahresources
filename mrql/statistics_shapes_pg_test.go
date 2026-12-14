@@ -79,3 +79,10 @@ func TestStatisticsEdges_PG(t *testing.T) {
 		t.Run(name, func(t *testing.T) { fn(t, setupPostgresStatsDB(t)) })
 	}
 }
+
+func TestStatisticsQuestions_PG(t *testing.T) {
+	report := runStatisticsQuestions(t, setupPostgresStatsDB)
+	for _, q := range statQuestions {
+		t.Logf("QUESTION %s\n  PG:     %s", q.id, report[q.id])
+	}
+}

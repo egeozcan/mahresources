@@ -202,6 +202,10 @@ func near(got any, want *float64) error {
 	switch n := got.(type) {
 	case int64:
 		g = float64(n)
+	case int32: // a plain integer key column on PostgreSQL
+		g = float64(n)
+	case int:
+		g = float64(n)
 	case float64:
 		g = n
 	default:
