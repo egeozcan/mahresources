@@ -613,6 +613,13 @@ func main() {
 		log.Printf("Warning: ensuring image_hashes.resource_id unique index failed: %v", err)
 	}
 
+	// The note-app grant and entry uniqueness rules rest on these indexes, so
+	// they are created explicitly rather than left to AutoMigrate's tags.
+	if err := models.EnsureNoteAppIndexes(db); err != nil {
+		fail("failed to create the note app indexes: %v", err)
+		return
+	}
+
 	// Postgres has no collation tag for AutoMigrate: the Reduction Cluster keys get
 	// COLLATE "C" here so SQL orders them the way Go sorts them. A no-op once set.
 	if err := models.EnsureReductionKeyCollation(db); err != nil {
@@ -1255,6 +1262,13 @@ func migrateModels(db *gorm.DB) error {
 		&models.ResourceSimilarity{}, // FK to Resource
 		&models.Session{},            // FK to User
 		&models.ApiToken{},           // FK to User
+		// Note apps: FK to NoteBlock (and Note for entries). None is readable by saved SQL.
+		&models.NoteAppGrant{},
+		&models.NoteAppPublished{},
+		&models.NoteAppControl{},
+		&models.NoteAppHealth{},
+		&models.NoteAppCheck{},
+		&models.AppEntry{}, // FK to NoteAppGrant and Note
 	)
 }
 

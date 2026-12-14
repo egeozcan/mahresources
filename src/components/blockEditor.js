@@ -291,7 +291,10 @@ export function blockEditor(noteId, initialBlocks = []) {
      * disappear.
      */
     get allowedBlockTypes() {
-      return this.blockTypes.filter(bt => bt.allowed !== false);
+      // 'app' is hidden until the note-app block UI exists (note apps
+      // milestone 5): the server already knows the type, but the editor has no
+      // component for it, so offering it would add a blank block.
+      return this.blockTypes.filter(bt => bt.allowed !== false && bt.type !== 'app');
     },
 
     _formatLabel(type) {
