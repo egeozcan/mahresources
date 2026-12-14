@@ -1,0 +1,315 @@
+package application_context
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"mahresources/models"
+	"mahresources/models/types"
+)
+
+// Persistence helpers for the note-app tables. They take a *gorm.DB so a
+// caller can run them inside its own transaction. None of them enforces who
+// may call them: the writers that do (milestone 2 onwards) check the actor
+// first. Postgres migrates with foreign keys disabled, so nothing here relies
+// on a cascade; DeleteNoteAppRowsForBlock is the explicit cleanup.
+
+// StoredAppGrant pairs a grant row with its parsed effective config.
+type StoredAppGrant struct {
+	Row   models.NoteAppGrant
+	Grant AppGrant
+}
+
+// ListNoteAppGrants returns a block's grants in creation order.
+func ListNoteAppGrants(db *gorm.DB, blockID uint) ([]StoredAppGrant, error) {
+	var rows []models.NoteAppGrant
+	if err := db.Where("block_id = ?", blockID).Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]StoredAppGrant, 0, len(rows))
+	for _, r := range rows {
+		g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, StoredAppGrant{Row: r, Grant: g})
+	}
+	return out, nil
+}
+
+// ReplaceNoteAppGrants makes the block's stored grants equal grants. A grant
+// whose kind, label and effective config are unchanged keeps its row, version
+// and state. A changed grant keeps its id, gets version+1 and goes back to
+// pending (whether a narrowing change may keep its state is the caller's
+// decision: it follows with SetNoteAppGrantState). A new grant is inserted
+// pending at version 1, and a grant that is no longer listed is deleted along
+// with its entries' grant linkage rows.
+func ReplaceNoteAppGrants(db *gorm.DB, blockID uint, grants []AppGrant) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var existing []models.NoteAppGrant
+		if err := tx.Where("block_id = ?", blockID).Find(&existing).Error; err != nil {
+			return err
+		}
+		byName := map[string]models.NoteAppGrant{}
+		for _, e := range existing {
+			byName[e.Name] = e
+		}
+		keep := map[string]bool{}
+		for _, g := range grants {
+			cfg, err := g.ConfigJSON()
+			if err != nil {
+				return err
+			}
+			keep[g.Name] = true
+			old, found := byName[g.Name]
+			switch {
+			case !found:
+				row := models.NoteAppGrant{BlockID: blockID, Name: g.Name, Kind: g.Kind, Label: g.Label,
+					Config: types.JSON(cfg), State: models.NoteAppGrantPending, Version: 1}
+				if err := tx.Create(&row).Error; err != nil {
+					return err
+				}
+			case old.Kind == g.Kind && old.Label == g.Label && sameJSON(old.Config, cfg):
+			default:
+				if err := tx.Model(&models.NoteAppGrant{}).Where("id = ?", old.ID).Updates(map[string]any{
+					"kind": g.Kind, "label": g.Label, "config": cfg,
+					"state": models.NoteAppGrantPending, "version": old.Version + 1,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		for _, e := range existing {
+			if keep[e.Name] {
+				continue
+			}
+			if err := tx.Where("grant_id = ?", e.ID).Delete(&models.AppEntry{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Delete(&models.NoteAppGrant{}, e.ID).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SetNoteAppGrantState sets a grant's state directly. Milestones 2 and 3 use
+// it for the enable, disable and narrowing paths; tests use it to enable.
+func SetNoteAppGrantState(db *gorm.DB, grantID uint, state string) error {
+	switch state {
+	case models.NoteAppGrantPending, models.NoteAppGrantEnabled, models.NoteAppGrantDisabled:
+	default:
+		return fmt.Errorf("unknown grant state %q", state)
+	}
+	res := db.Model(&models.NoteAppGrant{}).Where("id = ?", grantID).Update("state", state)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// UpsertNoteAppPublished records the content a human approved as the live app.
+func UpsertNoteAppPublished(db *gorm.DB, blockID uint, contentHash string, content json.RawMessage, byUser *uint) error {
+	row := models.NoteAppPublished{BlockID: blockID, ContentHash: contentHash, Content: types.JSON(content),
+		PublishedByUserID: byUser, PublishedAt: time.Now()}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "block_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"content_hash", "content", "published_by_user_id", "published_at"}),
+	}).Create(&row).Error
+}
+
+// GetNoteAppPublished returns the published snapshot, or nil when none exists.
+func GetNoteAppPublished(db *gorm.DB, blockID uint) (*models.NoteAppPublished, error) {
+	var row models.NoteAppPublished
+	res := db.Where("block_id = ?", blockID).Limit(1).Find(&row)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, res.Error
+	}
+	return &row, nil
+}
+
+// NoteAppPaused reports the block's kill switch; a block with no control row is not paused.
+func NoteAppPaused(db *gorm.DB, blockID uint) (bool, error) {
+	var row models.NoteAppControl
+	res := db.Where("block_id = ?", blockID).Limit(1).Find(&row)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	return row.Paused, nil
+}
+
+// SetNoteAppPaused sets the kill switch.
+func SetNoteAppPaused(db *gorm.DB, blockID uint, paused bool, byUser *uint) error {
+	now := time.Now()
+	row := models.NoteAppControl{BlockID: blockID, Paused: paused, PausedByUserID: byUser, PausedAt: &now}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "block_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"paused", "paused_by_user_id", "paused_at"}),
+	}).Create(&row).Error
+}
+
+// CountNoteAppEntries counts a grant's entries (reservations included).
+func CountNoteAppEntries(db *gorm.DB, grantID uint) (int64, error) {
+	var n int64
+	err := db.Model(&models.AppEntry{}).Where("grant_id = ?", grantID).Count(&n).Error
+	return n, err
+}
+
+// DeleteNoteAppRowsForBlock removes every note-app row that hangs off a block.
+// The note rows an entry points at are not touched. DeleteBlock and note
+// deletion call it in a later milestone.
+func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var ids []uint
+		if err := tx.Model(&models.NoteAppGrant{}).Where("block_id = ?", blockID).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			if err := tx.Where("grant_id IN ?", ids).Delete(&models.AppEntry{}).Error; err != nil {
+				return err
+			}
+		}
+		for _, m := range []any{&models.NoteAppGrant{}, &models.NoteAppPublished{}, &models.NoteAppControl{},
+			&models.NoteAppHealth{}, &models.NoteAppCheck{}} {
+			if err := tx.Where("block_id = ?", blockID).Delete(m).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// noteAppGrantEnv adapts a MahresourcesContext to AppGrantEnv. It answers for
+// the context's principal, so build it from the saver's request context.
+type noteAppGrantEnv struct{ ctx *MahresourcesContext }
+
+// NoteAppGrantEnv returns the validator's view of the system for this context.
+func (ctx *MahresourcesContext) NoteAppGrantEnv() AppGrantEnv { return noteAppGrantEnv{ctx} }
+
+func (e noteAppGrantEnv) exists(model any, id uint) (bool, error) {
+	var n int64
+	if err := e.ctx.unscopedDB().Model(model).Where("id = ?", id).Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (e noteAppGrantEnv) GroupExists(id uint) (bool, error) { return e.exists(&models.Group{}, id) }
+
+func (e noteAppGrantEnv) NoteTypeExists(id uint) (bool, error) {
+	return e.exists(&models.NoteType{}, id)
+}
+
+func (e noteAppGrantEnv) CanSeeGroup(id uint) (bool, error) {
+	if !e.ctx.isScopedPrincipal() {
+		return e.GroupExists(id)
+	}
+	return e.ctx.entityVisibleChecked(&models.Group{}, id)
+}
+
+func (e noteAppGrantEnv) CanWriteGroup(id uint) (bool, error) {
+	p := e.ctx.principal
+	if p != nil && !p.CanWrite() {
+		return false, nil
+	}
+	return e.CanSeeGroup(id)
+}
+
+func (e noteAppGrantEnv) MissingTags(ids []uint) ([]uint, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var found []uint
+	if err := e.ctx.unscopedDB().Model(&models.Tag{}).Where("id IN ?", ids).Pluck("id", &found).Error; err != nil {
+		return nil, err
+	}
+	have := map[uint]bool{}
+	for _, id := range found {
+		have[id] = true
+	}
+	var missing []uint
+	for _, id := range ids {
+		if !have[id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
+}
+
+func (e noteAppGrantEnv) Unconfined() bool {
+	p := e.ctx.principal
+	return p == nil || !(p.IsGroupLimited())
+}
+
+func (e noteAppGrantEnv) GroupInSubtree(group, root uint) (bool, error) {
+	ids, err := e.ctx.collectSubtreeGroupIDs(root)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if id == group {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (e noteAppGrantEnv) PrivateFieldsElsewhere(noteID, blockID, scopeGroupID uint, everything bool) ([]AppPrivateField, error) {
+	type row struct {
+		models.NoteAppGrant
+		NoteID uint
+	}
+	var rows []row
+	err := e.ctx.unscopedDB().Table("note_app_grants AS g").
+		Select("g.*, b.note_id AS note_id").
+		Joins("JOIN note_blocks AS b ON b.id = g.block_id").
+		Where("g.kind = ? AND g.block_id <> ?", models.NoteAppGrantKindCollection, blockID).
+		Order("g.id ASC").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	inScope := map[uint]bool{}
+	if !everything && scopeGroupID != 0 {
+		ids, err := e.ctx.collectSubtreeGroupIDs(scopeGroupID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			inScope[id] = true
+		}
+	}
+	var out []AppPrivateField
+	for _, r := range rows {
+		g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
+		if err != nil || g.Collection == nil {
+			continue
+		}
+		reach := everything || r.NoteID == noteID || inScope[g.Collection.GroupID]
+		if !reach {
+			continue
+		}
+		for _, f := range g.Collection.PrivateFieldNames() {
+			out = append(out, AppPrivateField{Grant: g.Label, Field: f})
+		}
+	}
+	return out, nil
+}
+
+// sameJSON compares two JSON documents by value: Postgres jsonb reorders keys
+// and drops whitespace, so a byte comparison would see a change in every
+// stored grant.
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
+}
