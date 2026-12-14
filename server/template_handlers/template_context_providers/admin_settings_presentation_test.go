@@ -36,8 +36,8 @@ func TestSettingPresentations_CoverEveryRegisteredKey(t *testing.T) {
 		if _, ok := specs[p.Key]; !ok {
 			t.Errorf("presentation entry %s names no registered setting", p.Key)
 		}
-		if strings.TrimSpace(p.Summary) == "" || strings.TrimSpace(p.Keywords) == "" {
-			t.Errorf("%s needs a Summary and Keywords", p.Key)
+		if strings.TrimSpace(p.SummaryText) == "" || strings.TrimSpace(p.Keywords) == "" {
+			t.Errorf("%s needs a SummaryText and Keywords", p.Key)
 		}
 		if !sections[p.Section] {
 			t.Errorf("%s names unknown section %q", p.Key, p.Section)
@@ -171,8 +171,8 @@ func TestBootOnlyRows_FlagsAndEnvVarsExistInMainGo(t *testing.T) {
 		t.Fatal("no boot-only rows")
 	}
 	for _, r := range rows {
-		if r.Summary == "" || r.Slug == "" {
-			t.Errorf("%s: needs a Summary and Slug", r.Label)
+		if r.SummaryText == "" || r.Slug == "" {
+			t.Errorf("%s: needs a SummaryText and Slug", r.Label)
 		}
 		for _, f := range r.Flags {
 			if flagLine(mainGo, strings.TrimPrefix(f, "-")) == "" {
@@ -278,7 +278,7 @@ func TestBuildSettingsSections_UnknownKeyGoesToOther(t *testing.T) {
 	if len(secs) != 2 || secs[0].ID != "uploads" || secs[1].ID != "other" {
 		t.Fatalf("sections = %+v", secs)
 	}
-	if got := secs[1].Rows[0].Summary; got != "Does a thing." {
+	if got := secs[1].Rows[0].SummaryText; got != "Does a thing." {
 		t.Errorf("fallback summary = %q", got)
 	}
 }
@@ -288,7 +288,7 @@ func TestBuildSettingsSections_UnknownKeyGoesToOther(t *testing.T) {
 func TestSettingPresentations_NoStaticCopySaysSaved(t *testing.T) {
 	for k, s := range nonAISpecs() {
 		row := newSettingRow(application_context.SettingView{Key: k, Label: s.Label, Description: s.Description, Type: s.Type}, presentationByKey()[k], true)
-		for _, text := range []string{row.Summary, row.Description, row.TakesEffect, row.ZeroMeans, row.EmptyMeans, row.FlagLabel, row.Label} {
+		for _, text := range []string{row.SummaryText, row.Description, row.TakesEffect, row.ZeroMeans, row.EmptyMeans, row.FlagLabel, row.Label} {
 			if strings.Contains(strings.ToLower(text), "saved") {
 				t.Errorf("%s: static copy %q contains \"saved\"", k, text)
 			}

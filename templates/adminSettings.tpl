@@ -117,7 +117,7 @@
             <label for="setting-{{ row.Key }}" class="text-sm font-medium text-stone-800">{% if row.FlagLabel %}{{ row.FlagLabel }}{% else %}{{ row.Label }}{% endif %}</label>
             <span x-show="overridden"{% if not row.Overridden %} style="display:none"{% endif %} class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span>
           </div>
-          <p class="text-sm text-stone-600 mt-0.5">{{ row.Summary }}</p>
+          <p class="text-sm text-stone-600 mt-0.5">{{ row.SummaryText }}</p>
           {# Finding 33: Enter in a value must save, so the controls sit in a form with a type="submit" Save (two text inputs block implicit submission otherwise). #}
           {# novalidate is load-bearing (finding 115): native min/max validation would block save() and the row's own announced message. #}
           <form class="mt-2 flex flex-wrap gap-2 items-center" novalidate @submit.prevent="save()">
@@ -230,7 +230,7 @@
              data-search-text="{{ f.SearchText }}" data-search-visible="{{ f.SearchText }}"
              class="border border-stone-200 rounded-md p-3 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
           <p class="font-medium text-stone-800">{{ f.Label }}: <span class="font-mono text-stone-900">{{ f.Value }}</span></p>
-          <p class="text-stone-600">{{ f.Summary }}</p>
+          <p class="text-stone-600">{{ f.SummaryText }}</p>
           <p class="text-xs text-stone-600">How to change: <code class="font-mono">{{ f.HowTo }}</code>, then restart.</p>
         </div>
         {% endfor %}

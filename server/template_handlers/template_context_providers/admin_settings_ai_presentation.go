@@ -44,9 +44,9 @@ type aiDetailItem struct {
 
 // aiCardView is the page copy and search data for one AI card.
 type aiCardView struct {
-	ID      string
-	Summary string
-	Details []aiDetailItem
+	ID          string
+	SummaryText string
+	Details     []aiDetailItem
 	// Keys is the space-separated list of owned keys, for cardChanged().
 	Keys string
 	// SearchText is what search matches; SearchDetails is the text inside the
@@ -148,7 +148,7 @@ func buildAICardMap(views []application_context.SettingView) map[string]aiCardVi
 		for _, k := range keys[id] {
 			parts = append(parts, k, strings.ReplaceAll(k, "_", " "))
 		}
-		card := aiCardView{ID: id, Summary: aiCardSummaries[id], Details: details[id], Keys: strings.Join(keys[id], " ")}
+		card := aiCardView{ID: id, SummaryText: aiCardSummaries[id], Details: details[id], Keys: strings.Join(keys[id], " ")}
 		switch id {
 		case "ai-models":
 			parts = append(parts, "ai generation mrql generation template generation provider model id privacy", aiProviderLabels)

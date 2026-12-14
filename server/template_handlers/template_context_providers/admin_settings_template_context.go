@@ -65,10 +65,10 @@ func ShortDuration(d time.Duration) string {
 
 // bootOnlyField is one row of the "Requires restart" section.
 type bootOnlyField struct {
-	Slug    string
-	Label   string
-	Summary string
-	Value   string
+	Slug        string
+	Label       string
+	SummaryText string
+	Value       string
 	// HowTo says how to change it; Flags and EnvVars are drift-tested
 	// against main.go and searched.
 	HowTo   string
@@ -78,7 +78,7 @@ type bootOnlyField struct {
 
 // SearchText is what the page search matches for a boot-only row.
 func (f bootOnlyField) SearchText() string {
-	return strings.ToLower(strings.Join(append(append([]string{f.Label, f.Summary, f.Value, f.HowTo, "restart startup"}, f.Flags...), f.EnvVars...), " "))
+	return strings.ToLower(strings.Join(append(append([]string{f.Label, f.SummaryText, f.Value, f.HowTo, "restart startup"}, f.Flags...), f.EnvVars...), " "))
 }
 
 // bootOnlyFields returns a read-only snapshot of restart-only settings, shown
@@ -98,19 +98,19 @@ func bootOnlyFields(cfg *application_context.MahresourcesConfig, shareFailed boo
 		sharePort += " (NOT serving — the share server failed to start)"
 	}
 	return []bootOnlyField{
-		{Slug: "db-type", Label: "DB type", Summary: "Which database engine stores your data.", Value: cfg.DbType,
+		{Slug: "db-type", Label: "DB type", SummaryText: "Which database engine stores your data.", Value: cfg.DbType,
 			HowTo: "-db-type or DB_TYPE", Flags: []string{"-db-type"}, EnvVars: []string{"DB_TYPE"}},
-		{Slug: "bind-address", Label: "Bind address", Summary: "The address and port this web interface listens on.", Value: cfg.BindAddress,
+		{Slug: "bind-address", Label: "Bind address", SummaryText: "The address and port this web interface listens on.", Value: cfg.BindAddress,
 			HowTo: "-bind-address or BIND_ADDRESS", Flags: []string{"-bind-address"}, EnvVars: []string{"BIND_ADDRESS"}},
-		{Slug: "file-save-path", Label: "File save path", Summary: "The folder where uploaded files are stored.", Value: cfg.FileSavePath,
+		{Slug: "file-save-path", Label: "File save path", SummaryText: "The folder where uploaded files are stored.", Value: cfg.FileSavePath,
 			HowTo: "-file-save-path or FILE_SAVE_PATH", Flags: []string{"-file-save-path"}, EnvVars: []string{"FILE_SAVE_PATH"}},
-		{Slug: "ephemeral", Label: "Ephemeral mode", Summary: "Keeps the database and files in memory only; everything is lost on restart.", Value: boolStr(cfg.EphemeralMode || cfg.MemoryDB || cfg.MemoryFS),
+		{Slug: "ephemeral", Label: "Ephemeral mode", SummaryText: "Keeps the database and files in memory only; everything is lost on restart.", Value: boolStr(cfg.EphemeralMode || cfg.MemoryDB || cfg.MemoryFS),
 			HowTo: "-ephemeral or EPHEMERAL=1, or -memory-db and -memory-fs", Flags: []string{"-ephemeral", "-memory-db", "-memory-fs"}, EnvVars: []string{"EPHEMERAL", "MEMORY_DB", "MEMORY_FS"}},
-		{Slug: "share-port", Label: "Share port", Summary: "The port of the separate public server for shared notes.", Value: sharePort,
+		{Slug: "share-port", Label: "Share port", SummaryText: "The port of the separate public server for shared notes.", Value: sharePort,
 			HowTo: "-share-port or SHARE_PORT", Flags: []string{"-share-port"}, EnvVars: []string{"SHARE_PORT"}},
-		{Slug: "fts", Label: "FTS enabled", Summary: "Whether full-text search indexes are built and used.", Value: boolStr(!cfg.SkipFTS),
+		{Slug: "fts", Label: "FTS enabled", SummaryText: "Whether full-text search indexes are built and used.", Value: boolStr(!cfg.SkipFTS),
 			HowTo: "on unless -skip-fts or SKIP_FTS=1", Flags: []string{"-skip-fts"}, EnvVars: []string{"SKIP_FTS"}},
-		{Slug: "plugin-path", Label: "Plugin path", Summary: "The folder plugins are loaded from.", Value: cfg.PluginPath,
+		{Slug: "plugin-path", Label: "Plugin path", SummaryText: "The folder plugins are loaded from.", Value: cfg.PluginPath,
 			HowTo: "-plugin-path or PLUGIN_PATH", Flags: []string{"-plugin-path"}, EnvVars: []string{"PLUGIN_PATH"}},
 	}
 }
