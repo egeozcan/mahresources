@@ -2369,7 +2369,17 @@ group-by key names in the order the query wrote them, matching the leading
 columns of the CSV export's bucketed header. Each bucket's "key" object is
 unchanged, and may carry entries "keyColumns" does not name — a bucket keyed on
 a relation field also gets "<field>_id", so two same-named groups stay
-distinguishable.`,
+distinguishable.
+
+An aggregated response (a GROUP BY with aggregates, or a summary: aggregates with
+no GROUP BY) also carries "columnInfo", parallel to "columns", one entry per
+column: name, role ("key" or "aggregate"), kind (category, date, bin, number,
+datetime or text), and where they apply field, period (a date key), binWidth and
+binDecimals (a bin key), unit ("bytes" or "percent"), measure ("count", "percent"
+or "value") and label (the condition behind a COUNT_IF / PERCENT_IF). A noteType
+or category key also carries "labels", an id-to-name map for the IDs in the
+returned rows. "truncated" is true only when the LIMIT cut off at least one more
+row; a summary never sets it.`,
 		Tags:                mrqlTag,
 		RequestContentTypes: []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ExtraQueryParams: []openapi.QueryParam{
