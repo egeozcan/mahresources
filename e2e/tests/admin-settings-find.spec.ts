@@ -66,6 +66,18 @@ test.describe('/admin/settings find, filter and navigate', () => {
     await expect(page.locator('#row-hash_similarity_threshold details[data-more-detail]')).not.toHaveAttribute('open', '');
   });
 
+  test('a hidden keyword finds a row without opening More detail; AI card details open for their own words', async ({ page }) => {
+    await page.goto('/admin/settings');
+    await aiLoaded(page);
+    await search(page, 'forbidden');
+    expect(await shown(page)).toEqual(['row-remote_user_agent']);
+    await expect(page.locator('#row-remote_user_agent details[data-more-detail]')).not.toHaveAttribute('open', '');
+    await expect(page.locator('#settings-search-message')).toHaveText('1 result for “forbidden”');
+    await search(page, 'llama.cpp');
+    expect(await shown(page)).toEqual(['ai-endpoint']);
+    await expect(page.locator('#ai-endpoint details[data-more-detail]')).toHaveAttribute('open', '');
+  });
+
   test('"upload size" needs both words and finds the size limits', async ({ page }) => {
     await page.goto('/admin/settings');
     await search(page, 'upload size');

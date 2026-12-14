@@ -13,12 +13,13 @@ export function matches(tokens, text) {
   return tokens.every(token => haystack.includes(token));
 }
 
-// True when some token is found in the item's text but not in what is shown
-// without opening More detail, so the page opens that disclosure.
-export function needsDetails(tokens, visibleText, text) {
+// True when some token is found inside the item's More detail text and not in
+// what it shows without it, so the page opens that disclosure. A word found
+// only in hidden keywords finds the item but opens nothing.
+export function needsDetails(tokens, visibleText, moreText) {
   const visible = String(visibleText ?? '');
-  const all = String(text ?? '');
-  return tokens.some(token => !visible.includes(token) && all.includes(token));
+  const more = String(moreText ?? '');
+  return tokens.some(token => !visible.includes(token) && more.includes(token));
 }
 
 const quoted = query => `“${query.trim()}”`;

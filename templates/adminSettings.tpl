@@ -110,6 +110,7 @@
              data-settings-item
              data-search-text="{{ row.SearchText }}"
              data-search-visible="{{ row.SearchVisible }}"
+             data-search-more="{{ row.SearchMore }}"
              data-changed="{% if row.Overridden %}true{% else %}false{% endif %}"
              :data-changed="overridden ? 'true' : 'false'"
              x-data="settingRow({{ row|json }})">
@@ -143,7 +144,7 @@
                    x-model="reason"
                    x-show="showReason"{% if not row.Overridden %} style="display:none"{% endif %}
                    class="border border-stone-300 rounded px-2 py-1 text-sm w-48 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                   :aria-label="'Reason for ' + label" />
+                   :aria-label="'Reason for ' + (row.flagLabel || label)" />
             <button type="submit"
                     class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">
               Save
@@ -227,7 +228,7 @@
       <div class="mt-4 space-y-3">
         {% for f in bootOnly %}
         <div data-testid="boot-row-{{ f.Slug }}" data-settings-item tabindex="-1"
-             data-search-text="{{ f.SearchText }}" data-search-visible="{{ f.SearchText }}"
+             data-search-text="{{ f.SearchText }}"
              class="border border-stone-200 rounded-md p-3 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
           <p class="font-medium text-stone-800">{{ f.Label }}: <span class="font-mono text-stone-900">{{ f.Value }}</span></p>
           <p class="text-stone-600">{{ f.SummaryText }}</p>

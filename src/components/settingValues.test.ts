@@ -15,6 +15,7 @@ describe('bytes', () => {
     expect(formatBytesHuman(1.5 * 1024 * 1024)).toBe('1.5 MB');
     expect(formatBytesHuman(2 ** 30)).toBe('1 GB');
     expect(formatBytesHuman(2 ** 40)).toBe('1 TB');
+    expect(formatBytesHuman(1048575)).toBe('1 MB');
   });
   test('formatBytesInput shows only exact, re-typable forms', () => {
     expect(formatBytesInput(2 * 2 ** 30)).toBe('2 GB');

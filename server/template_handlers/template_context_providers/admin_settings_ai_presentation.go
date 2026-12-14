@@ -53,6 +53,10 @@ type aiCardView struct {
 	// profile forms' "Advanced limits" disclosures (models card only).
 	SearchText    string
 	SearchDetails string
+	// SearchVisible is the card's own visible text; SearchMore is its More
+	// detail, which search opens for a word found only there.
+	SearchVisible string
+	SearchMore    string
 }
 
 var aiProviderLabels = "DeepSeek OpenRouter OpenAI Anthropic OpenAI-compatible custom endpoint"
@@ -62,6 +66,14 @@ var aiCardSummaries = map[string]string{
 	"ai-runs":     "Limits for a whole template-generation run: how many steps, how long, how many tokens.",
 	"ai-endpoint": "Point the custom provider at any OpenAI-compatible server, such as a local LLM.",
 	"ai-keys":     "API keys for each provider. Keys are write-only: you can replace or clear them, never read them back.",
+}
+
+// aiCardVisibleText is each card's visible titles and field labels.
+var aiCardVisibleText = map[string]string{
+	"ai-models":   "MRQL generation Template generation Provider Model ID Reason Save profile Reset feature",
+	"ai-runs":     "Template generation runs Mode Harness Classic Max Turns Run deadline Token budget Reason Save run settings",
+	"ai-endpoint": "OpenAI-compatible endpoint Base URL Reason Save base URL Reset base URL",
+	"ai-keys":     "Provider API keys DeepSeek OpenRouter OpenAI Anthropic New API key Replace key Clear key Reset key",
 }
 
 // aiAdvancedSearchText is the visible text of the "Advanced limits and
@@ -142,13 +154,16 @@ func buildAICardMap(views []application_context.SettingView) map[string]aiCardVi
 	cards := make(map[string]aiCardView, len(aiCardIDs))
 	for _, id := range aiCardIDs {
 		parts := []string{aiCardSummaries[id]}
+		var more []string
 		for _, d := range details[id] {
 			parts = append(parts, d.Label, d.Text)
+			more = append(more, d.Label, d.Text)
 		}
 		for _, k := range keys[id] {
 			parts = append(parts, k, strings.ReplaceAll(k, "_", " "))
 		}
-		card := aiCardView{ID: id, SummaryText: aiCardSummaries[id], Details: details[id], Keys: strings.Join(keys[id], " ")}
+		card := aiCardView{ID: id, SummaryText: aiCardSummaries[id], Details: details[id], Keys: strings.Join(keys[id], " "),
+			SearchVisible: strings.ToLower(aiCardSummaries[id] + " " + aiCardVisibleText[id]), SearchMore: strings.ToLower(strings.Join(more, " "))}
 		switch id {
 		case "ai-models":
 			parts = append(parts, "ai generation mrql generation template generation provider model id privacy", aiProviderLabels)

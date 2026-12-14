@@ -10,7 +10,7 @@
 
   <div x-show="loaded" x-cloak class="space-y-6">
     <div id="ai-models" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-         data-search-text="{{ aiCards.Models.SearchText }}" data-search-visible="{{ aiCards.Models.SearchText }}" data-search-details="{{ aiCards.Models.SearchDetails }}"
+         data-search-text="{{ aiCards.Models.SearchText }}" data-search-visible="{{ aiCards.Models.SearchVisible }}" data-search-more="{{ aiCards.Models.SearchMore }}" data-search-details="{{ aiCards.Models.SearchDetails }}"
          :data-changed="cardChanged('{{ aiCards.Models.Keys }}') ? 'true' : 'false'">
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Models.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Models.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
@@ -139,7 +139,7 @@
     </div>
 
     <div id="ai-runs" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-         data-search-text="{{ aiCards.Runs.SearchText }}" data-search-visible="{{ aiCards.Runs.SearchText }}"
+         data-search-text="{{ aiCards.Runs.SearchText }}" data-search-visible="{{ aiCards.Runs.SearchVisible }}" data-search-more="{{ aiCards.Runs.SearchMore }}"
          :data-changed="cardChanged('{{ aiCards.Runs.Keys }}') ? 'true' : 'false'">
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Runs.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Runs.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate data-testid="ai-template-run" @submit.prevent="saveRun()">
@@ -195,7 +195,7 @@
     </div>
 
     <div id="ai-endpoint" data-settings-item data-ai-item tabindex="-1" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-         data-search-text="{{ aiCards.Endpoint.SearchText }}" data-search-visible="{{ aiCards.Endpoint.SearchText }}"
+         data-search-text="{{ aiCards.Endpoint.SearchText }}" data-search-visible="{{ aiCards.Endpoint.SearchVisible }}" data-search-more="{{ aiCards.Endpoint.SearchMore }}"
          :data-changed="cardChanged('{{ aiCards.Endpoint.Keys }}') ? 'true' : 'false'">
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Endpoint.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Endpoint.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate data-testid="ai-custom-endpoint" @submit.prevent="saveEndpoint()">
@@ -231,7 +231,7 @@
     </div>
 
     <div id="ai-keys" data-settings-item data-ai-item tabindex="-1" aria-labelledby="ai-keys-heading" class="space-y-3 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-         data-search-text="{{ aiCards.Keys.SearchText }}" data-search-visible="{{ aiCards.Keys.SearchText }}"
+         data-search-text="{{ aiCards.Keys.SearchText }}" data-search-visible="{{ aiCards.Keys.SearchVisible }}" data-search-more="{{ aiCards.Keys.SearchMore }}"
          :data-changed="cardChanged('{{ aiCards.Keys.Keys }}') ? 'true' : 'false'">
       <h3 id="ai-keys-heading" tabindex="-1" class="text-sm font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">Provider API keys</h3>
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Keys.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Keys.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>

@@ -19,7 +19,12 @@ export function formatBytesHuman(n) {
     scaled /= 1024;
     unit++;
   }
-  const rounded = Math.round(scaled * 10) / 10;
+  let rounded = Math.round(scaled * 10) / 10;
+  // 1048575 bytes rounds to 1024 KB; step up so it reads 1 MB.
+  if (Math.abs(rounded) >= 1024 && unit < BYTE_UNITS.length - 1) {
+    rounded = Math.round((rounded / 1024) * 10) / 10;
+    unit++;
+  }
   return `${NUMBER.format(rounded)} ${BYTE_UNITS[unit]}`;
 }
 

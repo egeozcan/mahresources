@@ -129,10 +129,13 @@ type settingRowView struct {
 	Keywords    string `json:"keywords"`
 	RangeText   string `json:"rangeText,omitempty"`
 	Section     string `json:"section"`
-	// SearchText is everything the page search matches; SearchVisible is the
-	// part shown without opening More detail. Both lower-case.
+	// SearchText is everything the page search matches (including hidden
+	// keywords); SearchVisible is what the row shows without More detail;
+	// SearchMore is the text inside More detail. Search opens More detail only
+	// for a word found in SearchMore and not in SearchVisible. All lower-case.
 	SearchText    string `json:"-"`
 	SearchVisible string `json:"-"`
+	SearchMore    string `json:"-"`
 }
 
 // settingsSectionView is one rendered runtime section.
@@ -187,6 +190,11 @@ func newSettingRow(v application_context.SettingView, p settingPresentation, kno
 	// The hint line shows the unit and the zero/empty meanings, so they count
 	// as visible: matching them must not open More detail.
 	row.SearchVisible = strings.ToLower(strings.Join([]string{shownLabel, row.SummaryText, row.Unit, row.ZeroMeans, row.EmptyMeans}, " "))
+	more := []string{v.Description, v.Key, row.BootFlag, row.EnvVar, row.TakesEffect}
+	if row.FlagLabel != "" {
+		more = append(more, v.Label)
+	}
+	row.SearchMore = strings.ToLower(strings.Join(more, " "))
 	row.SearchText = strings.ToLower(strings.Join([]string{
 		v.Label, row.FlagLabel, row.SummaryText, v.Description, v.Key, strings.ReplaceAll(v.Key, "_", " "),
 		row.Keywords, row.BootFlag, row.EnvVar, row.ZeroMeans, row.EmptyMeans, row.Unit, formatSearchWords[kind],

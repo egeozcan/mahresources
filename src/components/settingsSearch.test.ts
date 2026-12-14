@@ -16,6 +16,8 @@ describe('settingsSearch', () => {
   test('needsDetails is true when a token is found only outside the visible text', () => {
     expect(needsDetails(['coalesce'], 'hash similarity', 'hash similarity coalesce(p_distance)')).toBe(true);
     expect(needsDetails(['hash'], 'hash similarity', 'hash similarity coalesce')).toBe(false);
+    // A word only in hidden keywords finds the row but opens nothing.
+    expect(needsDetails(['forbidden'], 'remote fetch user-agent', 'user-agent the server fetches send')).toBe(false);
     expect(needsDetails([], 'x', 'x y')).toBe(false);
   });
   test('resultMessage', () => {

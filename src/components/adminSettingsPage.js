@@ -286,7 +286,7 @@ export function settingsPage() {
     // what an earlier step opened. Returns 1 when it opened something.
     _applyDetails(item, tokens) {
       let opened = 0;
-      const wantMore = tokens.length > 0 && needsDetails(tokens, item.dataset.searchVisible, item.dataset.searchText);
+      const wantMore = tokens.length > 0 && needsDetails(tokens, item.dataset.searchVisible, item.dataset.searchMore);
       const wantAdvanced = tokens.length > 0 && item.dataset.searchDetails
         && tokens.some(token => item.dataset.searchDetails.includes(token));
       for (const details of item.querySelectorAll('details[data-more-detail], details[data-advanced]')) {
@@ -333,10 +333,11 @@ export function settingsPage() {
     },
 
     onEscape() {
+      if (this.query === '') return;
       this.query = '';
       clearTimeout(this._timer);
       this.apply();
-      this.say('Showing all settings');
+      if (!this.onlyChanged) this.say('Showing all settings');
     },
 
     showAll() {
