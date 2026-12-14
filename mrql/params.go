@@ -21,14 +21,10 @@ func AggregatedColumns(q *Query) []string {
 	}
 	cols := make([]string, 0, len(q.GroupBy.Fields)+len(q.GroupBy.Aggregates))
 	for _, f := range q.GroupBy.Fields {
-		cols = append(cols, f.Name())
+		cols = append(cols, GroupKeyAlias(f))
 	}
 	for _, agg := range q.GroupBy.Aggregates {
-		if agg.Field == nil {
-			cols = append(cols, "count")
-		} else {
-			cols = append(cols, strings.ToLower(agg.Name)+"_"+agg.Field.Name())
-		}
+		cols = append(cols, AggregateAlias(agg))
 	}
 	return cols
 }
@@ -42,7 +38,7 @@ func BucketKeyColumns(q *Query) []string {
 	}
 	cols := make([]string, 0, len(q.GroupBy.Fields))
 	for _, f := range q.GroupBy.Fields {
-		cols = append(cols, f.Name())
+		cols = append(cols, GroupKeyAlias(f))
 	}
 	return cols
 }
@@ -50,7 +46,9 @@ func BucketKeyColumns(q *Query) []string {
 // ListParams returns the distinct parameter placeholder names ($name) used in
 // the query, in first-appearance order. Names are returned without the leading
 // '$'. Placeholders are only valid in value positions (comparison RHS, IN list
-// items, HAVING comparison RHS), so those are the only positions walked.
+// items, HAVING comparison RHS, and the same positions inside COUNT_IF /
+// PERCENT_IF conditions), so those are the only positions walked. PERCENTILE's
+// p and BIN's width are structural literals, not parameters.
 func ListParams(q *Query) []string {
 	if q == nil {
 		return nil
@@ -337,6 +335,9 @@ func coerceStringParam(s string, tok Token) Node {
 func walkValueNodes(q *Query, visit func(*Node)) {
 	walkExprValues(q.Where, visit)
 	if q.GroupBy != nil {
+		for i := range q.GroupBy.Aggregates {
+			walkExprValues(q.GroupBy.Aggregates[i].Condition, visit)
+		}
 		walkHavingValues(q.GroupBy.Having, visit)
 	}
 }
@@ -366,6 +367,8 @@ func walkHavingValues(node Node, visit func(*Node)) {
 	case *NotExpr:
 		walkHavingValues(n.Expr, visit)
 	case *HavingComparison:
+		// A COUNT_IF / PERCENT_IF condition inside HAVING can carry $params too.
+		walkExprValues(n.Agg.Condition, visit)
 		visit(&n.Value)
 	}
 }

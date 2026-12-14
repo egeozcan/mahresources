@@ -38,6 +38,10 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 		return nil, &TranslateError{Message: "BuildGroupByKeys requires GROUP BY without aggregates", Pos: 0}
 	}
 
+	if err := statisticsNotExecutable(q); err != nil {
+		return nil, err
+	}
+
 	entityType := q.EntityType
 	if entityType == EntityUnspecified {
 		entityType = ExtractEntityType(q)
@@ -115,6 +119,9 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 // The key map contains group-by field names mapped to their values.
 // The caller should use the returned DB to Find entities and apply LIMIT.
 func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts TranslateOptions) (*gorm.DB, error) {
+	if err := statisticsNotExecutable(q); err != nil {
+		return nil, err
+	}
 	entityType := q.EntityType
 	if entityType == EntityUnspecified {
 		entityType = ExtractEntityType(q)

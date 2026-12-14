@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -1127,10 +1128,21 @@ func validateRecursiveChain(f *FieldExpr, entityType EntityType) error {
 // validateGroupBy validates the GROUP BY clause: entity type required, field
 // types, no traversals, aggregate field type constraints, ORDER BY interaction.
 func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderByClause) error {
+	summary := len(gb.Fields) == 0
 	if entityType == EntityUnspecified {
 		pos := 0
 		if len(gb.Fields) > 0 {
 			pos = gb.Fields[0].Pos()
+		}
+		if summary {
+			if len(gb.Aggregates) > 0 {
+				pos = gb.Aggregates[0].Token.Pos
+			}
+			return &ValidationError{
+				Message: "a summary needs an explicit entity type, e.g. type = resource COUNT()",
+				Pos:     pos,
+				Length:  0,
+			}
 		}
 		return &ValidationError{
 			Message: "GROUP BY requires an explicit entity type (e.g. type = \"resource\")",
@@ -1167,16 +1179,22 @@ func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderBy
 			}
 		}
 
-		// Date bucket pseudo-fields (created.month etc.) are valid GROUP BY keys;
-		// validateFieldExpr would reject them as WHERE-only.
-		if !isDateBucketField(f, entityType) {
+		// BIN(field, width) keys have their own checks; the binned field is a
+		// numeric field, a numeric meta key or a <relation>.count.
+		if f.Bin != nil {
+			if err := validateBinKey(f, entityType); err != nil {
+				return err
+			}
+		} else if !isDateBucketField(f, entityType) {
+			// Date bucket pseudo-fields (created.month etc.) are valid GROUP BY
+			// keys; validateFieldExpr would reject them as WHERE-only.
 			// Validate field exists for entity type (handles traversals, meta, scalars)
 			if err := validateFieldExpr(f, entityType); err != nil {
 				return err
 			}
 		}
 
-		allFieldNames[f.Name()] = true
+		allFieldNames[GroupKeyAlias(f)] = true
 
 		// Resolve to canonical column for deduplication
 		resolvedCol := f.Name()
@@ -1184,6 +1202,11 @@ func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderBy
 			if fd, ok := LookupField(entityType, f.Parts[0].Value); ok {
 				resolvedCol = fd.Column
 			}
+		}
+		if f.Bin != nil {
+			// The same field binned at two widths is two keys, and fails the
+			// duplicate output key check below instead of being merged here.
+			resolvedCol = "bin:" + resolvedCol + ":" + strconv.FormatFloat(f.Bin.Width, 'f', -1, 64)
 		}
 		if seenColumns[resolvedCol] {
 			continue // silently drop duplicate
@@ -1199,6 +1222,9 @@ func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderBy
 		if err := validateAggregateFunc(agg, entityType); err != nil {
 			return err
 		}
+	}
+	if err := validateOutputKeys(gb); err != nil {
+		return err
 	}
 
 	// Validate HAVING expression
@@ -1221,8 +1247,12 @@ func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderBy
 		for _, ob := range orderBy {
 			obName := ob.Field.Name()
 			if !validOrderKeys[obName] {
+				msg := fmt.Sprintf("ORDER BY %q is not valid in aggregated GROUP BY; use a group-by field or aggregate key (e.g. count, sum_fileSize)", obName)
+				if summary {
+					msg = fmt.Sprintf("ORDER BY %q is not valid in a summary; use an aggregate key (e.g. count, sum_fileSize)", obName)
+				}
 				return &ValidationError{
-					Message: fmt.Sprintf("ORDER BY %q is not valid in aggregated GROUP BY; use a group-by field or aggregate key (e.g. count, sum_fileSize)", obName),
+					Message: msg,
 					Pos:     ob.Field.Pos(),
 					Length:  len(obName),
 				}
@@ -1233,11 +1263,46 @@ func validateGroupBy(gb *GroupByClause, entityType EntityType, orderBy []OrderBy
 	return nil
 }
 
-// validateAggregateFunc checks one aggregate function's field against the
-// entity type. Shared between the GROUP BY aggregate list and HAVING leaves.
+// numericStatisticAggregates take a numeric argument (a numeric field, a meta
+// key or a <relation>.count) and have no datetime form.
+var numericStatisticAggregates = map[string]bool{
+	"SUM": true, "AVG": true,
+	"MEDIAN": true, "PERCENTILE": true, "IQR": true,
+	"STDDEV": true, "STDDEV_POP": true, "VARIANCE": true, "VARIANCE_POP": true,
+	"PERCENT": true,
+}
+
+// validateAggregateFunc checks one aggregate function against the entity type.
+// Shared between the GROUP BY aggregate list and HAVING leaves.
 func validateAggregateFunc(agg AggregateFunc, entityType EntityType) error {
+	if agg.Name == "COUNT_IF" || agg.Name == "PERCENT_IF" {
+		return validateAggregateCondition(agg, entityType)
+	}
+
+	if agg.Distinct && agg.Name != "COUNT" {
+		pos := agg.Token.Pos
+		if agg.Field != nil {
+			pos = agg.Field.Pos()
+		}
+		return &ValidationError{
+			Message: fmt.Sprintf("DISTINCT is only supported in COUNT(DISTINCT field), not in %s", agg.Name),
+			Pos:     pos,
+			Length:  0,
+		}
+	}
+
+	if agg.Name == "PERCENTILE" && agg.Percentile != nil {
+		if p := agg.Percentile.Value; p < 0 || p > 100 {
+			return &ValidationError{
+				Message: fmt.Sprintf("PERCENTILE's percentage must be between 0 and 100, got %s", agg.Percentile.Token.Value),
+				Pos:     agg.Percentile.Token.Pos,
+				Length:  agg.Percentile.Token.Length,
+			}
+		}
+	}
+
 	if agg.Field == nil {
-		return nil // COUNT() takes no field
+		return nil // COUNT() and PERCENT() take no field
 	}
 
 	// Validate the field exists
@@ -1246,6 +1311,20 @@ func validateAggregateFunc(agg AggregateFunc, entityType EntityType) error {
 	}
 
 	fieldName := agg.Field.Name()
+
+	// <relation>.count is a number: every aggregate over numbers accepts it,
+	// COUNT(DISTINCT) does not (its argument is a scalar or meta value).
+	if isCountField(agg.Field, entityType) {
+		if agg.Distinct {
+			return &ValidationError{
+				Message: fmt.Sprintf("COUNT(DISTINCT %s) is not supported; DISTINCT takes a scalar or meta field", fieldName),
+				Pos:     agg.Field.Pos(),
+				Length:  len(fieldName),
+			}
+		}
+		return nil
+	}
+
 	fd, ok := LookupField(entityType, fieldName)
 	if !ok {
 		// Meta fields are always ok
@@ -1259,14 +1338,14 @@ func validateAggregateFunc(agg AggregateFunc, entityType EntityType) error {
 		return nil
 	}
 
-	// SUM/AVG require numeric fields
-	if agg.Name == "SUM" || agg.Name == "AVG" {
+	// SUM/AVG and the statistics functions require numeric fields
+	if numericStatisticAggregates[agg.Name] {
 		if fd.Type != FieldNumber && fd.Type != FieldMeta {
-			return &ValidationError{
-				Message: fmt.Sprintf("%s requires a numeric field, but %q is %s", agg.Name, fieldName, fieldTypeName(fd.Type)),
-				Pos:     agg.Field.Pos(),
-				Length:  len(fieldName),
+			msg := fmt.Sprintf("%s requires a numeric field, but %q is %s", agg.Name, fieldName, fieldTypeName(fd.Type))
+			if fd.Type == FieldDateTime && agg.Name != "SUM" && agg.Name != "AVG" {
+				msg += "; use MIN or MAX for datetime fields"
 			}
+			return &ValidationError{Message: msg, Pos: agg.Field.Pos(), Length: len(fieldName)}
 		}
 	}
 	// MIN/MAX allow numeric and datetime
@@ -1279,7 +1358,222 @@ func validateAggregateFunc(agg AggregateFunc, entityType EntityType) error {
 			}
 		}
 	}
+	// COUNT(field) and COUNT(DISTINCT field) take any scalar or meta field,
+	// but not a relation.
+	if agg.Name == "COUNT" && fd.Type == FieldRelation {
+		msg := fmt.Sprintf("COUNT(%s) does not accept a relation field", fieldName)
+		if _, countable := countableRelation(entityType, fieldName); countable {
+			msg += fmt.Sprintf("; use COUNT(%s.count) or AVG(%s.count) to work with the number of related rows", fieldName, fieldName)
+		}
+		return &ValidationError{Message: msg, Pos: agg.Field.Pos(), Length: len(fieldName)}
+	}
 	return nil
+}
+
+// validateAggregateCondition validates the filter expression of COUNT_IF /
+// PERCENT_IF against the entity like a WHERE clause. The entity type comes
+// from the query, so the condition cannot restate it.
+func validateAggregateCondition(agg AggregateFunc, entityType EntityType) error {
+	if agg.Condition == nil {
+		return &ValidationError{
+			Message: fmt.Sprintf("%s requires a condition", agg.Name),
+			Pos:     agg.Token.Pos,
+			Length:  len(agg.Token.Value),
+		}
+	}
+	if f := firstTypeField(agg.Condition); f != nil {
+		return &ValidationError{
+			Message: fmt.Sprintf("the type field cannot be used inside %s; the entity type comes from the query's type filter", agg.Name),
+			Pos:     f.Pos(),
+			Length:  len(f.Name()),
+		}
+	}
+	return validateNode(agg.Condition, entityType)
+}
+
+// firstTypeField returns the first `type` pseudo-field named in a filter
+// expression, or nil.
+func firstTypeField(node Node) *FieldExpr {
+	switch n := node.(type) {
+	case *BinaryExpr:
+		if f := firstTypeField(n.Left); f != nil {
+			return f
+		}
+		return firstTypeField(n.Right)
+	case *NotExpr:
+		return firstTypeField(n.Expr)
+	case *ComparisonExpr:
+		if isTypeField(n.Field) {
+			return n.Field
+		}
+	case *InExpr:
+		if isTypeField(n.Field) {
+			return n.Field
+		}
+	case *IsExpr:
+		if isTypeField(n.Field) {
+			return n.Field
+		}
+	}
+	return nil
+}
+
+// maxOutputKeyBytes is PostgreSQL's identifier limit. A longer output key would
+// be truncated by PostgreSQL and could silently merge with another key, so it
+// is rejected on both dialects.
+const maxOutputKeyBytes = 63
+
+// isLegacyAggregate reports whether agg is one of the five aggregates that
+// existed before statistics (COUNT(), SUM, AVG, MIN, MAX with a field) with no
+// alias. Repeating one of those was always accepted, so it stays accepted.
+func isLegacyAggregate(agg AggregateFunc) bool {
+	if agg.Alias != "" || agg.Distinct || agg.Condition != nil || agg.Percentile != nil {
+		return false
+	}
+	switch agg.Name {
+	case "COUNT":
+		return agg.Field == nil
+	case "SUM", "AVG", "MIN", "MAX":
+		return true
+	}
+	return false
+}
+
+// validateOutputKeys checks every output key of an aggregated query: the
+// length limit, an alias or derived key that is also a GROUP BY key, a
+// COUNT_IF/PERCENT_IF whose key cannot be derived, and duplicate keys.
+func validateOutputKeys(gb *GroupByClause) error {
+	type owner struct {
+		legacy bool
+		desc   string
+	}
+	seen := make(map[string]owner)
+
+	for _, f := range gb.Fields {
+		key := GroupKeyAlias(f)
+		if len(key) > maxOutputKeyBytes {
+			return &ValidationError{
+				Message: fmt.Sprintf("output key %q is %d bytes long; keys longer than %d bytes are truncated by PostgreSQL", key, len(key), maxOutputKeyBytes),
+				Pos:     f.Pos(),
+				Length:  len(f.Name()),
+			}
+		}
+		if prev, dup := seen[key]; dup {
+			return &ValidationError{
+				Message: fmt.Sprintf("duplicate output key %q: it is already used by %s", key, prev.desc),
+				Pos:     f.Pos(),
+				Length:  len(f.Name()),
+			}
+		}
+		seen[key] = owner{desc: "a GROUP BY key"}
+	}
+
+	for _, agg := range gb.Aggregates {
+		key := AggregateAlias(agg)
+		pos, length := agg.Token.Pos, len(agg.Token.Value)
+		if agg.Alias != "" {
+			pos, length = agg.AliasToken.Pos, len(agg.AliasToken.Value)
+		}
+		if (agg.Name == "COUNT_IF" || agg.Name == "PERCENT_IF") && agg.Alias == "" && firstConditionField(agg.Condition) == "" {
+			return &ValidationError{
+				Message: fmt.Sprintf("%s's output key comes from the first field its condition names, and this condition names none; name the result with AS, e.g. %s(...) AS matches", agg.Name, agg.Name),
+				Pos:     agg.Token.Pos,
+				Length:  len(agg.Token.Value),
+			}
+		}
+		if len(key) > maxOutputKeyBytes {
+			return &ValidationError{
+				Message: fmt.Sprintf("output key %q is %d bytes long; keys longer than %d bytes are truncated by PostgreSQL; shorten it with AS, e.g. %s(...) AS short_name", key, len(key), maxOutputKeyBytes, agg.Name),
+				Pos:     pos,
+				Length:  length,
+			}
+		}
+		prev, dup := seen[key]
+		if dup && prev.legacy && isLegacyAggregate(agg) {
+			continue // repeating COUNT() or SUM(x) has always been accepted
+		}
+		if dup {
+			msg := fmt.Sprintf("duplicate output key %q: it is already used by %s; name one of them with AS, e.g. %s(...) AS other_name", key, prev.desc, agg.Name)
+			if agg.Alias != "" && prev.desc == "a GROUP BY key" {
+				msg = fmt.Sprintf("alias %q is already a GROUP BY key; choose another name", key)
+			}
+			return &ValidationError{Message: msg, Pos: pos, Length: length}
+		}
+		seen[key] = owner{legacy: isLegacyAggregate(agg), desc: "another aggregate"}
+	}
+	return nil
+}
+
+// validateBinKey validates BIN(field, width): a positive width, a numeric
+// field (scalar, meta key or <relation>.count), and size units only on
+// fileSize.
+func validateBinKey(f *FieldExpr, entityType EntityType) error {
+	bin := f.Bin
+	if bin.Width <= 0 {
+		return &ValidationError{
+			Message: fmt.Sprintf("BIN's width must be greater than zero, got %s", bin.Token.Value),
+			Pos:     bin.Token.Pos,
+			Length:  bin.Token.Length,
+		}
+	}
+
+	name := f.Name()
+	fieldErr := func(msg string) error {
+		return &ValidationError{Message: msg, Pos: f.Pos(), Length: len(name)}
+	}
+
+	switch {
+	case len(f.Parts) >= 2 && f.Parts[0].Value == "meta":
+		// Any meta key; non-numeric values fall in the NULL bin.
+		if bin.Unit != "" {
+			return unitError(bin, name)
+		}
+		return nil
+	case isCountField(f, entityType):
+		if bin.Unit != "" {
+			return unitError(bin, name)
+		}
+		return nil
+	case isDateBucketField(f, entityType):
+		return fieldErr(fmt.Sprintf("BIN requires a numeric field, but %q is a datetime bucket; group dates with %s directly", name, name))
+	case len(f.Parts) != 1:
+		if len(f.Parts) == 2 && f.Parts[1].Value == "count" {
+			if err := validateFieldExpr(f, entityType); err != nil {
+				return err
+			}
+		}
+		return fieldErr(fmt.Sprintf("BIN requires a numeric field of the entity, a meta key or a <relation>.count, not %q", name))
+	}
+
+	fd, ok := LookupField(entityType, name)
+	if !ok {
+		return fieldErr(fmt.Sprintf("unknown or invalid field %q for entity type %s", name, entityType))
+	}
+	switch fd.Type {
+	case FieldNumber:
+	case FieldDateTime:
+		return fieldErr(fmt.Sprintf("BIN requires a numeric field, but %q is a datetime field; group dates with %s.day, %s.week, %s.month or %s.year", name, name, name, name, name))
+	case FieldRelation:
+		msg := fmt.Sprintf("BIN requires a numeric field, but %q is a relation field", name)
+		if _, countable := countableRelation(entityType, name); countable {
+			msg += fmt.Sprintf("; use BIN(%s.count, width) to bin the number of related rows", name)
+		}
+		return fieldErr(msg)
+	default:
+		return fieldErr(fmt.Sprintf("BIN requires a numeric field, but %q is %s", name, fieldTypeName(fd.Type)))
+	}
+	if bin.Unit != "" && fd.Column != "file_size" {
+		return unitError(bin, name)
+	}
+	return nil
+}
+
+func unitError(bin *BinSpec, name string) error {
+	return &ValidationError{
+		Message: fmt.Sprintf("size units (kb, mb, gb) are only valid for fileSize, not %s; write the width as a plain number", name),
+		Pos:     bin.Token.Pos,
+		Length:  bin.Token.Length,
+	}
 }
 
 // validateHavingNode recursively validates a HAVING expression tree.
@@ -1357,14 +1651,10 @@ func buildAggregateOrderKeys(gb *GroupByClause) map[string]bool {
 	}
 	// Also add deduplicated field names (in case AllFieldNames is not set)
 	for _, f := range gb.Fields {
-		keys[f.Name()] = true
+		keys[GroupKeyAlias(f)] = true
 	}
 	for _, agg := range gb.Aggregates {
-		if agg.Field == nil {
-			keys["count"] = true
-		} else {
-			keys[strings.ToLower(agg.Name)+"_"+agg.Field.Name()] = true
-		}
+		keys[AggregateAlias(agg)] = true
 	}
 	return keys
 }
@@ -1372,7 +1662,7 @@ func buildAggregateOrderKeys(gb *GroupByClause) map[string]bool {
 // groupByHasField returns true if the GROUP BY clause contains the field name.
 func groupByHasField(gb *GroupByClause, name string) bool {
 	for _, f := range gb.Fields {
-		if f.Name() == name {
+		if f.Bin == nil && f.Name() == name {
 			return true
 		}
 	}

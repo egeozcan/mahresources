@@ -54,7 +54,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	// Parse optional WHERE expression — but only if the next token looks like
 	// the start of an expression. ORDER BY, LIMIT, OFFSET signal no WHERE clause.
 	tok := p.lexer.Peek()
-	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && tok.Type != TokenScope {
+	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && tok.Type != TokenScope && !isAggregateToken(tok.Type) {
 		var err error
 		q.Where, err = p.parseExpression()
 		if err != nil {
@@ -71,13 +71,19 @@ func (p *parser) parseQuery() (*Query, error) {
 		q.Scope = scope
 	}
 
-	// Optional GROUP BY
+	// Optional GROUP BY, or aggregates directly after the filter (a summary).
 	if p.lexer.Peek().Type == TokenGroupBy {
 		groupBy, err := p.parseGroupBy()
 		if err != nil {
 			return nil, err
 		}
 		q.GroupBy = groupBy
+	} else if isAggregateToken(p.lexer.Peek().Type) {
+		summary := &GroupByClause{}
+		if err := p.parseAggregatesAndHaving(summary); err != nil {
+			return nil, err
+		}
+		q.GroupBy = summary
 	}
 
 	// Optional ORDER BY
@@ -125,19 +131,33 @@ func (p *parser) parseQuery() (*Query, error) {
 		q.Offset = n
 	}
 
+	// A summary records the LIMIT/OFFSET written in its text, so the SQL
+	// builder can ignore the request pagination that other code writes into
+	// q.Limit/q.Offset.
+	if q.IsSummary() {
+		if q.Limit >= 0 {
+			limit := q.Limit
+			q.GroupBy.SummaryLimit = &limit
+		}
+		if q.Offset >= 0 {
+			offset := q.Offset
+			q.GroupBy.SummaryOffset = &offset
+		}
+	}
+
 	// Should be at EOF now
 	final := p.lexer.Peek()
 	if final.Type != TokenEOF {
 		if isAggregateToken(final.Type) {
 			return nil, &ParseError{
-				Message: fmt.Sprintf("aggregate function %s requires a preceding GROUP BY clause", final.Value),
+				Message: fmt.Sprintf("aggregate function %s must come directly after the filter or the GROUP BY fields, before HAVING, ORDER BY and LIMIT", strings.ToUpper(final.Value)),
 				Pos:     final.Pos,
 				Length:  final.Length,
 			}
 		}
 		if final.Type == TokenHaving {
 			return nil, &ParseError{
-				Message: "HAVING requires a preceding GROUP BY clause",
+				Message: "HAVING requires at least one aggregate, in a GROUP BY or in a summary (e.g. type = resource COUNT() HAVING COUNT() > 1)",
 				Pos:     final.Pos,
 				Length:  final.Length,
 			}
@@ -214,6 +234,13 @@ func filterTrailingTokenError(tok Token) *ParseError {
 	case TokenOrderBy, TokenLimit, TokenOffset, TokenGroupBy, TokenHaving, TokenScope:
 		return &ParseError{
 			Message: fmt.Sprintf("%s is not allowed in a filter expression; the list page controls sort and pagination", strings.ToUpper(tok.Value)),
+			Pos:     tok.Pos,
+			Length:  tok.Length,
+		}
+	case TokenCount, TokenSum, TokenAvg, TokenMin, TokenMax, TokenMedian, TokenPercentile, TokenIQR,
+		TokenStddev, TokenStddevPop, TokenVariance, TokenVariancePop, TokenPercent, TokenCountIf, TokenPercentIf:
+		return &ParseError{
+			Message: fmt.Sprintf("%s is not allowed in a filter expression: aggregates and summaries run on the MRQL page, not in a list filter", strings.ToUpper(tok.Value)),
 			Pos:     tok.Pos,
 			Length:  tok.Length,
 		}
@@ -503,7 +530,11 @@ func isFieldNameToken(tok Token) bool {
 
 // parseField reads a field name: IDENT (. IDENT)* with up to maxFieldParts parts.
 func (p *parser) parseField() (*FieldExpr, error) {
-	tok := p.lexer.Next()
+	return p.parseFieldFrom(p.lexer.Next())
+}
+
+// parseFieldFrom is parseField with the first token already consumed.
+func (p *parser) parseFieldFrom(tok Token) (*FieldExpr, error) {
 	if !isFieldNameToken(tok) {
 		return nil, &ParseError{
 			Message: fmt.Sprintf("expected field name (identifier), got %q", tok.Value),
@@ -842,40 +873,52 @@ func (p *parser) parseOrderBy() ([]OrderByClause, error) {
 // isAggregateToken returns true if the token is an aggregate function keyword.
 func isAggregateToken(tt TokenType) bool {
 	switch tt {
-	case TokenCount, TokenSum, TokenAvg, TokenMin, TokenMax:
+	case TokenCount, TokenSum, TokenAvg, TokenMin, TokenMax,
+		TokenMedian, TokenPercentile, TokenIQR, TokenStddev, TokenStddevPop,
+		TokenVariance, TokenVariancePop, TokenPercent, TokenCountIf, TokenPercentIf:
 		return true
 	}
 	return false
 }
 
-// parseGroupBy = "GROUP BY" field ("," field)* [aggregates]
+// parseGroupBy = "GROUP BY" key ("," key)* [aggregates] [HAVING ...]
+// key = field | "BIN" "(" field "," width ")"
 func (p *parser) parseGroupBy() (*GroupByClause, error) {
 	p.lexer.Next() // consume GROUP BY
 
 	clause := &GroupByClause{}
 
-	// Parse first field
-	field, err := p.parseField()
+	// Parse first key
+	field, err := p.parseGroupKey()
 	if err != nil {
 		return nil, err
 	}
 	clause.Fields = append(clause.Fields, field)
 
-	// Parse additional comma-separated fields
+	// Parse additional comma-separated keys
 	for p.lexer.Peek().Type == TokenComma {
 		p.lexer.Next() // consume ','
-		field, err := p.parseField()
+		field, err := p.parseGroupKey()
 		if err != nil {
 			return nil, err
 		}
 		clause.Fields = append(clause.Fields, field)
 	}
 
+	if err := p.parseAggregatesAndHaving(clause); err != nil {
+		return nil, err
+	}
+	return clause, nil
+}
+
+// parseAggregatesAndHaving reads the optional aggregate list and the optional
+// HAVING expression that follow the GROUP BY keys, or the filter in a summary.
+func (p *parser) parseAggregatesAndHaving(clause *GroupByClause) error {
 	// Parse optional aggregate functions
 	for isAggregateToken(p.lexer.Peek().Type) {
-		agg, err := p.parseAggregateFunc()
+		agg, err := p.parseAggregateFunc(true)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		clause.Aggregates = append(clause.Aggregates, agg)
 	}
@@ -885,12 +928,100 @@ func (p *parser) parseGroupBy() (*GroupByClause, error) {
 		p.lexer.Next() // consume HAVING
 		having, err := p.parseHavingOr()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		clause.Having = having
 	}
+	return nil
+}
 
-	return clause, nil
+// parseGroupKey reads one GROUP BY key: a field, or BIN(field, width).
+func (p *parser) parseGroupKey() (*FieldExpr, error) {
+	if p.lexer.Peek().Type != TokenBin {
+		return p.parseField()
+	}
+	binTok := p.lexer.Next() // consume BIN
+
+	lp := p.lexer.Next()
+	if lp.Type != TokenLParen {
+		return nil, &ParseError{
+			Message: fmt.Sprintf("expected '(' after BIN, got %q", lp.Value),
+			Pos:     lp.Pos,
+			Length:  lp.Length,
+		}
+	}
+	if p.lexer.Peek().Type == TokenRParen {
+		rp := p.lexer.Peek()
+		return nil, &ParseError{Message: "BIN requires a field and a width: BIN(field, width)", Pos: rp.Pos, Length: rp.Length}
+	}
+	field, err := p.parseField()
+	if err != nil {
+		return nil, err
+	}
+	comma := p.lexer.Next()
+	if comma.Type != TokenComma {
+		return nil, &ParseError{
+			Message: fmt.Sprintf("BIN requires a width: BIN(%s, width); expected ',', got %q", field.Name(), comma.Value),
+			Pos:     comma.Pos,
+			Length:  comma.Length,
+		}
+	}
+	wTok := p.lexer.Next()
+	switch wTok.Type {
+	case TokenNumber:
+	case TokenParam:
+		return nil, &ParseError{
+			Message: "BIN's width must be a number, not a parameter",
+			Pos:     wTok.Pos,
+			Length:  wTok.Length,
+		}
+	default:
+		return nil, &ParseError{
+			Message: fmt.Sprintf("BIN's width must be a positive number, got %q", wTok.Value),
+			Pos:     wTok.Pos,
+			Length:  wTok.Length,
+		}
+	}
+	nl, err := parseNumberLiteral(wTok)
+	if err != nil {
+		return nil, err
+	}
+	spec := &BinSpec{Unit: nl.Unit, Token: wTok, Keyword: binTok}
+	if nl.Unit != "" {
+		spec.Width = float64(nl.Raw)
+		spec.IsInt = true
+	} else {
+		spec.Width = nl.Value
+		spec.Decimals = decimalPlaces(wTok.Value)
+		spec.IsInt = spec.Decimals == 0
+	}
+	rp := p.lexer.Next()
+	if rp.Type != TokenRParen {
+		return nil, &ParseError{
+			Message: fmt.Sprintf("expected ')' after BIN width, got %q", rp.Value),
+			Pos:     rp.Pos,
+			Length:  rp.Length,
+		}
+	}
+	if next := p.lexer.Peek(); next.Type == TokenIdentifier && strings.EqualFold(next.Value, "as") {
+		return nil, &ParseError{
+			Message: fmt.Sprintf("BIN keys cannot take AS; the key is named bin_%s", field.Name()),
+			Pos:     next.Pos,
+			Length:  next.Length,
+		}
+	}
+	field.Bin = spec
+	return field, nil
+}
+
+// decimalPlaces counts the digits after the decimal point of a plain number
+// literal, ignoring trailing zeros ("0.50" has 1, "5.0" has 0).
+func decimalPlaces(lit string) int {
+	_, frac, found := strings.Cut(lit, ".")
+	if !found {
+		return 0
+	}
+	return len(strings.TrimRight(frac, "0"))
 }
 
 // parseHavingOr = havingAnd ("OR" havingAnd)*
@@ -977,7 +1108,7 @@ func (p *parser) parseHavingPrimary() (Node, error) {
 		}
 	}
 
-	agg, err := p.parseAggregateFunc()
+	agg, err := p.parseAggregateFunc(false)
 	if err != nil {
 		return nil, err
 	}
@@ -1002,8 +1133,18 @@ func (p *parser) parseHavingPrimary() (Node, error) {
 	return &HavingComparison{Agg: agg, Operator: opTok, Value: val}, nil
 }
 
-// parseAggregateFunc = ("COUNT" "(" ")" | ("SUM"|"AVG"|"MIN"|"MAX") "(" field ")")
-func (p *parser) parseAggregateFunc() (AggregateFunc, error) {
+// parseAggregateFunc reads one aggregate call:
+//
+//	COUNT "(" [ [DISTINCT] field ] ")"
+//	(SUM|AVG|MIN|MAX|MEDIAN|IQR|STDDEV|STDDEV_POP|VARIANCE|VARIANCE_POP) "(" field ")"
+//	PERCENT "(" [field] ")"
+//	PERCENTILE "(" field "," number ")"
+//	(COUNT_IF|PERCENT_IF) "(" condition ")"
+//
+// followed, when allowAlias is set, by an optional AS alias. AS is matched as a
+// plain identifier directly after the closing parenthesis, so it is not a
+// reserved word anywhere else.
+func (p *parser) parseAggregateFunc(allowAlias bool) (AggregateFunc, error) {
 	tok := p.lexer.Next() // consume aggregate keyword
 	name := strings.ToUpper(tok.Value)
 
@@ -1018,16 +1159,74 @@ func (p *parser) parseAggregateFunc() (AggregateFunc, error) {
 
 	agg := AggregateFunc{Token: tok, Name: name}
 
-	if name == "COUNT" {
-		rp := p.lexer.Next()
-		if rp.Type != TokenRParen {
-			return AggregateFunc{}, &ParseError{
-				Message: fmt.Sprintf("COUNT() takes no arguments; expected ')', got %q", rp.Value),
-				Pos:     rp.Pos,
-				Length:  rp.Length,
+	switch name {
+	case "COUNT_IF", "PERCENT_IF":
+		if err := p.parseAggregateCondition(&agg, lp); err != nil {
+			return AggregateFunc{}, err
+		}
+	case "COUNT", "PERCENT":
+		// The argument is optional: COUNT() counts rows, PERCENT() is a share
+		// of the row total. COUNT(field), COUNT(DISTINCT field) and
+		// PERCENT(field) take a field.
+		if p.lexer.Peek().Type != TokenRParen {
+			if err := p.parseAggregateField(&agg); err != nil {
+				return AggregateFunc{}, err
 			}
 		}
-	} else {
+		if err := p.expectAggregateClose(name); err != nil {
+			return AggregateFunc{}, err
+		}
+	case "PERCENTILE":
+		if p.lexer.Peek().Type == TokenRParen {
+			return AggregateFunc{}, &ParseError{
+				Message: "PERCENTILE(field, p) requires a field and a percentage",
+				Pos:     p.lexer.Peek().Pos,
+				Length:  1,
+			}
+		}
+		if err := p.parseAggregateField(&agg); err != nil {
+			return AggregateFunc{}, err
+		}
+		comma := p.lexer.Next()
+		if comma.Type != TokenComma {
+			return AggregateFunc{}, &ParseError{
+				Message: fmt.Sprintf("PERCENTILE requires a percentage: PERCENTILE(%s, p); expected ',', got %q", agg.Field.Name(), comma.Value),
+				Pos:     comma.Pos,
+				Length:  comma.Length,
+			}
+		}
+		pTok := p.lexer.Next()
+		switch pTok.Type {
+		case TokenNumber:
+		case TokenParam:
+			return AggregateFunc{}, &ParseError{
+				Message: "PERCENTILE's percentage must be a number, not a parameter",
+				Pos:     pTok.Pos,
+				Length:  pTok.Length,
+			}
+		default:
+			return AggregateFunc{}, &ParseError{
+				Message: fmt.Sprintf("PERCENTILE's percentage must be a number from 0 to 100, got %q", pTok.Value),
+				Pos:     pTok.Pos,
+				Length:  pTok.Length,
+			}
+		}
+		nl, err := parseNumberLiteral(pTok)
+		if err != nil {
+			return AggregateFunc{}, err
+		}
+		if nl.Unit != "" {
+			return AggregateFunc{}, &ParseError{
+				Message: fmt.Sprintf("PERCENTILE's percentage must be a plain number, got %q", pTok.Value),
+				Pos:     pTok.Pos,
+				Length:  pTok.Length,
+			}
+		}
+		agg.Percentile = nl
+		if err := p.expectAggregateClose(name); err != nil {
+			return AggregateFunc{}, err
+		}
+	default:
 		if p.lexer.Peek().Type == TokenRParen {
 			return AggregateFunc{}, &ParseError{
 				Message: fmt.Sprintf("%s() requires a field argument", name),
@@ -1035,23 +1234,92 @@ func (p *parser) parseAggregateFunc() (AggregateFunc, error) {
 				Length:  1,
 			}
 		}
-		field, err := p.parseField()
-		if err != nil {
+		if err := p.parseAggregateField(&agg); err != nil {
 			return AggregateFunc{}, err
 		}
-		agg.Field = field
+		if err := p.expectAggregateClose(name); err != nil {
+			return AggregateFunc{}, err
+		}
+	}
 
-		rp := p.lexer.Next()
-		if rp.Type != TokenRParen {
-			return AggregateFunc{}, &ParseError{
-				Message: fmt.Sprintf("expected ')' after %s field argument, got %q", name, rp.Value),
-				Pos:     rp.Pos,
-				Length:  rp.Length,
+	if allowAlias {
+		if next := p.lexer.Peek(); next.Type == TokenIdentifier && strings.EqualFold(next.Value, "as") {
+			p.lexer.Next() // consume AS
+			aliasTok := p.lexer.Next()
+			if aliasTok.Type != TokenIdentifier {
+				return AggregateFunc{}, &ParseError{
+					Message: fmt.Sprintf("expected an alias name after AS, got %q", aliasTok.Value),
+					Pos:     aliasTok.Pos,
+					Length:  aliasTok.Length,
+				}
 			}
+			agg.Alias = aliasTok.Value
+			agg.AliasToken = aliasTok
 		}
 	}
 
 	return agg, nil
+}
+
+// parseAggregateField reads an aggregate's field argument, recognising a
+// leading DISTINCT. DISTINCT is not a keyword: it counts as the modifier only
+// when a field follows it, so a field named distinct keeps working.
+func (p *parser) parseAggregateField(agg *AggregateFunc) error {
+	first := p.lexer.Next()
+	if first.Type == TokenIdentifier && strings.EqualFold(first.Value, "distinct") && isFieldNameToken(p.lexer.Peek()) {
+		agg.Distinct = true
+		first = p.lexer.Next()
+	}
+	field, err := p.parseFieldFrom(first)
+	if err != nil {
+		return err
+	}
+	agg.Field = field
+	return nil
+}
+
+// expectAggregateClose consumes the ')' that ends an aggregate's argument list.
+func (p *parser) expectAggregateClose(name string) error {
+	rp := p.lexer.Next()
+	if rp.Type != TokenRParen {
+		return &ParseError{
+			Message: fmt.Sprintf("expected ')' after %s argument, got %q", name, rp.Value),
+			Pos:     rp.Pos,
+			Length:  rp.Length,
+		}
+	}
+	return nil
+}
+
+// parseAggregateCondition reads the filter expression of COUNT_IF/PERCENT_IF
+// with the ordinary filter grammar, up to the closing parenthesis.
+func (p *parser) parseAggregateCondition(agg *AggregateFunc, lp Token) error {
+	if rp := p.lexer.Peek(); rp.Type == TokenRParen {
+		return &ParseError{
+			Message: fmt.Sprintf("%s requires a condition, e.g. %s(tags IS EMPTY)", agg.Name, agg.Name),
+			Pos:     rp.Pos,
+			Length:  rp.Length,
+		}
+	}
+	if err := p.enterExpression(lp); err != nil {
+		return err
+	}
+	cond, err := p.parseExpression()
+	p.depth--
+	if err != nil {
+		return err
+	}
+	rp := p.lexer.Next()
+	if rp.Type != TokenRParen {
+		return &ParseError{
+			Message: fmt.Sprintf("expected ')' to close %s(, got %q", agg.Name, rp.Value),
+			Pos:     rp.Pos,
+			Length:  rp.Length,
+		}
+	}
+	agg.Condition = cond
+	agg.ConditionText = strings.TrimSpace(p.lexer.input[lp.Pos+1 : rp.Pos])
+	return nil
 }
 
 // parseNumberLiteral parses a TokenNumber into a NumberLiteral node.

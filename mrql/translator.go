@@ -2304,6 +2304,10 @@ func (tc *translateContext) translateAggregatedGroupBy(db *gorm.DB, q *Query) (*
 // buildAggregatedGroupByDB composes the aggregated SELECT/GROUP BY/HAVING/ORDER
 // BY/LIMIT onto db and returns it without executing.
 func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*gorm.DB, error) {
+	if err := statisticsNotExecutable(q); err != nil {
+		return nil, err
+	}
+
 	// Add JOINs for relation fields (tags, owner, groups) if used in GROUP BY
 	var relationExprs map[string]groupByRelExpr
 	db, relationExprs = tc.groupByRelationJoins(db, q.GroupBy.Fields)
@@ -2372,12 +2376,24 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 		db = db.Order(`"` + obName + `" ` + direction)
 	}
 
-	// LIMIT / OFFSET
-	if q.Limit >= 0 {
-		db = db.Limit(q.Limit)
+	// LIMIT / OFFSET. A summary has at most one row, so it takes LIMIT/OFFSET
+	// only from the query text (SummaryLimit/SummaryOffset), never from the
+	// request pagination other code writes into q.Limit/q.Offset.
+	limit, offset := q.Limit, q.Offset
+	if q.IsSummary() {
+		limit, offset = -1, -1
+		if q.GroupBy.SummaryLimit != nil {
+			limit = *q.GroupBy.SummaryLimit
+		}
+		if q.GroupBy.SummaryOffset != nil {
+			offset = *q.GroupBy.SummaryOffset
+		}
 	}
-	if q.Offset >= 0 {
-		db = db.Offset(q.Offset)
+	if limit >= 0 {
+		db = db.Limit(limit)
+	}
+	if offset >= 0 {
+		db = db.Offset(offset)
 	}
 
 	return db, nil
@@ -2417,12 +2433,8 @@ func (tc *translateContext) buildGroupByAliasMap(q *Query) map[string]string {
 	}
 	// Also map aggregate output keys to themselves
 	for _, agg := range q.GroupBy.Aggregates {
-		if agg.Field == nil {
-			aliasMap["count"] = "count"
-		} else {
-			key := strings.ToLower(agg.Name) + "_" + agg.Field.Name()
-			aliasMap[key] = key
-		}
+		key := AggregateAlias(agg)
+		aliasMap[key] = key
 	}
 	return aliasMap
 }
@@ -2729,7 +2741,7 @@ func (tc *translateContext) resolveHavingValue(hc *HavingComparison) (interface{
 func (tc *translateContext) aggregateExpr(agg AggregateFunc) (string, string) {
 	switch agg.Name {
 	case "COUNT":
-		return "COUNT(*)", "count"
+		return "COUNT(*)", AggregateAlias(agg)
 	default:
 		fieldName := agg.Field.Name()
 		// SUM/AVG on meta require numeric cast (non-numeric → NULL).
@@ -2739,8 +2751,7 @@ func (tc *translateContext) aggregateExpr(agg AggregateFunc) (string, string) {
 		// metadata from MIN/MAX, which is worse than imperfect numeric ordering.
 		needsNumericCast := (agg.Name == "SUM" || agg.Name == "AVG") && strings.HasPrefix(fieldName, "meta.")
 		col := tc.resolveAggregateColumn(fieldName, needsNumericCast)
-		alias := strings.ToLower(agg.Name) + "_" + fieldName
-		return fmt.Sprintf("%s(%s)", agg.Name, col), alias
+		return fmt.Sprintf("%s(%s)", agg.Name, col), AggregateAlias(agg)
 	}
 }
 

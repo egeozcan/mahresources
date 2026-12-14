@@ -115,7 +115,7 @@ func TestParseHavingErrors(t *testing.T) {
 		{"plain field", `type = "resource" GROUP BY hash COUNT() HAVING name = "x"`, `HAVING conditions must use aggregate functions; filter plain fields in the WHERE clause instead`},
 		{"missing operator", `type = "resource" GROUP BY hash COUNT() HAVING COUNT()`, `expected comparison operator`},
 		{"like operator", `type = "resource" GROUP BY hash COUNT() HAVING COUNT() ~ 1`, `expected comparison operator`},
-		{"no group by", `type = "resource" HAVING COUNT() > 1`, `HAVING requires a preceding GROUP BY clause`},
+		{"no group by", `type = "resource" HAVING COUNT() > 1`, `HAVING requires at least one aggregate, in a GROUP BY or in a summary (e.g. type = resource COUNT() HAVING COUNT() > 1)`},
 		{"unclosed paren", `type = "resource" GROUP BY hash COUNT() HAVING (COUNT() > 1`, `expected ')'`},
 	}
 	for _, tc := range cases {

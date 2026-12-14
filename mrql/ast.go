@@ -82,6 +82,23 @@ func (s *SimilarToExpr) Pos() int         { return s.Token.Pos }
 // FieldExpr represents a field reference: name, meta.key, parent.name
 type FieldExpr struct {
 	Parts []Token // e.g., ["parent", "name"] or ["meta", "rating"] or ["name"]
+
+	// Bin is set only for a GROUP BY key written BIN(field, width). Parts then
+	// holds the binned field, so Name() is still the source field's name; the
+	// output key is GroupKeyAlias(f) ("bin_" + Name()).
+	Bin *BinSpec
+}
+
+// BinSpec is the structural part of a BIN(field, width) group key. The width is
+// a literal, never a parameter: the SQL, the output key and the result metadata
+// are all derived from its decimal digits before the query runs.
+type BinSpec struct {
+	Width    float64 // bin width in the field's base unit (bytes for size units)
+	IsInt    bool    // the width is a whole number once units are applied
+	Unit     string  // "", "kb", "mb", "gb" (size units are valid only on fileSize)
+	Decimals int     // decimal places of the width literal, trailing zeros trimmed; 0 when IsInt
+	Token    Token   // the width literal token, for error positions
+	Keyword  Token   // the BIN keyword token
 }
 
 func (f *FieldExpr) nodeType() string { return "FieldExpr" }
@@ -161,8 +178,28 @@ func (p *ParamRef) Pos() int         { return p.Token.Pos }
 // AggregateFunc represents an aggregate function call: COUNT(), SUM(field), etc.
 type AggregateFunc struct {
 	Token Token      // the aggregate keyword token (COUNT, SUM, etc.)
-	Name  string     // uppercase: "COUNT", "SUM", "AVG", "MIN", "MAX"
-	Field *FieldExpr // nil for COUNT(), required for SUM/AVG/MIN/MAX
+	Name  string     // uppercase: COUNT SUM AVG MIN MAX MEDIAN PERCENTILE IQR STDDEV STDDEV_POP VARIANCE VARIANCE_POP PERCENT COUNT_IF PERCENT_IF
+	Field *FieldExpr // nil for COUNT(), PERCENT(), COUNT_IF and PERCENT_IF; the argument otherwise
+
+	// Distinct is set for COUNT(DISTINCT field). The parser also sets it when
+	// DISTINCT is written inside any other aggregate so the validator can
+	// reject that with a precise message.
+	Distinct bool
+
+	// Percentile is the p of PERCENTILE(field, p): a literal in the query text,
+	// never a parameter. nil for every other aggregate.
+	Percentile *NumberLiteral
+
+	// Condition is the filter expression of COUNT_IF / PERCENT_IF; nil for
+	// every other aggregate. ConditionText is its source text (for result
+	// metadata labels).
+	Condition     Node
+	ConditionText string
+
+	// Alias is the AS name that replaces the derived output key ("" when
+	// absent). AliasToken is the alias identifier, for error positions.
+	Alias      string
+	AliasToken Token
 }
 
 // HavingComparison is a HAVING leaf condition: aggregate op value.
@@ -183,6 +220,15 @@ type GroupByClause struct {
 	Aggregates    []AggregateFunc // aggregate functions (empty = bucketed mode)
 	Having        Node            // HAVING expression (nil when absent); HavingComparison leaves combined with BinaryExpr/NotExpr
 	AllFieldNames map[string]bool // all original field names including dropped aliases (set by validator)
+
+	// SummaryLimit and SummaryOffset record the LIMIT / OFFSET written in the
+	// query text, for a summary only (no Fields). Request code rewrites
+	// Query.Limit/Offset for pagination; a summary has at most one row, so the
+	// SQL builder reads these text values and ignores that rewriting. Set only
+	// by the parser and read only by the translator and the fingerprint (an
+	// internal/arch test enforces both).
+	SummaryLimit  *int
+	SummaryOffset *int
 }
 
 // OrderByClause is a single ORDER BY column+direction.
@@ -198,6 +244,14 @@ type OrderByClause struct {
 type ScopeClause struct {
 	Token Token // the SCOPE keyword token
 	Value Node  // NumberLiteral or StringLiteral
+}
+
+// IsSummary reports whether the query is a whole-set summary: aggregates with
+// no GROUP BY key. A summary is aggregated mode with exactly one implicit
+// group, so every consumer that tests len(GroupBy.Aggregates) > 0 already
+// treats it as aggregated.
+func (q *Query) IsSummary() bool {
+	return q != nil && q.GroupBy != nil && len(q.GroupBy.Fields) == 0 && len(q.GroupBy.Aggregates) > 0
 }
 
 // EntityType identifies which entity a query targets.
