@@ -433,11 +433,12 @@ type = resource GROUP BY created.year COUNT() PERCENT_IF(contentType = "image/pn
 
 ## Changes to existing queries
 
-Adding statistics changed four behaviours that older queries could see:
+Adding statistics changed five behaviours that older queries could see:
 
 - SQLite: `SUM(meta.x)` and `AVG(meta.x)` follow the [numeric rule](#which-meta-values-count-as-numbers). A non-numeric string no longer counts as 0 (and no longer counts in `AVG`'s denominator), `true` no longer counts as 1, and `"1e3"` no longer counts as 1000. PostgreSQL always behaved this way.
 - PostgreSQL: date buckets (`created.month` and the others) are UTC. They used the database session's time zone before, which is the same thing when that zone is UTC.
 - PostgreSQL: `SUM` over an integer column (`fileSize`, `width`) returns an integer. It was a floating-point number that `mr mrql run` printed as `3.5841e+06`. In JSON the number is the same.
+- Any output key longer than 63 bytes is a validation error, including `GROUP BY` keys (`bin_meta.some_long_key`, `meta.some_long_key`) and the derived keys of aggregates that existed before (`SUM(meta.some_long_key)`). SQLite used to accept them and PostgreSQL cut them silently. Shorten an aggregate's key with `AS`: `SUM(meta.some_very_long_key) AS total`. A `GROUP BY` key and a `BIN` key cannot take `AS`, so a query that groups by a field with a long name needs a shorter field or meta key.
 - `mr mrql run` prints NULL as `(null)` instead of `<nil>`, and whole numbers without an exponent.
 
 ## Not supported
