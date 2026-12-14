@@ -150,3 +150,33 @@ func TestNoteAppGrantEnv(t *testing.T) {
 	got, _ = env.PrivateFieldsElsewhere(999, 50, parent.ID, false)
 	require.Empty(t, got)
 }
+
+// A label-only change is neutral: the version goes up (a pending approval
+// prepared before it must see the new label) and the state is kept.
+func TestNoteAppStore_LabelOnlyChangeKeepsState(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	migrateNoteAppTables(t, ctx.db)
+
+	require.NoError(t, ReplaceNoteAppGrants(ctx.db, 7, []AppGrant{collGrant("rsvp", 1)}))
+	got, err := ListNoteAppGrants(ctx.db, 7)
+	require.NoError(t, err)
+	require.NoError(t, SetNoteAppGrantState(ctx.db, got[0].Row.ID, models.NoteAppGrantEnabled))
+
+	relabeled := collGrant("rsvp", 1)
+	relabeled.Label = "Party RSVPs"
+	require.NoError(t, ReplaceNoteAppGrants(ctx.db, 7, []AppGrant{relabeled}))
+	after, err := ListNoteAppGrants(ctx.db, 7)
+	require.NoError(t, err)
+	require.Equal(t, got[0].Row.ID, after[0].Row.ID)
+	require.Equal(t, "Party RSVPs", after[0].Row.Label)
+	require.Equal(t, uint(2), after[0].Row.Version)
+	require.Equal(t, models.NoteAppGrantEnabled, after[0].Row.State)
+
+	// A config change alongside the label is still a change that resets state.
+	both := collGrant("rsvp", 2)
+	both.Label = "Other"
+	require.NoError(t, ReplaceNoteAppGrants(ctx.db, 7, []AppGrant{both}))
+	after, _ = ListNoteAppGrants(ctx.db, 7)
+	require.Equal(t, models.NoteAppGrantPending, after[0].Row.State)
+	require.Equal(t, uint(3), after[0].Row.Version)
+}

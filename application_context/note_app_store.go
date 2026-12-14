@@ -43,7 +43,8 @@ func ListNoteAppGrants(db *gorm.DB, blockID uint) ([]StoredAppGrant, error) {
 
 // ReplaceNoteAppGrants makes the block's stored grants equal grants. A grant
 // whose kind, label and effective config are unchanged keeps its row, version
-// and state. A changed grant keeps its id, gets version+1 and goes back to
+// and state. A label-only change is neutral: it keeps the row and the state and
+// bumps the version. Any other changed grant keeps its id, gets version+1 and goes back to
 // pending (whether a narrowing change may keep its state is the caller's
 // decision: it follows with SetNoteAppGrantState). A new grant is inserted
 // pending at version 1, and a grant that is no longer listed is deleted along
@@ -74,6 +75,14 @@ func ReplaceNoteAppGrants(db *gorm.DB, blockID uint, grants []AppGrant) error {
 					return err
 				}
 			case old.Kind == g.Kind && old.Label == g.Label && sameJSON(old.Config, cfg):
+			case old.Kind == g.Kind && sameJSON(old.Config, cfg):
+				// Label only: neutral. The version goes up (an approval prepared
+				// before it must see the new label) and the state is kept.
+				if err := tx.Model(&models.NoteAppGrant{}).Where("id = ?", old.ID).Updates(map[string]any{
+					"label": g.Label, "version": old.Version + 1,
+				}).Error; err != nil {
+					return err
+				}
 			default:
 				if err := tx.Model(&models.NoteAppGrant{}).Where("id = ?", old.ID).Updates(map[string]any{
 					"kind": g.Kind, "label": g.Label, "config": cfg,
