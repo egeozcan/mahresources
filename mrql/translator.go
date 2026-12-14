@@ -2506,19 +2506,24 @@ func (tc *translateContext) dateBucketFieldExpr(fieldName string) (string, bool)
 
 // dateBucketExpr builds the per-dialect date bucket expression. Labels are
 // strings whose lexicographic order equals chronological order. Week buckets
-// resolve to the Monday on or before the timestamp on both dialects.
+// resolve to the Monday on or before the timestamp on both dialects. Buckets
+// are UTC on both dialects.
 func (tc *translateContext) dateBucketExpr(column string, suffix string) string {
 	col := tc.qualifiedColumn(column)
 	if tc.isPostgres() {
+		// Every datetime column is a timestamptz, so AT TIME ZONE 'UTC' turns the
+		// instant into UTC wall time. Without it to_char and date_trunc use the
+		// session zone, while SQLite's strftime and date always bucket in UTC.
+		utc := col + " AT TIME ZONE 'UTC'"
 		switch suffix {
 		case "day":
-			return "to_char(" + col + ", 'YYYY-MM-DD')"
+			return "to_char(" + utc + ", 'YYYY-MM-DD')"
 		case "week":
-			return "to_char(date_trunc('week', " + col + "), 'YYYY-MM-DD')"
+			return "to_char(date_trunc('week', " + utc + "), 'YYYY-MM-DD')"
 		case "month":
-			return "to_char(" + col + ", 'YYYY-MM')"
+			return "to_char(" + utc + ", 'YYYY-MM')"
 		case "year":
-			return "to_char(" + col + ", 'YYYY')"
+			return "to_char(" + utc + ", 'YYYY')"
 		}
 	}
 	switch suffix {

@@ -41,3 +41,18 @@ func TestSumIntegerColumnIsInt64_PG(t *testing.T) {
 func TestSumAvgMetaFollowNumericRule_PG(t *testing.T) {
 	runSumAvgMetaFollowNumericRule(t, setupPostgresStatsDB(t))
 }
+
+func TestDateBucketsAreUTC_PG(t *testing.T) {
+	db := setupPostgresStatsDB(t)
+	runDateBucketsAreUTC(t, db, func(fn func(*gorm.DB)) {
+		if err := db.Connection(func(tx *gorm.DB) error {
+			if err := tx.Exec(`SET TIME ZONE 'America/Sao_Paulo'`).Error; err != nil {
+				return err
+			}
+			fn(tx)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
