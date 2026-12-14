@@ -44,6 +44,12 @@ var validationErrorCases = []struct {
 
 	// BIN
 	{"bin width zero", `type = resource GROUP BY BIN(width, 0) COUNT()`, "BIN's width must be greater than zero, got 0", "0)"},
+	{"bin width too many decimals", `type = resource GROUP BY BIN(fileSize, 0.0000000000000000000001) COUNT()`, "BIN's width may have at most 9 decimal places, got 22", "0.0000000000000000000001"},
+	{"bin width ten decimals", `type = resource GROUP BY BIN(meta.x, 0.0000000001) COUNT()`, "BIN's width may have at most 9 decimal places, got 10", "0.0000000001"},
+	{"bin width huge integer", `type = resource GROUP BY BIN(fileSize, 9007199254740992) COUNT()`, "BIN's width is too large: the width times 10^decimals must be below 2^53 (9007199254740992)", "9007199254740992"},
+	{"bin width huge on meta", `type = resource GROUP BY BIN(meta.x, 99999999999999999999) COUNT()`, "BIN's width is too large", "99999999999999999999"},
+	{"bin width huge scaled", `type = resource GROUP BY BIN(meta.x, 9007199.254740992) COUNT()`, "BIN's width is too large", "9007199.254740992"},
+	{"bin width huge unit", `type = resource GROUP BY BIN(fileSize, 9007199254740gb) COUNT()`, "BIN's width is too large", "9007199254740gb"},
 	{"bin unit on width", `type = resource GROUP BY BIN(width, 5mb) COUNT()`, "size units (kb, mb, gb) are only valid for fileSize, not width", "5mb"},
 	{"bin unit on meta", `type = resource GROUP BY BIN(meta.x, 5kb) COUNT()`, "size units (kb, mb, gb) are only valid for fileSize, not meta.x", "5kb"},
 	{"bin unit on count", `type = resource GROUP BY BIN(tags.count, 5gb) COUNT()`, "size units (kb, mb, gb) are only valid for fileSize", "5gb"},
@@ -106,6 +112,9 @@ func TestStatisticsValidationAccepts(t *testing.T) {
 		`type = resource IQR(width) VARIANCE(width) VARIANCE_POP(width) STDDEV_POP(width)`,
 		`type = resource GROUP BY contentType PERCENT() PERCENT(fileSize) PERCENT_IF(tags IS EMPTY) AS untagged_pct ORDER BY untagged_pct DESC`,
 		`type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize ASC`,
+		`type = resource GROUP BY BIN(meta.x, 0.000000001) COUNT()`,        // 9 decimals is the limit
+		`type = resource GROUP BY BIN(fileSize, 9007199254740991) COUNT()`, // width*10^d just below 2^53
+		`type = resource GROUP BY BIN(meta.x, 9007199.254740991) COUNT()`,
 		`type = resource GROUP BY BIN(width, 500) COUNT() AVG(height)`,
 		`type = resource GROUP BY BIN(meta.score, 0.25) COUNT()`,
 		`type = resource GROUP BY BIN(tags.count, 5) COUNT()`,

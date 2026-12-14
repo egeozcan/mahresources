@@ -2,6 +2,8 @@ package mrql
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -1519,6 +1521,10 @@ func validateBinKey(f *FieldExpr, entityType EntityType) error {
 		}
 	}
 
+	if err := validateBinWidthRange(bin); err != nil {
+		return err
+	}
+
 	name := f.Name()
 	fieldErr := func(msg string) error {
 		return &ValidationError{Message: msg, Pos: f.Pos(), Length: len(name)}
@@ -1566,6 +1572,48 @@ func validateBinKey(f *FieldExpr, entityType EntityType) error {
 	}
 	if bin.Unit != "" && fd.Column != "file_size" {
 		return unitError(bin, name)
+	}
+	return nil
+}
+
+// maxBinDecimals and maxBinScaledWidth bound a BIN width so the SQL built from
+// it stays exact: the translator scales by S = 10^decimals and divides by the
+// integer W = width*S, and both must fit the 2^53 range that doubles (SQLite)
+// and the bin-index guard share. Past that, the Go int64 conversion overflows
+// (a 22-decimal width gave W = 0, "division by zero" on PostgreSQL and a NULL
+// bin on SQLite) or the width silently rounds.
+const (
+	maxBinDecimals     = 9
+	maxBinScaledWidth  = 9007199254740992 // 2^53; W must be below it
+	maxBinScaledWidthS = "9007199254740992"
+)
+
+func validateBinWidthRange(bin *BinSpec) error {
+	tokErr := func(msg string) error {
+		return &ValidationError{Message: msg, Pos: bin.Token.Pos, Length: bin.Token.Length}
+	}
+	if bin.Decimals > maxBinDecimals {
+		return tokErr(fmt.Sprintf("BIN's width may have at most %d decimal places, got %d", maxBinDecimals, bin.Decimals))
+	}
+	tooLarge := tokErr(fmt.Sprintf("BIN's width is too large: the width times 10^decimals must be below 2^53 (%s)", maxBinScaledWidthS))
+	if bin.Unit != "" {
+		if bin.Width >= maxBinScaledWidth {
+			return tooLarge
+		}
+		return nil
+	}
+	// Check the literal's digits: a float64 cannot tell 9007199254740991
+	// from 2^53.
+	r, ok := new(big.Rat).SetString(bin.Token.Value)
+	if !ok {
+		if bin.Width*math.Pow10(bin.Decimals) >= maxBinScaledWidth {
+			return tooLarge
+		}
+		return nil
+	}
+	r.Mul(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(bin.Decimals)), nil)))
+	if r.Cmp(new(big.Rat).SetInt64(maxBinScaledWidth)) >= 0 {
+		return tooLarge
 	}
 	return nil
 }

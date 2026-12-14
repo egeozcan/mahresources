@@ -213,6 +213,7 @@ type = resource GROUP BY BIN(tags.count, 5) COUNT()
 - The key is named `bin_{field}` (`bin_fileSize`, `bin_meta.rating`, `bin_tags.count`). Use it in `ORDER BY`.
 - `field` is a numeric field, a `meta.<key>` or a `<relation>.count`. A datetime field is rejected; use the date buckets.
 - `width` is a positive number literal. It cannot be a `$param`, because the output key and the chart's bin labels depend on it. `fileSize` accepts the size units `kb`, `mb` and `gb` (`5mb` is 5,242,880 bytes); other fields reject units.
+- The width has at most 9 decimal places, and the width times 10 to the power of its decimal places must stay below 2^53 (9,007,199,254,740,992). `BIN(meta.x, 0.000000001)` is the smallest width; `BIN(fileSize, 9007199254740992)` and `BIN(x, 0.0000000001)` are validation errors.
 - A row whose value is NULL, or a meta value that is not [numeric](#which-meta-values-count-as-numbers), falls in the NULL bin. So does a value more than about 9e15 bins away from zero.
 - With no `ORDER BY`, a query whose first key is a `BIN` sorts by that key ascending (NULL bin last), so the default `LIMIT` keeps the lowest bins.
 - Integer fields with a whole-number width give whole-number keys. Meta keys and fractional widths are computed on a scaled value that is rounded to 6 decimals first, so a value on a boundary lands in the upper bin (`0.3` with width `0.1` is in `[0.3, 0.4)`). Bins are exact for values with at most 6 more decimal places than the width has.

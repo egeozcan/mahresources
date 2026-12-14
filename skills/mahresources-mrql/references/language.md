@@ -252,7 +252,7 @@ type = resource GROUP BY BIN(meta.rating, 0.5) COUNT()
 type = resource GROUP BY tags.count COUNT()
 ```
 
-- `field`: a numeric field, a `meta.<key>` (numeric rule above) or a `<relation>.count`. `width`: a positive number literal, never a `$param`. Size units (`kb`, `mb`, `gb`) are valid only on `fileSize`.
+- `field`: a numeric field, a `meta.<key>` (numeric rule above) or a `<relation>.count`. `width`: a positive number literal, never a `$param`. Size units (`kb`, `mb`, `gb`) are valid only on `fileSize`. The width has at most 9 decimal places and, multiplied by 10 to the power of its decimal places, must be below 2^53.
 - NULL and non-numeric values form a NULL bin. Empty bins are not returned.
 - A query whose first key is a `BIN` and that has no `ORDER BY` sorts by that key ascending, NULL bin last.
 
