@@ -44,6 +44,10 @@ type Options struct {
 	// called per tool call, because the default limit is a runtime setting.
 	// Nil leaves the facts out.
 	MRQL func() MRQLFacts
+	// Share reports this deployment's share server facts for the note app tools'
+	// links. It is called per tool call, because an admin can change the public
+	// URL at runtime. Nil means no public URL and no share server.
+	Share func() ShareFacts
 	// HumanGated adds operation IDs to the built-in humanGated set. Only tests
 	// set it.
 	HumanGated map[string]bool

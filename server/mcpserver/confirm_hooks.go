@@ -100,6 +100,15 @@ type appViewJSON struct {
 	Lint                    struct {
 		Warnings []appFindingJSON `json:"warnings"`
 	} `json:"lint"`
+	Render struct {
+		Calls []struct {
+			Method  string `json:"method"`
+			Grant   string `json:"grant"`
+			Dynamic bool   `json:"dynamic"`
+			Line    int    `json:"line"`
+		} `json:"calls"`
+		Problems []string `json:"problems"`
+	} `json:"render"`
 	Check *struct {
 		Findings   []appFindingJSON `json:"findings"`
 		Structural int              `json:"structural"`
@@ -290,6 +299,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 		head = append(head, c.sharingSentence(view))
 	}
 
+	head = append(head, c.codeDataLines(view, chosen)...)
 	head = append(head, "You are publishing this code. It sees everything visitors type into it.")
 	head = append(head, c.codeLine(view))
 	for i, f := range view.Lint.Warnings {
@@ -318,6 +328,76 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 		}
 	}
 	return assembleMessage(head, detail), nil
+}
+
+// maxRenderProblemsShown caps the flagged calls the message lists.
+const maxRenderProblemsShown = 5
+
+// codeDataLines says what the code does with data, read from the render report:
+// the bridge calls it makes, grouped by grant. It is a static parse, so the
+// heading says it is not exhaustive and that the grants above are the limit. A
+// call to a grant that does not exist, or that this approval leaves not enabled,
+// is flagged, because it will be refused.
+func (c *caller) codeDataLines(view *appViewJSON, chosen []*appGrantJSON) []string {
+	if len(view.Render.Calls) == 0 && len(view.Render.Problems) == 0 {
+		return []string{"Detected bridge calls (not exhaustive; the grants above are the limit): none. The code makes no data calls."}
+	}
+	ops := map[string][]string{}
+	var order []string
+	dynamic := 0
+	for _, call := range view.Render.Calls {
+		if call.Dynamic {
+			dynamic++
+			continue
+		}
+		if _, seen := ops[call.Grant]; !seen {
+			order = append(order, call.Grant)
+		}
+		op := call.Method
+		if op == "remove" {
+			op = "delete"
+		}
+		dup := false
+		for _, o := range ops[call.Grant] {
+			dup = dup || o == op
+		}
+		if !dup {
+			ops[call.Grant] = append(ops[call.Grant], op)
+		}
+	}
+	live := map[string]bool{}
+	for _, g := range chosen {
+		live[g.Name] = true
+	}
+	byName := map[string]*appGrantJSON{}
+	for i := range view.Grants {
+		byName[view.Grants[i].Name] = &view.Grants[i]
+	}
+	lines := []string{"Detected bridge calls (not exhaustive; the grants above are the limit):"}
+	for _, name := range order {
+		line := fmt.Sprintf("- %s: %s", clipRunes(oneLineText(name), 60), strings.Join(ops[name], ", "))
+		g, exists := byName[name]
+		switch {
+		case !exists:
+			line += " (no grant has this name: these calls will be refused)"
+		case live[name]:
+		case g.State == "enabled" && g.ApprovedForPublished:
+		default:
+			line += " (not enabled by this approval: these calls will be refused until it is)"
+		}
+		lines = append(lines, line)
+	}
+	if dynamic > 0 {
+		lines = append(lines, fmt.Sprintf("- %d %s with a grant name built at run time, which cannot be listed here", dynamic, plural(dynamic, "call", "calls")))
+	}
+	for i, p := range view.Render.Problems {
+		if i == maxRenderProblemsShown {
+			lines = append(lines, fmt.Sprintf("... and %d more problems", len(view.Render.Problems)-i))
+			break
+		}
+		lines = append(lines, "Problem: "+clipRunes(oneLineText(p), 160))
+	}
+	return lines
 }
 
 // checkLineFor is the first line of an enable message. refuse is non-empty when

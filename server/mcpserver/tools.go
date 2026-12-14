@@ -460,6 +460,9 @@ func (c *caller) execute(parent *http.Request, op *Operation, args map[string]an
 		return toolError(fmt.Sprintf("The response is larger than %d bytes, so it was not returned. Narrow the request (a smaller page or limit, or a filter).", c.h.opts.MaxResponse))
 	}
 	if resp.Status >= 300 {
+		if isNoteAppOp(op) {
+			return noteAppHTTPError(resp)
+		}
 		return httpError(resp)
 	}
 	body := bytes.TrimSpace(resp.Body)
@@ -999,5 +1002,10 @@ func buildNamedTools(c *Catalog) ([]namedTool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, templates...), nil
+	out = append(out, templates...)
+	apps, err := buildAppTools(c)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, apps...), nil
 }

@@ -119,6 +119,13 @@ func CreateServer(appContext *application_context.MahresourcesContext, fs afero.
 			Spec:           registry.GenerateSpec(),
 			SigningKey:     appContext.DeferredSigningKey(),
 			MaxRequestBody: appContext.Config.MaxJSONBodySize,
+			Share: func() mcpserver.ShareFacts {
+				return mcpserver.ShareFacts{
+					PublicURL: appContext.Settings().SharePublicURL(),
+					Port:      appContext.Config.SharePort,
+					Running:   appContext.ShareEnabled(),
+				}
+			},
 			MRQL: func() mcpserver.MRQLFacts {
 				env := appContext.MRQLStaticEnv()
 				return mcpserver.MRQLFacts{
