@@ -79,7 +79,7 @@ An ungranted module is **absent**, not stubbed, so `if mah.kv then` works and a 
 | `job_events` | `mah.on` for the `after_job_*` events |
 | `commands` | declared `mah.commands` execution and mediated `mah.fs` exchange access; importing Resources and setting their thumbnails additionally need `db:write` |
 
-Always installed, no capability required: `mah.json`, `mah.util`, `mah.log`, `mah.html_escape`, `mah.sleep`, `mah.abort`, `mah.doc`, `mah.get_setting`. None reads or writes anything outside the plugin itself.
+Always installed, no capability required: `mah.json`, `mah.util`, `mah.log`, `mah.html_escape`, `mah.sleep`, `mah.abort`, `mah.doc`, `mah.get_setting`, `mah.vm_contended`. None reads or writes anything outside the plugin itself.
 
 **`db:write` implies `db:read`.** The writers return the entity they wrote -- `patch_note(id, {})` changes nothing and hands back the whole note -- so a write-only grant was already a read of anything by id. The implication is made explicit so the label an operator consents to is what they actually grant. The reverse never holds.
 

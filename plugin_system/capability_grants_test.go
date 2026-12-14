@@ -96,6 +96,7 @@ function init() end
 		// plugin itself.
 		"mah.json", "mah.json.encode", "mah.util", "mah.util.now", "mah.util.today", "mah.log",
 		"mah.html_escape", "mah.sleep", "mah.abort", "mah.doc", "mah.get_setting",
+		"mah.vm_contended",
 	}
 	for _, path := range granted {
 		if !mahHas(t, pm, "narrow", path) {

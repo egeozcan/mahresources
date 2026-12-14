@@ -232,6 +232,43 @@ Injections run on **every** page for the six slots that live in the base layout,
 so keep them cheap: the plugin's VM is single-threaded, and a slow injection
 blocks every other surface of that plugin for the duration.
 
+### Optional Injections: `max_wait`
+
+The single-threaded VM works the other way round too. A render waits for the
+plugin's VM, and while the plugin is running something else -- a background job
+step, a hook, a page -- every page that renders its injection waits with it,
+for as long as the reader's request lasts.
+
+An injection whose output the page can do without can say so with a third
+argument:
+
+```lua
+function init()
+    mah.inject("group_detail_sidebar", render_card, { max_wait = 0.25 })
+end
+```
+
+`max_wait` is in seconds, more than `0` and at most `5`. When the plugin's VM is
+still busy after that long, this injection is **skipped for this render**: the
+page renders without it, other plugins' injections in the same slot render as
+usual, and the next page tries again. The host logs the skip, at most once per
+plugin per minute. A request the reader abandoned still stops the render, as it
+does without the option.
+
+Any other value, a key other than `max_wait`, or a third argument that is not a
+table fails the plugin's load, and the error names `max_wait`.
+
+The option is opt-in, and per injection, because only the plugin knows which of
+its output is optional. A `head` stylesheet or a script the rest of the page
+depends on must render every time, and keeps waiting; a status card or a
+suggestion box can be left out of a page now and then. Use it for optional
+widgets on plugins that run long background work, and pair it with
+[`mah.vm_contended()`](./plugin-lua-api.md#mahvm_contended) in that work so a
+waiting page gets the VM back sooner.
+
+Hosts older than this option take two arguments and ignore a third, so a plugin
+that passes it still loads there, and its injection waits as before.
+
 ### Slot Names
 
 Slots are declared with `{% plugin_slot "..." %}` in the templates. Injecting into a name outside the set below is refused on the same terms as an unknown event: the plugin fails to load, and the error names the slot you asked for alongside the ones that exist. The full set of 21 slots:
@@ -273,6 +310,7 @@ does not hide plugin actions or the sidebar slot.
 3. Results from all plugins are concatenated in registration order
 4. Each renderer has a **5-second timeout**
 5. Errors in individual renderers are logged and skipped (other injections still render)
+6. An injection registered with `max_wait` is skipped when its plugin's VM stays busy for longer than that (see above)
 
 ## Pages
 

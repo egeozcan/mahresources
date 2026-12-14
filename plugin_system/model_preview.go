@@ -39,11 +39,11 @@ func (pm *PluginManager) isModelPreview(L *lua.LState) bool {
 
 // modelPreviewAllowed is the read-only allow-list, by dotted name under mah.
 // mah.log is on it only because it is a no-op under the mark. mah.doc is on it
-// because its registration is refused by stateMayRegisterLocked. mrql_query is
-// not: it reaches the database through its own executor, not querierFor, so it
-// is outside "the readers built on querierFor". The drift-guard test fails on
-// an entry that no longer exists and on any live function that is neither here
-// nor refused.
+// because its registration is refused by stateMayRegisterLocked. vm_contended
+// reads only the calling plugin's own VM lock. mrql_query is not: it reaches the
+// database through its own executor, not querierFor, so it is outside "the
+// readers built on querierFor". The drift-guard test fails on an entry that no
+// longer exists and on any live function that is neither here nor refused.
 var modelPreviewAllowed = map[string]bool{
 	"db.count_groups": true, "db.count_notes": true, "db.count_resources": true,
 	"db.each_resource_json": true, "db.get_category": true, "db.get_group": true,
@@ -61,6 +61,7 @@ var modelPreviewAllowed = map[string]bool{
 	"util.today": true,
 
 	"html_escape": true, "doc": true, "get_setting": true, "log": true,
+	"vm_contended": true,
 
 	"image.pad_to_aspect_ratio": true, "image.to_png": true,
 }

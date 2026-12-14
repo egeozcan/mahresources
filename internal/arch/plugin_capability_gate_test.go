@@ -63,19 +63,22 @@ var moduleCapabilities = map[string]string{
 // html_escape is pure; abort is inert without a hook to raise from; doc
 // contributes to the plugin's own docs page; get_setting reads only that
 // plugin's settings; log writes the plugin's own lines to the application log;
-// sleep spends up to 30s of the plugin's own VM. The last two are bounded
-// resource use rather than nothing at all, which is the honest way to state it.
+// sleep spends up to 30s of the plugin's own VM; vm_contended reads whether
+// anybody is waiting for the plugin's own VM, which says that the plugin is in
+// somebody's way and nothing about who. log and sleep are bounded resource use
+// rather than nothing at all, which is the honest way to state it.
 //
 // The list is exact, because `setIf("", ...)` is the cheapest way to add an
 // ungated function — copy the line next door — so the test names them rather
 // than counting them.
 var ungatedFunctions = map[string]bool{
-	"log":         true,
-	"abort":       true,
-	"get_setting": true,
-	"doc":         true,
-	"html_escape": true,
-	"sleep":       true,
+	"log":          true,
+	"abort":        true,
+	"get_setting":  true,
+	"doc":          true,
+	"html_escape":  true,
+	"sleep":        true,
+	"vm_contended": true,
 }
 
 // setIfRegistrations pins the capability that reaches each single-capability
@@ -1287,6 +1290,7 @@ var nonRegisteringFunctions = map[string]bool{
 	"start_job": true, "job_progress": true, "job_complete": true, "job_fail": true,
 	// pure or plugin-local.
 	"log": true, "abort": true, "get_setting": true, "html_escape": true, "sleep": true,
+	"vm_contended": true,
 }
 
 // registeringFunctions is every registration the mah table installs, minus the

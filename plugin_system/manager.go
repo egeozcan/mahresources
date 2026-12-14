@@ -151,6 +151,10 @@ type injectionEntry struct {
 	// page — and mapping a state back to a name is a walk under the manager
 	// lock.
 	plugin string
+	// maxWait bounds how long a render waits for this plugin's VM before it
+	// skips this injection; zero waits for as long as the request does. Set
+	// from mah.inject's opts.max_wait (parseInjectOptions).
+	maxWait time.Duration
 }
 
 // pageEntry stores a Lua page handler and its parent VM.
@@ -230,6 +234,11 @@ type PluginManager struct {
 	egressMu      sync.RWMutex
 	egressClients map[string]*http.Client
 	closed        atomic.Bool
+
+	// injectionSkipLogged holds, per plugin, when RenderSlot last logged that
+	// it skipped one of that plugin's injections because its VM was busy (unix
+	// nanoseconds in an *atomic.Int64). See logInjectionSkipped.
+	injectionSkipLogged sync.Map
 
 	// unknownDispatchWarned holds the hook events and injection slots already
 	// reported as outside the catalogue, so one host typo costs one log line
@@ -1253,15 +1262,25 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 			return 0
 		}
 
+		// The options are checked before the registry lock, as the slot is: a
+		// bad max_wait fails the load with the field named rather than leaving
+		// an injection that waits differently from what its author wrote.
+		maxWait, err := parseInjectOptions(L.Get(3))
+		if err != nil {
+			L.ArgError(3, err.Error())
+			return 0
+		}
+
 		pm.mu.Lock()
 		if !pm.stateMayRegisterLocked(L) {
 			pm.mu.Unlock()
 			return 0
 		}
 		pm.injections[slotName] = append(pm.injections[slotName], injectionEntry{
-			state:  mainState(L),
-			fn:     renderFn,
-			plugin: *pluginNamePtr,
+			state:   mainState(L),
+			fn:      renderFn,
+			plugin:  *pluginNamePtr,
+			maxWait: maxWait,
 		})
 		pm.mu.Unlock()
 		return 0
@@ -1294,6 +1313,22 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 			log.Printf("[plugin][%s] %s", level, message)
 		}
 		return 0
+	})
+
+	// mah.vm_contended() reports whether anybody has waited for this plugin's
+	// VM during the current call: a page render, a hook, an API request. It is
+	// how a long job loop learns to stop early and hand the VM back, and it is
+	// sticky for the rest of the call (vmMutex.Contended), so a render that gave
+	// up on its max_wait still counts.
+	//
+	// Ungated because the only state it reads is the calling plugin's own lock,
+	// and that says nothing about anybody else: not who waited, not why, only
+	// that the plugin itself is in the way. Jobs queue in the plugin's lane, not
+	// on the lock, so a plugin's own queued work does not set it.
+	setIf("", "vm_contended", func(L *lua.LState) int {
+		mu := pm.VMLock(mainState(L))
+		L.Push(lua.LBool(mu != nil && mu.Contended()))
+		return 1
 	})
 
 	setIf("", "abort", func(L *lua.LState) int {
