@@ -287,9 +287,11 @@ type NoteAppGrantView struct {
 	EntryCount *int64 `json:"entryCount,omitempty"`
 	OverCap    bool   `json:"overCap,omitempty"`
 	// Problem says why an enabled grant is inert right now.
-	Problem          string     `json:"problem,omitempty"`
-	ApprovedByUserID *uint      `json:"approvedByUserId,omitempty"`
-	ApprovedAt       *time.Time `json:"approvedAt,omitempty"`
+	Problem          string `json:"problem,omitempty"`
+	ApprovedByUserID *uint  `json:"approvedByUserId,omitempty"`
+	// ApprovedByName is that account's username, when it still exists.
+	ApprovedByName string     `json:"approvedByName,omitempty"`
+	ApprovedAt     *time.Time `json:"approvedAt,omitempty"`
 	// ApprovedForPublished is true while the grant's approval is pinned to the
 	// published code.
 	ApprovedForPublished bool `json:"approvedForPublished"`
@@ -333,6 +335,20 @@ type NoteAppHealthView struct {
 	UntrustedVisitorReports bool            `json:"untrustedVisitorReports"`
 }
 
+// NoteAppExposureItem is one thing the share page leaves out while the note has
+// an app: Kind is "description", "header", "block" or "resource".
+type NoteAppExposureItem struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+}
+
+// NoteAppExposureView is what the share page shows for this note, from
+// SharedNoteExposure, the function the share renderer decides by.
+type NoteAppExposureView struct {
+	AppOnly   bool                  `json:"appOnly"`
+	NotShared []NoteAppExposureItem `json:"notShared"`
+}
+
 // NoteAppContentView is an app's code.
 type NoteAppContentView struct {
 	Title string `json:"title"`
@@ -361,11 +377,13 @@ type NoteAppView struct {
 	Lint                      NoteAppLintView    `json:"lint"`
 	// Render is a static description of what the draft's code does: its controls
 	// and their accessible names, buttons, headings and mah calls.
-	Render     noteapplint.Report `json:"render"`
-	Check      *NoteAppCheckView  `json:"check"`
-	Health     *NoteAppHealthView `json:"health"`
-	ApproveURL string             `json:"approveUrl"`
-	NextSteps  []string           `json:"nextSteps"`
+	Render noteapplint.Report `json:"render"`
+	Check  *NoteAppCheckView  `json:"check"`
+	Health *NoteAppHealthView `json:"health"`
+	// Exposure is what visitors see of the whole note, and what they do not.
+	Exposure   NoteAppExposureView `json:"exposure"`
+	ApproveURL string              `json:"approveUrl"`
+	NextSteps  []string            `json:"nextSteps"`
 	// ActingUserID is the account the caller's approvals are recorded under;
 	// absent with sign-in off. SharerName and ApprovingTakesOverShare say who
 	// visitors act as now and whether approving with share would change it, so a
@@ -472,11 +490,13 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 	}
 	names := ctx.noteAppSummaryNames(grants)
 	problems := ctx.noteAppGrantProblems(snap, block.NoteID)
+	approvers := ctx.noteAppApproverNames(snap.Grants)
 	for _, g := range snap.Grants {
 		gv := NoteAppGrantView{
 			ID: g.Row.ID, Name: g.Row.Name, Kind: g.Row.Kind, Label: g.Row.Label, Version: g.Row.Version,
 			State: g.Row.State, Config: json.RawMessage(g.Row.Config), Summary: noteAppSummaryView(g.Grant, names),
 			Problem: problems[g.Row.ID], ApprovedByUserID: g.Row.ApprovedByUserID, ApprovedAt: g.Row.ApprovedAt,
+			ApprovedByName:       approvers[g.Row.ID],
 			ApprovedForPublished: snap.Published != nil && g.Row.ApprovedContentHash == snap.Published.ContentHash,
 		}
 		if g.Row.State == models.NoteAppGrantEnabled && g.Row.ApprovedLabel != "" && g.Row.ApprovedLabel != g.Row.Label {
@@ -518,8 +538,57 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 		v.Health = &NoteAppHealthView{Counters: json.RawMessage(health.Counters), RecentErrors: json.RawMessage(health.RecentErrors),
 			WindowStartedAt: health.WindowStartedAt, UntrustedVisitorReports: true}
 	}
+	v.Exposure = ctx.noteAppExposure(block.NoteID)
 	v.NextSteps = noteAppNextSteps(v)
 	return v, nil
+}
+
+// noteAppApproverNames maps each grant's id to its approver's username.
+func (ctx *MahresourcesContext) noteAppApproverNames(grants []StoredAppGrant) map[uint]string {
+	ids := []uint{}
+	for _, g := range grants {
+		if g.Row.ApprovedByUserID != nil {
+			ids = append(ids, *g.Row.ApprovedByUserID)
+		}
+	}
+	out := map[uint]string{}
+	if len(ids) == 0 {
+		return out
+	}
+	var users []models.User
+	if err := ctx.unscopedDB().Select("id, username").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return out
+	}
+	byID := map[uint]string{}
+	for _, u := range users {
+		byID[u.ID] = u.Username
+	}
+	for _, g := range grants {
+		if g.Row.ApprovedByUserID != nil {
+			out[g.Row.ID] = byID[*g.Row.ApprovedByUserID]
+		}
+	}
+	return out
+}
+
+// noteAppExposure loads the note the way the share server does and asks
+// SharedNoteExposure what its page shows and what it leaves out.
+func (ctx *MahresourcesContext) noteAppExposure(noteID uint) NoteAppExposureView {
+	v := NoteAppExposureView{NotShared: []NoteAppExposureItem{}}
+	var note models.Note
+	err := ctx.unscopedDB().
+		Preload("Blocks", func(db *gorm.DB) *gorm.DB { return db.Order("position ASC, id ASC") }).
+		Preload("Resources").Preload("NoteType").
+		Where("id = ?", noteID).Limit(1).Find(&note).Error
+	if err != nil || note.ID == 0 {
+		return v
+	}
+	e := SharedNoteExposure(&note)
+	v.AppOnly = e.AppOnly
+	for _, i := range e.NotShared {
+		v.NotShared = append(v.NotShared, NoteAppExposureItem{Kind: i.Kind, Label: i.Label})
+	}
+	return v
 }
 
 func nonNilFindings(f []noteapplint.Finding) []noteapplint.Finding {

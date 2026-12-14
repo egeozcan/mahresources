@@ -111,3 +111,37 @@ func noteAppHashOf(t *testing.T, content []byte) string {
 	require.NoError(t, err)
 	return h
 }
+
+// The panel lists what the share page leaves out while the note has an app, from
+// the same function the share renderer calls, and names who approved a grant.
+func runNoteAppOwnerViewExposure(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	require.NoError(t, ctx.db.Model(&models.Note{}).Where("id = ?", f.note.ID).Update("description", "About the party").Error)
+	todo := models.NoteBlock{NoteID: f.note.ID, Type: "todos", Position: "z", Content: []byte(`{"text":"Buy balloons"}`)}
+	require.NoError(t, ctx.db.Create(&todo).Error)
+	res := models.Resource{Name: "invite.pdf"}
+	require.NoError(t, ctx.db.Create(&res).Error)
+	require.NoError(t, ctx.db.Model(f.note).Association("Resources").Append(&res))
+
+	alice := models.User{Username: "alice", Role: models.RoleAdmin}
+	require.NoError(t, ctx.db.Create(&alice).Error)
+	require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Where("block_id = ?", f.block.ID).Update("approved_by_user_id", alice.ID).Error)
+
+	v, e := ctx.GetNoteApp(f.block.ID, false)
+	require.Nil(t, e)
+	require.True(t, v.Exposure.AppOnly)
+	labels := []string{}
+	for _, i := range v.Exposure.NotShared {
+		labels = append(labels, i.Kind+": "+i.Label)
+	}
+	require.Contains(t, labels, "description: description")
+	require.Contains(t, labels, "block: todos: Buy balloons")
+	require.Contains(t, labels, "resource: invite.pdf")
+	require.Equal(t, "alice", v.Grants[0].ApprovedByName)
+}
+
+func TestNoteAppOwner_ViewExposure(t *testing.T) {
+	runNoteAppOwnerViewExposure(t, newNoteAppWALContext)
+}
