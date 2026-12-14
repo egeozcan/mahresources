@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"time"
@@ -125,12 +126,111 @@ func SetNoteAppGrantState(db *gorm.DB, grantID uint, state string) error {
 	return nil
 }
 
-// EnableNoteAppGrants enables every grant of a block, approved for the given
-// published hash. The visitor-surface tests and the E2E seed helper use it; the
-// owner approval route of milestone 4 records the approver on top of the same write.
-func EnableNoteAppGrants(db *gorm.DB, blockID uint, contentHash string) error {
-	return db.Model(&models.NoteAppGrant{}).Where("block_id = ?", blockID).
-		Updates(map[string]any{"state": models.NoteAppGrantEnabled, "approved_content_hash": contentHash}).Error
+// NoteAppGrantRef names one grant row at one version: what an approval pins.
+type NoteAppGrantRef struct {
+	ID      uint `json:"id"`
+	Version uint `json:"version"`
+}
+
+// ErrNoteAppGrantStale is returned when an approval's (id, version) no longer
+// matches the stored row: the grant was widened, relabelled, removed or
+// recreated since the person saw it.
+var ErrNoteAppGrantStale = errors.New("a grant changed since it was reviewed")
+
+// ApproveNoteAppGrantRows is the one write that turns grants on. Every ref is
+// a conditional UPDATE (WHERE id = ? AND version = ? AND block_id = ?), and any
+// row count other than 1 fails the whole call with ErrNoteAppGrantStale, so a
+// widening save that lands between a reader's check and this write cannot slip
+// through, on Postgres READ COMMITTED as on SQLite. Run it inside the caller's
+// transaction so a failure rolls the earlier rows back.
+//
+// The approver is recorded as given: nil when sign-in is off, which never
+// matches a sharer once it is turned on. approved_label is the grant's label at
+// this moment, which is what visitors are shown.
+func ApproveNoteAppGrantRows(db *gorm.DB, blockID uint, contentHash string, approver *uint, refs []NoteAppGrantRef) error {
+	now := time.Now()
+	for _, ref := range refs {
+		res := db.Model(&models.NoteAppGrant{}).
+			Where("id = ? AND version = ? AND block_id = ?", ref.ID, ref.Version, blockID).
+			Updates(map[string]any{
+				"state":                 models.NoteAppGrantEnabled,
+				"approved_content_hash": contentHash,
+				"approved_label":        gorm.Expr("label"),
+				"approved_by_user_id":   approver,
+				"approved_at":           now,
+				"updated_at":            now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrNoteAppGrantStale
+		}
+	}
+	return nil
+}
+
+// SeedEnableNoteAppGrants enables every grant of a block for the given
+// published hash, as an approval by nobody (auth off). It exists for seeding:
+// the browser specs that only need a working app behind a share link
+// (e2e/helpers/seed-note-app) use it, through the same conditional write the
+// owner's approve route makes. It checks no human gate and is not reachable from
+// any route.
+func SeedEnableNoteAppGrants(db *gorm.DB, blockID uint, contentHash string) error {
+	var rows []models.NoteAppGrant
+	if err := db.Where("block_id = ?", blockID).Find(&rows).Error; err != nil {
+		return err
+	}
+	refs := make([]NoteAppGrantRef, 0, len(rows))
+	for _, r := range rows {
+		refs = append(refs, NoteAppGrantRef{ID: r.ID, Version: r.Version})
+	}
+	return ApproveNoteAppGrantRows(db, blockID, contentHash, nil, refs)
+}
+
+// DisableNoteAppGrants turns the named grants off at once. It returns how many
+// rows it changed.
+func DisableNoteAppGrants(db *gorm.DB, blockID uint, names []string) (int64, error) {
+	if len(names) == 0 {
+		return 0, nil
+	}
+	res := db.Model(&models.NoteAppGrant{}).Where("block_id = ? AND name IN ?", blockID, names).
+		Updates(map[string]any{"state": models.NoteAppGrantDisabled, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// ResetNoteAppGrantsForNotes moves every enabled grant of the notes' app blocks
+// to pending, keeping configs and published code. Stopping sharing calls it in
+// the same transaction as the unshare, so sharing again exposes nothing until a
+// person approves again.
+func ResetNoteAppGrantsForNotes(db *gorm.DB, noteIDs []uint) error {
+	if len(noteIDs) == 0 {
+		return nil
+	}
+	sub := db.Model(&models.NoteBlock{}).Select("id").Where("note_id IN ? AND type = ?", noteIDs, "app")
+	return db.Model(&models.NoteAppGrant{}).
+		Where("state = ? AND block_id IN (?)", models.NoteAppGrantEnabled, sub).
+		Updates(map[string]any{"state": models.NoteAppGrantPending, "updated_at": time.Now()}).Error
+}
+
+// UpsertNoteAppCheck records the owner's draft preview's accessibility result
+// for one version of the code.
+func UpsertNoteAppCheck(db *gorm.DB, blockID uint, contentHash string, findings json.RawMessage) error {
+	row := models.NoteAppCheck{BlockID: blockID, ContentHash: contentHash, Findings: types.JSON(findings), CheckedAt: time.Now()}
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "block_id"}, {Name: "content_hash"}},
+		DoUpdates: clause.AssignmentColumns([]string{"findings", "checked_at"}),
+	}).Create(&row).Error
+}
+
+// GetNoteAppCheck returns the stored check for a version of the code, or nil.
+func GetNoteAppCheck(db *gorm.DB, blockID uint, contentHash string) (*models.NoteAppCheck, error) {
+	var row models.NoteAppCheck
+	res := db.Where("block_id = ? AND content_hash = ?", blockID, contentHash).Limit(1).Find(&row)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, res.Error
+	}
+	return &row, nil
 }
 
 // UpsertNoteAppPublished records the content a human approved as the live app.
@@ -481,4 +581,35 @@ func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uin
 		}
 	}
 	return nil
+}
+
+// NoteAppEntryRow is one entry with its note, for the owner's entries view.
+type NoteAppEntryRow struct {
+	PublicID  string
+	Source    string
+	CreatedAt time.Time
+	NoteID    uint
+	NoteName  string
+	Meta      []byte
+}
+
+// CountLiveNoteAppEntries counts a grant's entries whose note still exists.
+func CountLiveNoteAppEntries(db *gorm.DB, grantID uint) (int64, error) {
+	var n int64
+	err := db.Model(&models.AppEntry{}).
+		Joins("JOIN notes ON notes.id = app_entries.note_id").
+		Where("app_entries.grant_id = ?", grantID).Count(&n).Error
+	return n, err
+}
+
+// ListNoteAppEntryRows pages a grant's live entries, newest first. Meta carries
+// every field, the private ones included: this is the owner's view.
+func ListNoteAppEntryRows(db *gorm.DB, grantID uint, offset, limit int) ([]NoteAppEntryRow, error) {
+	var rows []NoteAppEntryRow
+	err := db.Model(&models.AppEntry{}).
+		Select("app_entries.public_id AS public_id, app_entries.source AS source, app_entries.created_at AS created_at, notes.id AS note_id, notes.name AS note_name, notes.meta AS meta").
+		Joins("JOIN notes ON notes.id = app_entries.note_id").
+		Where("app_entries.grant_id = ?", grantID).
+		Order("app_entries.id DESC").Offset(offset).Limit(limit).Scan(&rows).Error
+	return rows, err
 }

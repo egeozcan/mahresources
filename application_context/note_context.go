@@ -448,19 +448,39 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 	return token, nil
 }
 
+// noteAppResetHook lets a test fail the unshare after the share fields are
+// cleared and before the note apps' grants are reset, to prove the two are one
+// transaction.
+var noteAppResetHook func() error
+
+// UnshareNote revokes the note's share token. The share fields and the reset of
+// every enabled note app grant on the note (back to pending, so sharing again
+// never reactivates an old approval) happen in one transaction: a failure in
+// either leaves the note shared, with its approvals intact.
 func (ctx *MahresourcesContext) UnshareNote(noteId uint) error {
 	var note models.Note
 	if err := ctx.db.First(&note, noteId).Error; err != nil {
 		return err
 	}
 
-	// BH-035: clear the ShareCreatedAt timestamp alongside the token so the
-	// admin dashboard doesn't show stale "created" dates for unshared notes.
-	if err := ctx.db.Model(&note).Updates(map[string]any{
-		"share_token":              nil,
-		"share_created_at":         nil,
-		"share_created_by_user_id": nil,
-	}).Error; err != nil {
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		// BH-035: clear the ShareCreatedAt timestamp alongside the token so the
+		// admin dashboard doesn't show stale "created" dates for unshared notes.
+		if err := tx.db.Model(&note).Updates(map[string]any{
+			"share_token":              nil,
+			"share_created_at":         nil,
+			"share_created_by_user_id": nil,
+		}).Error; err != nil {
+			return err
+		}
+		if noteAppResetHook != nil {
+			if err := noteAppResetHook(); err != nil {
+				return err
+			}
+		}
+		return ResetNoteAppGrantsForNotes(tx.unscopedDB(), []uint{noteId})
+	})
+	if err != nil {
 		return err
 	}
 

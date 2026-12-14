@@ -86,7 +86,7 @@ type AppField struct {
 	MaxLength  *int     `json:"maxLength,omitempty"` // string and text: always set after defaults
 	Min        *float64 `json:"min,omitempty"`       // number: nil is unbounded
 	Max        *float64 `json:"max,omitempty"`
-	Integer    bool     `json:"integer"`
+	Integer    bool     `json:"integer,omitempty"`
 	Format     string   `json:"format,omitempty"` // "email" on a string
 	Options    []string `json:"options,omitempty"`
 }

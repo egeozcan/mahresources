@@ -97,5 +97,5 @@ func run(dbType, dsn, specPath string) error {
 	if err := application_context.ReplaceNoteAppGrants(db, block.ID, grants); err != nil {
 		return err
 	}
-	return application_context.EnableNoteAppGrants(db, block.ID, hash)
+	return application_context.SeedEnableNoteAppGrants(db, block.ID, hash)
 }
