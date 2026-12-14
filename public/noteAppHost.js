@@ -177,6 +177,9 @@
         });
       }
       health.a11y = out;
+      // The owner's note page listens for this on the section to record the draft's
+      // accessibility check; a visitor page has no listener.
+      try { section.dispatchEvent(new CustomEvent('noteapp:a11y', { detail: { findings: out } })); } catch (e) { /* no CustomEvent */ }
       if (out.length) { healthDirty(); }
     }
 

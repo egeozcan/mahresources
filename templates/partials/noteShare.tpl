@@ -88,7 +88,8 @@
             }
             await updateClipboard(this.getShareUrl());
         }
-    }">
+    }" @note-share-changed.window="shareToken = $event.detail.token || ''; shared = !!shareToken">
+        {# The note app panel (blockApp.js) rotates, stops and starts sharing too, and says so with this event. #}
         {% if shareEnabled %}
         <template x-if="!shared">
             <button
@@ -140,6 +141,7 @@
                         type="text"
                         :value="getShareUrl()"
                         readonly
+                        aria-label="Share URL"
                         class="flex-1 text-xs px-2 py-1 border border-stone-300 rounded-l-md bg-stone-50 text-stone-700 min-w-0"
                     >
                     <button

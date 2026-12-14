@@ -1,0 +1,365 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
+import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
+
+// The owner's side of a note app on the note page: the Exposure panel, approving,
+// narrowing, pausing, rotating and stopping (docs/plans/2026-12-14-note-apps.md,
+// "Note page UI", milestone 5a). Each test builds its own app, so none depends on
+// another. The suite runs with sign-in off, where the browser is the implicit
+// administrator; the read-only viewer card is in tests/auth.
+
+interface OwnerApp { noteId: number; blockId: number; groupId: number; }
+
+const rsvpConfig = (groupId: number, extra: Record<string, unknown> = {}) => ({
+  groupId, titleField: 'name', permissions: ['list', 'create'], listScope: 'all', editScope: 'own', maxEntries: 500,
+  fields: [
+    { name: 'name', type: 'string', required: true, maxLength: 80 },
+    { name: 'email', type: 'string', format: 'email' },
+    { name: 'going', type: 'enum', options: ['yes', 'no', 'maybe'] },
+  ],
+  ...extra,
+});
+
+/** A note holding an RSVP app block with its grants proposed, so they start pending. */
+async function proposedApp(server: NoteAppServer, opts: { html?: string; extraGrant?: boolean } = {}): Promise<OwnerApp> {
+  const group = await createEntriesGroup(server, 'Party 2027');
+  const note = await server.api.createNote({ name: `Owner app ${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
+  const block = await server.api.createBlock(note.ID, 'app', 'a', { title: 'RSVP', html: opts.html ?? RSVP_HTML });
+  const grants: unknown[] = [{ name: 'rsvps', kind: 'collection', label: 'Party RSVPs', config: rsvpConfig(group.ID) }];
+  if (opts.extraGrant) {
+    grants.push({ name: 'guests', kind: 'collection', label: 'Guest book', config: rsvpConfig(group.ID, { listScope: 'own' }) });
+  }
+  const res = await server.request.put('/v1/note/app/grants', { data: { blockId: block.id, grants, expectedVersions: {} } });
+  expect(res.ok(), await res.text()).toBe(true);
+  return { noteId: note.ID, blockId: block.id, groupId: group.ID };
+}
+
+/** Approve every grant through the REST route, the way a person's click ends up. */
+async function approveAll(server: NoteAppServer, app: OwnerApp, share = true) {
+  const view = await (await server.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+  const res = await server.request.post('/v1/note/app/grant/enable', {
+    data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })), share },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  return res.json();
+}
+
+const panel = (page: Page) => page.getByTestId('app-exposure');
+const grantRow = (page: Page, label: string) => panel(page).getByTestId('app-grant').filter({ has: page.getByRole('heading', { name: label }) });
+
+/** Open the note page and wait for the panel to have loaded. */
+async function openNote(page: Page, app: OwnerApp) {
+  await page.goto(`/note?id=${app.noteId}`);
+  await expect(panel(page)).toBeVisible();
+}
+
+/** Press a button with the keyboard only: focus it, then Enter. */
+async function press(locator: ReturnType<Page['locator']>) {
+  await locator.focus();
+  await expect(locator).toBeFocused();
+  await locator.press('Enter');
+}
+
+test.describe('Exposure panel: approving', () => {
+  test('a pending grant is approved and shared with the keyboard only, and the app goes live', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+
+    await expect(panel(page).getByTestId('app-status')).toContainText('Not shared: only people who can edit this note can use it.');
+    const row = grantRow(page, 'Party RSVPs');
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Pending approval');
+    // The summary is the server's: the panel states what visitors can do.
+    await expect(row).toContainText('Proposed, not yet approved.');
+
+    // Never published: the draft runs with sample data, inert until the owner chooses.
+    const draft = page.getByTestId('app-draft-preview');
+    await expect(draft).toContainText('Not published yet: showing your draft with sample data');
+    await expect(draft.getByTestId('app-draft-label')).toHaveText("Draft with sample data. Not the live app; don't type real information here.");
+    const draftFrame = draft.locator('iframe');
+    await expect(draftFrame).toHaveJSProperty('inert', true);
+    await expect(draft.frameLocator('iframe').getByLabel('Your name')).toBeAttached();
+    await press(draft.getByRole('button', { name: 'Interact with draft' }));
+    await expect(draftFrame).toHaveJSProperty('inert', false);
+
+    // Approve, keyboard only.
+    await press(row.getByRole('button', { name: 'Approve Party RSVPs' }));
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Approve RSVP' })).toBeFocused();
+    // The draft ran in the browser, so the check line fills in by itself.
+    await expect(dialog.getByTestId('app-check-line')).toHaveText('Reported by the draft preview: no problems.');
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
+    await dialog.getByRole('checkbox', { name: /Also share this note publicly/ }).check();
+    await press(dialog.getByTestId('app-approve-confirm'));
+
+    await expect(dialog).toBeHidden();
+    await expect(panel(page).getByTestId('app-status')).toContainText('Shared publicly at');
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    await expect(row).toContainText(/Approved on /);
+    await expect(page.getByTestId('app-message')).toHaveText('Approved and shared. The app is live at the link.');
+    // Focus came back to a control on the page, not to the removed dialog.
+    await expect(panel(page).getByRole('button', { name: 'Exposure' })).toBeFocused();
+
+    // The published preview now runs against live grants, and visitors get the same code.
+    await expect(page.locator('iframe[title="Live preview of RSVP"]')).toBeVisible();
+    const link = await panel(page).getByTestId('app-status').getByRole('link').getAttribute('href');
+    expect(link).toMatch(/\/s\/[a-z0-9]+$/);
+    await page.goto(`${appServer.shareURL}${new URL(link!, 'http://x').pathname}`);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+  });
+
+  test('a code error that blocks publishing, and known accessibility problems, stop Approve until acknowledged', async ({ page, appServer }) => {
+    const html = '<div id="slot"></div><script>var i = document.createElement("input"); document.getElementById("slot").appendChild(i);</script>';
+    const app = await proposedApp(appServer, { html });
+    await openNote(page, app);
+    await press(grantRow(page, 'Party RSVPs').getByRole('button', { name: 'Approve Party RSVPs' }));
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    // An input built in script has no accessible name: the runtime check finds it.
+    await expect(dialog.getByTestId('app-check-line')).toContainText('Checked: 1 problem');
+    await expect(dialog).toContainText('A form control has no accessible name');
+    const approve = dialog.getByTestId('app-approve-confirm');
+    await expect(approve).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: 'Publish anyway' }).check();
+    await expect(approve).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('app-grant').getByRole('button', { name: 'Approve Party RSVPs' })).toBeFocused();
+    // The panel lists the warning too.
+    await expect(page.getByTestId('app-runtime-warnings')).toContainText('A form control has no accessible name');
+  });
+
+  test('the approveUrl deep link opens the dialog with the pending grants selected', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer, { extraGrant: true });
+    // Approve only the first grant against the current code, then propose a change that
+    // sends the second one back: the deep link must select what still needs a person.
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const first = view.grants.find((g: any) => g.name === 'rsvps');
+    const ok = await appServer.request.post('/v1/note/app/grant/enable', {
+      data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: [{ id: first.id, version: first.version }] },
+    });
+    expect(ok.ok(), await ok.text()).toBe(true);
+    expect(view.approveUrl).toBe(`/note?id=${app.noteId}&appApprove=${app.blockId}`);
+
+    await page.goto(view.approveUrl);
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'Guest book' })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).not.toBeChecked();
+    // The draft ran automatically on the deep link and reported its check.
+    await expect(dialog.getByTestId('app-check-line')).toHaveText('Reported by the draft preview: no problems.');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
+});
+
+test.describe('Exposure panel: narrowing and controls', () => {
+  test('narrowing saves at once and keeps the grant enabled; widening takes it offline', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    await expect(row.getByTestId('app-grant-count')).toHaveText('0 of 500 used');
+    await row.getByText('Narrow this grant').click();
+
+    // Lower the cap, with the plan's words about existing entries.
+    const limit = row.getByLabel('Most entries');
+    await limit.fill('50');
+    await press(row.getByRole('button', { name: 'Lower the limit of Party RSVPs' }));
+    await expect(page.getByTestId('app-message')).toContainText('Limit lowered to 50. Existing entries stay; new ones are refused while the count is over the cap.');
+    await expect(row.getByTestId('app-grant-count')).toHaveText('0 of 50 used');
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    // Raising is refused here, with a pointer to the agent or the editor.
+    await limit.fill('900');
+    await row.getByRole('button', { name: 'Lower the limit of Party RSVPs' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('To raise this limit, ask the agent');
+    await expect(limit).toHaveValue('50');
+
+    // Make a field write-only: visitors never see it again.
+    const email = row.getByRole('checkbox', { name: /Write-only: email/ });
+    await expect(email).not.toBeChecked();
+    await email.check();
+    await expect(page.getByTestId('app-message')).toContainText("'email' is now write-only");
+    await expect(email).toBeChecked();
+    await expect(email).toBeDisabled();
+    await expect(row).toContainText('email');
+
+    // listScope all -> own.
+    await press(row.getByRole('button', { name: 'Show visitors only their own entries' }));
+    await expect(row.getByRole('button', { name: 'Show visitors only their own entries' })).toBeHidden();
+
+    // Remove a permission, then remove a field.
+    await row.getByRole('checkbox', { name: 'create' }).uncheck();
+    await expect(page.getByTestId('app-message')).toContainText("Visitors can no longer create in 'Party RSVPs'.");
+    await row.getByRole('button', { name: 'Remove field going from Party RSVPs' }).click();
+    await expect(row.getByRole('button', { name: 'Remove field going from Party RSVPs' })).toBeHidden();
+    // Every one of those was a narrowing: still enabled.
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+
+    // The server agrees with the panel.
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const cfg = view.grants[0].config;
+    expect(cfg.maxEntries).toBe(50);
+    expect(cfg.listScope).toBe('own');
+    expect(cfg.permissions).toEqual(['list']);
+    expect(cfg.fields.map((f: any) => f.name)).toEqual(['name', 'email']);
+    expect(cfg.fields.find((f: any) => f.name === 'email').private).toBe(true);
+
+    // Widening goes through a confirmation and puts the grant back to pending.
+    await row.getByRole('checkbox', { name: 'create' }).check();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText("Saving this takes 'Party RSVPs' offline for visitors until you approve it again.");
+    await confirm.getByRole('button', { name: 'Take offline and save' }).click();
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Pending approval');
+    await expect(page.getByTestId('app-message')).toContainText('Party RSVPs is offline for visitors until you approve it again.');
+
+    // Disable a grant, and remove one, with the data-keeping words.
+    await press(row.getByRole('button', { name: 'Approve Party RSVPs' }));
+    await page.getByRole('dialog', { name: 'Approve RSVP' }).getByTestId('app-approve-confirm').click();
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled');
+    await press(row.getByRole('button', { name: 'Disable Party RSVPs' }));
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Disabled');
+    await row.getByRole('button', { name: 'Remove Party RSVPs' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('Entries visitors already saved stay as notes: nothing is deleted.');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove grant' }).click();
+    await expect(page.getByTestId('app-grant')).toHaveCount(0);
+  });
+
+  test('a save that races with another editor reloads the panel instead of overwriting', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+    // Someone else narrows the same grant first.
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const g = view.grants[0];
+    const other = await appServer.request.put('/v1/note/app/grants', {
+      data: { blockId: app.blockId, expectedVersions: { rsvps: g.version },
+        grants: [{ name: g.name, kind: g.kind, label: g.label, config: { ...g.config, maxEntries: 400 } }] },
+    });
+    expect(other.ok(), await other.text()).toBe(true);
+    await row.getByLabel('Most entries').fill('50');
+    await row.getByRole('button', { name: 'Lower the limit of Party RSVPs' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('Someone changed this app a moment ago');
+    await expect(row.getByTestId('app-grant-count')).toHaveText('0 of 400 used');
+  });
+
+  test('pause refuses visitors and resume restores exactly what was approved', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const done = await approveAll(appServer, app);
+    await openNote(page, app);
+    const status = panel(page).getByTestId('app-status');
+    await expect(status).toContainText('Shared publicly at');
+
+    await press(panel(page).getByRole('button', { name: 'Pause all' }));
+    await expect(status).toContainText('Paused: visitors can view the app but every data request is refused.');
+    await expect(page.getByTestId('app-message')).toContainText('Paused.');
+    const refused = await appServer.request.post(`${appServer.shareURL}/s/${done.shareToken}/app/${app.blockId}/call`, {
+      data: { grant: 'rsvps', op: 'list', args: {} },
+    });
+    expect(refused.ok()).toBe(false);
+
+    // Resuming asks for a light confirmation that says what visitors regain.
+    await press(panel(page).getByRole('button', { name: 'Resume' }));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('Resume the app? Visitors regain exactly what was approved before the pause');
+    await confirm.getByRole('button', { name: 'Resume' }).click();
+    await expect(status).toContainText('Shared publicly at');
+    const back = await appServer.request.post(`${appServer.shareURL}/s/${done.shareToken}/app/${app.blockId}/call`, {
+      data: { grant: 'rsvps', op: 'list', args: {} },
+    });
+    expect(back.ok(), await back.text()).toBe(true);
+  });
+
+  test('rotating replaces the link; stopping sharing sends every grant back to pending and deletes nothing', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const done = await approveAll(appServer, app);
+    await openNote(page, app);
+    const link = panel(page).getByTestId('app-status').getByRole('link');
+    // The panel's link is absolute when a public share URL is configured; the path is what counts.
+    const pathOf = async () => new URL((await link.getAttribute('href'))!, 'http://x').pathname;
+    const before = await pathOf();
+    expect(before).toContain(done.shareToken);
+
+    await press(panel(page).getByRole('button', { name: 'Rotate link' }));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('The old link stops working at once; you stay the sharer, so no grant needs approval again.');
+    await confirm.getByRole('button', { name: 'Rotate link' }).click();
+    await expect(page.getByTestId('app-message')).toHaveText('The link was replaced. The old one no longer works.');
+    const after = await pathOf();
+    expect(after).not.toBe(before);
+    expect((await appServer.request.get(`${appServer.shareURL}${before}`)).status()).toBe(404);
+    expect((await appServer.request.get(`${appServer.shareURL}${after}`)).ok()).toBe(true);
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled');
+
+    await press(panel(page).getByRole('button', { name: 'Stop sharing' }));
+    await expect(confirm).toContainText('every grant goes back to pending: sharing again needs one approval');
+    await expect(confirm).toContainText('nothing is deleted');
+    await confirm.getByRole('button', { name: 'Stop sharing' }).click();
+    await expect(panel(page).getByTestId('app-status')).toContainText('Not shared');
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Pending approval');
+    expect((await appServer.request.get(`${appServer.shareURL}${after}`)).status()).toBe(404);
+    // The note, the app and its grant are all still there.
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    expect(view.grants).toHaveLength(1);
+    expect(view.shared).toBe(false);
+  });
+
+  test('what the share leaves out is listed once', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app);
+    await appServer.api.createBlock(app.noteId, 'todos', 'b', { items: [{ id: 't1', text: 'Buy balloons', completed: false }] });
+    await openNote(page, app);
+    const share = panel(page).getByTestId('app-share-exposure');
+    await expect(share).toContainText('Visitors see the note name and the apps below, nothing else.');
+    await expect(share).toContainText('Not shared while this note has an app');
+    await expect(share).toContainText('block: todos');
+  });
+
+  test('a grant that stopped working opens the panel with a warning first', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app);
+    await appServer.api.deleteGroup(app.groupId);
+    await openNote(page, app);
+    const banner = page.getByTestId('app-inert-banner');
+    await expect(banner).toContainText("1 grant isn't working for visitors:");
+    await expect(banner).toContainText('Party RSVPs: The target group no longer exists.');
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled, not working');
+    // The warning comes before the previews and the panel.
+    const order = await page.evaluate(() => {
+      const els = [document.querySelector('[data-testid="app-inert-banner"]'), document.querySelector('[data-testid="app-exposure"]')] as Element[];
+      return !!(els[0].compareDocumentPosition(els[1]) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(order).toBe(true);
+  });
+});
+
+test.describe('accessibility of the note page sections', () => {
+  test('the panel, the preview and the Approve dialog have no axe violations', async ({ page, appServer }) => {
+    // Tall enough that nothing the scan measures sits under the sticky header or off screen.
+    await page.setViewportSize({ width: 1280, height: 3000 });
+    const app = await proposedApp(appServer, { extraGrant: true });
+    await openNote(page, app);
+    await expect(page.getByTestId('app-draft-preview').frameLocator('iframe').getByLabel('Your name')).toBeAttached();
+    await grantRow(page, 'Guest book').getByText('Narrow this grant').click();
+    const scan = async (label: string) => {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const results = await new AxeBuilder({ page }).withTags(WCAG_AA_TAGS).analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ') + ' [' + [...n.any, ...n.all].map((c) => c.message).join('; ') + ']').join(' | ')}`), label).toEqual([]);
+    };
+    await scan('pending panel');
+    await press(grantRow(page, 'Party RSVPs').getByRole('button', { name: 'Approve Party RSVPs' }));
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog.getByTestId('app-check-line')).toContainText('no problems');
+    const results = await new AxeBuilder({ page }).withTags(WCAG_AA_TAGS).include('[data-testid="app-approve-dialog"]').analyze();
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ') + ' [' + [...n.any, ...n.all].map((c) => c.message).join('; ') + ']').join(' | ')}`), 'approve dialog').toEqual([]);
+    await page.keyboard.press('Escape');
+    await approveAll(appServer, app);
+    await page.reload();
+    await expect(panel(page)).toBeVisible();
+    await expect(page.locator('iframe[title="Live preview of RSVP"]')).toBeVisible();
+    await scan('live panel');
+  });
+});

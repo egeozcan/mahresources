@@ -1002,6 +1002,11 @@
                         </div>
                     </template>
 
+                    {# Note app: preview, Exposure panel and Approve dialog (blockApp.js) #}
+                    <template x-if="block.type === 'app'">
+                        <div>{% include "/partials/blockApp.tpl" %}</div>
+                    </template>
+
                     {# Plugin block (enabled) #}
                     <template x-if="block.type.startsWith('plugin:') && blockTypes.find(bt => bt.type === block.type)">
                         <div x-data="blockPlugin(() => block, () => editMode, () => getBlockTypeLabel(block.type))"
