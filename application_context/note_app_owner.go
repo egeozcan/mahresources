@@ -359,10 +359,13 @@ type NoteAppView struct {
 	DraftDiffersFromPublished bool               `json:"draftDiffersFromPublished"`
 	Grants                    []NoteAppGrantView `json:"grants"`
 	Lint                      NoteAppLintView    `json:"lint"`
-	Check                     *NoteAppCheckView  `json:"check"`
-	Health                    *NoteAppHealthView `json:"health"`
-	ApproveURL                string             `json:"approveUrl"`
-	NextSteps                 []string           `json:"nextSteps"`
+	// Render is a static description of what the draft's code does: its controls
+	// and their accessible names, buttons, headings and mah calls.
+	Render     noteapplint.Report `json:"render"`
+	Check      *NoteAppCheckView  `json:"check"`
+	Health     *NoteAppHealthView `json:"health"`
+	ApproveURL string             `json:"approveUrl"`
+	NextSteps  []string           `json:"nextSteps"`
 	// ActingUserID is the account the caller's approvals are recorded under;
 	// absent with sign-in off. SharerName and ApprovingTakesOverShare say who
 	// visitors act as now and whether approving with share would change it, so a
@@ -372,6 +375,22 @@ type NoteAppView struct {
 	ApprovingTakesOverShare bool   `json:"approvingTakesOverShare"`
 	// Published is the published code, only with include=diff.
 	Published *NoteAppContentView `json:"published,omitempty"`
+}
+
+// noteAppRender describes html against the block's stored grants.
+func noteAppRender(html string, grants []StoredAppGrant) noteapplint.Report {
+	rg := make([]noteapplint.RenderGrant, 0, len(grants))
+	for _, g := range grants {
+		ops := []string{}
+		switch {
+		case g.Grant.Collection != nil:
+			ops = append(ops, g.Grant.Collection.Permissions...)
+		case g.Grant.Query != nil:
+			ops = append(ops, "query")
+		}
+		rg = append(rg, noteapplint.RenderGrant{Name: g.Row.Name, Kind: g.Row.Kind, Ops: ops})
+	}
+	return noteapplint.Describe(html, rg)
 }
 
 func noteAppContentFromBlock(b *models.NoteBlock) (block_types.AppContent, error) {
@@ -487,9 +506,13 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 	} else {
 		v.Lint = NoteAppLintView{Errors: []noteapplint.Finding{}, Warnings: []noteapplint.Finding{}}
 	}
+	v.Render = noteAppRender(content.HTML, snap.Grants)
 	if v.Check, err = ctx.noteAppCheckFor(block.ID, v.DraftContentHash); err != nil {
 		return nil, ownerInternal(err)
 	}
+	// A never-reported app still has a health: empty counters, so a reader can
+	// tell "nobody has reported" from "this field does not exist".
+	v.Health = &NoteAppHealthView{Counters: json.RawMessage(`{}`), RecentErrors: json.RawMessage(`[]`), UntrustedVisitorReports: true}
 	var health models.NoteAppHealth
 	if res := ctx.unscopedDB().Where("block_id = ?", block.ID).Limit(1).Find(&health); res.Error == nil && res.RowsAffected > 0 {
 		v.Health = &NoteAppHealthView{Counters: json.RawMessage(health.Counters), RecentErrors: json.RawMessage(health.RecentErrors),
@@ -528,6 +551,9 @@ func noteAppNextSteps(v *NoteAppView) []string {
 	}
 	if v.Paused {
 		steps = append(steps, "The app is paused: visitors are refused until a person resumes it.")
+	}
+	if v.Check == nil {
+		steps = append(steps, "Runtime behaviour is unverified: nobody has opened this draft in a browser yet, so the accessibility check has not run. It runs when a person opens the note page ("+v.ApproveURL+").")
 	}
 	return steps
 }
@@ -677,6 +703,7 @@ type CreateNoteAppResult struct {
 	ContentHash string               `json:"contentHash"`
 	Grants      []NoteAppGrantResult `json:"grants"`
 	Lint        NoteAppLintView      `json:"lint"`
+	Render      noteapplint.Report   `json:"render"`
 	ApproveURL  string               `json:"approveUrl"`
 }
 
@@ -791,6 +818,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			return lerr
 		}
 		out.Lint = NoteAppLintView{Errors: nonNilFindings(res.Errors), Warnings: nonNilFindings(res.Warnings)}
+		out.Render = noteAppRender(parsed.HTML, stored)
 		result = out
 		return nil
 	})
@@ -896,10 +924,11 @@ type UpdateNoteAppContentInput struct {
 
 // UpdateNoteAppContentResult is its response.
 type UpdateNoteAppContentResult struct {
-	BlockID     uint            `json:"blockId"`
-	NoteID      uint            `json:"noteId"`
-	ContentHash string          `json:"contentHash"`
-	Lint        NoteAppLintView `json:"lint"`
+	BlockID     uint               `json:"blockId"`
+	NoteID      uint               `json:"noteId"`
+	ContentHash string             `json:"contentHash"`
+	Lint        NoteAppLintView    `json:"lint"`
+	Render      noteapplint.Report `json:"render"`
 }
 
 // UpdateNoteAppContent changes the draft. It never changes what visitors run:
@@ -945,7 +974,8 @@ func (ctx *MahresourcesContext) UpdateNoteAppContent(in UpdateNoteAppContentInpu
 	}
 	res, _ := LintNoteAppContent(contentJSON, gnames, write)
 	out := &UpdateNoteAppContentResult{BlockID: block.ID, NoteID: block.NoteID, ContentHash: parsed.Hash(),
-		Lint: NoteAppLintView{Errors: nonNilFindings(res.Errors), Warnings: nonNilFindings(res.Warnings)}}
+		Lint:   NoteAppLintView{Errors: nonNilFindings(res.Errors), Warnings: nonNilFindings(res.Warnings)},
+		Render: noteAppRender(parsed.HTML, grants)}
 	id := block.NoteID
 	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Edited a note app's draft", map[string]interface{}{
 		"blockId": block.ID, "contentHash": out.ContentHash})
