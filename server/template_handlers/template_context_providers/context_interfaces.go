@@ -178,6 +178,8 @@ type QueryPageContext interface {
 	IsReadOnlyDBEnforced() bool
 	ReadOnlyDBProblem() string
 	DatabaseType() string
+	CanRunSavedSQL() bool
+	SavedSQLUnavailableReason() string
 }
 
 // SearchPageContext serves /search, the full results page behind the Cmd+K

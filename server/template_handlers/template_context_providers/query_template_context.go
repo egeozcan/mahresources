@@ -3,6 +3,7 @@ package template_context_providers
 import (
 	"github.com/flosch/pongo2/v4"
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
@@ -53,6 +54,7 @@ func QueryListContextProvider(context QueryPageContext) func(request *http.Reque
 			"pagination":       pagination,
 			"readOnlyEnforced": context.IsReadOnlyDBEnforced(),
 			"readOnlyProblem":  context.ReadOnlyDBProblem(),
+			"canRunQueries":    context.CanRunSavedSQL(),
 			"action": template_entities.Entry{
 				Name: "Add",
 				Url:  "/query/new",
@@ -126,12 +128,16 @@ func QueryContextProvider(context QueryPageContext) func(request *http.Request) 
 			return addErrContext(err, baseContext)
 		}
 
+		unavailable := context.SavedSQLUnavailableReason()
 		return pongo2.Context{
 			"pageTitle":        "Query: " + query.Name,
 			"prefix":           "Query",
 			"query":            query,
 			"readOnlyEnforced": context.IsReadOnlyDBEnforced(),
 			"readOnlyProblem":  context.ReadOnlyDBProblem(),
+			"canRunQueries":    unavailable == "",
+			"cannotRunReason":  unavailable,
+			"paramFields":      queryParamFields(query, request),
 			"action": template_entities.Entry{
 				Name: "Edit",
 				Url:  "/query/edit?id=" + strconv.Itoa(int(query.ID)),
@@ -145,4 +151,22 @@ func QueryContextProvider(context QueryPageContext) func(request *http.Request) 
 			"mainEntityType": "query",
 		}.Update(baseContext)
 	}
+}
+
+// QueryParamField is one input of a saved query's run form: the parameter's
+// name and the value the page address carries for it (`?p.NAME=`), so a
+// bookmarked or reloaded run comes back with its values filled.
+type QueryParamField struct {
+	Name  string
+	Value string
+}
+
+func queryParamFields(query *models.Query, request *http.Request) []QueryParamField {
+	values := request.URL.Query()
+	names := query.Parameters()
+	fields := make([]QueryParamField, len(names))
+	for i, name := range names {
+		fields[i] = QueryParamField{Name: name, Value: values.Get("p." + name)}
+	}
+	return fields
 }
