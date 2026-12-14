@@ -1441,7 +1441,9 @@ func isLegacyAggregate(agg AggregateFunc) bool {
 
 // validateOutputKeys checks every output key of an aggregated query: the
 // length limit, an alias or derived key that is also a GROUP BY key, a
-// COUNT_IF/PERCENT_IF whose key cannot be derived, and duplicate keys.
+// COUNT_IF/PERCENT_IF whose key cannot be derived, and duplicate keys. Keys are
+// compared case-insensitively: SQLite resolves column names that way, so
+// "n" and "N" would make ORDER BY n ambiguous.
 func validateOutputKeys(gb *GroupByClause) error {
 	type owner struct {
 		legacy bool
@@ -1458,14 +1460,14 @@ func validateOutputKeys(gb *GroupByClause) error {
 				Length:  len(f.Name()),
 			}
 		}
-		if prev, dup := seen[key]; dup {
+		if prev, dup := seen[strings.ToLower(key)]; dup {
 			return &ValidationError{
 				Message: fmt.Sprintf("duplicate output key %q: it is already used by %s", key, prev.desc),
 				Pos:     f.Pos(),
 				Length:  len(f.Name()),
 			}
 		}
-		seen[key] = owner{desc: "a GROUP BY key"}
+		seen[strings.ToLower(key)] = owner{desc: "a GROUP BY key"}
 	}
 
 	for _, agg := range gb.Aggregates {
@@ -1488,7 +1490,7 @@ func validateOutputKeys(gb *GroupByClause) error {
 				Length:  length,
 			}
 		}
-		prev, dup := seen[key]
+		prev, dup := seen[strings.ToLower(key)]
 		if dup && prev.legacy && isLegacyAggregate(agg) {
 			continue // repeating COUNT() or SUM(x) has always been accepted
 		}
@@ -1499,7 +1501,7 @@ func validateOutputKeys(gb *GroupByClause) error {
 			}
 			return &ValidationError{Message: msg, Pos: pos, Length: length}
 		}
-		seen[key] = owner{legacy: isLegacyAggregate(agg), desc: "another aggregate"}
+		seen[strings.ToLower(key)] = owner{legacy: isLegacyAggregate(agg), desc: "another aggregate"}
 	}
 	return nil
 }

@@ -59,6 +59,8 @@ var validationErrorCases = []struct {
 	{"duplicate percentile keys", `type = resource PERCENTILE(fileSize, 90) PERCENTILE(fileSize, 90.0)`, `duplicate output key "p90_fileSize"`, "PERCENTILE(fileSize, 90.0)"},
 	{"duplicate count_if on same leading field", `type = resource COUNT_IF(tags = "a") COUNT_IF(tags = "b")`, `duplicate output key "count_if_tags": it is already used by another aggregate; name one of them with AS`, "COUNT_IF(tags = \"b\")"},
 	{"duplicate median", `type = resource MEDIAN(width) MEDIAN(width)`, `duplicate output key "median_width"`, "MEDIAN(width)"},
+	{"duplicate alias differing only in case", `type = resource COUNT() AS n SUM(width) AS N`, `duplicate output key "N"`, "N"},
+	{"alias equals a group key in another case", `type = resource GROUP BY contentType COUNT() AS CONTENTTYPE`, `alias "CONTENTTYPE" is already a GROUP BY key`, "CONTENTTYPE"},
 	{"duplicate alias", `type = resource COUNT() AS n SUM(width) AS n`, `duplicate output key "n"`, "n"},
 	{"alias equals a group key", `type = resource GROUP BY contentType COUNT() AS contentType`, `alias "contentType" is already a GROUP BY key`, "contentType"},
 	{"alias equals a derived key", `type = resource COUNT() AS count_width COUNT(width)`, `duplicate output key "count_width"`, "COUNT(width)"},
