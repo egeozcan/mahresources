@@ -1,0 +1,335 @@
+package application_context
+
+import (
+	"fmt"
+	"html"
+	"html/template"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"mahresources/mrql"
+)
+
+// The plain-language summary of a grant (docs/plans/2026-12-14-note-apps.md,
+// "Saved summaries"). It is rendered on the server from the stored or dry-run
+// config, never guessed on the client, and it is the text a person approves in
+// the UI and in the MCP elicitation. Every value that affects what visitors can
+// reach appears in it, and the MRQL appears verbatim.
+
+// AppSummaryNames resolves ids to the names shown in a summary. A missing entry
+// falls back to "group 42".
+type AppSummaryNames struct {
+	Groups    map[uint]string
+	NoteTypes map[uint]string
+	Tags      map[uint]string
+}
+
+// AppSummaryLine is one line of a summary. Strong lines are the ones that widen
+// exposure beyond a visitor's own data; they render in bold.
+type AppSummaryLine struct {
+	Text   string
+	Strong bool
+}
+
+// AppGrantSummary is a rendered summary. Lines never contain a newline, so a
+// value cannot start a new line. MRQL is the grant's query text, verbatim, shown
+// after the lines.
+type AppGrantSummary struct {
+	Lines []AppSummaryLine
+	MRQL  string
+}
+
+// FirstLineMax is the cap on a summary's first line, so 20 grants fit in a
+// confirmation message and truncation by a client never hides what matters.
+const AppSummaryFirstLineMax = 120
+
+// FirstLine is the one-line headline, at most 120 characters. The full label
+// and every other value are on the later lines.
+func (s AppGrantSummary) FirstLine() string {
+	if len(s.Lines) == 0 {
+		return ""
+	}
+	return appTruncateRunes(s.Lines[0].Text, AppSummaryFirstLineMax)
+}
+
+// Text is the plain-text form: the lines (with the first line in full), then
+// the MRQL verbatim. Consumers that put it in HTML must escape it; HTML does.
+func (s AppGrantSummary) Text() string {
+	var b strings.Builder
+	for i, l := range s.Lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l.Text)
+	}
+	if s.MRQL != "" {
+		b.WriteString("\nQuery:\n")
+		b.WriteString(s.MRQL)
+	}
+	return b.String()
+}
+
+// HTML renders the summary with every value escaped: Strong lines in <strong>,
+// the MRQL in a <pre>. It is the only place the summary becomes markup.
+func (s AppGrantSummary) HTML() template.HTML {
+	var b strings.Builder
+	for _, l := range s.Lines {
+		b.WriteString("<p>")
+		if l.Strong {
+			b.WriteString("<strong>")
+		}
+		b.WriteString(html.EscapeString(l.Text))
+		if l.Strong {
+			b.WriteString("</strong>")
+		}
+		b.WriteString("</p>")
+	}
+	if s.MRQL != "" {
+		b.WriteString(`<pre class="note-app-mrql">`)
+		b.WriteString(html.EscapeString(s.MRQL))
+		b.WriteString("</pre>")
+	}
+	return template.HTML(b.String())
+}
+
+// SummarizeAppGrant renders the grant's summary. The first line is the headline
+// (capped for display by FirstLine); the rest state each exposure.
+func SummarizeAppGrant(g AppGrant, names AppSummaryNames) AppGrantSummary {
+	switch {
+	case g.Kind == AppKindCollection && g.Collection != nil:
+		return summarizeCollection(g, names)
+	case g.Kind == AppKindQuery && g.Query != nil:
+		return summarizeQuery(g, names)
+	}
+	return AppGrantSummary{Lines: []AppSummaryLine{{Text: oneLine(g.Label) + ": no readable configuration"}}}
+}
+
+func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
+	c := g.Collection
+	var lines []AppSummaryLine
+	add := func(text string) { lines = append(lines, AppSummaryLine{Text: text}) }
+	strong := func(text string) { lines = append(lines, AppSummaryLine{Text: text, Strong: true}) }
+
+	add(fmt.Sprintf("%s: visitors can %s entries", oneLine(g.Label), joinWords(c.Permissions, "and")))
+
+	where := fmt.Sprintf("Entries are saved as notes in %s", nameOf(names.Groups, c.GroupID, "group"))
+	if c.NoteTypeID != 0 {
+		where += " with " + nameOf(names.NoteTypes, c.NoteTypeID, "note type")
+	}
+	if len(c.Tags) > 0 {
+		tags := make([]string, len(c.Tags))
+		for i, id := range c.Tags {
+			tags[i] = nameOf(names.Tags, id, "tag")
+		}
+		where += " and tagged " + strings.Join(tags, ", ")
+	}
+	add(where)
+
+	add(fmt.Sprintf("The note's title comes from the %s field", oneLine(c.TitleField)))
+	for _, f := range c.Fields {
+		add(describeField(f))
+	}
+
+	if c.Permits(AppPermList) {
+		visible := make([]string, 0, len(c.Fields))
+		for _, f := range c.Fields {
+			if !f.Private {
+				visible = append(visible, oneLine(f.Name))
+			}
+		}
+		if c.ListScope == AppScopeAll {
+			strong(fmt.Sprintf("Everyone with the link sees every entry's %s", strings.Join(visible, ", ")))
+		} else {
+			add("A visitor lists only the entries made in their own browser")
+		}
+	} else {
+		add("Visitors cannot list entries")
+	}
+	if c.Permits(AppPermUpdate) || c.Permits(AppPermDelete) {
+		var verbs []string
+		if c.Permits(AppPermUpdate) {
+			verbs = append(verbs, "change")
+		}
+		if c.Permits(AppPermDelete) {
+			verbs = append(verbs, "delete")
+		}
+		if c.EditScope == AppScopeAll {
+			strong(fmt.Sprintf("Anyone with the link can %s any entry.", strings.Join(verbs, " or ")))
+		} else {
+			add(fmt.Sprintf("A visitor can %s only entries made in their own browser", strings.Join(verbs, " or ")))
+		}
+	} else {
+		add("Entries cannot be changed or deleted by visitors")
+	}
+	add(fmt.Sprintf("Scopes: listScope: %s, editScope: %s", c.ListScope, c.EditScope))
+	add(fmt.Sprintf("At most %s entries; each stores up to 16 KiB. New entries are refused beyond that", formatThousands(c.MaxEntries)))
+	return AppGrantSummary{Lines: lines}
+}
+
+func describeField(f AppField) string {
+	parts := []string{f.Type}
+	if f.Required {
+		parts = append(parts, "required")
+	}
+	if f.Private {
+		parts = append(parts, "private (visitors can write it but never read it)")
+	}
+	if f.Searchable {
+		parts = append(parts, "searchable")
+	}
+	if f.MaxLength != nil {
+		parts = append(parts, fmt.Sprintf("up to %d characters", *f.MaxLength))
+	}
+	if r := rangeText(f.Min, f.Max); r != "" {
+		parts = append(parts, r)
+	}
+	if f.Integer {
+		parts = append(parts, "integer")
+	}
+	if f.Format != "" {
+		parts = append(parts, f.Format+" format")
+	}
+	if len(f.Options) > 0 {
+		opts := make([]string, len(f.Options))
+		for i, o := range f.Options {
+			opts[i] = oneLine(o)
+		}
+		parts = append(parts, strings.Join(opts, ", "))
+	}
+	return fmt.Sprintf("Field %s: %s", oneLine(f.Name), strings.Join(parts, ", "))
+}
+
+func rangeText(min, max *float64) string {
+	switch {
+	case min != nil && max != nil:
+		return formatAppNumber(*min) + " to " + formatAppNumber(*max)
+	case min != nil:
+		return "at least " + formatAppNumber(*min)
+	case max != nil:
+		return "at most " + formatAppNumber(*max)
+	}
+	return ""
+}
+
+func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
+	q := g.Query
+	var lines []AppSummaryLine
+	add := func(text string) { lines = append(lines, AppSummaryLine{Text: text}) }
+	strong := func(text string) { lines = append(lines, AppSummaryLine{Text: text, Strong: true}) }
+
+	fields := make([]string, len(q.Fields))
+	for i, f := range q.Fields {
+		fields[i] = oneLine(f)
+	}
+	add(fmt.Sprintf("%s: visitors can run a fixed query and read %s", oneLine(g.Label), strings.Join(fields, ", ")))
+
+	entity := "rows"
+	if parsed, err := mrql.Parse(q.MRQL); err == nil {
+		if et := mrql.ExtractEntityType(parsed); et != mrql.EntityUnspecified {
+			entity = et.String() + "s"
+		}
+	}
+	if q.Scope == AppScopeEverything {
+		strong("Can read anything in the whole system that matches this query")
+	} else {
+		add(fmt.Sprintf("Reads %s inside %s and its subgroups", entity, nameOf(names.Groups, q.ScopeGroupID, "group")))
+	}
+
+	if len(q.Params) == 0 {
+		add("Visitors cannot supply any values to the query")
+	} else {
+		for _, p := range q.Params {
+			add("Visitors can supply " + describeParam(p))
+		}
+	}
+
+	add(fmt.Sprintf("Returns up to %d per page, %s in total (pages are capped at %d)",
+		q.Limit, formatThousands(q.Limit*AppMaxQueryPages), AppMaxQueryPages))
+	if q.Total {
+		add("Also reports the total number of matches")
+	}
+	add("Visitors see whatever matches this query at the time they look.")
+	return AppGrantSummary{Lines: lines, MRQL: q.MRQL}
+}
+
+func describeParam(p AppQueryParam) string {
+	parts := []string{p.Type}
+	if p.MaxLength != nil {
+		parts = append(parts, fmt.Sprintf("up to %d characters", *p.MaxLength))
+	}
+	if r := rangeText(p.Min, p.Max); r != "" {
+		parts = append(parts, r)
+	}
+	if len(p.Options) > 0 {
+		opts := make([]string, len(p.Options))
+		for i, o := range p.Options {
+			opts[i] = oneLine(o)
+		}
+		parts = append(parts, strings.Join(opts, ", "))
+	}
+	switch d := p.Default.(type) {
+	case string:
+		parts = append(parts, "default “"+oneLine(d)+"”")
+	case float64:
+		parts = append(parts, "default "+formatAppNumber(d))
+	}
+	return fmt.Sprintf("%s (%s)", oneLine(p.Name), strings.Join(parts, ", "))
+}
+
+// nameOf is "group “Party 2027”" or, when the name is unknown, "group 42".
+func nameOf(names map[uint]string, id uint, kind string) string {
+	if n, ok := names[id]; ok && n != "" {
+		return kind + " “" + oneLine(n) + "”"
+	}
+	return fmt.Sprintf("%s %d", kind, id)
+}
+
+// oneLine makes a value safe to place in a single summary line: control
+// characters, including newlines, become spaces.
+func oneLine(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+func joinWords(items []string, conj string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " " + conj + " " + items[len(items)-1]
+}
+
+func appTruncateRunes(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:max-1]) + "…"
+}
+
+// formatThousands writes n with comma thousands separators: 2500 is "2,500".
+func formatThousands(n int) string {
+	s := strconv.Itoa(n)
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	if neg {
+		s = "-" + s
+	}
+	return s
+}
