@@ -384,6 +384,12 @@ func runNoteAppGates(t *testing.T, newCtx naNewCtx) {
 	in.ShareToken = old
 	_, e = ctx.DispatchNoteAppCall(nil, in)
 	requireNACode(t, e, NoteAppNotFound)
+	// Unsharing reset the approval: sharing again exposes nothing until a person
+	// approves again.
+	require.Equal(t, models.NoteAppGrantPending, f.grantRow("rsvp").State)
+	_, e = f.call("rsvp", "list", "a", nil)
+	requireNACode(t, e, NoteAppForbidden)
+	f.setState("rsvp", models.NoteAppGrantEnabled)
 	f.mustCall("rsvp", "list", "a", nil)
 
 	// The target group is gone: unavailable, and nothing is created.
