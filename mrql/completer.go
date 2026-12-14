@@ -37,26 +37,48 @@ var postValueKeywords = []Suggestion{
 	{Value: "LIMIT", Type: "keyword"},
 }
 
-// aggregateSuggestions are suggested after GROUP BY field(s).
-// SUM/AVG/MIN/MAX show with "(field)" to indicate they require an argument.
+// aggregateSuggestions are the aggregate functions offered wherever an
+// aggregate list can start: after GROUP BY field(s), after HAVING, and, once the
+// entity type is known, directly after a filter (a summary). Aggregates that
+// need an argument show it as a placeholder.
 var aggregateSuggestions = []Suggestion{
 	{Value: "COUNT()", Type: "function", Label: "count rows"},
 	{Value: "SUM(field)", Type: "function", Label: "sum of numeric field"},
 	{Value: "AVG(field)", Type: "function", Label: "average of numeric field"},
 	{Value: "MIN(field)", Type: "function", Label: "minimum value"},
 	{Value: "MAX(field)", Type: "function", Label: "maximum value"},
+	{Value: "MEDIAN(field)", Type: "function", Label: "median of numeric field"},
+	{Value: "PERCENTILE(field, 90)", Type: "function", Label: "percentile of numeric field (0-100)"},
+	{Value: "IQR(field)", Type: "function", Label: "interquartile range"},
+	{Value: "STDDEV(field)", Type: "function", Label: "sample standard deviation"},
+	{Value: "STDDEV_POP(field)", Type: "function", Label: "population standard deviation"},
+	{Value: "VARIANCE(field)", Type: "function", Label: "sample variance"},
+	{Value: "VARIANCE_POP(field)", Type: "function", Label: "population variance"},
+	{Value: "COUNT(DISTINCT field)", Type: "function", Label: "count distinct values"},
+	{Value: "PERCENT()", Type: "function", Label: "share of all rows (%)"},
+	{Value: "PERCENT(field)", Type: "function", Label: "share of the field's total (%)"},
+	{Value: "COUNT_IF(condition)", Type: "function", Label: "count rows matching a condition"},
+	{Value: "PERCENT_IF(condition)", Type: "function", Label: "share of rows matching a condition (%)"},
 }
 
-// postAggregateKeywords are suggested after aggregate functions in GROUP BY context.
-var postAggregateKeywords = []Suggestion{
-	{Value: "COUNT()", Type: "function", Label: "count rows"},
-	{Value: "SUM(field)", Type: "function", Label: "sum of numeric field"},
-	{Value: "AVG(field)", Type: "function", Label: "average of numeric field"},
-	{Value: "MIN(field)", Type: "function", Label: "minimum value"},
-	{Value: "MAX(field)", Type: "function", Label: "maximum value"},
-	{Value: "HAVING", Type: "keyword", Label: "filter aggregated buckets"},
-	{Value: "ORDER BY", Type: "keyword"},
-	{Value: "LIMIT", Type: "keyword"},
+// postAggregateKeywords are suggested after an aggregate function's closing
+// parenthesis or its AS alias: more aggregates, AS, HAVING, ORDER BY, LIMIT.
+var postAggregateKeywords = append(append([]Suggestion{
+	{Value: "AS", Type: "keyword", Label: "name the result column"},
+}, aggregateSuggestions...),
+	Suggestion{Value: "HAVING", Type: "keyword", Label: "filter aggregated buckets"},
+	Suggestion{Value: "ORDER BY", Type: "keyword"},
+	Suggestion{Value: "LIMIT", Type: "keyword"},
+)
+
+// binSuggestion is offered in GROUP BY key position.
+var binSuggestion = Suggestion{Value: "BIN(field, width)", Type: "function", Label: "numeric histogram bins"}
+
+// binWidthSuggestions are example widths offered after the comma in BIN(field, .
+var binWidthSuggestions = []Suggestion{
+	{Value: "10", Type: "value", Label: "bin width"},
+	{Value: "5mb", Type: "value", Label: "bin width (size units on fileSize)"},
+	{Value: "0.5", Type: "value", Label: "bin width"},
 }
 
 // dateBucketSuffixSuggestions are suggested after "created." / "updated." in GROUP BY.
@@ -199,7 +221,7 @@ func Complete(query string, cursor int) []Suggestion {
 	entityType := detectEntityType(tokens)
 
 	// Determine context from the last meaningful token(s).
-	return suggestionsForContext(tokens, entityType, cursor)
+	return suggestionsForContext(prefix, tokens, entityType, cursor)
 }
 
 // tokeniseAll runs the lexer over input until EOF and returns all tokens
@@ -337,6 +359,10 @@ func groupByFieldSuggestions(entityType EntityType) []Suggestion {
 	// meta.* hint
 	suggs = append(suggs, Suggestion{Value: "meta.<key>", Type: "field", Label: "any meta key"})
 
+	// Numeric histogram bins and relation counts
+	suggs = append(suggs, binSuggestion)
+	suggs = append(suggs, countFieldSuggestions(entityType)...)
+
 	// Date bucket pseudo-fields
 	for _, dateField := range []string{"created", "updated"} {
 		for _, suffix := range []string{"day", "week", "month", "year"} {
@@ -461,98 +487,216 @@ var postDirectionSuggestions = []Suggestion{
 	{Value: "LIMIT", Type: "keyword"},
 }
 
-// extractAggregatedOrderKeys scans tokens for a GROUP BY clause with aggregates
-// and returns suggestions for the valid ORDER BY keys (group fields + aggregate
-// output keys). Returns nil if there's no aggregated GROUP BY (i.e., bucketed or
-// no GROUP BY at all).
-func extractAggregatedOrderKeys(tokens []Token) []Suggestion {
-	// Find GROUP BY position
-	gbIdx := -1
-	for i, t := range tokens {
-		if t.Type == TokenGroupBy {
-			gbIdx = i
+// binFieldSuggestions returns the fields BIN accepts: numeric fields of the
+// entity, a numeric meta key, and relation counts.
+func binFieldSuggestions(entityType EntityType) []Suggestion {
+	var suggs []Suggestion
+	add := func(fields []FieldDef) {
+		for _, fd := range fields {
+			if fd.Type == FieldNumber {
+				suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field"})
+			}
+		}
+	}
+	add(commonFields)
+	switch entityType {
+	case EntityResource:
+		add(resourceFields)
+	case EntityNote:
+		add(noteFields)
+	case EntityGroup:
+		add(groupFields)
+	}
+	suggs = append(suggs, Suggestion{Value: "meta.<key>", Type: "field", Label: "any meta key"})
+	return append(suggs, countFieldSuggestions(entityType)...)
+}
+
+// extractAggregatedOrderKeys returns suggestions for the valid ORDER BY keys of
+// an aggregated query (group keys plus aggregate output keys), or nil when the
+// query before ORDER BY is not aggregated. It parses the text before the first
+// ORDER BY with the real parser, so the keys come from GroupKeyAlias and
+// AggregateAlias wherever the aggregate list sits: after GROUP BY, or directly
+// after the filter in a summary. Aggregates inside HAVING are not select-list
+// keys and are not suggested. A prefix that does not parse yields nil, and the
+// caller falls back to plain field suggestions.
+func extractAggregatedOrderKeys(prefix string, tokens []Token) []Suggestion {
+	cut := -1
+	for _, t := range tokens {
+		if t.Type == TokenOrderBy {
+			cut = t.Pos
 			break
 		}
 	}
-	if gbIdx < 0 {
+	if cut < 0 {
+		return nil
+	}
+	q, err := Parse(prefix[:cut])
+	if err != nil || q.GroupBy == nil || len(q.GroupBy.Aggregates) == 0 {
 		return nil
 	}
 
-	// Check if there are any aggregate tokens after GROUP BY
-	hasAggregates := false
-	for _, t := range tokens[gbIdx:] {
-		if t.Type == TokenCount || t.Type == TokenSum || t.Type == TokenAvg || t.Type == TokenMin || t.Type == TokenMax {
-			hasAggregates = true
-			break
-		}
-	}
-	if !hasAggregates {
-		return nil // bucketed mode — use regular field suggestions
-	}
-
 	var suggs []Suggestion
-
-	// Extract GROUP BY field names: tokens between GROUP BY and the first aggregate/HAVING/ORDER BY/LIMIT
-	i := gbIdx + 1
-	for i < len(tokens) {
-		t := tokens[i]
-		if t.Type == TokenCount || t.Type == TokenSum || t.Type == TokenAvg || t.Type == TokenMin || t.Type == TokenMax ||
-			t.Type == TokenHaving || t.Type == TokenOrderBy || t.Type == TokenLimit || t.Type == TokenOffset {
-			break
-		}
-		if t.Type == TokenIdentifier || t.Type == TokenKwType {
-			// Build dotted field name (e.g., owner.name, meta.source)
-			fieldName := t.Value
-			for i+2 < len(tokens) && tokens[i+1].Type == TokenDot &&
-				(tokens[i+2].Type == TokenIdentifier || tokens[i+2].Type == TokenKwType) {
-				fieldName += "." + tokens[i+2].Value
-				i += 2
-			}
-			suggs = append(suggs, Suggestion{Value: fieldName, Type: "field", Label: "group key"})
-		}
-		i++
+	for _, f := range q.GroupBy.Fields {
+		suggs = append(suggs, Suggestion{Value: GroupKeyAlias(f), Type: "field", Label: "group key"})
 	}
-
-	// Extract aggregate output keys from aggregate tokens. Stop at HAVING —
-	// aggregates inside HAVING are not part of the SELECT list and are not
-	// valid ORDER BY keys.
-	for i < len(tokens) {
-		t := tokens[i]
-		if t.Type == TokenHaving || t.Type == TokenOrderBy || t.Type == TokenLimit || t.Type == TokenOffset {
-			break
-		}
-		switch t.Type {
-		case TokenCount:
-			suggs = append(suggs, Suggestion{Value: "count", Type: "field", Label: "COUNT() result"})
-		case TokenSum, TokenAvg, TokenMin, TokenMax:
-			// Look for the field argument: AGG ( field )
-			aggName := strings.ToLower(t.Value)
-			if i+3 < len(tokens) && tokens[i+1].Type == TokenLParen {
-				// Build dotted field name inside parens
-				j := i + 2
-				fieldName := ""
-				for j < len(tokens) && tokens[j].Type != TokenRParen {
-					if tokens[j].Type == TokenIdentifier || tokens[j].Type == TokenKwType {
-						if fieldName != "" {
-							fieldName += "."
-						}
-						fieldName += tokens[j].Value
-					}
-					j++
-				}
-				if fieldName != "" {
-					suggs = append(suggs, Suggestion{
-						Value: aggName + "_" + fieldName,
-						Type:  "field",
-						Label: strings.ToUpper(aggName) + "(" + fieldName + ") result",
-					})
-				}
-			}
-		}
-		i++
+	for _, agg := range q.GroupBy.Aggregates {
+		suggs = append(suggs, Suggestion{Value: AggregateAlias(agg), Type: "field", Label: aggregateResultLabel(agg)})
 	}
-
 	return suggs
+}
+
+// aggregateResultLabel describes an aggregate's output column, e.g.
+// "SUM(fileSize) result" or "PERCENTILE(fileSize, 90) result".
+func aggregateResultLabel(agg AggregateFunc) string {
+	switch {
+	case agg.Condition != nil:
+		return agg.Name + "(" + agg.ConditionText + ") result"
+	case agg.Field == nil:
+		return agg.Name + "() result"
+	case agg.Percentile != nil:
+		return agg.Name + "(" + agg.Field.Name() + ", " + agg.Percentile.Token.Value + ") result"
+	case agg.Distinct:
+		return agg.Name + "(DISTINCT " + agg.Field.Name() + ") result"
+	}
+	return agg.Name + "(" + agg.Field.Name() + ") result"
+}
+
+// unclosedParens returns the token indexes of every '(' still open at the end
+// of tokens, outermost first.
+func unclosedParens(tokens []Token) []int {
+	var open []int
+	for i, t := range tokens {
+		switch t.Type {
+		case TokenLParen:
+			open = append(open, i)
+		case TokenRParen:
+			if len(open) > 0 {
+				open = open[:len(open)-1]
+			}
+		}
+	}
+	return open
+}
+
+// openerKind returns the type of the token directly before the '(' at index i
+// (an aggregate or BIN keyword, SIMILAR TO's resource, ...), or TokenEOF when
+// there is none.
+func openerKind(tokens []Token, i int) TokenType {
+	if i == 0 {
+		return TokenEOF
+	}
+	return tokens[i-1].Type
+}
+
+// insideAggregateCondition reports whether the cursor is inside the parentheses
+// of a COUNT_IF / PERCENT_IF condition, where the ordinary filter grammar
+// applies.
+func insideAggregateCondition(tokens []Token) bool {
+	for _, i := range unclosedParens(tokens) {
+		if k := openerKind(tokens, i); k == TokenCountIf || k == TokenPercentIf {
+			return true
+		}
+	}
+	return false
+}
+
+// innermostOpener returns the keyword type that opens the innermost unclosed
+// parenthesis (TokenEOF when no parenthesis is open or it has no keyword).
+func innermostOpener(tokens []Token) TokenType {
+	open := unclosedParens(tokens)
+	if len(open) == 0 {
+		return TokenEOF
+	}
+	return openerKind(tokens, open[len(open)-1])
+}
+
+// closesKeywordCall reports whether the last token is the ')' that closes a
+// call opened by a token for which match returns true (an aggregate, BIN).
+func closesKeywordCall(tokens []Token, match func(TokenType) bool) bool {
+	n := len(tokens)
+	if n == 0 || tokens[n-1].Type != TokenRParen {
+		return false
+	}
+	depth := 0
+	for i := n - 1; i >= 0; i-- {
+		switch tokens[i].Type {
+		case TokenRParen:
+			depth++
+		case TokenLParen:
+			depth--
+			if depth == 0 {
+				return match(openerKind(tokens, i))
+			}
+		}
+	}
+	return false
+}
+
+// isAliasPosition reports whether the last token is an AS alias, that is an
+// identifier directly after "AS" which directly follows an aggregate's ')'.
+func isAliasPosition(tokens []Token) bool {
+	n := len(tokens)
+	return n >= 3 && tokens[n-1].Type == TokenIdentifier && isASToken(tokens[n-2]) && tokens[n-3].Type == TokenRParen
+}
+
+// isASToken reports whether tok is the word AS.
+func isASToken(tok Token) bool {
+	return tok.Type == TokenIdentifier && strings.EqualFold(tok.Value, "as")
+}
+
+// inFilterRegion reports whether the tokens so far are still the filter (and
+// optional SCOPE): no GROUP BY, aggregate, HAVING, ORDER BY, LIMIT or OFFSET
+// has started.
+func inFilterRegion(tokens []Token) bool {
+	for _, t := range tokens {
+		switch t.Type {
+		case TokenGroupBy, TokenHaving, TokenOrderBy, TokenLimit, TokenOffset:
+			return false
+		}
+		if isAggregateToken(t.Type) {
+			return false
+		}
+	}
+	return true
+}
+
+// isInSummaryClause reports whether the cursor is in the aggregate list (or
+// HAVING) of a summary: aggregates directly after the filter, no GROUP BY.
+func isInSummaryClause(tokens []Token) bool {
+	seenAggregate := false
+	for _, t := range tokens {
+		switch {
+		case t.Type == TokenGroupBy:
+			return false
+		case isAggregateToken(t.Type):
+			seenAggregate = true
+		case t.Type == TokenOrderBy || t.Type == TokenLimit || t.Type == TokenOffset:
+			return false
+		}
+	}
+	return seenAggregate
+}
+
+// aggregateListContext reports whether an aggregate list can start or continue
+// at the cursor: the cursor follows a complete top-level filter expression (a
+// value, ')', EMPTY/NULL or a SCOPE value, with balanced parentheses and a known
+// entity type, because a summary needs one), or an aggregate's closing
+// parenthesis or AS alias, with or without GROUP BY.
+func aggregateListContext(tokens []Token, entityType EntityType) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	if isInSummaryClause(tokens) || isInGroupByClause(tokens) {
+		return closesKeywordCall(tokens, isAggregateToken) || isAliasPosition(tokens)
+	}
+	if entityType == EntityUnspecified || !inFilterRegion(tokens) || len(unclosedParens(tokens)) > 0 {
+		return false
+	}
+	switch tokens[len(tokens)-1].Type {
+	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen, TokenEmpty, TokenNull:
+		return true
+	}
+	return false
 }
 
 // isInGroupByClause returns true if the cursor is within the GROUP BY clause
@@ -574,7 +718,7 @@ func isInGroupByClause(tokens []Token) bool {
 
 // suggestionsForContext analyses the token stream and returns the appropriate
 // suggestions for the cursor position.
-func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []Suggestion {
+func suggestionsForContext(prefix string, tokens []Token, entityType EntityType, cursor int) []Suggestion {
 	// Empty prefix — suggest fields.
 	if len(tokens) == 0 {
 		return fieldSuggestions(entityType)
@@ -592,6 +736,25 @@ func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []
 		return groupByFieldSuggestions(entityType)
 	}
 
+	// Inside a COUNT_IF / PERCENT_IF condition the ordinary filter grammar
+	// applies; the aggregate-list and GROUP BY branches below must not fire.
+	inCondition := insideAggregateCondition(tokens)
+
+	// Right after "COUNT(": DISTINCT, or a field.
+	if last.Type == TokenLParen && len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenCount {
+		return append([]Suggestion{{Value: "DISTINCT", Type: "keyword", Label: "count distinct values"}}, fieldSuggestions(entityType)...)
+	}
+
+	// Inside BIN(field, width): numeric fields, then example widths.
+	if !inCondition && innermostOpener(tokens) == TokenBin {
+		if last.Type == TokenComma {
+			return binWidthSuggestions
+		}
+		if last.Type == TokenLParen {
+			return binFieldSuggestions(entityType)
+		}
+	}
+
 	// After AND / OR / NOT / "(" — suggest fields.
 	switch last.Type {
 	case TokenAnd, TokenOr, TokenNot, TokenLParen:
@@ -603,7 +766,7 @@ func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []
 		prev := tokens[len(tokens)-2]
 
 		// Date field dot in GROUP BY context → bucket suffixes.
-		if isInGroupByClause(tokens) && dateFieldNames[strings.ToLower(prev.Value)] {
+		if !inCondition && isInGroupByClause(tokens) && dateFieldNames[strings.ToLower(prev.Value)] {
 			return dateBucketSuffixSuggestions
 		}
 
@@ -625,8 +788,30 @@ func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []
 		}
 	}
 
+	// Aggregate list context: after an aggregate's closing parenthesis or its AS
+	// alias (GROUP BY or summary), offer more aggregates, AS, HAVING, ORDER BY
+	// and LIMIT.
+	if !inCondition && (isInGroupByClause(tokens) || isInSummaryClause(tokens)) {
+		if isASToken(last) && len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenRParen {
+			return nil // the alias name is free text
+		}
+		if cursorAtTokenEnd && isAliasPosition(tokens) {
+			return nil // still typing the alias
+		}
+		// A completed BIN(...) key: another key, an aggregate, ORDER BY, LIMIT.
+		// (BIN keys cannot take AS or HAVING directly.)
+		if closesKeywordCall(tokens, func(k TokenType) bool { return k == TokenBin }) {
+			suggs := []Suggestion{{Value: ",", Type: "operator", Label: "add another group key"}}
+			suggs = append(suggs, aggregateSuggestions...)
+			return append(suggs, Suggestion{Value: "ORDER BY", Type: "keyword"}, Suggestion{Value: "LIMIT", Type: "keyword"})
+		}
+		if aggregateListContext(tokens, entityType) && (last.Type == TokenRParen || isAliasPosition(tokens)) {
+			return postAggregateKeywords
+		}
+	}
+
 	// Check for GROUP BY clause context: between GROUP BY and ORDER BY/LIMIT.
-	if isInGroupByClause(tokens) {
+	if !inCondition && isInGroupByClause(tokens) {
 		// After a comma — suggest next grouping field.
 		if last.Type == TokenComma {
 			return groupByFieldSuggestions(entityType)
@@ -655,11 +840,16 @@ func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []
 		}
 	}
 
+	// Summary clause: after HAVING, aggregates again.
+	if !inCondition && isInSummaryClause(tokens) && last.Type == TokenHaving {
+		return aggregateSuggestions
+	}
+
 	// ORDER BY context: suggest sortable fields, directions, and next-clause keywords.
 	if isInOrderByClause(tokens) {
 		// In aggregated GROUP BY mode, ORDER BY can only reference group fields
 		// and aggregate output keys. In all other cases, suggest entity fields.
-		aggKeys := extractAggregatedOrderKeys(tokens)
+		aggKeys := extractAggregatedOrderKeys(prefix, tokens)
 		fieldSuggestFn := func() []Suggestion {
 			if aggKeys != nil {
 				return aggKeys
@@ -716,12 +906,35 @@ func suggestionsForContext(tokens []Token, entityType EntityType, cursor int) []
 	// After a string literal, number, rel-date, function, or closing paren
 	// — suggest logical connectives / ORDER BY / LIMIT.
 	switch last.Type {
-	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen:
+	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen, TokenEmpty, TokenNull:
+		// Inside a COUNT_IF / PERCENT_IF condition only the boolean connectives
+		// and the closing parenthesis can follow.
+		if inCondition {
+			return []Suggestion{
+				{Value: "AND", Type: "keyword"},
+				{Value: "OR", Type: "keyword"},
+				{Value: ")", Type: "operator", Label: "close the condition"},
+			}
+		}
+		// After a SCOPE value the filter is over: aggregates, GROUP BY, ORDER BY, LIMIT.
+		if len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenScope {
+			suggs := []Suggestion{{Value: "GROUP BY", Type: "keyword"}}
+			if entityType != EntityUnspecified {
+				suggs = append(suggs, aggregateSuggestions...)
+			}
+			return append(suggs, Suggestion{Value: "ORDER BY", Type: "keyword"}, Suggestion{Value: "LIMIT", Type: "keyword"})
+		}
+		suggs := postValueKeywords
 		// After the ")" of SIMILAR TO resource(N), WITHIN is also available.
 		if last.Type == TokenRParen && endsWithSimilarToClose(tokens) {
-			return append([]Suggestion{{Value: "WITHIN", Type: "keyword", Label: "max perceptual distance"}}, postValueKeywords...)
+			suggs = append([]Suggestion{{Value: "WITHIN", Type: "keyword", Label: "max perceptual distance"}}, postValueKeywords...)
 		}
-		return postValueKeywords
+		// A complete top-level filter can be followed directly by aggregates (a
+		// summary) once the entity type is known.
+		if aggregateListContext(tokens, entityType) {
+			suggs = append(append([]Suggestion(nil), suggs...), aggregateSuggestions...)
+		}
+		return suggs
 	}
 
 	// After SCOPE — suggest a value hint (group ID or name).
