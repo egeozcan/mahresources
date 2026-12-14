@@ -33,3 +33,7 @@ func TestStatisticsShapes_PG(t *testing.T) {
 		t.Run(name, func(t *testing.T) { fn(t, setupPostgresStatsDB(t)) })
 	}
 }
+
+func TestSumIntegerColumnIsInt64_PG(t *testing.T) {
+	runSumIntegerColumnIsInt64(t, setupPostgresStatsDB(t))
+}

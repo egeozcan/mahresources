@@ -2767,6 +2767,12 @@ func (tc *translateContext) aggregateExpr(agg AggregateFunc) (string, string) {
 		// metadata from MIN/MAX, which is worse than imperfect numeric ordering.
 		needsNumericCast := (agg.Name == "SUM" || agg.Name == "AVG") && strings.HasPrefix(fieldName, "meta.")
 		col := tc.resolveAggregateColumn(fieldName, needsNumericCast)
+		if agg.Name == "SUM" && tc.isPostgres() && !strings.HasPrefix(fieldName, "meta.") {
+			// PostgreSQL's SUM(bigint) is numeric, which the driver returns as a
+			// float64 (3.5841e+06 in the CLI). SQLite's SUM over an integer
+			// column is an exact int64; the cast makes PostgreSQL's one too.
+			return fmt.Sprintf("CAST(SUM(%s) AS bigint)", col), AggregateAlias(agg)
+		}
 		return fmt.Sprintf("%s(%s)", agg.Name, col), AggregateAlias(agg)
 	}
 }
