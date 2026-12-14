@@ -184,3 +184,23 @@ func TestFormValueFieldsAreQueryParameters(t *testing.T) {
 		}
 	}
 }
+
+// A confirmation hook only speaks inside a confirmation, so every hooked
+// operation must be a real, destructive one.
+func TestConfirmHooksAreOnDestructiveOperations(t *testing.T) {
+	c := buildCatalog(t)
+	want := "deleteBlock,deleteBlockPost,enableNoteAppGrants,resumeNoteApp,rotateNoteShare,shareNote"
+	if got := strings.Join(mcpserver.ConfirmHookOperationIDs(), ","); got != want {
+		t.Fatalf("hooks = %s, want %s", got, want)
+	}
+	for _, id := range mcpserver.ConfirmHookOperationIDs() {
+		op, ok := c.Get(id)
+		if !ok {
+			t.Errorf("%s is not in the catalog", id)
+			continue
+		}
+		if op.Safety != mcpserver.Destructive {
+			t.Errorf("%s has a confirmation hook but its class is %v", id, op.Safety)
+		}
+	}
+}

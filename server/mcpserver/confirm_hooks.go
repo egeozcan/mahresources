@@ -1,0 +1,658 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// confirmMessageHook builds the text a person reads before a destructive call
+// runs. It replaces the generic preview everywhere that preview is used: in the
+// elicitation, and in the refusal sent to a client that cannot confirm. An
+// empty string means "nothing special to say here, use the generic preview". An
+// error fails the tool call before any elicitation is sent.
+//
+// A hook only ever describes. The sealed confirmation still binds the call's
+// arguments, and the handler re-checks them at redeem, so the text a person
+// answers describes exactly what the arguments pin, or the call fails.
+type confirmMessageHook func(ctx context.Context, c *caller, op *Operation, args map[string]any) (string, error)
+
+// confirmMessageHooks is keyed by operation ID, so a named tool and
+// call_operation, which reach the same runOp with the same operation, show the
+// same text. Both delete operations are listed: the hook speaks only for the
+// last app block of a shared note.
+var confirmMessageHooks = map[string]confirmMessageHook{
+	"enableNoteAppGrants": enableNoteAppGrantsMessage,
+	"resumeNoteApp":       resumeNoteAppMessage,
+	"rotateNoteShare":     rotateNoteShareMessage,
+	"shareNote":           shareNoteMessage,
+	"deleteBlock":         deleteAppBlockMessage,
+	"deleteBlockPost":     deleteAppBlockMessage,
+}
+
+// ConfirmHookOperationIDs lists the operations that carry a confirmation
+// message hook, for the catalog tests.
+func ConfirmHookOperationIDs() []string {
+	ids := make([]string, 0, len(confirmMessageHooks))
+	for id := range confirmMessageHooks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+const (
+	// confirmMessageCap bounds the whole message, so a client that shows only
+	// part of it still shows the part that matters first.
+	confirmMessageCap = 8 << 10
+	// summaryLineCap is the cap on one grant's headline in the message.
+	summaryLineCap = 120
+	// How many lint warnings and check findings the message lists.
+	maxLintWarningsShown  = 5
+	maxCheckFindingsShown = 8
+)
+
+// ---- Reading the app as the caller -----------------------------------------
+
+type appSummaryJSON struct {
+	FirstLine string `json:"firstLine"`
+	Lines     []struct {
+		Text string `json:"text"`
+	} `json:"lines"`
+	MRQL string `json:"mrql"`
+}
+
+type appGrantJSON struct {
+	ID                   uint           `json:"id"`
+	Name                 string         `json:"name"`
+	State                string         `json:"state"`
+	Version              uint           `json:"version"`
+	ApprovedForPublished bool           `json:"approvedForPublished"`
+	ApprovedByUserID     *uint          `json:"approvedByUserId"`
+	Summary              appSummaryJSON `json:"summary"`
+}
+
+type appFindingJSON struct {
+	Rule    string `json:"rule"`
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	Line    int    `json:"line"`
+}
+
+type appViewJSON struct {
+	BlockID                 uint           `json:"blockId"`
+	NoteID                  uint           `json:"noteId"`
+	HTML                    string         `json:"html"`
+	Shared                  bool           `json:"shared"`
+	Paused                  bool           `json:"paused"`
+	DraftContentHash        string         `json:"draftContentHash"`
+	PublishedContentHash    string         `json:"publishedContentHash"`
+	ApproveURL              string         `json:"approveUrl"`
+	ActingUserID            *uint          `json:"actingUserId"`
+	SharerName              string         `json:"sharerName"`
+	ApprovingTakesOverShare bool           `json:"approvingTakesOverShare"`
+	Grants                  []appGrantJSON `json:"grants"`
+	Lint                    struct {
+		Warnings []appFindingJSON `json:"warnings"`
+	} `json:"lint"`
+	Check *struct {
+		Findings   []appFindingJSON `json:"findings"`
+		Structural int              `json:"structural"`
+	} `json:"check"`
+	Published *struct {
+		HTML string `json:"html"`
+	} `json:"published"`
+}
+
+// readJSON dispatches a read-only catalog operation as the caller and decodes
+// its JSON body into out. A refusal comes back as an error carrying what the
+// route said, so the agent sees why the hook could not describe the call.
+func (c *caller) readJSON(opID string, args map[string]any, out any) error {
+	op, ok := c.h.catalog.Get(opID)
+	if !ok {
+		return fmt.Errorf("%s is not available over MCP, so this confirmation cannot be described", opID)
+	}
+	resp, err := dispatch(c.h.opts.Dispatch, c.readOnly(), op, args, 4<<20)
+	if err != nil {
+		return err
+	}
+	if resp.Truncated {
+		return fmt.Errorf("%s returned too much to describe in a confirmation", opID)
+	}
+	if resp.Status >= 300 {
+		return fmt.Errorf("could not read the state this approval depends on (%s, HTTP %d): %s",
+			opID, resp.Status, clipRunes(errorText(resp), 300))
+	}
+	if err := json.Unmarshal(resp.Body, out); err != nil {
+		return fmt.Errorf("could not read the state this approval depends on (%s): %w", opID, err)
+	}
+	return nil
+}
+
+// errorText is the message a route's JSON error carries, or its body.
+func errorText(resp *Response) string {
+	body := strings.TrimSpace(string(resp.Body))
+	var v map[string]any
+	if json.Unmarshal(resp.Body, &v) == nil {
+		for _, k := range []string{"message", "error", "Error"} {
+			if s, ok := v[k].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return body
+}
+
+func (c *caller) noteApp(blockID string) (*appViewJSON, error) {
+	var v appViewJSON
+	if err := c.readJSON("getNoteApp", map[string]any{"blockId": json.Number(blockID), "include": "diff"}, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func uintArg(v any) uint {
+	s, err := scalarString(v)
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint(n)
+}
+
+func oneID(v any) (string, error) {
+	ids := idList(v)
+	if len(ids) != 1 {
+		return "", fmt.Errorf("exactly one id is required")
+	}
+	return ids[0], nil
+}
+
+// absoluteURL makes a site path absolute the way linkResult does: the scheme
+// from TLS or X-Forwarded-Proto, the host from the MCP request.
+func (c *caller) absoluteURL(path string) string {
+	scheme := "http"
+	if c.r.TLS != nil || strings.EqualFold(c.r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	pu, err := url.Parse(path)
+	if err != nil {
+		return path
+	}
+	return (&url.URL{Scheme: scheme, Host: c.r.Host, Path: pu.Path, RawQuery: pu.RawQuery}).String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// ---- enableNoteAppGrants ---------------------------------------------------
+
+type grantRef struct{ id, version uint }
+
+func grantRefs(v any) []grantRef {
+	list, _ := v.([]any)
+	var out []grantRef
+	for _, x := range list {
+		m, _ := x.(map[string]any)
+		out = append(out, grantRef{id: uintArg(m["id"]), version: uintArg(m["version"])})
+	}
+	return out
+}
+
+// staleError is the 409-style failure for an approval prepared against state
+// that has since moved. It carries what moved and the current values, so the
+// agent can re-read and approve again.
+func staleError(view *appViewJSON, moved []map[string]any) error {
+	body := map[string]any{"error": "stale", "draftContentHash": view.DraftContentHash, "grants": moved}
+	if moved == nil {
+		body["grants"] = []any{}
+	}
+	raw, _ := json.Marshal(body)
+	return fmt.Errorf("409 stale: %s\n%s", "The app changed after you prepared this approval. Call get_app, review the changes, and approve the current versions.", raw)
+}
+
+func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args map[string]any) (string, error) {
+	blockID, err := oneID(args["blockId"])
+	if err != nil {
+		return "", fmt.Errorf("blockId is required: %w", err)
+	}
+	view, err := c.noteApp(blockID)
+	if err != nil {
+		return "", err
+	}
+
+	// The message is rendered from the rows the arguments pin. Anything that
+	// moved fails here, before the person is asked.
+	hash, _ := args["contentHash"].(string)
+	byID := map[uint]*appGrantJSON{}
+	for i := range view.Grants {
+		byID[view.Grants[i].ID] = &view.Grants[i]
+	}
+	hashMoved := hash != view.DraftContentHash
+	var moved []map[string]any
+	var chosen []*appGrantJSON
+	for _, ref := range grantRefs(args["grants"]) {
+		g, ok := byID[ref.id]
+		if !ok {
+			moved = append(moved, map[string]any{"id": ref.id, "version": 0, "was": ref.version})
+			continue
+		}
+		if g.Version != ref.version {
+			moved = append(moved, map[string]any{"id": ref.id, "version": g.Version, "was": ref.version})
+			continue
+		}
+		chosen = append(chosen, g)
+	}
+	if hashMoved || len(moved) > 0 {
+		return "", staleError(view, moved)
+	}
+
+	share, _ := args["share"].(bool)
+	ack, _ := args["acknowledgeCheck"].(string)
+
+	// Line one: the accessibility check, so a client that shows only the start
+	// of the message still shows it.
+	var head []string
+	checkLine, refuse := checkLineFor(view, ack)
+	if refuse != "" {
+		return "", fmt.Errorf("409 a11y_problems: %s", refuse)
+	}
+	head = append(head, checkLine)
+
+	// Then every grant's one-line summary.
+	if len(chosen) == 0 {
+		head = append(head, "No data access is being enabled: visitors get the page's code and nothing it can read or write.")
+	} else {
+		head = append(head, fmt.Sprintf("Approving turns on %d %s for anyone who opens the share link:", len(chosen), plural(len(chosen), "grant", "grants")))
+		for _, g := range chosen {
+			head = append(head, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+		}
+	}
+
+	if share && view.ApprovingTakesOverShare {
+		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, so approvals made by %s stop applying to them.", view.SharerName, view.SharerName))
+	} else if view.ApprovingTakesOverShare {
+		head = append(head, fmt.Sprintf("The note is shared by %s, so these approvals only go live under your own share. Call again with share set to true to take it over.", view.SharerName))
+	}
+	if share {
+		head = append(head, c.sharingSentence(view))
+	}
+
+	head = append(head, "You are publishing this code. It sees everything visitors type into it.")
+	head = append(head, c.codeLine(view))
+	for i, f := range view.Lint.Warnings {
+		if i == maxLintWarningsShown {
+			head = append(head, fmt.Sprintf("... and %d more lint warnings", len(view.Lint.Warnings)-i))
+			break
+		}
+		head = append(head, "Lint warning: "+clipRunes(oneLineText(findingText(f)), 160))
+	}
+	head = append(head, "Review the code in full on the note page: "+c.absoluteURL(view.ApproveURL))
+
+	// Last, the details of each grant, as many as fit under the cap.
+	var detail []string
+	for _, g := range chosen {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s:", g.Name)
+		lines := g.Summary.Lines
+		for i := 1; i < len(lines); i++ {
+			b.WriteString("\n  " + oneLineText(lines[i].Text))
+		}
+		if g.Summary.MRQL != "" {
+			b.WriteString("\n  Query:\n    " + strings.ReplaceAll(g.Summary.MRQL, "\n", "\n    "))
+		}
+		if b.Len() > len(g.Name)+1 {
+			detail = append(detail, b.String())
+		}
+	}
+	return assembleMessage(head, detail), nil
+}
+
+// checkLineFor is the first line of an enable message. refuse is non-empty when
+// the draft's stored check has structural findings and the caller did not
+// acknowledge them: the route would answer 409, so nobody is asked.
+func checkLineFor(view *appViewJSON, ack string) (line, refuse string) {
+	if view.Check == nil {
+		return "This code has not been run in a browser yet, so it has not been checked for accessibility problems.", ""
+	}
+	var structural, other []appFindingJSON
+	for _, f := range view.Check.Findings {
+		if f.Kind == "structural" {
+			structural = append(structural, f)
+		} else {
+			other = append(other, f)
+		}
+	}
+	if len(structural) == 0 {
+		if len(other) > 0 {
+			return fmt.Sprintf("The draft preview reported no structural accessibility problems and %d contrast %s (advisory).",
+				len(other), plural(len(other), "warning", "warnings")), ""
+		}
+		return "The draft preview reported no accessibility problems.", ""
+	}
+	var parts []string
+	for i, f := range structural {
+		if i == maxCheckFindingsShown {
+			parts = append(parts, fmt.Sprintf("and %d more", len(structural)-i))
+			break
+		}
+		parts = append(parts, clipRunes(oneLineText(findingText(f)), 160))
+	}
+	listed := strings.Join(parts, "; ")
+	if ack != "problems" {
+		return "", fmt.Sprintf("the draft preview reported %d accessibility %s: %s. Fix them with update_app, or pass acknowledgeCheck \"problems\" if the user asks to publish anyway.",
+			len(structural), plural(len(structural), "problem", "problems"), listed)
+	}
+	return fmt.Sprintf("This app has %d accessibility %s: %s. Approving publishes it anyway.",
+		len(structural), plural(len(structural), "problem", "problems"), listed), ""
+}
+
+func findingText(f appFindingJSON) string {
+	msg := f.Message
+	if msg == "" {
+		msg = f.Rule
+	}
+	if f.Line > 0 {
+		return fmt.Sprintf("%s (line %d)", msg, f.Line)
+	}
+	return msg
+}
+
+// sharingSentence says what sharing the note puts in front of visitors.
+func (c *caller) sharingSentence(view *appViewJSON) string {
+	s := "Sharing also makes this app available to anyone who has the note's share link."
+	facts, err := c.noteFacts(view.NoteID)
+	if err != nil {
+		return s + " The rest of the note is not shared while it has an app."
+	}
+	return s + fmt.Sprintf(" The description, %d other %s and %d %s are not shared while this note has an app.",
+		facts.otherBlocks, plural(facts.otherBlocks, "block", "blocks"), facts.files, plural(facts.files, "file", "files"))
+}
+
+// codeLine is the short hash and size of the code being published, with how it
+// differs from what visitors run now.
+func (c *caller) codeLine(view *appViewJSON) string {
+	short := view.DraftContentHash
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	s := fmt.Sprintf("Code: %s, %d bytes. ", short, len(view.HTML))
+	if view.Published == nil {
+		return s + "Nothing is published yet, so this is the first version visitors would run."
+	}
+	if view.DraftContentHash == view.PublishedContentHash {
+		return s + "It is the version visitors already run."
+	}
+	added, removed := lineDelta(view.Published.HTML, view.HTML)
+	return s + fmt.Sprintf("Against the version visitors run now: about %d lines added and %d removed.", added, removed)
+}
+
+// lineDelta counts the lines of next that are not in prev and the reverse, as
+// multisets. It is a cheap measure of how much changed, not a diff.
+func lineDelta(prev, next string) (added, removed int) {
+	count := map[string]int{}
+	for _, l := range strings.Split(prev, "\n") {
+		count[l]++
+	}
+	for _, l := range strings.Split(next, "\n") {
+		if count[l] > 0 {
+			count[l]--
+		} else {
+			added++
+		}
+	}
+	for _, n := range count {
+		removed += n
+	}
+	return added, removed
+}
+
+// oneLineText flattens whitespace so a value can never start a new line of
+// the confirmation.
+func oneLineText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// assembleMessage joins the sections that must come first with as much detail
+// as fits under confirmMessageCap. The head is never cut unless it alone is too
+// long, in which case the whole message is clipped at a rune boundary.
+func assembleMessage(head, detail []string) string {
+	msg := strings.Join(head, "\n")
+	if len(detail) > 0 {
+		shown := 0
+		const header = "\n\nWhat each grant allows:"
+		const tail = "\n(more detail is on the note page)"
+		out := msg + header
+		for _, d := range detail {
+			next := out + "\n" + d
+			if len(next)+len(tail) > confirmMessageCap {
+				break
+			}
+			out = next
+			shown++
+		}
+		if shown < len(detail) {
+			out += tail
+		}
+		msg = out
+	}
+	if len(msg) > confirmMessageCap {
+		cut := confirmMessageCap - 3
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "..."
+	}
+	return msg
+}
+
+// ---- resumeNoteApp ---------------------------------------------------------
+
+func resumeNoteAppMessage(_ context.Context, c *caller, _ *Operation, args map[string]any) (string, error) {
+	blockID, err := oneID(args["blockId"])
+	if err != nil {
+		return "", fmt.Errorf("blockId is required: %w", err)
+	}
+	view, err := c.noteApp(blockID)
+	if err != nil {
+		return "", err
+	}
+	var live []string
+	for _, g := range view.Grants {
+		if g.State == "enabled" && g.ApprovedForPublished {
+			live = append(live, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+		}
+	}
+	var head []string
+	if !view.Paused {
+		head = append(head, "This app is not paused, so resuming changes nothing.")
+	} else {
+		head = append(head, "Resuming gives visitors back exactly what was approved before the pause, nothing more.")
+	}
+	if len(live) == 0 {
+		head = append(head, "Visitors regain the page only: no grant is enabled.")
+	} else {
+		head = append(head, fmt.Sprintf("Visitors regain %d %s:", len(live), plural(len(live), "grant", "grants")))
+		head = append(head, live...)
+	}
+	if !view.Shared {
+		head = append(head, "The note is not shared, so nobody can reach the app until it is.")
+	}
+	return assembleMessage(head, nil), nil
+}
+
+// ---- rotateNoteShare -------------------------------------------------------
+
+func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map[string]any) (string, error) {
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return "", fmt.Errorf("noteId is required: %w", err)
+	}
+	head := []string{
+		"Rotating replaces this note's share link. The old link stops working at once: anyone who has it, or a page that links to it, loses access.",
+		fmt.Sprintf("Note #%s %s", noteID, c.nameOf("getNote", noteID)),
+	}
+	// Rotating makes the caller the sharer, which matters when the note has an
+	// app whose visitors act as the sharer.
+	if blocks, err := c.noteBlocks(noteID); err == nil {
+		for _, b := range blocks {
+			if b.Type != "app" {
+				continue
+			}
+			view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10))
+			if err == nil && view.ApprovingTakesOverShare {
+				head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s).", view.SharerName))
+			}
+			break
+		}
+	}
+	return assembleMessage(head, nil), nil
+}
+
+// ---- shareNote -------------------------------------------------------------
+
+func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return "", nil // the route reports the missing argument
+	}
+	facts, err := c.noteFacts(uintArg(json.Number(noteID)))
+	if err != nil || facts.shared {
+		// Sharing a shared note returns its existing link and changes nothing.
+		return "", nil
+	}
+	blocks, err := c.noteBlocks(noteID)
+	if err != nil {
+		return "", nil
+	}
+	var live []string
+	for _, b := range blocks {
+		if b.Type != "app" {
+			continue
+		}
+		view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10))
+		if err != nil {
+			return "", err
+		}
+		for _, g := range view.Grants {
+			if g.State != "enabled" || !g.ApprovedForPublished {
+				continue
+			}
+			// With sign-in on, a grant serves only while its approver is the
+			// sharer, and the person confirming becomes the sharer.
+			if view.ActingUserID != nil && (g.ApprovedByUserID == nil || *g.ApprovedByUserID != *view.ActingUserID) {
+				continue
+			}
+			live = append(live, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+		}
+	}
+	if len(live) == 0 {
+		return "", nil
+	}
+	head := append([]string{"Sharing also makes these app grants live:"}, live...)
+	return assembleMessage(head, nil) + "\n\n" + c.preview(op, args), nil
+}
+
+// ---- deleteBlock / deleteBlockPost -----------------------------------------
+
+func deleteAppBlockMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	blockID, err := oneID(args["id"])
+	if err != nil {
+		return "", nil
+	}
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return "", nil
+	}
+	blocks, err := c.noteBlocks(noteID)
+	if err != nil {
+		return "", nil
+	}
+	apps, isApp := 0, false
+	for _, b := range blocks {
+		if b.Type != "app" {
+			continue
+		}
+		apps++
+		if strconv.FormatUint(uint64(b.ID), 10) == blockID {
+			isApp = true
+		}
+	}
+	if !isApp || apps != 1 {
+		return "", nil
+	}
+	facts, err := c.noteFacts(uintArg(json.Number(noteID)))
+	if err != nil || !facts.shared {
+		return "", nil
+	}
+	line := fmt.Sprintf("Deleting this app makes the share page show the rest of this note again: the description, %d blocks and %d files.",
+		len(blocks)-1, facts.files)
+	return line + "\n\n" + c.preview(op, args), nil
+}
+
+// ---- note facts ------------------------------------------------------------
+
+type noteBlockJSON struct {
+	ID   uint   `json:"id"`
+	Type string `json:"type"`
+}
+
+func (c *caller) noteBlocks(noteID string) ([]noteBlockJSON, error) {
+	var blocks []noteBlockJSON
+	if err := c.readJSON("getBlocksForNote", map[string]any{"noteId": json.Number(noteID)}, &blocks); err != nil {
+		return nil, err
+	}
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i].ID < blocks[j].ID })
+	return blocks, nil
+}
+
+type noteFactsJSON struct {
+	shared      bool
+	otherBlocks int
+	files       int
+}
+
+// noteFacts reads, as the caller, whether the note is shared and what else it
+// holds besides its app blocks.
+func (c *caller) noteFacts(noteID uint) (*noteFactsJSON, error) {
+	id := strconv.FormatUint(uint64(noteID), 10)
+	var note struct {
+		HasShare  bool  `json:"hasShare"`
+		Resources []any `json:"Resources"`
+	}
+	if err := c.readJSON("getNote", map[string]any{"id": json.Number(id)}, &note); err != nil {
+		return nil, err
+	}
+	blocks, err := c.noteBlocks(id)
+	if err != nil {
+		return nil, err
+	}
+	f := &noteFactsJSON{shared: note.HasShare, files: len(note.Resources)}
+	for _, b := range blocks {
+		if b.Type != "app" {
+			f.otherBlocks++
+		}
+	}
+	return f, nil
+}
+
+// clipRunes cuts s to at most n runes, with an ellipsis when it cut.
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "…"
+}

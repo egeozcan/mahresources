@@ -363,6 +363,13 @@ type NoteAppView struct {
 	Health                    *NoteAppHealthView `json:"health"`
 	ApproveURL                string             `json:"approveUrl"`
 	NextSteps                 []string           `json:"nextSteps"`
+	// ActingUserID is the account the caller's approvals are recorded under;
+	// absent with sign-in off. SharerName and ApprovingTakesOverShare say who
+	// visitors act as now and whether approving with share would change it, so a
+	// confirmation can state the takeover without a second read.
+	ActingUserID            *uint  `json:"actingUserId,omitempty"`
+	SharerName              string `json:"sharerName,omitempty"`
+	ApprovingTakesOverShare bool   `json:"approvingTakesOverShare"`
 	// Published is the published code, only with include=diff.
 	Published *NoteAppContentView `json:"published,omitempty"`
 }
@@ -426,6 +433,19 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 		}
 	}
 	v.DraftDiffersFromPublished = v.PublishedContentHash != v.DraftContentHash
+	if acting := ctx.noteAppActingUser(); acting != nil {
+		v.ActingUserID = acting
+		if snap.ShareToken != nil && (snap.SharedBy == nil || *snap.SharedBy != *acting) {
+			v.ApprovingTakesOverShare = true
+			v.SharerName = "someone else"
+			if snap.SharedBy != nil {
+				var u models.User
+				if res := ctx.unscopedDB().Select("id, username").Where("id = ?", *snap.SharedBy).Limit(1).Find(&u); res.Error == nil && res.RowsAffected > 0 {
+					v.SharerName = u.Username
+				}
+			}
+		}
+	}
 
 	grants := make([]AppGrant, 0, len(snap.Grants))
 	for _, g := range snap.Grants {

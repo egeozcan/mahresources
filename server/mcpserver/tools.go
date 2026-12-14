@@ -110,7 +110,7 @@ func (c *caller) run(ctx context.Context, req *mcp.CallToolRequest, toolName str
 
 // runOp is run that also reports whether the operation was dispatched. A
 // confirmation request, a refusal and a declined confirmation report false.
-func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName string, op *Operation, args map[string]any) (*mcp.CallToolResult, bool) {
+func (c *caller) runOp(ctx context.Context, req *mcp.CallToolRequest, toolName string, op *Operation, args map[string]any) (*mcp.CallToolResult, bool) {
 	if op.Safety == Excluded {
 		return toolError(fmt.Sprintf("%s is not available over MCP", op.ID)), false
 	}
@@ -171,7 +171,21 @@ func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName str
 		return c.execute(parent, op, args), true
 	}
 
-	preview := c.preview(op, args)
+	// An operation's hook builds the message from the state its arguments pin,
+	// and that text replaces the generic preview everywhere it is shown: in
+	// the elicitation and in the refusal to a client that cannot confirm. A
+	// hook error fails the call before anything is asked.
+	preview := ""
+	if hook := confirmMessageHooks[op.ID]; hook != nil {
+		msg, err := hook(ctx, c, op, args)
+		if err != nil {
+			return toolError(err.Error()), false
+		}
+		preview = msg
+	}
+	if preview == "" {
+		preview = c.preview(op, args)
+	}
 	if !canConfirm(req) {
 		return toolError(preview + "\n\nThis action needs a confirmation this client cannot show, so it was refused and nothing was changed. " +
 			"Use an MCP client that supports elicitation (protocol " + protocolStateless + "), the `mr mcp` bridge, or the REST API."), false

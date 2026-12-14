@@ -1,0 +1,472 @@
+package api_tests
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"mahresources/application_context"
+	"mahresources/models"
+)
+
+// The per-operation confirmation message (docs/plans/2026-12-14-note-apps.md,
+// "Agent surface (MCP)", "The hook's interface"): what a person is asked before
+// a note app goes live, built by the server from the rows the arguments pin.
+
+const (
+	uncheckedLine = "This code has not been run in a browser yet, so it has not been checked for accessibility problems."
+	staleSentence = "The app changed after you prepared this approval. Call get_app, review the changes, and approve the current versions."
+)
+
+type confirmEnv struct {
+	t   *testing.T
+	env *mcpEnv
+	oe  *ownerEnv
+}
+
+func newConfirmEnv(t *testing.T) *confirmEnv {
+	t.Helper()
+	// Sharing needs a configured share server; nothing listens on the port.
+	env := newMCPEnvOn(t, func(t *testing.T, mutate func(*application_context.MahresourcesConfig)) *TestContext {
+		setup := setupTestEnvWithConfig
+		if ownerEnvSetup != nil { // the Postgres wrappers
+			setup = ownerEnvSetup
+		}
+		return setup(t, func(c *application_context.MahresourcesConfig) {
+			c.SharePort = "18391"
+			c.ShareBindAddress = "127.0.0.1"
+			mutate(c)
+		})
+	}, true)
+	env.tc.AppCtx.MarkShareServerListening()
+	return &confirmEnv{t: t, env: env, oe: &ownerEnv{t: t, tc: env.tc, bearer: env.bearer}}
+}
+
+func (ce *confirmEnv) app() *ownerApp {
+	return ce.oe.createApp(ownerBearer, ownerHTML, true)
+}
+
+func enableCall(app *ownerApp, extra map[string]any) map[string]any {
+	a := map[string]any{
+		"blockId": app.blockID, "contentHash": app.hash,
+		"grants": []any{map[string]any{"id": app.grantID, "version": app.grantVersion}},
+	}
+	for k, v := range extra {
+		a[k] = v
+	}
+	return map[string]any{"operationId": "enableNoteAppGrants", "arguments": a}
+}
+
+func (ce *confirmEnv) viewOf(app *ownerApp) map[string]any {
+	ce.t.Helper()
+	w := ce.oe.req(ownerBearer, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), "")
+	require.Equal(ce.t, http.StatusOK, w.Code, w.Body.String())
+	return decodeOwnerJSON(ce.t, w)
+}
+
+func (ce *confirmEnv) grantState(id uint) string {
+	var row models.NoteAppGrant
+	require.NoError(ce.t, ce.env.tc.DB.First(&row, id).Error)
+	return row.State
+}
+
+func (ce *confirmEnv) published(blockID uint) int64 {
+	var n int64
+	ce.env.tc.DB.Model(&models.NoteAppPublished{}).Where("block_id = ?", blockID).Count(&n)
+	return n
+}
+
+func (ce *confirmEnv) shared(noteID uint) bool {
+	var note models.Note
+	require.NoError(ce.t, ce.env.tc.DB.First(&note, noteID).Error)
+	return note.ShareToken != nil
+}
+
+func (ce *confirmEnv) recordCheck(app *ownerApp, findings string) {
+	ce.t.Helper()
+	require.NoError(ce.t, application_context.UpsertNoteAppCheck(ce.env.tc.DB, app.blockID, app.hash, json.RawMessage(findings)))
+}
+
+func TestMCPNoteAppConfirm_EnableMessageOrderAndEffect(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, cs, "call_operation", enableCall(app, map[string]any{"share": true}))
+	require.False(t, res.IsError, resultText(res))
+	require.Len(t, seen, 1)
+	msg := seen[0]
+
+	assert.True(t, strings.HasPrefix(msg, uncheckedLine), msg)
+	iCheck := strings.Index(msg, uncheckedLine)
+	iGrant := strings.Index(msg, first)
+	iShare := strings.Index(msg, "Sharing also makes")
+	iPublish := strings.Index(msg, "You are publishing this code. It sees everything visitors type into it.")
+	require.True(t, iGrant > 0 && iShare > 0 && iPublish > 0, msg)
+	assert.True(t, iCheck < iGrant && iGrant < iShare && iShare < iPublish, msg)
+	assert.LessOrEqual(t, len(msg), 8<<10)
+
+	// The confirmed call really enabled it: the human-confirmed flag survived.
+	assert.Equal(t, models.NoteAppGrantEnabled, ce.grantState(app.grantID))
+	assert.EqualValues(t, 1, ce.published(app.blockID))
+	assert.True(t, ce.shared(app.noteID))
+}
+
+func TestMCPNoteAppConfirm_CheckLine(t *testing.T) {
+	cases := []struct {
+		name     string
+		findings string
+		extra    map[string]any
+		prefix   string
+		refused  string
+	}{
+		{name: "no problems", findings: `[]`, prefix: "The draft preview reported no accessibility problems."},
+		{name: "contrast only does not block", findings: `[{"rule":"color-contrast","kind":"contrast"}]`,
+			prefix: "The draft preview reported no structural accessibility problems"},
+		{name: "structural problems need the acknowledgement", findings: `[{"rule":"button-name","kind":"structural","message":"A button has no name","line":3}]`,
+			refused: "a11y_problems"},
+		{name: "acknowledged problems lead the message", findings: `[{"rule":"button-name","kind":"structural","message":"A button has no name","line":3},{"rule":"label","kind":"structural","message":"An input has no label"}]`,
+			extra:  map[string]any{"acknowledgeCheck": "problems"},
+			prefix: "This app has 2 accessibility problems: "},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ce := newConfirmEnv(t)
+			app := ce.app()
+			ce.recordCheck(app, c.findings)
+			var seen []string
+			cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+			res := callTool(t, cs, "call_operation", enableCall(app, c.extra))
+			if c.refused != "" {
+				require.True(t, res.IsError, resultText(res))
+				assert.Contains(t, resultText(res), c.refused)
+				assert.Empty(t, seen, "the person must not be asked about a call that will be refused")
+				return
+			}
+			require.Len(t, seen, 1)
+			assert.True(t, strings.HasPrefix(seen[0], c.prefix), seen[0])
+			if c.name == "acknowledged problems lead the message" {
+				assert.Contains(t, seen[0], "A button has no name")
+				assert.Contains(t, seen[0], "Approving publishes it anyway.")
+			}
+		})
+	}
+}
+
+func TestMCPNoteAppConfirm_TwentyGrantsFitTheFirstThreeKiBAndTheCap(t *testing.T) {
+	ce := newConfirmEnv(t)
+	group := ce.env.tc.CreateDummyGroup("Many")
+	var grants []string
+	for i := 0; i < 20; i++ {
+		label := fmt.Sprintf("Grant number %02d %s", i, strings.Repeat("long label ", 16))
+		grants = append(grants, fmt.Sprintf(`{"name":"g%02d","kind":"collection","label":%q,"config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
+			`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80}]}}`, i, label, group.ID))
+	}
+	// A large app: the message must stay under the cap whatever the code's size.
+	bigHTML := ownerHTML + strings.Repeat("<p>filler line of the large app</p>\n", 12000)
+	body := fmt.Sprintf(`{"name":"Many","title":"Many","html":%q,"grants":[%s]}`, bigHTML, strings.Join(grants, ","))
+	w := ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app", body)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String()[:min(400, w.Body.Len())])
+	m := decodeOwnerJSON(t, w)
+	blockID := uint(m["blockId"].(float64))
+
+	var refs []any
+	for _, g := range m["grants"].([]any) {
+		gm := g.(map[string]any)
+		refs = append(refs, map[string]any{"id": gm["id"], "version": gm["version"]})
+	}
+	view := ce.viewOf(&ownerApp{blockID: blockID})
+	var firstLines []string
+	for _, g := range view["grants"].([]any) {
+		firstLines = append(firstLines, g.(map[string]any)["summary"].(map[string]any)["firstLine"].(string))
+	}
+	require.Len(t, firstLines, 20)
+
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	args := map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{
+		"blockId": blockID, "contentHash": m["contentHash"], "grants": refs,
+	}}
+	callTool(t, cs, "call_operation", args)
+	require.Len(t, seen, 1)
+	msg := seen[0]
+	assert.LessOrEqual(t, len(msg), 8<<10)
+	head := msg[:min(3<<10, len(msg))]
+	assert.Contains(t, head, uncheckedLine)
+	for _, fl := range firstLines {
+		assert.LessOrEqual(t, len([]rune(fl)), 120)
+		assert.Contains(t, head, fl)
+	}
+}
+
+func TestMCPNoteAppConfirm_StaleStateFailsBeforeAnyElicitation(t *testing.T) {
+	t.Run("the code changed after get_app", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		app := ce.app()
+		w := ce.oe.req(ownerBearer, http.MethodPut, "/v1/note/app/content", fmt.Sprintf(`{"blockId":%d,"title":"Changed"}`, app.blockID))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		now := decodeOwnerJSON(t, w)["contentHash"].(string)
+
+		var seen []string
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+		res := callTool(t, cs, "call_operation", enableCall(app, nil))
+		require.True(t, res.IsError, resultText(res))
+		assert.Empty(t, seen)
+		text := resultText(res)
+		assert.Contains(t, text, staleSentence)
+		assert.Contains(t, text, `"error":"stale"`)
+		assert.Contains(t, text, now, "the error names the current hash")
+		assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+		assert.Zero(t, ce.published(app.blockID))
+	})
+	t.Run("a grant moved after get_app", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		app := ce.app()
+		view := ce.viewOf(app)
+		g := view["grants"].([]any)[0].(map[string]any)
+		raw, _ := json.Marshal(g["config"])
+		put := fmt.Sprintf(`{"blockId":%d,"grants":[{"name":"rsvps","kind":"collection","label":"RSVPs, renamed","config":%s}],"expectedVersions":{"rsvps":%d}}`,
+			app.blockID, raw, app.grantVersion)
+		require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPut, "/v1/note/app/grants", put).Code)
+
+		var seen []string
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+		res := callTool(t, cs, "call_operation", enableCall(app, nil))
+		require.True(t, res.IsError, resultText(res))
+		assert.Empty(t, seen)
+		text := resultText(res)
+		assert.Contains(t, text, staleSentence)
+		assert.Contains(t, text, fmt.Sprintf(`"was":%d`, app.grantVersion))
+		assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+	})
+	t.Run("an unknown block", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		var seen []string
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+		res := callTool(t, cs, "call_operation", map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{
+			"blockId": 99999, "contentHash": strings.Repeat("a", 64), "grants": []any{},
+		}})
+		assert.True(t, res.IsError)
+		assert.Empty(t, seen)
+	})
+}
+
+func TestMCPNoteAppConfirm_AnswerIsBoundToTheArguments(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, manual: true})
+	state := challengeFor(t, cs, "call_operation", enableCall(app, nil))
+
+	for name, args := range map[string]map[string]any{
+		"share added":      enableCall(app, map[string]any{"share": true}),
+		"another version":  enableCall(&ownerApp{blockID: app.blockID, hash: app.hash, grantID: app.grantID, grantVersion: app.grantVersion + 1}, nil),
+		"another hash":     enableCall(&ownerApp{blockID: app.blockID, hash: strings.Repeat("b", 64), grantID: app.grantID, grantVersion: app.grantVersion}, nil),
+		"another grant id": enableCall(&ownerApp{blockID: app.blockID, hash: app.hash, grantID: app.grantID + 1, grantVersion: app.grantVersion}, nil),
+		"a11y ack added":   enableCall(app, map[string]any{"acknowledgeCheck": "problems"}),
+	} {
+		res := retry(t, cs, "call_operation", args, state)
+		assert.True(t, res.IsError, name)
+		assert.Contains(t, resultText(res), "different caller, operation or arguments", name)
+	}
+	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+	assert.Zero(t, ce.published(app.blockID))
+
+	// The genuine retry still works once.
+	res := retry(t, cs, "call_operation", enableCall(app, nil), state)
+	require.False(t, res.IsError, resultText(res))
+	assert.Equal(t, models.NoteAppGrantEnabled, ce.grantState(app.grantID))
+}
+
+func TestMCPNoteAppConfirm_DeclineAndCancelChangeNothing(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	for _, action := range []string{"decline", "cancel"} {
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: action}})
+		res := callTool(t, cs, "call_operation", enableCall(app, map[string]any{"share": true}))
+		assert.False(t, res.IsError, action)
+		assert.Contains(t, resultText(res), "nothing was changed", action)
+	}
+	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+	assert.Zero(t, ce.published(app.blockID))
+	assert.False(t, ce.shared(app.noteID))
+}
+
+func TestMCPNoteAppConfirm_RefusalShowsTheSameText(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	var seen []string
+	elicits := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, elicits, "call_operation", enableCall(app, nil))
+	require.Len(t, seen, 1)
+
+	for name, o := range map[string]clientOpts{
+		"no elicitation":             {bearer: ce.env.bearer},
+		"elicits on an old protocol": {bearer: ce.env.bearer, answer: accept, protocol: mcpLegacy},
+	} {
+		cs := ce.env.connect(t, o)
+		res := callTool(t, cs, "call_operation", enableCall(app, nil))
+		require.True(t, res.IsError, name)
+		text := resultText(res)
+		assert.True(t, strings.HasPrefix(text, seen[0]), "%s: the refusal starts with the hook's text:\n%s", name, text)
+		assert.Contains(t, text, "cannot show")
+	}
+	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+}
+
+func TestMCPNoteAppConfirm_StrictModeRefusesWithTheApproveURL(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	require.NoError(t, ce.env.tc.AppCtx.Settings().Set(application_context.KeyNoteAppsBrowserApproval, "1", "test", "test"))
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, cs, "call_operation", enableCall(app, nil))
+	require.True(t, res.IsError, resultText(res))
+	assert.Contains(t, resultText(res), fmt.Sprintf("appApprove=%d", app.blockID))
+	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+}
+
+func TestMCPNoteAppConfirm_TakeoverIsStated(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	admin, err := ce.env.tc.AppCtx.GetUserByUsername("admin")
+	require.NoError(t, err)
+	editor, err := ce.env.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "second-editor", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	raw, _, err := ce.env.tc.AppCtx.CreateApiToken(editor.ID, "t", nil)
+	require.NoError(t, err)
+	// The admin is the current sharer.
+	tok := strings.Repeat("s", 32)
+	require.NoError(t, ce.env.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).
+		Updates(map[string]any{"share_token": tok, "share_created_by_user_id": admin.ID}).Error)
+
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: "Bearer " + raw, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, cs, "call_operation", enableCall(app, map[string]any{"share": true}))
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Visitors will act as you (currently admin)")
+
+	// The sharer approving their own app gets no takeover sentence.
+	seen = nil
+	own := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, own, "call_operation", enableCall(app, map[string]any{"share": true}))
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Visitors will act as you")
+}
+
+func TestMCPNoteAppConfirm_ResumeAndRotateAndShare(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	var seen []string
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+
+	// shareNote with nothing live to expose: the generic preview, no app sentence.
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "shareNote", "arguments": map[string]any{"noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Sharing also makes")
+
+	// Approve without sharing, then share: the separate share names what goes live.
+	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
+	require.False(t, res.IsError, resultText(res))
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "shareNote", "arguments": map[string]any{"noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.True(t, strings.HasPrefix(seen[0], "Sharing also makes these app grants live:"), seen[0])
+	assert.Contains(t, seen[0], first)
+	assert.False(t, ce.shared(app.noteID))
+
+	// Share, then rotate: the old link's death is stated and the decline keeps it.
+	shareRes := callTool(t, accepting, "call_operation", map[string]any{"operationId": "shareNote", "arguments": map[string]any{"noteId": app.noteID}})
+	require.False(t, shareRes.IsError, resultText(shareRes))
+	var note models.Note
+	require.NoError(t, ce.env.tc.DB.First(&note, app.noteID).Error)
+	require.NotNil(t, note.ShareToken)
+	old := *note.ShareToken
+
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "rotateNoteShare", "arguments": map[string]any{"noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "The old link stops working")
+	require.NoError(t, ce.env.tc.DB.First(&note, app.noteID).Error)
+	assert.Equal(t, old, *note.ShareToken)
+	rot := callTool(t, accepting, "call_operation", map[string]any{"operationId": "rotateNoteShare", "arguments": map[string]any{"noteId": app.noteID}})
+	require.False(t, rot.IsError, resultText(rot))
+	require.NoError(t, ce.env.tc.DB.First(&note, app.noteID).Error)
+	assert.NotEqual(t, old, *note.ShareToken)
+
+	// Pause, then resume: the message says what visitors regain.
+	require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app/pause", fmt.Sprintf(`{"blockId":%d}`, app.blockID)).Code)
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "resumeNoteApp", "arguments": map[string]any{"blockId": app.blockID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Visitors regain")
+	assert.Contains(t, seen[0], first)
+	assert.True(t, ce.viewOf(app)["paused"].(bool))
+	resume := callTool(t, accepting, "call_operation", map[string]any{"operationId": "resumeNoteApp", "arguments": map[string]any{"blockId": app.blockID}})
+	require.False(t, resume.IsError, resultText(resume))
+	assert.False(t, ce.viewOf(app)["paused"].(bool))
+}
+
+func TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	tc := ce.env.tc
+	tc.CreateDummyBlock(app.noteID, "text", `{"text":"one"}`, "b")
+	tc.CreateDummyBlock(app.noteID, "text", `{"text":"two"}`, "c")
+	res := tc.CreateDummyResource(t, "file.bin")
+	var note models.Note
+	require.NoError(t, tc.DB.First(&note, app.noteID).Error)
+	require.NoError(t, tc.DB.Model(&note).Association("Resources").Append(res))
+
+	args := func(op string) map[string]any {
+		return map[string]any{"operationId": op, "arguments": map[string]any{"id": app.blockID, "noteId": app.noteID}}
+	}
+	line := "Deleting this app makes the share page show the rest of this note again: the description, 2 blocks and 1 files."
+	var seen []string
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+
+	// Not shared: nothing to announce.
+	callTool(t, declining, "call_operation", args("deleteBlock"))
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Deleting this app")
+
+	require.NoError(t, tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("share_token", strings.Repeat("t", 32)).Error)
+	seen = nil
+	callTool(t, declining, "call_operation", args("deleteBlock"))
+	callTool(t, declining, "call_operation", args("deleteBlockPost"))
+	require.Len(t, seen, 2)
+	for _, m := range seen {
+		assert.True(t, strings.HasPrefix(m, line), m)
+	}
+	// Both delete operations carry the same line first.
+	assert.Equal(t, strings.SplitN(seen[0], "\n", 2)[0], strings.SplitN(seen[1], "\n", 2)[0])
+	var n int64
+	tc.DB.Model(&models.NoteBlock{}).Where("id = ?", app.blockID).Count(&n)
+	assert.EqualValues(t, 1, n, "a declined delete removes nothing")
+
+	// A second app block means the share page keeps its apps-only view: no line.
+	second := ce.oe.createAppOn(app.noteID)
+	_ = second
+	seen = nil
+	callTool(t, declining, "call_operation", args("deleteBlock"))
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Deleting this app")
+}
+
+// createAppOn adds a second app block, with no grants, to an existing note.
+func (e *ownerEnv) createAppOn(noteID uint) uint {
+	e.t.Helper()
+	body := fmt.Sprintf(`{"noteId":%d,"title":"Second","html":%q,"grants":[]}`, noteID, ownerHTML)
+	w := e.req(ownerBearer, http.MethodPost, "/v1/note/app", body)
+	require.Equal(e.t, http.StatusCreated, w.Code, w.Body.String())
+	return uint(decodeOwnerJSON(e.t, w)["blockId"].(float64))
+}
