@@ -194,6 +194,10 @@ type translateContext struct {
 	tableName  string
 	// visibleRoot is TranslateOptions.VisibleRootID.
 	visibleRoot uint
+	// opts are the options the context was built with. A PERCENT denominator
+	// or a COUNT_IF subquery builds a fresh context and applies the same scope
+	// with them.
+	opts TranslateOptions
 
 	// SIMILAR TO state (package 3). similarTarget is the single SimilarToExpr
 	// in the WHERE clause when exactly one exists — the validator guarantees
@@ -221,6 +225,7 @@ func newTranslateContext(db *gorm.DB, entityType EntityType, q *Query, opts Tran
 		entityType:          entityType,
 		tableName:           entityTableName(entityType),
 		visibleRoot:         opts.VisibleRootID,
+		opts:                opts,
 		similarityThreshold: resolveSimilarityThreshold(opts),
 		aHashThreshold:      opts.AHashThreshold,
 		similarTarget:       findSimilarTarget(q.Where),

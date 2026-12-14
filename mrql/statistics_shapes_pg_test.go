@@ -1,0 +1,35 @@
+//go:build postgres
+
+package mrql
+
+import (
+	"testing"
+
+	"gorm.io/gorm"
+)
+
+// setupPostgresStatsDB is setupPostgresTestDB with meta as jsonb, the column
+// type production uses (the shared harness declares plain json, which keeps the
+// original number text instead of normalizing it).
+func setupPostgresStatsDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db := setupPostgresTestDB(t)
+	for _, table := range []string{"resources", "notes", "groups"} {
+		if err := db.Exec(`ALTER TABLE ` + table + ` ALTER COLUMN meta TYPE jsonb USING meta::jsonb`).Error; err != nil {
+			t.Fatalf("meta to jsonb on %s: %v", table, err)
+		}
+	}
+	return db
+}
+
+func TestStatisticsShapes_PG(t *testing.T) {
+	for name, fn := range map[string]func(*testing.T, *gorm.DB){
+		"percent denominator and .count key under scope": runShapePercentCountKeyScoped,
+		"count key groups by ordinal":                    runShapeCountKeyGroupsByOrdinal,
+		"count inside aggregates":                        runShapeCountInsideAggregate,
+		"numeric meta rule table":                        runShapeNumericMetaRule,
+		"numeric meta rule fuzz":                         runShapeNumericMetaRuleFuzz,
+	} {
+		t.Run(name, func(t *testing.T) { fn(t, setupPostgresStatsDB(t)) })
+	}
+}
