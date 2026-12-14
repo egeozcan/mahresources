@@ -2,67 +2,9 @@
 
 {% block body %}
     {% include "/partials/savedSQLWarning.tpl" %}
-    <div x-data="{
-            resultTable: document.createElement('div'),
-            error: null,
-            updated: null,
-            loading: false,
-            results: [],
-            columns: [],
-            rows: [],
-            queryParams: {},
-            paramValues: [],
-            ui: { paramNames: [], status: 'Not run yet.' },
-            init() {
-                this.ui.paramNames = JSON.parse(this.$el.dataset.queryParams || '[]');
-                const address = new URLSearchParams(location.search);
-                this.paramValues = this.ui.paramNames.map(n => address.get('p.' + n) ?? '');
-                this.ui.paramNames.forEach((n, i) => this.queryParams[n] = getJSONValue(this.paramValues[i]));
-            },
-            query() {
-                if (this.loading) return;
-                this.ui.paramNames.forEach((n, i) => this.queryParams[n] = getJSONValue(this.paramValues[i]));
-                this.loading = true
-                this.ui.status = 'Running…'
-                fetch('/v1/query/run?id={{ query.ID }}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.queryParams) })
-                .then(x => x.ok
-                    ? x.json().then(json => {
-                        // Finding 147: the response is {columns, rows} — the SELECT
-                        // list in its own order and one array of values per row. The
-                        // header comes from the server's array rather than from
-                        // Object.keys() over row objects, which is what could not
-                        // carry column order (integer-like keys enumerate first, in
-                        // numeric order, whatever the server wrote).
-                        const columns = json.columns || [];
-                        const rows = json.rows || [];
-                        this.resultTable = renderResultSetTable(columns, rows);
-                        this.error = null;
-                        this.updated = new Date();
-                        this.columns = columns;
-                        // `results` stays an array of row objects: a saved query's
-                        // Template is user-authored HTML that iterates it, and those
-                        // templates predate this endpoint's shape. It is a lossy
-                        // convenience view — a repeated column name keeps only its
-                        // last value — so anything that needs the exact result set
-                        // reads `columns` and `rows`.
-                        this.rows = rows;
-                        this.results = rows.map(row => Object.fromEntries(columns.map((c, i) => [c, row[i]])));
-                        window.results = this.results;
-                        this.ui.status = rows.length === 0 ? 'No rows returned.' : rows.length + (rows.length === 1 ? ' row' : ' rows');
-                    })
-                    : errorMessageFromResponse(x).then(message => {
-                        this.results = [];
-                        this.columns = [];
-                        this.rows = [];
-                        this.error = { message };
-                        this.updated = null;
-                        this.resultTable = document.createElement('div')
-                        this.ui.status = ''
-                    }))
-                .catch(e => { this.error = e; this.ui.status = '' })
-                .finally(() => this.loading = false)
-            }
-        }"
+    {# savedQueryRunner (src/components/savedQueryRunner.js) owns the names a saved Template reads. #}
+    <div x-data="savedQueryRunner"
+        data-query-id="{{ query.ID }}"
         data-query-params='{{ query.Parameters|json }}'>
         {# The description spans the column at body size here: prose's 65ch cap and lg:prose-xl made a one-line summary narrower than and twice the size of the panels below. #}
         <div class="query-description">
@@ -81,7 +23,7 @@
         {# A plain GET form, so Enter submits natively; before Alpine loads it reloads the page with the values filled. The hidden id input shadows form.id. #}
         <form class="query-run-form bg-white border border-stone-200 rounded-md p-4 mb-4" method="get" action="/query"
               @submit.prevent="query()"
-              @input="ui.paramNames.forEach((n, i) => queryParams[n] = getJSONValue(paramValues[i]))">
+              @input="syncQueryParams($data)">
             <input type="hidden" name="id" value="{{ query.ID }}">
             {% if paramFields %}
             <fieldset class="min-w-0" aria-describedby="query-run-help">

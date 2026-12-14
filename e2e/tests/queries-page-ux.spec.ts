@@ -111,3 +111,79 @@ test.describe('Saved queries list cards', () => {
     await checkA11y();
   });
 });
+
+// Saved Templates are user HTML rendered inside the runner's scope after each
+// successful run. These pin what they can read and when, across two runs.
+// (table.rows counts the header row too.)
+test.describe('Saved query Templates keep working', () => {
+  const ids: number[] = [];
+  const twoCounts = 'SELECT * FROM (SELECT 1 AS x UNION ALL SELECT 2 AS x UNION ALL SELECT 3 AS x) t WHERE x <= :n';
+
+  test.afterAll(async ({ apiClient }) => {
+    for (const id of ids) await apiClient.deleteQuery(id).catch(() => {});
+  });
+
+  async function runWith(page: Page, value: string) {
+    const input = page.getByLabel('n', { exact: true });
+    await input.fill(value);
+    await input.press('Enter');
+    await expect(page.locator('.query-status')).toContainText(`${value} row`);
+  }
+
+  test('a Template reads the second run, not the first', async ({ page, apiClient }) => {
+    const q = await apiClient.createQuery({
+      name: `qux tpl state ${run}`,
+      text: twoCounts,
+      template:
+        `<span data-testid="tpl" x-text="'r=' + results.length + ' t=' + ($refs.output.querySelector('table') ? $refs.output.querySelector('table').rows.length : 'none') + ' rt=' + resultTable.tagName + ' q=' + JSON.stringify(queryParams) + ' u=' + (updated instanceof Date)"></span>`,
+    });
+    ids.push(q.ID);
+    await page.goto(`/query?id=${q.ID}`);
+    await runWith(page, '1');
+    await expect(page.getByTestId('tpl')).toHaveText('r=1 t=2 rt=TABLE q={"n":1} u=true');
+    await expect(page.locator('.query-results table')).toHaveCount(1);
+    await runWith(page, '2');
+    await expect(page.getByTestId('tpl')).toHaveText('r=2 t=3 rt=TABLE q={"n":2} u=true');
+    await expect(page.locator('.query-results table')).toHaveCount(1);
+  });
+
+  test('a Template x-effect sees the table the run just drew', async ({ page, apiClient }) => {
+    const q = await apiClient.createQuery({
+      name: `qux tpl effect ${run}`,
+      text: twoCounts,
+      template: `<span data-testid="tpl-effect" x-data="{ seen: '' }" x-effect="seen = String($refs.output.querySelector('table')?.rows.length)" x-text="seen"></span>`,
+    });
+    ids.push(q.ID);
+    await page.goto(`/query?id=${q.ID}`);
+    await runWith(page, '3');
+    await expect(page.getByTestId('tpl-effect')).toHaveText('4');
+    await runWith(page, '1');
+    await expect(page.getByTestId('tpl-effect')).toHaveText('2');
+  });
+
+  test('a <script> Template runs again on every run', async ({ page, apiClient }) => {
+    const q = await apiClient.createQuery({
+      name: `qux tpl script ${run}`,
+      text: twoCounts,
+      template: `<script>window.__quxRuns = (window.__quxRuns || 0) + 1; window.__quxLast = window.results.length;</script>`,
+    });
+    ids.push(q.ID);
+    await page.goto(`/query?id=${q.ID}`);
+    await runWith(page, '2');
+    await expect.poll(() => page.evaluate(() => [(window as any).__quxRuns, (window as any).__quxLast])).toEqual([1, 2]);
+    await runWith(page, '3');
+    await expect.poll(() => page.evaluate(() => [(window as any).__quxRuns, (window as any).__quxLast])).toEqual([2, 3]);
+  });
+
+  test("a Template's own names shadow the runner's", async ({ page, apiClient }) => {
+    const q = await apiClient.createQuery({
+      name: `qux tpl scope ${run}`,
+      text: twoCounts,
+      template: `<span data-testid="tpl-scope" x-data="{ status: 'mine', ui: 1, copySql: 'c' }" x-text="status + ' ' + ui + ' ' + copySql"></span>`,
+    });
+    ids.push(q.ID);
+    await page.goto(`/query?id=${q.ID}`);
+    await runWith(page, '1');
+    await expect(page.getByTestId('tpl-scope')).toHaveText('mine 1 c');
+  });
+});
