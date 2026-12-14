@@ -5,6 +5,7 @@ import (
 	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/seed"
+	"mahresources/models/sqlitestats"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func setupTestContext(t *testing.T) *MahresourcesContext {
 	t.Helper()
 	dbName := fmt.Sprintf("file:%s?mode=memory&cache=private", t.Name())
-	db, err := gorm.Open(sqlite.Open(dbName), &gorm.Config{})
+	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: dbName}, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("Failed to open test database: %v", err)
 	}

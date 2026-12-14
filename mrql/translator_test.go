@@ -1,6 +1,7 @@
 package mrql
 
 import (
+	"mahresources/models/sqlitestats"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func (testNote) TableName() string { return "notes" }
 func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: ":memory:"}, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
@@ -1425,7 +1426,7 @@ func newMockPostgresTC(tableName string) *translateContext {
 // newSQLiteTC creates a translateContext backed by SQLite (no real DB needed,
 // just enough for isPostgres() to return false).
 func newSQLiteTC(tableName string) *translateContext {
-	db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+	db, _ := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: ":memory:"}, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	return &translateContext{db: db, tableName: tableName}
