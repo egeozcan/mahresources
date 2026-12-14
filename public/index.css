@@ -1830,6 +1830,30 @@ html {
 }
 
 /* Query display styles */
+/* The query page's description spans the column at body size: prose's 65ch
+   cap made it narrower than the SQL and run panels below it, and lg:prose-xl
+   made a one-line summary twice their size. */
+.query-description .description {
+    max-width: none;
+    font-size: 1rem;
+    line-height: 1.6;
+}
+
+.query-description .description [data-description-display] > :first-child {
+    margin-top: 0;
+}
+
+.query-description .description [data-description-display] > :last-child {
+    margin-bottom: 0;
+}
+
+/* Busy while a query runs; aria-disabled rather than disabled keeps focus on
+   it. Only the look changes, so the focus ring is untouched. */
+#query-run-button[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: progress;
+}
+
 .query-code {
     display: block;
     padding: 1rem;
@@ -1837,8 +1861,10 @@ html {
     font-family: 'IBM Plex Mono', monospace;
     font-size: 0.8125rem;
     line-height: 1.6;
-    color: #e7e5e4;
-    background: #1c1917;
+    /* Light, as the app's other code blocks (createCategory.tpl, createQuery.tpl). */
+    color: #292524;
+    background: #fafaf9;
+    border: 1px solid #e7e5e4;
     border-radius: var(--radius-md);
     overflow-x: auto;
     white-space: pre-wrap;
@@ -1865,6 +1891,12 @@ html {
 /* .jsonTable is width:100%, which inside a scroller still means "100% of the
    container" — so the table has to be allowed to exceed it before the scroller
    has anything to scroll. min-width:100% keeps a narrow result filling the box. */
+/* Before a run, and after a failed one, the box holds no table: an empty bordered
+   box under the run form read as a broken result. */
+.query-results:not(:has(table)) {
+    display: none;
+}
+
 .query-results > .jsonTable {
     width: max-content;
     min-width: 100%;

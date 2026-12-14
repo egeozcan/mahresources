@@ -127,15 +127,12 @@ test.describe('Template a11y: heading levels, aria, and title attributes', () =>
     await page.goto(`/query?id=${queryId}`);
     await page.waitForLoadState('load');
 
-    // The error heading is inside a template x-if block. Check the raw HTML
-    // source for the h3 tag. page.content() returns the serialized DOM which
-    // includes template element content.
+    // The error is now an alert with no heading at all (the queries page UX
+    // pass, 2026-12-14), so it cannot skip a level. page.content() includes
+    // the x-if template's content.
     const htmlContent = await page.content();
-    // The error heading should use h2, not h3
-    expect(
-      htmlContent,
-      'Error heading should use <h2>, not <h3>'
-    ).not.toContain('<h3>Something went wrong.</h3>');
+    expect(htmlContent, 'the query error must not be an h3').not.toContain('<h3>Something went wrong.</h3>');
+    expect(htmlContent).toContain('class="query-error rounded-md bg-red-50 p-4 mt-2" role="alert"');
   });
 
   // Bug 6: createGroup.tpl meta heading h3 -> h2

@@ -172,3 +172,115 @@ func TestQueryListCardsWithoutRunAccess(t *testing.T) {
 		t.Error("the chips should still show without Run")
 	}
 }
+
+func TestQueryDetailPage(t *testing.T) {
+	tc := SetupTestEnv(t)
+	sqlText := "\n  SELECT :ownerId AS a,\n    :since AS b, :a_b AS c, :_x AS d  -- 'x' < \"y\" & z\n"
+	q := &models.Query{Name: "ux detail", Text: sqlText, Description: "Shows owners"}
+	tc.DB.Create(q)
+	plain := &models.Query{Name: "ux detail plain", Text: "SELECT 1 AS one"}
+	tc.DB.Create(plain)
+	blank := &models.Query{Name: "ux detail blank", Text: " \n "}
+	tc.DB.Create(blank)
+	cast := &models.Query{Name: "ux detail cast", Text: "SELECT :id::int AS v"}
+	tc.DB.Create(cast)
+
+	body := getPage(t, tc, fmt.Sprintf("/query?id=%d&p.ownerId=%s", q.ID, "%22%3E%3Cb%3Ehi"), nil)
+
+	t.Run("form, labels and inputs", func(t *testing.T) {
+		if !strings.Contains(body, `<form class="query-run-form`) || !strings.Contains(body, `method="get" action="/query"`) {
+			t.Fatal("no GET run form")
+		}
+		if !strings.Contains(body, fmt.Sprintf(`<input type="hidden" name="id" value="%d">`, q.ID)) {
+			t.Error("the form has no hidden id")
+		}
+		if !strings.Contains(body, `<fieldset class="min-w-0" aria-describedby="query-run-help">`) {
+			t.Error("the parameters are not a fieldset tied to the hint")
+		}
+		for i, name := range []string{"ownerId", "since", "a_b", "_x"} {
+			label := fmt.Sprintf(`<label for="query-param-input-%d" class="[^"]*">%s</label>`, i, name)
+			if !regexp.MustCompile(label).MatchString(body) {
+				t.Errorf("no label for %s", name)
+			}
+			input := fmt.Sprintf(`id="query-param-input-%d" name="p.%s"`, i, name)
+			if !strings.Contains(body, input) {
+				t.Errorf("no input %s", input)
+			}
+		}
+	})
+
+	t.Run("values come from the page address, escaped", func(t *testing.T) {
+		if !strings.Contains(body, `name="p.ownerId" value="&quot;&gt;&lt;b&gt;hi"`) {
+			t.Error(`the ownerId input does not carry ?p.ownerId= as an escaped value`)
+		}
+		if !strings.Contains(body, `name="p.since" value=""`) {
+			t.Error("a parameter missing from the address should have an empty value")
+		}
+	})
+
+	t.Run("parameter names round-trip through data-query-params", func(t *testing.T) {
+		m := regexp.MustCompile(`data-query-params='([^']*)'`).FindStringSubmatch(body)
+		if m == nil || html.UnescapeString(m[1]) != `["ownerId","since","a_b","_x"]` {
+			t.Fatalf("data-query-params = %v", m)
+		}
+	})
+
+	t.Run("SQL block has no whitespace around the text", func(t *testing.T) {
+		m := regexp.MustCompile(`(?s)<code x-ref="query" class="query-code">(.*?)</code>`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatal("no SQL block")
+		}
+		if got := html.UnescapeString(m[1]); got != sqlText {
+			t.Fatalf("SQL block = %q, want exactly %q", got, sqlText)
+		}
+	})
+
+	t.Run("one open tag mentions query-results", func(t *testing.T) {
+		if n := len(regexp.MustCompile(`<[a-zA-Z][^>]*query-results`).FindAllString(body, -1)); n != 1 {
+			t.Fatalf("%d open tags contain query-results, want exactly 1", n)
+		}
+	})
+
+	t.Run("description wrapper", func(t *testing.T) {
+		if !strings.Contains(body, `<div class="query-description">`) {
+			t.Error("no query-description wrapper")
+		}
+	})
+
+	t.Run("zero-parameter query has no fieldset", func(t *testing.T) {
+		page := getPage(t, tc, fmt.Sprintf("/query?id=%d", plain.ID), nil)
+		if !strings.Contains(page, `<form class="query-run-form`) || strings.Contains(page, `aria-describedby="query-run-help"`) {
+			t.Error("a query without parameters should have the form and no fieldset")
+		}
+	})
+
+	t.Run("blank SQL", func(t *testing.T) {
+		page := getPage(t, tc, fmt.Sprintf("/query?id=%d", blank.ID), nil)
+		if strings.Contains(page, "query-run-form") || !strings.Contains(page, "This query has no SQL yet.") {
+			t.Error("a blank query should show the no-SQL note and no form")
+		}
+	})
+
+	t.Run("a parameter followed by a cast still gets its input", func(t *testing.T) {
+		page := getPage(t, tc, fmt.Sprintf("/query?id=%d", cast.ID), nil)
+		if !strings.Contains(page, `name="p.id"`) || strings.Contains(page, `name="p.i"`) {
+			t.Error(":id::int should render one input named p.id")
+		}
+	})
+}
+
+func TestQueryDetailPageWithoutRunAccess(t *testing.T) {
+	tc := setupAuthEnv(t)
+	g := &models.Group{Name: "ux-detail-scope"}
+	tc.DB.Create(g)
+	q := &models.Query{Name: "ux detail scoped", Text: "SELECT :a AS a"}
+	tc.DB.Create(q)
+	scoped := scopedUserBearer(t, tc, g.ID)
+	page := getPage(t, tc, fmt.Sprintf("/query?id=%d", q.ID), map[string]string{"Authorization": scoped})
+	if strings.Contains(page, "query-run-form") {
+		t.Error("a group-limited account gets a run form the runner refuses")
+	}
+	if !strings.Contains(page, "This account can't run saved SQL: saved SQL queries are not available for group-limited accounts.") {
+		t.Error("the note does not say why Run is missing")
+	}
+}
