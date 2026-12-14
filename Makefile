@@ -4,6 +4,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
 BUILD_TAGS ?= json1 fts5
+GO_TEST_SHARDS ?= 3
 SERVER_BIN ?= mahresources
 CLI_BIN ?= mr
 
@@ -11,7 +12,7 @@ DEFAULT_BUILD_TAGS := json1 fts5
 
 .PHONY: help bootstrap bootstrap-e2e build build-css build-js build-server cli \
 	install install-server install-cli docs docs-cli docs-lint docs-site docs-serve \
-	docs-fresh test test-go test-ui test-e2e test-cli-e2e test-cli-doctest \
+	docs-fresh test test-go test-go-sharded test-ui test-e2e test-cli-e2e test-cli-doctest \
 	test-a11y test-e2e-all lint ci openapi openapi-validate dev clean
 
 help:
@@ -38,6 +39,7 @@ help:
 		'  docs-fresh         Regenerate CLI docs and fail if committed output is stale' \
 		'  test               Run the fast local checks (Go tests + frontend unit tests)' \
 		'  test-go            Run Go tests with BUILD_TAGS' \
+		'  test-go-sharded    Run Go tests as GO_TEST_SHARDS concurrent shards (faster on many cores)' \
 		'  test-ui            Run frontend unit tests' \
 		'  test-e2e           Run browser e2e tests against an ephemeral server' \
 		'  test-cli-e2e       Run CLI e2e tests against an ephemeral server' \
@@ -56,6 +58,7 @@ help:
 		'  BINDIR=$(BINDIR)' \
 		'  DESTDIR=$(DESTDIR)' \
 		'  BUILD_TAGS=$(BUILD_TAGS)' \
+		'  GO_TEST_SHARDS=$(GO_TEST_SHARDS)' \
 		'  SERVER_BIN=$(SERVER_BIN)' \
 		'  CLI_BIN=$(CLI_BIN)'
 
@@ -166,6 +169,22 @@ test:
 
 test-go:
 	go test --tags '$(BUILD_TAGS)' ./...
+
+# The CI shards (scripts/go-test-shard.sh), all at once on this machine, sharing
+# its cores. `go test ./...` is bounded by its slowest package however many cores
+# there are; this splits inside packages.
+test-go-sharded:
+	@set -e; \
+	jobs=$$(( $$(getconf _NPROCESSORS_ONLN) / $(GO_TEST_SHARDS) )); \
+	[ "$$jobs" -ge 1 ] || jobs=1; \
+	pids=; \
+	for i in $$(seq 1 $(GO_TEST_SHARDS)); do \
+		GO_TEST_TAGS='$(BUILD_TAGS)' GO_TEST_JOBS=$$jobs scripts/go-test-shard.sh $$i $(GO_TEST_SHARDS) & \
+		pids="$$pids $$!"; \
+	done; \
+	status=0; \
+	for p in $$pids; do wait $$p || status=1; done; \
+	exit $$status
 
 test-ui:
 	npm run test:unit

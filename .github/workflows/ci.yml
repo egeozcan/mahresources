@@ -7,14 +7,24 @@ on:
     branches: [master]
 
 jobs:
+  # Three runners, each taking a third of every package's tests
+  # (scripts/go-test-shard.sh). Unsharded, the job lasted as long as
+  # application_context alone (~10 min): no test in the slow packages calls
+  # t.Parallel, so more cores never helped.
   test:
+    name: Go tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          cache: test
 
       # ffmpeg, and the ffprobe shipped in the same deb, are not on the runner
       # image. Without them three Go tests skip themselves -- and because
@@ -24,10 +34,32 @@ jobs:
       # actually run here. See ffmpegAvailable() in resource_trim_test.go and
       # the FfmpegPath check in resource_context_test.go.
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Run tests
-        run: go test --tags 'json1 fts5' ./...
+        run: scripts/go-test-shard.sh ${{ matrix.shard }} 3
+
+      # Every shard compiles every package, so one shard's cache serves all three.
+      - name: Save Go cache
+        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.key }}
+
+  # Split from the test job so it runs beside the shards instead of after one.
+  lint:
+    name: staticcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          cache: lint
 
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
@@ -35,17 +67,23 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
+      - name: Save Go cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.key }}
+
   cli-docs-fresh:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
+          cache: build
 
       - name: Build CLI
         run: go build -o mr ./cmd/mr/
@@ -82,9 +120,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          cache: build
 
       - uses: actions/setup-node@v4
         with:
@@ -94,8 +132,9 @@ jobs:
             package-lock.json
             e2e/package-lock.json
 
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev jq
+      # No apt step: gcc and jq ship with the runner image, and libsqlite3-dev
+      # was never used -- go-sqlite3 compiles its bundled amalgamation unless
+      # built with the libsqlite3 tag.
 
       # The doctest harness shells out to the ROOT `npm run build`, which runs
       # tailwindcss and vite. Without the root install that fails with
@@ -112,13 +151,11 @@ jobs:
       - name: Build CLI
         run: go build -o mr ./cmd/mr/
 
+      # No browser install: the cli-doctest project drives the mr binary and
+      # never asks for a page, so Playwright never launches one.
       - name: Install E2E deps
         working-directory: e2e
         run: npm ci
-
-      - name: Install Playwright browsers
-        working-directory: e2e
-        run: npx playwright install --with-deps chromium
 
       - name: Run CLI doctest against ephemeral server
         working-directory: e2e
@@ -157,21 +194,33 @@ jobs:
   # Stage 2 (this job, whole `default` project) and stage 3 (`e2e-auth-cli` below)
   # have both landed. Widening WCAG_AA_TAGS (docs/deferred-work.md item 4) was
   # sequenced after this job is green, and is the remaining step.
+  #
+  # Six runners (Playwright --shard). Unsharded, the project took 25-36 min at
+  # --workers=2 (~3300 s of test time) and was the whole run's critical path.
+  # Playwright hands each shard an equal count of tests in whole files, in file
+  # order, not an equal amount of time, so shards differ by up to 2x. On the
+  # per-test times of a 4-shard run, the slowest shard's tests take 551 s at 4
+  # shards, 422 s at 5, 360 s at 6, 344 s at 7 and 312 s at 8, and every runner
+  # also spends ~2.5 min on setup and the build. Six is where more runners stop
+  # paying for themselves.
   e2e-browser:
-    name: E2E browser (default project)
+    name: E2E browser (default project, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    # Raised from 30 with stage 2. The scope went from 707 tests to 1647, and the
-    # only wall-clock evidence is local (7.1-7.7 min at 4 workers on a loaded dev
-    # machine), not a runner at --workers=2. A ceiling set too tight makes a slow
-    # run read as a regression; this one is deliberately loose enough that a
-    # timeout here means something is actually wrong.
-    timeout-minutes: 45
+    # A shard takes ~9 min. A ceiling set too tight makes a slow run read as a
+    # regression; this one is loose enough that a timeout here means something
+    # is actually wrong.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          cache: build
 
       - uses: actions/setup-node@v4
         with:
@@ -188,7 +237,7 @@ jobs:
       # resource-trim.spec.ts. This job and the Go `test` job above are the
       # two that need it; the auth and cli projects run no video work.
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install frontend deps
         run: npm ci
@@ -228,7 +277,7 @@ jobs:
       # than edited, so local runs stay byte-identical to today.
       - name: Run the default project
         working-directory: e2e
-        run: node scripts/run-tests.js test --project=default --workers=2 --retries=2
+        run: node scripts/run-tests.js test --project=default --workers=2 --retries=2 --shard=${{ matrix.shard }}/6
 
       # A flake passes on retry, so CI stays green and -- because the upload below
       # was `if: failure()` -- kept no artifact either: a genuine intermittent
@@ -241,18 +290,29 @@ jobs:
         id: flakes-default
         if: always()
         working-directory: e2e
-        run: node scripts/report-flakes.js test-results/results.json "default project"
+        run: node scripts/report-flakes.js test-results/results.json "default project ${{ matrix.shard }}/6"
 
       - name: Upload Playwright report
         if: failure() || steps.flakes-default.outputs.flaky == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-default
+          name: playwright-report-default-${{ matrix.shard }}
           path: |
             e2e/playwright-report/
             e2e/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+      # Holds the server and mr builds every job that restores the `build` cache
+      # needs. Saved whatever the tests did, since the build is what it carries.
+      - name: Save Go cache
+        if: ${{ !cancelled() && matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.key }}
 
   # Stage 3: the two projects the `default` project deliberately excludes.
   # Both in one job, because under CI each caps itself at one worker
@@ -271,9 +331,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          cache: build
 
       - uses: actions/setup-node@v4
         with:
@@ -282,9 +342,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             e2e/package-lock.json
-
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
 
       # Mandatory even though this job runs no browser test of its own:
       # e2e/scripts/run-tests.js shells out to the ROOT `npm run build`, which
