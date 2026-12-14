@@ -313,7 +313,15 @@ export function mrqlEditor() {
         'AND', 'OR', 'NOT', 'IN', 'IS', 'EMPTY', 'NULL',
         'ORDER', 'BY', 'ASC', 'DESC', 'LIMIT', 'OFFSET',
         'TEXT', 'TYPE', 'BETWEEN', 'GROUP', 'HAVING', 'SCOPE',
-        'SIMILAR', 'TO', 'WITHIN', 'RANDOM', 'RANK',
+        'SIMILAR', 'TO', 'WITHIN', 'RANDOM', 'RANK', 'DISTINCT',
+      ]);
+      // Aggregate and group-key function names. Like the server lexer, they
+      // are keywords only when the next non-space character is "(", so a
+      // field called `median` or `bin` stays an ordinary name.
+      const mrqlFunctionWords = new Set([
+        'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'MEDIAN', 'PERCENTILE', 'IQR',
+        'STDDEV', 'STDDEV_POP', 'VARIANCE', 'VARIANCE_POP',
+        'PERCENT', 'COUNT_IF', 'PERCENT_IF', 'BIN',
       ]);
 
       const mrqlLang = StreamLanguage.define({
@@ -353,6 +361,9 @@ export function mrqlEditor() {
           if (stream.match(/^[a-zA-Z_][a-zA-Z0-9_.]*/, true)) {
             const word = stream.current();
             if (mrqlKeywords.has(word.toUpperCase())) {
+              return 'keyword';
+            }
+            if (mrqlFunctionWords.has(word.toUpperCase()) && stream.match(/^\s*\(/, false)) {
               return 'keyword';
             }
             return 'variableName';
