@@ -184,7 +184,9 @@ func newSettingRow(v application_context.SettingView, p settingPresentation, kno
 	if kind == "" && v.Type == application_context.SettingTypeDuration {
 		kind = "duration"
 	}
-	row.SearchVisible = strings.ToLower(shownLabel + " " + row.SummaryText)
+	// The hint line shows the unit and the zero/empty meanings, so they count
+	// as visible: matching them must not open More detail.
+	row.SearchVisible = strings.ToLower(strings.Join([]string{shownLabel, row.SummaryText, row.Unit, row.ZeroMeans, row.EmptyMeans}, " "))
 	row.SearchText = strings.ToLower(strings.Join([]string{
 		v.Label, row.FlagLabel, row.SummaryText, v.Description, v.Key, strings.ReplaceAll(v.Key, "_", " "),
 		row.Keywords, row.BootFlag, row.EnvVar, row.ZeroMeans, row.EmptyMeans, row.Unit, formatSearchWords[kind],

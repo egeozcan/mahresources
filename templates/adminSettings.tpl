@@ -30,7 +30,7 @@
     </label>
     <button type="button" class="lg:hidden inline-flex items-center min-h-[1.5rem] px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
             :aria-expanded="navOpen ? 'true' : 'false'" aria-expanded="false" aria-controls="settings-nav-list" @click="navOpen = !navOpen">
-      Sections ({{ settingsSections|length|add:3 }})
+      Sections ({% if bootOnly %}{{ settingsSections|length|add:3 }}{% else %}{{ settingsSections|length|add:2 }}{% endif %})
     </button>
     <nav aria-label="Settings sections">
       <ul id="settings-nav-list" class="hidden lg:block space-y-0.5 text-sm" :class="navOpen && 'block!'">

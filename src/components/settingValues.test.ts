@@ -54,10 +54,15 @@ describe('durations', () => {
     expect(formatDurationInput(24 * H)).toBe('1d');
     expect(formatDurationInput(36 * H)).toBe('36h');
     expect(formatDurationInput(30 * S)).toBe('30s');
+    // Exact, so an unchanged Save never truncates the stored value.
+    expect(formatDurationInput(3630 * S)).toBe('1h30s');
+    expect(formatDurationInput(1500.5e6)).toBe('1s500ms500us');
   });
   test('normalizeDurationInput expands days into hours', () => {
     expect(normalizeDurationInput('7d')).toBe('168h');
     expect(normalizeDurationInput(' 1d12h ')).toBe('24h12h');
+    expect(normalizeDurationInput('1.5d')).toBe('36h');
+    expect(normalizeDurationInput('.5d')).toBe('12h');
     expect(normalizeDurationInput('5m')).toBe('5m');
     expect(normalizeDurationInput('5 minutes')).toBe('5 minutes');
   });

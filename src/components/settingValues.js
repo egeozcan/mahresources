@@ -76,7 +76,19 @@ const DAY_NS = 24 * 3600 * 1e9;
 export function formatDurationInput(ns) {
   const value = Number(ns);
   if (value > 0 && value % DAY_NS === 0) return `${value / DAY_NS}d`;
-  return nanosToShort(value);
+  if (!Number.isFinite(value) || value === 0) return '0s';
+  // Every non-zero unit, so the field round-trips exactly (nanosToShort drops
+  // seconds under an hour count and would truncate on an unchanged Save).
+  let rest = Math.abs(value);
+  let out = value < 0 ? '-' : '';
+  for (const [size, unit] of [[3600e9, 'h'], [60e9, 'm'], [1e9, 's'], [1e6, 'ms'], [1e3, 'us'], [1, 'ns']]) {
+    const count = Math.floor(rest / size);
+    if (count > 0) {
+      out += count + unit;
+      rest -= count * size;
+    }
+  }
+  return out;
 }
 
 const DURATION_UNITS = { ns: 1, us: 1e3, 'µs': 1e3, 'μs': 1e3, ms: 1e6, s: 1e9, m: 60e9, h: 3600e9, d: DAY_NS };
@@ -88,7 +100,7 @@ export function normalizeDurationInput(text) {
   const raw = String(text ?? '');
   const trimmed = raw.trim();
   if (!DURATION_INPUT.test(trimmed)) return raw;
-  return trimmed.replace(/(\d+)d/g, (_, n) => `${Number(n) * 24}h`);
+  return trimmed.replace(/(\d+(?:\.\d*)?|\.\d+)d/g, (_, n) => `${Math.round(Number(n) * 24 * 1e6) / 1e6}h`);
 }
 
 // Echo only: nanoseconds, or null when the text is not a duration.

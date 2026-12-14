@@ -295,3 +295,13 @@ func TestSettingPresentations_NoStaticCopySaysSaved(t *testing.T) {
 		}
 	}
 }
+
+// "unlimited" is printed in the row's hint, so matching it must not count as
+// a match hidden in More detail.
+func TestNewSettingRow_HintWordsAreVisibleSearchText(t *testing.T) {
+	v := application_context.SettingView{Key: "max_upload_size", Label: "Max upload size"}
+	row := newSettingRow(v, presentationByKey()["max_upload_size"], true)
+	if !strings.Contains(row.SearchVisible, "unlimited") {
+		t.Errorf("SearchVisible %q lacks the zero meaning shown in the hint", row.SearchVisible)
+	}
+}
