@@ -2399,6 +2399,17 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	return db, nil
 }
 
+// SummaryTextLimit returns the LIMIT written in a summary's own text, or 0 when
+// the query is not a summary or states none. It is the read side of
+// GroupByClause.SummaryLimit for code outside this package (the applied_limit a
+// result reports), so that field is read only here and in the fingerprint.
+func SummaryTextLimit(q *Query) int {
+	if q.IsSummary() && q.GroupBy.SummaryLimit != nil {
+		return *q.GroupBy.SummaryLimit
+	}
+	return 0
+}
+
 // buildGroupByAliasMap creates a mapping from all original GROUP BY field names
 // (including dropped aliases) to the surviving SELECT alias name. This ensures
 // ORDER BY on a dropped alias (e.g., "group" when "groups" survived) resolves

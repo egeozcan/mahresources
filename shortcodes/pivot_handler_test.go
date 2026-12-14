@@ -252,6 +252,7 @@ func TestPivotRejectsInvalidInputWithoutQuerying(t *testing.T) {
 		{map[string]string{"query": "type = note", "rows": "meta.status"}, "[pivot] requires query, rows and cols"},
 		{map[string]string{"query": "  ", "rows": "meta.status", "cols": "owner"}, "[pivot] requires query, rows and cols"},
 		{statusAttrs("query", "type = note GROUP BY name"), filterMsg},
+		{statusAttrs("query", "type = note COUNT()"), filterMsg}, // a summary is not a filter
 		{statusAttrs("query", "type = note ORDER BY name ASC"), filterMsg},
 		{statusAttrs("query", "type = note LIMIT 5"), filterMsg},
 		{statusAttrs("query", "type = note OFFSET 2"), filterMsg},

@@ -617,12 +617,9 @@ func (ctx *MahresourcesContext) executeMRQLGrouped(reqCtx context.Context, parse
 	defer cancel()
 
 	// BH-013: record whether the default kicked in before mutating parsed.Limit.
-	defaultApplied := parsed.Limit < 0
-
 	// Apply a bounded default limit when no explicit LIMIT was specified.
-	if parsed.Limit < 0 {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), policy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, policy)
 	if err := validateMRQLExecutionBounds(parsed, policy); err != nil {
 		return nil, err
 	}
@@ -650,8 +647,32 @@ func (ctx *MahresourcesContext) executeMRQLGrouped(reqCtx context.Context, parse
 		return nil, err
 	}
 	result.DefaultLimitApplied = defaultApplied
-	result.AppliedLimit = parsed.Limit
+	result.AppliedLimit = mrqlResultAppliedLimit(parsed)
 	return result, nil
+}
+
+// mrqlAppliedLimit returns the LIMIT an aggregated or grouped query runs with
+// and whether the server injected the default to get it. An explicit LIMIT is
+// kept as written. A summary (aggregates with no GROUP BY key) has at most one
+// row, so it never receives the default; its LIMIT/OFFSET come only from its own
+// text (GroupByClause.SummaryLimit/SummaryOffset), not from request pagination.
+// The three execution paths (run, EXPLAIN, scoped run) all call this so they
+// cannot diverge.
+func (ctx *MahresourcesContext) mrqlAppliedLimit(parsed *mrql.Query, policy mrqlExecutionPolicy) (limit int, defaultApplied bool) {
+	if parsed.Limit >= 0 || parsed.IsSummary() {
+		return parsed.Limit, false
+	}
+	return min(ctx.defaultMRQLLimit(), policy.maxLimit), true
+}
+
+// mrqlResultAppliedLimit is the applied_limit reported for a grouped result: the
+// query's effective LIMIT, or for a summary the LIMIT written in its text (0,
+// omitted from the JSON, when it states none).
+func mrqlResultAppliedLimit(parsed *mrql.Query) int {
+	if parsed.IsSummary() {
+		return mrql.SummaryTextLimit(parsed)
+	}
+	return parsed.Limit
 }
 
 // derefMRQLRows replaces the *interface{} cells GORM's map scan leaves in
@@ -1306,10 +1327,8 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 	clone := *parsed
 	parsed = &clone
 	entityType := mrql.ExtractEntityType(parsed)
-	defaultApplied := parsed.Limit < 0
-	if defaultApplied {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), interactiveMRQLPolicy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, interactiveMRQLPolicy)
 	if err := validateMRQLExecutionBounds(parsed, interactiveMRQLPolicy); err != nil {
 		return nil, err
 	}
@@ -1317,7 +1336,7 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 		EntityType:          entityType.String(),
 		Statements:          make([]mrql.ExplainStatement, 0),
 		DefaultLimitApplied: defaultApplied,
-		AppliedLimit:        parsed.Limit,
+		AppliedLimit:        mrqlResultAppliedLimit(parsed),
 	}
 
 	queryCtx := reqCtx
@@ -1802,10 +1821,8 @@ func (ctx *MahresourcesContext) ExecuteMRQLGroupedWithScope(reqCtx context.Conte
 	queryCtx, cancel := context.WithTimeout(reqCtx, ctx.mrqlQueryTimeout())
 	defer cancel()
 
-	defaultApplied := parsed.Limit < 0
-	if defaultApplied {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), interactiveMRQLPolicy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, interactiveMRQLPolicy)
 	if err := validateMRQLExecutionBounds(parsed, interactiveMRQLPolicy); err != nil {
 		return nil, err
 	}
@@ -1823,7 +1840,7 @@ func (ctx *MahresourcesContext) ExecuteMRQLGroupedWithScope(reqCtx context.Conte
 		return nil, err
 	}
 	result.DefaultLimitApplied = defaultApplied
-	result.AppliedLimit = parsed.Limit
+	result.AppliedLimit = mrqlResultAppliedLimit(parsed)
 	return result, nil
 }
 

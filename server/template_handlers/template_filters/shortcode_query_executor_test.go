@@ -13,6 +13,7 @@ import (
 	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/seed"
+	"mahresources/mrql"
 	"mahresources/shortcodes"
 )
 
@@ -217,5 +218,35 @@ func TestSimilarityDistancesToBounds(t *testing.T) {
 	}
 	if len(got) != 1 || got[target] != 1 {
 		t.Fatalf("distances from near = %v, want {target: 1}", got)
+	}
+}
+
+// A summary (aggregates with no GROUP BY) executes through the grouped path as an
+// aggregated result with exactly one row, and a scoped run splices SCOPE before
+// the aggregates so the "view all" link still parses.
+func TestExecutorSummaryQuery(t *testing.T) {
+	ctx, db := setupExecutorTestContext(t)
+	scope := &models.Group{Name: "summary-scope-grp"}
+	if err := db.Create(scope).Error; err != nil {
+		t.Fatalf("seed group: %v", err)
+	}
+	if err := db.Create(&models.Resource{Name: "a", FileSize: 10, OwnerId: &scope.ID}).Error; err != nil {
+		t.Fatalf("seed resource: %v", err)
+	}
+	exec := BuildQueryExecutor(ctx)
+
+	res, err := exec(context.Background(), `type = resource COUNT() SUM(fileSize)`, shortcodes.QueryOptions{ScopeGroupID: scope.ID})
+	if err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+	if res.Mode != "aggregated" || len(res.Rows) != 1 {
+		t.Fatalf("mode=%q rows=%d, want aggregated with one row", res.Mode, len(res.Rows))
+	}
+	want := fmt.Sprintf(`type = resource SCOPE %d COUNT() SUM(fileSize)`, scope.ID)
+	if res.EffectiveQuery != want {
+		t.Fatalf("EffectiveQuery = %q, want %q", res.EffectiveQuery, want)
+	}
+	if _, err := mrql.Parse(res.EffectiveQuery); err != nil {
+		t.Fatalf("EffectiveQuery does not parse: %v", err)
 	}
 }

@@ -142,15 +142,20 @@ func pivotQuery(attrs map[string]string) (string, pivotPlan, error) {
 	if err != nil {
 		return "", pivotPlan{}, fmt.Errorf("[pivot] %w", err)
 	}
-	if err := mrql.Validate(cq); err != nil {
-		return "", pivotPlan{}, fmt.Errorf("[pivot] %w", err)
-	}
+	// The alias limit is checked before Validate, which rejects an over-long
+	// output key itself with a message about AS that a pivot author cannot use.
+	// Pivot's rows/cols are distinct (checked above), so the columns do not
+	// depend on Validate's GROUP BY deduplication.
 	keys := mrql.AggregatedColumns(cq)
 	for _, key := range keys {
 		if len(key) > pivotMaxAliasBytes {
 			return "", pivotPlan{}, fmt.Errorf("[pivot] %q exceeds the %d-byte SQL alias limit; use a shorter field path", key, pivotMaxAliasBytes)
 		}
 	}
+	if err := mrql.Validate(cq); err != nil {
+		return "", pivotPlan{}, fmt.Errorf("[pivot] %w", err)
+	}
+	keys = mrql.AggregatedColumns(cq) // after Validate's GROUP BY deduplication
 
 	rowDim.label = pivotLabel(attrs["rows-label"], rows)
 	colDim.label = pivotLabel(attrs["cols-label"], cols)
