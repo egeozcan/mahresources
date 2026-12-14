@@ -124,7 +124,7 @@
           <form class="mt-2 flex flex-wrap gap-2 items-center" novalidate @submit.prevent="save()">
             {% if row.Format == "flag" %}
             <input type="checkbox" id="setting-{{ row.Key }}" x-model="checked" @keydown.enter.prevent="save()"
-                   aria-describedby="hint-{{ row.Key }}"
+                   aria-describedby="hint-{{ row.Key }}"{% if row.Unavailable %} disabled{% endif %}
                    class="h-6 w-6 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
             <span class="text-sm text-stone-700" aria-hidden="true" x-text="checked ? 'On' : 'Off'"></span>
             {% else %}
@@ -145,8 +145,8 @@
                    x-show="showReason"{% if not row.Overridden %} style="display:none"{% endif %}
                    class="border border-stone-300 rounded px-2 py-1 text-sm w-48 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
                    :aria-label="'Reason for ' + (row.flagLabel || label)" />
-            <button type="submit"
-                    class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">
+            <button type="submit"{% if row.Unavailable %} disabled aria-disabled="true"{% endif %}
+                    class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600 disabled:opacity-50 disabled:cursor-not-allowed">
               Save
             </button>
             <template x-if="overridden">
@@ -157,6 +157,7 @@
               </button>
             </template>
           </form>
+          {% if row.Unavailable %}<p class="text-xs text-stone-700 mt-1" data-testid="setting-unavailable-{{ row.Key }}">{{ row.Reason }}</p>{% endif %}
           <p id="hint-{{ row.Key }}" class="text-xs text-stone-600 mt-1">
             <span x-show="!overridden">Current: <span x-text="currentText"></span> (the startup default)</span>
             <span x-show="overridden" style="display:none">Current: <span x-text="currentText"></span> · Default (set at startup): <span x-text="defaultText"></span><span x-show="changedAgo"> · changed <span x-text="changedAgo"></span></span></span>

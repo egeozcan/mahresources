@@ -35,22 +35,27 @@ type SettingsLogger interface {
 
 // SettingView is the API/UI-facing representation of a single setting.
 type SettingView struct {
-	Key            string       `json:"key"`
-	Label          string       `json:"label"`
-	Description    string       `json:"description"`
-	Group          SettingGroup `json:"group"`
-	Type           SettingType  `json:"type"`
-	Current        any          `json:"current"`
-	BootDefault    any          `json:"bootDefault"`
-	Overridden     bool         `json:"overridden"`
-	UpdatedAt      *time.Time   `json:"updatedAt,omitempty"`
-	Reason         string       `json:"reason,omitempty"`
-	MinNumeric     *int64       `json:"minNumeric,omitempty"`
-	MaxNumeric     *int64       `json:"maxNumeric,omitempty"`
-	AllowZero      bool         `json:"allowZero,omitempty"`
-	Secret         bool         `json:"secret,omitempty"`
-	Configured     bool         `json:"configured"`
-	BootConfigured bool         `json:"bootConfigured"`
+	Key         string       `json:"key"`
+	Label       string       `json:"label"`
+	Description string       `json:"description"`
+	Group       SettingGroup `json:"group"`
+	Type        SettingType  `json:"type"`
+	Current     any          `json:"current"`
+	BootDefault any          `json:"bootDefault"`
+	Overridden  bool         `json:"overridden"`
+	UpdatedAt   *time.Time   `json:"updatedAt,omitempty"`
+	// Reason is the reason the last change was made with, except while
+	// Unavailable is set, when it is why the setting has no effect here.
+	Reason string `json:"reason,omitempty"`
+	// Unavailable is true when the setting cannot take effect in this
+	// deployment (see RuntimeSettings.MarkUnavailable); its control is disabled.
+	Unavailable    bool   `json:"unavailable,omitempty"`
+	MinNumeric     *int64 `json:"minNumeric,omitempty"`
+	MaxNumeric     *int64 `json:"maxNumeric,omitempty"`
+	AllowZero      bool   `json:"allowZero,omitempty"`
+	Secret         bool   `json:"secret,omitempty"`
+	Configured     bool   `json:"configured"`
+	BootConfigured bool   `json:"bootConfigured"`
 }
 
 type persistedEntry struct {
@@ -77,6 +82,8 @@ type RuntimeSettings struct {
 	mu        sync.RWMutex
 	overrides map[string]persistedEntry
 	auditor   Auditor
+	// unavailable maps a setting key to why it has no effect in this deployment.
+	unavailable map[string]string
 }
 
 func NewRuntimeSettings(db *gorm.DB, log SettingsLogger, specs map[string]SettingSpec, defaults map[string]any) *RuntimeSettings {
@@ -281,6 +288,9 @@ func (s *RuntimeSettings) List() []SettingView {
 			t := entry.updatedAt
 			view.UpdatedAt = &t
 			view.Reason = entry.reason
+		}
+		if reason, ok := s.unavailable[k]; ok {
+			view.Unavailable, view.Reason = true, reason
 		}
 		if spec.Secret {
 			view.Secret = true
@@ -712,6 +722,31 @@ func (s *RuntimeSettings) DocsLinksDisabled() bool {
 	n, _ := v.(int)
 	return n != 0
 }
+
+// NoteAppsBrowserApproval is the stored strict-mode value. Whether it is in
+// effect also depends on sign-in being on (MahresourcesContext.NoteAppsBrowserApproval).
+func (s *RuntimeSettings) NoteAppsBrowserApproval() bool {
+	v, _ := s.getRaw(KeyNoteAppsBrowserApproval)
+	n, _ := v.(int)
+	return n != 0
+}
+
+// MarkUnavailable records why a setting cannot take effect in this deployment.
+// List reports it as Unavailable with the text in Reason, which the settings
+// page shows beside a disabled control. The setting's value is untouched.
+func (s *RuntimeSettings) MarkUnavailable(key, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unavailable == nil {
+		s.unavailable = map[string]string{}
+	}
+	if reason == "" {
+		delete(s.unavailable, key)
+		return
+	}
+	s.unavailable[key] = reason
+}
+
 func (s *RuntimeSettings) HashSimilarityThreshold() int {
 	v, _ := s.getRaw(KeyHashSimilarityThreshold)
 	return v.(int)
