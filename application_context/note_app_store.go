@@ -322,3 +322,155 @@ func sameJSON(a, b []byte) bool {
 	}
 	return reflect.DeepEqual(x, y)
 }
+
+// ---- Entry reservations ----------------------------------------------------
+
+// noteAppReservationTTL is how long a reservation (an app_entries row with no
+// note yet) counts toward maxEntries. A var so a test can shorten it.
+var noteAppReservationTTL = 5 * time.Minute
+
+// noteAppReserve is the create path's first step. In one transaction on the
+// transaction's own handle (never a second connection) it takes the grant's row
+// lock with a write-first UPDATE, re-reads and re-checks everything the call
+// depends on, drops orphan and stale rows, counts what is live, and either
+// inserts a reservation or reports limit_reached.
+//
+// The write-first form is the project's SQLite convention too: on SQLite the
+// IMMEDIATE transaction already serializes writers, and on Postgres the row lock
+// makes each create's count run after every earlier create's reservation
+// committed (READ COMMITTED).
+//
+// The count runs on the unscoped transaction handle, so an entry the owner
+// moved out of the sharer's subtree still counts.
+func (ctx *MahresourcesContext) noteAppReserve(noteID, blockID uint, g StoredAppGrant, maxEntries int, gp appGateParams, visitorHash, source string) (uint, *NoteAppError) {
+	var resID uint
+	var refusal *NoteAppError
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		db := tx.unscopedDB()
+		if err := db.Model(&models.NoteAppGrant{}).Where("id = ?", g.Row.ID).Update("updated_at", time.Now()).Error; err != nil {
+			return err
+		}
+		if e := tx.noteAppRecheckGrant(db, noteID, blockID, g, gp); e != nil {
+			refusal = e
+			return nil
+		}
+		// Orphans (the note was deleted by any path) never count and are removed.
+		if err := db.Exec("DELETE FROM app_entries WHERE grant_id = ? AND note_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.id = app_entries.note_id)", g.Row.ID).Error; err != nil {
+			return err
+		}
+		var reservations []models.AppEntry
+		if err := db.Where("grant_id = ? AND note_id IS NULL", g.Row.ID).Find(&reservations).Error; err != nil {
+			return err
+		}
+		fresh := 0
+		cutoff := time.Now().Add(-noteAppReservationTTL)
+		for _, r := range reservations {
+			if r.CreatedAt.Before(cutoff) {
+				if err := db.Delete(&models.AppEntry{}, r.ID).Error; err != nil {
+					return err
+				}
+				continue
+			}
+			fresh++
+		}
+		var live int64
+		if err := db.Model(&models.AppEntry{}).Where("grant_id = ? AND note_id IS NOT NULL", g.Row.ID).Count(&live).Error; err != nil {
+			return err
+		}
+		if int(live)+fresh >= maxEntries {
+			refusal = noteAppErr(NoteAppLimitReached, noteAppMsgLimitReached, "maxEntries")
+			return nil
+		}
+		pid, err := models.NewAppEntryPublicID()
+		if err != nil {
+			return err
+		}
+		row := models.AppEntry{GrantID: g.Row.ID, PublicID: pid, VisitorHash: visitorHash, Source: source}
+		if err := db.Create(&row).Error; err != nil {
+			return err
+		}
+		resID = row.ID
+		return nil
+	})
+	if err != nil {
+		return 0, errAppUnavailable("reserve failed")
+	}
+	if refusal != nil {
+		return 0, refusal
+	}
+	return resID, nil
+}
+
+// noteAppCommitReservation links the created note to its reservation. When the
+// reservation is gone (a plugin hook ran past the TTL and the next reserve
+// swept it), the entry row is inserted afresh so the note is never orphaned;
+// maxEntries can then be exceeded by at most the number of such over-long
+// creates. It returns the entry's public id.
+func (ctx *MahresourcesContext) noteAppCommitReservation(resID, grantID, noteID uint, visitorHash, source string) (string, error) {
+	db := ctx.unscopedDB()
+	var row models.AppEntry
+	res := db.Where("id = ? AND note_id IS NULL", resID).Limit(1).Find(&row)
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected > 0 {
+		upd := db.Model(&models.AppEntry{}).Where("id = ? AND note_id IS NULL", resID).
+			Updates(map[string]any{"note_id": noteID, "visitor_hash": visitorHash, "updated_at": time.Now()})
+		if upd.Error != nil {
+			return "", upd.Error
+		}
+		if upd.RowsAffected > 0 {
+			return row.PublicID, nil
+		}
+	}
+	pid, err := models.NewAppEntryPublicID()
+	if err != nil {
+		return "", err
+	}
+	n := noteID
+	fresh := models.AppEntry{GrantID: grantID, NoteID: &n, PublicID: pid, VisitorHash: visitorHash, Source: source}
+	if err := db.Create(&fresh).Error; err != nil {
+		return "", err
+	}
+	return pid, nil
+}
+
+// noteAppReleaseReservation deletes a reservation that did not become an entry.
+func (ctx *MahresourcesContext) noteAppReleaseReservation(resID uint) error {
+	return ctx.unscopedDB().Where("id = ? AND note_id IS NULL", resID).Delete(&models.AppEntry{}).Error
+}
+
+// ---- Cleanup on deletion ---------------------------------------------------
+
+// deleteNoteAppRowsForNote is the explicit cleanup a note's deletion runs inside
+// its transaction (Postgres migrates with foreign keys disabled, so nothing
+// cascades): the app_entries row that points at the note, and every note-app
+// row of the app blocks the note owns.
+//
+// A database without the tables (a focused test fixture; a real deployment
+// always migrates them) has no entries to remove, and on Postgres a statement
+// against a missing table would abort the surrounding transaction, so the
+// catalog is asked first. A positive answer is remembered.
+func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uint) error {
+	if ctx.noteAppTables == nil || !ctx.noteAppTables.Load() {
+		if !db.Migrator().HasTable(&models.AppEntry{}) {
+			return nil
+		}
+		if ctx.noteAppTables != nil {
+			ctx.noteAppTables.Store(true)
+		}
+	}
+	if err := db.Where("note_id = ?", noteID).Delete(&models.AppEntry{}).Error; err != nil {
+		return err
+	}
+	var blockIDs []uint
+	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Pluck("id", &blockIDs).Error; err != nil {
+		return err
+	}
+	for _, id := range blockIDs {
+		if err := DeleteNoteAppRowsForBlock(db, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
