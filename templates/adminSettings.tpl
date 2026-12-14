@@ -1,269 +1,243 @@
 {% extends "/layouts/base.tpl" %}
 
+{% block topSkiplinks %}
+<nav aria-label="Skip links">
+<a href="#settings-search" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to settings search</a>
+<a href="#section-{{ settingsSections.0.ID }}-heading" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-4 focus:bg-white focus:text-amber-700">Skip to settings list</a>
+</nav>
+{% endblock %}
+
 {% block body %}
-<div class="space-y-6" data-testid="admin-settings">
-  <header class="space-y-1">
-    {# Finding 110: partials/title.tpl renders the page <h1> from pageTitle #}
-    {# ("Settings"); this was a second, differently-worded <h1>. #}
-    <h2 class="text-lg font-semibold font-mono text-stone-800">Runtime Settings</h2>
-    <p class="text-sm text-stone-500">
-      Changes take effect immediately without a restart. Boot defaults are shown as reference and can be restored with Reset.
-      {% if docsLinksEnabled %}
-      <a href="{{ docsURL("configuration/runtime-settings") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Runtime settings docs</a>
-      {% endif %}
-    </p>
-  </header>
-
-  {% include "/partials/aiSettings.tpl" %}
-
-  {% for group in settingsByGroup %}
-  {% if group.Group != "ai" %}
-  <section class="rounded-lg bg-white border border-stone-200 p-5" aria-labelledby="grp-{{ group.Group }}">
-    {# Finding 112: this printed group.Group — the raw config key — under a #}
-    {# `capitalize` that cannot reach an underscore, so a reader saw #}
-    {# "Remote_downloads". The key stays as the section id for aria-labelledby. #}
-    <h2 id="grp-{{ group.Group }}" class="text-base font-semibold font-mono text-stone-800 mb-4">{{ group.Label }}</h2>
-    <div class="space-y-4">
-      {% for s in group.Items %}
-      <div class="border border-stone-200 rounded-md p-4"
-           data-setting-key="{{ s.Key }}"
-           data-testid="setting-row-{{ s.Key }}"
-           x-data="settingRow({{ s|json }})">
-        <label :for="'setting-' + key" class="block text-sm font-medium text-stone-800">
-          {{ s.Label }}
-          <template x-if="overridden">
-            <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Override</span>
-          </template>
-        </label>
-        <p class="text-xs text-stone-500 mt-0.5">{{ s.Description }}</p>
-        {# Finding 33: typing a value and pressing Enter did nothing at all — no    #}
-        {# save, no message — because these controls were not inside a <form>, so   #}
-        {# there was nothing for Enter to submit. The value simply sat there looking #}
-        {# edited (measured: hash_ahash_threshold current=5 overridden=False after   #}
-        {# filling 6 and pressing Enter).                                           #}
-        {#                                                                         #}
-        {# Note the Save button is type="submit" below, and has to be: a form with   #}
-        {# no submit button does not submit on Enter once more than one field blocks #}
-        {# implicit submission, and this row has two text inputs (value and reason). #}
-        {# novalidate, and it is load-bearing. Finding 115 made these number inputs   #}
-        {# with min/max, so wrapping them in a form put native constraint validation  #}
-        {# in front of Save: an out-of-bounds value was blocked with a browser bubble  #}
-        {# and save() never ran, which took away the app's own inline message (the one #}
-        {# that names the bounds and is announced through the row's live region) and    #}
-        {# broke admin-settings.spec.ts's "out-of-bounds value shows inline error".     #}
-        {# The min/max attributes stay — they drive the spinner and are exposed to      #}
-        {# assistive tech — but the validation that speaks stays in charge.             #}
-        <form class="mt-2 flex flex-wrap gap-2 items-start" novalidate @submit.prevent="save()">
-          {# Finding 115: every setting rendered as a text box, so "abc" in an #}
-          {# int64 field went to the server and came back 400 in the console. #}
-          <input :id="'setting-' + key"
-                 :type="inputType"
-                 :min="inputMin"
-                 :max="inputMax"
-                 :step="inputType === 'number' ? '1' : null"
-                 x-model="value"
-                 class="border border-stone-300 rounded px-2 py-1 text-sm flex-1 min-w-[12rem] font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                 :aria-describedby="'hint-' + key" />
-          <input type="text"
-                 placeholder="Reason (optional)"
-                 x-model="reason"
-                 class="border border-stone-300 rounded px-2 py-1 text-sm w-48 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                 :aria-label="'Reason for ' + label" />
-          <button type="submit"
-                  class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">
-            Save
-          </button>
-          <template x-if="overridden">
-            <button type="button"
-                    @click="reset()"
-                    class="inline-flex items-center px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-stone-400">
-              Reset
-            </button>
-          </template>
-        </form>
-        <p :id="'hint-' + key" class="text-xs text-stone-500 mt-1 font-mono">
-          Boot default: <span x-text="bootDefaultDisplay"></span>
-          <template x-if="minDisplay">
-            <span class="ml-4">Min: <span x-text="minDisplay"></span></span>
-          </template>
-          <template x-if="maxDisplay">
-            <span class="ml-4">Max: <span x-text="maxDisplay"></span></span>
-          </template>
-        </p>
-        <div class="text-xs mt-1 min-h-[1.25rem]" role="status" aria-live="polite">
-          <span x-show="flash" x-text="flash" class="text-green-700"></span>
-          <span x-show="error" x-text="error" class="text-red-700"></span>
-        </div>
-      </div>
-      {% endfor %}
+<div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6 lg:items-start" data-testid="admin-settings"
+     x-data="settingsPage()" @settings:ai-ready="onAIReady($event)">
+  {# The rail: search, filter and section nav. Sticky beside the list at lg, a block above it below lg. #}
+  <aside class="lg:sticky lg:top-12 lg:self-start lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto p-1 space-y-3 mb-6 lg:mb-0">
+    <div role="search" aria-label="Settings">
+      <label for="settings-search" class="block text-sm font-medium text-stone-800">Find a setting</label>
+      <input type="search" id="settings-search" autocomplete="off" spellcheck="false"
+             x-model="query" @input="onSearchInput()"
+             @keydown.enter.prevent="focusFirstResult()" @keydown.escape.prevent="onEscape()"
+             placeholder="timeout, upload, 403…"
+             class="mt-1 w-full border border-stone-300 rounded px-2 py-1.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
     </div>
-  </section>
-  {% endif %}
-  {% endfor %}
-
-  <section class="rounded-lg bg-white border border-stone-200 p-5" aria-labelledby="metadata-index-heading" x-data="metadataIndexBuildStatus()">
-    <h2 id="metadata-index-heading" class="text-base font-semibold font-mono text-stone-800">Metadata index builds</h2>
-    <p class="text-sm text-stone-600">Configure indexed keys in the resource-category, group-category, or note-type editor, alongside its metadata schema. Saved changes are picked up in the background.</p>
-    <p class="text-sm mt-2" role="status" aria-live="polite" x-text="message"></p>
-    <p class="text-xs text-stone-500" x-show="checkedAt" x-text="'Last checked: ' + checkedAt"></p>
-  </section>
-  <script>
-  window.metadataIndexBuildStatus = function () {
-    return {
-      message: 'Checking index builds…', checkedAt: '', timer: null, controller: null, disposed: false,
-      init() { this.poll(); },
-      destroy() { this.disposed = true; clearTimeout(this.timer); this.controller?.abort(); },
-      async poll() {
-        this.controller = new AbortController();
-        try {
-          const res = await fetch('/v1/admin/settings/metadata-index-status', {signal: this.controller.signal});
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const status = await res.json();
-          this.message = status.state === 'failed' ? 'Index update failed: ' + status.error + '. Retrying automatically.' : status.state + ': ' + (status.detail || 'Waiting to start');
-          this.checkedAt = status.checkedAt ? new Date(status.checkedAt).toLocaleString() : '';
-        } catch (e) { if (!this.disposed) this.message = 'Could not load index status: ' + e.message; }
-        finally { if (!this.disposed) this.timer = setTimeout(() => this.poll(), 3000); }
-      },
-    };
-  };
-  </script>
-
-  {% if bootOnly %}
-  <details class="rounded-lg bg-stone-50 border border-stone-200 p-5">
-    <summary class="cursor-pointer text-sm font-medium font-mono text-stone-700 select-none">Boot-only settings (require restart to change)</summary>
-    <table class="mt-3 text-sm w-full" aria-label="Boot-only settings">
-      <thead>
-        <tr>
-          <th class="text-left p-2 text-xs font-medium text-stone-500 uppercase tracking-wider">Setting</th>
-          <th class="text-left p-2 text-xs font-medium text-stone-500 uppercase tracking-wider">Value</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for f in bootOnly %}
-        <tr class="border-t border-stone-200">
-          <td class="p-2 text-stone-700">{{ f.Label }}</td>
-          <td class="p-2 font-mono text-stone-900">{{ f.Value }}</td>
-        </tr>
+    <p id="settings-search-message" class="text-sm text-stone-700 min-h-[1.25rem]" role="status" aria-live="polite" x-text="message"></p>
+    <a href="#" x-show="filtering && hasResult" style="display:none" @click.prevent="focusFirstResult()"
+       class="sr-only focus:not-sr-only focus:block focus:p-1 text-sm text-amber-800 underline focus:outline-hidden focus:ring-2 focus:ring-amber-500">Jump to first result</a>
+    <label class="flex items-center gap-2 text-sm text-stone-800">
+      <input type="checkbox" x-model="onlyChanged" @change="toggleChanged()" data-testid="settings-only-changed"
+             class="h-6 w-6 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+      Only changed from default
+    </label>
+    <button type="button" class="lg:hidden inline-flex items-center min-h-[1.5rem] px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+            :aria-expanded="navOpen ? 'true' : 'false'" aria-expanded="false" aria-controls="settings-nav-list" @click="navOpen = !navOpen">
+      Sections ({% if bootOnly %}{{ settingsSections|length|add:3 }}{% else %}{{ settingsSections|length|add:2 }}{% endif %})
+    </button>
+    <nav aria-label="Settings sections">
+      <ul id="settings-nav-list" class="hidden lg:block space-y-0.5 text-sm" :class="navOpen && 'block!'">
+        {% for sec in settingsSections %}
+        <li x-show="navVisible('{{ sec.ID }}')">
+          <a href="#section-{{ sec.ID }}" @click="jump($event, 'section-{{ sec.ID }}')"
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             data-nav-label="{{ sec.Heading }}" aria-label="{{ sec.Heading }}, {{ sec.Rows|length }} settings"
+             :aria-label="$el.dataset.navLabel + ', ' + navCount('{{ sec.ID }}', {{ sec.Rows|length }})">
+            <span>{{ sec.Heading }}</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('{{ sec.ID }}', {{ sec.Rows|length }})">{{ sec.Rows|length }} settings</span>
+          </a>
+        </li>
         {% endfor %}
-      </tbody>
-    </table>
-  </details>
-  {% endif %}
-</div>
+        <li x-show="navVisible('ai')">
+          <a href="#section-ai" @click="jump($event, 'section-ai')"
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'AI generation' + (filtering ? ', ' + navCount('ai', 0) : '')">
+            <span>AI generation</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('ai', 0) : ''"></span>
+          </a>
+          <ul class="pl-3 space-y-0.5" x-show="aiReady" style="display:none">
+            <li x-show="navVisible('ai-models')"><a href="#ai-models" @click="jump($event, 'ai-models')" class="flex min-h-[1.5rem] items-center rounded px-1 text-stone-700 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Models</a></li>
+            <li x-show="navVisible('ai-runs')"><a href="#ai-runs" @click="jump($event, 'ai-runs')" class="flex min-h-[1.5rem] items-center rounded px-1 text-stone-700 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Generation runs</a></li>
+            <li x-show="navVisible('ai-endpoint')"><a href="#ai-endpoint" @click="jump($event, 'ai-endpoint')" class="flex min-h-[1.5rem] items-center rounded px-1 text-stone-700 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Custom endpoint</a></li>
+            <li x-show="navVisible('ai-keys')"><a href="#ai-keys" @click="jump($event, 'ai-keys')" class="flex min-h-[1.5rem] items-center rounded px-1 text-stone-700 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500">API keys</a></li>
+          </ul>
+        </li>
+        <li x-show="navVisible('index-builds')">
+          <a href="#section-index-builds" @click="jump($event, 'section-index-builds')"
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'Metadata index builds' + (filtering ? ', ' + navCount('index-builds', 1) : '')">
+            <span>Metadata index builds</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="filtering ? navCount('index-builds', 1) : ''"></span>
+          </a>
+        </li>
+        {% if bootOnly %}
+        <li x-show="navVisible('restart')">
+          <a href="#section-restart" @click="jump($event, 'section-restart')"
+             class="flex justify-between gap-2 min-h-[1.5rem] items-center rounded px-1 text-stone-800 hover:bg-stone-100 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+             :aria-label="'Requires restart, ' + navCount('restart', {{ bootOnly|length }})" aria-label="Requires restart, {{ bootOnly|length }} settings">
+            <span>Requires restart</span><span class="text-xs text-stone-600 whitespace-nowrap" aria-hidden="true" x-text="navCount('restart', {{ bootOnly|length }})">{{ bootOnly|length }} settings</span>
+          </a>
+        </li>
+        {% endif %}
+      </ul>
+    </nav>
+  </aside>
 
-<script>
-(function () {
-  // The Go twin of this function is ShortDuration in
-  // server/template_handlers/template_context_providers/admin_settings_template_context.go,
-  // which /admin/export uses so the two pages cannot disagree (finding 104).
-  // Change one and change the other.
-  function nanosToShort(n) {
-    if (typeof n !== 'number' || n === 0) return '0s';
-    const ms = Math.floor(n / 1e6);
-    if (ms < 1000) return ms + 'ms';
-    const s = Math.floor(ms / 1000);
-    if (s < 60) return s + 's';
-    const m = Math.floor(s / 60);
-    if (m < 60) return m + 'm' + (s % 60 ? (s % 60) + 's' : '');
-    const h = Math.floor(m / 60);
-    return h + 'h' + (m % 60 ? (m % 60) + 'm' : '');
-  }
+  <div class="space-y-6 min-w-0">
+    <header class="space-y-1">
+      {# Finding 110: partials/title.tpl renders the page <h1> from pageTitle ("Settings"); this stays an <h2>. #}
+      <h2 class="text-lg font-semibold font-mono text-stone-800">Runtime Settings</h2>
+      <p class="text-sm text-stone-600">
+        No restart needed. Each setting says when a change takes effect.
+        {% if docsLinksEnabled %}
+        <a href="{{ docsURL("configuration/runtime-settings") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Runtime settings docs</a>
+        {% endif %}
+      </p>
+    </header>
 
-  function formatValue(type, val) {
-    if (val === null || val === undefined) return '';
-    if (type === 'duration') return nanosToShort(Number(val));
-    return String(val);
-  }
+    <div x-show="filtering && !hasResult" style="display:none" class="rounded-lg bg-white border border-stone-200 p-5 text-sm text-stone-700 space-y-2" data-testid="settings-empty-state">
+      <p x-text="message"></p>
+      <button type="button" x-show="query.trim() !== ''" @click="clearSearch()"
+              class="inline-flex items-center px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Clear search</button>
+      <button type="button" x-show="query.trim() === '' && onlyChanged" @click="showAll()"
+              class="inline-flex items-center px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-amber-500">Show all settings</button>
+    </div>
 
-  window.settingRow = function settingRow(initial) {
-    return {
-      key: initial.key,
-      label: initial.label,
-      type: initial.type,
-      value: formatValue(initial.type, initial.current),
-      reason: '',
-      overridden: initial.overridden,
-      flash: '',
-      error: '',
+    {% for sec in settingsSections %}
+    <section id="section-{{ sec.ID }}" data-settings-section="{{ sec.ID }}" aria-labelledby="section-{{ sec.ID }}-heading"
+             class="rounded-lg bg-white border border-stone-200 p-5">
+      <h2 id="section-{{ sec.ID }}-heading" tabindex="-1" class="text-base font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">{{ sec.Heading }}</h2>
+      <a href="#settings-nav-list" @click.prevent="backToSections()" class="lg:hidden inline-block mt-1 text-xs text-amber-800 underline rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">Back to sections</a>
+      <div class="space-y-4 mt-4">
+        {% for row in sec.Rows %}
+        <div id="row-{{ row.Key }}" class="border border-stone-200 rounded-md p-4"
+             data-setting-key="{{ row.Key }}"
+             data-testid="setting-row-{{ row.Key }}"
+             data-settings-item
+             data-search-text="{{ row.SearchText }}"
+             data-search-visible="{{ row.SearchVisible }}"
+             data-search-more="{{ row.SearchMore }}"
+             data-changed="{% if row.Overridden %}true{% else %}false{% endif %}"
+             :data-changed="overridden ? 'true' : 'false'"
+             x-data="settingRow({{ row|json }})">
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="setting-{{ row.Key }}" class="text-sm font-medium text-stone-800">{% if row.FlagLabel %}{{ row.FlagLabel }}{% else %}{{ row.Label }}{% endif %}</label>
+            <span x-show="overridden"{% if not row.Overridden %} style="display:none"{% endif %} class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span>
+          </div>
+          <p class="text-sm text-stone-600 mt-0.5">{{ row.SummaryText }}</p>
+          {# Finding 33: Enter in a value must save, so the controls sit in a form with a type="submit" Save (two text inputs block implicit submission otherwise). #}
+          {# novalidate is load-bearing (finding 115): native min/max validation would block save() and the row's own announced message. #}
+          <form class="mt-2 flex flex-wrap gap-2 items-center" novalidate @submit.prevent="save()">
+            {% if row.Format == "flag" %}
+            <input type="checkbox" id="setting-{{ row.Key }}" x-model="checked" @keydown.enter.prevent="save()"
+                   aria-describedby="hint-{{ row.Key }}"
+                   class="h-6 w-6 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+            <span class="text-sm text-stone-700" aria-hidden="true" x-text="checked ? 'On' : 'Off'"></span>
+            {% else %}
+            {# ws3 finding 115 pins these two literals: :type="inputType" and the 'number' in :step (counts are number inputs). #}
+            <input id="setting-{{ row.Key }}"
+                   :type="inputType"
+                   :min="inputMin"
+                   :max="inputMax"
+                   :step="inputType === 'number' ? '1' : null"
+                   x-model="value"
+                   class="border border-stone-300 rounded px-2 py-1 text-sm flex-1 min-w-[10rem] font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                   aria-describedby="hint-{{ row.Key }}" />
+            {% if row.Unit %}<span class="text-sm text-stone-600">{{ row.Unit }}</span>{% endif %}
+            {% endif %}
+            <input type="text"
+                   placeholder="Reason (optional)"
+                   x-model="reason"
+                   x-show="showReason"{% if not row.Overridden %} style="display:none"{% endif %}
+                   class="border border-stone-300 rounded px-2 py-1 text-sm w-48 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                   :aria-label="'Reason for ' + (row.flagLabel || label)" />
+            <button type="submit"
+                    class="inline-flex items-center px-3 py-1 text-sm font-medium text-white bg-amber-700 rounded hover:bg-amber-800 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-amber-600">
+              Save
+            </button>
+            <template x-if="overridden">
+              <button type="button"
+                      @click="reset()"
+                      class="inline-flex items-center px-3 py-1 text-sm font-medium text-stone-700 bg-stone-100 border border-stone-300 rounded hover:bg-stone-200 focus:outline-hidden focus:ring-2 focus:ring-offset-1 focus:ring-stone-400">
+                Reset
+              </button>
+            </template>
+          </form>
+          <p id="hint-{{ row.Key }}" class="text-xs text-stone-600 mt-1">
+            <span x-show="!overridden">Current: <span x-text="currentText"></span> (the startup default)</span>
+            <span x-show="overridden" style="display:none">Current: <span x-text="currentText"></span> · Default (set at startup): <span x-text="defaultText"></span><span x-show="changedAgo"> · changed <span x-text="changedAgo"></span></span></span>
+            <span x-show="boundsText"> · Allowed: <span x-text="boundsText"></span></span>
+            {% if row.Format == "bytes" %}<span> · 1 KB = 1024 bytes here</span>{% endif %}
+            {% if row.EmptyMeans %}<span x-show="current !== ''"> · Empty = {{ row.EmptyMeans }}</span>{% endif %}
+            <span x-show="echo" class="block text-stone-800" x-text="echo"></span>
+          </p>
+          <div class="text-xs mt-1 min-h-[1.25rem]" role="status" aria-live="polite">
+            <span x-show="flash" x-text="flash" class="text-green-700"></span>
+            <span x-show="error" x-text="error" class="text-red-700"></span>
+          </div>
+          <details data-more-detail class="text-xs text-stone-600">
+            <summary @click="releaseDetails($event)" class="cursor-pointer w-fit min-h-[1.5rem] rounded text-stone-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500">More detail</summary>
+            <div class="mt-1 space-y-1 pl-3 border-l border-stone-200">
+              <p>{{ row.Description }}</p>
+              {% if row.FlagLabel %}<p>Setting: {{ row.Label }} (On = 1, Off = 0)</p>{% endif %}
+              <p>Setting key: <code class="font-mono">{{ row.Key }}</code></p>
+              <p>{% if row.BootFlag %}Set at startup with <code class="font-mono">{{ row.BootFlag }}</code>{% if row.EnvVar %} or the <code class="font-mono">{{ row.EnvVar }}</code> environment variable{% endif %}.{% else %}Runtime only, no startup flag.{% endif %}</p>
+              {% if row.TakesEffect %}<p>Takes effect: {{ row.TakesEffect }}</p>{% endif %}
+              <p>Default = the value this server started with (flag, environment variable or built-in default).</p>
+              <p x-show="overridden && updatedAt" style="display:none">Last change: <span x-text="updatedAt ? new Date(updatedAt).toLocaleString() : ''"></span><span x-show="lastReason">, reason: <span x-text="lastReason"></span></span></p>
+              {% if docsLinksEnabled %}<p><a href="{{ docsURL("configuration/runtime-settings") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Runtime settings docs</a></p>{% endif %}
+            </div>
+          </details>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
 
-      // A duration is typed as "30s"/"5m", not as a number, so only the integer
-      // types become spinbuttons; everything else stays a text box.
-      get inputType() {
-        return ['int', 'int64', 'uint64'].includes(this.type) ? 'number' : 'text';
-      },
-      get inputMin() {
-        if (this.inputType !== 'number') return null;
-        if (initial.minNumeric != null) return String(initial.minNumeric);
-        return this.type === 'uint64' ? '0' : null;
-      },
-      get inputMax() {
-        if (this.inputType !== 'number' || initial.maxNumeric == null) return null;
-        return String(initial.maxNumeric);
-      },
+    {% include "/partials/aiSettings.tpl" %}
 
-      get bootDefaultDisplay() {
-        return formatValue(this.type, initial.bootDefault);
-      },
-      get minDisplay() {
-        if (initial.minNumeric == null) return null;
-        return formatValue(this.type, initial.minNumeric);
-      },
-      get maxDisplay() {
-        if (initial.maxNumeric == null) return null;
-        return formatValue(this.type, initial.maxNumeric);
-      },
-
-      async save() {
-        this.error = '';
-        this.flash = '';
-        let res;
-        try {
-          res = await fetch('/v1/admin/settings/' + encodeURIComponent(this.key), {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ value: this.value, reason: this.reason }),
-          });
-        } catch (e) {
-          this.error = 'Network error: ' + e.message;
-          return;
-        }
-        let body = null;
-        try { body = await res.json(); } catch (_) { body = { error: 'HTTP ' + res.status }; }
-        if (!res.ok) {
-          this.error = (body && (body.error || body.message)) || 'HTTP ' + res.status;
-          return;
-        }
-        this.overridden = body.overridden;
-        this.value = formatValue(this.type, body.current);
-        this.flash = 'Saved — took effect at ' + new Date().toLocaleTimeString();
-      },
-
-      async reset() {
-        this.error = '';
-        this.flash = '';
-        let res;
-        try {
-          res = await fetch('/v1/admin/settings/' + encodeURIComponent(this.key), {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ reason: this.reason }),
-          });
-        } catch (e) {
-          this.error = 'Network error: ' + e.message;
-          return;
-        }
-        let body = null;
-        try { body = await res.json(); } catch (_) { body = { error: 'HTTP ' + res.status }; }
-        if (!res.ok) {
-          this.error = (body && (body.error || body.message)) || 'HTTP ' + res.status;
-          return;
-        }
-        this.overridden = false;
-        this.value = formatValue(this.type, body.current);
-        this.flash = 'Reset to boot default';
-      },
+    <section id="section-index-builds" data-settings-section="index-builds" class="rounded-lg bg-white border border-stone-200 p-5" aria-labelledby="metadata-index-heading" x-data="metadataIndexBuildStatus()">
+      <div data-settings-item tabindex="-1" class="rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+           data-search-text="metadata index builds configure indexed keys in the resource-category, group-category, or note-type editor, alongside its metadata schema. saved changes are picked up in the background."
+           data-search-visible="metadata index builds configure indexed keys in the resource-category, group-category, or note-type editor, alongside its metadata schema. saved changes are picked up in the background.">
+        <h2 id="metadata-index-heading" tabindex="-1" class="text-base font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">Metadata index builds</h2>
+        <p class="text-sm text-stone-600">Configure indexed keys in the resource-category, group-category, or note-type editor, alongside its metadata schema. Saved changes are picked up in the background.</p>
+        <p class="text-sm mt-2" role="status" aria-live="polite" x-text="message"></p>
+        <p class="text-xs text-stone-600" x-show="checkedAt" x-text="'Last checked: ' + checkedAt"></p>
+      </div>
+    </section>
+    <script>
+    window.metadataIndexBuildStatus = function () {
+      return {
+        message: 'Checking index builds…', checkedAt: '', timer: null, controller: null, disposed: false,
+        init() { this.poll(); },
+        destroy() { this.disposed = true; clearTimeout(this.timer); this.controller?.abort(); },
+        async poll() {
+          this.controller = new AbortController();
+          try {
+            const res = await fetch('/v1/admin/settings/metadata-index-status', {signal: this.controller.signal});
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const status = await res.json();
+            this.message = status.state === 'failed' ? 'Index update failed: ' + status.error + '. Retrying automatically.' : status.state + ': ' + (status.detail || 'Waiting to start');
+            this.checkedAt = status.checkedAt ? new Date(status.checkedAt).toLocaleString() : '';
+          } catch (e) { if (!this.disposed) this.message = 'Could not load index status: ' + e.message; }
+          finally { if (!this.disposed) this.timer = setTimeout(() => this.poll(), 3000); }
+        },
+      };
     };
-  };
-}());
-</script>
+    </script>
+
+    {% if bootOnly %}
+    <section id="section-restart" data-settings-section="restart" aria-labelledby="section-restart-heading" class="rounded-lg bg-white border border-stone-200 p-5">
+      <h2 id="section-restart-heading" tabindex="-1" class="text-base font-semibold text-stone-800 rounded focus:outline-hidden focus:ring-2 focus:ring-amber-500">Requires restart</h2>
+      <p class="text-sm text-stone-600 mt-1">Read once at startup. Change the flag or environment variable, then restart.</p>
+      <div class="mt-4 space-y-3">
+        {% for f in bootOnly %}
+        <div data-testid="boot-row-{{ f.Slug }}" data-settings-item tabindex="-1"
+             data-search-text="{{ f.SearchText }}"
+             class="border border-stone-200 rounded-md p-3 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
+          <p class="font-medium text-stone-800">{{ f.Label }}: <span class="font-mono text-stone-900">{{ f.Value }}</span></p>
+          <p class="text-stone-600">{{ f.SummaryText }}</p>
+          <p class="text-xs text-stone-600">How to change: <code class="font-mono">{{ f.HowTo }}</code>, then restart.</p>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

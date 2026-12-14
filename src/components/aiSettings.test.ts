@@ -415,3 +415,71 @@ describe('custom provider endpoint', () => {
     expect(component.unavailableHint('openai')).toContain('key');
   });
 });
+
+describe('AI settings page integration', () => {
+  test('announces settings:ai-ready once, with loaded true, after the views load', async () => {
+    serve();
+    const component: any = aiSettings();
+    component.$dispatch = vi.fn();
+    await component.init();
+    expect(component.$dispatch).toHaveBeenCalledTimes(1);
+    expect(component.$dispatch).toHaveBeenCalledWith('settings:ai-ready', { loaded: true });
+  });
+
+  test('announces settings:ai-ready with loaded false when loading fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'nope' }, { status: 500 })));
+    const component: any = aiSettings();
+    component.$dispatch = vi.fn();
+    await component.init();
+    expect(component.$dispatch).toHaveBeenCalledTimes(1);
+    expect(component.$dispatch).toHaveBeenCalledWith('settings:ai-ready', { loaded: false });
+  });
+
+  test('announces once even when the effective-profile refresh fails after loading', async () => {
+    const rows = settings();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/ai-profiles')) throw new Error('down');
+      return Response.json(rows);
+    }));
+    const component: any = aiSettings();
+    component.$dispatch = vi.fn();
+    await component.init();
+    expect(component.$dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  test('cardChanged reads the overridden flag of the named keys', async () => {
+    const rows = settings();
+    rows.find(row => row.key === 'ai_mrql_provider').overridden = true;
+    serve(rows);
+    const component = aiSettings();
+    await component.init();
+    expect(component.cardChanged('ai_mrql_provider ai_template_provider')).toBe(true);
+    expect(component.cardChanged('ai_template_provider ai_custom_base_url')).toBe(false);
+    expect(component.cardChanged('')).toBe(false);
+  });
+
+  test('startupProfile and fieldStartupDefault come from boot defaults', async () => {
+    const rows = settings();
+    const provider = rows.find(row => row.key === 'ai_mrql_provider');
+    provider.current = 'openai';
+    rows.find(row => row.key === 'ai_mrql_deepseek_timeout').bootDefault = 60e9;
+    serve(rows);
+    const component = aiSettings();
+    await component.init();
+    expect(component.startupProfile('mrql')).toBe('DeepSeek / deepseek-flash');
+    component.profiles.mrql.provider = 'deepseek';
+    expect(component.fieldStartupDefault('mrql', '', 'timeout')).toBe('60s');
+    expect(component.fieldStartupDefault('mrql', '', 'max_tokens')).toBe('0 (provider default)');
+    expect(component.fieldStartupDefault('template', 'pair', 'model')).toBe('(none)');
+    expect(component.timeoutEcho('90s')).toBe('= 1 minute 30 seconds');
+    expect(component.timeoutEcho('0s')).toBe('= the provider default');
+  });
+
+  test('reset says startup defaults', async () => {
+    serve();
+    const component = aiSettings();
+    await component.init();
+    await component.resetProfile('mrql');
+    expect(component.profiles.mrql.flash).toBe('Reset this feature to its startup defaults.');
+  });
+});

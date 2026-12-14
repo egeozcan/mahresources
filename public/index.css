@@ -6858,3 +6858,14 @@ progress.export-progress-bar::-moz-progress-bar {
     font-size: 0.75rem;
     color: #57534e;
 }
+
+/* /admin/settings search: items and sections that do not match are hidden.
+   An attribute, not Alpine's style binding, so it never fights x-show. */
+[data-filtered-out] {
+    display: none !important;
+}
+
+/* Escape and the Clear search button are the search field's only clears. */
+#settings-search::-webkit-search-cancel-button {
+    appearance: none;
+}

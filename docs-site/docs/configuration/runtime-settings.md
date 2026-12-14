@@ -16,6 +16,9 @@ CLI, or the `/v1/admin/settings` HTTP API -- no restart required.
    default), one WARN line is logged at startup. Secret settings report status
    without printing either value.
 
+The settings page calls the boot value the startup default, and writes sizes
+in 1024-based units, so 1 GiB appears as 1 GB.
+
 Reset via the UI (Reset button), CLI (`mr admin settings reset <key>`), or API
 (`DELETE /v1/admin/settings/<key>`) removes the override and returns to the
 boot value.
@@ -212,6 +215,27 @@ in flight.
 Set `upload_widget_file_threshold` to `1` to put every multi-file selection
 through the widget. SQLite has exactly one writer, so `upload_concurrency` above
 about 3 buys little there; Postgres tolerates more.
+
+## Finding a setting
+
+The `/admin/settings` page groups settings by task: uploads and imports,
+downloads from URLs, jobs, cleanup and retention, queries, similar images,
+links and sharing, AI generation, metadata index builds, and settings that
+require a restart. A section nav beside the list jumps to each group.
+
+The **Find a setting** box matches a setting's label, summary, description,
+key, startup flag and environment variable. Every word of two or more characters
+must match. Enter moves
+to the first result and Escape clears the search. When a word matches only the
+technical text, that row's **More detail** opens. **Only changed from default**
+lists only the settings with an override. Each row has a link target,
+`#row-<key>`, such as `/admin/settings#row-max_upload_size`.
+
+Each row shows a one-line summary, the current value next to the startup
+default, the allowed range, and, under **More detail**, the full description,
+the key, the startup flag and when a change takes effect. Size fields accept
+`2GB` or `512 MB`; duration fields accept Go durations such as `30s` or `5m`,
+plus `7d` for days.
 
 ## Audit trail
 

@@ -123,7 +123,7 @@ test.describe('runtime AI settings', () => {
     await expect(model).toHaveValue('openai-new-model');
 
     await profile.getByRole('button', { name: 'Reset feature' }).click();
-    await expect(profile.getByRole('status')).toContainText('Reset this feature to boot defaults.');
+    await expect(profile.getByRole('status')).toContainText('Reset this feature to its startup defaults.');
     await expect(provider).toHaveValue('deepseek');
     const afterReset = await (await request.get('/v1/admin/settings')).json();
     expect(afterReset.filter((entry: any) => entry.key.startsWith('ai_mrql_')).every((entry: any) => !entry.overridden)).toBe(true);

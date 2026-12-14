@@ -1,4 +1,5 @@
 import { focusedElement, restoreFocus } from '../utils/focus.js';
+import { humanizeDuration, parseDurationForEcho } from './settingValues.js';
 
 const PROVIDERS = [
   { id: 'deepseek', label: 'DeepSeek' },
@@ -74,6 +75,14 @@ export function aiSettings() {
 
     async init() {
       this._controller = new AbortController();
+      // Tells the settings page (adminSettingsPage.js) that the AI section has
+      // rendered or failed, exactly once, so search can count its cards.
+      let announced = false;
+      const announce = () => {
+        if (announced || this._disposed) return;
+        announced = true;
+        this.$dispatch?.('settings:ai-ready', { loaded: this.loaded });
+      };
       try {
         const response = await fetch('/v1/admin/settings', {
           headers: { Accept: 'application/json' }, signal: this._controller.signal,
@@ -86,9 +95,11 @@ export function aiSettings() {
         this._loadRun();
         this._loadEndpoint();
         this.loaded = true;
+        announce();
         await this._refreshEffective();
       } catch (error) {
         if (!this._disposed) this.error = error.message || 'Could not load AI settings.';
+        announce();
       } finally {
         this.loading = false;
       }
@@ -214,6 +225,41 @@ export function aiSettings() {
       this._loadProfile(feature, this.profiles[feature].provider);
     },
 
+    // True when any of the space-separated keys is overridden; the page's
+    // "Only changed" filter and the card's chip read it.
+    cardChanged(keys) {
+      return String(keys || '').split(/\s+/).some(key => key && this.settings[key]?.overridden);
+    },
+
+    // The provider and model this feature would use with no overrides.
+    startupProfile(feature) {
+      const provider = this.settings[`ai_${feature}_provider`]?.bootDefault || 'deepseek';
+      const model = this.settings[`ai_${feature}_${provider}_model`]?.bootDefault || '';
+      return `${this.providerLabel(provider)} / ${model || 'no model'}`;
+    },
+
+    // The startup default of one profile field for the provider selected in the
+    // form, worded for people.
+    fieldStartupDefault(feature, kind, field) {
+      const provider = this.profiles[feature]?.provider || 'deepseek';
+      const view = this.settings[`ai_${feature}_${provider}_${kind ? kind + '_' : ''}${field}`];
+      const value = view?.bootDefault;
+      if (field === 'model') return value ? String(value) : '(none)';
+      if (field === 'timeout') {
+        const ns = Number(value || 0);
+        return ns === 0 ? '0s (provider default)' : `${ns / 1e9}s`;
+      }
+      const n = Number(value || 0);
+      return n === 0 ? '0 (provider default)' : String(n);
+    },
+
+    // "= 1 minute" under a timeout field, or a hint when it is not a duration.
+    timeoutEcho(text) {
+      const ns = parseDurationForEcho(String(text ?? '').trim());
+      if (ns === null) return String(text ?? '').trim() ? 'Not a duration we recognise. Try 60s or 2m.' : '';
+      return ns === 0 ? '= the provider default' : `= ${humanizeDuration(ns)}`;
+    },
+
     providerLabel(id) {
       return this.providers.find(provider => provider.id === id)?.label || id;
     },
@@ -316,7 +362,7 @@ export function aiSettings() {
       if (await this._apply({}, keys, profile.reason, profile)) {
         this._loadProfile(feature);
         if (feature === 'template') this._loadRun();
-        this.profiles[feature].flash = 'Reset this feature to boot defaults.';
+        this.profiles[feature].flash = 'Reset this feature to its startup defaults.';
       }
     },
 

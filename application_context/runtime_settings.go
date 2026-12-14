@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	stdlog "log"
+	"math"
 	"sort"
 	"strconv"
 	"sync"
@@ -406,6 +407,9 @@ func parseIntWithByteSuffix(raw string) (int64, error) {
 	n, err := strconv.ParseInt(body, 10, 64)
 	if err != nil {
 		return 0, err
+	}
+	if mult > 1 && (n > math.MaxInt64/mult || n < math.MinInt64/mult) {
+		return 0, fmt.Errorf("value %q is too large", raw)
 	}
 	return n * mult, nil
 }
