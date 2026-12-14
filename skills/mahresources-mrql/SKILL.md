@@ -11,7 +11,8 @@ instance across three entity types: **Resources** (files), **Notes** (text), and
 
 Reach for MRQL instead of `mr resources list` / `mr notes list` whenever the task needs
 boolean logic, cross-entity search, relative dates, metadata predicates, group-subtree
-scoping, hierarchy traversal, or `GROUP BY` aggregation.
+scoping, hierarchy traversal, `GROUP BY` aggregation, or statistics (medians, percentiles, spread,
+shares, histograms).
 
 ## Before the first query
 
@@ -67,7 +68,7 @@ scoping, hierarchy traversal, or `GROUP BY` aggregation.
 ```
 [type = "resource|note|group" AND] <conditions>
   [SCOPE <group-id-or-name>]
-  [GROUP BY <field>[, <field>...] [<aggregates>] [HAVING <aggregate-conditions>]]
+  [GROUP BY <key>[, <key>...]] [<aggregates>] [HAVING <aggregate-conditions>]
   [ORDER BY <field> [ASC|DESC] | RANDOM() | RANK]
   [LIMIT <n>] [OFFSET <n>]
 ```
@@ -78,6 +79,7 @@ the fields common to all of them.
 ```bash
 mr mrql 'type = resource AND tags = "photo" AND created > -30d ORDER BY created DESC LIMIT 20'
 mr mrql 'type = resource GROUP BY contentType COUNT() ORDER BY count DESC'
+mr mrql 'type = resource COUNT() MEDIAN(fileSize) PERCENTILE(fileSize, 90)'   # summary: one row, no GROUP BY
 mr mrql 'type = note AND TEXT ~ "kubernetes migration" ORDER BY RANK LIMIT 10'
 mr mrql 'name ~ "budget*"'    # cross-entity
 ```
@@ -94,15 +96,19 @@ Three response shapes, distinguished by `mode`:
 // "resources" key at all: {"entityType":"resource","default_limit_applied":true,"applied_limit":500}
 {"entityType": "resource", "resources": [...], "default_limit_applied": true, "applied_limit": 500}
 
-// aggregated GROUP BY (has aggregate functions)
-{"entityType": "resource", "mode": "aggregated", "columns": [...], "rows": [{"contentType": "image/png", "count": 42}]}
+// aggregated: GROUP BY with aggregate functions, or a summary (aggregates, no GROUP BY, one row)
+{"entityType": "resource", "mode": "aggregated", "columns": [...], "rows": [{"contentType": "image/png", "count": 42}],
+ "columnInfo": [{"name": "contentType", "role": "key", "kind": "category"}, {"name": "count", "role": "aggregate", "kind": "number", "measure": "count"}]}
 
 // bucketed GROUP BY (no aggregate functions)
 {"entityType": "resource", "mode": "bucketed", "keyColumns": [...],
  "groups": [{"key": {...}, "items": [...]}], "totalGroups": 150, "nextOffset": 10}
 ```
 
-Read `columns` / `keyColumns` for column order, because a JSON object carries none. A bucket's
+Read `columns` / `keyColumns` for column order, because a JSON object carries none. An aggregated
+result also carries `columnInfo` (per column: role, kind, `unit` of `bytes` or `percent`, `binWidth`)
+and `truncated`, which is true only when `LIMIT` cut off more groups. A NULL statistic is `null` in
+JSON and `(null)` in the table; a summary of zero rows has counts of 0 and everything else NULL. A bucket's
 `key` may hold extra entries `keyColumns` does not name (a relation-keyed bucket also
 gets `<field>_id` so two same-named groups stay apart); those print after the named ones.
 
@@ -187,6 +193,7 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
 ## References
 
 - `references/language.md`: complete MRQL syntax. Fields per entity type, operators,
-  relation counts, dates, `SCOPE`, `GROUP BY`/`HAVING`/date buckets, traversal,
+  relation counts, dates, `SCOPE`, `GROUP BY`/`HAVING`/date buckets, summaries,
+  statistics aggregates and their definitions, `BIN` histograms, traversal,
   similarity search, ordering keys, parameters, guardrails.
 - `references/recipes.md`: task-to-query cookbook with runnable shell examples.
