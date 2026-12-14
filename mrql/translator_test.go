@@ -71,7 +71,7 @@ func (testNote) TableName() string { return "notes" }
 
 // setupTestDB creates an in-memory SQLite database, migrates the minimal schema,
 // and seeds data for tests.
-func setupTestDB(t *testing.T) *gorm.DB {
+func setupTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 
 	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: ":memory:"}, &gorm.Config{

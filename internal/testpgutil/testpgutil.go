@@ -65,7 +65,7 @@ func (c *Container) DSN() string {
 
 // CreateTestDB creates a fresh database for a single test and returns a GORM
 // connection. The database is dropped in t.Cleanup.
-func (c *Container) CreateTestDB(t *testing.T) *gorm.DB {
+func (c *Container) CreateTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	db, _ := c.CreateTestDBWithDSN(t)
 	return db
@@ -80,7 +80,7 @@ func (c *Container) CreateTestDB(t *testing.T) *gorm.DB {
 // pgx returns them as strings — so a test harness that reuses the GORM handle for
 // the read-only connection cannot see anything a saved query does on a real
 // deployment.
-func (c *Container) CreateTestDBWithDSN(t *testing.T) (*gorm.DB, string) {
+func (c *Container) CreateTestDBWithDSN(t testing.TB) (*gorm.DB, string) {
 	t.Helper()
 
 	dbName := fmt.Sprintf("test_%d_%d", time.Now().UnixNano(), rand.Intn(100000))

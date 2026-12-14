@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func setupPostgresTestDB(t *testing.T) *gorm.DB {
+func setupPostgresTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 
 	db := pgContainer.CreateTestDB(t)
@@ -58,7 +58,7 @@ func setupPostgresTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func seedPostgresTestData(db *gorm.DB, t *testing.T) {
+func seedPostgresTestData(db *gorm.DB, t testing.TB) {
 	t.Helper()
 	now := time.Now()
 	parentGroupID := uint(1)

@@ -11,7 +11,7 @@ import (
 // setupPostgresStatsDB is setupPostgresTestDB with meta as jsonb, the column
 // type production uses (the shared harness declares plain json, which keeps the
 // original number text instead of normalizing it).
-func setupPostgresStatsDB(t *testing.T) *gorm.DB {
+func setupPostgresStatsDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	db := setupPostgresTestDB(t)
 	for _, table := range []string{"resources", "notes", "groups"} {
@@ -86,3 +86,7 @@ func TestStatisticsQuestions_PG(t *testing.T) {
 		t.Logf("QUESTION %s\n  PG:     %s", q.id, report[q.id])
 	}
 }
+
+func TestMedian100kCorrect_PG(t *testing.T) { runMedian100kCorrect(t, setupPostgresStatsDB(t), true) }
+
+func BenchmarkMRQLMedian100kPG(b *testing.B) { benchMedian(b, setupPostgresStatsDB(b), true) }

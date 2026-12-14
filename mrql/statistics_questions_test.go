@@ -325,7 +325,7 @@ func matchCell(got, want any) error {
 
 // runStatisticsQuestions runs every question on one dialect. It returns the
 // result rows, compactly, keyed by question, so a run can be reported.
-func runStatisticsQuestions(t *testing.T, newDB func(*testing.T) *gorm.DB) map[string]string {
+func runStatisticsQuestions(t *testing.T, newDB func(testing.TB) *gorm.DB) map[string]string {
 	t.Helper()
 	fixture := statFixture()
 	report := map[string]string{}
