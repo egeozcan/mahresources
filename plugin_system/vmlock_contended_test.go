@@ -181,7 +181,11 @@ func TestVMMutexContended_WaiterQueuedBehindEarlierHolder(t *testing.T) {
 		t.Fatal("the new holding did not advance the epoch")
 	}
 	if m.waitedEpoch.Load() == m.epoch.Load() {
-		t.Fatal("test setup: the waiters' marks should name H1, so only the blocked count can report J2's contention")
+		// A waiter preempted between joining the blocked count and reading
+		// the epoch marked J2's holding instead of H1's; then the mark, not
+		// the blocked count, reports the contention, and this test has
+		// nothing left to prove. Rare, and not a failure of the lock.
+		t.Skip("a waiter marked the new holding; the blocked-count path is not exercised this run")
 	}
 	if !m.Contended() {
 		t.Fatal("J2 does not see the waiter still queued behind it")

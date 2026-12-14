@@ -2278,8 +2278,10 @@ mah.inject("group_detail_sidebar", render_card, { max_wait = 0.25 })
 ## mah.vm_contended()
 
 Returns `true` when somebody has waited for this plugin's VM while the current
-call holds it, that is since this call last took the VM: an injection or another render, a hook, a page or an API request of
-the same plugin.
+call holds it, that is since this call last took the VM: an injection or another
+render, a hook, a page or an API request of the same plugin, or one of its own
+callbacks -- an async `mah.http` callback or a command callback, so a job that
+starts an async request and keeps working will see its own callback waiting.
 It stays `true` for the rest of the call, even if the waiter has since given up
 -- an injection that waited out its `max_wait` and was skipped still counts. It
 is always installed and reads nothing but the plugin's own VM.
@@ -2299,8 +2301,11 @@ local function drain(job_id)
         -- Always do some work per run, so a busy page cannot starve the job,
         -- then yield as soon as somebody is waiting for the VM.
         if done >= 25 and mah.vm_contended and mah.vm_contended() then
-            mah.start_job("Drain (continued)", drain)
             mah.job_complete(job_id, { processed = done, message = "Yielded; continuing in a new job." })
+            -- start_job raises when the plugin is being disabled -- likely
+            -- here, since a disable waits for the VM too. This run is already
+            -- complete, and the next one starts where it stopped.
+            pcall(mah.start_job, "Drain (continued)", drain)
             return
         end
     end
@@ -2310,8 +2315,8 @@ end
 
 Jobs, async actions and schedule runs of the same plugin wait in the plugin's
 own queue rather than on its VM, so they do not set the signal for each other:
-it reports the calls that do not queue there -- renders, hooks, pages and API
-requests. The job at the head of the queue waits on the VM like any other call,
+it reports the calls that do not queue there -- renders, hooks, pages, API
+requests and callbacks. The job at the head of the queue waits on the VM like any other call,
 so it does set the signal for whatever is holding the VM ahead of it. The `mah.vm_contended and` guard keeps the loop working on hosts
 older than this function, where it is absent.
 
