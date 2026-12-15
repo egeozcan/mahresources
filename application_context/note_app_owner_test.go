@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"mahresources/models"
@@ -252,4 +254,18 @@ func runNoteAppOwnerViewExposure(t *testing.T, newCtx naNewCtx) {
 
 func TestNoteAppOwner_ViewExposure(t *testing.T) {
 	runNoteAppOwnerViewExposure(t, newNoteAppWALContext)
+}
+
+// A driver error can carry a DSN, a table name or another caller's data, so a 500
+// from an owner route says nothing of its cause.
+func TestOwnerInternalHidesTheCause(t *testing.T) {
+	cause := errors.New(`pq: password authentication failed for user "mahres" host=db.internal table note_app_grants`)
+	e := ownerInternal(cause)
+	assert.Equal(t, http.StatusInternalServerError, e.Status)
+	body, _ := json.Marshal(e.Body())
+	for _, leak := range []string{"pq:", "password", "mahres", "db.internal", "note_app_grants"} {
+		assert.NotContains(t, string(body), leak)
+		assert.NotContains(t, e.Error(), leak)
+	}
+	assert.Equal(t, "internal error", e.Err)
 }

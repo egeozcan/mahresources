@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -82,8 +83,13 @@ func ownerNotFound() *NoteAppOwnerError             { return ownerErr(http.Statu
 func ownerStale(msg string, extra ...any) *NoteAppOwnerError {
 	return ownerErr(http.StatusConflict, "stale", msg, extra...)
 }
+
+// ownerInternal is a 500. The cause goes to the server log: a driver error can
+// carry a DSN fragment, a table or column name, or another caller's data, and an
+// owner route's response is read by agents and browsers.
 func ownerInternal(err error) *NoteAppOwnerError {
-	return ownerErr(http.StatusInternalServerError, "internal error", err.Error())
+	log.Printf("note app: internal error: %v", err)
+	return ownerErr(http.StatusInternalServerError, "internal error", "the server could not complete this request; the cause is in the server log")
 }
 
 // ErrNoteNotEditable is returned for a caller who can see a note but not edit it.
