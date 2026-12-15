@@ -74,3 +74,16 @@ func TestNoteAppEdgePG_OwnerEdits(t *testing.T) {
 func TestNoteAppEdgePG_ConcurrentPuts(t *testing.T) {
 	onPostgres(t, TestNoteAppEdge_ConcurrentPutsWithTheSameVersionsOnlyOneWins)
 }
+
+func TestNoteAppOwnerPG_MutationRoutesRefuseNonJSON(t *testing.T) {
+	onPostgres(t, TestNoteAppOwner_MutationRoutesRefuseNonJSONContentTypes)
+}
+func TestNoteAppOwnerPG_RemovingAGrantWithEntriesNeedsDropEntries(t *testing.T) {
+	onPostgres(t, TestNoteAppOwner_RemovingAGrantWithEntriesNeedsDropEntries)
+}
+func TestNoteAppOwnerPG_RemovingAGrantWithPrivateEntries(t *testing.T) {
+	onPostgres(t, TestNoteAppOwner_RemovingAGrantWithPrivateEntriesNeedsTheFlag)
+}
+func TestNoteAppOwnerPG_TitleWithHiddenCharactersIsRefused(t *testing.T) {
+	onPostgres(t, TestNoteAppOwner_TitleWithHiddenCharactersIsRefused)
+}
