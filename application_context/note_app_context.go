@@ -139,6 +139,26 @@ func (ctx *MahresourcesContext) SpendNoteAppCall(token, clientIP, op string) *No
 	return nil
 }
 
+// SpendNoteAppRequest counts one request to the call route against the call
+// budgets, before its body is read or decoded, so a malformed or oversized body
+// costs what a well-formed one does. SpendNoteAppCallClass then adds what the
+// op's class costs on top, without counting the call again.
+func (ctx *MahresourcesContext) SpendNoteAppRequest(token, clientIP string) *NoteAppError {
+	if ok, retry := ctx.noteAppLimiter.Allow(token, clientIP, NoteAppCallRead); !ok {
+		return errAppRateLimited(retry)
+	}
+	return nil
+}
+
+// SpendNoteAppCallClass counts the write or query budget of a call whose request
+// SpendNoteAppRequest already counted.
+func (ctx *MahresourcesContext) SpendNoteAppCallClass(token, clientIP, op string) *NoteAppError {
+	if ok, retry := ctx.noteAppLimiter.AllowOp(token, clientIP, noteAppCallClassOf(op)); !ok {
+		return errAppRateLimited(retry)
+	}
+	return nil
+}
+
 // NoteAppMode picks which dispatcher a call goes to.
 type NoteAppMode string
 

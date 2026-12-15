@@ -161,3 +161,27 @@ func TestNoteAppQuerySlots_AtMostFourAtOnce(t *testing.T) {
 	r2()
 	require.Equal(t, 1, s.tokenCount(), "the emptied token entry is dropped, tok still holds three")
 }
+
+// AllowOp adds only what a class costs on top of a call already counted.
+func TestNoteAppLimiter_AllowOpDoesNotCountTheCallAgain(t *testing.T) {
+	l, _ := newTestLimiter()
+	for i := 0; i < 20; i++ {
+		ok, _ := l.Allow("tok", "1.1.1.1", NoteAppCallRead)
+		require.True(t, ok)
+		ok, _ = l.AllowOp("tok", "1.1.1.1", NoteAppCallWrite)
+		require.True(t, ok, "write %d", i+1)
+	}
+	ok, retry := l.AllowOp("tok", "1.1.1.1", NoteAppCallWrite)
+	require.False(t, ok, "the 21st write is refused by the write budget")
+	require.Greater(t, retry, time.Duration(0))
+	// 20 calls spent so far, not 40: 100 more reads fit under the 120 an address gets.
+	for i := 0; i < 100; i++ {
+		ok, _ := l.Allow("tok", "1.1.1.1", NoteAppCallRead)
+		require.True(t, ok, "read %d", i+1)
+	}
+	ok, _ = l.Allow("tok", "1.1.1.1", NoteAppCallRead)
+	require.False(t, ok)
+	// A read-class AllowOp is free.
+	ok, _ = l.AllowOp("tok", "3.3.3.3", NoteAppCallRead)
+	require.True(t, ok)
+}

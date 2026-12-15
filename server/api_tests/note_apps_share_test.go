@@ -759,3 +759,53 @@ func TestShareApp_LimitedCallsNeverReadTheApp(t *testing.T) {
 	}
 	assert.Equal(t, before, reads.Load(), "a limited call read the published code")
 }
+
+// A call that cannot be decoded still costs the server a body read and a decode,
+// so it counts against the budget before either happens. Otherwise malformed or
+// oversized bodies are free.
+func TestShareApp_MalformedCallsCountAgainstTheBudget(t *testing.T) {
+	tc := newShareAppEnv(t)
+	g := tc.CreateDummyGroup("entries")
+	a := newShareApp(t, tc, "Poll", `<p>x</p>`, true, rsvpGrant(g.ID, 5))
+
+	bodies := []struct{ contentType, body string }{
+		{"application/json", `not json`},
+		{"application/json", `{"grant":"rsvps","op":"info","args":{}`},
+		{"application/json", strings.Repeat("a", 70<<10)},
+		{"text/plain", `{}`},
+	}
+	for i := 0; i < 120; i++ {
+		b := bodies[i%len(bodies)]
+		w := a.post(a.path("call"), b.contentType, b.body)
+		require.NotEqual(t, http.StatusTooManyRequests, w.Code, "call %d is inside the budget", i)
+		require.GreaterOrEqual(t, w.Code, 400, "call %d is refused for its body", i)
+	}
+	w := a.post(a.path("call"), "application/json", `not json`)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code, "malformed bodies spent the 120 calls a minute")
+	assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	assert.Equal(t, http.StatusTooManyRequests, a.call("rsvps", "info", `{}`).Code, "and the budget is shared with well-formed calls")
+}
+
+// A write costs one call and one write: moving the call's spend ahead of the
+// decode must not charge it twice.
+func TestShareApp_AWriteCostsOneCallAndOneWrite(t *testing.T) {
+	tc := newShareAppEnv(t)
+	g := tc.CreateDummyGroup("entries")
+	a := newShareApp(t, tc, "Poll", `<p>x</p>`, true, rsvpGrant(g.ID, 500))
+	created := 0
+	for i := 0; i < 25; i++ {
+		w := a.call("rsvps", "create", `{"fields":{"name":"x"}}`)
+		if w.Code == http.StatusOK {
+			created++
+		}
+	}
+	assert.Equal(t, 20, created, "20 writes a minute per address")
+	// The 5 refused writes cost calls too: 25 so far, and 95 more reads fit.
+	reads := 0
+	for i := 0; i < 130; i++ {
+		if a.call("rsvps", "info", `{}`).Code == http.StatusOK {
+			reads++
+		}
+	}
+	assert.Equal(t, 95, reads, "each write was counted once as a call, not twice")
+}

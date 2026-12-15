@@ -330,7 +330,7 @@ Per process, in memory, in fixed one-minute windows:
 | Queries running at once per link | 4 |
 | Health reports per link | 30 a minute |
 
-A frame load costs one call. An over-budget call gets HTTP 429 with `Retry-After`, and consumes nothing. Only requests for a token and block that resolve are counted, so random tokens cannot fill the limiter. A deployment that runs several share-server processes gets that many times each budget. The per-entry update lock is also per process, so with several processes two visitors changing one entry can race, and the last write wins.
+A frame load costs one call. A request to the call route costs one call as soon as its token and block resolve, before its body is read, so a malformed, oversized or non-JSON body costs what a good one does. A write or query then also spends its write or query budget once the body is decoded, without a second call. An over-budget request gets HTTP 429 with `Retry-After`, and the budget that refused it is not charged; a write that passes the call budget and is refused by the write budget has still spent its one call. Only requests for a token and block that resolve are counted, so random tokens cannot fill the limiter. A deployment that runs several share-server processes gets that many times each budget. The per-entry update lock is also per process, so with several processes two visitors changing one entry can race, and the last write wins.
 
 Other limits:
 

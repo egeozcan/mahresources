@@ -177,6 +177,41 @@ func (l *NoteAppLimiter) Allow(token, ip string, class NoteAppCallClass) (ok boo
 	return true, 0
 }
 
+// AllowOp counts what a call's class costs beyond the call itself: a write's
+// write budgets, a query's query budget. The call was already counted by an
+// earlier Allow (before the body was read), so a read costs nothing more here
+// and nothing is counted twice. When it refuses, nothing is counted.
+func (l *NoteAppLimiter) AllowOp(token, ip string, class NoteAppCallClass) (ok bool, retryAfter time.Duration) {
+	if class != NoteAppCallWrite && class != NoteAppCallQuery {
+		return true, 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.sweep(now)
+	tb := l.bucket("t\x00"+token, now)
+	ib := l.bucket("i\x00"+token+"\x00"+ip, now)
+	refuse := func(b *noteAppBucket) (bool, time.Duration) {
+		return false, b.windowStart.Add(noteAppLimiterWindow).Sub(now)
+	}
+	if class == NoteAppCallWrite {
+		switch {
+		case ib.writes >= noteAppIPWrites:
+			return refuse(ib)
+		case tb.writes >= noteAppTokenWrites:
+			return refuse(tb)
+		}
+		ib.writes++
+		tb.writes++
+		return true, 0
+	}
+	if tb.queries >= noteAppTokenQueries {
+		return refuse(tb)
+	}
+	tb.queries++
+	return true, 0
+}
+
 // noteAppQuerySlots bounds the query calls running at once per token.
 type noteAppQuerySlots struct {
 	mu     sync.Mutex

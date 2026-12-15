@@ -181,6 +181,17 @@ func (s *ShareServer) handleNoteAppCall(w http.ResponseWriter, r *http.Request) 
 	if ref == nil {
 		return
 	}
+	// The token and block resolved, so this request counts. It is counted here,
+	// as the frame and health routes do, before the body is read or decoded and
+	// before anything about the app is read: a malformed or oversized body costs
+	// what a good one does. What the op's class adds (a write's budgets, a query's)
+	// is spent once the op is known, without counting the call a second time, and
+	// the dispatcher is told not to count it at all.
+	clientIP := s.appContext.ClientIP(r)
+	if nerr := s.appContext.SpendNoteAppRequest(token, clientIP); nerr != nil {
+		writeNoteAppError(w, nerr)
+		return
+	}
 	if !requireJSON(w, r) {
 		return
 	}
@@ -193,11 +204,7 @@ func (s *ShareServer) handleNoteAppCall(w http.ResponseWriter, r *http.Request) 
 		writeNoteAppError(w, nerr)
 		return
 	}
-	// The token and block resolved, so this call counts. It is counted here, as
-	// the frame and health routes do, before anything about the app is read, and
-	// the dispatcher is told not to count it again.
-	clientIP := s.appContext.ClientIP(r)
-	if nerr := s.appContext.SpendNoteAppCall(token, clientIP, op); nerr != nil {
+	if nerr := s.appContext.SpendNoteAppCallClass(token, clientIP, op); nerr != nil {
 		writeNoteAppError(w, nerr)
 		return
 	}
