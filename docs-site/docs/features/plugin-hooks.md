@@ -327,7 +327,7 @@ function init()
         local notes = mah.db.query_notes({ limit = 10 })
         local html = "<h2>Latest notes</h2><ul>"
         for _, note in ipairs(notes) do
-            html = html .. "<li>" .. note.name .. "</li>"
+            html = html .. "<li>" .. mah.html_escape(note.name) .. "</li>"
         end
         html = html .. "</ul>"
         return html
@@ -444,13 +444,13 @@ Parents are resolved when the page is rendered, so registration order does not m
 
 ### What the host builds from the options
 
-**Header.** Every plugin page, including pages with `hide_sidebar`, gets a header above the content: a breadcrumb (Home, Plugins, the plugin's label, the parent's title for a context page, then the page), the title as the h1, and the description in muted text under it.
+**Header.** Every plugin page, including pages with `hide_sidebar`, gets a header above the content: a breadcrumb (Home, Plugins, the plugin's label, the parent's title for a context page, then the page; at `/plugins/<name>` the label is the last crumb), the title as the h1, and the description in muted text under it.
 
 **Page strip.** When the plugin has two or more entries, a row of links to its listed pages and `mah.menu` links, in `order` then registration order, followed by "Documentation" when the plugin has generated documentation and has not registered its own `docs` page. A `mah.menu` link to `docs` on such a plugin is that Documentation entry: it keeps the link's label and its place in the order, and the documentation page takes the link's label as its title. The current entry is marked with `aria-current="page"`. On a narrow screen the strip scrolls sideways.
 
-**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu unless a `mah.menu` link to `docs` lists it: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears at the top of the menu. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus to another element outside the menu closes it; a click on a non-focusable spot outside it closes it too.
+**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu unless a `mah.menu` link to `docs` lists it: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears above the plugin sections. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus to another element outside the menu closes it; a click on a non-focusable spot outside it closes it too.
 
-**Plugin home.** `/plugins/<name>` (and `/plugins/<name>/`) shows a card for each listed entry, then a "Documentation" link when the plugin has generated docs. When the plugin registers a page at the path `index`, that page is shown there instead, with its title as the h1 (see [Titles](#titles) for an `index` page with no `title`).
+**Plugin home.** `/plugins/<name>` (and `/plugins/<name>/`) shows a card for each listed entry, then a "Documentation" link when the plugin has generated docs and has not registered its own `docs` page. When the plugin registers a page at the path `index`, that page is shown there instead, with its title as the h1 (see [Titles](#titles) for an `index` page with no `title`).
 
 **Directory.** `/plugins` lists every enabled plugin the caller can reach that has entries or documentation, with the plugin's label linked to its home and its entries. `/plugins.json` returns a JSON object whose `pluginDirectory` key holds a list of `{name, label, description, homeUrl, entries: [{title, description, url}]}` (the object also carries the page's other template fields, such as `pageTitle`), and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
 
@@ -588,8 +588,10 @@ the plugin is refused both the `<script>` tag and the file it names.
 outside `public/` are refused. Directory listings are not served, and neither is
 anything from a disabled plugin.
 
-**`public` is reserved.** A plugin page registered at the path `public` is
-shadowed by this route.
+**`public/` is reserved.** A GET or HEAD request for a path that starts with
+`public/` is answered by this route, so a page registered under `public/` is
+shadowed for those methods. A page registered at exactly `public` is not
+affected.
 
 ## Menus
 

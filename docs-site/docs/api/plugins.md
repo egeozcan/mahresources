@@ -593,9 +593,9 @@ GET|POST /plugins/{pluginName}/{path}
 
 `/plugins/{pluginName}` (with or without a trailing slash) is the plugin's home: its `index` page when it registers one (a POST there reaches that page's handler), otherwise a generated page listing its entries. A plugin with no `index` page, no listed entries and no generated documentation has no home, and the path answers 404.
 
-`/plugins/{pluginName}/{path}` serves a page the plugin registered with `mah.page`, or its generated documentation at `docs` and `docs/{item}`. The response is HTML: the plugin's handler output inside the normal layout, with a header, and the plugin's page strip when the plugin has two or more entries. A path that is not a page of an enabled plugin returns 404 inside the layout; with `Accept: application/json`, the body carries `pluginError: "Page not found"`.
+`/plugins/{pluginName}/{path}` serves a page the plugin registered with `mah.page`, or its generated documentation at `docs` and `docs/{item}`. Without a JSON `Accept` header the response is HTML: the plugin's handler output inside the normal layout, with a header, and the plugin's page strip when the plugin has two or more entries. With `Accept: application/json` the response is the page's template context as a JSON object, with the handler output in `pluginContent`. A path that is not a page of an enabled plugin returns 404 inside the layout; with `Accept: application/json`, the body carries `pluginError: "Page not found"`.
 
-`manage` is not a plugin name (it is the plugin management page, `/plugins/manage`), and `public` as the first segment of a path serves the plugin's own static assets to GET and HEAD requests while that plugin is enabled. See [Static Assets](../features/plugin-hooks.md#static-assets). Page options, titles and navigation are described in [Plugin Hooks, Injections, Pages & Menus](../features/plugin-hooks.md).
+`manage` is not a plugin name (it is the plugin management page, `/plugins/manage`), and a path starting with `public/` serves the plugin's own static assets to GET and HEAD requests while that plugin is enabled. See [Static Assets](../features/plugin-hooks.md#static-assets). Page options, titles and navigation are described in [Plugin Hooks, Injections, Pages & Menus](../features/plugin-hooks.md).
 
 ```bash
 curl http://localhost:8181/plugins.json
