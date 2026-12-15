@@ -70,3 +70,30 @@ test('a real app has no violations, and axe did look inside its frame', async ({
   const inFrame = results.passes.some((p) => p.nodes.some((n) => (n.target as string[])[0] === 'iframe' && (n.target as string[]).length > 1));
   expect(inFrame, 'at least one passing check must target an element inside the iframe').toBe(true);
 });
+
+test('an app with body min-height 100vh does not grow its frame without end', async ({ page, appServer }) => {
+  const tall = await createSharedApp(appServer, {
+    title: 'Full height',
+    html: '<style>body { min-height: 100vh; }</style><h2>Full height app</h2>',
+  });
+  // The wrapper's box model, measured in the frame document on its own: a body at
+  // min-height 100vh must not make the root taller than the viewport it fills, or
+  // the host's resize hands the app a taller viewport and it grows again.
+  await page.goto(`${appServer.shareURL}/s/${tall.token}/app/${tall.blockId}/frame`);
+  const overflow = await page.evaluate(() => document.documentElement.getBoundingClientRect().height - window.innerHeight);
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await page.goto(tall.shareUrl);
+  const iframe = page.locator('iframe[title="Full height"]');
+  await expect(page.frameLocator('iframe[title="Full height"]').getByRole('heading', { name: 'Full height app' })).toBeVisible();
+  // Each measure used to add the body's padding to its own 100vh, so the frame grew a
+  // little on every resize until it hit the cap. Give that time to show.
+  await iframe.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(2000);
+  const first = await iframe.evaluate((el) => el.getBoundingClientRect().height);
+  await page.waitForTimeout(500);
+  const second = await iframe.evaluate((el) => el.getBoundingClientRect().height);
+  const viewport = page.viewportSize()!.height;
+  expect(second).toBe(first);
+  expect(second).toBeLessThan(viewport * 2);
+});
