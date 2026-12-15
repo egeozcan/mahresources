@@ -90,6 +90,18 @@ func derivedPageTitle(path string) string {
 	return strings.Join(segments, " / ")
 }
 
+// menuLabel collapses whitespace and drops control characters in a mah.menu
+// label, falling back to the derived title when nothing is left.
+func menuLabel(label, path string) string {
+	cleaned := strings.Join(strings.FieldsFunc(label, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if cleaned == "" {
+		return derivedPageTitle(path)
+	}
+	return cleaned
+}
+
 func pluginPageURL(name, path string) string {
 	if path == "index" {
 		return "/plugins/" + name
@@ -152,7 +164,7 @@ func (pm *PluginManager) navLocked(info PluginInfo) PluginNav {
 		if !ok || m.seq < cur.seq {
 			cur.seq = m.seq
 		}
-		cur.label = m.Label
+		cur.label = menuLabel(m.Label, path)
 		menus[path] = cur
 	}
 

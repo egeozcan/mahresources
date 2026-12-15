@@ -25,7 +25,7 @@ Code: `plugin_system/page_options.go` (option validation), `plugin_system/page_n
 
 ## Why `/plugins` is not a plugin-code path
 
-`withAuthorization` refuses group-confined principals on plugin-code paths (`pluginCodePathName` matches `/plugins/` and `/v1/plugins/`) unless the plugin was opened to them. `/plugins` has no trailing slash, so it does not match: it is a read of the directory, `capRead` like any page, and it is filtered per plugin by `offeredPluginNav` instead. `/plugins/` does match with an empty plugin name, which would be refused, so an exact-path exemption lets the 301 redirect to `/plugins` through. The exemption is for that one path only (`/plugins/x` and `/plugins//x` are not covered). A confined caller asking for any plugin that is not opened gets the same 403 whether or not the plugin exists, so the response does not reveal which plugins are installed.
+`withAuthorization` refuses group-confined principals on plugin-code paths (`pluginCodePathName` matches `/plugins/` and `/v1/plugins/`) unless the plugin was opened to them. `/plugins` has no trailing slash, so it does not match: it is a read of the directory, `capRead` like any page, and it is filtered per plugin by `offeredPluginNav` instead. `/plugins/` does match with an empty plugin name, which would be refused, so an exact-path exemption lets a GET or HEAD through to the 301 redirect to `/plugins`. The exemption covers that one path and those two methods only (`/plugins/x`, `/plugins//x` and a POST to `/plugins/` stay gated). A confined caller asking for any plugin that is not opened gets the same 403 whether or not the plugin exists, so the response does not reveal which plugins are installed.
 
 ## Navigation surfaces
 

@@ -193,6 +193,14 @@ func TestPluginPages_AccessAndStatusTable(t *testing.T) {
 			t.Errorf("%s /plugins/ = %d Location=%q", who, code, hdr.Get("Location"))
 		}
 	}
+	// Only the read is exempt: a confined caller's write to /plugins/ still
+	// meets the plugin gate.
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		rr := doReq(tc, method, "/plugins/", map[string]string{"Authorization": confined, "Accept": "application/json"}, nil, nil)
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("confined %s /plugins/ = %d, want 403", method, rr.Code)
+		}
+	}
 
 	// A JSON request for an unknown page keeps the status and names the error.
 	for who, b := range map[string]string{"admin": admin, "guest": guest} {
@@ -285,5 +293,26 @@ func TestPluginPages_RoutingRegressions(t *testing.T) {
 	}
 	if !strings.Contains(body, "<title>Alpha page · opened Label - mahresources</title>") {
 		t.Fatalf("title = %q", regexp.MustCompile(`<title>[^<]*</title>`).FindString(body))
+	}
+
+	// The Plugins dropdown draws one divider per boundary: two with plugin
+	// groups between Manage Plugins and All plugin pages, one without.
+	dividers := func() int {
+		_, body, _ := navGet(tc, "/notes", admin, "text/html")
+		start := strings.Index(body, `id="plugins-nav-panel"`)
+		end := strings.Index(body, "All plugin pages")
+		if start < 0 || end < start {
+			t.Fatalf("Plugins dropdown not found")
+		}
+		return strings.Count(body[start:end], "navbar-dropdown-divider")
+	}
+	if n := dividers(); n != 2 {
+		t.Errorf("dividers with groups = %d, want 2", n)
+	}
+	if err := tc.AppCtx.PluginManager().DisablePlugin("opened"); err != nil {
+		t.Fatal(err)
+	}
+	if n := dividers(); n != 1 {
+		t.Errorf("dividers without groups = %d, want 1", n)
 	}
 }

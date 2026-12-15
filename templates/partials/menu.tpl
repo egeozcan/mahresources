@@ -135,7 +135,9 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% if pluginNavMenu.Groups %}
                 <div class="navbar-dropdown-divider" role="separator"></div>
+                {% endif %}
                 <a href="/plugins"
                    class="navbar-dropdown-item {% if path == '/plugins' %}navbar-dropdown-item--active{% endif %}"
                    {% if path == '/plugins' %}aria-current="page"{% endif %}

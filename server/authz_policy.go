@@ -348,12 +348,14 @@ func withAuthorization(appCtx *application_context.MahresourcesContext, next htt
 		// a variant (.json, GET) reaches the plugin JSON API catch-all, which
 		// this gate must still cover.
 		//
-		// "/plugins/" is exempt too, by exact match: it names no plugin, and its
-		// only route is a 301 to the /plugins directory, which filters by the
-		// plugins the caller may reach. "/plugins" itself never matched the
-		// prefixes, so it needs no exemption; "/plugins/x" and "/plugins//x" are
-		// not this path and stay gated.
-		batch := (r.Method == http.MethodPost && r.URL.Path == pluginBlockBatchPath) || r.URL.Path == "/plugins/"
+		// A GET or HEAD of "/plugins/" is exempt too, by exact match: it names
+		// no plugin, and its only route is a 301 to the /plugins directory,
+		// which filters by the plugins the caller may reach. Other methods stay
+		// gated. "/plugins" itself never matched the prefixes, so it needs no
+		// exemption; "/plugins/x" and "/plugins//x" are not this path and stay
+		// gated.
+		directoryRedirect := (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/plugins/"
+		batch := (r.Method == http.MethodPost && r.URL.Path == pluginBlockBatchPath) || directoryRedirect
 		if name, isPluginPath := pluginCodePathName(r.URL.Path); isPluginPath && !batch && !p.IsAdmin() && (p.IsScoped() || p.RequiresScope()) {
 			if name == "" || !appCtx.PluginAllowsScopedPrincipals(name) {
 				denyAccess(appCtx, w, r)

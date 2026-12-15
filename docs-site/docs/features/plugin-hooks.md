@@ -604,6 +604,7 @@ The path uses the same validation rules as `mah.page()`, so it cannot carry a qu
 - **Pointing at a registered page,** it lists that page, even when the page has `menu = false`, because listing is the call's only purpose. The entry's label is the page's `title` when it has one, otherwise the menu label.
 - **Pointing at a path with no page,** it becomes a plain link entry in the plugin's menu group and page strip. When the path has no page, following the link gives the not-found page.
 - **Ordering.** Pages and menu items share one registration sequence. A menu entry has order 0, so it sorts among pages by `order` and then by when it was registered.
+- **Label text.** Runs of whitespace and control characters in the label become one space, and leading and trailing ones are dropped. A label left empty falls back to a title made from the path, as for a page with no `title`.
 - **The same path twice** makes one entry, and the last label wins. A path registered both as a menu link and as a page is one entry too, at the earlier of the two registration positions.
 
 A page with a `title` is already listed, so `mah.menu` is only needed for a link to a path that has no title, a path with no page, or to override the label of a page that has no `title`. Menu entries are removed when the plugin is disabled, at once on the next page load.

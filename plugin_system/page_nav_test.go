@@ -784,3 +784,29 @@ end`, name, p, sb.String()))
 		}
 	}
 }
+
+// A blank mah.menu label used to be shown as written; in the grouped nav it
+// would be a nameless link in the dropdown, strip and directory. It falls back
+// to the derived title, and surrounding space and control characters go.
+func TestBlankMenuLabelFallsBackToDerivedTitle(t *testing.T) {
+	dir := t.TempDir()
+	pm := navPlugin(t, dir, "blanky", "", `
+    mah.page("weekly-report", function() return "w" end)
+    mah.menu("   ", "weekly-report")
+    mah.menu("  Spaced\tlabel \n", "other")
+`)
+	nav := enableNav(t, pm, "blanky")
+	got := map[string]string{}
+	for _, e := range nav.Entries {
+		got[e.Path] = e.Title
+	}
+	if got["weekly-report"] != "Weekly report" {
+		t.Errorf("blank label: title = %q, want %q", got["weekly-report"], "Weekly report")
+	}
+	if got["other"] != "Spaced label" {
+		t.Errorf("spaced label: title = %q, want %q", got["other"], "Spaced label")
+	}
+	if res, ok := pm.ResolvePluginPage("blanky", "weekly-report"); !ok || res.Title != "Weekly report" {
+		t.Errorf("resolved title = %q (ok=%v), want %q", res.Title, ok, "Weekly report")
+	}
+}
