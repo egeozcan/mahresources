@@ -42,6 +42,24 @@ async function liveApp(server: NoteAppServer): Promise<EditorApp & { hash: strin
   return { ...app, hash: view.draftContentHash };
 }
 
+/** A live app whose one entry holds a private field (email), so removing the field or the app has something to protect. */
+async function appWithPrivateEntry(server: NoteAppServer): Promise<EditorApp> {
+  const app = await plainApp(server);
+  const fields = [{ name: 'name', type: 'string', required: true, maxLength: 80 }, { name: 'email', type: 'string', maxLength: 200, private: true }];
+  const put = await server.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: JSON.parse(grantsJSON(app.groupId, { fields })) } });
+  expect(put.ok(), await put.text()).toBe(true);
+  const view = await (await server.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+  const en = await server.request.post('/v1/note/app/grant/enable', {
+    data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })) },
+  });
+  expect(en.ok(), await en.text()).toBe(true);
+  const made = await server.request.post('/v1/note/app/call', {
+    data: { blockId: app.blockId, mode: 'published', grant: 'rsvps', op: 'create', args: { fields: { name: 'Ann', email: 'ann-private@example.com' } } },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  return app;
+}
+
 const panel = (page: Page) => page.getByTestId('app-exposure');
 const editors = (page: Page) => page.getByTestId('app-editors');
 const grantRow = (page: Page, label: string) => panel(page).getByTestId('app-grant').filter({ has: page.getByRole('heading', { name: label }) });
@@ -329,6 +347,7 @@ test.describe('the code editor', () => {
     await page.goto(`/note?id=${app.noteId}&appApprove=${app.blockId}`);
     const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
     const box = dialog.getByRole('checkbox', { name: 'Party RSVPs' });
+    await press(dialog.getByTestId('app-approve-continue'));
     await expect(box).toBeChecked();
 
     const now = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
@@ -340,6 +359,7 @@ test.describe('the code editor', () => {
 
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await press(dialog.getByTestId('app-approve-continue'));
     await expect(box).not.toBeChecked();
     await expect(dialog.getByTestId('app-approve-confirm')).toHaveText('Publish code only');
     expect((await viewOf(appServer, app)).grants[0].state).toBe('pending');
@@ -424,20 +444,7 @@ test.describe('deleting an app block', () => {
   });
 
   test('an app whose entries hold private fields says they are removed from those notes, and the delete does it', async ({ page, appServer }) => {
-    const app = await plainApp(appServer);
-    const fields = [{ name: 'name', type: 'string', required: true, maxLength: 80 }, { name: 'email', type: 'string', maxLength: 200, private: true }];
-    const put = await appServer.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: JSON.parse(grantsJSON(app.groupId, { fields })) } });
-    expect(put.ok(), await put.text()).toBe(true);
-    const view = await viewOf(appServer, app);
-    const en = await appServer.request.post('/v1/note/app/grant/enable', {
-      data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })) },
-    });
-    expect(en.ok(), await en.text()).toBe(true);
-    const made = await appServer.request.post('/v1/note/app/call', {
-      data: { blockId: app.blockId, mode: 'published', grant: 'rsvps', op: 'create', args: { fields: { name: 'Ann', email: 'ann-private@example.com' } } },
-    });
-    expect(made.ok(), await made.text()).toBe(true);
-
+    const app = await appWithPrivateEntry(appServer);
     await openNote(page, app, true);
     await page.getByRole('button', { name: 'Delete block 1' }).click();
     const confirm = page.getByRole('alertdialog');
@@ -448,6 +455,43 @@ test.describe('deleting an app block', () => {
     const notes = await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json();
     expect(JSON.stringify(notes)).toContain('Ann');
     expect(JSON.stringify(notes)).not.toContain('ann-private@example.com');
+  });
+});
+
+test.describe('removing a private field that entries hold', () => {
+  test('asks before stripping the values from the entry notes, and does nothing when declined', async ({ page, appServer }) => {
+    const app = await appWithPrivateEntry(appServer);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+    await row.getByRole('button', { name: 'Remove field email from Party RSVPs' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('Also remove the private fields from that note');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('Not saved: the entries still hold private fields.');
+    expect((await viewOf(appServer, app)).grants[0].config.fields.map((f: any) => f.name)).toContain('email');
+
+    await row.getByRole('button', { name: 'Remove field email from Party RSVPs' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Also remove the private fields' }).click();
+    await expect(page.getByTestId('app-message')).toContainText("Removed 'email' from 'Party RSVPs'.");
+    expect((await viewOf(appServer, app)).grants[0].config.fields.map((f: any) => f.name)).not.toContain('email');
+    const notes = JSON.stringify(await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json());
+    expect(notes).toContain('Ann');
+    expect(notes).not.toContain('ann-private@example.com');
+  });
+
+  test('the grants editor review says the save strips them, and saving asks once', async ({ page, appServer }) => {
+    const app = await appWithPrivateEntry(appServer);
+    await openNote(page, app, true);
+    const without = JSON.parse(grantsJSON(app.groupId));
+    await editors(page).getByTestId('app-grants-input').fill(JSON.stringify(without));
+    await press(editors(page).getByTestId('app-review-grants'));
+    await expect(editors(page).getByTestId('app-review-strip')).toContainText('remove the private fields from 1 entry notes');
+    await press(editors(page).getByTestId('app-save-grants'));
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Also remove the private fields' }).click();
+    await expect(editors(page).getByTestId('app-grants-status')).toContainText('Grants saved.');
+    const notes = JSON.stringify(await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json());
+    expect(notes).not.toContain('ann-private@example.com');
   });
 });
 
@@ -518,7 +562,11 @@ test.describe('the grants editor', () => {
     await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Pending approval');
     await press(grantRow(page, 'Party RSVPs').getByRole('button', { name: 'Approve Party RSVPs' }));
     const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
-    await expect(dialog.getByTestId('app-diff')).toBeHidden();
+    // First publish: the whole draft is listed as added lines before the grants.
+    await expect(dialog.getByTestId('app-diff')).toBeVisible();
+    await expect(dialog.locator('[data-diff-type="add"]').first()).toBeVisible();
+    await press(dialog.getByTestId('app-approve-continue'));
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled');
   });

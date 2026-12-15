@@ -87,6 +87,13 @@ test.describe('Exposure panel: approving', () => {
     const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('heading', { name: 'Approve RSVP' })).toBeFocused();
+    // Nothing is published yet, so the dialog opens on the whole draft as added lines.
+    await expect(dialog.getByTestId('app-approve-code-warning')).toHaveText('You are approving this code. It sees everything visitors type into it.');
+    await expect(dialog.getByTestId('app-approve-step')).toHaveText('Step 1 of 2: what changes in the code');
+    await expect(dialog.getByTestId('app-diff')).toContainText('First publish.');
+    await expect(dialog.locator('[data-diff-type="add"]').first()).toBeVisible();
+    await expect(dialog.locator('[data-diff-type="del"]')).toHaveCount(0);
+    await press(dialog.getByTestId('app-approve-continue'));
     // The draft ran in the browser, so the check line fills in by itself.
     await expect(dialog.getByTestId('app-check-line')).toHaveText('Reported by the draft preview: no problems.');
     await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
@@ -115,6 +122,7 @@ test.describe('Exposure panel: approving', () => {
     await openNote(page, app);
     await press(grantRow(page, 'Party RSVPs').getByRole('button', { name: 'Approve Party RSVPs' }));
     const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await press(dialog.getByTestId('app-approve-continue'));
     // An input built in script has no accessible name: the runtime check finds it.
     await expect(dialog.getByTestId('app-check-line')).toContainText('Checked: 1 problem');
     await expect(dialog).toContainText('A form control has no accessible name');
@@ -160,6 +168,7 @@ test.describe('Exposure panel: approving', () => {
     await page.goto(before.approveUrl);
     const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
     await expect(dialog).toBeVisible();
+    await press(dialog.getByTestId('app-approve-continue'));
     await expect(dialog.getByRole('checkbox', { name: /Also share this note publicly/ })).toBeChecked();
     await dialog.getByTestId('app-approve-confirm').click();
     await expect(dialog).toBeHidden();
@@ -175,6 +184,7 @@ test.describe('Exposure panel: approving', () => {
     await panel(page).getByRole('button', { name: 'Approve Party RSVPs' }).click();
     const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
     await expect(dialog).toBeVisible();
+    await press(dialog.getByTestId('app-approve-continue'));
     await expect(dialog.getByRole('checkbox', { name: /Also share this note publicly/ })).not.toBeChecked();
   });
 });
@@ -432,5 +442,23 @@ test.describe('draft preview: what the host leaves on the page', () => {
 
     await draft.getByTestId('app-run-draft').click();
     await expect.poll(() => page.evaluate(() => document.documentElement.style.scrollPaddingBottom)).toBe('');
+  });
+});
+
+test.describe('Approve dialog: the first publish shows the code', () => {
+  test('the approveUrl deep link on a never-published app lists the draft as added lines and marks a hidden character', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer, { html: '<h2>Hello</h2>\n<p>admin‮</p>' });
+    const before = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    expect(before.publishedContentHash).toBe('');
+    await page.goto(before.approveUrl);
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('app-approve-code-warning')).toHaveText('You are approving this code. It sees everything visitors type into it.');
+    await expect(dialog.getByTestId('app-approve-step')).toHaveText('Step 1 of 2: what changes in the code');
+    await expect(dialog.getByTestId('app-diff-summary')).toHaveText('2 lines added, 0 lines removed.');
+    await expect(dialog.locator('[data-diff-type="add"]')).toHaveCount(2);
+    await expect(dialog.locator('[data-diff-type="add"]').nth(1).locator('[data-invisible="true"]')).toHaveText('⟨U+202E⟩');
+    // The button that approves is not on this step.
+    await expect(dialog.getByTestId('app-approve-confirm')).toBeHidden();
   });
 });

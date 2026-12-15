@@ -160,6 +160,9 @@
                                         </li>
                                     </template>
                                 </ul>
+                                <template x-if="grantsEditor.strip">
+                                    <p class="m-0" data-testid="app-review-strip" x-text="'Saving also asks to remove the private fields from ' + (grantsEditor.strip.entries || 'the') + ' entry notes: nothing marks them private once the grant stops declaring them. The notes stay.'"></p>
+                                </template>
                                 <template x-if="grantsEditor.review.removed.length > 0">
                                     <p class="m-0" x-text="'Removes ' + grantsEditor.review.removed.map((n) => '\'' + reviewLabel(n) + '\'').join(', ') + '. Entries visitors already saved stay as notes: nothing is deleted.'"></p>
                                 </template>
@@ -424,6 +427,7 @@
                          class="relative flex flex-col max-h-full w-full max-w-2xl bg-white rounded-xl shadow-2xl ring-1 ring-black/5 overflow-hidden">
                         <div class="px-5 pt-5 pb-3 overflow-y-auto space-y-3 text-sm text-stone-800">
                             <h2 :id="'note-app-approve-title-' + block.id" data-approve-heading tabindex="-1" class="text-lg font-medium font-mono text-stone-900 focus:outline-hidden" x-text="'Approve ' + view.title"></h2>
+                            <p class="m-0 font-medium" data-testid="app-approve-code-warning">You are approving this code. It sees everything visitors type into it.</p>
                             <p x-show="approve.diffStats || approve.metaChanges.length" class="m-0 text-xs text-stone-700" data-testid="app-approve-step"
                                x-text="approve.step === 'diff' ? 'Step 1 of 2: what changes in the code' : 'Step 2 of 2: what visitors can do'"></p>
 
@@ -479,7 +483,7 @@
                             </template>
 
                             <p x-show="view.approvingTakesOverShare" data-testid="app-takeover">
-                                Visitors will act as you (currently <span x-text="view.sharerName"></span>). Grants <span x-text="view.sharerName"></span> approved will need approval again unless you approve them here.
+                                Visitors will act as you (currently <span x-text="view.sharerName"></span>). Approving with share takes the share over: every other enabled grant on this note that you do not approve here goes back to pending.
                             </p>
 
                             <div>

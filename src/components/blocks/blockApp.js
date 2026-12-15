@@ -70,6 +70,20 @@ function describeError(r) {
 
 function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
+/** What changes when the draft's accessibility check is replaced, so the dialog's tick can be cleared. */
+function checkSignature(view) {
+    return view ? view.draftContentHash + '|' + JSON.stringify(view.check || null) : '';
+}
+
+/** The question a 409 private_entries asks: the save would leave private values on notes nothing marks private. */
+function privateEntriesText(d) {
+    const n = Number(d && d.entries) || 0;
+    const what = n ? n + (n === 1 ? ' entry note' : ' entry notes') : 'entry notes';
+    return 'Saving this leaves ' + what + ' holding private fields, and nothing would mark those fields private any more, so a query could return them. ' +
+        'Also remove the private fields from ' + (n ? (n === 1 ? 'that note' : 'those ' + n + ' notes') : 'those notes') +
+        '? The notes themselves stay, with their other fields.';
+}
+
 const MAX_HTML_BYTES = 512 << 10;
 const byteLength = (text) => new TextEncoder().encode(text || '').length;
 
@@ -110,7 +124,7 @@ export function blockApp(blockSource, cfg) {
         editor: { title: '', html: '', savedTitle: '', savedHtml: '', baseHash: '', conflict: false, busy: false, errors: [], status: '', statusIsError: false },
         // The grants editor: the grants as JSON, the versions it was loaded at (so a
         // concurrent change is a 409, never overwritten), and the dry-run result.
-        grantsEditor: { text: '', savedText: '', versions: {}, busy: false, review: null, reviewedText: null, errors: [], status: '', statusIsError: false },
+        grantsEditor: { text: '', savedText: '', versions: {}, busy: false, review: null, reviewedText: null, strip: null, errors: [], status: '', statusIsError: false },
         // The widening forms, one per grant: add a field, raise the limit.
         widen: {},
         publishedCode: null,
@@ -123,6 +137,11 @@ export function blockApp(blockSource, cfg) {
         },
         _ready: null,
         _lastCheckKey: '',
+        _reloadSeq: 0,
+        _reloadLatest: null,
+        _wantPublished: false,
+        _needFirst: false,
+        _entriesSeq: 0,
         _detach: {},
 
         get block() { return typeof blockSource === 'function' ? blockSource() : blockSource; },
@@ -146,16 +165,41 @@ export function blockApp(blockSource, cfg) {
 
         // ---- Loading ---------------------------------------------------------
 
-        async reload(first = false, withPublished = false) {
-            const r = await send('GET', '/v1/note/app?blockId=' + this.blockId + (withPublished ? '&include=diff' : ''));
+        /**
+         * Read the app again. Reads can overlap (a save, the check report and the
+         * dialog each reload), so the newest one wins: an older answer that arrives
+         * last is dropped, and its caller gets the newest read's outcome. A read
+         * that wants the published code (include=diff) makes any read after it ask
+         * for it too, until one has landed, so the code is never cleared by a read
+         * that did not ask for it.
+         */
+        reload(first = false, withPublished = false) {
+            if (first) this._needFirst = true;
+            if (withPublished) this._wantPublished = true;
+            const include = this._wantPublished;
+            const seq = ++this._reloadSeq;
+            const run = this._applyReload(seq, include);
+            this._reloadLatest = run;
+            return run;
+        },
+
+        async _applyReload(seq, include) {
+            const r = await send('GET', '/v1/note/app?blockId=' + this.blockId + (include ? '&include=diff' : ''));
+            if (seq !== this._reloadSeq) return this._reloadLatest;
             this.loading = false;
             if (!r.ok) {
                 this.loadError = describeError(r);
                 return;
             }
             this.loadError = '';
+            const before = checkSignature(this.view);
             this.view = r.data;
-            this.publishedCode = r.data.published || null;
+            if (include) {
+                this.publishedCode = r.data.published || null;
+                this._wantPublished = false;
+            }
+            // A tick given for one check result does not carry to another.
+            if (checkSignature(this.view) !== before) this.approve.ack = false;
             this.syncEditors();
             const drafts = {};
             for (const g of this.view.grants) {
@@ -163,7 +207,8 @@ export function blockApp(blockSource, cfg) {
                 if (cap) drafts[g.name] = g.config[cap];
             }
             this.limitDrafts = drafts;
-            if (first) {
+            if (this._needFirst) {
+                this._needFirst = false;
                 const deep = this.isDeepLink();
                 // Unreviewed code runs automatically so its accessibility check has a
                 // result before anyone approves; it only ever sees sample data.
@@ -193,6 +238,7 @@ export function blockApp(blockSource, cfg) {
                 ge.text = text;
                 ge.review = null;
                 ge.reviewedText = null;
+                ge.strip = null;
                 ge.errors = [];
                 ge.versions = versions;
             }
@@ -334,9 +380,13 @@ export function blockApp(blockSource, cfg) {
         async saveCode() {
             const e = this.editor;
             if (e.busy || this.htmlTooLarge || !this.codeDirty) return;
+            // What is sent is what gets recorded as saved: typing while the request is
+            // in flight leaves the editor dirty instead of being marked saved.
+            const title = e.title;
+            const html = e.html;
             const body = { blockId: this.blockId, baseHash: e.baseHash };
-            if (e.title !== e.savedTitle) body.title = e.title;
-            if (e.html !== e.savedHtml) body.html = e.html;
+            if (title !== e.savedTitle) body.title = title;
+            if (html !== e.savedHtml) body.html = html;
             e.busy = true;
             const r = await send('PUT', '/v1/note/app/content', body);
             e.busy = false;
@@ -363,8 +413,9 @@ export function blockApp(blockSource, cfg) {
                 return;
             }
             e.errors = [];
-            e.savedTitle = e.title;
-            e.savedHtml = e.html;
+            e.savedTitle = title;
+            e.savedHtml = html;
+            if (r.data.contentHash) e.baseHash = r.data.contentHash;
             await this.reload();
             e.status = this.hasPublished
                 ? 'Code saved as a draft. Visitors keep running the published version until you publish.'
@@ -421,11 +472,11 @@ export function blockApp(blockSource, cfg) {
         },
 
         /** Parse the textarea; on a mistake, list it and return null. */
-        parseGrantsText() {
+        parseGrantsText(text = this.grantsEditor.text) {
             const ge = this.grantsEditor;
             let parsed;
             try {
-                parsed = JSON.parse(ge.text);
+                parsed = JSON.parse(text);
             } catch (err) {
                 ge.errors = [{ path: '', message: 'The grants are not valid JSON: ' + err.message }];
                 ge.review = null;
@@ -446,16 +497,28 @@ export function blockApp(blockSource, cfg) {
         /** The dry run: what saving these grants would do, with nothing written. */
         async reviewGrants() {
             const ge = this.grantsEditor;
-            const grants = this.parseGrantsText();
+            // The text the review is about: edits made while the dry run is in flight
+            // are not covered by it, so saving them reviews again.
+            const text = ge.text;
+            const grants = this.parseGrantsText(text);
             if (!grants) return null;
             ge.busy = true;
-            const r = await send('PUT', '/v1/note/app/grants', { blockId: this.blockId, grants, expectedVersions: ge.versions, dryRun: true });
+            const dry = { blockId: this.blockId, grants, expectedVersions: ge.versions, dryRun: true };
+            let r = await send('PUT', '/v1/note/app/grants', dry);
+            ge.strip = null;
+            if (r.status === 409 && r.data.error === 'private_entries') {
+                // The dry run reports what a save would refuse; ask again as if the
+                // private fields may go, so the review still lists everything else.
+                ge.strip = { entries: r.data.entries, grants: r.data.grants };
+                r = await send('PUT', '/v1/note/app/grants', { ...dry, stripPrivateFields: true });
+            }
             ge.busy = false;
             if (r.status === 409) {
                 await this.grantsChangedUnderneath();
                 return null;
             }
             if (!r.ok) {
+                ge.strip = null;
                 ge.errors = Array.isArray(r.data.errors) && r.data.errors.length ? r.data.errors : [{ path: '', message: describeError(r) }];
                 ge.review = null;
                 ge.reviewedText = null;
@@ -465,7 +528,7 @@ export function blockApp(blockSource, cfg) {
             }
             ge.errors = [];
             ge.review = r.data;
-            ge.reviewedText = ge.text;
+            ge.reviewedText = text;
             ge.status = 'Review done: nothing has been saved yet.';
             ge.statusIsError = false;
             return r.data;
@@ -482,7 +545,9 @@ export function blockApp(blockSource, cfg) {
         async saveGrantsText() {
             const ge = this.grantsEditor;
             if (ge.busy) return;
-            const review = this.grantsReviewIsCurrent ? ge.review : await this.reviewGrants();
+            // One snapshot: the review, the confirmations and the save all use it.
+            const text = ge.text;
+            const review = ge.review && ge.reviewedText === text ? ge.review : await this.reviewGrants();
             if (!review) return;
             if ((review.takenOffline || []).length) {
                 const names = review.takenOffline.map((n) => '\'' + this.reviewLabel(n) + '\'').join(', ');
@@ -490,11 +555,23 @@ export function blockApp(blockSource, cfg) {
                     (review.takenOffline.length === 1 ? 'it' : 'them') + ' again.', 'Take offline and save', false);
                 if (!ok) return;
             }
-            const grants = this.parseGrantsText();
+            let strip = false;
+            if (ge.strip) {
+                if (!(await this.askConfirm(privateEntriesText(ge.strip), 'Also remove the private fields', true))) return;
+                strip = true;
+            }
+            const grants = this.parseGrantsText(text);
             if (!grants) return;
             ge.busy = true;
-            const r = await send('PUT', '/v1/note/app/grants', { blockId: this.blockId, grants, expectedVersions: ge.versions });
+            const body = { blockId: this.blockId, grants, expectedVersions: ge.versions };
+            if (strip) body.stripPrivateFields = true;
+            const { r, cancelled } = await this.putGrants(body);
             ge.busy = false;
+            if (cancelled) {
+                ge.status = 'Not saved: the entries still hold private fields.';
+                ge.statusIsError = true;
+                return;
+            }
             if (r.status === 409) {
                 await this.grantsChangedUnderneath();
                 return;
@@ -505,10 +582,16 @@ export function blockApp(blockSource, cfg) {
                 ge.statusIsError = true;
                 return;
             }
-            // The editor now matches what was saved, so the reload replaces it with
-            // the stored form of the grants.
+            // What was sent is what is saved. Text typed while the request ran stays
+            // in the editor as an unsaved edit, against the versions just written.
             ge.errors = [];
-            ge.savedText = ge.text;
+            ge.savedText = text;
+            ge.review = null;
+            ge.reviewedText = null;
+            ge.strip = null;
+            const versions = {};
+            for (const g of r.data.grants || []) versions[g.name] = g.version;
+            ge.versions = versions;
             await this.reload();
             const parts = ['Grants saved.'];
             if ((r.data.takenOffline || []).length) {
@@ -517,6 +600,20 @@ export function blockApp(blockSource, cfg) {
             if ((r.data.removed || []).length) parts.push('Removed grants keep their entries: they are still notes.');
             ge.status = parts.join(' ');
             ge.statusIsError = false;
+        },
+
+        /**
+         * PUT the grants. A 409 private_entries (the save would leave private entry
+         * fields with nothing marking them private) is put to the owner, and only an
+         * explicit yes sends the request again with stripPrivateFields.
+         */
+        async putGrants(body) {
+            let r = await send('PUT', '/v1/note/app/grants', body);
+            if (r.status === 409 && r.data.error === 'private_entries' && !body.stripPrivateFields && !body.dryRun) {
+                if (!(await this.askConfirm(privateEntriesText(r.data), 'Also remove the private fields', true))) return { r, cancelled: true };
+                r = await send('PUT', '/v1/note/app/grants', { ...body, stripPrivateFields: true });
+            }
+            return { r, cancelled: false };
         },
 
         changeText(change) {
@@ -545,8 +642,12 @@ export function blockApp(blockSource, cfg) {
             const expectedVersions = {};
             for (const g of v.grants) expectedVersions[g.name] = g.version;
             this.busy = true;
-            const r = await send('PUT', '/v1/note/app/grants', { blockId: this.blockId, grants: out || grants, expectedVersions });
+            const { r, cancelled } = await this.putGrants({ blockId: this.blockId, grants: out || grants, expectedVersions });
             this.busy = false;
+            if (cancelled) {
+                this.say('Not saved: the entries still hold private fields. Nothing was changed.', true);
+                return false;
+            }
             if (r.status === 409) {
                 await this.reload();
                 this.say('Someone changed this app a moment ago. The panel now shows the latest version; try again.', true);
@@ -739,8 +840,8 @@ export function blockApp(blockSource, cfg) {
 
         async rotate() {
             const takeover = this.view.approvingTakesOverShare
-                ? ' You are not the current sharer (' + (this.view.sharerName || 'someone else') + '): after rotating, visitors act as you, and the grants ' +
-                  'they approved go back to pending until you approve them.'
+                ? ' You are not the current sharer (' + (this.view.sharerName || 'someone else') + '): after rotating, visitors act as you, and every enabled grant on this note ' +
+                  'that you did not approve goes back to pending until you approve it.'
                 : ' The old link stops working at once; you stay the sharer, so no grant needs approval again.';
             if (!(await this.askConfirm('Replace this note\'s share link?' + takeover + ' Entries visitors saved stay as notes.', 'Rotate link'))) return;
             this.busy = true;
@@ -825,9 +926,18 @@ export function blockApp(blockSource, cfg) {
 
         async loadEntries(page) {
             const e = this.entries;
+            // Pages and grants can be asked for faster than the server answers: only
+            // the newest ask for the grant the dialog shows may land.
+            const seq = ++this._entriesSeq;
+            const name = e.grant && e.grant.name;
             e.loading = true;
-            const r = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(e.grant.name) + '&page=' + page);
+            const r = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(name) + '&page=' + page);
+            if (seq !== this._entriesSeq || !e.open || !e.grant || e.grant.name !== name) return false;
             e.loading = false;
+            if (r.status === 403) {
+                e.error = 'These entries are notes in a group outside the part of the app your account can see, so they are not shown here.';
+                return false;
+            }
             if (!r.ok) {
                 e.error = describeError(r);
                 return false;
@@ -856,6 +966,8 @@ export function blockApp(blockSource, cfg) {
             e.containment?.stop();
             e.containment = null;
             e.open = false;
+            e.loading = false;
+            this._entriesSeq++;
             const opener = e.opener;
             e.opener = null;
             this.returnFocus(opener);
@@ -869,8 +981,26 @@ export function blockApp(blockSource, cfg) {
             const d = e.data;
             if (!d || e.busy) return;
             const preview = kind === 'preview';
-            const count = preview ? d.previewCount : d.total;
-            if (!count) return;
+            if (!(preview ? d.previewCount : d.total)) return;
+            // The ids are read first and the confirmation counts them: exactly the notes
+            // the owner agreed to delete are deleted, even when visitors added more
+            // entries while the dialog was open.
+            e.busy = true;
+            e.message = '';
+            const ids = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(e.grant.name) +
+                '&idsOnly=true' + (preview ? '&source=preview' : ''));
+            e.busy = false;
+            if (!ids.ok) {
+                e.error = describeError(ids);
+                return;
+            }
+            const list = ids.data.noteIds || [];
+            if (!list.length) {
+                await this.loadEntries(1);
+                e.message = 'Nothing to delete: there are no ' + (preview ? 'test entries' : 'entries') + ' left.';
+                return;
+            }
+            const count = list.length;
             const noun = preview ? (count === 1 ? 'test entry' : 'test entries') : (count === 1 ? 'entry' : 'entries');
             const text = 'Delete ' + count + ' ' + noun + ' from \'' + (d.groupName || e.grant.label) + '\'? ' +
                 (preview ? 'Entries visitors made are not touched. ' : 'They are notes, and this deletes those notes. ') +
@@ -879,27 +1009,16 @@ export function blockApp(blockSource, cfg) {
                 () => document.querySelector('#note-app-entries-' + this.blockId + ' [data-entries-heading]'));
             if (!ok) return;
             e.busy = true;
-            e.message = '';
-            const ids = await send('GET', '/v1/note/app/entries?blockId=' + this.blockId + '&grant=' + encodeURIComponent(e.grant.name) +
-                '&idsOnly=true' + (preview ? '&source=preview' : ''));
-            if (!ids.ok) {
+            const del = await send('POST', '/v1/notes/delete', { ID: list });
+            if (!del.ok) {
                 e.busy = false;
-                e.error = describeError(ids);
+                e.error = describeError(del);
                 return;
-            }
-            const list = ids.data.noteIds || [];
-            if (list.length) {
-                const del = await send('POST', '/v1/notes/delete', { ID: list });
-                if (!del.ok) {
-                    e.busy = false;
-                    e.error = describeError(del);
-                    return;
-                }
             }
             e.busy = false;
             await this.loadEntries(1);
             await this.reload();
-            e.message = 'Deleted ' + list.length + ' ' + (list.length === 1 ? (preview ? 'test entry' : 'entry') : (preview ? 'test entries' : 'entries')) + '.';
+            e.message = 'Deleted ' + count + ' ' + (count === 1 ? (preview ? 'test entry' : 'entry') : (preview ? 'test entries' : 'entries')) + '.';
         },
 
         // ---- Approve ----------------------------------------------------------
@@ -1038,18 +1157,26 @@ export function blockApp(blockSource, cfg) {
             a.diffStats = null;
             a.metaChanges = [];
             a.diffError = '';
-            const pub = this.publishedCode;
-            if (!this.hasPublished || !this.view.draftDiffersFromPublished) return;
-            if (!pub) {
-                // Approving without the diff would publish code nobody was shown the change to.
-                a.diffError = 'The code visitors run now could not be loaded, so what this approval changes cannot be shown. Close this dialog and open it again.';
-                return;
+            let ops;
+            if (!this.hasPublished) {
+                // Nothing is published yet, so the whole draft is what the owner approves:
+                // shown as added lines, through the same invisible-character marking.
+                ops = diffLines('', this.view.html);
+                a.metaChanges.push('First publish. The title is \'' + this.view.title + '\' and the language is ' + this.view.lang + '.');
+            } else {
+                if (!this.view.draftDiffersFromPublished) return;
+                const pub = this.publishedCode;
+                if (!pub) {
+                    // Approving without the diff would publish code nobody was shown the change to.
+                    a.diffError = 'The code visitors run now could not be loaded, so what this approval changes cannot be shown. Close this dialog and open it again.';
+                    return;
+                }
+                ops = diffLines(pub.html, this.view.html);
+                if (pub.title !== this.view.title) a.metaChanges.push('The title changes from \'' + pub.title + '\' to \'' + this.view.title + '\'.');
+                if (pub.lang !== this.view.lang) a.metaChanges.push('The language changes from ' + pub.lang + ' to ' + this.view.lang + '.');
             }
-            const ops = diffLines(pub.html, this.view.html);
             const added = ops.filter((o) => o.type === 'add').length;
             const removed = ops.filter((o) => o.type === 'del').length;
-            if (pub.title !== this.view.title) a.metaChanges.push('The title changes from \'' + pub.title + '\' to \'' + this.view.title + '\'.');
-            if (pub.lang !== this.view.lang) a.metaChanges.push('The language changes from ' + pub.lang + ' to ' + this.view.lang + '.');
             if (!added && !removed && !a.metaChanges.length) return;
             const folded = foldUnchanged(ops, 3);
             a.diff = folded.slice(0, MAX_DIFF_ROWS);

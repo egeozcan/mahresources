@@ -1,0 +1,280 @@
+/**
+ * The owner's note app panel (blockApp.js): the races between its reads and saves,
+ * the first-publish diff and the answers the server gives to a grant save.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { reactive } from '@vue/reactivity';
+import { blockApp } from './blockApp.js';
+
+beforeEach(() => vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search: '' } })));
+afterEach(() => vi.unstubAllGlobals());
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function gate<T = void>() {
+  let open!: (v: T) => void;
+  const promise = new Promise<T>((r) => { open = r; });
+  return { promise, open };
+}
+
+const json = (status: number, data: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => data }) as Response;
+
+function grant(over: Record<string, unknown> = {}) {
+  return {
+    id: 1, name: 'rsvps', kind: 'collection', label: 'RSVPs', version: 3, state: 'enabled',
+    config: { groupId: 9, titleField: 'name', permissions: ['list'], maxEntries: 10, fields: [{ name: 'name', type: 'string' }] },
+    summary: { lines: [], firstLine: '' }, ...over,
+  };
+}
+
+function view(over: Record<string, unknown> = {}) {
+  return {
+    blockId: 7, noteId: 1, title: 'App', lang: 'en', html: '<p>x</p>', shared: true, paused: false,
+    draftContentHash: 'h1', publishedContentHash: 'p1', draftDiffersFromPublished: false,
+    grants: [grant()], lint: { errors: [], warnings: [] }, check: null, health: null, exposure: { notShared: [] },
+    ...over,
+  };
+}
+
+function panel(v: any = view()) {
+  const c: any = reactive(blockApp(() => ({ id: 7 }), { canEdit: true, assetVersion: '' }));
+  c.view = v;
+  c.loading = false;
+  c.syncEditors();
+  c.askConfirm = vi.fn(async () => true);
+  return c;
+}
+
+describe('saving code', () => {
+  it('text typed while the save is in flight stays an unsaved edit, against the new base hash', async () => {
+    const c = panel();
+    c.editor.html = '<p>one</p>';
+    const put = gate<Response>();
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') return put.promise;
+      return Promise.resolve(json(200, view({ html: '<p>one</p>', draftContentHash: 'h2' })));
+    }));
+    const saving = c.saveCode();
+    await flush();
+    c.editor.html = '<p>one two</p>';
+    put.open(json(200, { contentHash: 'h2' }));
+    await saving;
+    expect(c.editor.html).toBe('<p>one two</p>');
+    expect(c.editor.savedHtml).toBe('<p>one</p>');
+    expect(c.codeDirty).toBe(true);
+    expect(c.editor.baseHash).toBe('h2');
+  });
+});
+
+describe('the grants editor', () => {
+  it('text typed while a dry run is in flight is not covered by the review, and saving reviews again', async () => {
+    const c = panel();
+    const dry = gate<Response>();
+    const calls: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      calls.push(body);
+      if (body.dryRun && calls.filter((b) => b.dryRun).length === 1) return dry.promise;
+      if (body.dryRun) return Promise.resolve(json(200, { takenOffline: [], removed: [], grants: [] }));
+      return Promise.resolve(json(200, { grants: [{ name: 'rsvps', version: 4 }], takenOffline: [], removed: [] }));
+    }));
+    const first = c.reviewGrants();
+    await flush();
+    const typed = JSON.stringify(JSON.parse(c.grantsEditor.text).map((g: any) => ({ ...g, label: 'Renamed' })));
+    c.grantsEditor.text = typed;
+    dry.open(json(200, { takenOffline: [], removed: [], grants: [] }));
+    await first;
+    expect(c.grantsEditor.reviewedText).not.toBe(typed);
+    expect(c.grantsReviewIsCurrent).toBe(false);
+
+    await c.saveGrantsText();
+    expect(calls.filter((b) => b.dryRun)).toHaveLength(2);
+    const saved = calls.find((b) => !b.dryRun);
+    expect(saved.grants[0].label).toBe('Renamed');
+  });
+
+  it('typing during the save stays dirty and the next save uses the versions just written', async () => {
+    const c = panel();
+    const put = gate<Response>();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (b.dryRun) return Promise.resolve(json(200, { takenOffline: [], removed: [], grants: [] }));
+        return bodies.filter((x) => !x.dryRun).length === 1 ? put.promise : Promise.resolve(json(200, { grants: [{ name: 'rsvps', version: 5 }] }));
+      }
+      return Promise.resolve(json(200, view({ grants: [grant({ version: 4 })] })));
+    }));
+    const original = c.grantsEditor.text;
+    const sent = original.replace('RSVPs', 'First');
+    c.grantsEditor.text = sent;
+    const saving = c.saveGrantsText();
+    await flush();
+    await flush();
+    const later = sent.replace('First', 'Second');
+    c.grantsEditor.text = later;
+    put.open(json(200, { grants: [{ name: 'rsvps', version: 4 }] }));
+    await saving;
+    expect(c.grantsEditor.text).toBe(later);
+    expect(c.grantsDirty).toBe(true);
+    expect(c.grantsEditor.versions).toEqual({ rsvps: 4 });
+  });
+
+  it('a save refused with private_entries asks, and resends with stripPrivateFields only on a yes', async () => {
+    const c = panel();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (!b.stripPrivateFields) return Promise.resolve(json(409, { error: 'private_entries', grants: ['rsvps'], entries: 2 }));
+        return Promise.resolve(json(200, { grants: [], takenOffline: [], removed: ['rsvps'] }));
+      }
+      return Promise.resolve(json(200, view({ grants: [] })));
+    }));
+    c.askConfirm = vi.fn(async () => false);
+    expect(await c.saveGrants((g: any[]) => g.filter((x) => x.name !== 'rsvps'))).toBe(false);
+    expect(bodies).toHaveLength(1);
+    expect(c.askConfirm.mock.calls[0][0]).toContain('2 entry notes');
+    expect(c.message).toContain('Not saved');
+
+    c.askConfirm = vi.fn(async () => true);
+    expect(await c.saveGrants((g: any[]) => g.filter((x) => x.name !== 'rsvps'))).toBe(true);
+    expect(bodies.at(-1).stripPrivateFields).toBe(true);
+  });
+
+  it('the review of a removal that would orphan private fields says so, and saving confirms before stripping', async () => {
+    const c = panel();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (!b.stripPrivateFields) return Promise.resolve(json(409, { error: 'private_entries', grants: ['rsvps'], entries: 1 }));
+        return Promise.resolve(json(200, { grants: [], takenOffline: [], removed: [] }));
+      }
+      return Promise.resolve(json(200, view()));
+    }));
+    c.grantsEditor.text = '[]';
+    await c.reviewGrants();
+    expect(c.grantsEditor.review).not.toBeNull();
+    expect(c.grantsEditor.strip.entries).toBe(1);
+    await c.saveGrantsText();
+    expect(c.askConfirm).toHaveBeenCalledTimes(1);
+    expect(bodies.filter((b) => !b.dryRun)).toHaveLength(1);
+    expect(bodies.find((b) => !b.dryRun).stripPrivateFields).toBe(true);
+  });
+});
+
+describe('reading the app', () => {
+  it('an older answer that arrives last does not replace the newer one', async () => {
+    const c = panel();
+    const slow = gate<Response>();
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(() => (++n === 1 ? slow.promise : Promise.resolve(json(200, view({ title: 'Newer' }))))));
+    const older = c.reload();
+    const newer = c.reload();
+    await newer;
+    expect(c.view.title).toBe('Newer');
+    slow.open(json(200, view({ title: 'Older' })));
+    await older;
+    expect(c.view.title).toBe('Newer');
+  });
+
+  it('a read that did not ask for the published code does not clear it, and one in flight that did still lands it', async () => {
+    const c = panel();
+    c.publishedCode = { html: '<p>pub</p>', title: 'App', lang: 'en' };
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, view())));
+    await c.reload();
+    expect(c.publishedCode).toEqual({ html: '<p>pub</p>', title: 'App', lang: 'en' });
+
+    const slow = gate<Response>();
+    const urls: string[] = [];
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      urls.push(url);
+      return ++n === 1 ? slow.promise : Promise.resolve(json(200, view({ published: { html: '<p>new</p>', title: 'App', lang: 'en' } })));
+    }));
+    const withCode = c.reload(false, true);
+    const plain = c.reload();
+    slow.open(json(200, view({ published: { html: '<p>new</p>', title: 'App', lang: 'en' } })));
+    await Promise.all([withCode, plain]);
+    expect(urls[1]).toContain('include=diff');
+    expect(c.publishedCode.html).toBe('<p>new</p>');
+  });
+
+  it('a new accessibility check result clears the tick given for the old one', async () => {
+    const c = panel(view({ check: { findings: [], structural: 1 } }));
+    c.approve.ack = true;
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, view({ check: { findings: [{ rule: 'label', kind: 'structural', count: 2 }], structural: 2 } }))));
+    await c.reload();
+    expect(c.approve.ack).toBe(false);
+  });
+});
+
+describe('the entries dialog', () => {
+  it('an answer for a page the owner has moved on from is dropped', async () => {
+    const c = panel();
+    c.entries.open = true;
+    c.entries.grant = { name: 'rsvps', label: 'RSVPs' };
+    const slow = gate<Response>();
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(() => (++n === 1 ? slow.promise : Promise.resolve(json(200, { page: 2, total: 30, pageSize: 10, entries: [], fields: [] })))));
+    const first = c.loadEntries(1);
+    await c.loadEntries(2);
+    slow.open(json(200, { page: 1, total: 30, pageSize: 10, entries: [], fields: [] }));
+    await first;
+    expect(c.entries.page).toBe(2);
+  });
+
+  it('a group outside the account gets a plain message, and a grant without a count shows none', async () => {
+    const c = panel();
+    c.entries.open = true;
+    c.entries.grant = { name: 'rsvps', label: 'RSVPs' };
+    vi.stubGlobal('fetch', vi.fn(async () => json(403, { error: 'you cannot see the group this grant collects entries in' })));
+    expect(await c.loadEntries(1)).toBe(false);
+    expect(c.entries.error).toContain('outside the part of the app your account can see');
+    expect(c.entryCountText(grant())).toBe('');
+  });
+
+  it('Delete all deletes exactly the notes the confirmation counted', async () => {
+    const c = panel();
+    c.entries.open = true;
+    c.entries.grant = { name: 'rsvps', label: 'RSVPs' };
+    c.entries.data = { total: 2, previewCount: 0, groupName: 'Party', page: 1, pageSize: 10, entries: [], fields: [] };
+    const deleted: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (url.includes('idsOnly')) return json(200, { noteIds: [11, 12, 13] });
+      if (url === '/v1/notes/delete') { deleted.push(JSON.parse(init.body)); return json(200, {}); }
+      if (url.includes('/entries')) return json(200, { page: 1, total: 0, pageSize: 10, entries: [], fields: [] });
+      return json(200, view());
+    }));
+    await c.deleteEntries('all');
+    expect(c.askConfirm.mock.calls[0][0]).toContain('Delete 3 entries');
+    expect(deleted).toEqual([{ ID: [11, 12, 13] }]);
+  });
+});
+
+describe('the Approve dialog before anything is published', () => {
+  const unpublished = (html: string) => view({ publishedContentHash: '', html, draftDiffersFromPublished: true });
+
+  it('shows the whole draft as added lines and marks hidden characters', () => {
+    const c = panel(unpublished('<p>one</p>\n<p>two‮</p>'));
+    c.buildDiff();
+    expect(c.approve.step).toBe('diff');
+    expect(c.approve.diffStats).toEqual({ added: 2, removed: 0 });
+    expect(c.approve.diff.map((o: any) => o.type)).toEqual(['add', 'add']);
+    const marked = c.segments(c.approve.diff[1].text).filter((s: any) => s.mark);
+    expect(marked).toHaveLength(1);
+    expect(marked[0].text).toContain('202E');
+    expect(c.approve.diffError).toBe('');
+  });
+
+  it('an empty draft still opens on step one with the title line', () => {
+    const c = panel(unpublished(''));
+    c.buildDiff();
+    expect(c.approve.step).toBe('diff');
+    expect(c.approve.metaChanges[0]).toContain('First publish');
+  });
+});
