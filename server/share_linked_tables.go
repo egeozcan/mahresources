@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -89,6 +90,45 @@ func linkedRowCap(cols int) int {
 	return min(linkedMaxRows, linkedMaxCells/max(1, cols)-1)
 }
 
+// decodeSharedTable gives the HTML table and its linked sheets the same
+// numbers. The partial result of a failed float64 decode changed in Go 1.27
+// and can turn an overflowing cell into a real zero.
+func decodeSharedTable(raw []byte) map[string]any {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var table map[string]any
+	if err := dec.Decode(&table); err != nil {
+		log.Printf("Error decoding shared table: %v", err)
+		return nil
+	}
+	if len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+		log.Print("Error decoding shared table: trailing data")
+		return nil
+	}
+	normalizeTableNumbers(table)
+	return table
+}
+
+func normalizeTableNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		n, err := v.Float64()
+		if err != nil {
+			return nil
+		}
+		return n
+	case []any:
+		for i, item := range v {
+			v[i] = normalizeTableNumbers(item)
+		}
+	case map[string]any:
+		for key, item := range v {
+			v[key] = normalizeTableNumbers(item)
+		}
+	}
+	return value
+}
+
 // linkedManualTable reads a manual table as linkedTables.js reads it on the
 // note page: keys by exact name; a string column is its label with the id
 // col_<i>, an object column keeps its text id and text label; an object row
@@ -99,8 +139,7 @@ func linkedRowCap(cols int) int {
 // float64 becomes null there and here, and a number keeps no text the table
 // does not print.
 func linkedManualTable(raw []byte) linkedTable {
-	var c map[string]any
-	_ = json.Unmarshal(raw, &c)
+	c := decodeSharedTable(raw)
 	rawColumns, _ := c["columns"].([]any)
 	rawRows, _ := c["rows"].([]any)
 	ids := make([]string, 0, len(rawColumns))

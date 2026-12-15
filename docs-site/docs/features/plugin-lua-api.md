@@ -625,8 +625,10 @@ decode whole. Only one piece is decoded at a time, so memory follows the
 largest piece rather than the file, and the bytes never pass through a Lua
 string. The file may be up to **1 GiB**. One piece (an array element, or a
 top-level member with its key) may be up to **4 MiB** and hold up to
-**200,000 values** (each scalar, array and object counts one), and nesting may
-be up to 10,000 levels deep. Needs `db:read`.
+**200,000 values** (each scalar, array and object counts one). The whole
+document may nest objects and arrays up to **10,000 levels** deep. The root
+counts as one level, so an array inside a root object leaves 9,998 levels
+for each element. Needs `db:read`.
 
 | Root of the file | Calls |
 |------------------|-------|

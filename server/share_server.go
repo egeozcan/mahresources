@@ -683,7 +683,9 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 
 		// Decode Content JSON
 		if len(block.Content) > 0 {
-			if err := json.Unmarshal(block.Content, &tb.Content); err != nil {
+			if block.Type == "table" {
+				tb.Content = decodeSharedTable(block.Content)
+			} else if err := json.Unmarshal(block.Content, &tb.Content); err != nil {
 				log.Printf("Error decoding block content: %v", err)
 			}
 		}

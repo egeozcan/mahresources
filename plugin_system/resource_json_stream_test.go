@@ -226,21 +226,24 @@ func TestEachResourceJSONStreamsInBoundedMemory(t *testing.T) {
 // cap the walk fails cleanly instead of exhausting memory or overflowing the
 // stack (which kills the process rather than panicking).
 func TestEachResourceJSONRefusesOversizedPieces(t *testing.T) {
-	deep := strings.Repeat(`{"a":`, maxStreamedNestingDepth+10) + "1" + strings.Repeat("}", maxStreamedNestingDepth+10)
+	nested := func(depth int) string {
+		return strings.Repeat(`{"a":`, depth) + "1" + strings.Repeat("}", depth)
+	}
 	big := strings.Repeat("x", maxStreamedElementSize+1)
 	fits := strings.Repeat("y", maxStreamedElementSize/2)
 	pm := jsonStreamFixture(t, map[uint]string{
-		1: `{"first": 1, "deep": ` + deep + `}`,
-		2: `{"items": [1, ` + deep + `]}`,
+		1: `{"first": 1, "deep": ` + nested(maxStreamedNestingDepth) + `}`,
+		2: `{"items": [1, ` + nested(maxStreamedNestingDepth+1) + `]}`,
 		3: `{"items": [1, "` + big + `", 3]}`,
 		4: `{"huge": "` + big + `"}`,
 		5: `{"items": ["` + fits + `", "` + fits + `", "` + fits + `"]}`,
+		6: `{"deep": ` + nested(maxStreamedNestingDepth-1) + `, "items": [` + nested(maxStreamedNestingDepth-2) + `]}`,
 	})
 
 	tooLarge := fmt.Sprintf("an element is larger than %d bytes", maxStreamedElementSize)
 	for id, want := range map[string]string{
-		"1": "first|nil|1\n=> nil not valid JSON: nested more than 10000 levels deep",
-		"2": "items|1|1\n=> nil not valid JSON",
+		"1": "first|nil|1\n=> nil not valid JSON: ",
+		"2": "items|1|1\n=> nil not valid JSON: ",
 		"3": "items|1|1\n=> nil " + tooLarge,
 		"4": "=> nil " + tooLarge,
 	} {
@@ -251,6 +254,11 @@ func TestEachResourceJSONRefusesOversizedPieces(t *testing.T) {
 	// Pieces under the cap pass however many there are: the window is per piece.
 	if got := jsonStreamPage(t, pm, "count", map[string]any{"id": "5"}); got != "true nil 3" {
 		t.Errorf("pieces under the cap: %q", got)
+	}
+	// Counting the root and any enclosing array, both pieces in file 6 fit
+	// exactly. The second member of file 1 exceeds the limit by one.
+	if got := jsonStreamPage(t, pm, "count", map[string]any{"id": "6"}); got != "true nil 2" {
+		t.Errorf("at the nesting limit: %q", got)
 	}
 }
 

@@ -228,7 +228,7 @@ test.describe('WS14 finding 149: no editor is advertised where none can open', (
     const detailDescription = page.locator('.description [data-description-display]').first();
     await expect(detailDescription).toHaveAttribute('title', 'Double-click to edit');
     await detailDescription.dblclick();
-    await expect(page.locator('textarea[name="description"]')).toBeVisible();
+    await expect(page.locator('[data-description-editor] .cm-content')).toBeVisible();
   });
 });
 
