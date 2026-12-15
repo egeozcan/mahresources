@@ -493,14 +493,14 @@ func TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote(t *testing.T) {
 	args := func(op string) map[string]any {
 		return map[string]any{"operationId": op, "arguments": map[string]any{"id": app.blockID, "noteId": app.noteID}}
 	}
-	line := "Deleting this app makes the share page show the rest of this note again: the description, 2 blocks and 1 files."
+	line := "This note is shared. Deleting its last app also stops sharing the note."
 	var seen []string
 	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
 
 	// Not shared: nothing to announce.
 	callTool(t, declining, "call_operation", args("deleteBlock"))
 	require.Len(t, seen, 1)
-	assert.NotContains(t, seen[0], "Deleting this app")
+	assert.NotContains(t, seen[0], "Deleting its last app")
 
 	require.NoError(t, tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("share_token", strings.Repeat("t", 32)).Error)
 	seen = nil
@@ -518,11 +518,24 @@ func TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote(t *testing.T) {
 
 	// A second app block means the share page keeps its apps-only view: no line.
 	second := ce.oe.createAppOn(app.noteID)
-	_ = second
 	seen = nil
 	callTool(t, declining, "call_operation", args("deleteBlock"))
 	require.Len(t, seen, 1)
-	assert.NotContains(t, seen[0], "Deleting this app")
+	assert.NotContains(t, seen[0], "Deleting its last app")
+
+	// Confirmed deletes: the first leaves the note shared, the last stops sharing it.
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept})
+	shareToken := func() *string {
+		var n models.Note
+		require.NoError(t, tc.DB.First(&n, app.noteID).Error)
+		return n.ShareToken
+	}
+	res2 := callTool(t, accepting, "call_operation", map[string]any{"operationId": "deleteBlock", "arguments": map[string]any{"id": second, "noteId": app.noteID}})
+	require.False(t, res2.IsError, resultText(res2))
+	require.NotNil(t, shareToken())
+	res3 := callTool(t, accepting, "call_operation", args("deleteBlock"))
+	require.False(t, res3.IsError, resultText(res3))
+	require.Nil(t, shareToken(), "deleting the last app stops sharing the note")
 }
 
 // privateEntryApp builds an app whose collection has a private field and holds

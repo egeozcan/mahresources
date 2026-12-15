@@ -125,6 +125,8 @@ With sign-in on, a grant serves only while `ShareCreatedByUserId` equals the gra
 
 `UnshareNote` clears the share fields and moves every enabled grant of the note's app blocks to `pending` in one `WithTransaction`. `BulkUnshareNotes` and `/admin/shares` go through it. Configs, published code and entries are kept.
 
+Deleting a shared note's last app block fails closed the same way. `SharedNoteExposure` shows the whole note when no app block is left, so `DeleteBlock` counts the note's remaining app blocks after removing the block (the note row is already locked by `DeleteNoteAppRowsForBlock`) and, when none is left on a shared note, calls the same `unshareNoteInTx` that `UnshareNote` uses, inside the delete's transaction. The note page's delete prompt and the MCP `deleteBlock` confirmation say "This note is shared. Deleting its last app also stops sharing the note." Tests: `runNoteAppDeletingTheLastAppUnshares` and `runNoteAppDeletingTheLastAppIsOneTransaction` (SQLite and Postgres), `TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote`, and the editor E2E.
+
 - `TestNoteAppOwner_UnshareIsOneTransaction` (injects a failure between the two writes), `TestNoteAppOwner_UnshareResetsEnabledGrants`.
 
 ### 10. App notes share only their apps

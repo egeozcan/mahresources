@@ -847,6 +847,11 @@ export function blockEditor(noteId, initialBlocks = []) {
           text = `Delete this app? ${view.title} is shared at a public link with ${enabled} enabled grant${enabled === 1 ? '' : 's'}. ` +
             'The app stops working at that link as soon as it is deleted. Entries visitors saved stay as notes.';
         }
+        // With no other app left the share page would show the whole note, so the
+        // delete stops sharing it. Say so for any shared note, enabled grants or not.
+        if (view.shared && this.blocks.filter(b => b.type === 'app').length <= 1) {
+          text += ' This note is shared. Deleting its last app also stops sharing the note.';
+        }
         // The grants are the only marker of which entry fields are private, so the
         // delete removes those fields from the entry notes (the notes stay).
         const priv = Number(view.privateEntryCount) || 0;

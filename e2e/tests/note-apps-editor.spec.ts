@@ -433,8 +433,10 @@ test.describe('deleting an app block', () => {
     await expect(confirm).toContainText('Notes app is shared at a public link with 1 enabled grant');
     await expect(confirm).toContainText('The app stops working at that link');
     await expect(confirm).toContainText('Entries visitors saved stay as notes');
+    await expect(confirm).toContainText('This note is shared. Deleting its last app also stops sharing the note.');
     await confirm.getByRole('button', { name: 'Cancel' }).click();
     await expect(panel(page)).toBeVisible();
+    expect((await viewOf(appServer, live)).shared).toBe(true);
 
     const quiet = await plainApp(appServer);
     await openNote(page, quiet, true);
@@ -442,6 +444,22 @@ test.describe('deleting an app block', () => {
     await expect(page.getByRole('alertdialog')).toContainText('Delete this block?');
     await expect(page.getByRole('alertdialog')).not.toContainText('share');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  });
+
+  test('deleting the last app of a shared note stops sharing the note, so its link no longer shows the rest', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    const text = await appServer.api.createBlock(app.noteId, 'text', 'b', { text: 'Private words' });
+    expect(text.id).toBeGreaterThan(0);
+    const shareUrl = (await viewOf(appServer, app)).shareUrl as string;
+    expect(shareUrl).toMatch(/^\/s\//);
+    await openNote(page, app, true);
+    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('This note is shared. Deleting its last app also stops sharing the note.');
+    await confirm.getByRole('button', { name: 'Confirm' }).click();
+    await expect(panel(page)).toBeHidden();
+    const gone = await appServer.request.get(`${appServer.shareURL}${shareUrl}`);
+    expect(gone.status(), 'the old link must not serve the rest of the note').toBe(404);
   });
 
   test('an app whose entries hold private fields says they are removed from those notes, and the delete does it', async ({ page, appServer }) => {

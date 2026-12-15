@@ -323,7 +323,29 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	return &block, ctx.db.Save(&block).Error
 }
 
-// DeleteBlock removes a block
+// unshareWhenLastAppGone stops sharing a note that no longer has an app block.
+// DeleteNoteAppRowsForBlock already holds the note row lock, so the share read
+// here cannot change before the unshare.
+func (ctx *MahresourcesContext) unshareWhenLastAppGone(noteID uint) error {
+	var note models.Note
+	if err := ctx.unscopedDB().First(&note, noteID).Error; err != nil {
+		return err
+	}
+	if note.ShareToken == nil {
+		return nil
+	}
+	var apps int64
+	if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&apps).Error; err != nil {
+		return err
+	}
+	if apps > 0 {
+		return nil
+	}
+	return ctx.unshareNoteInTx(&note)
+}
+
+// DeleteBlock removes a block. Deleting a shared note's last app block also
+// stops sharing the note.
 func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 	var block models.NoteBlock
 	if err := ctx.db.First(&block, blockID).Error; err != nil {
@@ -337,7 +359,8 @@ func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 	isText := block.Type == "text"
 
 	// Use transaction to ensure atomicity of deletion and description sync
-	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+		tx := txCtx.db
 		if block.Type == "app" {
 			// Explicit, not a cascade: Postgres migrates with foreign keys
 			// disabled. The entry notes themselves stay.
@@ -347,6 +370,14 @@ func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 		}
 		if err := tx.Delete(&block).Error; err != nil {
 			return err
+		}
+		if block.Type == "app" {
+			// SharedNoteExposure shows the whole note when no app block is left, so
+			// the link that served only the app would start serving everything.
+			// Fail closed: the same transaction stops sharing the note.
+			if err := txCtx.unshareWhenLastAppGone(noteID); err != nil {
+				return err
+			}
 		}
 
 		// Sync first text block to note description within the same transaction

@@ -290,6 +290,12 @@ func TestNoteAppOwner_ContentBaseHashIsAtomic(t *testing.T) {
 func TestNoteAppOwner_ApproveRacingUnshare(t *testing.T) {
 	runNoteAppOwnerApproveRacingUnshare(t, newNoteAppWALImmediateContext)
 }
+func TestNoteAppOwner_DeletingTheLastAppUnshares(t *testing.T) {
+	runNoteAppDeletingTheLastAppUnshares(t, newNoteAppWALContext)
+}
+func TestNoteAppOwner_DeletingTheLastAppIsOneTransaction(t *testing.T) {
+	runNoteAppDeletingTheLastAppIsOneTransaction(t, newNoteAppWALContext)
+}
 func TestNoteAppOwner_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppWALContext)
 }
@@ -447,4 +453,59 @@ func runNoteAppDeletesLockNoteThenBlockThenGrants(t *testing.T, newCtx naNewCtx)
 			require.Zero(t, n, "the delete ran after the approval and removed the grants")
 		})
 	}
+}
+
+// Deleting the last app block of a shared note would leave the existing link
+// serving the whole note (SharedNoteExposure falls back to the full note when
+// no app block is left). The delete unshares the note in the same transaction.
+func runNoteAppDeletingTheLastAppUnshares(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	second := models.NoteBlock{NoteID: f.note.ID, Type: "app", Position: "o", Content: []byte(`{"title":"Two","html":"<p>y</p>"}`)}
+	require.NoError(t, ctx.db.Create(&second).Error)
+	text := models.NoteBlock{NoteID: f.note.ID, Type: "text", Position: "p", Content: []byte(`{"text":"private"}`)}
+	require.NoError(t, ctx.db.Create(&text).Error)
+
+	shared := func() bool {
+		var n models.Note
+		require.NoError(t, ctx.db.First(&n, f.note.ID).Error)
+		return n.ShareToken != nil
+	}
+
+	// Another app block remains: still shared, grants intact.
+	require.NoError(t, ctx.DeleteBlock(second.ID))
+	require.True(t, shared())
+	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State)
+
+	// A text block going does not matter either.
+	require.NoError(t, ctx.DeleteBlock(text.ID))
+	require.True(t, shared())
+
+	// The last app: the delete fails closed, share fields cleared.
+	require.NoError(t, ctx.DeleteBlock(f.block.ID))
+	require.False(t, shared())
+	var n models.Note
+	require.NoError(t, ctx.db.First(&n, f.note.ID).Error)
+	require.Nil(t, n.ShareCreatedAt)
+	require.Nil(t, n.ShareCreatedByUserId)
+}
+
+// When the unshare fails the delete rolls back with it: the block and the
+// share both stay.
+func runNoteAppDeletingTheLastAppIsOneTransaction(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	noteAppResetHook = func() error { return errors.New("injected") }
+	t.Cleanup(func() { noteAppResetHook = nil })
+	require.Error(t, ctx.DeleteBlock(f.block.ID))
+	noteAppResetHook = nil
+	var n models.Note
+	require.NoError(t, ctx.db.First(&n, f.note.ID).Error)
+	require.NotNil(t, n.ShareToken)
+	var c int64
+	require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Where("id = ?", f.block.ID).Count(&c).Error)
+	require.Equal(t, int64(1), c)
+	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State)
 }

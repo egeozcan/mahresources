@@ -55,6 +55,12 @@ func TestNoteAppDispatchPG_SearchableDescription(t *testing.T) {
 	runNoteAppSearchableDescription(t, newNoteAppPGContext)
 }
 
+func TestNoteAppOwnerPG_DeletingTheLastAppUnshares(t *testing.T) {
+	runNoteAppDeletingTheLastAppUnshares(t, newNoteAppPGContext)
+}
+func TestNoteAppOwnerPG_DeletingTheLastAppIsOneTransaction(t *testing.T) {
+	runNoteAppDeletingTheLastAppIsOneTransaction(t, newNoteAppPGContext)
+}
 func TestNoteAppOwnerPG_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppPGContext)
 }

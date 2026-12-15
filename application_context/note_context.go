@@ -453,6 +453,33 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 // transaction.
 var noteAppResetHook func() error
 
+// unshareNoteInTx clears the note's share fields and sends every enabled note
+// app grant on it back to pending, inside the transaction tx belongs to. It
+// takes the note row lock first (see LockNoteRow), so a caller that already holds
+// it only re-enters. UnshareNote and the delete of a shared note's last app block
+// both end here.
+func (tx *MahresourcesContext) unshareNoteInTx(note *models.Note) error {
+	// Serialize with an approval that read this note's share (see LockNoteRow).
+	if err := LockNoteRow(tx.unscopedDB(), note.ID); err != nil {
+		return err
+	}
+	// BH-035: clear the ShareCreatedAt timestamp alongside the token so the
+	// admin dashboard doesn't show stale "created" dates for unshared notes.
+	if err := tx.db.Model(note).Updates(map[string]any{
+		"share_token":              nil,
+		"share_created_at":         nil,
+		"share_created_by_user_id": nil,
+	}).Error; err != nil {
+		return err
+	}
+	if noteAppResetHook != nil {
+		if err := noteAppResetHook(); err != nil {
+			return err
+		}
+	}
+	return ResetNoteAppGrantsForNotes(tx.unscopedDB(), []uint{note.ID})
+}
+
 // UnshareNote revokes the note's share token. The share fields and the reset of
 // every enabled note app grant on the note (back to pending, so sharing again
 // never reactivates an old approval) happen in one transaction: a failure in
@@ -464,25 +491,7 @@ func (ctx *MahresourcesContext) UnshareNote(noteId uint) error {
 	}
 
 	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
-		// Serialize with an approval that read this note's share (see LockNoteRow).
-		if err := LockNoteRow(tx.unscopedDB(), noteId); err != nil {
-			return err
-		}
-		// BH-035: clear the ShareCreatedAt timestamp alongside the token so the
-		// admin dashboard doesn't show stale "created" dates for unshared notes.
-		if err := tx.db.Model(&note).Updates(map[string]any{
-			"share_token":              nil,
-			"share_created_at":         nil,
-			"share_created_by_user_id": nil,
-		}).Error; err != nil {
-			return err
-		}
-		if noteAppResetHook != nil {
-			if err := noteAppResetHook(); err != nil {
-				return err
-			}
-		}
-		return ResetNoteAppGrantsForNotes(tx.unscopedDB(), []uint{noteId})
+		return tx.unshareNoteInTx(&note)
 	})
 	if err != nil {
 		return err

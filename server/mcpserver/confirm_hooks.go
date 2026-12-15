@@ -1020,8 +1020,7 @@ func deleteAppBlockMessage(_ context.Context, c *caller, op *Operation, args map
 	var lines []string
 	if apps == 1 {
 		if facts, err := c.noteFacts(uintArg(json.Number(noteID))); err == nil && facts.shared {
-			lines = append(lines, fmt.Sprintf("Deleting this app makes the share page show the rest of this note again: the description, %d blocks and %d files.",
-				len(blocks)-1, facts.files))
+			lines = append(lines, "This note is shared. Deleting its last app also stops sharing the note.")
 		}
 	}
 	// Removing the grants removes the only marker of which entry fields are
