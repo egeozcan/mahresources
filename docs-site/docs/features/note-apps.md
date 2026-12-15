@@ -337,7 +337,7 @@ Other limits:
 | Limit | Value |
 |-------|-------|
 | App HTML | 512 KiB |
-| App title | 120 characters |
+| App title | 120 characters, with no control or formatting characters (bidirectional overrides, zero-width characters) |
 | Call body | 64 KiB |
 | Grants per app | 20 |
 | Entries per grant | `maxEntries`, at most 10000 |

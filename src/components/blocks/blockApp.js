@@ -1488,12 +1488,16 @@ export function blockApp(blockSource, cfg) {
             a.busy = false;
             if (r.ok) {
                 if (r.data.shareToken) this.announceShare(r.data.shareToken);
-                // Focus returns only after the reload: it hides the Approve button this
-                // dialog was opened from, and focus parked on a hidden control is lost.
-                const opener = this.closeApprove(false);
+                // The Approve button this dialog was opened from is about to be hidden
+                // (its grant is enabled now). The view already says so when focus
+                // returns, but the button's x-show has not run yet, so the button still
+                // takes focus and then loses it to <body> when it is hidden. Focus goes
+                // to the Exposure heading's button instead, which stays, and is
+                // retried until it is shown.
+                this.closeApprove(false);
                 await this.reload();
                 this.restartLive();
-                this.returnFocus(opener);
+                this.focusWhenShown(() => document.querySelector('#note-app-exposure-' + this.blockId + ' button'));
                 this.say(r.data.shared
                     ? 'Approved and shared. The app is live at the link.'
                     : 'Approved. Visitors run the version published just now.');
