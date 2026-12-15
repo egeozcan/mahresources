@@ -118,6 +118,12 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 	var refusal *NoteAppOwnerError
 	work := func(tx *MahresourcesContext) error {
 		if !in.DryRun {
+			// The note row, then the block row, then the grants: the order every note
+			// app write takes. A disable or an unshare of this note waits here, so the
+			// state this save writes back below cannot undo it (see LockNoteRow).
+			if err := LockNoteRow(tx.unscopedDB(), block.NoteID); err != nil {
+				return err
+			}
 			// Write first: the lock every approve and save takes.
 			if err := tx.unscopedDB().Model(&models.NoteBlock{}).Where("id = ?", block.ID).Update("updated_at", time.Now()).Error; err != nil {
 				return err
@@ -320,6 +326,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 				return err
 			}
 		}
+		noteAppHook("put-grants:before-write")
 		if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
 			return err
 		}
@@ -330,7 +337,9 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		for _, a := range after {
 			for _, d := range decisions {
 				if d.grant.Name == a.Row.Name && d.prev != nil && d.change == string(AppChangeNarrowed) && a.Row.State != d.prev.Row.State {
-					if err := SetNoteAppGrantState(tx.unscopedDB(), a.Row.ID, d.prev.Row.State); err != nil {
+					// Conditional on the version just written: a change made since then
+					// keeps its state instead of being overwritten.
+					if _, err := SetNoteAppGrantStateAtVersion(tx.unscopedDB(), a.Row.ID, a.Row.Version, d.prev.Row.State); err != nil {
 						return err
 					}
 				}
@@ -720,7 +729,15 @@ func (ctx *MahresourcesContext) DisableNoteAppGrantsByName(blockID uint, names [
 			return nil, ownerErr(http.StatusNotFound, "no such grant: "+n, "")
 		}
 	}
-	if _, err := DisableNoteAppGrants(ctx.unscopedDB(), block.ID, names); err != nil {
+	// The note row and the block row first, like every note app write, so a save
+	// that is about to write a grant's old state back cannot do it after this.
+	if err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		if err := lockNoteAppBlockRows(tx.unscopedDB(), block.ID); err != nil {
+			return err
+		}
+		_, err := DisableNoteAppGrants(tx.unscopedDB(), block.ID, names)
+		return err
+	}); err != nil {
 		return nil, ownerInternal(err)
 	}
 	id := block.NoteID

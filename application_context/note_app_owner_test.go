@@ -296,6 +296,12 @@ func TestNoteAppOwner_DeletingTheLastAppUnshares(t *testing.T) {
 func TestNoteAppOwner_DeletingTheLastAppIsOneTransaction(t *testing.T) {
 	runNoteAppDeletingTheLastAppIsOneTransaction(t, newNoteAppWALContext)
 }
+func TestNoteAppOwner_NarrowingSaveCannotUndoADisable(t *testing.T) {
+	runNoteAppNarrowingSaveCannotUndoADisable(t, newNoteAppWALImmediateContext)
+}
+func TestNoteAppOwner_GrantStateWriteBackIsConditionalOnItsVersion(t *testing.T) {
+	runNoteAppGrantStateWriteBackIsConditionalOnItsVersion(t, newNoteAppWALContext)
+}
 func TestNoteAppOwner_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppWALContext)
 }
@@ -507,5 +513,70 @@ func runNoteAppDeletingTheLastAppIsOneTransaction(t *testing.T, newCtx naNewCtx)
 	var c int64
 	require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Where("id = ?", f.block.ID).Count(&c).Error)
 	require.Equal(t, int64(1), c)
+	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State)
+}
+
+// A narrowing save keeps an enabled grant enabled by writing the old state back
+// after the replace. On Postgres a disable that commits between the read of the
+// grants and that write used to be undone by it. The save now takes the note row
+// lock first, so the disable waits for it, and the write back is conditional on
+// the version the save itself just wrote.
+func runNoteAppNarrowingSaveCannotUndoADisable(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	narrowed := naForm(group.ID)
+	narrowed.Collection.MaxEntries = 3
+
+	var once sync.Once
+	disabled := make(chan error, 1)
+	noteAppTestHook = func(p string) {
+		if p != "put-grants:before-write" {
+			return
+		}
+		once.Do(func() {
+			go func() {
+				_, e := ctx.DisableNoteAppGrantsByName(f.block.ID, []string{"rsvp"})
+				if e != nil {
+					disabled <- errors.New(e.Message)
+					return
+				}
+				disabled <- nil
+			}()
+			// Long enough for a disable that is not held back to finish.
+			time.Sleep(400 * time.Millisecond)
+		})
+	}
+	t.Cleanup(func() { noteAppTestHook = nil })
+
+	res, oe := naPutGrantsFlag(t, ctx, f, false, narrowed)
+	require.Nil(t, oe)
+	require.Empty(t, res.TakenOffline)
+	select {
+	case err := <-disabled:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the disable never ran")
+	}
+	require.Equal(t, models.NoteAppGrantDisabled, f.grantRow("rsvp").State, "the disable landed last and stays")
+}
+
+func runNoteAppGrantStateWriteBackIsConditionalOnItsVersion(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	row := f.grantRow("rsvp")
+	require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Where("id = ?", row.ID).
+		Updates(map[string]any{"state": models.NoteAppGrantPending, "version": row.Version + 1}).Error)
+
+	// Someone changed the grant after the version this write meant to follow.
+	ok, err := SetNoteAppGrantStateAtVersion(ctx.db, row.ID, row.Version, models.NoteAppGrantEnabled)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Equal(t, models.NoteAppGrantPending, f.grantRow("rsvp").State)
+
+	ok, err = SetNoteAppGrantStateAtVersion(ctx.db, row.ID, row.Version+1, models.NoteAppGrantEnabled)
+	require.NoError(t, err)
+	require.True(t, ok)
 	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State)
 }

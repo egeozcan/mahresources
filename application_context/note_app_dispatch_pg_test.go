@@ -61,6 +61,12 @@ func TestNoteAppOwnerPG_DeletingTheLastAppUnshares(t *testing.T) {
 func TestNoteAppOwnerPG_DeletingTheLastAppIsOneTransaction(t *testing.T) {
 	runNoteAppDeletingTheLastAppIsOneTransaction(t, newNoteAppPGContext)
 }
+func TestNoteAppOwnerPG_NarrowingSaveCannotUndoADisable(t *testing.T) {
+	runNoteAppNarrowingSaveCannotUndoADisable(t, newNoteAppPGContext)
+}
+func TestNoteAppOwnerPG_GrantStateWriteBackIsConditionalOnItsVersion(t *testing.T) {
+	runNoteAppGrantStateWriteBackIsConditionalOnItsVersion(t, newNoteAppPGContext)
+}
 func TestNoteAppOwnerPG_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppPGContext)
 }

@@ -213,6 +213,15 @@ func DisableNoteAppGrants(db *gorm.DB, blockID uint, names []string) (int64, err
 	return res.RowsAffected, res.Error
 }
 
+// SetNoteAppGrantStateAtVersion sets a grant's state only while it is still at
+// the version the caller wrote. A save that narrows a grant restores the old
+// state after the replace; if anything changed the grant in between (a disable,
+// an unshare), the version moved and the restore leaves that change alone.
+func SetNoteAppGrantStateAtVersion(db *gorm.DB, grantID, version uint, state string) (bool, error) {
+	res := db.Model(&models.NoteAppGrant{}).Where("id = ? AND version = ?", grantID, version).Update("state", state)
+	return res.RowsAffected > 0, res.Error
+}
+
 // FirstEnabledNoteAppGrantBlock returns the id of the first app block of the
 // note that holds an enabled grant, or 0 when it holds none. A non-nil approver
 // narrows it to grants that account approved. The share gate asks it: a share
