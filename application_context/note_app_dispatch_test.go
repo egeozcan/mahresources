@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -160,7 +161,7 @@ func (f *naFixture) input(grant, op, visitor string, args any) NoteAppCallInput 
 
 func (f *naFixture) call(grant, op, visitor string, args any) (map[string]any, *NoteAppError) {
 	f.t.Helper()
-	res, e := f.ctx.DispatchNoteAppCall(nil, f.input(grant, op, visitor, args))
+	res, e := f.ctx.DispatchNoteAppCall(context.TODO(), f.input(grant, op, visitor, args))
 	return res.Body, e
 }
 
@@ -287,7 +288,7 @@ func runNoteAppValidationRefusals(t *testing.T, newCtx naNewCtx) {
 		"wrong type":           {"name": 5},
 		"enum outside options": {"name": "A", "diet": "meat"},
 		"control character":    {"name": "A\u0007"},
-		"bidi override":        {"name": "A‮B"},
+		"bidi override":        {"name": "A\u202eB"},
 		"too long":             {"name": strings.Repeat("x", 101)},
 	}
 	for name, fields := range bad {
@@ -332,15 +333,15 @@ func runNoteAppGates(t *testing.T, newCtx naNewCtx) {
 	// Wrong, empty and rotated tokens are not_found.
 	in := f.input("rsvp", "list", "a", nil)
 	in.ShareToken = "wrong"
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppNotFound)
 	in.ShareToken = ""
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppNotFound)
 	// A block id from another note does not resolve.
 	in = f.input("rsvp", "list", "a", nil)
 	in.BlockID = f.block.ID + 999
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppNotFound)
 
 	// Unknown grant, unknown op, unknown mode.
@@ -350,7 +351,7 @@ func runNoteAppGates(t *testing.T, newCtx naNewCtx) {
 	requireNACode(t, e, NoteAppInvalid)
 	in = f.input("rsvp", "list", "a", nil)
 	in.Mode = "weird"
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppInvalid)
 	// A query op against a collection grant is refused.
 	_, e = f.call("rsvp", "query", "a", nil)
@@ -396,7 +397,7 @@ func runNoteAppGates(t *testing.T, newCtx naNewCtx) {
 	require.NotEqual(t, old, f.token)
 	in = f.input("rsvp", "list", "a", nil)
 	in.ShareToken = old
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppNotFound)
 	// Unsharing reset the approval: sharing again exposes nothing until a person
 	// approves again.
@@ -857,18 +858,18 @@ func runNoteAppDraftMode(t *testing.T, newCtx naNewCtx) {
 
 	in := f.input("rsvp", "list", "", nil)
 	in.Mode = NoteAppModeDraft
-	res, e := ctx.DispatchNoteAppCall(nil, in)
+	res, e := ctx.DispatchNoteAppCall(context.TODO(), in)
 	require.Nil(t, e)
 	require.NotEmpty(t, res.Body["entries"], "draft mode answers with sample rows")
 
 	in = f.input("rsvp", "create", "a", map[string]any{"fields": map[string]any{"name": "Draft"}})
 	in.Mode = NoteAppModeDraft
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	require.Nil(t, e)
 	// Writes are still validated for real.
 	in = f.input("rsvp", "create", "a", map[string]any{"fields": map[string]any{"bogus": "x"}})
 	in.Mode = NoteAppModeDraft
-	_, e = ctx.DispatchNoteAppCall(nil, in)
+	_, e = ctx.DispatchNoteAppCall(context.TODO(), in)
 	requireNACode(t, e, NoteAppInvalid)
 
 	// Draft mode needs no share token and touches no entries or notes.
@@ -963,9 +964,9 @@ func TestNoteAppDispatch_SearchableDescription(t *testing.T) {
 
 func TestNoteAppDescriptionEncodingRoundTrips(t *testing.T) {
 	inputs := []string{
-		"plain words", "<script>x</script>", "[shortcode]", "{{ a }}", "@mention", "&#60;", "&amp;", "a‮b",
+		"plain words", "<script>x</script>", "[shortcode]", "{{ a }}", "@mention", "&#60;", "&amp;", "a\u202eb",
 		"emoji \U0001F600 and combining é", "tab\there", "line\nbreak", "\\ back", "`~|!*_#",
-		"\u0000nul", "zero​width", " nbsp",
+		"\u0000nul", "zero\u200bwidth", " nbsp",
 	}
 	rng := rand.New(rand.NewSource(7))
 	for i := 0; i < 300; i++ {

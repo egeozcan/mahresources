@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -332,7 +331,7 @@ func noteAppSummaryView(g AppGrant, names AppSummaryNames) NoteAppSummaryView {
 	s := SummarizeAppGrant(g, names)
 	v := NoteAppSummaryView{FirstLine: s.FirstLine(), Brief: s.Brief, MRQL: s.MRQL, Text: s.Text(), Lines: make([]NoteAppSummaryLineView, 0, len(s.Lines))}
 	for _, l := range s.Lines {
-		v.Lines = append(v.Lines, NoteAppSummaryLineView{Text: l.Text, Strong: l.Strong})
+		v.Lines = append(v.Lines, NoteAppSummaryLineView(l))
 	}
 	return v
 }
@@ -1281,14 +1280,6 @@ func (ctx *MahresourcesContext) UpdateNoteAppContent(in UpdateNoteAppContentInpu
 	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Edited a note app's draft", map[string]interface{}{
 		"blockId": block.ID, "contentHash": out.ContentHash})
 	return out, nil
-}
-
-// noteAppFrameURLQuery is the owner frame's query for a block.
-func noteAppFrameURLQuery(blockID uint, mode string) string {
-	v := url.Values{}
-	v.Set("blockId", strconv.FormatUint(uint64(blockID), 10))
-	v.Set("mode", mode)
-	return v.Encode()
 }
 
 // NoteAppShareBadge is what /admin/shares shows for a shared note that holds

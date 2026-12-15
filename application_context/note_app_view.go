@@ -502,14 +502,13 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 	}
 
 	type item struct {
-		id          uint
-		name, desc  string
-		created     time.Time
-		updated     time.Time
-		meta        []byte
-		res         *models.Resource
-		tagKind     string
-		isNoteEntry bool
+		id         uint
+		name, desc string
+		created    time.Time
+		updated    time.Time
+		meta       []byte
+		res        *models.Resource
+		tagKind    string
 	}
 	var items []item
 	for i := range res.Resources {
@@ -642,12 +641,4 @@ func noteAppQueryError(err error) *NoteAppError {
 		return errAppUnavailable("query target is gone")
 	}
 	return errAppUnavailable("query failed")
-}
-
-func noteIDsOf(notes []models.Note) []uint {
-	ids := make([]uint, len(notes))
-	for i := range notes {
-		ids[i] = notes[i].ID
-	}
-	return ids
 }

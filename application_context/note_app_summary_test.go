@@ -161,9 +161,7 @@ func TestSummarizeAppGrant_PropertyEveryExposureValueAppears(t *testing.T) {
 			c := g.Collection
 			must := []string{g.Label, names.Groups[42], names.NoteTypes[7], names.Tags[3], names.Tags[9],
 				"listScope: " + c.ListScope, "editScope: " + c.EditScope, formatThousands(c.MaxEntries)}
-			for _, p := range c.Permissions {
-				must = append(must, p)
-			}
+			must = append(must, c.Permissions...)
 			for _, f := range c.Fields {
 				must = append(must, f.Name, f.Type)
 				if f.Required {
@@ -377,16 +375,16 @@ func TestSummarizeAppGrant_SameNamedGroupsAreToldApartById(t *testing.T) {
 // reads: control and format characters show as ⟨U+XXXX⟩.
 func TestSummarizeAppGrant_EscapesHiddenCharacters(t *testing.T) {
 	g := baseCollection(t)
-	s := SummarizeAppGrant(g, AppSummaryNames{Groups: map[uint]string{42: "In‮box​"}, NoteTypes: map[uint]string{7: "T\x1b[2Jype"}})
+	s := SummarizeAppGrant(g, AppSummaryNames{Groups: map[uint]string{42: "In\u202ebox\u200b"}, NoteTypes: map[uint]string{7: "T\x1b[2Jype"}})
 	text := s.Text()
 	assert.Contains(t, text, "In⟨U+202E⟩box⟨U+200B⟩")
 	assert.Contains(t, text, "T⟨U+001B⟩[2Jype")
-	for _, bad := range []string{"‮", "​", "\x1b"} {
+	for _, bad := range []string{"\u202e", "\u200b", "\x1b"} {
 		assert.NotContains(t, text, bad)
 	}
 
 	q := baseQuery(t)
-	q.Query.MRQL = "type = note\n\tAND name ~ \"a‮b\r\x1b\""
+	q.Query.MRQL = "type = note\n\tAND name ~ \"a\u202eb\r\x1b\""
 	qs := SummarizeAppGrant(q, testSummaryNames)
 	assert.Contains(t, qs.MRQL, "type = note\n\tAND name ~ \"a⟨U+202E⟩b⟨U+000D⟩⟨U+001B⟩\"", "newlines and tabs stay, the rest is escaped")
 }

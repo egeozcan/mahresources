@@ -71,10 +71,6 @@ func parseGrants(t *testing.T, raw string) []any {
 	return g
 }
 
-func rsvpApp() (html string, grants []any) {
-	return mcpserver.AppGuideExample("rsvp.html"), nil
-}
-
 func dashboardGrants(t *testing.T, scope uint) []any {
 	raw := strings.Replace(mcpserver.AppGuideExample("dashboard.grants.json"), `"scopeGroupId": 42`, fmt.Sprintf(`"scopeGroupId": %d`, scope), 1)
 	require.NotContains(t, raw, "42")

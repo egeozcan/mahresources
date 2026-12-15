@@ -3,9 +3,14 @@
 package application_context
 
 import (
+	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"mahresources/models"
 )
@@ -152,4 +157,66 @@ func TestNoteAppDispatchPG_UpdateRacingDelete(t *testing.T) {
 
 func TestNoteAppPrivatePG_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
 	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppPGContext)
+}
+
+// Every path that writes an app's rows takes the note row first, then the block
+// row, then the grant rows (approve, unshare, save grants, save content). A
+// delete that took the grants first would deadlock with an approval on
+// Postgres, which is the only place the order can be told apart (SQLite takes its
+// writer lock at BEGIN, so the PG test file runs this). The approval is held while it holds the note and block locks; the
+// delete started meanwhile must not have locked a grant yet.
+func runNoteAppDeletesLockNoteThenBlockThenGrants(t *testing.T, newCtx naNewCtx) {
+	for _, name := range []string{"block", "note", "import"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := newCtx(t)
+			group := naGroup(t, ctx, "g", nil)
+			f := newNAFixture(t, ctx, naForm(group.ID))
+			f.setState("rsvp", models.NoteAppGrantPending)
+			row := f.grantRow("rsvp")
+			in := ApproveNoteAppInput{BlockID: f.block.ID, ContentHash: noteAppHashOf(t, f.block.Content),
+				Grants: []NoteAppGrantRef{{ID: row.ID, Version: row.Version}}}
+
+			deleted := make(chan error, 1)
+			var probeErr error
+			var once sync.Once
+			noteAppTestHook = func(p string) {
+				if p != "approve:locked" {
+					return
+				}
+				once.Do(func() {
+					go func() {
+						switch name {
+						case "block":
+							deleted <- ctx.DeleteBlock(f.block.ID)
+						case "note":
+							deleted <- ctx.DeleteNote(f.note.ID)
+						default:
+							deleted <- ctx.WithTransaction(func(tx *MahresourcesContext) error {
+								return tx.deleteNoteAppBlockRows(tx.db, f.note.ID)
+							})
+						}
+					}()
+					time.Sleep(400 * time.Millisecond)
+					// The approval holds the note and block rows. The grants are free
+					// unless the delete went for them before the note and block.
+					probeErr = ctx.db.Transaction(func(tx *gorm.DB) error {
+						var rows []models.NoteAppGrant
+						return tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).
+							Where("block_id = ?", f.block.ID).Find(&rows).Error
+					})
+				})
+			}
+			t.Cleanup(func() { noteAppTestHook = nil })
+
+			_, e := ctx.ApproveNoteApp(context.Background(), in)
+			require.Nil(t, e)
+			require.NoError(t, <-deleted)
+			noteAppTestHook = nil
+			require.NoError(t, probeErr, "the delete locked the grants before the note and block rows")
+
+			var n int64
+			require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Where("block_id = ?", f.block.ID).Count(&n).Error)
+			require.Zero(t, n, "the delete ran after the approval and removed the grants")
+		})
+	}
 }

@@ -232,7 +232,7 @@ func runVisitorWriteAttacks(t *testing.T) {
 
 	// Undeclared and folded field names are refused, whole, on create and update.
 	for _, field := range []string{
-		"extra", "Name", "NAME", "nameſ", "ｎame", "name ", " name", "name\u0000", "na​me", "nаme", /* Cyrillic a */
+		"extra", "Name", "NAME", "nameſ", "ｎame", "name ", " name", "name\u0000", "na\u200bme", "nаme", /* Cyrillic a */
 		"id", "ownerId", "owner_id", "OwnerId", "tags", "noteTypeId", "description", "meta", "name.x", "__proto__", "constructor", "",
 	} {
 		fields, _ := json.Marshal(map[string]any{"name": "Eve", field: "x"})

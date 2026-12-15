@@ -51,10 +51,10 @@ func TestNoteAppOwner_MutationRoutesRefuseNonJSONContentTypes(t *testing.T) {
 // hidden-character refusal as a grant label, on create and on edit.
 func TestNoteAppOwner_TitleWithHiddenCharactersIsRefused(t *testing.T) {
 	e := newOwnerEnv(t, false)
-	w := e.req(ownerNoAuth, http.MethodPost, "/v1/note/app", fmt.Sprintf(`{"title":"Safe‮evil","html":%q}`, ownerHTML))
+	w := e.req(ownerNoAuth, http.MethodPost, "/v1/note/app", fmt.Sprintf(`{"title":"Safe\u202eevil","html":%q}`, ownerHTML))
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "control or formatting")
 	app := e.createApp(ownerNoAuth, ownerHTML, false)
-	w = e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/content", fmt.Sprintf(`{"blockId":%d,"title":"a𝅳b"}`, app.blockID))
+	w = e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/content", fmt.Sprintf(`{"blockId":%d,"title":"a\ud834\udd73b"}`, app.blockID))
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 }

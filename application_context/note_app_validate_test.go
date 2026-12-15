@@ -705,7 +705,7 @@ func TestDecodeExactObject_RejectsTrailingAndUnterminated(t *testing.T) {
 // (which may keep newlines and tabs), in enum options and in string defaults.
 func TestValidateAppGrants_RefusesControlAndFormatCharactersInShownText(t *testing.T) {
 	env := newFakeAppEnv()
-	bad := []string{"‮", "​", "⁦", "\x1b", "\r", "\x7f", " "}
+	bad := []string{"\u202e", "\u200b", "\u2066", "\x1b", "\r", "\x7f", " "}
 	for _, ch := range bad {
 		name := fmt.Sprintf("%U", []rune(ch)[0])
 		q := mutateGrant(t, openTasksQuery, func(g map[string]any) {

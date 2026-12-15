@@ -217,9 +217,12 @@ func TestSyntax_HugeScriptParsesQuickly(t *testing.T) {
 		b.WriteString("() { return [1,2,3].map((x) => x * 2); }\n")
 	}
 	b.WriteString("</script>")
+	// A linear parse takes about 100ms here; a super-linear one takes seconds
+	// on 512 KiB. The bound leaves room for a loaded CI runner (235ms seen
+	// with other packages testing beside it) and still catches the blowup.
 	start := time.Now()
 	r := Lint(b.String(), Options{})
-	if d := time.Since(start); d > 200*time.Millisecond {
+	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("lint took %v", d)
 	}
 	if r.HasErrors() {

@@ -51,15 +51,6 @@ type appToolSpec struct {
 	schema func(op *Operation) map[string]any
 }
 
-// appToolNames lists every note app tool, for the uniqueness test.
-func appToolNames() []string {
-	names := []string{"app_guide"}
-	for _, s := range appToolSpecs() {
-		names = append(names, s.name)
-	}
-	return names
-}
-
 func appToolSpecs() []appToolSpec {
 	grantSchema := compactGrantSchema()
 	return []appToolSpec{

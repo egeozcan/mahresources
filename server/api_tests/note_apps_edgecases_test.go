@@ -29,13 +29,6 @@ func (e *ownerEnv) visitorOf(app *ownerApp, token string) *shareApp {
 		block: models.NoteBlock{ID: app.blockID, NoteID: app.noteID}, grantID: map[string]uint{}}
 }
 
-func (e *ownerEnv) problemOf(app *ownerApp) string {
-	e.t.Helper()
-	m := decodeOwnerJSON(e.t, e.req(ownerNoAuth, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""))
-	p, _ := m["grants"].([]any)[0].(map[string]any)["problem"].(string)
-	return p
-}
-
 // A different sharer. ShareNote on a shared note returns the existing token and
 // does not re-stamp the sharer, so the sharer changes only through Rotate, an
 // unshare then a share, or the takeover when a person approves.

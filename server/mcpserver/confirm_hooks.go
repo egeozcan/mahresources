@@ -349,7 +349,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 			}
 			parts = append(parts, clipRunes(oneLineText(findingText(f)), 160))
 		}
-		return "", fmt.Errorf("422 lint: the draft has %d %s that block publishing: %s. Fix them with update_app, then approve again.",
+		return "", fmt.Errorf("422 lint: the draft has %d %s that block publishing: %s. Fix them with update_app, then approve again",
 			len(view.Lint.Errors), plural(len(view.Lint.Errors), "error", "errors"), strings.Join(parts, "; "))
 	}
 
@@ -898,11 +898,8 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 	// Rotating makes the caller the sharer, which matters when the note has an
 	// app whose visitors act as the sharer. The sharer is the note's, so the
 	// first app block that can be read says it.
-	for _, view := range c.appBlocksOf(noteID) {
-		if !view.ApprovingTakesOverShare {
-			break
-		}
-		head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s), and every enabled grant on this note that was not approved by you goes back to pending.", view.SharerName))
+	if views := c.appBlocksOf(noteID); len(views) > 0 && views[0].ApprovingTakesOverShare {
+		head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s), and every enabled grant on this note that was not approved by you goes back to pending.", views[0].SharerName))
 		live, err := c.liveGrantLines(noteID, nil, nil)
 		if err != nil {
 			return "", err
@@ -911,7 +908,6 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 			head = append(head, "Rotating also makes these app grants live:")
 			head = append(head, live...)
 		}
-		break
 	}
 	return assembleMessage(head, nil), nil
 }
