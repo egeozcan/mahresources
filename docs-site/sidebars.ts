@@ -66,6 +66,7 @@ const sidebars: SidebarsConfig = {
         'features/template-revisions',
         'features/meta-schemas',
         'features/note-sharing',
+        'features/note-apps',
         'features/download-queue',
         'features/job-system',
         'features/activity-log',

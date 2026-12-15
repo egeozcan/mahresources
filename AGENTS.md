@@ -153,6 +153,7 @@ Design notes for individual subsystems are in `docs/architecture/`. Each records
 - `configuration.md`: every flag and environment variable, alternative file systems and example invocations.
 - `selector-architecture.md`: the headless selector every entity picker is built from.
 - `template-generation-runs.md`: harness-mode template generation (Generation runs): Turns, Tools, Envelope and Disclosure, opt-ins, caps and budget, stop reasons, the event stream and finish route, access re-checks.
+- `note-apps.md`: note apps (`app` note blocks run in a sandboxed frame): the trust model, grants and the human approval gate, the single visitor principal helper, app-only share pages, narrowing, the limiter and the arch tests that pin each.
 
 ### Configuration
 

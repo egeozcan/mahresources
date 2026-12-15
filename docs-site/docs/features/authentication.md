@@ -188,6 +188,7 @@ A newly created API token is shown exactly once. Copy it before dismissing the s
 | `-trust-proxy-headers` | `TRUST_PROXY_HEADERS=1` | Trust `X-Forwarded-For` for the client IP: login rate-limiting, audit-log IP, generation limiter keys (only behind a trusted proxy) | `false` |
 | `-max-user-tokens` | `MAX_USER_TOKENS` | Maximum API tokens a single user may hold; `0` disables the cap | `100` |
 | `-max-json-body` | `MAX_JSON_BODY` | Maximum `application/json` request body size in bytes; `0` disables the limit | `0` (unlimited) |
+| `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | Make [note app](./note-apps.md) approval browser-only; requires `-auth` (the server refuses to start without it) | `false` |
 
 ## Next steps
 

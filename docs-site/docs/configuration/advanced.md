@@ -528,6 +528,7 @@ Serve the [Model Context Protocol](../features/mcp-server.md) at `/mcp` for AI a
 |------|--------------|---------|-------------|
 | `-mcp` | `MCP_ENABLED=1` | `false` | Serve the MCP endpoint at `/mcp`. With authentication enabled it requires an API token |
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Comma-separated browser origins `/mcp` accepts. Empty refuses every browser request |
+| `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make approving a [note app](../features/note-apps.md) browser-only: an MCP confirmation can no longer enable grants or resume an app. Requires `-auth`; the server refuses to start without it. Runtime-editable |
 
 ## Log Cleanup
 
@@ -713,6 +714,7 @@ Each plugin lives in a subdirectory of the plugin path and must contain a `plugi
 | `-docs-links-disabled` | `DOCS_LINKS_DISABLED=1` | `false` | Hide contextual documentation links |
 | `-mcp` | `MCP_ENABLED=1` | `false` | Serve the MCP endpoint at `/mcp` |
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Browser origins `/mcp` accepts |
+| `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make note app approval browser-only (needs `-auth`) |
 | `-cleanup-logs-days` | `CLEANUP_LOGS_DAYS` | `0` (disabled) | Delete old logs on startup |
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Plugin directory |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable plugin system |

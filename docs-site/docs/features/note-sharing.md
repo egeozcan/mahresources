@@ -35,6 +35,10 @@ What remains private:
 - Calendar feed URLs and resource IDs. A calendar block's subscription address is never sent to visitors
 - Other notes and resources
 
+## Apps on Shared Notes
+
+A note with an `app` block shares only its apps: the page shows the note name and the apps, and no description, other block or attached file. Apps collect entries or show data through grants that a person approves. See [Note Apps](./note-apps.md).
+
 ## Enabling Note Sharing
 
 Note sharing requires configuring the share server. See [Public Sharing Deployment](../deployment/public-sharing.md) for detailed setup instructions.

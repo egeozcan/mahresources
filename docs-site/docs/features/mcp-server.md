@@ -64,6 +64,7 @@ The server offers a few named tools for common work and three generic tools that
 | `merge` | Merge resources, groups or tags into one winner |
 | `get_job`, `list_jobs` | Follow background jobs |
 | `template_guide`, `template_lint`, `template_preview`, `template_edit`, ... | Edit category, resource category and note type templates; see [Editing Templates](#editing-templates) |
+| `app_guide`, `create_app`, `update_app`, `propose_app_grants`, `approve_app_grants`, `get_app`, `list_app_entries`, `app_call`, `pause_app`, `resume_app`, `rotate_share_link`, `share_note` | Build, approve and share note apps; see [Note Apps](./note-apps.md) |
 | `search_operations` | List API operations, filtered by words, tag or safety class |
 | `describe_operation` | Show an operation's arguments as a JSON Schema |
 | `call_operation` | Run any operation by its `operationId` |
@@ -114,7 +115,7 @@ These operations are **destructive**:
 - updating an existing group (`createOrUpdateGroup` with an `ID`) and editing a relation type, because both delete the relations that no longer fit the categories;
 - applying a resource reduction or a group import;
 - running a plugin action or plugin schedule, and running a job command (one of them, `forget`, erases a job's stored inputs);
-- sharing and unsharing notes, revoking shares in bulk, creating, editing or restoring a note type (which can publish its templates on shared notes), and writing a template partial (share pages render the stored content);
+- sharing and unsharing notes, replacing a note's share link, enabling note app grants (which publishes the app's code) and resuming a paused note app (see [Note Apps](./note-apps.md)), revoking shares in bulk, creating, editing or restoring a note type (which can publish its templates on shared notes), and writing a template partial (share pages render the stored content);
 - changes to plugins and runtime settings.
 
 `search_operations` with `safety: destructive` lists them all. A destructive call never runs on its first request. The server answers with a confirmation request that names what the call would affect, and the agent's client shows it to the user. The operation runs only after the user accepts.
