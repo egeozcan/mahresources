@@ -9,6 +9,7 @@ import { focusedElement, restoreFocus } from '../../utils/focus.js';
 import { containFocus } from '../../utils/containFocus.js';
 import { askToConfirm } from '../confirmDialog.js';
 import { diffLines, foldUnchanged } from '../../utils/lineDiff.js';
+import { markInvisible } from '../../utils/invisibleChars.js';
 
 const PERMISSION_ORDER = ['list', 'create', 'update', 'delete'];
 const MAX_DIFF_ROWS = 1500;
@@ -1047,6 +1048,9 @@ export function blockApp(blockSource, cfg) {
             // The button hides with the note; the code region takes focus instead.
             setTimeout(() => document.querySelector('#note-app-approve-' + this.blockId + ' [aria-label="Code changes"]')?.focus(), 0);
         },
+
+        /** A line's text as segments, with hidden characters shown by code point. */
+        segments(text) { return markInvisible(text); },
 
         diffMarker(op) {
             if (op.type === 'add') return 'Added line ' + op.newLine + ': ';
