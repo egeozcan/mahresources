@@ -45,8 +45,10 @@ type AppGrantSummary struct {
 // confirmation message and truncation by a client never hides what matters.
 const AppSummaryFirstLineMax = 120
 
-// FirstLine is the one-line headline, at most 120 characters. The full label
-// and every other value are on the later lines.
+// FirstLine is the one-line headline, at most 120 characters. It leads with what
+// the system says visitors can do and puts the agent-authored label last, so the
+// cut can only shorten the label. The full label and every other value are on
+// the later lines.
 func (s AppGrantSummary) FirstLine() string {
 	if len(s.Lines) == 0 {
 		return ""
@@ -112,7 +114,7 @@ func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	add := func(text string) { lines = append(lines, AppSummaryLine{Text: text}) }
 	strong := func(text string) { lines = append(lines, AppSummaryLine{Text: text, Strong: true}) }
 
-	add(fmt.Sprintf("%s: visitors can %s entries", oneLine(g.Label), joinWords(c.Permissions, "and")))
+	add(fmt.Sprintf("Visitors can %s entries: %s", joinWords(c.Permissions, "and"), oneLine(g.Label)))
 
 	where := fmt.Sprintf("Entries are saved as notes in %s", nameOf(names.Groups, c.GroupID, "group"))
 	if c.NoteTypeID != 0 {
@@ -223,7 +225,8 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	for i, f := range q.Fields {
 		fields[i] = oneLine(f)
 	}
-	add(fmt.Sprintf("%s: visitors can run a fixed query and read %s", oneLine(g.Label), strings.Join(fields, ", ")))
+	add(fmt.Sprintf("Visitors can run a fixed query: %s", oneLine(g.Label)))
+	add("Visitors read: " + strings.Join(fields, ", "))
 
 	entity := "rows"
 	if parsed, err := mrql.Parse(q.MRQL); err == nil {

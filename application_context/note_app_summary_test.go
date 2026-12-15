@@ -241,3 +241,25 @@ func TestFormatThousands(t *testing.T) {
 	}
 	require.Equal(t, "10,000", formatThousands(200*AppMaxQueryPages))
 }
+
+// The headline is what a client truncates and what the MCP confirmation leads
+// with, so the system's own facts come first and the agent-authored label last: a
+// long label can lose its tail, never the permissions.
+func TestSummarizeAppGrant_LongLabelNeverHidesThePermissions(t *testing.T) {
+	label := strings.Repeat("x", 190)
+
+	c := baseCollection(t)
+	c.Label = label
+	c.Collection.Permissions = []string{"list", "create", "update", "delete"}
+	first := SummarizeAppGrant(c, testSummaryNames).FirstLine()
+	assert.LessOrEqual(t, utf8.RuneCountInString(first), 120)
+	assert.True(t, strings.HasPrefix(first, "Visitors can list, create, update and delete entries: "), first)
+
+	q := baseQuery(t)
+	q.Label = label
+	first = SummarizeAppGrant(q, testSummaryNames).FirstLine()
+	assert.LessOrEqual(t, utf8.RuneCountInString(first), 120)
+	assert.True(t, strings.HasPrefix(first, "Visitors can run a fixed query: "), first)
+	// The fields the query reads moved to a line of their own.
+	assert.Contains(t, SummarizeAppGrant(q, testSummaryNames).Text(), "Visitors read: id, name, created, tags, meta.priority")
+}
