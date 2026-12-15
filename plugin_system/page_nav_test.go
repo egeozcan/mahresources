@@ -581,6 +581,17 @@ mah.page("listed", `+pageFn+`, {title="L"})`)
 			t.Fatalf("a titled context page is not an unoffered page: %q", buf.String())
 		}
 	})
+	t.Run("a mah.menu link to docs counts as listed", func(t *testing.T) {
+		buf := captureLog(t)
+		pm := navPlugin(t, t.TempDir(), "mdocs", "", `
+mah.page("a", `+pageFn+`, {title="A", menu=false})
+mah.menu("Docs", "docs")
+mah.doc({ name = "guide", label = "The guide", description = "Docs." })`)
+		enableNav(t, pm, "mdocs")
+		if strings.Contains(buf.String(), "reachable only by link") {
+			t.Fatalf("a plugin that lists its docs with mah.menu must not get the context-only notice: %q", buf.String())
+		}
+	})
 	t.Run("unresolved parent", func(t *testing.T) {
 		buf := captureLog(t)
 		pm := navPlugin(t, t.TempDir(), "par2", "", `
@@ -826,7 +837,7 @@ mah.doc({ name = "guide", label = "The guide", description = "Docs." })
 		t.Fatalf("nav = %+v, want two entries", nav)
 	}
 	d := nav.Entries[0]
-	if !d.IsDocs || d.Title != "Handbook" || d.URL != "/plugins/menudox/docs" || nav.Entries[1].Path != "one" {
+	if !d.IsDocs || !d.MenuListed || d.Title != "Handbook" || d.URL != "/plugins/menudox/docs" || nav.Entries[1].Path != "one" {
 		t.Fatalf("entries = %+v, want the docs entry first, labelled Handbook", nav.Entries)
 	}
 	res, ok := pm.ResolvePluginPage("menudox", "docs")

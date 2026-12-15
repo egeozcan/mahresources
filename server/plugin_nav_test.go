@@ -158,3 +158,15 @@ func TestPluginNavMenuContext_LeavesDocsOutOfTheDropdown(t *testing.T) {
 		t.Fatalf("docs counted toward the filter: %+v", m)
 	}
 }
+
+// A mah.menu link to "docs" was listed by the author, so the dropdown keeps it
+// even though it is also the plugin's Documentation entry.
+func TestPluginNavMenuContext_KeepsAMenuListedDocsLink(t *testing.T) {
+	all := func(string) bool { return true }
+	g := plugin_system.PluginNav{Name: "legacy", Label: "legacy", HasDocs: true,
+		Entries: []plugin_system.NavEntry{{Title: "Docs", URL: "/plugins/legacy/docs", Path: "docs", IsDocs: true, MenuListed: true}}}
+	m := pluginNavMenuContext(all, &countingNavSource{groups: []plugin_system.PluginNav{g}}, "/notes")
+	if len(m.Groups) != 1 || len(m.Groups[0].Entries) != 1 || m.Groups[0].Entries[0].Title != "Docs" || m.EntryCount != 1 {
+		t.Fatalf("the mah.menu docs link left the dropdown: %+v", m)
+	}
+}

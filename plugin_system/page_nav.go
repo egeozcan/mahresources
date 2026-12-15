@@ -19,6 +19,9 @@ type NavEntry struct {
 	// Path is the page path relative to the plugin ("reports/monthly").
 	Path   string
 	IsDocs bool
+	// MenuListed marks a Documentation entry that a mah.menu link to "docs"
+	// listed: the author put it in navigation, so the Plugins menu keeps it.
+	MenuListed bool
 
 	order int
 	seq   uint64
@@ -214,6 +217,7 @@ func (pm *PluginManager) navLocked(info PluginInfo) PluginNav {
 		for i := range entries {
 			if entries[i].Path == "docs" {
 				entries[i].IsDocs = true
+				entries[i].MenuListed = true
 				linked = true
 			}
 		}
@@ -455,7 +459,7 @@ func (pm *PluginManager) pageNotices(name string) []string {
 	}
 	listedCount := 0
 	for _, ne := range nav.Entries {
-		if !ne.IsDocs {
+		if !ne.IsDocs || ne.MenuListed {
 			listedCount++
 		}
 	}

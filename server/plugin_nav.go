@@ -51,13 +51,15 @@ func offeredPluginNav(access auth.PluginAccess, groups []plugin_system.PluginNav
 // withoutDocsEntries drops the generated Documentation entry from every group
 // and then the groups left with nothing. Documentation is reference material,
 // reached from the strip and the plugin home, not a page a plugin lists, so the
-// dropdown and its filter count never include it. The input is not modified.
+// dropdown and its filter count leave it out. The exception is a Documentation
+// entry a mah.menu link to "docs" listed (MenuListed): the author listed it,
+// so it stays. The input is not modified.
 func withoutDocsEntries(groups []plugin_system.PluginNav) []plugin_system.PluginNav {
 	out := make([]plugin_system.PluginNav, 0, len(groups))
 	for _, g := range groups {
 		entries := make([]plugin_system.NavEntry, 0, len(g.Entries))
 		for _, e := range g.Entries {
-			if !e.IsDocs {
+			if !e.IsDocs || e.MenuListed {
 				entries = append(entries, e)
 			}
 		}

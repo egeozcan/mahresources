@@ -409,7 +409,7 @@ How the options combine:
 
 The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
 
-A plugin whose pages are all context pages has no section in the Plugins menu, which never shows documentation. It has no entry in the `/plugins` directory and no home at `/plugins/<name>` (that path answers 404) unless it has generated documentation. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
+A plugin whose pages are all context pages and no `mah.menu` links has no section in the Plugins menu, which shows documentation only through a `mah.menu` link to `docs`. It has no entry in the `/plugins` directory and no home at `/plugins/<name>` (that path answers 404) unless it has generated documentation. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
 
 ### Titles
 
@@ -447,7 +447,7 @@ Parents are resolved when the page is rendered, so registration order does not m
 
 **Page strip.** When the plugin has two or more entries, a row of links to its listed pages and `mah.menu` links, in `order` then registration order, followed by "Documentation" when the plugin has generated documentation and has not registered its own `docs` page. A `mah.menu` link to `docs` on such a plugin is that Documentation entry: it keeps the link's label and its place in the order, and the documentation page takes the link's label as its title. The current entry is marked with `aria-current="page"`. On a narrow screen the strip scrolls sideways.
 
-**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu, even under a `mah.menu` link to `docs`: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears at the top of the menu. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus out of the menu closes it.
+**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu unless a `mah.menu` link to `docs` lists it: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears at the top of the menu. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus out of the menu closes it.
 
 **Plugin home.** `/plugins/<name>` (and `/plugins/<name>/`) shows a card for each listed entry, then a "Documentation" link when the plugin has generated docs. When the plugin registers a page at the path `index`, that page is shown there instead, with its own title as the h1.
 
@@ -456,7 +456,7 @@ Parents are resolved when the page is rendered, so registration order does not m
 ### Special paths
 
 - `index` also answers `/plugins/<name>`. `mah.menu(label, "index")` lists the `index` page under that label and links to `/plugins/<name>`.
-- `docs` and `docs/<item>` serve the plugin's generated documentation, unless the plugin registers a page at `docs` itself.
+- `docs` and `docs/<item>` serve the plugin's generated documentation. A page registered at `docs` replaces only the documentation index: `docs/<item>` pages are still generated unless the plugin registers that exact path, and in the page strip they sit under the registered `docs` page.
 - `public/...` serves static assets and shadows any page at that path (see [Static Assets](#static-assets)).
 
 ### Headings: start at h2
@@ -604,9 +604,9 @@ end
 The path uses the same validation rules as `mah.page()`, so it cannot carry a query string. The full URL is `/plugins/{pluginName}/{path}`. A context page such as `item?id=3` is therefore linked from another page's own HTML, never from `mah.menu`. Its signature and errors are unchanged by the page options above, and what it does depends on its target:
 
 - **Pointing at a registered page,** it lists that page, even when the page has `menu = false`, because listing is the call's only purpose. The entry's label is the page's `title` when it has one, otherwise the menu label.
-- **Pointing at `docs` on a plugin with generated documentation** (and no registered `docs` page), it becomes the Documentation entry rather than a second link (see **Page strip** under [What the host builds from the options](#what-the-host-builds-from-the-options)).
+- **Pointing at `docs` on a plugin with generated documentation** (and no registered `docs` page), it becomes the Documentation entry rather than a second link, and unlike generated documentation it stays in the Plugins menu (see **Page strip** under [What the host builds from the options](#what-the-host-builds-from-the-options)).
 - **Pointing at a path with no page,** it becomes a plain link entry in the plugin's menu group and page strip. When the path has no page, following the link gives the not-found page.
-- **Ordering.** Pages and menu items share one registration sequence. A menu entry has order 0, so it sorts among pages by `order` and then by when it was registered.
+- **Ordering.** Pages and menu items share one registration sequence. A link to a path with no page has order 0. A link to a registered page takes that page's `order`. Entries sort by `order` and then by when they were registered.
 - **Label text.** Runs of whitespace and control characters in the label become one space, and leading and trailing ones are dropped. A label left empty falls back to a title made from the path, as for a page with no `title`.
 - **The same path twice** makes one entry, and the last label wins. A path registered both as a menu link and as a page is one entry too, at the earlier of the two registration positions.
 
