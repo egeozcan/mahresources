@@ -9,7 +9,7 @@
     <div class="note-app-messages" role="region" aria-label="Messages from {{ block.App.Label }}">
         <p class="note-app-live" role="status" data-app-live></p>
         <div class="note-app-toast" data-app-toast hidden>
-            <span class="note-app-toast-text" aria-hidden="true" data-app-toast-text></span>
+            <span class="note-app-toast-text" data-app-toast-text></span>
             <button type="button" class="note-app-button" data-app-toast-dismiss>Dismiss</button>
         </div>
     </div>

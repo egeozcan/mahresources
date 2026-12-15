@@ -81,6 +81,8 @@ test.describe('refusals are shown by the host', () => {
     const toast = page.locator('[data-app-toast]');
     await expect(toast).toBeVisible();
     await expect(page.locator('[data-app-toast-text]')).toHaveText("This app isn't accepting that right now.");
+    // The text stays in the accessibility tree: a keyboard user who lands on Dismiss reads what it dismisses.
+    await expect(page.locator('[data-app-toast-text]')).not.toHaveAttribute('aria-hidden', /.*/);
     await expect(page.locator('[data-app-live]')).toHaveText("This app isn't accepting that right now.");
     // Fixed to the viewport, and the page leaves room for it.
     const box = await toast.boundingBox();
