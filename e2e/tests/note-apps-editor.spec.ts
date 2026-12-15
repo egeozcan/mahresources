@@ -254,6 +254,8 @@ test.describe('the grants editor', () => {
   test('Review changes names what saving does, including the grants it takes offline, before anything is saved', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     await openNote(page, app, true);
+    // Slow every grants call, so a press that does not wait for the review it follows cannot pass by luck.
+    await page.route('**/v1/note/app/grants', async (route) => { await new Promise((r) => setTimeout(r, 400)); await route.continue(); });
     const text = editors(page).getByTestId('app-grants-input');
     const original = JSON.parse(await text.inputValue());
     expect(original[0].name).toBe('rsvps');
@@ -296,6 +298,9 @@ test.describe('the grants editor', () => {
     narrower[0].config.maxEntries = 100;
     await text.fill(JSON.stringify(narrower));
     await press(editors(page).getByTestId('app-review-grants'));
+    // Editing the text discards the old review at once, so "no offline line" is true before the new review
+    // arrives; wait for the narrowed review itself. Save is disabled while the dry run is in flight.
+    await expect(review.getByTestId('app-review-change')).toHaveText('Narrowed: keeps its state');
     await expect(review.getByTestId('app-review-offline')).toHaveCount(0);
     await press(editors(page).getByTestId('app-save-grants'));
     await expect(editors(page).getByTestId('app-grants-status')).toHaveText('Grants saved.');
