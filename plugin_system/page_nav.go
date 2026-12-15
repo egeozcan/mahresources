@@ -229,6 +229,12 @@ func (pm *PluginManager) navLocked(info PluginInfo) PluginNav {
 	return nav
 }
 
+// HasHome reports whether /plugins/<name> answers: the plugin registered an
+// index page, or it has entries for the generated home to list.
+func (n PluginNav) HasHome() bool {
+	return n.HasIndexPage || len(n.Entries) > 0
+}
+
 func pageExists(pages map[string]pageEntry, path string) bool {
 	_, ok := pages[path]
 	return ok

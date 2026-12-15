@@ -7203,7 +7203,8 @@ progress.export-progress-bar::-moz-progress-bar {
     font-size: 0.8125rem;
     color: var(--nav-text);
     background: white;
-    border: 1px solid var(--nav-border);
+    /* 3:1 against the panel (WCAG 1.4.11); --nav-border is a 1.1:1 hairline. */
+    border: 1px solid var(--nav-text-muted);
     border-radius: var(--radius-sm);
 }
 

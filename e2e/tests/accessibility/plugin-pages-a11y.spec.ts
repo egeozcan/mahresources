@@ -108,6 +108,44 @@ test('/notes with the Plugins dropdown open, unfiltered and filtered', async ({ 
   await scan(page, 'dropdown with no match');
 });
 
+// WCAG 1.4.11: the filter field's boundary must reach 3:1 against what is
+// behind it. axe does not check non-text contrast, so this measures it.
+async function filterBorderContrast(page: import('@playwright/test').Page, selector: string): Promise<number> {
+  return page.locator(selector).evaluate((input) => {
+    const parse = (c: string) => (c.match(/[\d.]+/g) || []).map(Number);
+    const backdrop = (el: Element | null): number[] => {
+      for (let e = el; e; e = e.parentElement) {
+        const [r, g, b, a = 1] = parse(getComputedStyle(e).backgroundColor);
+        if (a > 0) return [r, g, b];
+      }
+      return [255, 255, 255];
+    };
+    const lum = ([r, g, b]: number[]) => {
+      const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const bg = backdrop(input.parentElement);
+    const [r, g, b, a = 1] = parse(getComputedStyle(input).borderTopColor);
+    const border = [r, g, b].map((v, i) => v * a + bg[i] * (1 - a));
+    const [hi, lo] = [lum(border), lum(bg)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+}
+
+test('the filter field boundary has 3:1 contrast, desktop and mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/notes');
+  await page.locator('.navbar-links').getByRole('button', { name: /^Plugins/ }).click();
+  await expect(page.locator('#plugin-nav-filter')).toBeVisible();
+  expect(await filterBorderContrast(page, '#plugin-nav-filter')).toBeGreaterThanOrEqual(3);
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/notes');
+  await page.getByRole('button', { name: 'Toggle menu' }).click();
+  await expect(page.locator('#plugin-nav-filter-mobile')).toBeVisible();
+  expect(await filterBorderContrast(page, '#plugin-nav-filter-mobile')).toBeGreaterThanOrEqual(3);
+});
+
 for (const width of [390, 320]) {
   test(`the open mobile panel at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });

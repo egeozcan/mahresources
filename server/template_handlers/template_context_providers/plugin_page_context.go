@@ -68,6 +68,15 @@ func homeCardEntries(entries []PluginNavEntryView) []PluginNavEntryView {
 	return cards
 }
 
+// pluginHomeCrumb is the plugin's crumb: a link to its home, or plain text
+// (an empty Url) when the plugin has no home and the link would 404.
+func pluginHomeCrumb(nav plugin_system.PluginNav) template_entities.Entry {
+	if !nav.HasHome() {
+		return template_entities.Entry{Name: nav.Label}
+	}
+	return template_entities.Entry{Name: nav.Label, Url: nav.HomeURL}
+}
+
 func pluginBreadcrumb(entries ...template_entities.Entry) pongo2.Context {
 	return pongo2.Context{"HomeName": "Home", "HomeUrl": "/", "Entries": entries}
 }
@@ -83,7 +92,7 @@ func setPluginNotFound(ctx pongo2.Context, name, path string, nav *plugin_system
 	notFound := pongo2.Context{"Name": name, "Path": path, "KnownPlugin": nav != nil}
 	if nav != nil {
 		ctx["pageTitle"] = "Page not found \u00b7 " + nav.Label
-		crumbs = append(crumbs, template_entities.Entry{Name: nav.Label, Url: nav.HomeURL})
+		crumbs = append(crumbs, pluginHomeCrumb(*nav))
 		ctx["pluginNav"] = pluginNavView(*nav, -1)
 		notFound["Label"] = nav.Label
 		notFound["Entries"] = pluginNavView(*nav, -1)["Entries"]
@@ -137,7 +146,7 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 			ctx["hideSidebar"] = true
 		}
 
-		crumbs := []template_entities.Entry{{Name: "Plugins", Url: "/plugins"}, {Name: nav.Label, Url: nav.HomeURL}}
+		crumbs := []template_entities.Entry{{Name: "Plugins", Url: "/plugins"}, pluginHomeCrumb(nav)}
 		switch {
 		case res.Kind == plugin_system.PageKindHome || (res.Kind == plugin_system.PageKindIndex && pagePath == ""):
 			// The label is the current crumb: this page is the plugin's home.

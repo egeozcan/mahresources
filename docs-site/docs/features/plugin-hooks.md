@@ -444,7 +444,7 @@ Parents are resolved when the page is rendered, so registration order does not m
 
 ### What the host builds from the options
 
-**Header.** Every plugin page, including pages with `hide_sidebar`, gets a header above the content: a breadcrumb (Home, Plugins, the plugin's label, the parent's title for a context page, then the page; at `/plugins/<name>` the label is the last crumb), the title as the h1, and the description in muted text under it.
+**Header.** Every plugin page, including pages with `hide_sidebar`, gets a header above the content: a breadcrumb (Home, Plugins, the plugin's label, the parent's title for a context page, then the page; at `/plugins/<name>` the label is the last crumb, and for a plugin with no home the label is plain text rather than a link), the title as the h1, and the description in muted text under it.
 
 **Page strip.** When the plugin has two or more entries, a row of links to its listed pages and `mah.menu` links, in `order` then registration order, followed by "Documentation" when the plugin has generated documentation and has not registered its own `docs` page. A `mah.menu` link to `docs` on such a plugin is that Documentation entry: it keeps the link's label and its place in the order, and the documentation page takes the link's label as its title. The current entry is marked with `aria-current="page"`. On a narrow screen the strip scrolls sideways.
 

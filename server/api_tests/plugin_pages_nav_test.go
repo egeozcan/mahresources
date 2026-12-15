@@ -411,7 +411,15 @@ func TestPluginHomeNotFoundNamesTheMissingHome(t *testing.T) {
 	if strings.Contains(body, "There is no page") || !strings.Contains(body, "Hidden Label has no home page.") {
 		t.Fatalf("home 404 message is wrong: %s", regexp.MustCompile(`(?s)<div data-testid="plugin-not-found".*?</div>`).FindString(body))
 	}
-	if code, _, _ := navGet(tc, "/plugins/ctxonly/detail", admin, "text/html"); code != http.StatusOK {
+	code, body, _ = navGet(tc, "/plugins/ctxonly/detail", admin, "text/html")
+	if code != http.StatusOK {
 		t.Fatalf("the context page itself = %d, want 200", code)
+	}
+	// Its breadcrumb names the plugin without linking to the missing home.
+	if strings.Contains(body, `href="/plugins/ctxonly"`) {
+		t.Error("the breadcrumb links to a home that answers 404")
+	}
+	if !regexp.MustCompile(`data-testid="breadcrumb-text"\s*>Hidden Label</span>`).MatchString(body) {
+		t.Error("the breadcrumb does not name the plugin as plain text")
 	}
 }
