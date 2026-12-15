@@ -26,7 +26,7 @@ function init()
         local show = mah.get_setting("show_footer")
         if show == false then return "" end
         local greeting = mah.get_setting("greeting") or "Powered by plugins"
-        return '<div style="text-align:center;padding:4px;color:#767676;font-size:12px;">' .. greeting .. '</div>'
+        return '<div style="text-align:center;padding:4px;color:#767676;font-size:12px;">' .. mah.html_escape(greeting) .. '</div>'
     end)
 
     -- Log when a note is created
@@ -64,7 +64,7 @@ function init()
     -- renders the page title as the h1.
     mah.page("info", function(ctx)
         local greeting = mah.get_setting("greeting") or "Hello!"
-        return "<p>" .. greeting .. "</p><p>This page is rendered by Lua.</p>"
+        return "<p>" .. mah.html_escape(greeting) .. "</p><p>This page is rendered by Lua.</p>"
             .. '<p><a href="/plugins/example-plugin/item?id=1">Open item 1</a></p>'
     end, {
         title = "Plugin info",
@@ -75,8 +75,8 @@ function init()
     mah.page("settings-preview", function(ctx)
         local greeting = mah.get_setting("greeting") or "Hello!"
         local footer = mah.get_setting("show_footer")
-        return "<h2>Current settings</h2><ul><li>greeting: " .. tostring(greeting)
-            .. "</li><li>show_footer: " .. tostring(footer) .. "</li></ul>"
+        return "<h2>Current settings</h2><ul><li>greeting: " .. mah.html_escape(tostring(greeting))
+            .. "</li><li>show_footer: " .. mah.html_escape(tostring(footer)) .. "</li></ul>"
     end, {
         title = "Settings preview",
         description = "Shows the values of this plugin's settings.",
