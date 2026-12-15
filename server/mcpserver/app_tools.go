@@ -317,6 +317,9 @@ type grantPair struct {
 	Version uint
 	Name    string
 	State   string
+	// Approved is get_app's approvedForPublished: the approval is pinned to the
+	// code visitors run now. Only a read of the app carries it.
+	Approved bool
 }
 
 func pairsOf(v any) []grantPair {
@@ -329,7 +332,8 @@ func pairsOf(v any) []grantPair {
 		}
 		name, _ := g["name"].(string)
 		state, _ := g["state"].(string)
-		out = append(out, grantPair{ID: uintArg(g["id"]), Version: uintArg(g["version"]), Name: name, State: state})
+		approved, _ := g["approvedForPublished"].(bool)
+		out = append(out, grantPair{ID: uintArg(g["id"]), Version: uintArg(g["version"]), Name: name, State: state, Approved: approved})
 	}
 	return out
 }
@@ -342,10 +346,12 @@ func pairsJSON(ps []grantPair) string {
 	return "[" + strings.Join(parts, ",") + "]"
 }
 
+// pendingPairs are the grants that need approval, by get_app's rule: not enabled,
+// or enabled but approved only for older published code.
 func pendingPairs(ps []grantPair) []grantPair {
 	var out []grantPair
 	for _, p := range ps {
-		if p.State != "enabled" {
+		if p.State != "enabled" || !p.Approved {
 			out = append(out, p)
 		}
 	}
@@ -437,6 +443,7 @@ func decorateProposeGrants(c *caller, req *mcp.CallToolRequest, args map[string]
 	var view struct {
 		DraftContentHash string `json:"draftContentHash"`
 		ApproveURL       string `json:"approveUrl"`
+		Grants           []any  `json:"grants"`
 	}
 	if err := c.readJSON("getNoteApp", map[string]any{"blockId": json.Number(blockID)}, &view); err != nil {
 		m["nextSteps"] = append(steps, "Call get_app for the draft's contentHash and the grants' current {id, version} pairs, then approve_app_grants.")
@@ -444,7 +451,7 @@ func decorateProposeGrants(c *caller, req *mcp.CallToolRequest, args map[string]
 	}
 	m["draftContentHash"] = view.DraftContentHash
 	m["approveUrl"] = c.absoluteURL(view.ApproveURL)
-	pending := pendingPairs(pairsOf(m["grants"]))
+	pending := pendingPairs(pairsOf(view.Grants))
 	if len(pending) == 0 {
 		m["nextSteps"] = append(steps, "Every grant is already enabled; visitors see the saved set as it is. A changed draft still needs approve_app_grants to publish.")
 		return
