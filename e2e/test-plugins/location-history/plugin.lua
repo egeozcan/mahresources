@@ -30,7 +30,8 @@
 plugin = {
     api_version = 1,
     name = "location-history",
-    version = "1.1",
+    label = "Location History",
+    version = "1.1.1",
     description = "Import a Google location export (Takeout Timeline JSON) and ask where you were at a given time, or how often you were near a place.",
     capabilities = { "db:read", "kv", "actions", "pages", "api", "hooks" },
     settings = {
@@ -1727,8 +1728,10 @@ function init()
         end,
     })
 
-    mah.page("query", page)
-    mah.menu("Location History", "query")
+    mah.page("query", page, {
+        title = "Timeline",
+        description = "Import a location export, then ask where you were or how often you were near a place.",
+    })
 
     mah.api("GET", "imports", function(ctx)
         local imports = api_imports(ctx)

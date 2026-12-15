@@ -174,7 +174,7 @@ func errorPageEnricher(appContext *application_context.MahresourcesContext, r *h
 		ctx["_requestContext"] = r.Context()
 		access := auth.PluginAccessFor(r.Context(), appContext.PluginAllowsScopedPrincipals)
 		ctx["_pluginAccess"] = access
-		ctx["pluginMenuItems"] = offeredMenuItems(access, pm.GetMenuItems())
+		setPluginNavMenu(ctx, r, access, pm)
 		ctx["hasPluginManager"] = true
 		return ctx
 	}

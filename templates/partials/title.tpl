@@ -80,5 +80,8 @@
             {% include "/partials/form/deleteButton.tpl" with action=deleteAction.Url text=deleteAction.Name id=deleteAction.ID confirmMessage=deleteAction.Confirm confirmLiteral=true %}
         {% endif %}
     </div>
+    {% if pluginNav or pluginPageDescription %}
+        {% include "/partials/pluginNav.tpl" %}
+    {% endif %}
 </section>
 {% endif %}

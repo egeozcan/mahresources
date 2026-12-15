@@ -2,6 +2,7 @@ package plugin_system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -24,6 +25,11 @@ type PageContext struct {
 	Principal map[string]any
 }
 
+// ErrPageGone is returned by HandlePage when the page, or the plugin that
+// registered it, disappeared between the caller resolving the page and running
+// it (a disable or reload in that window). Callers answer it as a missing page.
+var ErrPageGone = errors.New("plugin page is no longer available")
+
 // HandlePage executes the Lua page handler for the given plugin and path,
 // passing the request context, and returns the rendered HTML string.
 func (pm *PluginManager) HandlePage(reqCtx context.Context, pluginName, path string, ctx PageContext) (string, error) {
@@ -42,12 +48,19 @@ func (pm *PluginManager) HandlePage(reqCtx context.Context, pluginName, path str
 
 	// Fall through to auto-generated docs pages.
 	if !found {
-		return pm.HandleDocsPage(reqCtx, pluginName, path)
+		html, err := pm.HandleDocsPage(reqCtx, pluginName, path)
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", ErrPageGone, err)
+		}
+		return html, nil
 	}
 
 	L := entry.state
 	mu, err := pm.lockVMForRequest(reqCtx, L, pluginName)
 	if err != nil {
+		if !pm.stillRegistered(L) {
+			return "", fmt.Errorf("%w: %v", ErrPageGone, err)
+		}
 		return "", err
 	}
 	defer mu.Unlock()

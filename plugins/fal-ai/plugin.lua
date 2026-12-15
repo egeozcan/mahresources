@@ -27,7 +27,8 @@ plugin = {
         "fal.media", "*.fal.media",
     },
     name = "fal-ai",
-    version = "1.5.0",
+    label = "fal.ai",
+    version = "1.5.1",
     description = "AI-powered image processing using current fal.ai models for generation, editing, color, restoration, upscaling, and vectorization.",
     settings = {
         { name = "api_key", type = "password", label = "FAL.AI API Key" },
@@ -3367,7 +3368,7 @@ function init()
         local api_key = mah.get_setting("api_key")
         if not api_key or api_key == "" then
             mah.log("error", "[fal.ai] generate page: API key not configured")
-            return '<div class="p-8"><h2 class="text-xl font-bold mb-4">Generate Image</h2>'
+            return '<div class="p-8">'
                 .. '<p class="text-red-600">FAL.AI API key not configured. Please set it in plugin settings.</p></div>'
         end
 
@@ -3486,22 +3487,20 @@ function init()
                 })
             end)
 
-            return '<div class="p-8"><h2 class="text-xl font-bold mb-4">Generate Image</h2>'
+            return '<div class="p-8">'
                 .. '<p class="text-green-600 mb-4">Generation started! Track progress in the Jobs panel '
                 .. '(<kbd>Ctrl+Shift+D</kbd>).</p>'
                 .. '<p class="text-gray-500 text-sm mb-6">Prompt: ' .. html_escape(prompt) .. '</p>'
-                .. '<hr class="my-6" /><h3 class="text-lg font-bold mb-4">Generate Another</h3>'
+                .. '<hr class="my-6" /><h2 class="text-lg font-bold mb-4">Generate Another</h2>'
                 .. generate_form()
                 .. '</div>'
         end
 
         mah.log("info", "[fal.ai] generate page: displaying form")
-        return '<div class="p-8"><h2 class="text-xl font-bold mb-4">Generate Image</h2>'
+        return '<div class="p-8">'
             .. generate_form()
             .. '</div>'
-    end)
-
-    mah.menu("Generate Image", "generate")
+    end, { title = "Generate image" })
 
     -- Documentation
     local price_examples = {}
@@ -3734,7 +3733,7 @@ function init()
             { title = "Text in the image", code = 'Use GPT Image 2.5, Nano Banana 2, Ideogram V4, or Seedream 5.0 Pro when the image has to contain readable text.' },
         },
         notes = {
-            "Accessible via the Generate Image menu item.",
+            "Accessible via the Generate image page in the Plugins menu.",
             "Uses asynchronous job processing; track progress with Ctrl+Shift+D.",
             "Generated images are saved as new resources.",
             "The form is a shared union of controls; each model receives only the fields its own schema declares, with the values mapped as described above.",
