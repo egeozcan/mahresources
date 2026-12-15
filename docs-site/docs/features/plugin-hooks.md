@@ -403,11 +403,13 @@ How the options combine:
 | set | not given | not given | no | listed |
 | set | `false` | any | no | context, with the given title |
 | not set | not given | any | no | context, with a derived title |
-| any | any | any (ignored) | yes | listed; label is the `title`, else the menu label |
-| not set | `true` | not applicable | not applicable | error: `menu` needs a `title` |
-| set | `true` | set | not applicable | error: a listed page cannot have a `parent` |
+| any combination not marked as an error | | | yes | listed; label is the `title`, else the menu label; a `parent` is ignored |
+| not set | `true` | any | any | error: `menu` needs a `title` |
+| set | not given or `true` | set | any | error: a listed page cannot have a `parent` |
 
-A plugin whose pages are all context pages has no section in the Plugins menu and no entry in the `/plugins` directory (unless it has generated documentation). Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
+The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
+
+A plugin whose pages are all context pages has no section in the Plugins menu, which never shows documentation. It has no entry in the `/plugins` directory and no home at `/plugins/<name>` (that path answers 404) unless it has generated documentation. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
 
 ### Titles
 
@@ -445,11 +447,11 @@ Parents are resolved when the page is rendered, so registration order does not m
 
 **Page strip.** When the plugin has two or more entries, a row of links to its listed pages and `mah.menu` links, in `order` then registration order, followed by "Documentation" when the plugin has generated documentation and has not registered its own `docs` page. A `mah.menu` link to `docs` on such a plugin is that Documentation entry: it keeps the link's label and its place in the order, and the documentation page takes the link's label as its title. The current entry is marked with `aria-current="page"`. On a narrow screen the strip scrolls sideways.
 
-**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu, even under a `mah.menu` link to `docs`: it is reached from the strip or the plugin home. A "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears at the top of the menu. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used.
+**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu, even under a `mah.menu` link to `docs`: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears at the top of the menu. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus out of the menu closes it.
 
 **Plugin home.** `/plugins/<name>` (and `/plugins/<name>/`) shows a card for each listed entry, then a "Documentation" link when the plugin has generated docs. When the plugin registers a page at the path `index`, that page is shown there instead, with its own title as the h1.
 
-**Directory.** `/plugins` lists every enabled plugin the caller can reach that has entries or documentation, with the plugin's label linked to its home and its entries. `/plugins.json` returns `pluginDirectory`, a list of `{name, label, description, homeUrl, entries: [{title, description, url}]}`, and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
+**Directory.** `/plugins` lists every enabled plugin the caller can reach that has entries or documentation, with the plugin's label linked to its home and its entries. `/plugins.json` returns a JSON object whose `pluginDirectory` key holds a list of `{name, label, description, homeUrl, entries: [{title, description, url}]}` (the object also carries the page's other template fields, such as `pageTitle`), and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
 
 ### Special paths
 

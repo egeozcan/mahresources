@@ -589,9 +589,9 @@ GET      /plugins/{pluginName}
 GET|POST /plugins/{pluginName}/{path}
 ```
 
-`/plugins` is the directory of every enabled plugin the caller can reach that has navigation entries or generated documentation. `/plugins.json` returns the same list as `pluginDirectory`, an array of `{name, label, description, homeUrl, entries: [{title, description, url}]}`, and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
+`/plugins` is the directory of every enabled plugin the caller can reach that has navigation entries or generated documentation. `/plugins.json` returns a JSON object whose `pluginDirectory` key holds an array of `{name, label, description, homeUrl, entries: [{title, description, url}]}` (the object also carries the page's other template fields, such as `pageTitle`), and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
 
-`/plugins/{pluginName}` (with or without a trailing slash) is the plugin's home: its `index` page when it registers one, otherwise a generated page listing its entries.
+`/plugins/{pluginName}` (with or without a trailing slash) is the plugin's home: its `index` page when it registers one, otherwise a generated page listing its entries. A plugin with no `index` page, no listed entries and no generated documentation has no home, and the path answers 404.
 
 `/plugins/{pluginName}/{path}` serves a page the plugin registered with `mah.page`, or its generated documentation at `docs` and `docs/{item}`. The response is HTML: the plugin's handler output inside the normal layout, with a header and the plugin's page strip. A path that is not a page of an enabled plugin returns 404 inside the layout; with `Accept: application/json`, the body carries `pluginError: "Page not found"`.
 
