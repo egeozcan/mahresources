@@ -415,14 +415,24 @@ func (r *harnessRun) exitOnCheck(err error) (*TemplateGenerationResult, error) {
 	return r.conclude(TemplateStopDeadline, ErrTemplateGenerationTimeout)
 }
 
+// Only a shorter call timeout needs its own timer. Two timers at the run
+// deadline can fire in either order. If the call timer wins, exitOnCallError
+// sees a live run and reports a provider failure.
+func (r *harnessRun) providerContext() (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(r.plan.profile.Timeout)
+	if deadline.Before(r.deadlineAt) {
+		return context.WithDeadline(r.runCtx, deadline)
+	}
+	return context.WithCancel(r.runCtx)
+}
+
 // callProvider makes one provider call under the call timeout and the
 // process-wide slot semaphore. The wait for a slot is inside the timeout. The
 // access check runs after the slot is acquired and immediately before Converse,
 // so a Turn that queued behind other runs and was revoked meanwhile sends
 // nothing.
 func (r *harnessRun) callProvider(req ConversationRequest, commit func()) (ConversationResponse, error) {
-	timeout := min(r.plan.profile.Timeout, time.Until(r.deadlineAt))
-	callCtx, cancel := context.WithTimeout(r.runCtx, timeout)
+	callCtx, cancel := r.providerContext()
 	defer cancel()
 	select {
 	case r.g.slots <- struct{}{}:
