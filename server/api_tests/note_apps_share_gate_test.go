@@ -158,3 +158,25 @@ func TestNoteAppOwner_RevokingAGrantInvalidatesEarlierApprovals(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	})
 }
+
+// The human gate must not speak before the scope check: a confined account
+// asking to share a note outside its subtree gets the 404 any other route gives,
+// not a 403 that names the note page and so confirms an enabled grant exists.
+func TestNoteAppShareGate_OutOfScopeNoteIsNotFoundNotForbidden(t *testing.T) {
+	ce := newShareGateEnv(t)
+	app := ce.enabledApp()
+	other := ce.env.tc.CreateDummyGroup("elsewhere")
+	cu, err := ce.env.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "confined-sharer", Password: "password1", Role: models.RoleUser, ScopeGroupId: &other.ID})
+	require.NoError(t, err)
+	raw, _, err := ce.env.tc.AppCtx.CreateApiToken(cu.ID, "t", nil)
+	require.NoError(t, err)
+	confined := &ownerEnv{t: t, tc: ce.env.tc, bearer: "Bearer " + raw}
+
+	w := confined.req(ownerBearer, http.MethodPost, shareURL(app.noteID), "")
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "approveUrl")
+	assert.NotContains(t, w.Body.String(), "note page")
+	missing := confined.req(ownerBearer, http.MethodPost, shareURL(app.noteID+1000), "")
+	assert.Equal(t, missing.Code, w.Code, "an outside note answers like a missing one")
+	assert.False(t, ce.shared(app.noteID))
+}

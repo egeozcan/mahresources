@@ -249,6 +249,15 @@ func (ctx *MahresourcesContext) RequireHumanToShareNote(req context.Context, not
 	if !ctx.AuthEnabled() {
 		return nil
 	}
+	// Scope and editability first, as RotateNoteShare does: the gate's refusal
+	// names the note page, so it must not answer for a note the caller cannot
+	// see. A note outside the subtree is ShareNote's to report as not found.
+	if err := ctx.RequireNoteEditable(noteID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return ownerFromGuard(err)
+	}
 	var note models.Note
 	if err := ctx.unscopedDB().Select("id, share_token").Where("id = ?", noteID).Take(&note).Error; err != nil || note.ShareToken != nil {
 		return nil // a missing note is ShareNote's to report
