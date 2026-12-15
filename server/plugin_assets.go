@@ -15,8 +15,10 @@ import (
 )
 
 // pluginAssetsSegment is the first path segment a plugin's static files live
-// under, and is therefore reserved: a plugin page registered at "public" would
-// be shadowed by this route, which is registered before the page catch-all.
+// under, and is therefore reserved: for GET and HEAD, a plugin page registered
+// under "public/" is shadowed by this route, which is registered before the
+// page catch-all. A page at exactly "public" is not, because the route needs
+// the trailing slash.
 const pluginAssetsSegment = "public"
 
 // pluginAssetsDir is the directory inside a plugin's own folder that is served.

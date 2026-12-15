@@ -323,7 +323,7 @@
 
   function renderSetup(root) {
     root.textContent = '';
-    root.appendChild(el('h3', { text: 'Not set up yet' }));
+    root.appendChild(el('h2', { text: 'Not set up yet' }));
     root.appendChild(el('p', null, [
       'Project Management stores its projects, epics and tasks as ordinary ',
       'groups and notes. One-time setup creates the PM Project and PM Epic ',
@@ -432,13 +432,13 @@
     title.appendChild(viewTabs());
 
     var c = state.container;
-    var heading = el('h3', { class: 'pm-container-title', text: c.name || (c.type === 'epic' ? 'Epic' : 'Project') });
+    var heading = el('h2', { class: 'pm-container-title', text: c.name || (c.type === 'epic' ? 'Epic' : 'Project') });
     if (c.type === 'project') {
-      heading = el('h3', { class: 'pm-container-title' });
+      heading = el('h2', { class: 'pm-container-title' });
       var link = el('a', { href: '/group?id=' + c.id, text: c.name || ('Project ' + c.id) });
       heading.appendChild(link);
     } else {
-      heading = el('h3', { class: 'pm-container-title' });
+      heading = el('h2', { class: 'pm-container-title' });
       var epicLink = el('a', { href: '/group?id=' + c.id, text: c.name || ('Epic ' + c.id) });
       heading.appendChild(epicLink);
       var backTarget = c.project ? PLUGIN_BASE + '/board?project=' + c.project.id + '&view=board' : PLUGIN_BASE + '/board';
@@ -614,7 +614,7 @@
       'aria-label': status.label + ' column',
     });
     var header = el('div', { class: 'pm-column-header' });
-    header.appendChild(el('h4', { class: 'pm-column-title', text: status.label }));
+    header.appendChild(el('h3', { class: 'pm-column-title', text: status.label }));
     header.appendChild(el('span', { class: 'pm-column-count', text: all.length + (all.length === 1 ? ' task' : ' tasks') }));
     var add = el('button', {
       class: 'pm-iconbtn', type: 'button', text: '+',
@@ -1168,7 +1168,7 @@
         li.appendChild(sub);
         epicsEl.appendChild(li);
       });
-      content.appendChild(el('h4', { text: 'Epics' }));
+      content.appendChild(el('h3', { text: 'Epics' }));
       content.appendChild(epicsEl);
     }
 
@@ -1254,8 +1254,8 @@
     buckets.forEach(function (b) {
       var items = byBucket[b.key];
       var col = el('section', { class: 'pm-day-col', 'aria-label': b.label + ' tasks' });
-      col.appendChild(el('h4', { class: 'pm-day-head' }));
-      col.querySelector('h4').appendChild(el('span', { text: b.label + ' (' + items.length + ')' }));
+      col.appendChild(el('h3', { class: 'pm-day-head' }));
+      col.querySelector('h3').appendChild(el('span', { text: b.label + ' (' + items.length + ')' }));
       var body = el('div', { class: 'pm-day-body' });
       items.forEach(function (t) {
         body.appendChild(buildCard(t, null, 'timeline'));

@@ -109,7 +109,8 @@ plugin = {
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `name` | Yes | Plugin identifier (displayed in management UI). Must match `^[a-z][a-z0-9_-]{0,49}$`. `block` and `manage` are reserved (they are route words under `/v1/plugins/`), and a plugin using one fails to load |
+| `name` | Yes | Plugin identifier, shown on the plugin management page and used in URLs (`/plugins/<name>/...`). Navigation shows `label` instead when the plugin sets one. Must match `^[a-z][a-z0-9_-]{0,49}$`. `block` and `manage` are reserved (they are route words under `/v1/plugins/`), and a plugin using one fails to load |
+| `label` | No | Display name shown in the Plugins menu, page headers, breadcrumbs and the `/plugins` directory, 1 to 60 characters with no control characters. An invalid label is ignored with a logged warning. See [Plugin label](./plugin-hooks.md#plugin-label) |
 | `version` | No | Version string |
 | `description` | No | Short description |
 | `settings` | No | Array of setting definitions |

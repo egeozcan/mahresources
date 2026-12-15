@@ -196,7 +196,11 @@ func TestBlockDocsUseTheirOwnPathAndRenderDefaults(t *testing.T) {
 	writableDocsRequest := auth.WithPrincipal(context.Background(), &auth.Principal{Role: models.RoleEditor})
 	html, err := pm.HandleDocsPage(writableDocsRequest, "block-docs", "docs/blocks/card")
 	require.NoError(t, err)
-	assert.Contains(t, html, `Card block`)
+	// The label is the host page's h1 now, resolved for the header.
+	assert.NotContains(t, html, "<h1")
+	if res, ok := pm.ResolvePluginPage("block-docs", "docs/blocks/card"); assert.True(t, ok) {
+		assert.Equal(t, "Card block", res.Title)
+	}
 	assert.Contains(t, html, `plugin:block-docs:card`)
 	assert.Contains(t, html, `Default block content`)
 	assert.Contains(t, html, `&#34;expanded&#34;: true`)
@@ -303,7 +307,10 @@ func TestHandleDocsIndex(t *testing.T) {
 	html, err := pm.HandleDocsPage(context.Background(), "indexed", "docs")
 	require.NoError(t, err)
 
-	assert.Contains(t, html, "indexed Documentation")
+	// The host page renders the h1 ("Documentation") and the breadcrumb, so the
+	// generated body starts at h2 and carries no heading or trail of its own.
+	assert.NotContains(t, html, "<h1")
+	assert.Contains(t, html, ">All items</h2>")
 	assert.Contains(t, html, "2 items")
 	assert.Contains(t, html, "Alpha Widget")
 	assert.Contains(t, html, "Beta Widget")
@@ -343,10 +350,13 @@ func TestHandleDocsDetail(t *testing.T) {
 	html, err := pm.HandleDocsPage(context.Background(), "detailed", "docs/widget")
 	require.NoError(t, err)
 
-	// Breadcrumb
-	assert.Contains(t, html, `detailed Docs</a>`)
-	// Header
-	assert.Contains(t, html, "Test Widget")
+	// The host page renders the item's h1 and the breadcrumb back to the docs
+	// index, so the body repeats neither.
+	assert.NotContains(t, html, "<h1")
+	assert.NotContains(t, html, `aria-label="Documentation trail"`)
+	if res, ok := pm.ResolvePluginPage("detailed", "docs/widget"); assert.True(t, ok) {
+		assert.Equal(t, "Test Widget", res.Title)
+	}
 	assert.Contains(t, html, "A test widget for docs.")
 	// Syntax snippet
 	assert.Contains(t, html, `[plugin:detailed:widget path="…"]`)
@@ -537,7 +547,10 @@ func TestGeneralDocDetailPage(t *testing.T) {
 	html, err := pm.HandleDocsPage(context.Background(), "gen-detail", "docs/upscale")
 	require.NoError(t, err)
 
-	assert.Contains(t, html, "Upscale Action")
+	assert.NotContains(t, html, "<h1")
+	if res, ok := pm.ResolvePluginPage("gen-detail", "docs/upscale"); assert.True(t, ok) {
+		assert.Equal(t, "Upscale Action", res.Title)
+	}
 	assert.Contains(t, html, "Increase image resolution.")
 	assert.Contains(t, html, "Action")     // category badge
 	assert.Contains(t, html, "Parameters") // non-shortcode uses "Parameters" not "Attributes"

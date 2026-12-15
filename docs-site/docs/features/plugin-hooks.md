@@ -325,9 +325,9 @@ Plugins can serve custom pages at `/plugins/{pluginName}/{path}`. Register them 
 function init()
     mah.page("dashboard", function(ctx)
         local notes = mah.db.query_notes({ limit = 10 })
-        local html = "<h1>Plugin Dashboard</h1><ul>"
+        local html = "<h2>Latest notes</h2><ul>"
         for _, note in ipairs(notes) do
-            html = html .. "<li>" .. note.name .. "</li>"
+            html = html .. "<li>" .. mah.html_escape(note.name) .. "</li>"
         end
         html = html .. "</ul>"
         return html
@@ -347,6 +347,126 @@ end, { hide_sidebar = true })
 ```
 
 `hide_sidebar` must be a boolean. It applies only to that registered page.
+
+A plugin can register several pages, one `mah.page` call each. Give a page a
+`title` and it becomes a **listed page**: it appears in the Plugins menu under
+the plugin's label (its name when it has no label), in the page strip on the
+plugin's pages (shown when the plugin has two or more entries), on the
+plugin's home and in the `/plugins` directory.
+
+```lua
+plugin = { name = "reports", label = "Reports", version = "1.0.0" }
+
+function init()
+    mah.page("sales", sales_handler, {
+        title = "Sales",
+        description = "Revenue by month.",
+        order = 10,
+    })
+    mah.page("sales/detail", detail_handler, { title = "Sales detail", menu = false, parent = "sales" })
+    mah.page("costs", costs_handler, { title = "Costs", order = 20 })
+end
+```
+
+### Page options
+
+The third argument is a table. Leaving it out, passing `nil` or passing an empty table all mean the defaults. Any other non-table value raises the usual argument error.
+
+| Option | Rule | Default |
+|--------|------|---------|
+| `title` | A string, trimmed, 1 to 80 characters, no control characters | none |
+| `description` | A string, trimmed, at most 280 characters, no control characters except newline (a newline is shown as a space) | none |
+| `order` | An integer from -1000 to 1000 (`2.0` is accepted, `1.5` is not) | `0` |
+| `menu` | A boolean | `true` when `title` is set, otherwise `false` |
+| `parent` | A page path, with the same rules as the `mah.page` path | see [Parents](#parents-of-a-context-page) |
+| `hide_sidebar` | A boolean | `false` |
+
+A bad option raises an argument error on argument 3 that names the option and the rule, for example `page option "order" must be an integer between -1000 and 1000`. The plugin's `init()` fails with that error. Two combinations are errors too:
+
+- `menu = true` without a `title`: `page option "menu" needs a "title"`.
+- `parent` on a page that is listed through `menu = true` or through a `title`: `a listed page cannot have a "parent"`.
+
+A key that is not in the table above is not an error. The host logs `[plugin] warning: <plugin>: mah.page("<path>"): unknown option "<key>"` and ignores it, so plugins written before these options existed keep loading.
+
+Registering the same path again replaces the page's options and handler but keeps its original place in the registration order, so pages with equal `order` do not swap.
+
+### Listed pages and context pages
+
+Every page is one of two kinds.
+
+- **Listed.** The page has `menu` true (set explicitly, or by default because it has a `title`), or a `mah.menu` call targets its path.
+- **Context.** Every other page. A context page is opened from a page that supplies the context it needs (for example `item?id=3`), so it never appears in navigation. It still gets the header, the page strip and the breadcrumb, taken from its parent.
+
+How the options combine:
+
+| `title` | `menu` | `parent` | A `mah.menu` call targets it | Result |
+|---------|--------|----------|------------------------------|--------|
+| set | not given | not given | no | listed |
+| set | `false` | any | no | context, with the given title |
+| not set | not given | any | no | context, with a derived title |
+| any combination not marked as an error | | | yes | listed; label is the `title`, else the menu label; a `parent` is ignored |
+| not set | `true` | any | any | error: `menu` needs a `title` |
+| set | not given or `true` | set | any | error: a listed page cannot have a `parent` |
+
+The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
+
+A plugin whose pages are all context pages, and which has no `mah.menu` links, has no section in the Plugins menu. (Generated documentation alone does not give a plugin a section; a `mah.menu` link to `docs` does.) It has no entry in the `/plugins` directory unless it has generated documentation. Its home at `/plugins/<name>` answers 404 unless it has generated documentation or registers an `index` page. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
+
+### Titles
+
+A page's title comes from the first of these that exists:
+
+1. its `title` option
+2. the label of a `mah.menu` call that targets it
+3. a title derived from the path: split on `/`, turn `-` and `_` into spaces within each segment, trim spaces at each segment's ends (a segment made only of `-` and `_` stays as written), and upper-case the first letter of the first segment only. The segments are joined with ` / `. For example `reports/monthly-sales` becomes "Reports / monthly sales".
+
+The host shows the title as the page's h1 and in the browser tab, as "Title · Plugin label - " followed by the site title (the generated plugin home's tab shows only the plugin label before the site title). It has no other name for a page than its path, so add a `title` to choose the wording. An `index` page without a `title` is called "Index", so its plugin home shows the h1 "Index" and the tab "Index · Plugin label".
+
+### Plugin label
+
+Set `label` in the `plugin` header to give the plugin a display name that differs from its `name`:
+
+```lua
+plugin = { name = "project-management", label = "Project Management", version = "1.0.0" }
+```
+
+The label must be a string of 1 to 60 characters after trimming, with no control characters. A label that breaks that rule is ignored with a logged warning (`[plugin] warning: <name>: ignoring plugin.label: ...`), and the plugin shows under its name. The Plugins menu, breadcrumbs, the browser tab, the page strip's accessible name, and the directory show the label, or the name when there is none. The label is display text only. URLs and ids always use the name.
+
+### Parents of a context page
+
+A context page's breadcrumb crumb and current strip entry come from its parent:
+
+1. its `parent` option, when it names a listed entry of the same plugin: a listed page or a `mah.menu` link (the Documentation entry is never a parent)
+2. otherwise the listed entry, Documentation aside, with the longest path that is a `/`-prefix of this page's path (so `reports/monthly/detail` hangs under `reports/monthly`, and under `reports` when `reports/monthly` is not listed)
+3. otherwise none. No strip entry is current, and the breadcrumb ends Plugins, the plugin's label, then the page's title.
+
+Parents are resolved when the page is rendered, so registration order does not matter. A listed page has no parent, so the relation is never more than one step deep. When `init()` finishes, a context page whose `parent` names no listed entry logs `[plugin] warning: <name>: page "<path>" names parent "<parent>", which is not a listed page; using "<fallback or none>"`. A page that no navigation reaches (no title and no `mah.menu`; an `index` page is exempt, because it answers `/plugins/<name>`) logs `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`. Both notices are advisory and only cover pages registered by the end of `init()`.
+
+### What the host builds from the options
+
+**Header.** Every plugin page, including pages with `hide_sidebar`, gets a header above the content: a breadcrumb (Home, Plugins, the plugin's label, the parent's title for a context page, then the page; at `/plugins/<name>` the label is the last crumb, and for a plugin with no home the label is plain text rather than a link), the title as the h1, and the description in muted text under it.
+
+**Page strip.** When the plugin has two or more entries, a row of links to its listed pages and `mah.menu` links, in `order` then registration order, followed by "Documentation" when the plugin has generated documentation and has not registered its own `docs` page. A `mah.menu` link to `docs` on such a plugin is that Documentation entry: it keeps the link's label and its place in the order, and the documentation page takes the link's label as its title. The current entry is marked with `aria-current="page"`. On a narrow screen the strip scrolls sideways.
+
+**Plugins menu.** The Plugins menu in the header (and the same section of the mobile menu) shows one group per plugin the caller can reach, sorted by label, listing the plugin's listed pages and `mah.menu` links in the same order. Generated documentation is not in the menu unless a `mah.menu` link to `docs` lists it: it is reached from the strip or the plugin home. An "All plugin pages" link at the bottom opens `/plugins`. When the caller's groups hold more than 12 entries between them, a filter field appears above the plugin sections. The menu is a disclosure, not an ARIA menu: Tab and Shift+Tab move through it, Enter follows a link, Escape closes it and returns focus to the button, and the arrow keys are not used. In the filter field, Enter moves focus to the first matching link. Moving focus to another element outside the menu closes it; a click on a non-focusable spot outside it closes it too.
+
+**Plugin home.** `/plugins/<name>` (and `/plugins/<name>/`) shows a card for each listed entry, then a "Documentation" link when the plugin has generated docs and has not registered its own `docs` page. When the plugin registers a page at the path `index`, that page is shown there instead, with its title as the h1 (see [Titles](#titles) for an `index` page with no `title`).
+
+**Directory.** `/plugins` lists every enabled plugin the caller can reach that has entries or documentation, with the plugin's label linked to its home and its entries. `/plugins.json` returns a JSON object whose `pluginDirectory` key holds a list of `{name, label, description, homeUrl, entries: [{title, description, url}]}` (the object also carries the page's other template fields, such as `pageTitle`), and `/plugins.body` returns the page body without the layout. `/plugins/` redirects to `/plugins` with a 301.
+
+### Special paths
+
+- `index` also answers `/plugins/<name>`. When an `index` page is registered, `mah.menu(label, "index")` lists it, under that label unless the page has a `title`, and links to `/plugins/<name>`. With no `index` page, that call is a link to `/plugins/<name>/index`, which is not found.
+- `docs` and `docs/<item>` serve the plugin's generated documentation. A page registered at `docs` replaces only the documentation index: `docs/<item>` pages are still generated unless the plugin registers that exact path, and when the registered `docs` page is listed, they sit under its entry in the page strip.
+- `public/...` serves static assets to GET and HEAD requests, so a page at a path under `public/` is shadowed for those methods (see [Static Assets](#static-assets)).
+
+### Headings: start at h2
+
+The host renders the page's title as the h1, so the HTML a handler returns should start its headings at h2 and not skip levels. A second h1 in the page content breaks the heading outline for screen reader users.
+
+### Not found
+
+A path that is not a page of an enabled plugin returns HTTP 404 inside the normal page layout, with the h1 "Page not found". For a plugin that exists, the page names the missing path and lists the plugin's entries; at the home path of a plugin that has no home, it says the plugin has no home page. For an unknown or disabled plugin it links to `/plugins`. A JSON request (an `Accept: application/json` header) gets the same status with `pluginError: "Page not found"` in the body. A page whose plugin is disabled or reloaded after the request reached it but before its handler starts gets the same 404. An error raised by a page handler is different: it keeps HTTP 200 and shows a red "Plugin Error" box inside the layout.
 
 ### Path Validation
 
@@ -372,10 +492,10 @@ The handler receives a context table:
 |-------|------|-------------|
 | `path` | string | The full request URL (path + query string) |
 | `method` | string | HTTP method (`GET` or `POST`) |
-| `query` | table | URL query parameters as key-value pairs |
-| `headers` | table | HTTP request headers as key-value pairs |
-| `params` | table | Form-decoded parameters (for POST requests) |
-| `body` | string | Request body (for POST requests) |
+| `query` | table | URL query parameters. A key sent once is a string, a key sent more than once is a list of strings. `csrf_token` is removed. |
+| `headers` | table | HTTP request headers with lower-case names, in the same string-or-list form. `Authorization`, `Proxy-Authorization`, `Cookie` and `X-CSRF-Token` are withheld. |
+| `params` | table | Form-decoded parameters of a POST with a URL-encoded body (or a non-empty body with no `Content-Type`), in the same string-or-list form, `csrf_token` removed |
+| `body` | string | Request body of a POST, up to 50 MB; absent when empty |
 | `principal` | table | The acting user: `userId`, `username`, `role`, `isAdmin`, `scopeGroupId`, `superUser`. With auth disabled it reflects the root admin (`superUser = true`). |
 
 By default a group-confined user or guest is refused every plugin-code endpoint with HTTP 403 before the handler runs, so `scopeGroupId` is unset on the requests that reach you. An operator can open one plugin to those accounts (Allow limited users on `/plugins/manage`), and a confined caller then does reach your page with `scopeGroupId` carrying its scope group. See [Plugin Permissions](./plugin-permissions.md). What enforces the subtree either way is `mah.db` being bound to the acting principal, not that field, so do not rely on it for subtree enforcement inside a plugin page.
@@ -468,12 +588,14 @@ the plugin is refused both the `<script>` tag and the file it names.
 outside `public/` are refused. Directory listings are not served, and neither is
 anything from a disabled plugin.
 
-**`public` is reserved.** A plugin page registered at the path `public` is
-shadowed by this route.
+**`public/` is reserved.** A GET or HEAD request for a path that starts with
+`public/` is answered by this route, so a page registered under `public/` is
+shadowed for those methods. A page registered at exactly `public` is not
+affected.
 
 ## Menus
 
-Add navigation menu items that link to plugin pages. Register them during `init()` using `mah.menu(label, path)`.
+`mah.menu(label, path)` adds a link to the plugin's navigation. Register it during `init()`.
 
 ```lua
 function init()
@@ -482,28 +604,45 @@ function init()
 end
 ```
 
-The path uses the same validation rules as `mah.page()`. The full URL is constructed as `/plugins/{pluginName}/{path}`.
+The path uses the same validation rules as `mah.page()`, so it cannot carry a query string. The full URL is `/plugins/{pluginName}/{path}`. A context page such as `item?id=3` is therefore linked from another page's own HTML, never from `mah.menu`. Its signature and errors are unchanged by the page options above, and what it does depends on its target:
 
-Menu items appear in the application navigation and are removed when the plugin is disabled.
+- **Pointing at a registered page,** it lists that page, even when the page has `menu = false`, because listing is the call's only purpose. The entry's label is the page's `title` when it has one, otherwise the menu label.
+- **Pointing at `docs` on a plugin with generated documentation** (and no registered `docs` page), it becomes the Documentation entry rather than a second link, and unlike generated documentation it stays in the Plugins menu (see **Page strip** under [What the host builds from the options](#what-the-host-builds-from-the-options)).
+- **Pointing at a path with no page,** it becomes a plain link entry in the plugin's menu group and page strip. Following the link gives the not-found page, unless the path is `docs` or `docs/<item>` and that generated documentation exists.
+- **Ordering.** Pages and menu items share one registration sequence. A link to a path with no page has order 0. A link to a registered page takes that page's `order`. Entries sort by `order` and then by when they were registered.
+- **Label text.** Runs of whitespace and control characters in the label become one space, and leading and trailing ones are dropped. A label left empty falls back to a title made from the path, as for a page with no `title`.
+- **The same path twice** makes one entry, and the last label wins. A path registered both as a menu link and as a page is one entry too, at the earlier of the two registration positions.
+
+A page with a `title` is already listed, so `mah.menu` is only needed for a link to a path that has no title, a path with no page, or to override the label of a page that has no `title`. Menu entries are removed when the plugin is disabled, at once on the next page load.
 
 ## Complete Example
 
-A plugin that adds a hook, an injection, a page, and a menu item:
+A plugin that adds a hook, an injection, a listed page and a context page:
 
 ```lua
 plugin = {
     name = "project-tracker",
+    label = "Project Tracker",
     version = "1.0.0",
     description = "Track project status on Groups"
 }
 
+-- A group's meta arrives as a JSON-encoded string; read its status field.
+local function status_of(meta)
+    if type(meta) ~= "string" or meta == "" then return nil end
+    local decoded = mah.json.decode(meta)
+    if type(decoded) ~= "table" then return nil end
+    return decoded.status
+end
+
 function init()
     -- Validate Group metadata before updates
     mah.on("before_group_update", function(data)
-        if data.meta and data.meta.status then
+        local status = status_of(data.meta)
+        if status ~= nil then
             local valid = { active = true, paused = true, completed = true }
-            if not valid[data.meta.status] then
-                mah.abort("Invalid status: " .. tostring(data.meta.status))
+            if not valid[status] then
+                mah.abort("Invalid status: " .. tostring(status))
             end
         end
         return data
@@ -512,23 +651,33 @@ function init()
     -- Show status badge on Group sidebar
     mah.inject("group_detail_sidebar", function(ctx)
         local group = mah.db.get_group(ctx.entity_id)
-        if group and group.meta and group.meta.status then
-            return '<span class="px-2 py-1 bg-green-100 rounded">' .. group.meta.status .. '</span>'
+        local status = group and status_of(group.meta)
+        if status ~= nil then
+            return '<span class="px-2 py-1 bg-green-100 rounded">' .. mah.html_escape(tostring(status)) .. '</span>'
         end
         return ""
     end)
 
-    -- Custom status overview page
+    -- Custom status overview page, listed in the Plugins menu under "Project Tracker"
     mah.page("status", function(ctx)
         local groups = mah.db.query_groups({ limit = 50 })
-        local html = "<h1>Project Status</h1><table><tr><th>Name</th><th>Status</th></tr>"
+        local html = "<table><tr><th>Name</th><th>Status</th></tr>"
         for _, g in ipairs(groups) do
-            html = html .. "<tr><td>" .. g.name .. "</td><td>" .. (g.description or "") .. "</td></tr>"
+            local status = status_of(g.meta) or "none"
+            html = html .. "<tr><td>" .. mah.html_escape(g.name) .. "</td><td>" .. mah.html_escape(tostring(status)) .. "</td></tr>"
         end
-        return html .. "</table>"
-    end)
+        html = html .. "</table>"
+        return html .. '<p><a href="/plugins/project-tracker/status/help">What the statuses mean</a></p>'
+    end, {
+        title = "Project status",
+        description = "Every group and its status.",
+        order = 10,
+    })
 
-    mah.menu("Project Status", "status")
+    -- A context page: linked from the status page, never listed.
+    mah.page("status/help", function(ctx)
+        return "<h2>Statuses</h2><p>Use active, paused or completed.</p>"
+    end, { title = "Status help", menu = false, parent = "status" })
 end
 ```
 

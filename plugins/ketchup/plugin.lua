@@ -15,7 +15,8 @@
 plugin = {
     api_version = 1,
     name = "ketchup",
-    version = "1.0",
+    label = "Ketchup",
+    version = "1.0.1",
     description = "Draw new images and edit existing ones in the Ketchup editor. Edits are saved as new versions; drawings as new resources.",
     capabilities = { "db:read", "pages", "inject", "actions" },
     settings = {
@@ -190,9 +191,11 @@ function init()
             if not owner_id then return notice("Invalid group id", "The group id must be a positive whole number.") end
         end
         return new_page(owner_id)
-    end, { hide_sidebar = true })
-
-    mah.menu("New Image", "edit")
+    end, {
+        title = "Image editor",
+        description = "Draw a new image, or edit an existing one with ?id=<resource id>.",
+        hide_sidebar = true,
+    })
 
     mah.inject("resource_detail_sidebar", function(ctx)
         local id = positive_int(ctx.entity_id)

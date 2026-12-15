@@ -17,7 +17,8 @@
 
 plugin = {
     name = "project-management",
-    version = "1.1.0",
+    label = "Project Management",
+    version = "1.1.1",
     description = "Project management: kanban boards, epics and tasks built on groups and notes",
     api_version = 1,
     capabilities = { "db:read", "db:write", "render", "pages", "api", "kv", "actions", "hooks", "schedule" },
@@ -1808,12 +1809,11 @@ end
 local function build_page_html()
     local base = "/plugins/project-management/public"
     return '<div class="pm-app" id="pm-app">'
-        .. '<h2 class="pm-app-title">Project Management</h2>'
         .. '<div id="pm-root" class="pm-root"></div>'
         .. '<noscript><p>Project Management needs JavaScript for its views. '
         .. 'The task notes stay fully usable through the regular Notes pages.</p></noscript>'
         .. '</div>'
-        .. '<link rel="stylesheet" href="' .. base .. '/pm.css?v=1.1.0-select-arrows">'
+        .. '<link rel="stylesheet" href="' .. base .. '/pm.css?v=1.1.1">'
         .. EMBED_SCRIPT .. '<style>' .. presentation_css() .. '</style>'
         .. '<script defer src="' .. base .. '/pm.js"></script>'
 end
@@ -1858,9 +1858,26 @@ function init()
     -- Page shell. One handler serves all four views; the client switches on
     -- the ?view= parameter and re-renders in place.
     -- ------------------------------------------------------------------
-    for _, view in ipairs({"board", "backlog", "dashboard", "timeline"}) do
-        mah.page(view, function(ctx) return page_html end, { hide_sidebar = true })
-        mah.menu("PM " .. view:sub(1,1):upper() .. view:sub(2), view)
+    -- The board is the one listed page. The other views are context pages under
+    -- it: pm.js switches between them from its own toolbar.
+    mah.page("board", function(ctx) return page_html end, {
+        title = "Projects",
+        description = "Kanban board of every project, epic and task.",
+        hide_sidebar = true,
+    })
+    local PM_VIEWS = {
+        { path = "backlog", title = "Backlog", description = "Tasks that are not started yet, in priority order." },
+        { path = "dashboard", title = "Dashboard", description = "Progress, overdue work and status totals." },
+        { path = "timeline", title = "Timeline", description = "Tasks with dates, laid out over time." },
+    }
+    for _, view in ipairs(PM_VIEWS) do
+        mah.page(view.path, function(ctx) return page_html end, {
+            title = view.title,
+            description = view.description,
+            menu = false,
+            parent = "board",
+            hide_sidebar = true,
+        })
     end
 
     -- ------------------------------------------------------------------

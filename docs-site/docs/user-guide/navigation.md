@@ -41,15 +41,18 @@ On larger screens, the navigation displays as a two-tier horizontal menu:
 
 With authentication enabled, the Admin dropdown is visible to editors and admins only, and the Users entry inside it is admin-only.
 
-**Plugins dropdown** (appears when plugins are enabled):
-- **Manage Plugins** - Plugin enable/disable and settings
-- Plugin-registered menu items appear here
+**Plugins dropdown** (appears when the plugin system is enabled: for admins, or when auth is disabled, and for anyone else who can reach at least one plugin page listed in navigation):
+- **Manage Plugins** - Plugin enable/disable and settings (admin only, or when auth is disabled)
+- One section per plugin, headed by the plugin's label, listing the pages it offers in navigation. When the sections hold more than 12 pages between them, a filter field appears above the plugin sections.
+- **All plugin pages** - Opens `/plugins`, a directory of every plugin you can reach and its pages
+
+Each plugin page shows a breadcrumb (Home › Plugins › plugin › page, with the parent page before the page for a page that has one), its title and description, and, when the plugin has two or more entries (listed pages, links and its documentation), a row of links to them (the page strip). See [Plugin Hooks, Injections, Pages & Menus](../features/plugin-hooks.md) for how plugins declare pages.
 
 The currently active section is highlighted in bold. If the current page belongs to the Admin dropdown, the dropdown button is also highlighted.
 
 ### Mobile View
 
-On smaller screens, the navigation collapses into a hamburger menu. Tap the menu icon to reveal a dropdown list of all sections.
+On smaller screens, the navigation collapses into a hamburger menu. Tap the menu icon to reveal a dropdown list of all sections. Its Plugins section holds the same plugin groups as the desktop Plugins dropdown, with the same filter field when they hold more than 12 pages, followed by **All plugin pages**.
 
 ### Settings
 

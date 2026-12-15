@@ -445,11 +445,9 @@ func renderDocsIndex(pluginName string, items []docItem) string {
 
 	b.WriteString(`<div class="max-w-4xl mx-auto px-4 py-8">`)
 
-	// Header
-	b.WriteString(`<h1 class="text-2xl font-bold text-stone-800 mb-2">`)
-	b.WriteString(html.EscapeString(pluginName))
-	b.WriteString(` Documentation</h1>`)
-	b.WriteString(`<p class="text-stone-500 mb-6">`)
+	// The host page renders the h1 ("Documentation") and the breadcrumb, so
+	// this body starts at h2.
+	b.WriteString(`<p class="text-stone-600 mb-6">`)
 	fmt.Fprintf(&b, "%d items", len(items))
 	b.WriteString(`</p>`)
 
@@ -480,7 +478,9 @@ func renderDocsIndex(pluginName string, items []docItem) string {
 		b.WriteString(`</div></div>`)
 	}
 
-	// Item cards
+	// Item cards, under their own h2 so the h3 card titles never follow the
+	// host h1 directly.
+	b.WriteString(`<h2 class="text-sm font-semibold text-stone-600 uppercase tracking-wider mb-3">All items</h2>`)
 	b.WriteString(`<div class="grid gap-3">`)
 	for _, item := range items {
 		b.WriteString(`<a href="/plugins/`)
@@ -495,7 +495,7 @@ func renderDocsIndex(pluginName string, items []docItem) string {
 		b.WriteString(html.EscapeString(item.Label))
 		b.WriteString(`</h3>`)
 		if item.Category != "" {
-			b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 uppercase tracking-wider">`)
+			b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 uppercase tracking-wider">`)
 			b.WriteString(html.EscapeString(item.Category))
 			b.WriteString(`</span>`)
 		}
@@ -535,21 +535,10 @@ func renderDocsDetail(reqCtx context.Context, pm *PluginManager, pluginName stri
 
 	b.WriteString(`<div class="max-w-4xl mx-auto px-4 py-8">`)
 
-	// Breadcrumb
-	b.WriteString(`<nav class="text-sm mb-4" aria-label="Breadcrumb">`)
-	fmt.Fprintf(&b, `<a href="/plugins/%s/docs" class="text-amber-700 hover:underline">%s Docs</a>`,
-		html.EscapeString(pluginName), html.EscapeString(pluginName))
-	b.WriteString(`<span class="text-stone-400 mx-1">/</span>`)
-	b.WriteString(`<span class="text-stone-600">`)
-	b.WriteString(html.EscapeString(item.Label))
-	b.WriteString(`</span></nav>`)
-
-	// Header
-	b.WriteString(`<h1 class="text-2xl font-bold text-stone-800 mb-1">`)
-	b.WriteString(html.EscapeString(item.Label))
-	b.WriteString(`</h1>`)
+	// The host page renders the item's h1 and the breadcrumb back to the
+	// docs index (Plugins, plugin, Documentation, item), so neither repeats here.
 	if item.Category != "" {
-		b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 uppercase tracking-wider">`)
+		b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 uppercase tracking-wider">`)
 		b.WriteString(html.EscapeString(item.Category))
 		b.WriteString(`</span> `)
 	}

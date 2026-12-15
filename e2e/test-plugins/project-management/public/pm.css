@@ -11,13 +11,6 @@
   --pm-accent: #b45309;
 }
 
-.pm-app-title {
-  font-size: 1.25rem;
-  font-weight: 700;
-  color: var(--pm-text);
-  margin: 0 0 0.75rem;
-}
-
 /* Shared layout --------------------------------------------------------- */
 
 .pm-toolbar {

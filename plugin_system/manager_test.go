@@ -10,7 +10,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
-func writePlugin(t *testing.T, dir, name, code string) {
+func writePlugin(t testing.TB, dir, name, code string) {
 	t.Helper()
 	pluginDir := filepath.Join(dir, name)
 	if err := os.MkdirAll(pluginDir, 0755); err != nil {

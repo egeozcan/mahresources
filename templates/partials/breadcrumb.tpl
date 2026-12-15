@@ -22,11 +22,19 @@
         {# the narrow-viewport rule can swap them for an inline separator that is   #}
         {# part of the same flex line and therefore cannot detach.                  #}
         {% include "/partials/svg/arrow.tpl" %}
+        {% if entry.Url %}
         <a
           class="breadcrumb-link ml-4 text-sm font-mono font-medium text-stone-500 hover:text-stone-700 overflow-ellipsis whitespace-nowrap overflow-hidden"
           href="{{ entry.Url }}"
           {% if forloop.Last %}aria-current="page"{% endif %}
         >{{ entry.Name }}</a>
+        {% else %}
+        <span
+          class="breadcrumb-link ml-4 text-sm font-mono font-medium text-stone-500 overflow-ellipsis whitespace-nowrap overflow-hidden"
+          data-testid="breadcrumb-text"
+          {% if forloop.Last %}aria-current="page"{% endif %}
+        >{{ entry.Name }}</span>
+        {% endif %}
       </div>
     </li>
     {% endfor %}
