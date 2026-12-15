@@ -38,6 +38,7 @@ func validateQueryConfig(env AppGrantEnv, raw json.RawMessage, path string, errs
 	} else if len(src) > AppMaxQueryMRQLBytes {
 		errs.add(path+".mrql", "is %d bytes; at most %d are allowed", len(src), AppMaxQueryMRQLBytes)
 	} else {
+		checkShownText(src, path+".mrql", true, errs)
 		q.MRQL = src
 		entity = checkQueryText(src, q.Params, path+".mrql", errs)
 	}
@@ -427,6 +428,7 @@ func validateQueryParam(raw json.RawMessage, path string, errs *AppGrantErrors) 
 				case dup[o]:
 					errs.add(opath, "%q is listed twice", o)
 				}
+				checkShownText(o, opath, false, errs)
 				dup[o] = true
 			}
 			p.Options = options
@@ -449,6 +451,7 @@ func validateQueryParam(raw json.RawMessage, path string, errs *AppGrantErrors) 
 				def = ""
 			}
 		}
+		checkShownText(def, path+".default", false, errs)
 		switch {
 		case p.Type == AppFieldString && p.MaxLength != nil && utf8.RuneCountInString(def) > *p.MaxLength:
 			errs.add(path+".default", "is longer than maxLength %d", *p.MaxLength)

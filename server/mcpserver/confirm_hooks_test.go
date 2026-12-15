@@ -133,3 +133,12 @@ func TestGrantDetailNeverClipsAQueryAndKeepsTheGroupLine(t *testing.T) {
 		t.Fatal("one 4 KiB query fits and must be shown whole")
 	}
 }
+
+// Names in a confirmation are user-created text: hidden and reordering
+// characters show as ⟨U+XXXX⟩ and whitespace flattens.
+func TestOneLineTextEscapesHiddenCharacters(t *testing.T) {
+	got := oneLineText("Party‮  list\r\n\x1b[2J​")
+	if got != "Party⟨U+202E⟩ list ⟨U+001B⟩[2J⟨U+200B⟩" {
+		t.Fatalf("got %q", got)
+	}
+}

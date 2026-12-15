@@ -371,3 +371,29 @@ func TestSummarizeAppGrant_SameNamedGroupsAreToldApartById(t *testing.T) {
 	assert.Contains(t, sq12.Text(), "inside group “Inbox” (#12) and its subgroups")
 	assert.Contains(t, SummarizeAppGrant(q12, long).Brief, "(#12)")
 }
+
+// A name someone created (a group, tag or note type) or an MRQL stored before the
+// validator refused hidden characters must not reorder or hide what the approver
+// reads: control and format characters show as ⟨U+XXXX⟩.
+func TestSummarizeAppGrant_EscapesHiddenCharacters(t *testing.T) {
+	g := baseCollection(t)
+	s := SummarizeAppGrant(g, AppSummaryNames{Groups: map[uint]string{42: "In‮box​"}, NoteTypes: map[uint]string{7: "T\x1b[2Jype"}})
+	text := s.Text()
+	assert.Contains(t, text, "In⟨U+202E⟩box⟨U+200B⟩")
+	assert.Contains(t, text, "T⟨U+001B⟩[2Jype")
+	for _, bad := range []string{"‮", "​", "\x1b"} {
+		assert.NotContains(t, text, bad)
+	}
+
+	q := baseQuery(t)
+	q.Query.MRQL = "type = note\n\tAND name ~ \"a‮b\r\x1b\""
+	qs := SummarizeAppGrant(q, testSummaryNames)
+	assert.Contains(t, qs.MRQL, "type = note\n\tAND name ~ \"a⟨U+202E⟩b⟨U+000D⟩⟨U+001B⟩\"", "newlines and tabs stay, the rest is escaped")
+}
+
+func TestEscapeDisplay(t *testing.T) {
+	assert.Equal(t, "a b", EscapeDisplay("a\nb", false))
+	assert.Equal(t, "a\nb\tc", EscapeDisplay("a\nb\tc", true))
+	assert.Equal(t, "x⟨U+2067⟩y⟨U+FEFF⟩", EscapeDisplay("x\u2067y"+string(rune(0xFEFF)), false))
+	assert.Equal(t, "plain ünïcode 日本", EscapeDisplay("plain ünïcode 日本", false))
+}

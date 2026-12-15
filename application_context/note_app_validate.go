@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -195,8 +194,18 @@ func checkLabel(label, path string, errs *AppGrantErrors) {
 	if utf8.RuneCountInString(label) > AppMaxLabelChars {
 		errs.add(path, "must be at most %d characters", AppMaxLabelChars)
 	}
-	for _, r := range label {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+	checkShownText(label, path, false, errs)
+}
+
+// checkShownText refuses control and Unicode format characters in text an
+// approver reads in a confirmation, where they could hide or reorder it. With
+// allowLayout (an MRQL) newlines and tabs stay legal.
+func checkShownText(s, path string, allowLayout bool, errs *AppGrantErrors) {
+	for _, r := range s {
+		if allowLayout && (r == '\n' || r == '\t') {
+			continue
+		}
+		if unsafeDisplayRune(r) {
 			errs.add(path, "contains control or formatting characters")
 			return
 		}

@@ -697,3 +697,48 @@ func TestDecodeExactObject_RejectsTrailingAndUnterminated(t *testing.T) {
 		t.Fatalf("a plain object with whitespace around it was refused: %v", errs)
 	}
 }
+
+// Text an approver reads in a confirmation must not carry characters that hide
+// or reorder it: control and Unicode format characters are refused in the MRQL
+// (which may keep newlines and tabs), in enum options and in string defaults.
+func TestValidateAppGrants_RefusesControlAndFormatCharactersInShownText(t *testing.T) {
+	env := newFakeAppEnv()
+	bad := []string{"‮", "​", "⁦", "\x1b", "\r", "\x7f", " "}
+	for _, ch := range bad {
+		name := fmt.Sprintf("%U", []rune(ch)[0])
+		q := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			cfg := g["config"].(map[string]any)
+			cfg["mrql"] = "type = note AND name ~ $q " + ch + "ORDER BY created DESC"
+		})
+		_, errs := validateGrants(t, env, grantsJSON(q))
+		requireError(t, errs, "grants[0].config.mrql", "control or formatting characters")
+
+		def := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			g["config"].(map[string]any)["params"].([]any)[0].(map[string]any)["default"] = "a" + ch + "b"
+		})
+		_, errs = validateGrants(t, env, grantsJSON(def))
+		requireError(t, errs, "grants[0].config.params[0].default", "control or formatting characters")
+
+		opt := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			p := g["config"].(map[string]any)["params"].([]any)[0].(map[string]any)
+			p["type"], p["options"], p["default"] = "enum", []any{"ok", "x" + ch + "y"}, "ok"
+			delete(p, "maxLength")
+		})
+		_, errs = validateGrants(t, env, grantsJSON(opt))
+		requireError(t, errs, "grants[0].config.params[0].options[1]", "control or formatting characters")
+
+		fopt := mutateGrant(t, rsvpCollection, func(g map[string]any) {
+			f := g["config"].(map[string]any)["fields"].([]any)[2].(map[string]any)
+			f["options"] = []any{"yes", "n" + ch + "o"}
+		})
+		_, errs = validateGrants(t, env, grantsJSON(fopt))
+		requireError(t, errs, "grants[0].config.fields[2].options[1]", "control or formatting characters")
+		_ = name
+	}
+	// Newlines and tabs stay legal in an MRQL text.
+	ok := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+		g["config"].(map[string]any)["mrql"] = "type = note\n\tAND name ~ $q ORDER BY created DESC"
+	})
+	_, errs := validateGrants(t, env, grantsJSON(ok))
+	assert.Empty(t, errs)
+}

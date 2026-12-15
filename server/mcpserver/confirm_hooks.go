@@ -420,7 +420,7 @@ type grantDetail struct{ full, min string }
 // read; when the whole MRQL of every grant cannot fit, the call is refused.
 func grantDetailOf(g *appGrantJSON) grantDetail {
 	var full, min strings.Builder
-	fmt.Fprintf(&full, "%s:", g.Name)
+	fmt.Fprintf(&full, "%s:", oneLineText(g.Name))
 	fmt.Fprintf(&min, "%s:", clipRunes(oneLineText(g.Name), 60))
 	lines := g.Summary.Lines
 	for i := 1; i < len(lines); i++ {
@@ -664,9 +664,10 @@ func lineDelta(prev, next string) (added, removed int) {
 }
 
 // oneLineText flattens whitespace so a value can never start a new line of
-// the confirmation.
+// the confirmation, and shows control and format characters as ⟨U+XXXX⟩ so a
+// user-created name cannot hide or reorder what the person reads.
 func oneLineText(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return application_context.EscapeDisplay(strings.Join(strings.Fields(s), " "), false)
 }
 
 // assembleMessage joins the sections that must come first with as much detail

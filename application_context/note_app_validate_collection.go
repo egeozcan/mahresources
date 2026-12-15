@@ -308,6 +308,7 @@ func validateField(raw json.RawMessage, path string, errs *AppGrantErrors) (AppF
 				case seen[o]:
 					errs.add(opath, "%q is listed twice", o)
 				}
+				checkShownText(o, opath, false, errs)
 				seen[o] = true
 			}
 			f.Options = options

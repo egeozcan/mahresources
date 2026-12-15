@@ -354,7 +354,7 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		add("Also reports the total number of matches")
 	}
 	add("Visitors see whatever matches this query at the time they look.")
-	return AppGrantSummary{Lines: lines, MRQL: q.MRQL, Brief: brief}
+	return AppGrantSummary{Lines: lines, MRQL: EscapeDisplay(q.MRQL, true), Brief: brief}
 }
 
 func describeParam(p AppQueryParam) string {
@@ -406,18 +406,52 @@ func groupRef(names map[uint]string, id uint, maxName int) string {
 	return fmt.Sprintf("group “%s” (#%d)", n, id)
 }
 
-// oneLine makes a value safe to place in a single summary line: control
-// characters, including newlines, become spaces.
-func oneLine(s string) string {
-	if !strings.ContainsFunc(s, unicode.IsControl) {
+// oneLine makes a value safe to place in a single summary line: line breaks
+// and tabs become spaces, and every other control or format character shows as
+// ⟨U+XXXX⟩ (see EscapeDisplay).
+func oneLine(s string) string { return EscapeDisplay(s, false) }
+
+// unsafeDisplayRune reports a rune that hides or reorders text when shown to a
+// person: control and Unicode format characters (bidi marks, zero-width and
+// joiner characters, the byte order mark) and the line and paragraph
+// separators.
+func unsafeDisplayRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+}
+
+// EscapeDisplay makes text safe for an approver to read: each control, format
+// or separator character becomes ⟨U+XXXX⟩ so nothing is hidden or reordered.
+// Line breaks and tabs become single spaces, or with keepLayout (for multi-line
+// text such as an MRQL) stay as they are; a carriage return is never kept.
+func EscapeDisplay(s string, keepLayout bool) string {
+	clean := true
+	for _, r := range s {
+		if unsafeDisplayRune(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
 		return s
 	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			if keepLayout {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte(' ')
+			}
+		case !keepLayout && (r == '\r' || r == '\v' || r == '\f'):
+			b.WriteByte(' ')
+		case unsafeDisplayRune(r):
+			fmt.Fprintf(&b, "⟨U+%04X⟩", r)
+		default:
+			b.WriteRune(r)
 		}
-		return r
-	}, s)
+	}
+	return b.String()
 }
 
 func joinWords(items []string, conj string) string {
