@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 	"mahresources/application_context"
@@ -72,7 +72,7 @@ type ShareServer struct {
 // NewShareServer creates a new ShareServer instance
 func NewShareServer(appContext *application_context.MahresourcesContext) *ShareServer {
 	// Initialize template set for shared templates
-	templateSet := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
+	templateSet := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
 	return &ShareServer{
 		appContext:  appContext,
 		templateSet: templateSet,
@@ -683,7 +683,9 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 
 		// Decode Content JSON
 		if len(block.Content) > 0 {
-			if err := json.Unmarshal(block.Content, &tb.Content); err != nil {
+			if block.Type == "table" {
+				tb.Content = decodeSharedTable(block.Content)
+			} else if err := json.Unmarshal(block.Content, &tb.Content); err != nil {
 				log.Printf("Error decoding block content: %v", err)
 			}
 		}

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/auth"
 	"mahresources/plugin_system"
 	"mahresources/server/template_handlers/loaders"
@@ -29,7 +29,7 @@ var listCardTemplates struct {
 // templates. Literal includes ensure entity partials are parsed once as well.
 func NewListCardRenderer(app ListCardContext, request *http.Request, headingLevel int) func(string, any) (string, error) {
 	listCardTemplates.Do(func() {
-		listCardTemplates.set = pongo2.NewSet("list-cards", loaders.MustNewLocalFileSystemLoader("./templates", nil))
+		listCardTemplates.set = template_filters.NewSet("list-cards", loaders.MustNewLocalFileSystemLoader("./templates", nil))
 	})
 	c := template_context_providers.StaticTemplateCtx(request)
 	c["_appContext"], c["_requestContext"], c["_pluginManager"] = app, request.Context(), app.PluginManager()

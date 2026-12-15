@@ -3,7 +3,7 @@ package template_filters
 import (
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 func TestJsonFilter_String(t *testing.T) {

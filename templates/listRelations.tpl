@@ -24,7 +24,7 @@
                     <a class="relation-row__action" href="/relation?id={{ row.Subject.ID }}">Details<span class="sr-only"> relation: {{ row.Sentence }}</span></a>
                     {% if canEdit %}
                     <a class="relation-row__action" href="/relation/edit?id={{ row.Subject.ID }}&redirect={{ back }}">Edit<span class="sr-only"> relation: {{ row.Sentence }}</span></a>
-                    {% with deleteAction="/v1/relation/delete?Id="|add:row.Subject.ID|add:"&redirect="|add:back deleteLabel="Delete relation: "|add:row.Sentence %}
+                    {% with deleteAction="/v1/relation/delete?Id="|add:stringId(row.Subject.ID)|add:"&redirect="|add:back deleteLabel="Delete relation: "|add:row.Sentence %}
                     {% include "/partials/form/deleteButton.tpl" with action=deleteAction ariaLabel=deleteLabel confirmMessage=row.DeleteConfirm confirmLiteral=true quiet=true small=true %}
                     {% endwith %}
                     {% endif %}

@@ -6,108 +6,57 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 func init() {
-	err := pongo2.RegisterFilter("base64", base64Filter)
+	registerExtensions(pongo2.DefaultSet)
+}
 
-	if err != nil {
-		fmt.Println("error when registering base64 filter", err)
+// NewSet creates a template set with the same application filters and tags
+// as pongo2.FromString. Pongo2 v8 keeps each set's registrations separate.
+func NewSet(name string, loader pongo2.TemplateLoader) *pongo2.TemplateSet {
+	set := pongo2.NewSet(name, loader)
+	registerExtensions(set)
+	return set
+}
+
+func registerExtensions(set *pongo2.TemplateSet) {
+	must := func(err error) {
+		if err != nil {
+			panic(err)
+		}
 	}
 
-	err = pongo2.RegisterFilter("datetime", filterDateTime)
+	must(set.RegisterFilter("base64", base64Filter))
+	must(set.RegisterFilter("datetime", filterDateTime))
+	must(set.RegisterFilter("humanReadableSize", humanReadableSize))
+	must(set.RegisterFilter("nanoid", nanoidFilter))
+	must(set.RegisterFilter("json", jsonFilter))
+	must(set.RegisterFilter("printUrl", urlFilter))
+	must(set.RegisterFilter("markdown2", markDownFilter))
+	must(set.RegisterFilter("lookup", lookupFilter))
+	must(set.RegisterFilter("timeago", timeagoFilter))
+	must(set.RegisterFilter("entityPath", entityPathFilter))
+	must(set.RegisterFilter("strip_template_comments", stripTemplateCommentsFilter))
+	must(set.RegisterFilter("render_mentions", renderMentionsFilter))
+	must(set.RegisterFilter("sanitize_under_auth", sanitizeUnderAuthFilter))
+	must(set.RegisterFilter("sectionConfig", sectionConfigFilter))
+	must(set.RegisterFilter("relationPanel", relationPanelFilter))
+	must(set.RegisterFilter("relationListRows", relationListRowsFilter))
+	must(set.ReplaceFilter("escapejs", escapeJsFilter))
 
-	if err != nil {
-		fmt.Println("error when registering datetime filter", err)
-	}
-
-	humanReadableSizeErr := pongo2.RegisterFilter("humanReadableSize", humanReadableSize)
-
-	if humanReadableSizeErr != nil {
-		fmt.Println("error when registering humanReadableSize filter", humanReadableSizeErr)
-	}
-
-	nanoidErr := pongo2.RegisterFilter("nanoid", nanoidFilter)
-
-	if nanoidErr != nil {
-		fmt.Println("error when registering nanoid filter", nanoidErr)
-	}
-
-	jsonErr := pongo2.RegisterFilter("json", jsonFilter)
-
-	if jsonErr != nil {
-		fmt.Println("error when registering json filter", jsonErr)
-	}
-
-	urlErr := pongo2.RegisterFilter("printUrl", urlFilter)
-
-	if urlErr != nil {
-		fmt.Println("error when registering url print filter", urlErr)
-	}
-
-	markdownErr := pongo2.RegisterFilter("markdown2", markDownFilter)
-
-	if markdownErr != nil {
-		fmt.Println("error when registering url markdown2 filter", markdownErr)
-	}
-
-	lookupErr := pongo2.RegisterFilter("lookup", lookupFilter)
-
-	if lookupErr != nil {
-		fmt.Println("error when registering lookup filter", lookupErr)
-	}
-
-	timeagoErr := pongo2.RegisterFilter("timeago", timeagoFilter)
-
-	if timeagoErr != nil {
-		fmt.Println("error when registering timeago filter", timeagoErr)
-	}
-
-	entityPathErr := pongo2.RegisterFilter("entityPath", entityPathFilter)
-
-	if entityPathErr != nil {
-		fmt.Println("error when registering entityPath filter", entityPathErr)
-	}
-
-	commentsErr := pongo2.RegisterFilter("strip_template_comments", stripTemplateCommentsFilter)
-
-	if commentsErr != nil {
-		fmt.Println("error when registering strip_template_comments filter", commentsErr)
-	}
-
-	mentionsErr := pongo2.RegisterFilter("render_mentions", renderMentionsFilter)
-
-	if mentionsErr != nil {
-		fmt.Println("error when registering render_mentions filter", mentionsErr)
-	}
-
-	sanitizeErr := pongo2.RegisterFilter("sanitize_under_auth", sanitizeUnderAuthFilter)
-
-	if sanitizeErr != nil {
-		fmt.Println("error when registering sanitize_under_auth filter", sanitizeErr)
-	}
-
-	// Replaces pongo2's built-in escapejs, which corrupts every character
-	// outside the BMP. See escapeJsFilter.
-	escapejsErr := pongo2.ReplaceFilter("escapejs", escapeJsFilter)
-
-	if escapejsErr != nil {
-		fmt.Println("error when replacing escapejs filter", escapejsErr)
-	}
+	must(set.RegisterTag("card_entity", cardEntityTagParser))
+	must(set.RegisterTag("card_entity_attr", cardEntityAttrTagParser))
+	must(set.RegisterTag("custom_css", customCSSTagParser))
+	must(set.RegisterTag("plugin_slot", pluginSlotTagParser))
+	must(set.RegisterTag("process_shortcodes", processShortcodesTagParser))
 }
 
 // escapeJsFilter escapes a string for embedding in a JavaScript string literal.
-//
-// It replaces pongo2's built-in escapejs, which formats every non-alphanumeric
-// rune with fmt.Sprintf(`\u%04X`, r). %04X is a *minimum* width, so an astral
-// character such as U+1F3A8 (🎨) is emitted as the five-digit `Ἲ8`, and
-// JavaScript reads that as `Ἲ` followed by a literal "8" — the clipboard
-// silently received "Ἲ8" while the page still rendered the emoji correctly.
-//
-// Runes above the BMP are emitted as a UTF-16 surrogate pair, which is the only
-// form a `\uXXXX` escape sequence can express.
-func escapeJsFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+// Pongo2 v8's escapejs interprets literal \n and \r as line breaks. Preserve
+// those sequences in copied text and use UTF-16 pairs for runes above U+FFFF.
+func escapeJsFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
 	var b strings.Builder
 
 	for _, r := range in.String() {

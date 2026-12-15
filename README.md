@@ -77,7 +77,7 @@ Every route serves both HTML and **JSON**, so appending `.json` or sending `Acce
 
 ## Requirements
 
-Building Mahresources needs **Go 1.26+**, **Node.js 20.19+ or 22.12+**, and **a C compiler**. The Node version range is the one Vite 8 supports; older 20.x and 22.x releases fail `npm install` with `EBADENGINE`. The SQLite driver is cgo-based, so do not set `CGO_ENABLED=0`, or the binary builds without working SQLite.
+Building Mahresources needs **Go 1.27.5+**, **Node.js 20.19+ or 22.12+**, and **a C compiler**. The Node version range is the one Vite 8 supports. Older 20.x and 22.x releases fail `npm install` with `EBADENGINE`. The SQLite driver is cgo-based, so do not set `CGO_ENABLED=0`, or the binary builds without working SQLite.
 
 FFmpeg (video thumbnails), LibreOffice (document thumbnails), and ImageMagick (HEIC and AVIF) are optional and detected on `PATH`.
 

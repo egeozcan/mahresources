@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/plugin_commands"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"

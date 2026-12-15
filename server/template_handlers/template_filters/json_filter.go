@@ -3,10 +3,10 @@ package template_filters
 import (
 	"encoding/json"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
-func jsonFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func jsonFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	input := in.Interface()
 
 	if str, ok := input.(string); ok {

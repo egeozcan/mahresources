@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -460,20 +461,33 @@ func TestRunDeadlineReturnsTheRecoveredDraft(t *testing.T) {
 	}
 }
 
-func TestRunDeadlineWithoutADraftIsATimeout(t *testing.T) {
-	conv := &scriptedConversation{replies: []convReply{
-		replyCalls().withHook(func(ctx context.Context, _ ConversationRequest) { <-ctx.Done() }),
-	}}
-	gen := harnessGen(conv, func(c *TemplateGenerationConfig) {
-		c.Timeout = 500 * time.Millisecond
-		c.Harness.Deadline = 300 * time.Millisecond
+func TestRunTimeoutWithoutADraft(t *testing.T) {
+	// With a controlled clock, setup cannot consume part of the run and turn
+	// an exact tie into an earlier run deadline.
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			callTimeout time.Duration
+			wantStop    string
+		}{
+			{500 * time.Millisecond, TemplateStopDeadline},
+			{300 * time.Millisecond, TemplateStopDeadline},
+			{200 * time.Millisecond, TemplateStopProviderError},
+		} {
+			conv := &scriptedConversation{replies: []convReply{
+				replyCalls().withHook(func(ctx context.Context, _ ConversationRequest) { <-ctx.Done() }),
+			}}
+			gen := harnessGen(conv, func(c *TemplateGenerationConfig) {
+				c.Timeout = tc.callTimeout
+				c.Harness.Deadline = 300 * time.Millisecond
+			})
+			gen.toolTimeout = 50 * time.Millisecond
+			_, err := disclosedGenerate(gen, harnessCSSInput(&fakeRunExecutor{}), "go")
+			re := mustRunError(t, err)
+			if !errors.Is(err, ErrTemplateGenerationTimeout) || re.StopReason != tc.wantStop {
+				t.Errorf("call timeout %s: err=%v stop=%s, want timeout with %s", tc.callTimeout, err, re.StopReason, tc.wantStop)
+			}
+		}
 	})
-	gen.toolTimeout = 50 * time.Millisecond
-	_, err := disclosedGenerate(gen, harnessCSSInput(&fakeRunExecutor{}), "go")
-	re := mustRunError(t, err)
-	if !errors.Is(err, ErrTemplateGenerationTimeout) || re.StopReason != TemplateStopDeadline {
-		t.Fatalf("err = %v stop=%s", err, re.StopReason)
-	}
 }
 
 func TestRunClientCancellationIsAPlainContextError(t *testing.T) {
