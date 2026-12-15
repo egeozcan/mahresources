@@ -203,6 +203,29 @@ test.describe('the code editor', () => {
     expect(JSON.parse(sent[0]).contentHash).not.toBe(live.draftContentHash);
   });
 
+  test('a truncated diff must be expanded before Approve is enabled', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    const lines = Array.from({ length: 1700 }, (_, i) => `<p>Line ${i}</p>`).join('\n');
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: lines } });
+    expect(put.ok(), await put.text()).toBe(true);
+    await openNote(page, app);
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    const note = dialog.getByTestId('app-diff-truncated');
+    await expect(note).toContainText('more lines are not shown');
+    await expect(note).not.toContainText('sections');
+    await press(dialog.getByTestId('app-approve-continue'));
+    const approve = dialog.getByTestId('app-approve-confirm');
+    await expect(approve).toBeDisabled();
+    await expect(dialog).toContainText('Show the whole diff before approving.');
+    await press(dialog.getByTestId('app-approve-back'));
+    await press(dialog.getByRole('button', { name: 'Show the whole diff' }));
+    await expect(dialog.getByTestId('app-diff-truncated')).toBeHidden();
+    await expect(dialog.locator('[data-diff-type="add"]').last()).toContainText('Line 1699');
+    await press(dialog.getByTestId('app-approve-continue'));
+    await expect(approve).toBeEnabled();
+  });
+
   test('with nothing to publish and no grant ticked there is nothing to approve', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     await page.goto(`/note?id=${app.noteId}&appApprove=${app.blockId}`);

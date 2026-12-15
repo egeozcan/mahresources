@@ -115,7 +115,7 @@ export function blockApp(blockSource, cfg) {
         publishedCode: null,
         approve: {
             open: false, step: 'grants', selected: {}, contentHash: '', picks: {}, share: false, ack: false, busy: false, error: '',
-            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffStats: null, metaChanges: [],
+            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffRest: [], diffStats: null, metaChanges: [],
         },
         entries: {
             open: false, grant: null, data: null, page: 1, loading: false, error: '', busy: false, opener: null, containment: null, message: '',
@@ -875,6 +875,7 @@ export function blockApp(blockSource, cfg) {
             const v = this.view;
             if (!v) return '';
             if (v.lint.errors.length) return 'The draft has errors that block publishing.';
+            if (this.approve.diffHidden > 0) return 'Show the whole diff before approving.';
             if (!this.selectedGrants.length && !this.hasCodeToPublish) return 'Choose at least one grant to approve.';
             if (v.check && v.check.structural > 0 && !this.approve.ack) return 'Tick "Publish anyway" to publish code with known accessibility problems.';
             return '';
@@ -958,6 +959,8 @@ export function blockApp(blockSource, cfg) {
             const a = this.approve;
             a.step = 'grants';
             a.diff = [];
+            a.diffHidden = 0;
+            a.diffRest = [];
             a.diffStats = null;
             a.metaChanges = [];
             const pub = this.publishedCode;
@@ -970,9 +973,20 @@ export function blockApp(blockSource, cfg) {
             if (!added && !removed && !a.metaChanges.length) return;
             const folded = foldUnchanged(ops, 3);
             a.diff = folded.slice(0, MAX_DIFF_ROWS);
-            a.diffHidden = Math.max(0, folded.length - MAX_DIFF_ROWS);
+            a.diffRest = folded.slice(MAX_DIFF_ROWS);
+            a.diffHidden = a.diffRest.reduce((n, op) => n + (op.type === 'fold' ? op.count : 1), 0);
             a.diffStats = { added, removed };
             a.step = 'diff';
+        },
+
+        /** Reading all of a long diff is the owner's call; until then Approve stays off. */
+        showWholeDiff() {
+            const a = this.approve;
+            a.diff = a.diff.concat(a.diffRest);
+            a.diffRest = [];
+            a.diffHidden = 0;
+            // The button hides with the note; the code region takes focus instead.
+            setTimeout(() => document.querySelector('#note-app-approve-' + this.blockId + ' [aria-label="Code changes"]')?.focus(), 0);
         },
 
         diffMarker(op) {

@@ -434,7 +434,10 @@
                                           :class="op.type === 'add' ? 'bg-green-100 text-green-950' : (op.type === 'del' ? 'bg-red-100 text-red-950' : (op.type === 'fold' ? 'text-stone-700 italic' : 'text-stone-800'))"
                                           :data-diff-type="op.type"><span class="sr-only" x-text="diffMarker(op)"></span><span aria-hidden="true" x-text="op.type === 'add' ? '+ ' : (op.type === 'del' ? '- ' : '  ')"></span><span x-text="op.type === 'fold' ? '… ' + op.count + ' unchanged lines …' : op.text"></span></span></template></pre>
                                 </div>
-                                <p x-show="approve.diffHidden > 0" class="m-0 text-xs" x-text="'The diff is long: ' + approve.diffHidden + ' more sections are not shown. Read the full code in the editor.'"></p>
+                                <div x-show="approve.diffHidden > 0" class="space-y-1" data-testid="app-diff-truncated">
+                                    <p class="m-0 text-xs" x-text="'The diff is long: ' + approve.diffHidden + ' more lines are not shown. Approving stays off until you show the whole diff.'"></p>
+                                    <button type="button" @click="showWholeDiff()" class="underline text-amber-900 text-xs focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Show the whole diff</button>
+                                </div>
                             </div>
 
                             <div x-show="approve.step === 'grants'" class="space-y-3">
@@ -522,7 +525,7 @@
                         </div>
                         <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
                             <button type="button" @click="closeApprove()" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Cancel</button>
-                            <button type="button" x-show="approve.step === 'grants' && (approve.diffStats || approve.metaChanges.length)" @click="backToDiff()"
+                            <button type="button" x-show="approve.step === 'grants' && (approve.diffStats || approve.metaChanges.length)" @click="backToDiff()" data-testid="app-approve-back"
                                     class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Back to code changes</button>
                             <button type="button" x-show="approve.step === 'diff'" @click="continueToGrants()" data-testid="app-approve-continue"
                                     class="py-2 px-4 text-sm font-medium font-mono rounded-md text-white bg-amber-700 hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Continue to grants</button>
