@@ -262,7 +262,7 @@ func wrapContextWithPlugins(appContext *application_context.MahresourcesContext,
 
 		ctx["_pluginManager"] = pm
 		ctx["currentPath"] = request.URL.Path
-		ctx["pluginMenuItems"] = offeredMenuItems(pluginAccess, pm.GetMenuItems())
+		setPluginNavMenu(ctx, request, pluginAccess, pm)
 		ctx["hasPluginManager"] = true
 
 		// Compute plugin actions for detail pages
@@ -346,20 +346,6 @@ func offeredActions(access auth.PluginAccess, actions []plugin_system.ActionRegi
 	for _, action := range actions {
 		if access(action.PluginName) {
 			offered = append(offered, action)
-		}
-	}
-	return offered
-}
-
-// offeredMenuItems keeps the nav menu items of the plugins the caller may reach.
-// Same shape and rule as offeredActions ("what is offered follows what is
-// allowed"), but with the reach predicate: a plugin page is a read, so a guest
-// is offered the page of a plugin the operator opened to it.
-func offeredMenuItems(access auth.PluginAccess, items []plugin_system.MenuRegistration) []plugin_system.MenuRegistration {
-	offered := make([]plugin_system.MenuRegistration, 0, len(items))
-	for _, item := range items {
-		if access(item.PluginName) {
-			offered = append(offered, item)
 		}
 	}
 	return offered
@@ -1249,6 +1235,19 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// Plugin pages
 	pm := appContext.PluginManager()
 	if pm != nil {
+		// The directory and the trailing-slash redirect sit before the prefix
+		// catch-all below, which would otherwise take /plugins/ as a plugin
+		// with an empty name. /plugins/manage was registered above, so it
+		// still wins over the catch-all.
+		directoryCtxFn := wrapContextWithPlugins(appContext, pluginDirectoryContextProvider(appContext, pm))
+		directoryHandler := compressPage(template_handlers.RenderTemplate("pluginDirectory.tpl", directoryCtxFn))
+		for _, suffix := range []string{"", ".json", ".body"} {
+			router.Methods(http.MethodGet).Path("/plugins" + suffix).HandlerFunc(directoryHandler)
+		}
+		router.Methods(http.MethodGet).Path("/plugins/").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/plugins", http.StatusMovedPermanently)
+		})
+
 		pluginCtxFn := wrapContextWithPlugins(appContext, template_context_providers.PluginPageContextProvider(pm))
 		router.Methods(http.MethodGet, http.MethodPost).
 			PathPrefix("/plugins/").

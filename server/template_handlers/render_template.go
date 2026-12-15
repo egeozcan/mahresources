@@ -74,7 +74,7 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 				"_requestContext":     true, // BH-P05: nested Go request context
 				"_pluginAccess":       true, // a closure over the request principal; never serialisable
 				"currentPath":         true,
-				"pluginMenuItems":     true,
+				"pluginNavMenu":       true,
 				"menu":                true,
 				"adminMenu":           true,
 				"title":               true,

@@ -76,11 +76,11 @@
         </div>
         {% endif %}
 
-        {% if hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginMenuItems) %}
+        {% if hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginNavMenu.Groups) %}
         <div class="navbar-dropdown" @click.outside="pluginsOpen = false" @keydown.escape="if (pluginsOpen) { pluginsOpen = false; $el.querySelector('button').focus(); }">
             <button @click="pluginsOpen = !pluginsOpen"
                     class="navbar-link navbar-link--dropdown"
-                    :class="{ 'navbar-link--active': pluginsOpen || '/plugins/manage' == currentPath {% for pi in pluginMenuItems %}|| '{{ pi.FullPath }}' == currentPath{% endfor %} }"
+                    :class="{ 'navbar-link--active': pluginsOpen || {% if pluginNavMenu.Active %}true{% else %}false{% endif %} }"
                     :aria-expanded="pluginsOpen.toString()"
                     aria-haspopup="true">
                 <span>Plugins</span>
@@ -106,16 +106,18 @@
                    @click="pluginsOpen = false">
                     Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
                 </a>
-                {% if pluginMenuItems %}
+                {% if pluginNavMenu.Groups %}
                 <div class="navbar-dropdown-divider" role="separator"></div>
                 {% endif %}
                 {% endif %}
-                {% for pi in pluginMenuItems %}
-                <a href="{{ pi.FullPath }}"
-                   class="navbar-dropdown-item {% if pi.FullPath == path %}navbar-dropdown-item--active{% endif %}"
+                {% for group in pluginNavMenu.Groups %}
+                {% for entry in group.Entries %}
+                <a href="{{ entry.URL }}"
+                   class="navbar-dropdown-item {% if entry.URL == currentPath %}navbar-dropdown-item--active{% endif %}"
                    @click="pluginsOpen = false">
-                    {{ pi.Label }}
+                    {{ entry.Title }}
                 </a>
+                {% endfor %}
                 {% endfor %}
             </div>
         </div>
@@ -193,7 +195,7 @@
         </div>
         {% endif %}
 
-        {% if hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginMenuItems) %}
+        {% if hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginNavMenu.Groups) %}
         <div class="navbar-mobile-divider"></div>
 
         <div class="navbar-mobile-section">
@@ -205,12 +207,14 @@
                 Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
             </a>
             {% endif %}
-            {% for pi in pluginMenuItems %}
-            <a href="{{ pi.FullPath }}"
-               class="navbar-mobile-link {% if pi.FullPath == path %}navbar-mobile-link--active{% endif %}"
+            {% for group in pluginNavMenu.Groups %}
+            {% for entry in group.Entries %}
+            <a href="{{ entry.URL }}"
+               class="navbar-mobile-link {% if entry.URL == currentPath %}navbar-mobile-link--active{% endif %}"
                @click="mobileOpen = false">
-                {{ pi.Label }}
+                {{ entry.Title }}
             </a>
+            {% endfor %}
             {% endfor %}
         </div>
         {% endif %}
