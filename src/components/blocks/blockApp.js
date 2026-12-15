@@ -1015,7 +1015,9 @@ export function blockApp(blockSource, cfg) {
                 grants: this.selectedGrants.map((g) => ({ id: g.id, version: g.version })),
             };
             if (a.ack) body.acknowledgeCheck = 'problems';
-            if (a.share && !this.view.shared) body.share = true;
+            // The dialog says visitors will act as the approver when the note is shared
+            // by someone else, so the request must carry the takeover it announced.
+            if ((a.share && !this.view.shared) || this.view.approvingTakesOverShare) body.share = true;
             a.busy = true;
             a.error = '';
             const r = await send('POST', '/v1/note/app/grant/enable', body);

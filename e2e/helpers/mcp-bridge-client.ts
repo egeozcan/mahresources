@@ -51,8 +51,12 @@ export class StdioClient {
   elicitations: string[] = [];
   stderr = '';
 
-  constructor(binary: string, serverUrl: string, private answer: ElicitAnswer = 'accept') {
-    this.proc = spawn(binary, ['--server', serverUrl, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  /**
+   * `env` is merged over the process environment: MR_TOKEN makes the session a
+   * bearer-token one, the way an agent runs against a server with sign-in on.
+   */
+  constructor(binary: string, serverUrl: string, private answer: ElicitAnswer = 'accept', env: Record<string, string> = {}) {
+    this.proc = spawn(binary, ['--server', serverUrl, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
     this.proc.stdout.setEncoding('utf-8');
     this.proc.stdout.on('data', (chunk: string) => this.onData(chunk));
     this.proc.stderr.setEncoding('utf-8');
