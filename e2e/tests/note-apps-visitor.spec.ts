@@ -490,4 +490,39 @@ test.describe('the health report', () => {
     expect(report.a11y.length).toBeGreaterThan(0);
     for (const f of report.a11y) expect(String(f.rule).length).toBeLessThanOrEqual(64);
   });
+
+  test('an accessibility finding is reported once, not again with the next report', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.addInitScript(() => {
+      window.addEventListener('message', (e) => {
+        const d = e.data;
+        if (d && d.mahNoteApp === 1 && typeof d.doc === 'string') (window as any).__doc = d.doc;
+        if (d && d.mahNoteApp === 1 && d.kind === 'a11y') (window as any).__a11ySeen = true;
+      });
+    });
+    const reports: any[] = [];
+    await page.route('**/health', async (route) => {
+      reports.push(JSON.parse(route.request().postData() || '{}'));
+      await route.fulfill({ status: 204, body: '' });
+    });
+    await page.goto(app.shareUrl);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).__doc)).toBeTruthy();
+    await expect.poll(() => page.evaluate(() => (window as any).__a11ySeen)).toBe(true);
+    const forge = (data: Record<string, unknown>) => page.evaluate((d) => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: document.querySelector('iframe')!.contentWindow,
+        data: { mahNoteApp: 1, doc: (window as any).__doc, ...d },
+      }));
+    }, data);
+
+    await forge({ kind: 'a11y', findings: [{ rule: 'label', count: 3 }] });
+    await expect.poll(() => reports.length, { timeout: 15000 }).toBe(1);
+    expect(reports[0].a11y).toEqual([{ rule: 'label', count: 3 }]);
+
+    await forge({ kind: 'scriptError', class: 'TypeError', line: 7, col: 2 });
+    await expect.poll(() => reports.length, { timeout: 20000 }).toBe(2);
+    expect(reports[1].scriptErrors).toEqual([{ class: 'TypeError', line: 7, col: 2 }]);
+    expect(reports[1].a11y).toEqual([]);
+  });
 });

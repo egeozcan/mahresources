@@ -185,7 +185,9 @@
       if (!health.errors.length && !health.a11y.length && !codes.length) { return; }
       var report = { scriptErrors: health.errors.slice(0, 10), a11y: health.a11y.slice(0, 10), refused: {} };
       codes.slice(0, 10).forEach(function (c) { report.refused[c] = health.refused[c]; });
-      health.errors = []; health.seen = new Set(); health.refused = {};
+      // Everything sent is cleared: a finding left in place would go out again with the
+      // next report and inflate the owner's counter.
+      health.errors = []; health.seen = new Set(); health.a11y = []; health.refused = {};
       health.last = host.now();
       try {
         window.fetch(healthUrl, {
