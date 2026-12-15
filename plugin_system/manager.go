@@ -115,13 +115,17 @@ type PluginInfo struct {
 	Name        string
 	Version     string
 	Description string
-	Dir         string
-	Manifest    Manifest
-	Generation  uint64
+	// Label is the display name from plugin.label, or "" when the header has
+	// none (or an invalid one, which is warned about and ignored).
+	Label      string
+	Dir        string
+	Manifest   Manifest
+	Generation uint64
 }
 
 // DiscoveredPlugin holds metadata about a discovered (but not necessarily loaded) plugin.
 type DiscoveredPlugin struct {
+	Label       string
 	Name        string
 	Version     string
 	Description string
@@ -162,6 +166,17 @@ type pageEntry struct {
 	state       *lua.LState
 	fn          *lua.LFunction
 	hideSidebar bool
+
+	title       string
+	description string
+	parent      string
+	order       int
+	// menuSet records whether mah.page was given an explicit `menu`; menu is
+	// the resolved value (explicit, or true when a title was given).
+	menuSet bool
+	menu    bool
+	// seq is the shared registration sequence with mah.menu items.
+	seq uint64
 }
 
 // PageRegistration represents a plugin-contributed page.
@@ -177,6 +192,9 @@ type MenuRegistration struct {
 	Label      string
 	FullPath   string
 
+	// seq is the shared registration sequence with mah.page entries.
+	seq uint64
+
 	// state is the VM that registered this entry; see ActionRegistration.
 	state *lua.LState
 }
@@ -189,6 +207,7 @@ type PluginManager struct {
 	injections     map[string][]injectionEntry
 	pages          map[string]map[string]pageEntry // pluginName -> path -> handler
 	menuItems      []MenuRegistration
+	navSeq         uint64                             // registration sequence shared by pages and menu items; guarded by mu
 	actions        map[string][]ActionRegistration    // pluginName -> actions
 	apiEndpoints   map[string]map[string]*APIEndpoint // pluginName -> "METHOD:path" -> handler
 	blockTypes     map[string][]*PluginBlockType      // pluginName -> block types
@@ -690,8 +709,12 @@ type pluginHeader struct {
 	Name        string
 	Version     string
 	Description string
-	Manifest    Manifest
-	Settings    []SettingDefinition
+	Label       string
+	// labelWarning is set when plugin.label was present but unusable. The
+	// loader logs it once; discovery stays quiet.
+	labelWarning string
+	Manifest     Manifest
+	Settings     []SettingDefinition
 }
 
 // readPluginHeader executes a plugin.lua's top-level code in a throwaway VM
@@ -772,6 +795,11 @@ func readPluginIdentity(L *lua.LState) (pluginHeader, error) {
 	if v := tbl.RawGetString("description"); v != lua.LNil {
 		h.Description = v.String()
 	}
+	if v := tbl.RawGetString("label"); v != lua.LNil {
+		label, msg := validPluginLabel(v)
+		h.Label = label
+		h.labelWarning = msg
+	}
 	if strings.TrimSpace(h.Name) == "" {
 		return pluginHeader{}, fmt.Errorf("plugin.lua must define plugin.name")
 	}
@@ -810,6 +838,7 @@ func (pm *PluginManager) discoverPlugin(pluginDir, scriptPath string) (Discovere
 		return DiscoveredPlugin{}, err
 	}
 	return DiscoveredPlugin{
+		Label:       h.Label,
 		Name:        h.Name,
 		Version:     h.Version,
 		Description: h.Description,
@@ -992,7 +1021,8 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 	// to run. Nothing may be granted on that basis.
 	live, err := readPluginIdentity(L)
 	if err != nil || !live.Manifest.Equal(header.Manifest) ||
-		live.Name != header.Name || live.Version != header.Version || live.Description != header.Description {
+		live.Name != header.Name || live.Version != header.Version || live.Description != header.Description ||
+		live.Label != header.Label {
 		abandon()
 		return fmt.Errorf("plugin.lua declares something different each time it runs; " +
 			"its name, version, description and manifest must be the same on every execution")
@@ -1016,8 +1046,12 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 	pluginName := header.Name
 	pm.registerMahModule(L, &pluginName, grants, header.Manifest.NetworkPolicy(), header.Manifest.Commands)
 
+	if header.labelWarning != "" {
+		log.Printf("[plugin] warning: %s: %s", header.Name, header.labelWarning)
+	}
 	info := PluginInfo{
 		Name:        header.Name,
+		Label:       header.Label,
 		Version:     header.Version,
 		Description: header.Description,
 		Dir:         pluginDir,
@@ -1052,6 +1086,7 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 			return pm.pluginCallError(dp.Name, "calling init()", err)
 		}
 	}
+	pm.logPageNotices(header.Name)
 
 	pm.mu.Lock()
 	if pm.closed.Load() {
@@ -1376,25 +1411,22 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 	setIf(CapPages, "page", func(L *lua.LState) int {
 		path := L.CheckString(1)
 		handler := L.CheckFunction(2)
-		hideSidebar := false
-		if L.GetTop() >= 3 && L.Get(3) != lua.LNil {
-			opts := L.CheckTable(3)
-			if value := opts.RawGetString("hide_sidebar"); value != lua.LNil {
-				flag, ok := value.(lua.LBool)
-				if !ok {
-					L.ArgError(3, "hide_sidebar must be a boolean")
-					return 0
-				}
-				hideSidebar = bool(flag)
-			}
-		}
-
 		if !validPagePath.MatchString(path) {
 			L.ArgError(1, "invalid page path: must contain only alphanumeric characters, hyphens, underscores, and slashes")
 			return 0
 		}
 
 		name := *pluginNamePtr
+		var opts pageOptions
+		if L.GetTop() >= 3 && L.Get(3) != lua.LNil {
+			var msg string
+			opts, msg = parsePageOptions(L.CheckTable(3), name, path)
+			if msg != "" {
+				L.ArgError(3, msg)
+				return 0
+			}
+		}
+
 		pm.mu.Lock()
 		if !pm.stateMayRegisterLocked(L) {
 			pm.mu.Unlock()
@@ -1403,7 +1435,21 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 		if pm.pages[name] == nil {
 			pm.pages[name] = make(map[string]pageEntry)
 		}
-		pm.pages[name][path] = pageEntry{state: mainState(L), fn: handler, hideSidebar: hideSidebar}
+		state := mainState(L)
+		// Re-registering a path replaces its metadata but keeps its place in
+		// the registration sequence, so equal-order pages do not swap.
+		seq := uint64(0)
+		if prev, ok := pm.pages[name][path]; ok && prev.state == state {
+			seq = prev.seq
+		} else {
+			pm.navSeq++
+			seq = pm.navSeq
+		}
+		pm.pages[name][path] = pageEntry{
+			state: state, fn: handler, hideSidebar: opts.hideSidebar,
+			title: opts.title, description: opts.description, parent: opts.parent,
+			order: opts.order, menuSet: opts.menuSet, menu: opts.menu, seq: seq,
+		}
 		pm.mu.Unlock()
 		return 0
 	})
@@ -1425,10 +1471,12 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 			pm.mu.Unlock()
 			return 0
 		}
+		pm.navSeq++
 		pm.menuItems = append(pm.menuItems, MenuRegistration{
 			PluginName: name,
 			Label:      label,
 			FullPath:   fullPath,
+			seq:        pm.navSeq,
 			state:      mainState(L),
 		})
 		pm.mu.Unlock()
