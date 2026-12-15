@@ -539,7 +539,7 @@ func TestShareApp_AppNoteShowsOnlyItsApps(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	body := w.Body.String()
 	assert.Contains(t, body, "App only note")
-	assert.Contains(t, body, `<iframe class="note-app-frame" title="Poll" sandbox="allow-scripts allow-forms" src="/s/`+f.token+`/app/`)
+	assert.Contains(t, body, `<iframe class="note-app-frame" title="Poll" sandbox="allow-scripts allow-forms" data-src="/s/`+f.token+`/app/`)
 	for _, s := range secrets {
 		assert.NotContains(t, body, s)
 	}

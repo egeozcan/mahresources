@@ -172,15 +172,39 @@ test.describe('refusals are shown by the host', () => {
 });
 
 test.describe('the host chrome', () => {
-  test('a frame that finished loading before the host script ran still reaches ready', async ({ page, appServer }) => {
+  test('the frame does not start until the host script has attached, and then reaches ready', async ({ page, appServer }) => {
+    // The frame carries data-src and the host starts it after wiring its load listener,
+    // so a slow host script can never leave the app running with nobody counting its loads.
     const app = await rsvpApp(appServer);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
     await page.route('**/public/noteAppHost.js*', async (route) => {
-      await new Promise((r) => setTimeout(r, 1500));
+      await gate;
       await route.continue();
     });
-    await page.goto(app.shareUrl, { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-app-status]')).toHaveText('');
+    await page.goto(app.shareUrl, { waitUntil: 'commit' });
+    const frame = page.locator('iframe[title="RSVP"]');
+    await expect(frame).toBeAttached();
+    await expect(frame).toHaveAttribute('data-src', /\/app\/\d+\/frame$/);
+    await expect(frame).not.toHaveAttribute('src', /.*/);
+    release();
     await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await expect(page.locator('[data-app-status]')).toHaveText('');
+    await expect(frame).toHaveAttribute('src', /\/app\/\d+\/frame$/);
+  });
+
+  test('without JavaScript the frame never starts and the page says the app needs it', async ({ browser, appServer }) => {
+    const app = await rsvpApp(appServer);
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    try {
+      await page.goto(app.shareUrl);
+      // The line sits in <noscript>, which Playwright's text locators skip.
+      expect(await page.locator('noscript').first().evaluate((el) => el.textContent)).toContain('This app needs JavaScript.');
+      await expect(page.locator('iframe[title="RSVP"]')).not.toHaveAttribute('src', /.*/);
+    } finally {
+      await context.close();
+    }
   });
 
   test('the loading line becomes "Still loading…" at 10 s and "didn\'t start" with Reload app at 30 s', async ({ page, appServer }) => {
@@ -250,9 +274,9 @@ test.describe('the host chrome', () => {
     await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
   });
 
-  test('a frame that navigates itself after the host attached late is still stopped, not trusted again', async ({ page, appServer }) => {
-    // The frame finishes loading before the host script runs, so the host never
-    // counted that first load. Its next load is the app navigating itself.
+  test('a frame that navigates itself after a late host attach is still stopped, not trusted again', async ({ page, appServer }) => {
+    // The host attaches late and only then starts the frame, so it counts the frame's
+    // first load and treats the next one as the app navigating itself.
     const app = await rsvpApp(appServer);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -261,8 +285,9 @@ test.describe('the host chrome', () => {
       await route.continue();
     });
     await page.goto(app.shareUrl, { waitUntil: 'commit' });
-    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await expect(page.locator('iframe[title="RSVP"]')).not.toHaveAttribute('src', /.*/);
     release();
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
     await expect(page.locator('[data-app-status]')).toHaveText('');
     await appFrame(page).evaluate(() => { setTimeout(() => location.reload(), 0); });
     await expect(page.locator('.note-app-stopped')).toHaveText('This app tried to open another page and was stopped. Reload to start it again.');
