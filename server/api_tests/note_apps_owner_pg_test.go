@@ -54,3 +54,23 @@ func TestNoteAppOwnerPG_ProblemTexts(t *testing.T) {
 func pgOwnerSetup(t *testing.T, mutate func(*application_context.MahresourcesConfig)) *TestContext {
 	return setupPostgresTestEnvWith(t, mutate, nil)
 }
+
+func TestNoteAppEdgePG_ShareNoteKeepsTheSharer(t *testing.T) {
+	onPostgres(t, TestNoteAppEdge_ShareNoteOnASharedNoteKeepsTheSharer)
+}
+func TestNoteAppEdgePG_RotateByAnotherAccount(t *testing.T) {
+	onPostgres(t, TestNoteAppEdge_RotateByAnotherAccountNeedsANewApproval)
+}
+func TestNoteAppEdgePG_BlocksDoNotMove(t *testing.T) { onPostgres(t, TestNoteAppEdge_BlocksDoNotMove) }
+func TestNoteAppEdgePG_ScopedSharer(t *testing.T) {
+	onPostgresVisitor(t, TestNoteAppEdge_ScopedSharerCanShareAnAppNote)
+}
+func TestNoteAppEdgePG_QueryDrift(t *testing.T) {
+	onPostgresVisitor(t, TestNoteAppEdge_QueryDriftIsUnavailableAndShownInThePanel)
+}
+func TestNoteAppEdgePG_OwnerEdits(t *testing.T) {
+	onPostgresVisitor(t, TestNoteAppEdge_OwnerEditsAndDeletesShowInList)
+}
+func TestNoteAppEdgePG_ConcurrentPuts(t *testing.T) {
+	onPostgres(t, TestNoteAppEdge_ConcurrentPutsWithTheSameVersionsOnlyOneWins)
+}

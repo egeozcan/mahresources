@@ -2702,6 +2702,11 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	if err != nil {
 		return err
 	}
+	if s.ctx.releaseBlocks != nil {
+		if err := s.ctx.releaseBlocks(tx, existing.ID); err != nil {
+			return fmt.Errorf("release existing blocks: %w", err)
+		}
+	}
 	if err := tx.Where("note_id = ?", existing.ID).Delete(&models.NoteBlock{}).Error; err != nil {
 		return fmt.Errorf("delete existing blocks: %w", err)
 	}

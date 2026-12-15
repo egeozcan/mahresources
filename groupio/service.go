@@ -85,6 +85,10 @@ type Deps struct {
 	DB       *gorm.DB         // carries transaction membership, subtree scope, and actor
 	Scope    ScopeResolver    // the principal-derived bits the handle cannot carry
 	Carriers CarrierAuthority // the principal's role, for carrier payload on import
+	// ReleaseBlocks, when set, is called inside the import's transaction just
+	// before a replace deletes a note's blocks, so whatever other tables hang off
+	// those blocks (a note app's grants and published code) goes with them.
+	ReleaseBlocks func(tx *gorm.DB, noteID uint) error
 }
 
 // opCtx binds the immutable Service to one call's Deps. It exists for exactly
@@ -95,12 +99,14 @@ type opCtx struct {
 	db       *gorm.DB
 	scope    ScopeResolver
 	carriers CarrierAuthority
+	// releaseBlocks is Deps.ReleaseBlocks.
+	releaseBlocks func(tx *gorm.DB, noteID uint) error
 }
 
 // op builds the per-call binding. Scope must be non-nil; the export planner and
 // the import applier both consult it.
 func (s *Service) op(d Deps) *opCtx {
-	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers}
+	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers, releaseBlocks: d.ReleaseBlocks}
 }
 
 // --- Public entry points ---

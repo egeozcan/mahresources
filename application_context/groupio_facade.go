@@ -82,7 +82,8 @@ func (g groupioCarriers) ValidateTemplateCarrier(carrierType string, snap models
 // Service that had captured db at construction would silently run outside the
 // transaction and outside the subtree. See groupio's package comment.
 func (ctx *MahresourcesContext) groupioDeps() groupio.Deps {
-	return groupio.Deps{DB: ctx.db, Scope: groupioScope{ctx: ctx}, Carriers: groupioCarriers{ctx: ctx}}
+	return groupio.Deps{DB: ctx.db, Scope: groupioScope{ctx: ctx}, Carriers: groupioCarriers{ctx: ctx},
+		ReleaseBlocks: ctx.deleteNoteAppBlockRows}
 }
 
 // EstimateExport walks the requested scope and returns counts without

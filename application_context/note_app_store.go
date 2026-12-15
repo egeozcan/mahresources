@@ -571,6 +571,22 @@ func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uin
 	if err := db.Where("note_id = ?", noteID).Delete(&models.AppEntry{}).Error; err != nil {
 		return err
 	}
+	return ctx.deleteNoteAppBlockRows(db, noteID)
+}
+
+// deleteNoteAppBlockRows removes the note-app rows that hang off the note's app
+// blocks (grants, published code, pause, health, checks and their entry rows),
+// for a path that deletes the blocks without deleting the note: a replace import
+// does. The entry notes stay.
+func (ctx *MahresourcesContext) deleteNoteAppBlockRows(db *gorm.DB, noteID uint) error {
+	if ctx.noteAppTables == nil || !ctx.noteAppTables.Load() {
+		if !db.Migrator().HasTable(&models.AppEntry{}) {
+			return nil
+		}
+		if ctx.noteAppTables != nil {
+			ctx.noteAppTables.Store(true)
+		}
+	}
 	var blockIDs []uint
 	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Pluck("id", &blockIDs).Error; err != nil {
 		return err
