@@ -176,6 +176,22 @@ test.describe('the host chrome', () => {
     await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
   });
 
+  test('Reload app hands focus to the status line, not to a button that just went away', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.clock.install();
+    await page.route('**/app/*/frame', (route) => route.abort());
+    await page.goto(app.shareUrl);
+    await page.clock.fastForward(30500);
+    const reload = page.getByRole('button', { name: 'Reload app' });
+    await expect(reload).toBeVisible();
+    await page.unroute('**/app/*/frame');
+    await reload.focus();
+    await expect(reload).toBeFocused();
+    await reload.press('Enter');
+    await expect(page.locator('[data-app-status]')).toBeFocused();
+    await expect(reload).toBeHidden();
+  });
+
   test('a frame that navigates itself is replaced by a notice', async ({ page, appServer }) => {
     const app = await rsvpApp(appServer, `<p>going away</p><script>window.addEventListener('load', function () { setTimeout(function () { location.reload(); }, 100); });</script>`);
     await page.goto(app.shareUrl);

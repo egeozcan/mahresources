@@ -123,6 +123,9 @@
     }
 
     function rebuild() {
+      // The button hides while the app restarts; focus on a hidden control is lost,
+      // so it moves to the status line, which then announces "Loading app…".
+      var hadFocus = !!reloadBtn && doc.activeElement === reloadBtn;
       var fresh = (stoppedNotice ? null : iframe.cloneNode(false));
       if (stoppedNotice) {
         fresh = iframeTemplate.cloneNode(false);
@@ -137,6 +140,10 @@
       docId = null;
       wireIframe();
       startTimers();
+      if (hadFocus && statusEl) {
+        statusEl.setAttribute('tabindex', '-1');
+        statusEl.focus();
+      }
     }
     var iframeTemplate = iframe.cloneNode(false);
 
