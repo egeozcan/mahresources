@@ -180,7 +180,7 @@ The header lives inside title.tpl's region. That region sits above the content g
   - **Scroll cue.** The edges carry scroll-shadow gradients, attached `local, local, scroll, scroll`, so a shadow shows only where more entries lie past the edge. Forced colors drops these backgrounds, and the native scrollbar is the cue there.
   - **Load position.** An `x-init` sets `scrollLeft` so the current entry is centred. It moves neither the window nor focus.
 - **Browser title.** "*Page title* · *Label*". The `<title>` block in pluginPage.tpl is removed.
-- **Content.** The page's HTML goes in the existing `<div data-testid="plugin-page-content">`. The docs tell authors to start their headings at h2.
+- **Content.** The handler's HTML is rendered directly in `<main>`, below the header, with no wrapper element. The docs tell authors to start their headings at h2.
 
 ### 3.4 Filter (only when the caller's own list exceeds 12 entries)
 - The server counts the entries after access filtering and renders the filter only above 12.
@@ -249,7 +249,7 @@ The header lives inside title.tpl's region. That region sits above the content g
 
 ### Templates and CSS
 - **`partials/pluginNav.tpl`** holds the description and the strip. title.tpl includes it.
-- **`pluginPage.tpl`** renders one of three states: content, home or not-found.
+- **`pluginPage.tpl`** renders one of four states: not-found, home, plugin error or content.
 - **`pluginDirectory.tpl`** is new.
 - **`menu.tpl`** changes as described in 3.1, 3.2 and 3.4. The filter's Alpine logic is a small `pluginNavFilter` `Alpine.data` in `src/components/`, registered in main.js.
 - **CSS.**
