@@ -241,6 +241,44 @@ func runNoteAppBlockCapIsAtomic(t *testing.T, newCtx naNewCtx) {
 	require.EqualValues(t, AppMaxBlocksPerNote, n, "the cap holds under concurrent creates")
 }
 
+// The sharer a rotation compares with is the one read inside its transaction.
+// An approval that takes the share over changes the sharer without changing the
+// token, so a sharer read before the transaction can be the previous one: the
+// rotation would then treat the caller as a new sharer, ask for a person it did
+// not need, and withdraw approvals that were still good.
+func runNoteAppOwnerRotateReadsTheSharerInTheTransaction(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	ctx.Config.AuthEnabled = true
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	acting := accountPrincipal(t, ctx, "rot-a", models.RoleAdmin, nil)
+	other := accountPrincipal(t, ctx, "rot-b", models.RoleAdmin, nil)
+	setSharer := func(id uint) {
+		require.NoError(t, ctx.db.Model(&models.Note{}).Where("id = ?", f.note.ID).Update("share_created_by_user_id", id).Error)
+	}
+	require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Where("block_id = ?", f.block.ID).Update("approved_by_user_id", acting.UserID).Error)
+	setSharer(other.UserID)
+
+	// Between the rotation's first read and its transaction the acting account
+	// takes the share over (an approval with share).
+	noteAppTestFail = func(p string) error {
+		if p == "rotate:before-tx" {
+			setSharer(acting.UserID)
+		}
+		return nil
+	}
+	t.Cleanup(func() { noteAppTestFail = nil })
+
+	res, e := ctx.WithPrincipal(acting).RotateNoteShare(context.Background(), f.note.ID)
+	require.Nil(t, e, "the caller is already the sharer: nothing is taken over, so no person is needed")
+	require.NotEmpty(t, res.ShareToken)
+	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State, "its own approval stays")
+}
+
+func TestNoteAppOwner_RotateReadsTheSharerInTheTransaction(t *testing.T) {
+	runNoteAppOwnerRotateReadsTheSharerInTheTransaction(t, newNoteAppWALContext)
+}
+
 func TestNoteAppOwner_BlockCapIsAtomic(t *testing.T) {
 	runNoteAppBlockCapIsAtomic(t, newNoteAppWALContext)
 }

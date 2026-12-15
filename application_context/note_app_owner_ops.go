@@ -779,32 +779,50 @@ func (ctx *MahresourcesContext) RotateNoteShare(reqCtx context.Context, noteID u
 		return nil, e
 	}
 	var note models.Note
-	if err := ctx.unscopedDB().Select("id, name, share_token, share_created_by_user_id").Where("id = ?", noteID).Take(&note).Error; err != nil {
+	if err := ctx.unscopedDB().Select("id, name, share_token").Where("id = ?", noteID).Take(&note).Error; err != nil {
 		return nil, ownerNotFound()
 	}
 	if note.ShareToken == nil {
 		return nil, ownerErr(http.StatusConflict, "this note is not shared", "")
 	}
-	// Rotating by an account that is not the sharer makes it the sharer, which
-	// turns on the enabled grants it approved: that needs a person.
-	if now := ctx.noteAppActingUser(); ctx.AuthEnabled() && now != nil && !sameUintPtr(note.ShareCreatedByUserId, now) {
-		blockID, err := FirstEnabledNoteAppGrantBlock(ctx.unscopedDB(), noteID, now)
-		if err != nil {
-			return nil, ownerInternal(err)
-		}
-		if blockID != 0 {
-			if e := ctx.requireHumanToShare(reqCtx, noteID, blockID, "replacing the share link"); e != nil {
-				return nil, e
-			}
-		}
+	if err := noteAppFailAt("rotate:before-tx"); err != nil {
+		return nil, ownerInternal(err)
 	}
 	token := auth.GenerateShareToken()
 	var lost bool
+	var refusal *NoteAppOwnerError
 	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
-		res := tx.unscopedDB().Model(&models.Note{}).Where("id = ? AND share_token = ?", noteID, *note.ShareToken).Updates(map[string]any{
+		db := tx.unscopedDB()
+		// The sharer is read under the note's row lock, in the transaction that
+		// replaces it: an approval that takes the share over changes it without
+		// changing the token, so a read made earlier can be the previous sharer.
+		if err := LockNoteRow(db, noteID); err != nil {
+			return err
+		}
+		var cur models.Note
+		if err := db.Select("id, share_token, share_created_by_user_id").Where("id = ?", noteID).Take(&cur).Error; err != nil {
+			return err
+		}
+		now := sharerID(tx.principal)
+		takeover := tx.AuthEnabled() && !sameUintPtr(cur.ShareCreatedByUserId, now)
+		// Rotating by an account that is not the sharer makes it the sharer,
+		// which turns on the enabled grants it approved: that needs a person.
+		if acting := tx.noteAppActingUser(); takeover && acting != nil {
+			blockID, err := FirstEnabledNoteAppGrantBlock(db, noteID, acting)
+			if err != nil {
+				return err
+			}
+			if blockID != 0 {
+				if e := tx.requireHumanToShare(reqCtx, noteID, blockID, "replacing the share link"); e != nil {
+					refusal = e
+					return errNoteAppRefusal
+				}
+			}
+		}
+		res := db.Model(&models.Note{}).Where("id = ? AND share_token = ?", noteID, *note.ShareToken).Updates(map[string]any{
 			"share_token":              token,
 			"share_created_at":         time.Now(),
-			"share_created_by_user_id": sharerID(tx.principal),
+			"share_created_by_user_id": now,
 		})
 		if res.Error != nil {
 			return res.Error
@@ -815,11 +833,14 @@ func (ctx *MahresourcesContext) RotateNoteShare(reqCtx context.Context, noteID u
 		}
 		// A new sharer withdraws the previous sharer's approvals, the way
 		// stopping sharing does.
-		if now := sharerID(tx.principal); tx.AuthEnabled() && !sameUintPtr(note.ShareCreatedByUserId, now) {
-			return ResetNoteAppGrantsNotApprovedBy(tx.unscopedDB(), noteID, now)
+		if takeover {
+			return ResetNoteAppGrantsNotApprovedBy(db, noteID, now)
 		}
 		return nil
 	})
+	if refusal != nil {
+		return nil, refusal
+	}
 	if lost {
 		return nil, ownerStale("the share link changed while rotating; read the note again")
 	}
