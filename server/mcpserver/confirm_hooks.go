@@ -327,7 +327,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	}
 
 	if share && view.ApprovingTakesOverShare {
-		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, and every other enabled grant on this note that you did not approve here goes back to pending.", view.SharerName))
+		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, and every enabled grant on this note that was not approved by you goes back to pending.", view.SharerName))
 	} else if view.ApprovingTakesOverShare {
 		head = append(head, fmt.Sprintf("The note is shared by %s, so these approvals only go live under your own share. Call again with share set to true to take it over.", view.SharerName))
 	}
@@ -335,13 +335,19 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 		head = append(head, c.sharingSentence(view))
 		// Sharing a note that is not shared yet also exposes the grants that
 		// are already live, in this block or another app block of the note.
-		if !view.Shared {
+		// Taking the share over from another sharer does the same for the grants
+		// this person approved earlier, which stayed inert under the old sharer.
+		if !view.Shared || view.ApprovingTakesOverShare {
 			live, err := c.liveGrantLines(strconv.FormatUint(uint64(view.NoteID), 10), view, chosen)
 			if err != nil {
 				return "", err
 			}
 			if len(live) > 0 {
-				head = append(head, "Sharing also makes these app grants live:")
+				lead := "Sharing also makes these app grants live:"
+				if view.Shared {
+					lead = "Taking over the share also makes these app grants live:"
+				}
+				head = append(head, lead)
 				head = append(head, live...)
 			}
 		}
@@ -815,18 +821,22 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 		fmt.Sprintf("Note #%s %s", noteID, c.nameOf("getNote", noteID)),
 	}
 	// Rotating makes the caller the sharer, which matters when the note has an
-	// app whose visitors act as the sharer.
-	if blocks, err := c.noteBlocks(noteID); err == nil {
-		for _, b := range blocks {
-			if b.Type != "app" {
-				continue
-			}
-			view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10))
-			if err == nil && view.ApprovingTakesOverShare {
-				head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s), and every enabled grant on this note that you did not approve goes back to pending.", view.SharerName))
-			}
+	// app whose visitors act as the sharer. The sharer is the note's, so the
+	// first app block that can be read says it.
+	for _, view := range c.appBlocksOf(noteID) {
+		if !view.ApprovingTakesOverShare {
 			break
 		}
+		head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s), and every enabled grant on this note that was not approved by you goes back to pending.", view.SharerName))
+		live, err := c.liveGrantLines(noteID, nil, nil)
+		if err != nil {
+			return "", err
+		}
+		if len(live) > 0 {
+			head = append(head, "Rotating also makes these app grants live:")
+			head = append(head, live...)
+		}
+		break
 	}
 	return assembleMessage(head, nil), nil
 }

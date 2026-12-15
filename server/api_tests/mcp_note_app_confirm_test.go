@@ -870,3 +870,50 @@ func TestMCPNoteAppConfirm_StrippingPrivateFieldsNeedsAConfirmation(t *testing.T
 	assert.NotContains(t, entryMeta(), "ann@example.com")
 	assert.Contains(t, entryMeta(), "Ann")
 }
+
+// A takeover (approving with share, or rotating, as someone other than the
+// sharer) makes the grants the acting person approved earlier live in every app
+// block of the note. The confirmation lists them and says which grants go back
+// to pending.
+func TestMCPNoteAppConfirm_TakeoverAndRotateListGrantsThatGoLive(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	admin, err := ce.env.tc.AppCtx.GetUserByUsername("admin")
+	require.NoError(t, err)
+	editor, err := ce.env.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "takeover-editor", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	raw, _, err := ce.env.tc.AppCtx.CreateApiToken(editor.ID, "t", nil)
+	require.NoError(t, err)
+	editorBearer := "Bearer " + raw
+
+	// The editor approves block A's grant without sharing; the note is then
+	// shared by the admin, so that grant is inert until the editor is the sharer.
+	accepting := ce.env.connect(t, clientOpts{bearer: editorBearer, answer: accept})
+	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
+	require.False(t, res.IsError, resultText(res))
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["brief"].(string)
+	require.NoError(t, ce.env.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).
+		Updates(map[string]any{"share_token": strings.Repeat("s", 32), "share_created_by_user_id": admin.ID}).Error)
+
+	// A second app block, in which the editor approves nothing: taking the share
+	// over from there still turns block A's grant on.
+	second := ce.oe.createAppOn(app.noteID)
+	w := ce.oe.req(ownerBearer, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", second), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	secondHash := decodeOwnerJSON(t, w)["draftContentHash"].(string)
+
+	var seen []string
+	declining := ce.env.connect(t, clientOpts{bearer: editorBearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{
+		"blockId": second, "contentHash": secondHash, "grants": []any{}, "share": true}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Taking over the share also makes these app grants live:\n- "+first, seen[0])
+	assert.Contains(t, seen[0], "goes back to pending", seen[0])
+	assert.NotContains(t, seen[0], "that you did not approve here", seen[0])
+
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "rotateNoteShare", "arguments": map[string]any{"noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Rotating also makes you the sharer", seen[0])
+	assert.Contains(t, seen[0], "Rotating also makes these app grants live:\n- "+first, seen[0])
+}
