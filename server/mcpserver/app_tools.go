@@ -385,14 +385,14 @@ func approveSteps(canHere bool, blockID any, hash string, pending []grantPair, a
 
 func decorateCreate(c *caller, req *mcp.CallToolRequest, _ map[string]any, m map[string]any) {
 	approveURL := c.setApproveURL(m)
-	canHere := canConfirm(req)
+	canHere := c.canApproveHere(req)
 	m["canApproveHere"] = canHere
 	hash, _ := m["contentHash"].(string)
 	m["nextSteps"] = lintSteps(m, approveSteps(canHere, m["blockId"], hash, pairsOf(m["grants"]), approveURL))
 }
 
 func decorateUpdate(c *caller, req *mcp.CallToolRequest, _ map[string]any, m map[string]any) {
-	canHere := canConfirm(req)
+	canHere := c.canApproveHere(req)
 	m["canApproveHere"] = canHere
 	steps := []string{"This changed the draft only: visitors keep running the published version. To publish this draft, call get_app for the grants' current {id, version} pairs, then approve_app_grants with contentHash " +
 		fmt.Sprintf("%q", m["contentHash"]) + " and the grants to keep live."}
@@ -417,7 +417,7 @@ func lintSteps(m map[string]any, steps []string) []string {
 }
 
 func decorateProposeGrants(c *caller, req *mcp.CallToolRequest, args map[string]any, m map[string]any) {
-	canHere := canConfirm(req)
+	canHere := c.canApproveHere(req)
 	m["canApproveHere"] = canHere
 	var steps []string
 	if off, _ := m["takenOffline"].([]any); len(off) > 0 {
@@ -487,7 +487,7 @@ func decorateShareResult(c *caller, _ *mcp.CallToolRequest, _ map[string]any, m 
 }
 
 func decorateGet(c *caller, req *mcp.CallToolRequest, _ map[string]any, m map[string]any) {
-	canHere := canConfirm(req)
+	canHere := c.canApproveHere(req)
 	m["canApproveHere"] = canHere
 	rel, _ := m["approveUrl"].(string)
 	approveURL := c.setApproveURL(m)
@@ -618,4 +618,15 @@ func noteAppHTTPError(resp *Response) *mcp.CallToolResult {
 		b.WriteString("\nCall get_app to read the current state, review what changed, and try again with the current values.")
 	}
 	return toolError(clip(b.String(), 8000))
+}
+
+// canApproveHere reports whether this client can finish an approval itself: it
+// can show a confirmation, and the note-app strict mode is off (strict mode
+// refuses approve_app_grants and resume before asking, whatever the client can
+// show).
+func (c *caller) canApproveHere(req *mcp.CallToolRequest) bool {
+	if bo := c.h.opts.BrowserApprovalOnly; bo != nil && bo() {
+		return false
+	}
+	return canConfirm(req)
 }
