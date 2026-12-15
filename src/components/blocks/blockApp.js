@@ -138,7 +138,7 @@ export function blockApp(blockSource, cfg) {
             if (!this.cfg.canEdit) return;
             this._ready = this.reload(true).then(() => {
                 // Not awaited: openApprove waits for _ready, which is this very chain.
-                if (this.view && this.isDeepLink()) this.openApprove({ names: null });
+                if (this.view && this.isDeepLink()) this.openApprove({ names: null, fromLink: true });
             });
         },
 
@@ -880,7 +880,7 @@ export function blockApp(blockSource, cfg) {
             return '';
         },
 
-        async openApprove({ names = null, opener = null } = {}) {
+        async openApprove({ names = null, opener = null, fromLink = false } = {}) {
             await this._ready;
             await this.reload(false, true);
             const a = this.approve;
@@ -888,7 +888,9 @@ export function blockApp(blockSource, cfg) {
             a.error = '';
             a.findings = null;
             a.ack = false;
-            a.share = false;
+            // The approve link is what an agent hands over after proposing an app, and
+            // approving is meant to make it live: an unshared note arrives ticked.
+            a.share = fromLink && !this.view.shared;
             a.samples = {};
             const selected = {};
             // Publishing new code leaves every grant approved for the old code waiting,

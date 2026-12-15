@@ -151,6 +151,32 @@ test.describe('Exposure panel: approving', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });
+
+  test('the approveUrl deep link on an unshared note ticks Also share, so one click publishes and shares', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const before = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    expect(before.shared).toBe(false);
+
+    await page.goto(before.approveUrl);
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: /Also share this note publicly/ })).toBeChecked();
+    await dialog.getByTestId('app-approve-confirm').click();
+    await expect(dialog).toBeHidden();
+
+    const after = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    expect(after.shared).toBe(true);
+    expect(after.shareUrl).toBeTruthy();
+  });
+
+  test('the normal Approve button leaves Also share unticked', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+    await panel(page).getByRole('button', { name: 'Approve Party RSVPs' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: /Also share this note publicly/ })).not.toBeChecked();
+  });
 });
 
 test.describe('Exposure panel: narrowing and controls', () => {
