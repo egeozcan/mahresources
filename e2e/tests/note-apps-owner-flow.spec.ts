@@ -77,6 +77,8 @@ test('the owner reviews, narrows and revokes a grant, then still finds what visi
   await row(page).getByRole('checkbox', { name: /Write-only: diet/ }).check();
   await expect(page.getByTestId('app-message')).toContainText("'diet' is now write-only");
   await row(page).getByRole('checkbox', { name: 'list' }).uncheck();
+  // The save has answered in the browser (the controls are busy until then), not only on the server.
+  await expect(page.getByTestId('app-message')).toContainText('Visitors can no longer list');
   await expect(row(page).getByTestId('app-grant-state')).toHaveText('Enabled');
   const refusedList = await visitorCall(appServer, app, 'list', {});
   expect(refusedList.status()).toBe(403);
