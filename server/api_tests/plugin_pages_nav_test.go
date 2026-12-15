@@ -193,9 +193,9 @@ func TestPluginPages_AccessAndStatusTable(t *testing.T) {
 			t.Errorf("%s /plugins/ = %d Location=%q", who, code, hdr.Get("Location"))
 		}
 	}
-	// Only the read is exempt: a confined caller's write to /plugins/ still
+	// Only the GET is exempt: any other method a confined caller sends to /plugins/ still
 	// meets the plugin gate.
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+	for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete} {
 		rr := doReq(tc, method, "/plugins/", map[string]string{"Authorization": confined, "Accept": "application/json"}, nil, nil)
 		if rr.Code != http.StatusForbidden {
 			t.Errorf("confined %s /plugins/ = %d, want 403", method, rr.Code)
@@ -314,5 +314,70 @@ func TestPluginPages_RoutingRegressions(t *testing.T) {
 	}
 	if n := dividers(); n != 1 {
 		t.Errorf("dividers without groups = %d, want 1", n)
+	}
+}
+
+var htmlIDRe = regexp.MustCompile(` id="([^"]+)"`)
+
+// Group heading ids stay unique whatever the plugin names: "foo-mobile"'s
+// desktop heading must not take "foo"'s mobile id, and a plugin named
+// "filter" must not take the filter field's id.
+func TestPluginNavIdsAreUniqueAcrossPluginNames(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeNavPlugin, "foo", "foo-mobile", "filter")
+	admin := roleBearer(t, tc, models.RoleAdmin)
+	_, body, _ := navGet(tc, "/notes", admin, "text/html")
+	seen := map[string]int{}
+	for _, m := range htmlIDRe.FindAllStringSubmatch(body, -1) {
+		seen[m[1]]++
+	}
+	for id, n := range seen {
+		if n > 1 {
+			t.Errorf("id %q appears %d times", id, n)
+		}
+	}
+	for _, id := range []string{"plugin-nav-filter", "plugin-nav-filter-mobile"} {
+		if seen[id] != 0 {
+			t.Errorf("a plugin group heading took the filter field's id %q", id)
+		}
+	}
+	if !strings.Contains(body, "foo-mobile Label") || !strings.Contains(body, "filter Label") {
+		t.Fatal("the plugin groups did not render")
+	}
+}
+
+const hostileNavText = `"><img src=x onerror=alert(1)>'`
+
+func writeHostilePlugin(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, name), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lua := fmt.Sprintf(`
+plugin = { name = %q, version = "1.0", description = %q, label = %q }
+
+function init()
+    mah.page("one", function(ctx) return "<p>one</p>" end, { title = %q, description = %q })
+    mah.page("two", function(ctx) return "<p>two</p>" end, { title = "Two" })
+    mah.menu(%q, "three")
+end
+`, name, hostileNavText, hostileNavText, hostileNavText, hostileNavText, hostileNavText)
+	if err := os.WriteFile(filepath.Join(root, name, "plugin.lua"), []byte(lua), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plugin's label, titles, descriptions and menu labels reach every nav
+// surface escaped: text nodes, data-filter-text and aria-label attributes.
+func TestPluginNavEscapesPluginStrings(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeHostilePlugin, "hostile")
+	admin := roleBearer(t, tc, models.RoleAdmin)
+	for _, p := range []string{"/notes", "/plugins", "/plugins/hostile", "/plugins/hostile/one", "/plugins/hostile/nope"} {
+		_, body, _ := navGet(tc, p, admin, "text/html")
+		if strings.Contains(body, "<img src=x") {
+			t.Errorf("%s renders an unescaped plugin string", p)
+		}
+		if !strings.Contains(body, "&lt;img src=x onerror=alert(1)&gt;") {
+			t.Errorf("%s does not show the plugin string at all", p)
+		}
 	}
 }

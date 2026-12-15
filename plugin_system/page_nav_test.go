@@ -810,3 +810,27 @@ func TestBlankMenuLabelFallsBackToDerivedTitle(t *testing.T) {
 		t.Errorf("resolved title = %q (ok=%v), want %q", res.Title, ok, "Weekly report")
 	}
 }
+
+// A mah.menu link to "docs" on a plugin with generated documentation is the
+// Documentation entry, not a second one: it takes the link's label and
+// position.
+func TestMenuLinkToGeneratedDocsIsOneEntry(t *testing.T) {
+	dir := t.TempDir()
+	pm := navPlugin(t, dir, "menudox", "", `
+mah.menu("Handbook", "docs")
+mah.page("one", `+pageFn+`, {title="One"})
+mah.doc({ name = "guide", label = "The guide", description = "Docs." })
+`)
+	nav := enableNav(t, pm, "menudox")
+	if !nav.HasDocs || len(nav.Entries) != 2 {
+		t.Fatalf("nav = %+v, want two entries", nav)
+	}
+	d := nav.Entries[0]
+	if !d.IsDocs || d.Title != "Handbook" || d.URL != "/plugins/menudox/docs" || nav.Entries[1].Path != "one" {
+		t.Fatalf("entries = %+v, want the docs entry first, labelled Handbook", nav.Entries)
+	}
+	res, ok := pm.ResolvePluginPage("menudox", "docs")
+	if !ok || res.Kind != PageKindDocs || res.Current != 0 || res.Title != "Handbook" {
+		t.Fatalf("docs: %+v ok=%v", res, ok)
+	}
+}

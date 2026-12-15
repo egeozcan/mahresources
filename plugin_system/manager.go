@@ -1025,7 +1025,7 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 		live.Label != header.Label {
 		abandon()
 		return fmt.Errorf("plugin.lua declares something different each time it runs; " +
-			"its name, version, description and manifest must be the same on every execution")
+			"its name, label, version, description and manifest must be the same on every execution")
 	}
 
 	// Consent is checked here, against header.Manifest — the load-time

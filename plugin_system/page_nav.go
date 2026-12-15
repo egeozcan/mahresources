@@ -208,7 +208,18 @@ func (pm *PluginManager) navLocked(info PluginInfo) PluginNav {
 
 	if !pageExists(pages, "docs") && pm.hasGeneratedDocsLocked(name) {
 		nav.HasDocs = true
-		entries = append(entries, NavEntry{Title: "Documentation", URL: "/plugins/" + name + "/docs", Path: "docs", IsDocs: true})
+		// A mah.menu link to "docs" is the Documentation entry: it keeps the
+		// link's label and position instead of adding a second entry.
+		linked := false
+		for i := range entries {
+			if entries[i].Path == "docs" {
+				entries[i].IsDocs = true
+				linked = true
+			}
+		}
+		if !linked {
+			entries = append(entries, NavEntry{Title: "Documentation", URL: "/plugins/" + name + "/docs", Path: "docs", IsDocs: true})
+		}
 	}
 	nav.Entries = entries
 	return nav
@@ -341,6 +352,9 @@ func (pm *PluginManager) ResolvePluginPage(name, path string) (ResolvedPage, boo
 		res.Kind = PageKindDocs
 		res.Title = "Documentation"
 		res.Current = docsIndex()
+		if res.Current >= 0 {
+			res.Title = nav.Entries[res.Current].Title
+		}
 		return res, true
 	}
 	if strings.HasPrefix(path, "docs/") {

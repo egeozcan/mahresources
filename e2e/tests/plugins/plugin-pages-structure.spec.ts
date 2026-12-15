@@ -128,8 +128,8 @@ test.describe('Plugins dropdown', () => {
       return [...seen.entries()].filter(([, n]) => n > 1).map(([id]) => id);
     });
     expect(duplicates).toEqual([]);
-    await expect(page.locator('#plugin-nav-test-pages-mobile')).toHaveCount(1);
-    await expect(page.locator('#plugin-nav-test-pages')).toHaveCount(1);
+    await expect(page.locator('#plugin-nav-mobile-group-test-pages')).toHaveCount(1);
+    await expect(page.locator('#plugin-nav-group-test-pages')).toHaveCount(1);
   });
 
   test('aria snapshot of the open dropdown group', async ({ page }) => {
