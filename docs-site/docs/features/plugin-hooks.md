@@ -466,7 +466,7 @@ The host renders the page's title as the h1, so the HTML a handler returns shoul
 
 ### Not found
 
-A path that is not a page of an enabled plugin returns HTTP 404 inside the normal page layout, with the h1 "Page not found". For a plugin that exists, the page names the missing path and lists the plugin's entries; at the home path of a plugin that has no home, it says the plugin has no home page. For an unknown or disabled plugin it links to `/plugins`. A JSON request (an `Accept: application/json` header) gets the same status with `pluginError: "Page not found"` in the body. A page that vanishes while it is being rendered, because its plugin was disabled or reloaded at that moment, gets the same 404. An error raised by a page handler is different: it keeps HTTP 200 and shows a red "Plugin Error" box inside the layout.
+A path that is not a page of an enabled plugin returns HTTP 404 inside the normal page layout, with the h1 "Page not found". For a plugin that exists, the page names the missing path and lists the plugin's entries; at the home path of a plugin that has no home, it says the plugin has no home page. For an unknown or disabled plugin it links to `/plugins`. A JSON request (an `Accept: application/json` header) gets the same status with `pluginError: "Page not found"` in the body. A page whose plugin is disabled or reloaded after the request reached it but before its handler starts gets the same 404. An error raised by a page handler is different: it keeps HTTP 200 and shows a red "Plugin Error" box inside the layout.
 
 ### Path Validation
 

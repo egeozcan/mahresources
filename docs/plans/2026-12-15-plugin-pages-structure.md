@@ -78,7 +78,7 @@ The third argument keeps today's handling: absent or nil means defaults, a non-t
   - `menu = true` with no `title`: `page option "menu" needs a "title"`.
   - `parent` on a page that is listed through `menu = true` or through a `title` (with `menu` not given): `a listed page cannot have a "parent"`.
 - **Unknown keys** log `[plugin] warning: <plugin>: mah.page("<path>"): unknown option "<key>"` and are otherwise ignored, so existing plugins keep loading.
-- **Re-registering a path** from the same plugin load replaces the entry's metadata but **keeps its original sequence number**, so its place among equal `order` values is stable. A reload numbers its pages afresh.
+- **Re-registering a path** from the same plugin load replaces the entry's metadata but **keeps its original sequence number**, so its place among equal `order` values is stable. A reload gives its pages new sequence numbers.
 
 ### 2.2 Listed pages and context pages
 Each page resolves to exactly one of two kinds.

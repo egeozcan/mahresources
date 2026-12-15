@@ -10,7 +10,7 @@ Code: `plugin_system/page_options.go` (option validation), `plugin_system/page_n
 - `PluginNav` holds a plugin's entries (listed pages and `mah.menu` links, merged by path) ordered by `order` and then by a registration sequence shared by pages and menu items, plus the generated Documentation entry (`IsDocs`) when the plugin documents something and has not registered a `docs` page. A `mah.menu` link to `docs` is not a second entry in that case: `navLocked` marks the link itself `IsDocs` and `MenuListed`, so it keeps its label and position, is the entry the strip highlights, and stays in the dropdown.
 - `ResolvePluginPage(name, path)` answers one request from a single read-locked snapshot: the kind (page, context, index, docs, docs item or home), the title, the description, the parent entry, the nav and the current index. The provider decides everything from that one snapshot.
 - A `parent` can only name a listed entry other than Documentation (a listed page or a `mah.menu` link; `contextParent` skips `IsDocs` entries), and a listed entry has no parent, so the relation is one step deep and cannot cycle. A context page whose `parent` names no such entry falls back to the longest listed path prefix, then to none.
-- `mah.menu` and `mah.page` on the same path make one entry that keeps the lower sequence number. Re-registering a page from the same plugin load keeps its original sequence, so equal-`order` pages do not swap; a reload numbers pages afresh.
+- `mah.menu` and `mah.page` on the same path make one entry that keeps the lower sequence number. Re-registering a page from the same plugin load keeps its original sequence, so equal-`order` pages do not swap; a reload gives its pages new sequence numbers.
 
 ## Invariants
 
