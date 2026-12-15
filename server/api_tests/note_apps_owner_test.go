@@ -524,6 +524,29 @@ func TestNoteAppOwner_TenAppBlocksPerNote(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
+// The generic block route (which the block picker uses) counts toward the same
+// cap as create_app, in both directions.
+func TestNoteAppOwner_TenAppBlocksPerNoteViaTheGenericBlockRoute(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, false)
+	generic := func(i int) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"noteId":%d,"type":"app","content":{"title":"G%d","html":"<p>x</p>"}}`, app.noteID, i)
+		return e.req(ownerNoAuth, http.MethodPost, "/v1/note/block", body)
+	}
+	for i := 1; i < 10; i++ {
+		w := generic(i)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	}
+	w := generic(11)
+	assert.GreaterOrEqual(t, w.Code, 400, w.Body.String())
+	assert.Contains(t, w.Body.String(), "at most 10 app blocks")
+	w = e.req(ownerNoAuth, http.MethodPost, "/v1/note/app", fmt.Sprintf(`{"noteId":%d,"title":"A11","html":"<p>x</p>"}`, app.noteID))
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	var n int64
+	require.NoError(t, e.tc.DB.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", app.noteID, "app").Count(&n).Error)
+	assert.EqualValues(t, 10, n)
+}
+
 func TestNoteAppOwner_ActivityLogRecordsOwnerActions(t *testing.T) {
 	e := newOwnerEnv(t, false)
 	app := e.createApp(ownerNoAuth, ownerHTML, true)

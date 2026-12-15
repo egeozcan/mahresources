@@ -20,7 +20,7 @@ Note apps need the share server. Set `-share-port` as described in [Public Shari
 
 ## Grants
 
-A grant is `{name, kind, label, config}`. `name` matches `[a-z][a-z0-9_]{0,39}` and is unique in the app. `label` is what the approval dialog and the Exposure panel call it, at most 200 characters. An app has at most 20 grants, and a note has at most 10 apps (the limit is enforced when an app is created through `create_app` or the REST route, not when a block is added from the block picker).
+A grant is `{name, kind, label, config}`. `name` matches `[a-z][a-z0-9_]{0,39}` and is unique in the app. `label` is what the approval dialog and the Exposure panel call it, at most 200 characters. An app has at most 20 grants, and a note has at most 10 apps (the limit holds however the block is added: `create_app`, the REST routes, or the block picker).
 
 There are two kinds. A grant set is validated as a whole and refused as a whole, and each error names a JSON path. Keys are matched exactly: `Fields` or `PERMISSIONS` is refused as an unknown key.
 

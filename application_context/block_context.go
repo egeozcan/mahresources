@@ -90,6 +90,13 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 		if err := ctx.lintAppBlock(editor.Content, 0); err != nil {
 			return nil, err
 		}
+		var existing int64
+		if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", editor.NoteID, "app").Count(&existing).Error; err != nil {
+			return nil, err
+		}
+		if existing >= AppMaxBlocksPerNote {
+			return nil, fmt.Errorf("a note can have at most %d app blocks", AppMaxBlocksPerNote)
+		}
 	}
 
 	// Auto-assign position after all existing blocks if none provided
