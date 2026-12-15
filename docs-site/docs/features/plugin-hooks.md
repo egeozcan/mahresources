@@ -420,7 +420,7 @@ A page's title comes from the first of these that exists:
 2. the label of a `mah.menu` call that targets it
 3. a title derived from the path: split on `/`, turn `-` and `_` into spaces within each segment, trim spaces at each segment's ends (a segment made only of `-` and `_` stays as written), and upper-case the first letter of the first segment only. The segments are joined with ` / `. For example `reports/monthly-sales` becomes "Reports / monthly sales".
 
-The host shows the title as the page's h1 and in the browser tab, as "Title · Plugin label - " followed by the site title (the generated plugin home's tab shows only the plugin label before the site title). It has no other name for a page than its path, so add a `title` to choose the wording.
+The host shows the title as the page's h1 and in the browser tab, as "Title · Plugin label - " followed by the site title (the generated plugin home's tab shows only the plugin label before the site title). It has no other name for a page than its path, so add a `title` to choose the wording. An `index` page without a `title` is called "Index", so its plugin home shows the h1 "Index" and the tab "Index · Plugin label".
 
 ### Plugin label
 

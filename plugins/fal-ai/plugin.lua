@@ -3491,7 +3491,7 @@ function init()
                 .. '<p class="text-green-600 mb-4">Generation started! Track progress in the Jobs panel '
                 .. '(<kbd>Ctrl+Shift+D</kbd>).</p>'
                 .. '<p class="text-gray-500 text-sm mb-6">Prompt: ' .. html_escape(prompt) .. '</p>'
-                .. '<hr class="my-6" /><h3 class="text-lg font-bold mb-4">Generate Another</h3>'
+                .. '<hr class="my-6" /><h2 class="text-lg font-bold mb-4">Generate Another</h2>'
                 .. generate_form()
                 .. '</div>'
         end
