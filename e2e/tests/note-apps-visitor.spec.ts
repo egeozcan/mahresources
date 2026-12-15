@@ -229,3 +229,100 @@ test('a visitor without a cookie can create but not edit, and the page says noth
   await expect(appFrame(page).evaluate(() => document.cookie)).rejects.toThrow(/sandboxed/);
   await context.close();
 });
+
+// A task board: an update and delete grant over the visitor's own entries, used
+// with the keyboard only, and a board that fills up (criterion 3's third flow).
+const TASK_BOARD_HTML = `
+<form id="add" novalidate>
+  <p><label for="title">New task</label><br><input id="title" name="title" autocomplete="off"></p>
+  <button type="submit">Add task</button>
+</form>
+<div id="status" role="status" tabindex="-1" aria-live="polite"></div>
+<ul id="tasks"></ul>
+<script>
+  var tasks = document.getElementById('tasks');
+  var statusEl = document.getElementById('status');
+  function say(t) { statusEl.textContent = t; }
+  function render(entries) {
+    tasks.textContent = '';
+    entries.forEach(function (e) {
+      var li = document.createElement('li');
+      var box = document.createElement('input'); box.type = 'checkbox'; box.id = 'done-' + e.id; box.checked = e.fields.done === true;
+      var label = document.createElement('label'); label.htmlFor = box.id; label.textContent = e.fields.title;
+      var del = document.createElement('button'); del.type = 'button'; del.textContent = 'Delete ' + e.fields.title;
+      box.addEventListener('change', function () {
+        mah.update('tasks', e.id, { done: box.checked }, { quiet: true }).then(function () { say(label.textContent + ' marked ' + (box.checked ? 'done' : 'not done') + '.'); }, function (err) { say(err.message); });
+      });
+      del.addEventListener('click', function () {
+        mah.remove('tasks', e.id, { quiet: true }).then(function () { say('Deleted ' + label.textContent + '.'); statusEl.focus(); return load(); }, function (err) { say(err.message); });
+      });
+      li.appendChild(box); li.appendChild(label); li.appendChild(del); tasks.appendChild(li);
+    });
+  }
+  function load() { return mah.list('tasks', {}, { quiet: true }).then(function (r) { render(r.entries); }); }
+  document.getElementById('add').addEventListener('submit', function (e) {
+    e.preventDefault();
+    mah.create('tasks', { title: document.getElementById('title').value }, { quiet: true }).then(function () {
+      say('Task added.'); document.getElementById('title').value = ''; return load();
+    }, function (err) { say(err.message); });
+  });
+  load();
+</script>`;
+
+test('the task board: add, tick and delete with the keyboard only, and a full board says so', async ({ page, appServer }) => {
+  const group = await createEntriesGroup(appServer, 'Board entries');
+  const app = await createSharedApp(appServer, {
+    title: 'Board', html: TASK_BOARD_HTML,
+    grants: [{
+      name: 'tasks', kind: 'collection', label: 'Tasks',
+      config: {
+        groupId: group.ID, titleField: 'title', permissions: ['list', 'create', 'update', 'delete'], listScope: 'own', editScope: 'own', maxEntries: 2,
+        fields: [{ name: 'title', type: 'string', required: true, maxLength: 80 }, { name: 'done', type: 'boolean' }],
+      },
+    }],
+  });
+  await page.goto(app.shareUrl);
+  const frame = page.frameLocator('iframe[title="Board"]');
+  await expect(frame.getByLabel('New task')).toBeVisible();
+
+  const add = async (title: string) => {
+    await frame.getByLabel('New task').focus();
+    await page.keyboard.type(title);
+    await page.keyboard.press('Tab'); // Add task
+    await page.keyboard.press('Enter');
+  };
+  await add('Paint the shed');
+  await expect(appFrame(page).locator('#status')).toHaveText('Task added.');
+  await expect(frame.getByLabel('Paint the shed')).toBeVisible();
+
+  // Tick it: focus the checkbox and press Space.
+  await frame.getByLabel('Paint the shed').focus();
+  await page.keyboard.press('Space');
+  await expect(appFrame(page).locator('#status')).toHaveText('Paint the shed marked done.');
+  await expect(frame.getByLabel('Paint the shed')).toBeChecked();
+
+  // A second task fills the board; the third is refused with the limit message.
+  await add('Buy rope');
+  await expect(frame.getByLabel('Buy rope')).toBeVisible();
+  await add('One too many');
+  await expect(appFrame(page).locator('#status')).toHaveText("This form has reached its limit and isn't taking more entries.");
+
+  // Delete the first with the keyboard; focus goes to the status message.
+  await frame.getByRole('button', { name: 'Delete Paint the shed' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(frame.getByLabel('Paint the shed')).toHaveCount(0);
+  expect(await frameFocus(page)).toBe('status');
+  // With room again, adding works.
+  await add('One more');
+  await expect(frame.getByLabel('One more')).toBeVisible();
+});
+
+test('a disabled grant shows the "not accepting" message whatever the app does', async ({ page, appServer }) => {
+  const app = await rsvpApp(appServer);
+  const off = await appServer.request.post('/v1/note/app/grant/disable', { data: { blockId: app.blockId, names: ['rsvps'] } });
+  expect(off.ok(), await off.text()).toBe(true);
+  await page.goto(app.shareUrl);
+  await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+  await appFrame(page).evaluate(() => (window as any).mah.create('rsvps', { name: 'Nope' }).catch(() => undefined));
+  await expect(page.locator('[data-app-toast-text]')).toHaveText("This app isn't accepting that right now.");
+});
