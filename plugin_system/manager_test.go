@@ -646,3 +646,45 @@ end
 		t.Errorf("expected 'nil', got %q", html)
 	}
 }
+
+// HookPluginNames says which enabled plugins listen to an event. The note app
+// panel uses it to list the plugins that see visitor input.
+func TestHookPluginNames(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "zeta", `
+plugin = { name = "zeta", version = "1.0", description = "after hook" }
+function init() mah.on("after_note_update", function(d) end) end
+`)
+	writePlugin(t, dir, "alpha", `
+plugin = { name = "alpha", version = "1.0", description = "two note hooks" }
+function init()
+    mah.on("before_note_create", function(d) return d end)
+    mah.on("after_note_create", function(d) end)
+end
+`)
+	writePlugin(t, dir, "resources", `
+plugin = { name = "resources", version = "1.0", description = "no note hook" }
+function init() mah.on("after_resource_create", function(d) end) end
+`)
+	writePlugin(t, dir, "off", `
+plugin = { name = "off", version = "1.0", description = "never enabled" }
+function init() mah.on("before_note_delete", function(d) return d end) end
+`)
+	pm, err := NewPluginManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pm.Close()
+	for _, n := range []string{"zeta", "alpha", "resources"} {
+		if err := pm.EnablePlugin(n); err != nil {
+			t.Fatalf("EnablePlugin %s: %v", n, err)
+		}
+	}
+	got := pm.HookPluginNames("before_note_create", "after_note_create", "before_note_update", "after_note_update", "before_note_delete", "after_note_delete")
+	if want := []string{"alpha", "zeta"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("HookPluginNames = %v, want %v (sorted, once each, enabled only)", got, want)
+	}
+	if got := pm.HookPluginNames("after_group_create"); len(got) != 0 {
+		t.Fatalf("no plugin listens to after_group_create, got %v", got)
+	}
+}

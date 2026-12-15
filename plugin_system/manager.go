@@ -2635,6 +2635,25 @@ func (pm *PluginManager) GetHooks(event string) []hookEntry {
 	return dst
 }
 
+// HookPluginNames returns the names of the enabled plugins that registered a
+// hook for any of the events, sorted and without repeats.
+func (pm *PluginManager) HookPluginNames(events ...string) []string {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	seen := map[string]bool{}
+	names := []string{}
+	for _, event := range events {
+		for _, h := range pm.hooks[event] {
+			if !seen[h.pluginName] {
+				seen[h.pluginName] = true
+				names = append(names, h.pluginName)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 // GetInjections returns a copy of the injection entries registered for the given slot name.
 func (pm *PluginManager) GetInjections(slot string) []injectionEntry {
 	pm.mu.RLock()

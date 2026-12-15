@@ -347,6 +347,10 @@ type NoteAppExposureItem struct {
 type NoteAppExposureView struct {
 	AppOnly   bool                  `json:"appOnly"`
 	NotShared []NoteAppExposureItem `json:"notShared"`
+	// NoteHookPlugins names the enabled plugins with a hook on note create,
+	// update or delete. A visitor's entry is an ordinary note write, so they see
+	// what visitors submit.
+	NoteHookPlugins []string `json:"noteHookPlugins"`
 }
 
 // NoteAppContentView is an app's code.
@@ -574,7 +578,11 @@ func (ctx *MahresourcesContext) noteAppApproverNames(grants []StoredAppGrant) ma
 // noteAppExposure loads the note the way the share server does and asks
 // SharedNoteExposure what its page shows and what it leaves out.
 func (ctx *MahresourcesContext) noteAppExposure(noteID uint) NoteAppExposureView {
-	v := NoteAppExposureView{NotShared: []NoteAppExposureItem{}}
+	v := NoteAppExposureView{NotShared: []NoteAppExposureItem{}, NoteHookPlugins: []string{}}
+	if pm := ctx.pluginManager; pm != nil {
+		v.NoteHookPlugins = pm.HookPluginNames("before_note_create", "after_note_create",
+			"before_note_update", "after_note_update", "before_note_delete", "after_note_delete")
+	}
 	var note models.Note
 	err := ctx.unscopedDB().
 		Preload("Blocks", func(db *gorm.DB) *gorm.DB { return db.Order("position ASC, id ASC") }).

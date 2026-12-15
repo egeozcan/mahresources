@@ -203,6 +203,10 @@
                                 </ul>
                             </div>
                         </template>
+                        <p x-show="view.exposure.noteHookPlugins.length > 0" data-testid="app-share-hook-plugins">
+                            Enabled plugins with note hooks: <span x-text="view.exposure.noteHookPlugins.join(', ')"></span>.
+                            What visitors submit is an ordinary note write, so those plugins see it.
+                        </p>
                     </div>
 
                     <template x-if="view.check && view.check.findings.length > 0">
