@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,8 +34,6 @@ type propRow struct {
 	nCents int64
 	nOK    bool
 }
-
-var propDecimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 func genPropRows(seed int64) ([]propRow, []string) {
 	r := rand.New(rand.NewSource(seed))

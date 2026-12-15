@@ -988,7 +988,11 @@ func (p *parser) parseGroupKey() (*FieldExpr, error) {
 	}
 	spec := &BinSpec{Unit: nl.Unit, Token: wTok, Keyword: binTok}
 	if nl.Unit != "" {
-		spec.Width = float64(nl.Raw)
+		// Scale in float64, not via nl.Raw: an out-of-range float-to-int64
+		// conversion is platform-dependent in Go (amd64 yields MinInt64,
+		// arm64 saturates), so a huge width like 9007199254740gb would
+		// read as negative on one and too large on the other.
+		spec.Width = math.Round(nl.Value * sizeUnitBytes(nl.Unit))
 		spec.IsInt = true
 	} else {
 		spec.Width = nl.Value
@@ -1368,6 +1372,19 @@ func parseNumberLiteral(tok Token) (*NumberLiteral, error) {
 		Unit:  unit,
 		Raw:   rawBytes,
 	}, nil
+}
+
+// sizeUnitBytes returns the byte multiplier for a size unit suffix.
+func sizeUnitBytes(unit string) float64 {
+	switch unit {
+	case "kb":
+		return 1024
+	case "mb":
+		return 1024 * 1024
+	case "gb":
+		return 1024 * 1024 * 1024
+	}
+	return 1
 }
 
 // parseRelDateLiteral parses a TokenRelDate like "-7d" into a RelDateLiteral.
