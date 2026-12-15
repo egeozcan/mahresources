@@ -449,6 +449,9 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 	var refusal *NoteAppOwnerError
 	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
 		db := tx.unscopedDB()
+		if err := LockNoteRow(db, block.NoteID); err != nil {
+			return err
+		}
 		if err := db.Model(&models.NoteBlock{}).Where("id = ?", block.ID).Update("updated_at", time.Now()).Error; err != nil {
 			return err
 		}

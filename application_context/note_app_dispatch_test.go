@@ -31,8 +31,22 @@ import (
 // under parallel writers, which the race tests need.
 func newNoteAppWALContext(t *testing.T) *MahresourcesContext {
 	t.Helper()
+	return newNoteAppWALContextWith(t, "")
+}
+
+// newNoteAppWALImmediateContext begins every transaction IMMEDIATE, as the
+// production SQLite handle does, so a test whose transactions contend (one
+// waiting on another's writer lock) waits instead of failing on a stale read
+// snapshot.
+func newNoteAppWALImmediateContext(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	return newNoteAppWALContextWith(t, "&_txlock=immediate")
+}
+
+func newNoteAppWALContextWith(t *testing.T, extraDSN string) *MahresourcesContext {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "noteapp.db")
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=10000&_synchronous=OFF", path)
+	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=10000&_synchronous=OFF%s", path, extraDSN)
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(

@@ -58,6 +58,9 @@ func TestNoteAppDispatchPG_SearchableDescription(t *testing.T) {
 func TestNoteAppOwnerPG_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppPGContext)
 }
+func TestNoteAppOwnerPG_ApproveRacingUnshare(t *testing.T) {
+	runNoteAppOwnerApproveRacingUnshare(t, newNoteAppPGContext)
+}
 func TestNoteAppOwnerPG_ApproveShareRollsBack(t *testing.T) {
 	runNoteAppOwnerApproveShareRollsBack(t, newNoteAppPGContext)
 }

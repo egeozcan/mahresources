@@ -464,6 +464,10 @@ func (ctx *MahresourcesContext) UnshareNote(noteId uint) error {
 	}
 
 	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		// Serialize with an approval that read this note's share (see LockNoteRow).
+		if err := LockNoteRow(tx.unscopedDB(), noteId); err != nil {
+			return err
+		}
 		// BH-035: clear the ShareCreatedAt timestamp alongside the token so the
 		// admin dashboard doesn't show stale "created" dates for unshared notes.
 		if err := tx.db.Model(&note).Updates(map[string]any{

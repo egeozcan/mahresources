@@ -45,6 +45,46 @@ func runNoteAppOwnerUnshareIsOneTransaction(t *testing.T, newCtx naNewCtx) {
 	require.Nil(t, n.ShareToken)
 }
 
+// An approval that finds the note already shared and an unshare of that note
+// must serialize. Without the note row lock, the unshare commits between the
+// approval's read of the share and its write of the grants, and the note ends
+// unshared with an enabled grant that sharing again would bring back to life.
+// The injected point holds the approval inside its transaction, after it read
+// the share and before it writes the grants, while the unshare runs.
+func runNoteAppOwnerApproveRacingUnshare(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	f.setState("rsvp", models.NoteAppGrantPending)
+	row := f.grantRow("rsvp")
+	in := ApproveNoteAppInput{BlockID: f.block.ID, ContentHash: noteAppHashOf(t, f.block.Content), Share: true,
+		Grants: []NoteAppGrantRef{{ID: row.ID, Version: row.Version}}}
+
+	var once sync.Once
+	unshared := make(chan error, 1)
+	noteAppTestFail = func(p string) error {
+		if p == "approve:after-share" {
+			once.Do(func() {
+				go func() { unshared <- ctx.UnshareNote(f.note.ID) }()
+				// Long enough for an unshare that is not held back to finish.
+				time.Sleep(400 * time.Millisecond)
+			})
+		}
+		return nil
+	}
+	t.Cleanup(func() { noteAppTestFail = nil })
+	_, e := ctx.ApproveNoteApp(context.Background(), in)
+	require.Nil(t, e)
+	require.NoError(t, <-unshared)
+	noteAppTestFail = nil
+
+	var n models.Note
+	require.NoError(t, ctx.db.First(&n, f.note.ID).Error)
+	require.Nil(t, n.ShareToken, "the unshare ran after the approval")
+	require.Equal(t, models.NoteAppGrantPending, f.grantRow("rsvp").State,
+		"unsharing sends every grant back to pending, so none may be left enabled on an unshared note")
+}
+
 func runNoteAppOwnerApproveShareRollsBack(t *testing.T, newCtx naNewCtx) {
 	ctx := newCtx(t)
 	group := naGroup(t, ctx, "g", nil)
@@ -205,6 +245,9 @@ func TestNoteAppOwner_ContentBaseHashIsAtomic(t *testing.T) {
 	runNoteAppOwnerContentBaseHashIsAtomic(t, newNoteAppWALContext)
 }
 
+func TestNoteAppOwner_ApproveRacingUnshare(t *testing.T) {
+	runNoteAppOwnerApproveRacingUnshare(t, newNoteAppWALImmediateContext)
+}
 func TestNoteAppOwner_UnshareIsOneTransaction(t *testing.T) {
 	runNoteAppOwnerUnshareIsOneTransaction(t, newNoteAppWALContext)
 }

@@ -304,6 +304,18 @@ func CountNoteAppEntries(db *gorm.DB, grantID uint) (int64, error) {
 	return n, err
 }
 
+// LockNoteRow takes the note's row lock for the rest of the transaction. An
+// approval that read the note's share and an unshare of the same note must not
+// interleave on Postgres, where a read does not stop the other transaction: the
+// note would end unshared with a grant left enabled, and sharing it again would
+// bring that approval back to life. Both lock the note row first, in this order
+// (note, then block and grants). SQLite takes its writer lock at BEGIN, so there
+// it is a plain read.
+func LockNoteRow(tx *gorm.DB, noteID uint) error {
+	var locked models.Note
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", noteID).Take(&locked).Error
+}
+
 // DeleteNoteAppRowsForBlock removes every note-app row that hangs off a block.
 // The entry notes stay, but the private keys of a collection grant's entries are
 // removed from them first: the grant's config is the only marker saying which
