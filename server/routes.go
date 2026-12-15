@@ -1228,8 +1228,9 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 		HandlerFunc(template_handlers.RenderTemplate("managePlugins.tpl", manageCtxFn))
 
 	// Plugin static assets. Registered BEFORE the page catch-all below, which
-	// matches every path under /plugins/ — so "public" is a reserved first
-	// segment of a plugin page path. See registerPluginAssetRoute.
+	// matches every path under /plugins/, so GET and HEAD requests for a page
+	// path under public/ reach the asset route instead. A page at exactly
+	// "public" is not shadowed. See registerPluginAssetRoute.
 	registerPluginAssetRoute(router, appContext)
 
 	// Plugin pages
