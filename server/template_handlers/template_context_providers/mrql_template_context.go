@@ -4,7 +4,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 func MRQLContextProvider(ctx MRQLPageContext) func(request *http.Request) pongo2.Context {

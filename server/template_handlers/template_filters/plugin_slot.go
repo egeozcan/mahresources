@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/plugin_system"
 )
 
@@ -13,7 +13,7 @@ type pluginSlotNode struct {
 	slotName string
 }
 
-func (node *pluginSlotNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
+func (node *pluginSlotNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	pmVal, ok := ctx.Public["_pluginManager"]
 	if !ok || pmVal == nil {
 		return nil
@@ -99,16 +99,10 @@ func (node *pluginSlotNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 	return nil
 }
 
-func pluginSlotTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func pluginSlotTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, error) {
 	slotNameToken := arguments.MatchType(pongo2.TokenString)
 	if slotNameToken == nil {
 		return nil, arguments.Error("plugin_slot tag requires a string argument", nil)
 	}
 	return &pluginSlotNode{slotName: slotNameToken.Val}, nil
-}
-
-func init() {
-	if err := pongo2.RegisterTag("plugin_slot", pluginSlotTagParser); err != nil {
-		fmt.Println("error when registering plugin_slot tag:", err)
-	}
 }

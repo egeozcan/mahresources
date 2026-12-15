@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	xhtml "golang.org/x/net/html"
 
 	"mahresources/models"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"mahresources/auth"

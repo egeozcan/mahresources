@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 //goland:noinspection GoUnusedParameter
-func timeagoFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func timeagoFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	t, ok := in.Interface().(time.Time)
 	if !ok {
 		return pongo2.AsValue(""), nil

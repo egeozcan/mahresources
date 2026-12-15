@@ -4,11 +4,12 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/auth"
 	"mahresources/models"
 	"mahresources/server/template_handlers/loaders"
 	"mahresources/server/template_handlers/template_context_providers"
+	"mahresources/server/template_handlers/template_filters"
 	"mahresources/shortcodes"
 )
 
@@ -28,7 +29,7 @@ var textBlockTemplates struct {
 // sanitize the blocks under auth (#92); StaticTemplateCtx does not carry it.
 func RenderTextBlocks(app ListCardContext, request *http.Request, note *models.Note, authEnabled bool) (string, error) {
 	textBlockTemplates.Do(func() {
-		textBlockTemplates.set = pongo2.NewSet("text-blocks", loaders.MustNewLocalFileSystemLoader("./templates", nil))
+		textBlockTemplates.set = template_filters.NewSet("text-blocks", loaders.MustNewLocalFileSystemLoader("./templates", nil))
 	})
 	c := template_context_providers.StaticTemplateCtx(request)
 	seen := map[string]bool{}

@@ -2,14 +2,14 @@ package template_filters
 
 import (
 	"bytes"
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer/html"
 )
 
-func markDownFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func markDownFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	interfaceVal := in.Interface()
 	var md string
 

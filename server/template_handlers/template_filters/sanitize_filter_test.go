@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 // Issue #92: what sanitize_under_auth removes, and what it must keep.

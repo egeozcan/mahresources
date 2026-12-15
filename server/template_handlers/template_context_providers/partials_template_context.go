@@ -1,7 +1,7 @@
 package template_context_providers
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"net/http"
 )
 

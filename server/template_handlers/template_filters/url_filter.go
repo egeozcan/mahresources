@@ -1,7 +1,7 @@
 package template_filters
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/models/types"
 	"net/url"
 	"strings"
@@ -32,7 +32,7 @@ func isSafeURL(u string) bool {
 }
 
 //goland:noinspection GoUnusedParameter
-func urlFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func urlFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	interfaceVal := in.Interface()
 	input, ok := interfaceVal.(types.URL)
 

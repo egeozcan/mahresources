@@ -1,10 +1,11 @@
 package template_handlers
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/server/template_handlers/loaders"
+	"mahresources/server/template_handlers/template_filters"
 	"sync"
 )
 
@@ -17,7 +18,7 @@ var pickerTemplates struct {
 // selection controls, so navigation cannot accidentally toggle a pending choice.
 func RenderEntityPickerDefault(entityType string, row contracts.EntityPickerEntity) (string, error) {
 	pickerTemplates.Do(func() {
-		pickerTemplates.set = pongo2.NewSet("entity-picker", loaders.MustNewLocalFileSystemLoader("./templates", nil))
+		pickerTemplates.set = template_filters.NewSet("entity-picker", loaders.MustNewLocalFileSystemLoader("./templates", nil))
 	})
 	tpl, err := pickerTemplates.set.FromCache("/partials/entityPickerResult.tpl")
 	if err != nil {

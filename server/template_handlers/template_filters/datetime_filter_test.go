@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 func TestFilterDateTimeUses24HourFormat(t *testing.T) {

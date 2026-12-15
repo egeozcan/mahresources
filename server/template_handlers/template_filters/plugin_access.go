@@ -5,7 +5,7 @@ import (
 
 	"mahresources/auth"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 // pluginAccessFromContext returns the per-plugin rule a render seam applies.

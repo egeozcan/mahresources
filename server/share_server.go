@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 	"mahresources/application_context"
@@ -72,7 +72,7 @@ type ShareServer struct {
 // NewShareServer creates a new ShareServer instance
 func NewShareServer(appContext *application_context.MahresourcesContext) *ShareServer {
 	// Initialize template set for shared templates
-	templateSet := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
+	templateSet := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
 	return &ShareServer{
 		appContext:  appContext,
 		templateSet: templateSet,

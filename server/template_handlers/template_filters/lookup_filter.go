@@ -1,7 +1,7 @@
 package template_filters
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 // lookupFilter looks up a value in a map using the provided key.
@@ -11,7 +11,7 @@ import (
 // - map[float64]string for group name lookups (JSON numbers are float64)
 // - map[string]interface{} for table row lookups
 // - map[string]string for general string maps
-func lookupFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func lookupFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	// Get the map
 	m := in.Interface()
 

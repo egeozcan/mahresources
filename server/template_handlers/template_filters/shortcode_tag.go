@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/application_context"
 	"mahresources/auth"
 	"mahresources/deferredtoken"
@@ -28,7 +28,7 @@ type processShortcodesNode struct {
 	untrustedExpr pongo2.IEvaluator
 }
 
-func (node *processShortcodesNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
+func (node *processShortcodesNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	contentVal, err := node.contentExpr.Evaluate(ctx)
 	if err != nil {
 		return err
@@ -469,7 +469,7 @@ func extractCategorySchema(entityVal reflect.Value, fieldName string) string {
 	return schemaField.String()
 }
 
-func processShortcodesTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func processShortcodesTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, error) {
 	contentExpr, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -498,10 +498,4 @@ func processShortcodesTagParser(doc *pongo2.Parser, start *pongo2.Token, argumen
 	}
 
 	return node, nil
-}
-
-func init() {
-	if err := pongo2.RegisterTag("process_shortcodes", processShortcodesTagParser); err != nil {
-		fmt.Println("error when registering process_shortcodes tag:", err)
-	}
 }
