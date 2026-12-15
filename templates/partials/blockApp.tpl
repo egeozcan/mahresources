@@ -426,6 +426,7 @@
                                x-text="approve.step === 'diff' ? 'Step 1 of 2: what changes in the code' : 'Step 2 of 2: what visitors can do'"></p>
 
                             <p x-show="approve.error" role="alert" class="text-red-800 bg-red-50 border border-red-200 rounded p-2" x-text="approve.error"></p>
+                            <p x-show="approve.diffError" role="alert" data-testid="app-diff-error" class="text-red-800 bg-red-50 border border-red-200 rounded p-2" x-text="approve.diffError"></p>
                             {# Step 1 after a code change: the draft against what visitors run now. #}
                             <div x-show="approve.step === 'diff'" class="space-y-2" data-testid="app-diff">
                                 <p class="font-medium m-0">Code changes visitors will run once you publish</p>

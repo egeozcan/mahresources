@@ -115,7 +115,7 @@ export function blockApp(blockSource, cfg) {
         publishedCode: null,
         approve: {
             open: false, step: 'grants', selected: {}, contentHash: '', picks: {}, share: false, ack: false, busy: false, error: '',
-            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffRest: [], diffStats: null, metaChanges: [],
+            findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diffError: '', diff: [], diffHidden: 0, diffRest: [], diffStats: null, metaChanges: [],
         },
         entries: {
             open: false, grant: null, data: null, page: 1, loading: false, error: '', busy: false, opener: null, containment: null, message: '',
@@ -918,6 +918,7 @@ export function blockApp(blockSource, cfg) {
         get approveBlockedBy() {
             const v = this.view;
             if (!v) return '';
+            if (this.approve.diffError) return this.approve.diffError;
             if (v.lint.errors.length) return 'The draft has errors that block publishing.';
             if (this.approve.diffHidden > 0) return 'Show the whole diff before approving.';
             if (!this.selectedGrants.length && !this.hasCodeToPublish) return 'Choose at least one grant to approve.';
@@ -1015,8 +1016,14 @@ export function blockApp(blockSource, cfg) {
             a.diffRest = [];
             a.diffStats = null;
             a.metaChanges = [];
+            a.diffError = '';
             const pub = this.publishedCode;
-            if (!this.hasPublished || !pub || !this.view.draftDiffersFromPublished) return;
+            if (!this.hasPublished || !this.view.draftDiffersFromPublished) return;
+            if (!pub) {
+                // Approving without the diff would publish code nobody was shown the change to.
+                a.diffError = 'The code visitors run now could not be loaded, so what this approval changes cannot be shown. Close this dialog and open it again.';
+                return;
+            }
             const ops = diffLines(pub.html, this.view.html);
             const added = ops.filter((o) => o.type === 'add').length;
             const removed = ops.filter((o) => o.type === 'del').length;

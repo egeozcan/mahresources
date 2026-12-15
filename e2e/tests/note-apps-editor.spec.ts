@@ -172,6 +172,26 @@ test.describe('the code editor', () => {
     expect((await viewOf(appServer, app)).html).toBe('<h2>Third</h2>');
   });
 
+  test('when the published code cannot be loaded for the diff, the dialog says so and approval stays off', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: '<h2>Changed</h2>' } });
+    expect(put.ok(), await put.text()).toBe(true);
+    await page.route('**/v1/note/app?*include=diff*', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      delete body.published;
+      await route.fulfill({ response: res, json: body });
+    });
+    await openNote(page, app);
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog.getByTestId('app-diff-error')).toHaveText('The code visitors run now could not be loaded, so what this approval changes cannot be shown. Close this dialog and open it again.');
+    await expect(dialog.getByTestId('app-diff-error')).toHaveAttribute('role', 'alert');
+    await expect(dialog.getByTestId('app-approve-confirm')).toBeDisabled();
+    await expect(dialog.getByTestId('app-approve-continue')).toBeHidden();
+    expect((await viewOf(appServer, app)).publishedContentHash).toBe(app.hash);
+  });
+
   test('with no grants ticked, an approval publishes the code and enables nothing', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     const edited = '<h2>Only the code changed</h2>';
