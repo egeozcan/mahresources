@@ -559,7 +559,7 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 	}
 	content, err := noteAppContentFromBlock(block)
 	if err != nil {
-		return nil, ownerErr(http.StatusInternalServerError, "the app's stored content is invalid", err.Error())
+		return nil, ownerInternal(err)
 	}
 	v := &NoteAppView{
 		BlockID: block.ID, NoteID: block.NoteID, Title: content.Title, Lang: content.Lang, HTML: content.HTML,
@@ -953,7 +953,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			}
 			n, err := tx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}})
 			if err != nil {
-				refusal = ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+				refusal = ownerCreateError(err)
 				return errNoteAppRefusal
 			}
 			note, noteID = *n, n.ID
@@ -992,7 +992,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			return errNoteAppRefusal
 		}
 		if err := tx.noteAppCreateNewGroups(grants, &note); err != nil {
-			refusal = ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+			refusal = ownerCreateError(err)
 			return errNoteAppRefusal
 		}
 		if len(grants) > 0 {
@@ -1115,6 +1115,36 @@ func (ctx *MahresourcesContext) noteAppCreateNewGroups(grants []AppGrant, note *
 	return nil
 }
 
+// noteAppCreateErrors are the messages of the errors creating a note or a group
+// returns for input the caller can fix. Any other error is a server failure.
+var noteAppCreateErrors = map[string]bool{
+	"note name needed":                             true,
+	"note type not found":                          true,
+	"owner group not found":                        true,
+	"referenced note type or owner does not exist": true,
+	"group name needed":                            true,
+}
+
+// ownerCreateError maps an error from creating the note or the dedicated group
+// of a grant: 422 with its own words when the caller can fix it (anything in the
+// chain is one of noteAppCreateErrors), 403 and 404 for a reference outside
+// their scope or a missing row, and otherwise the generic 500, the cause only in
+// the server log: a driver error can carry a DSN fragment or another caller's data.
+func ownerCreateError(err error) *NoteAppOwnerError {
+	switch {
+	case errors.Is(err, ErrBlockReferenceOutOfScope):
+		return ownerErr(http.StatusForbidden, err.Error(), "")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return ownerNotFound()
+	}
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if noteAppCreateErrors[e.Error()] {
+			return ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+		}
+	}
+	return ownerInternal(err)
+}
+
 func noteNameOf(n *models.Note) string {
 	if n == nil {
 		return ""
@@ -1169,7 +1199,7 @@ func (ctx *MahresourcesContext) UpdateNoteAppContent(in UpdateNoteAppContentInpu
 		}
 		cur, err := noteAppContentFromBlock(&locked)
 		if err != nil {
-			refusal = ownerErr(http.StatusInternalServerError, "the app's stored content is invalid", err.Error())
+			refusal = ownerInternal(err)
 			return errNoteAppRefusal
 		}
 		if in.BaseHash != nil && *in.BaseHash != cur.Hash() {

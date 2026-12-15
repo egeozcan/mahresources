@@ -261,7 +261,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		nn.ID, nn.Name = note.ID, note.Name
 		nn.OwnerId = note.OwnerID
 		if err := tx.noteAppCreateNewGroups(grants, &nn); err != nil {
-			refusal = ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+			refusal = ownerCreateError(err)
 			return errNoteAppRefusal
 		}
 		for _, s := range strips {

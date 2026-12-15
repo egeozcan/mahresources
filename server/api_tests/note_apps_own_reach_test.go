@@ -3,6 +3,7 @@ package api_tests
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -93,4 +94,24 @@ func TestNoteAppOwnReach_AllScopedAndWholeSystemQueries(t *testing.T) {
 	text := sum["text"].(string)
 	assert.Contains(t, text, "although grant “RSVPs” shows each visitor only their own")
 	assert.NotContains(t, text, "grant “Open”", "a grant that lists everything is not narrower than the query")
+}
+
+// A stored app block whose content cannot be read is a 500 with the generic body:
+// the parser's own words, which can quote the stored text, stay in the server log
+// (finding 5).
+func TestNoteAppOwner_UnreadableStoredContentIsAGenericInternalError(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, false)
+	require.NoError(t, e.tc.DB.Model(&models.NoteBlock{}).Where("id = ?", app.blockID).
+		Update("content", `{"html": "SECRET-STORED-TEXT", "title": 7}`).Error)
+
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"get": e.req(ownerNoAuth, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""),
+		"put": e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/content", fmt.Sprintf(`{"blockId":%d,"title":"x"}`, app.blockID)),
+	} {
+		assert.Equal(t, http.StatusInternalServerError, w.Code, name+" "+w.Body.String())
+		assert.NotContains(t, w.Body.String(), "SECRET-STORED-TEXT", name)
+		assert.NotContains(t, w.Body.String(), "json:", name)
+		assert.Equal(t, "internal error", decodeOwnerJSON(t, w)["error"], name)
+	}
 }
