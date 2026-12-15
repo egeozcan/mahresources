@@ -1010,3 +1010,27 @@ func TestNoteAppLintWiring(t *testing.T) {
 	_, err = ctx.CreateBlock(&query_models.NoteBlockEditor{NoteID: note.ID, Type: "text", Position: "c", Content: json.RawMessage(`{"text":"<main>"}`)})
 	require.NoError(t, err)
 }
+
+// The entry note is named from the title field, so changing that field renames
+// the note, sanitized as on create.
+func runNoteAppUpdateRenamesTheNote(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "rsvps", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	id, e := f.create("a", map[string]any{"name": "Before", "diet": "veg"})
+	require.Nil(t, e)
+	f.mustCall("rsvp", "update", "a", map[string]any{"id": id, "fields": map[string]any{"name": "  <b>After</b>  "}})
+	var stored models.Note
+	require.NoError(t, ctx.db.Where("owner_id = ?", group.ID).First(&stored).Error)
+	require.Equal(t, appTitleFromValue("  <b>After</b>  "), stored.Name)
+	require.Contains(t, stored.Name, "After")
+	// An update that leaves the title alone keeps the name.
+	f.mustCall("rsvp", "update", "a", map[string]any{"id": id, "fields": map[string]any{"diet": "none"}})
+	var again models.Note
+	require.NoError(t, ctx.db.First(&again, stored.ID).Error)
+	require.Equal(t, stored.Name, again.Name)
+}
+
+func TestNoteAppDispatch_UpdateRenamesTheNote(t *testing.T) {
+	runNoteAppUpdateRenamesTheNote(t, newNoteAppWALContext)
+}

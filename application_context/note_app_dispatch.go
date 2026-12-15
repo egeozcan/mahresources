@@ -429,6 +429,12 @@ func (a appActor) update(snap *appSnapshot, gp appGateParams, in NoteAppCallInpu
 		return NoteAppCallResult{}, noteAppErr(NoteAppTooLarge, noteAppMsgTooLarge, "meta over 16 KiB")
 	}
 	editor := appUpdateEditor(note, metaJSON)
+	// The note is named from the title field, by the same sanitizing as create.
+	if v := values[c.TitleField]; v != nil {
+		if name := appTitleFromValue(v); name != "" {
+			editor.Name = name
+		}
+	}
 	if appHasSearchable(c) {
 		editor.Description = appGeneratedDescription(c, meta)
 	}

@@ -78,3 +78,7 @@ func TestNoteAppPrivatePG_SaveDemotesQueriesElsewhere(t *testing.T) {
 func TestNoteAppPrivatePG_NarrowingRegeneratesEntryDescriptions(t *testing.T) {
 	runNoteAppNarrowingRegeneratesEntryDescriptions(t, newNoteAppPGContext)
 }
+
+func TestNoteAppDispatchPG_UpdateRenamesTheNote(t *testing.T) {
+	runNoteAppUpdateRenamesTheNote(t, newNoteAppPGContext)
+}
