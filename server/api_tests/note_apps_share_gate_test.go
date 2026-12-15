@@ -3,6 +3,7 @@ package api_tests
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -127,5 +128,33 @@ func TestNoteAppShareGate_MCP(t *testing.T) {
 		res = callTool(t, cs, "call_operation", shareArgs(plain.noteID))
 		require.False(t, res.IsError, resultText(res))
 		assert.True(t, ce.shared(plain.noteID))
+	})
+}
+
+// An approval prepared while a grant was on must not turn it back on after the
+// grant was disabled, or reset to pending by stopping the share (finding 2).
+func TestNoteAppOwner_RevokingAGrantInvalidatesEarlierApprovals(t *testing.T) {
+	approveOld := func(e *ownerEnv, app *ownerApp) *httptest.ResponseRecorder {
+		return e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(""))
+	}
+	t.Run("disable", func(t *testing.T) {
+		e := newOwnerEnv(t, false)
+		app := e.createApp(ownerNoAuth, ownerHTML, true)
+		require.Equal(t, http.StatusOK, approveOld(e, app).Code)
+		w := e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/disable", fmt.Sprintf(`{"blockId":%d,"names":["rsvps"]}`, app.blockID))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		w = approveOld(e, app)
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		var row models.NoteAppGrant
+		require.NoError(t, e.tc.DB.First(&row, app.grantID).Error)
+		assert.Equal(t, models.NoteAppGrantDisabled, row.State)
+	})
+	t.Run("stopping the share", func(t *testing.T) {
+		e := newOwnerEnv(t, false)
+		app := e.createApp(ownerNoAuth, ownerHTML, true)
+		require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`)).Code)
+		require.NoError(t, e.tc.AppCtx.UnshareNote(app.noteID))
+		w := approveOld(e, app)
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	})
 }

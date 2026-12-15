@@ -198,13 +198,14 @@ func SeedEnableNoteAppGrants(db *gorm.DB, blockID uint, contentHash string) erro
 }
 
 // DisableNoteAppGrants turns the named grants off at once. It returns how many
-// rows it changed.
+// rows it changed. The version goes up, so an approval prepared while the grant
+// was on cannot turn it back on: a person must see the new state first.
 func DisableNoteAppGrants(db *gorm.DB, blockID uint, names []string) (int64, error) {
 	if len(names) == 0 {
 		return 0, nil
 	}
 	res := db.Model(&models.NoteAppGrant{}).Where("block_id = ? AND name IN ?", blockID, names).
-		Updates(map[string]any{"state": models.NoteAppGrantDisabled, "updated_at": time.Now()})
+		Updates(map[string]any{"state": models.NoteAppGrantDisabled, "version": gorm.Expr("version + 1"), "updated_at": time.Now()})
 	return res.RowsAffected, res.Error
 }
 
@@ -229,7 +230,8 @@ func FirstEnabledNoteAppGrantBlock(db *gorm.DB, noteID uint, approver *uint) (ui
 // ResetNoteAppGrantsForNotes moves every enabled grant of the notes' app blocks
 // to pending, keeping configs and published code. Stopping sharing calls it in
 // the same transaction as the unshare, so sharing again exposes nothing until a
-// person approves again.
+// person approves again. The version goes up, like a disable: an approval
+// prepared before the unshare is stale.
 func ResetNoteAppGrantsForNotes(db *gorm.DB, noteIDs []uint) error {
 	if len(noteIDs) == 0 {
 		return nil
@@ -237,7 +239,7 @@ func ResetNoteAppGrantsForNotes(db *gorm.DB, noteIDs []uint) error {
 	sub := db.Model(&models.NoteBlock{}).Select("id").Where("note_id IN ? AND type = ?", noteIDs, "app")
 	return db.Model(&models.NoteAppGrant{}).
 		Where("state = ? AND block_id IN (?)", models.NoteAppGrantEnabled, sub).
-		Updates(map[string]any{"state": models.NoteAppGrantPending, "updated_at": time.Now()}).Error
+		Updates(map[string]any{"state": models.NoteAppGrantPending, "version": gorm.Expr("version + 1"), "updated_at": time.Now()}).Error
 }
 
 // ResetNoteAppGrantsNotApprovedBy moves the note's enabled grants that the given
