@@ -205,6 +205,20 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 				}
 			}
 		}
+		// A field that stopped being searchable (or became private, or was
+		// removed) still sits in its entries' descriptions, which a query grant
+		// can project. Rewrite them in this save, whatever state the grant ends
+		// in.
+		for _, a := range after {
+			for _, d := range decisions {
+				if d.grant.Name == a.Row.Name && d.prev != nil && d.prev.Grant.Collection != nil && d.grant.Collection != nil &&
+					appDescriptionFieldsDropped(d.prev.Grant.Collection, d.grant.Collection) {
+					if err := noteAppRegenerateEntryDescriptions(tx.unscopedDB(), a.Row.ID, d.grant.Collection); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if err := noteAppFailAt("put-grants:after-write"); err != nil {
 			return err
 		}

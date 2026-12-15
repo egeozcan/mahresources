@@ -138,3 +138,96 @@ func TestAppQueryPrivateConflicts(t *testing.T) {
 	require.Equal(t, "", appMetaKey("name"))
 	require.Equal(t, "Mixed", appMetaKey("META.Mixed.x"), "only the prefix is case-folded")
 }
+
+// naPutGrants saves the fixture's grants through PutNoteAppGrants with the
+// stored versions, as the owner's save does.
+func naPutGrants(t *testing.T, ctx *MahresourcesContext, f *naFixture, grants ...AppGrant) *PutNoteAppGrantsResult {
+	t.Helper()
+	stored, err := ListNoteAppGrants(ctx.db, f.block.ID)
+	require.NoError(t, err)
+	versions := map[string]uint{}
+	for _, s := range stored {
+		versions[s.Row.Name] = s.Row.Version
+	}
+	var list []map[string]any
+	for _, g := range grants {
+		cfg, err := g.ConfigJSON()
+		require.NoError(t, err)
+		list = append(list, map[string]any{"name": g.Name, "kind": g.Kind, "label": g.Label, "config": json.RawMessage(cfg)})
+	}
+	raw, err := json.Marshal(list)
+	require.NoError(t, err)
+	res, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: f.block.ID, Grants: raw, ExpectedVersions: versions})
+	require.Nil(t, oe)
+	return res
+}
+
+// A value that was searchable ended up in the entry note's generated
+// description. Narrowing the field (private, removed, or not searchable) keeps
+// the grant enabled, so a query grant that projects description must stop
+// returning the value in the same save, not at the entry's next update.
+func runNoteAppNarrowingRegeneratesEntryDescriptions(t *testing.T, newCtx naNewCtx) {
+	narrowings := map[string]func(c *AppCollectionConfig){
+		"private": func(c *AppCollectionConfig) {
+			for i := range c.Fields {
+				if c.Fields[i].Name == "note" {
+					c.Fields[i].Private, c.Fields[i].Searchable = true, false
+				}
+			}
+		},
+		"not searchable": func(c *AppCollectionConfig) {
+			for i := range c.Fields {
+				if c.Fields[i].Name == "note" {
+					c.Fields[i].Searchable = false
+				}
+			}
+		},
+		"removed": func(c *AppCollectionConfig) {
+			kept := c.Fields[:0:0]
+			for _, f := range c.Fields {
+				if f.Name != "note" {
+					kept = append(kept, f)
+				}
+			}
+			c.Fields = kept
+		},
+	}
+	for name, narrow := range narrowings {
+		t.Run(name, func(t *testing.T) {
+			ctx := newCtx(t)
+			home := naGroup(t, ctx, "home", nil)
+			form := naForm(home.ID)
+			peek := naQuery("peek", `type = note`, home.ID, []string{"name", "description"})
+			f := newNAFixture(t, ctx, form, peek)
+			// The fixture stores raw configs; a save stores them normalized.
+			naPutGrants(t, ctx, f, form, peek)
+			f.setState("rsvp", models.NoteAppGrantEnabled)
+			f.setState("peek", models.NoteAppGrantEnabled)
+			_, e := f.create("a", map[string]any{"name": "A", "note": "needle-in-the-description"})
+			require.Nil(t, e)
+			rows := rowsOfQuery(t, f.mustCall("peek", "query", "b", nil))
+			require.Contains(t, rows[0]["description"], "needle-in-the-description", "the value is searchable before the save")
+
+			narrowed := form
+			c := *form.Collection
+			c.Fields = append([]AppField(nil), form.Collection.Fields...)
+			narrow(&c)
+			narrowed.Collection = &c
+			res := naPutGrants(t, ctx, f, narrowed, peek)
+			for _, g := range res.Grants {
+				require.Equal(t, models.NoteAppGrantEnabled, g.State, "a narrowing save keeps the grants enabled: "+g.Name+" "+g.Change)
+			}
+
+			rows = rowsOfQuery(t, f.mustCall("peek", "query", "b", nil))
+			require.Len(t, rows, 1)
+			require.NotContains(t, rows[0]["description"], "needle-in-the-description")
+			var stored models.Note
+			require.NoError(t, ctx.db.Where("owner_id = ?", home.ID).First(&stored).Error)
+			require.NotContains(t, stored.Description, "needle")
+		})
+	}
+}
+
+func TestNoteAppPrivate_NarrowingRegeneratesEntryDescriptions(t *testing.T) {
+	runNoteAppNarrowingRegeneratesEntryDescriptions(t, newNoteAppWALContext)
+}

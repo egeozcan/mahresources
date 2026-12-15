@@ -666,3 +666,43 @@ func ListNoteAppEntryRows(db *gorm.DB, grantID uint, source string, offset, limi
 		Order("app_entries.id DESC").Offset(offset).Limit(limit).Scan(&rows).Error
 	return rows, err
 }
+
+// appDescriptionBatch is how many entry notes one regeneration step reads.
+const appDescriptionBatch = 500
+
+// noteAppRegenerateEntryDescriptions rewrites the generated description of every
+// entry note of a collection grant from its current meta and the given config,
+// an empty description included: after a field stopped being searchable the
+// stale text must go, not be left as it is. Entries are read in id order, in
+// batches, on db (the caller's transaction).
+func noteAppRegenerateEntryDescriptions(db *gorm.DB, grantID uint, c *AppCollectionConfig) error {
+	var after uint
+	for {
+		var rows []struct {
+			ID          uint
+			NoteID      uint
+			Meta        []byte
+			Description string
+		}
+		if err := db.Model(&models.AppEntry{}).
+			Joins("JOIN notes ON notes.id = app_entries.note_id").
+			Select("app_entries.id AS id, notes.id AS note_id, notes.meta AS meta, notes.description AS description").
+			Where("app_entries.grant_id = ? AND app_entries.id > ?", grantID, after).
+			Order("app_entries.id ASC").Limit(appDescriptionBatch).Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			after = r.ID
+			desc := appGeneratedDescription(c, appMetaMap(r.Meta))
+			if desc == r.Description {
+				continue
+			}
+			if err := db.Model(&models.Note{}).Where("id = ?", r.NoteID).Update("description", desc).Error; err != nil {
+				return err
+			}
+		}
+		if len(rows) < appDescriptionBatch {
+			return nil
+		}
+	}
+}

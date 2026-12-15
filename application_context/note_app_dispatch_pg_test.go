@@ -74,3 +74,7 @@ func TestNoteAppPrivatePG_PrivateKeyFollowsTheEntry(t *testing.T) {
 func TestNoteAppPrivatePG_SaveDemotesQueriesElsewhere(t *testing.T) {
 	runNoteAppPrivateFieldSaveDemotesQueriesElsewhere(t, newNoteAppPGContext)
 }
+
+func TestNoteAppPrivatePG_NarrowingRegeneratesEntryDescriptions(t *testing.T) {
+	runNoteAppNarrowingRegeneratesEntryDescriptions(t, newNoteAppPGContext)
+}

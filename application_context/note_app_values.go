@@ -287,6 +287,23 @@ func appGeneratedDescription(c *AppCollectionConfig, meta map[string]any) string
 	return strings.Join(lines, "\n\n")
 }
 
+// appDescriptionFieldsDropped reports that a field whose value the old config
+// wrote into entry descriptions (searchable and not private) no longer does in
+// the new one: it was removed, made private, or lost searchable. The stored
+// descriptions still carry its value until they are regenerated.
+func appDescriptionFieldsDropped(old, new *AppCollectionConfig) bool {
+	still := map[string]bool{}
+	for _, f := range new.Fields {
+		still[f.Name] = f.Searchable && !f.Private
+	}
+	for _, f := range old.Fields {
+		if f.Searchable && !f.Private && !still[f.Name] {
+			return true
+		}
+	}
+	return false
+}
+
 func appHasSearchable(c *AppCollectionConfig) bool {
 	for _, f := range c.Fields {
 		if f.Searchable && !f.Private {
