@@ -278,3 +278,46 @@ describe('the Approve dialog before anything is published', () => {
     expect(c.approve.metaChanges[0]).toContain('First publish');
   });
 });
+
+describe('the Approve dialog while it works', () => {
+  it('cannot be closed while the approval is in flight, and closes once it has answered', () => {
+    const c = panel();
+    c.approve.open = true;
+    c.approve.busy = true;
+    expect(c.closeApprove()).toBeNull();
+    expect(c.approve.open).toBe(true);
+    c.approve.busy = false;
+    c.closeApprove(false);
+    expect(c.approve.open).toBe(false);
+  });
+
+  it('a grant that was not there when the dialog opened is marked, and Approve all leaves it unticked', () => {
+    const c = panel(view({ grants: [grant({ id: 1, name: 'rsvps' }), grant({ id: 2, name: 'guests' })] }));
+    c.approve.picks = { rsvps: { id: 1, version: 3 } };
+    expect(c.grantAddedBehind(c.view.grants[0])).toBe(false);
+    expect(c.grantAddedBehind(c.view.grants[1])).toBe(true);
+    // A grant removed and added again under the same name is a different row.
+    expect(c.grantAddedBehind(grant({ id: 5, name: 'rsvps' }))).toBe(true);
+    c.selectAll(true);
+    expect(c.approve.selected).toEqual({ rsvps: true, guests: false });
+  });
+
+  it('takes the approve link out of the address bar and keeps the rest of the URL', () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location: { search: '?id=4&appApprove=7', href: 'http://x/note?id=4&appApprove=7#top' },
+      history: { state: null, replaceState },
+    }));
+    const c = panel();
+    c.clearDeepLink();
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/note?id=4#top');
+    // Another block's link is not this panel's to remove.
+    replaceState.mockClear();
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location: { search: '?id=4&appApprove=8', href: 'http://x/note?id=4&appApprove=8' },
+      history: { state: null, replaceState },
+    }));
+    c.clearDeepLink();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+});

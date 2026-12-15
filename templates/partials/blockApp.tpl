@@ -386,15 +386,15 @@
                                 </details>
 
                                 <div class="flex flex-wrap gap-2">
-                                    <button type="button" x-show="g.state === 'pending'" @click="openApprove({ names: [g.name], opener: $el })" :aria-label="'Approve ' + g.label"
+                                    <button type="button" x-show="g.state === 'pending'" data-app-grant-action="approve" @click="openApprove({ names: [g.name], opener: $el })" :aria-label="'Approve ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Approve</button>
-                                    <button type="button" x-show="g.state === 'disabled'" @click="openApprove({ names: [g.name], opener: $el })" :aria-label="'Enable ' + g.label"
+                                    <button type="button" x-show="g.state === 'disabled'" data-app-grant-action="enable" @click="openApprove({ names: [g.name], opener: $el })" :aria-label="'Enable ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Enable</button>
-                                    <button type="button" x-show="g.state === 'enabled'" :disabled="busy" @click="disableGrant(g)" :aria-label="'Disable ' + g.label"
+                                    <button type="button" x-show="g.state === 'enabled'" data-app-grant-action="disable" :disabled="busy" @click="disableGrant(g)" :aria-label="'Disable ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Disable</button>
                                     <button type="button" x-show="isCollection(g)" @click="openEntries(g, $el)" :aria-label="'View entries of ' + g.label" data-testid="app-view-entries"
                                             class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">View entries</button>
-                                    <button type="button" :disabled="busy" @click="removeGrant(g)" :aria-label="'Remove ' + g.label"
+                                    <button type="button" data-app-grant-action="remove" :disabled="busy" @click="removeGrant(g)" :aria-label="'Remove ' + g.label"
                                             class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600">Remove</button>
                                 </div>
                             </li>
@@ -402,15 +402,15 @@
                     </ul>
 
                     <div class="flex flex-wrap gap-2" role="group" aria-label="Sharing and pausing">
-                        <button type="button" x-show="!view.shared" :disabled="busy" @click="share()"
+                        <button type="button" x-show="!view.shared" data-app-action="share" :disabled="busy" @click="share()"
                                 class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Share</button>
-                        <button type="button" x-show="view.shared" :disabled="busy" @click="rotate()"
+                        <button type="button" x-show="view.shared" data-app-action="rotate" :disabled="busy" @click="rotate()"
                                 class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Rotate link</button>
-                        <button type="button" x-show="view.shared" :disabled="busy" @click="stopSharing()"
+                        <button type="button" x-show="view.shared" data-app-action="stop-sharing" :disabled="busy" @click="stopSharing()"
                                 class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600">Stop sharing</button>
-                        <button type="button" x-show="!view.paused" :disabled="busy" @click="pause()"
+                        <button type="button" x-show="!view.paused" data-app-action="pause" :disabled="busy" @click="pause()"
                                 class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Pause all</button>
-                        <button type="button" x-show="view.paused" :disabled="busy" @click="resume()"
+                        <button type="button" x-show="view.paused" data-app-action="resume" :disabled="busy" @click="resume()"
                                 class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Resume</button>
                     </div>
 
@@ -421,7 +421,7 @@
 
             {# ---- The Approve dialog ---- #}
             <template x-if="approve.open">
-                <div class="fixed inset-0 z-50 flex items-center justify-center p-4" @keydown.escape.window="closeApprove()">
+                <div class="fixed inset-0 z-50 flex items-center justify-center p-4" @keydown.escape.window="approve.busy || closeApprove()">
                     <div class="absolute inset-0 bg-black/50"></div>
                     <div x-init="mountApprove($el)" :id="'note-app-approve-' + block.id" role="dialog" aria-modal="true" :aria-labelledby="'note-app-approve-title-' + block.id" data-testid="app-approve-dialog"
                          class="relative flex flex-col max-h-full w-full max-w-2xl bg-white rounded-xl shadow-2xl ring-1 ring-black/5 overflow-hidden">
@@ -502,10 +502,11 @@
                                 <template x-for="g in view.grants" :key="g.id">
                                     <li class="border border-stone-200 rounded p-2">
                                         <label class="flex items-start gap-2">
-                                            <input type="checkbox" x-model="approve.selected[g.name]" class="mt-1 rounded border-stone-400">
+                                            <input type="checkbox" x-model="approve.selected[g.name]" :disabled="grantAddedBehind(g)" :aria-describedby="grantAddedBehind(g) ? 'note-app-added-' + g.id : null" class="mt-1 rounded border-stone-400 disabled:opacity-50">
                                             <span class="font-semibold" x-text="g.label"></span>
                                         </label>
                                         <div class="pl-6 space-y-1">
+                                            <p x-show="grantAddedBehind(g)" :id="'note-app-added-' + g.id" data-testid="app-grant-added-behind" class="m-0 border-l-4 border-amber-700 bg-amber-50 text-amber-950 p-2">Added since you opened this dialog, so this approval does not include it. Close the dialog and open it again to review it.</p>
                                             <template x-for="(line, li) in g.summary.lines" :key="li">
                                                 <p class="m-0" :class="line.strong ? 'font-bold' : ''" x-text="line.text"></p>
                                             </template>
@@ -535,7 +536,7 @@
                             </div>
                         </div>
                         <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
-                            <button type="button" @click="closeApprove()" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Cancel</button>
+                            <button type="button" :disabled="approve.busy" @click="closeApprove()" data-testid="app-approve-cancel" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Cancel</button>
                             <button type="button" x-show="approve.step === 'grants' && (approve.diffStats || approve.metaChanges.length)" @click="backToDiff()" data-testid="app-approve-back"
                                     class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Back to code changes</button>
                             <button type="button" x-show="approve.step === 'diff'" @click="continueToGrants()" data-testid="app-approve-continue"

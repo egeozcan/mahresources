@@ -462,3 +462,129 @@ test.describe('Approve dialog: the first publish shows the code', () => {
     await expect(dialog.getByTestId('app-approve-confirm')).toBeHidden();
   });
 });
+
+test.describe('Approve dialog: while the approval is in flight', () => {
+  test('Cancel is disabled and Escape is ignored until the approval answers, then the result shows', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    await page.route('**/v1/note/app/grant/enable', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await panel(page).getByRole('button', { name: 'Approve Party RSVPs' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('app-approve-continue').click();
+    await dialog.getByTestId('app-approve-confirm').click();
+
+    await expect(dialog.getByTestId('app-approve-cancel')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('app-approve-cancel').click({ force: true });
+    await expect(dialog).toBeVisible();
+
+    release();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('app-message')).toHaveText('Approved. Visitors run the version published just now.');
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled');
+  });
+});
+
+test.describe('Approve dialog: the approve link and late changes', () => {
+  test('the approve link is taken out of the address bar once the dialog opens, so a reload does not reopen it', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    await page.goto(view.approveUrl);
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => new URL(page.url()).searchParams.has('appApprove')).toBe(false);
+    expect(new URL(page.url()).searchParams.get('id')).toBe(String(app.noteId));
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await page.reload();
+    await expect(panel(page)).toBeVisible();
+    await expect(page.getByTestId('app-grant')).toHaveCount(1);
+    await expect(dialog).toBeHidden();
+  });
+
+  test('a grant added while the dialog is open is marked and cannot be ticked, and Approve all leaves it out', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+    await panel(page).getByRole('button', { name: 'Approve Party RSVPs' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('app-approve-continue').click();
+
+    // Someone adds a grant behind the dialog, and the panel hears about it.
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const first = view.grants[0];
+    const put = await appServer.request.put('/v1/note/app/grants', {
+      data: {
+        blockId: app.blockId, expectedVersions: { rsvps: first.version },
+        grants: [
+          { name: first.name, kind: first.kind, label: first.label, config: first.config },
+          { name: 'guests', kind: 'collection', label: 'Guest book', config: rsvpConfig(app.groupId, { listScope: 'own' }) },
+        ],
+      },
+    });
+    expect(put.ok(), await put.text()).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token: '', from: 'sidebar' } })));
+
+    const added = dialog.getByRole('checkbox', { name: 'Guest book' });
+    await expect(added).toBeVisible();
+    await expect(added).toBeDisabled();
+    await expect(added).not.toBeChecked();
+    await expect(dialog.locator('[data-testid="app-grant-added-behind"]:visible')).toContainText('Added since you opened this dialog');
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeEnabled();
+
+    await dialog.getByRole('button', { name: 'Approve all' }).click();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
+    await expect(added).not.toBeChecked();
+    await dialog.getByTestId('app-approve-confirm').click();
+    await expect(dialog).toBeHidden();
+    await expect(grantRow(page, 'Party RSVPs').getByTestId('app-grant-state')).toHaveText('Enabled');
+    await expect(grantRow(page, 'Guest book').getByTestId('app-grant-state')).toHaveText('Pending approval');
+  });
+});
+
+test.describe('Exposure panel: focus after an action swaps its control', () => {
+  test('pause and resume, share and stop sharing hand focus to the counterpart', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app, false);
+    await openNote(page, app);
+    const confirm = page.getByRole('alertdialog');
+
+    await panel(page).getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(panel(page).getByRole('button', { name: 'Stop sharing' })).toBeFocused();
+
+    await panel(page).getByRole('button', { name: 'Pause all' }).click();
+    await expect(panel(page).getByRole('button', { name: 'Resume' })).toBeFocused();
+
+    await panel(page).getByRole('button', { name: 'Resume' }).click();
+    await confirm.getByRole('button', { name: 'Resume' }).click();
+    await expect(panel(page).getByRole('button', { name: 'Pause all' })).toBeFocused();
+
+    await panel(page).getByRole('button', { name: 'Stop sharing' }).click();
+    await confirm.getByRole('button', { name: 'Stop sharing' }).click();
+    await expect(panel(page).getByRole('button', { name: 'Share', exact: true })).toBeFocused();
+  });
+
+  test('disabling a grant focuses its Enable button, and removing one lands on the Exposure heading button', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer, { extraGrant: true });
+    await approveAll(appServer, app, false);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+
+    await row.getByRole('button', { name: 'Disable Party RSVPs' }).click();
+    await expect(row.getByTestId('app-grant-state')).toHaveText('Disabled');
+    await expect(row.getByRole('button', { name: 'Enable Party RSVPs' })).toBeFocused();
+
+    await row.getByRole('button', { name: 'Remove Party RSVPs' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove grant' }).click();
+    await expect(page.getByTestId('app-grant')).toHaveCount(1);
+    await expect(panel(page).getByRole('button', { name: 'Exposure' })).toBeFocused();
+  });
+});

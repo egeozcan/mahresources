@@ -792,7 +792,9 @@ export function blockApp(blockSource, cfg) {
         async removeGrant(g) {
             const ok = await this.askConfirm('Remove \'' + g.label + '\'? Visitors lose it at once. Entries visitors already saved stay as notes: nothing is deleted.', 'Remove grant');
             if (!ok) return;
-            await this.saveGrants((grants) => grants.filter((x) => x.name !== g.name), 'Removed \'' + g.label + '\'. Its entries are still notes.');
+            const saved = await this.saveGrants((grants) => grants.filter((x) => x.name !== g.name), 'Removed \'' + g.label + '\'. Its entries are still notes.');
+            // The grant's row is gone with its buttons: the panel's heading button takes focus.
+            if (saved) this.focusWhenShown(() => document.querySelector('#note-app-exposure-' + this.blockId + ' button'));
         },
 
         async disableGrant(g) {
@@ -802,6 +804,7 @@ export function blockApp(blockSource, cfg) {
             if (!r.ok) { this.say(describeError(r), true); return; }
             await this.reload();
             this.say('\'' + g.label + '\' is disabled. Turning it on again needs approval.');
+            this.focusGrantAction(g.name, 'enable');
         },
 
         // ---- Pause, share, rotate, stop ---------------------------------------
@@ -813,6 +816,7 @@ export function blockApp(blockSource, cfg) {
             if (!r.ok) { this.say(describeError(r), true); return; }
             await this.reload();
             this.say('Paused. Every visitor data request is refused until you resume.');
+            this.focusPanelAction('resume');
         },
 
         async resume() {
@@ -826,6 +830,7 @@ export function blockApp(blockSource, cfg) {
             if (!r.ok) { this.say(describeError(r), true); return; }
             await this.reload();
             this.say('Resumed.');
+            this.focusPanelAction('pause');
         },
 
         async share() {
@@ -836,6 +841,7 @@ export function blockApp(blockSource, cfg) {
             this.announceShare(r.data.shareToken);
             await this.reload();
             this.say('Shared. Only grants you have approved are live.');
+            this.focusPanelAction('stop-sharing');
         },
 
         async rotate() {
@@ -864,6 +870,40 @@ export function blockApp(blockSource, cfg) {
             this.announceShare('');
             await this.reload();
             this.say('Sharing stopped. Every grant is pending again.');
+            this.focusPanelAction('share');
+        },
+
+        /**
+         * After an action swaps one control for its counterpart (Pause for Resume,
+         * Share for Stop sharing) the control that had focus is hidden and focus would
+         * fall to <body>. The counterpart takes it once Alpine has shown it, which can
+         * be a few frames after the reload resolves; a person who has already moved
+         * focus somewhere else is left alone.
+         */
+        focusPanelAction(action) {
+            this.focusWhenShown(() => document.querySelector('#note-app-exposure-body-' + this.blockId + ' [data-app-action="' + action + '"]'));
+        },
+
+        focusGrantAction(grantName, action) {
+            this.focusWhenShown(() => {
+                const row = [...document.querySelectorAll('#note-app-exposure-body-' + this.blockId + ' [data-testid="app-grant"]')]
+                    .find((li) => li.dataset.grantName === grantName);
+                return row?.querySelector('[data-app-grant-action="' + action + '"]');
+            });
+        },
+
+        focusWhenShown(find, frames = 30) {
+            const attempt = (left) => {
+                const active = document.activeElement;
+                if (active && active !== document.body && active.isConnected && active.getClientRects().length) return;
+                const el = find();
+                if (el && !el.disabled && el.getClientRects().length) {
+                    el.focus();
+                    return;
+                }
+                if (left > 0) requestAnimationFrame(() => attempt(left - 1));
+            };
+            setTimeout(() => attempt(frames), 0);
         },
 
         announceShare(token) {
@@ -1093,7 +1133,31 @@ export function blockApp(blockSource, cfg) {
             this.captureReviewed();
             this.buildDiff();
             a.open = true;
+            this.clearDeepLink();
             this.loadSamples();
+        },
+
+        /**
+         * The approve link has done its job once the dialog is open. Left in the
+         * address bar it would open the dialog again on every reload, long after the
+         * owner approved or declined.
+         */
+        clearDeepLink() {
+            if (!this.isDeepLink()) return;
+            const url = new URL(window.location.href);
+            url.searchParams.delete('appApprove');
+            window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        },
+
+        /**
+         * A grant that was not in the app when the dialog opened (an agent or a second
+         * tab added it): the dialog never captured its id and version, so ticking it
+         * would approve nothing the owner has read. It is shown, marked, and cannot be
+         * ticked until the dialog is opened again.
+         */
+        grantAddedBehind(g) {
+            const pick = this.approve.picks[g.name];
+            return !pick || pick.id !== g.id;
         },
 
         /**
@@ -1246,7 +1310,9 @@ export function blockApp(blockSource, cfg) {
 
         closeApprove(restore = true) {
             const a = this.approve;
-            if (!a.open) return null;
+            // While the approval request is in flight the dialog cannot be dismissed:
+            // closing it would hide the outcome of a call that may still succeed.
+            if (!a.open || a.busy) return null;
             a.containment?.stop();
             a.containment = null;
             a.open = false;
@@ -1269,7 +1335,7 @@ export function blockApp(blockSource, cfg) {
 
         selectAll(on) {
             const s = {};
-            for (const g of this.view.grants) s[g.name] = on;
+            for (const g of this.view.grants) s[g.name] = on && !this.grantAddedBehind(g);
             this.approve.selected = s;
         },
 
