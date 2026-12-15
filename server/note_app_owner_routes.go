@@ -205,7 +205,7 @@ func handleNoteAppGet(ctx *application_context.MahresourcesContext, w http.Respo
 }
 
 func handleNoteAppContent(ctx *application_context.MahresourcesContext, w http.ResponseWriter, r *http.Request) {
-	obj, ok := ownerBody(w, r, "blockId", "title", "html", "lang")
+	obj, ok := ownerBody(w, r, "blockId", "title", "html", "lang", "baseHash")
 	if !ok {
 		return
 	}
@@ -220,6 +220,9 @@ func handleNoteAppContent(ctx *application_context.MahresourcesContext, w http.R
 		return
 	}
 	if in.Lang, ok = ownerString(w, obj, "lang"); !ok {
+		return
+	}
+	if in.BaseHash, ok = ownerString(w, obj, "baseHash"); !ok {
 		return
 	}
 	res, e := ctx.UpdateNoteAppContent(in)

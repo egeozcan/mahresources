@@ -141,6 +141,37 @@ test.describe('the code editor', () => {
     await expect(page.locator('iframe[title="Live preview of Notes app"]').contentFrame().getByRole('heading', { name: 'Notes app v2' })).toBeVisible();
   });
 
+  test('saving over code that changed elsewhere is refused, keeps the typed text and offers to load the new code', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app, true);
+    const html = editors(page).getByTestId('app-html-input');
+    await html.fill('<h2>My edit</h2>');
+    // Someone else (an agent over the API) saves the draft first.
+    const other = '<h2>Their edit</h2>';
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: other } });
+    expect(put.ok(), await put.text()).toBe(true);
+
+    await press(editors(page).getByTestId('app-save-code'));
+    const status = editors(page).getByTestId('app-code-status');
+    await expect(status).toContainText('The code changed somewhere else after you opened it');
+    await expect(html).toHaveValue('<h2>My edit</h2>');
+    expect((await viewOf(appServer, app)).html).toBe(other);
+
+    // Loading the new code asks first, because it discards the typed text.
+    await press(editors(page).getByTestId('app-load-current-code'));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('discards what you typed');
+    await confirm.getByRole('button', { name: 'Load current code' }).click();
+    await expect(html).toHaveValue(other);
+    await expect(editors(page).getByTestId('app-load-current-code')).toBeHidden();
+
+    // From the loaded base a save goes through.
+    await html.fill('<h2>Third</h2>');
+    await press(editors(page).getByTestId('app-save-code'));
+    await expect(status).toContainText('Code saved as a draft.');
+    expect((await viewOf(appServer, app)).html).toBe('<h2>Third</h2>');
+  });
+
   test('with no grants ticked, an approval publishes the code and enables nothing', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     const edited = '<h2>Only the code changed</h2>';

@@ -106,7 +106,7 @@ export function blockApp(blockSource, cfg) {
         limitDrafts: {},
         // The code editor (edit mode): the draft's title and html as typed, and the
         // lint errors the last save was refused with.
-        editor: { title: '', html: '', savedTitle: '', savedHtml: '', busy: false, errors: [], status: '', statusIsError: false },
+        editor: { title: '', html: '', savedTitle: '', savedHtml: '', baseHash: '', conflict: false, busy: false, errors: [], status: '', statusIsError: false },
         // The grants editor: the grants as JSON, the versions it was loaded at (so a
         // concurrent change is a 409, never overwritten), and the dry-run result.
         grantsEditor: { text: '', savedText: '', versions: {}, busy: false, review: null, reviewedText: null, errors: [], status: '', statusIsError: false },
@@ -177,6 +177,8 @@ export function blockApp(blockSource, cfg) {
             if (e.title === e.savedTitle && e.html === e.savedHtml) {
                 e.title = e.savedTitle = v.title;
                 e.html = e.savedHtml = v.html;
+                e.baseHash = v.draftContentHash;
+                e.conflict = false;
             } else {
                 e.savedTitle = v.title;
                 e.savedHtml = v.html;
@@ -313,7 +315,7 @@ export function blockApp(blockSource, cfg) {
         async saveCode() {
             const e = this.editor;
             if (e.busy || this.htmlTooLarge || !this.codeDirty) return;
-            const body = { blockId: this.blockId };
+            const body = { blockId: this.blockId, baseHash: e.baseHash };
             if (e.title !== e.savedTitle) body.title = e.title;
             if (e.html !== e.savedHtml) body.html = e.html;
             e.busy = true;
@@ -322,6 +324,16 @@ export function blockApp(blockSource, cfg) {
             if (r.status === 422 && Array.isArray(r.data.errors) && r.data.errors.length) {
                 e.errors = r.data.errors;
                 e.status = r.data.errors.length === 1 ? 'Not saved: 1 problem to fix.' : 'Not saved: ' + r.data.errors.length + ' problems to fix.';
+                e.statusIsError = true;
+                return;
+            }
+            if (r.status === 409) {
+                // Keep what was typed. Reloading refreshes the saved copy and the panel,
+                // but not the base hash, so a second Save is refused until the owner chooses.
+                e.errors = [];
+                e.conflict = true;
+                await this.reload();
+                e.status = 'The code changed somewhere else after you opened it, so this was not saved. Your text is still here. Load the current code to see what changed (this discards what you typed), or copy your text first.';
                 e.statusIsError = true;
                 return;
             }
@@ -340,6 +352,21 @@ export function blockApp(blockSource, cfg) {
                 : 'Code saved as a draft.';
             e.statusIsError = false;
             this.runDraft();
+        },
+
+        /** After a conflict: replace the typed text with the saved draft, once the owner agrees. */
+        async loadCurrentCode() {
+            const e = this.editor;
+            const ok = await this.askConfirm('Load the current code? This discards what you typed in the code editor.', 'Load current code', true);
+            if (!ok) return;
+            await this.reload();
+            e.title = e.savedTitle = this.view.title;
+            e.html = e.savedHtml = this.view.html;
+            e.baseHash = this.view.draftContentHash;
+            e.conflict = false;
+            e.errors = [];
+            e.status = 'Loaded the current code.';
+            e.statusIsError = false;
         },
 
         /** Remount the published preview so it runs the code just published. */

@@ -1044,6 +1044,10 @@ type UpdateNoteAppContentInput struct {
 	Title   *string
 	HTML    *string
 	Lang    *string
+	// BaseHash is the draft hash the caller read. When present and not the current
+	// draft hash, the save is refused with a 409 instead of overwriting a change
+	// made elsewhere. Absent keeps last-write-wins.
+	BaseHash *string
 }
 
 // UpdateNoteAppContentResult is its response.
@@ -1065,6 +1069,9 @@ func (ctx *MahresourcesContext) UpdateNoteAppContent(in UpdateNoteAppContentInpu
 	cur, err := noteAppContentFromBlock(block)
 	if err != nil {
 		return nil, ownerErr(http.StatusInternalServerError, "the app's stored content is invalid", err.Error())
+	}
+	if in.BaseHash != nil && *in.BaseHash != cur.Hash() {
+		return nil, ownerStale("the app's code changed after you opened it, so this save was not applied", "draftContentHash", cur.Hash())
 	}
 	next := map[string]string{"title": cur.Title, "html": cur.HTML}
 	if in.Title != nil {

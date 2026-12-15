@@ -111,6 +111,8 @@
                             <button type="button" @click="saveCode()" :disabled="editor.busy || htmlTooLarge || !codeDirty" data-testid="app-save-code"
                                     class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Save code</button>
                             <p role="status" data-testid="app-code-status" class="m-0 text-sm" :class="editor.statusIsError ? 'text-red-800' : 'text-stone-800'" x-text="editor.status"></p>
+                            <button type="button" x-show="editor.conflict" @click="loadCurrentCode()" data-testid="app-load-current-code"
+                                    class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Load current code</button>
                         </div>
                     </section>
 

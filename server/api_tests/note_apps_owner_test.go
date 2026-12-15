@@ -206,6 +206,43 @@ func TestNoteAppOwner_CreateGetEnableFlow(t *testing.T) {
 	})
 }
 
+func TestNoteAppOwner_ContentBaseHash(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, false)
+	put := func(body string) *httptest.ResponseRecorder {
+		return e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/content", body)
+	}
+	draftHash := func() string {
+		return decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""))["draftContentHash"].(string)
+	}
+	before := draftHash()
+
+	t.Run("the hash the editor read lets the save through", func(t *testing.T) {
+		w := put(fmt.Sprintf(`{"blockId":%d,"title":"Edited","baseHash":%q}`, app.blockID, before))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.NotEqual(t, before, decodeOwnerJSON(t, w)["contentHash"])
+	})
+	t.Run("a stale hash is a 409 that names the cause and writes nothing", func(t *testing.T) {
+		current := draftHash()
+		w := put(fmt.Sprintf(`{"blockId":%d,"title":"Overwrites","baseHash":%q}`, app.blockID, before))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		body := decodeOwnerJSON(t, w)
+		assert.Equal(t, "stale", body["error"])
+		assert.Contains(t, body["message"], "changed")
+		assert.Equal(t, current, draftHash(), "a refused save must not touch the draft")
+		view := decodeOwnerJSON(t, e.req(ownerNoAuth, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""))
+		assert.Equal(t, "Edited", view["title"])
+	})
+	t.Run("no baseHash keeps the old last-write-wins behaviour", func(t *testing.T) {
+		w := put(fmt.Sprintf(`{"blockId":%d,"title":"Blind write"}`, app.blockID))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+	t.Run("a baseHash that is not a string is a 400", func(t *testing.T) {
+		w := put(fmt.Sprintf(`{"blockId":%d,"title":"x","baseHash":7}`, app.blockID))
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	})
+}
+
 func TestNoteAppOwner_ContentLintAndSize(t *testing.T) {
 	e := newOwnerEnv(t, false)
 	app := e.createApp(ownerNoAuth, ownerHTML, false)

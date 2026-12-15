@@ -4182,7 +4182,7 @@ func registerNoteAppOwnerRoutesOpenAPI(r *openapi.Registry) {
 		"The draft (html included), published and draft hashes, every grant with its summary, entry count and problem, the lint, the stored accessibility check, visitors' health report (untrusted), and the next steps. Add include=diff for the published code.",
 		nil, blockQuery, openapi.QueryParam{Name: "include", Type: "string", Description: "Set to diff to include the published code."})
 	reg(http.MethodPut, "/v1/note/app/content", "updateNoteAppContent", "Edit a note app's draft",
-		"A partial update of title, html and lang. Lint errors give 422 and an oversize app 413. Visitors keep the published version until a person publishes this one.",
+		"A partial update of title, html and lang. Send baseHash (the draftContentHash you read) to refuse the save with 409 when the draft changed since; without it the last write wins. Lint errors give 422 and an oversize app 413. Visitors keep the published version until a person publishes this one.",
 		query_models.NoteAppContentRequest{})
 	reg(http.MethodPut, "/v1/note/app/grants", "putNoteAppGrants", "Propose the grants of a note app",
 		"Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Grants accept only name, kind, label and config.",

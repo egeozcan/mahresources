@@ -144,7 +144,7 @@ You can approve with no grants selected. That publishes the code and enables not
 
 ### Draft and published
 
-The app block's stored content is the **draft**. Visitors never run it. They run the **published** copy, and a grant serves visitors only while its approval matches the published code. Editing the HTML changes the draft only: visitors keep the published version and its working grants until someone approves the new code. The panel says "Visitors see the version published on `<date>`. Your changes are a draft." and offers Review and publish.
+The app block's stored content is the **draft**. Visitors never run it. They run the **published** copy, and a grant serves visitors only while its approval matches the published code. Editing the HTML changes the draft only: visitors keep the published version and its working grants until someone approves the new code. The panel says "Visitors see the version published on `<date>`. Your changes are a draft." and offers Review and publish. The code editor sends the draft hash it read as `baseHash`; if the draft changed since, the save is refused with a 409 and the editor keeps your text and offers to load the current code. A caller that omits `baseHash` overwrites the draft.
 
 Publishing new code re-pins only the grants named in that approval. Grants approved against older code stay `pending`. An app that was never published shows visitors "This app hasn't been published yet."
 

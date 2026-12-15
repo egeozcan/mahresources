@@ -24,6 +24,8 @@ type NoteAppContentRequest struct {
 	Title   *string `json:"title"`
 	HTML    *string `json:"html"`
 	Lang    *string `json:"lang"`
+	// BaseHash is the draftContentHash the editor read; a different current hash gives 409.
+	BaseHash *string `json:"baseHash"`
 }
 
 // NoteAppGrantsRequest is the body of PUT /v1/note/app/grants.
