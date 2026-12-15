@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -57,4 +58,27 @@ func TestNoteAppOwner_CreateRefusalsLeaveNoNote(t *testing.T) {
 	require.Equal(t, notes0, notes1, "no note row was created")
 	require.Equal(t, logs0, logs1, "no create audit entry for a note that never existed")
 	require.Equal(t, "0", runSlot(ctx, "page_top"), "after_note_create never fired for a note that never existed")
+}
+
+// A draft title is the owner's unreviewed text. The share page names an app by
+// its title, so until a person has approved a published copy the visitors see a
+// fixed label, never the draft's words.
+func TestSharedApps_UnpublishedDraftTitleDoesNotReachVisitors(t *testing.T) {
+	ctx := newNoteAppWALContext(t)
+	note, err := createTestNote(ctx, "app note")
+	require.NoError(t, err)
+	draft := `{"title":"Secret launch plan","html":"<p>x</p>"}`
+	for i := 0; i < 2; i++ {
+		require.NoError(t, ctx.db.Create(&models.NoteBlock{NoteID: note.ID, Type: "app", Position: fmt.Sprintf("n%d", i), Content: []byte(draft)}).Error)
+	}
+	apps, err := ctx.SharedApps(note.ID)
+	require.NoError(t, err)
+	require.Len(t, apps, 2)
+	for _, a := range apps {
+		require.Equal(t, "unpublished", a.State)
+		require.NotContains(t, a.Title, "Secret")
+		require.NotContains(t, a.Label, "Secret")
+	}
+	require.Equal(t, "App", apps[0].Label)
+	require.Equal(t, "App (2)", apps[1].Label, "two unpublished apps still get distinct names")
 }

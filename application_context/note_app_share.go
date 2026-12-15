@@ -57,8 +57,8 @@ func (ctx *MahresourcesContext) ResolveAppShare(token string, blockID uint) (*Ap
 // SharedApp is one app block as its share page presents it.
 type SharedApp struct {
 	BlockID uint
-	// Title is the app's own title: the published one, or the draft's while
-	// nothing is published.
+	// Title is the app's published title, or the fixed label "App" while nothing
+	// is published (the draft's title is not reviewed, so it is never shown).
 	Title string
 	// Label is Title made unique among the note's apps ("Title (2)"), and is what
 	// the section, the iframe title, the messages region and the frame's main are
@@ -104,11 +104,9 @@ func (ctx *MahresourcesContext) SharedApps(noteID uint) ([]SharedApp, error) {
 			}
 		}
 		if a.Title == "" {
-			if c, perr := block_types.ParseAppContent(json.RawMessage(b.Content)); perr == nil {
-				a.Title = c.Title
-			} else {
-				a.Title = "App"
-			}
+			// The draft's title is unreviewed owner text: visitors never see it
+			// before a person has approved a published copy.
+			a.Title = "App"
 		}
 		seen[a.Title]++
 		a.Label = a.Title
