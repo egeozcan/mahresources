@@ -109,8 +109,8 @@ Nothing is visible to visitors before step 3.
 | `app_call` | mutating | Call the bridge as the app would. `mode: "draft"` (default) uses sample data and touches nothing. `mode: "published"` runs the real dispatcher as you: a create inserts a real entry, and `delete` is not available |
 | `pause_app` | mutating | Refuse every visitor data call at once |
 | `resume_app` | destructive | Lift a pause |
-| `rotate_share_link` | destructive | Replace the share link; the old one stops working |
-| `share_note` | destructive | The existing share operation. Do not call it after `approve_app_grants` with `share: true` |
+| `rotate_share_link` | destructive | Replace the share link; the old one stops working. When it makes you the sharer of grants you approved, it needs a person like an approval does |
+| `share_note` | destructive | The existing share operation. When the note holds an enabled grant it needs a person like an approval does. Do not call it after `approve_app_grants` with `share: true` |
 
 `call_operation` reaches the same operations (`createNoteApp`, `updateNoteAppContent`, `putNoteAppGrants`, `enableNoteAppGrants`, `disableNoteAppGrants`, `pauseNoteApp`, `resumeNoteApp`, `listNoteAppEntries`, `noteAppCall`, `rotateNoteShare`) with the same confirmation text. `mr` has no note app commands in this version.
 
@@ -121,6 +121,7 @@ An agent can save any code and any grants. Saving never exposes anything:
 - A new grant is `pending`.
 - A change to an existing grant that is not a [narrowing](#narrowing-and-widening) puts it back to `pending`.
 - Enabling a grant, publishing code and resuming a paused app are the **approval** operations. Only a person can complete them.
+- Sharing a note whose app holds an enabled grant, and replacing a share link in a way that makes you the sharer of grants you approved, turn those grants on for visitors, so they need a person too. A bearer token on the REST API gets 403 with the note page's address, an MCP call needs a confirmation, and in [strict mode](#strict-mode) it is refused. A note with no enabled grant shares as it always did.
 
 A client that cannot show the confirmation is refused with the text of what it would have confirmed. The agent then hands the user `approveUrl` (`/note?id=<note>&appApprove=<block>`): it opens the Approve dialog on the note page with the pending grants selected. The person ticks "Also share this note publicly at a link" to share in the same step, and one click publishes. `get_app` reports `canApproveHere` so the agent knows which path it is on.
 
@@ -172,7 +173,7 @@ With sign-in off there are no identities. Visitors act as the implicit administr
 
 ### Strict mode
 
-By default an MCP confirmation can approve. Strict mode makes approval **browser-only**: enabling a grant and resuming a paused app refuse every caller except a cookie browser session. An agent ends at `approveUrl`, and a person clicks Approve on the note page. An MCP call to either operation is refused before any confirmation is shown, with the note page link, so nobody is asked to confirm something that will be refused. Strict mode covers approving and resuming. It does not cover sharing a note whose app is already approved: that stays an ordinary share confirmation, which lists the grants it makes live.
+By default an MCP confirmation can approve. Strict mode makes approval **browser-only**: enabling a grant and resuming a paused app refuse every caller except a cookie browser session. An agent ends at `approveUrl`, and a person clicks Approve on the note page. An MCP call to either operation is refused before any confirmation is shown, with the note page link, so nobody is asked to confirm something that will be refused. Strict mode covers approving and resuming, and also sharing a note that holds an enabled grant and rotating a link in a way that turns grants on: an MCP call to `share_note` or `rotate_share_link` in those cases is refused with the note page link. Sharing a note with no enabled grant stays an ordinary share confirmation.
 
 | Setting | Value |
 |---------|-------|
@@ -298,7 +299,7 @@ Every save sends the versions it read. If another editor changed a grant in the 
 ### Pausing, rotating and stopping
 
 - **Pause** is one click and needs no confirmation. Every visitor data call gets `forbidden` and the share page shows "Paused". Grants and approvals are untouched. **Resume** restores exactly what was approved before, and needs the same human approval as enabling (a light confirmation in the UI).
-- **Rotate link** replaces the share token. The old link answers 404 at once, grants stay as they are, and the rotating account becomes the sharer. If that is not the previous sharer, with sign-in on every grant needs approval again, and the dialog says so.
+- **Rotate link** replaces the share token. The old link answers 404 at once, grants stay as they are, and the rotating account becomes the sharer. If that is not the previous sharer, with sign-in on every grant needs approval again, and the dialog says so. When the rotating account approved an enabled grant that was inert because someone else was the sharer, rotating turns it on, so a bearer token cannot do it: use the note page, or confirm it over MCP.
 - **Stop sharing** clears the share and moves every enabled grant of the note's apps to `pending` in the same transaction. Configs, published code and entries are kept. Sharing again exposes nothing until a person approves again. Bulk unshare and the `/admin/shares` page do the same.
 - **Remove** deletes a grant. Removing, rotating, stopping sharing or deleting the app block never deletes entry notes: they are your data. Removing a collection grant leaves its entry notes as ordinary notes with their meta. Because nothing would mark their private keys private once the grant is gone, a save that removes a collection grant, turns it into a query grant, or drops one of its private fields while its entries hold values for it is refused with 409 `private_entries`. Send `stripPrivateFields: true` (the same option on `propose_app_grants`) to remove those private keys from the entry notes in the same save; their other fields stay. Over MCP a save with `stripPrivateFields` needs a confirmation that says how many entries lose which keys, because the values cannot be recovered; a dry run strips nothing and needs none. Deleting the app block, or the note that holds it, is not refused: it removes the private keys from the entry notes in the same transaction (the notes themselves stay), and the delete confirmation says how many entries that touches.
 

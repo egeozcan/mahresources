@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -355,7 +356,7 @@ func runVisitorReplayAttacks(t *testing.T) {
 	}
 
 	old := a.token
-	rotated, e := w.tc.AppCtx.RotateNoteShare(a.note.ID)
+	rotated, e := w.tc.AppCtx.RotateNoteShare(context.Background(), a.note.ID)
 	require.Nil(t, e)
 	replay("rotated", old)
 	// The new link works, and the same visitor still owns their entry through it.

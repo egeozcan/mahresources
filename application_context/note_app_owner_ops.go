@@ -774,7 +774,7 @@ type RotateNoteShareResult struct {
 // once; the grants stay as they are. The swap is a compare-and-set on the token
 // read first, so two concurrent rotations cannot both succeed. The new token
 // is a public link, not an account credential, and is never logged.
-func (ctx *MahresourcesContext) RotateNoteShare(noteID uint) (*RotateNoteShareResult, *NoteAppOwnerError) {
+func (ctx *MahresourcesContext) RotateNoteShare(reqCtx context.Context, noteID uint) (*RotateNoteShareResult, *NoteAppOwnerError) {
 	if e := ownerFromGuard(ctx.RequireNoteEditable(noteID)); e != nil {
 		return nil, e
 	}
@@ -784,6 +784,19 @@ func (ctx *MahresourcesContext) RotateNoteShare(noteID uint) (*RotateNoteShareRe
 	}
 	if note.ShareToken == nil {
 		return nil, ownerErr(http.StatusConflict, "this note is not shared", "")
+	}
+	// Rotating by an account that is not the sharer makes it the sharer, which
+	// turns on the enabled grants it approved: that needs a person.
+	if now := ctx.noteAppActingUser(); ctx.AuthEnabled() && now != nil && !sameUintPtr(note.ShareCreatedByUserId, now) {
+		blockID, err := FirstEnabledNoteAppGrantBlock(ctx.unscopedDB(), noteID, now)
+		if err != nil {
+			return nil, ownerInternal(err)
+		}
+		if blockID != 0 {
+			if e := ctx.requireHumanToShare(reqCtx, noteID, blockID, "replacing the share link"); e != nil {
+				return nil, e
+			}
+		}
 	}
 	token := auth.GenerateShareToken()
 	var lost bool

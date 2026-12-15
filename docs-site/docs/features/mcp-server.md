@@ -64,7 +64,7 @@ The server offers a few named tools for common work and three generic tools that
 | `merge` | Merge resources, groups or tags into one winner |
 | `get_job`, `list_jobs` | Follow background jobs |
 | `template_guide`, `template_lint`, `template_preview`, `template_edit`, ... | Edit category, resource category and note type templates; see [Editing Templates](#editing-templates) |
-| `app_guide`, `create_app`, `update_app`, `propose_app_grants`, `approve_app_grants`, `get_app`, `list_app_entries`, `app_call`, `pause_app`, `resume_app`, `rotate_share_link`, `share_note` | Build, approve and share note apps; see [Note Apps](./note-apps.md) |
+| `app_guide`, `create_app`, `update_app`, `propose_app_grants`, `approve_app_grants`, `get_app`, `list_app_entries`, `app_call`, `pause_app`, `resume_app`, `rotate_share_link`, `share_note` | Build, approve and share note apps; `share_note` and `rotate_share_link` need a person's confirmation when they would turn on an enabled grant, and are refused in strict mode; see [Note Apps](./note-apps.md) |
 | `search_operations` | List API operations, filtered by words, tag or safety class |
 | `describe_operation` | Show an operation's arguments as a JSON Schema |
 | `call_operation` | Run any operation by its `operationId` |

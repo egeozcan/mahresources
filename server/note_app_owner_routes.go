@@ -452,7 +452,7 @@ func handleNoteShareRotate(ctx *application_context.MahresourcesContext, w http.
 	if !ok {
 		return
 	}
-	res, e := ctx.RotateNoteShare(id)
+	res, e := ctx.RotateNoteShare(r.Context(), id)
 	if e != nil {
 		writeOwnerError(w, e)
 		return

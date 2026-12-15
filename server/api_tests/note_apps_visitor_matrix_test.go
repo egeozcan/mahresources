@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -149,7 +150,7 @@ func (a *matrixApp) setPaused(paused bool) {
 func (a *matrixApp) rotate() string {
 	t := a.t
 	if !a.authOn {
-		res, e := a.tc.AppCtx.RotateNoteShare(a.note.ID)
+		res, e := a.tc.AppCtx.RotateNoteShare(context.Background(), a.note.ID)
 		require.Nil(t, e)
 		return res.ShareToken
 	}

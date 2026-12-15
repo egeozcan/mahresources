@@ -179,6 +179,13 @@ func (c *caller) noteApp(blockID string) (*appViewJSON, error) {
 // on: the note page's address, absolute, and nothing asked or changed.
 func (c *caller) browserOnlyRefusal(op *Operation, args map[string]any) string {
 	const lead = "This server accepts approval only in the browser, so this was refused without asking for a confirmation and nothing was changed."
+	if op.ID == "shareNote" || op.ID == "rotateNoteShare" {
+		noteID, err := oneID(args["noteId"])
+		if err != nil {
+			return lead
+		}
+		return lead + " Ask the user to open the note page and share it there: " + c.absoluteURL(application_context.NoteAppNotePageURL(uintArg(json.Number(noteID))))
+	}
 	blockID, err := oneID(args["blockId"])
 	if err != nil {
 		return lead
@@ -191,6 +198,42 @@ func (c *caller) browserOnlyRefusal(op *Operation, args map[string]any) string {
 		return lead + " Ask the user to open the note page and press Resume: " + c.absoluteURL(application_context.NoteAppNotePageURL(view.NoteID))
 	}
 	return lead + " Ask the user to open " + c.absoluteURL(view.ApproveURL)
+}
+
+// gateBinds reports whether a human-gated operation's gate binds this call. It
+// always does, except for the two share operations, whose handler asks a person
+// only when the note holds an enabled app grant (shareNote: and the note is not
+// shared yet; rotateNoteShare: the caller approved one and is not the sharer).
+// A note it cannot read counts as bound: strict mode errs toward the browser.
+func (c *caller) gateBinds(op *Operation, args map[string]any) bool {
+	if op.ID != "shareNote" && op.ID != "rotateNoteShare" {
+		return true
+	}
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return false // the route reports the missing argument
+	}
+	if op.ID == "shareNote" {
+		if facts, err := c.noteFacts(uintArg(json.Number(noteID))); err == nil && facts.shared {
+			return false
+		}
+	}
+	views := c.appBlocksOf(noteID)
+	for _, v := range views {
+		for _, g := range v.Grants {
+			if g.State != "enabled" {
+				continue
+			}
+			if op.ID == "shareNote" {
+				return true
+			}
+			// rotateNoteShare: a takeover of grants this caller approved.
+			if v.ActingUserID != nil && v.ApprovingTakesOverShare && g.ApprovedByUserID != nil && *g.ApprovedByUserID == *v.ActingUserID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func uintArg(v any) uint {

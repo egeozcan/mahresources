@@ -190,14 +190,8 @@ func (ctx *MahresourcesContext) noteAppActingUser() *uint {
 // refused with the note page's address. With sign-in off every request is the
 // implicit administrator and the gate is open: the documented exception.
 func (ctx *MahresourcesContext) requireHumanApproval(req context.Context, noteID, blockID uint, resume bool) *NoteAppOwnerError {
-	if !ctx.AuthEnabled() {
-		return nil
-	}
-	if auth.AuthenticationMechanismFromContext(req) == auth.AuthenticationMechanismCookie {
-		return nil
-	}
-	strict := ctx.NoteAppsBrowserApproval()
-	if auth.HumanConfirmed(req) && !strict {
+	open, strict := ctx.humanGateOpen(req)
+	if open {
 		return nil
 	}
 	u := NoteAppApproveURL(noteID, blockID)
@@ -214,6 +208,62 @@ func (ctx *MahresourcesContext) requireHumanApproval(req context.Context, noteID
 		}
 	}
 	return ownerErr(http.StatusForbidden, msg, "", "approveUrl", u, "browserOnly", strict)
+}
+
+// humanGateOpen reports whether the request may pass a human gate, and whether
+// strict mode is in effect (for the refusal's wording).
+func (ctx *MahresourcesContext) humanGateOpen(req context.Context) (open, strict bool) {
+	if !ctx.AuthEnabled() {
+		return true, false
+	}
+	if auth.AuthenticationMechanismFromContext(req) == auth.AuthenticationMechanismCookie {
+		return true, false
+	}
+	strict = ctx.NoteAppsBrowserApproval()
+	return auth.HumanConfirmed(req) && !strict, strict
+}
+
+// requireHumanToShare is the gate on putting a note on its share link when that
+// turns app grants on for visitors: sharing an unshared note whose app holds an
+// enabled grant, and rotating a link that makes the caller the sharer of grants
+// the caller approved. Without it a bearer token could finish an approval made
+// with share off. A note with nothing enabled shares as it always did. The
+// refusal names the note page, where the Share button is, in both modes.
+func (ctx *MahresourcesContext) requireHumanToShare(req context.Context, noteID, blockID uint, what string) *NoteAppOwnerError {
+	open, strict := ctx.humanGateOpen(req)
+	if open {
+		return nil
+	}
+	page := NoteAppNotePageURL(noteID)
+	msg := what + " turns on this note's approved app grants, so it needs a person: open the note page and use it there: " + page
+	if strict {
+		msg = what + " turns on this note's approved app grants, and this server accepts that only in the browser: open the note page and use it there: " + page
+	}
+	return ownerErr(http.StatusForbidden, msg, "", "approveUrl", page, "browserOnly", strict, "blockId", blockID)
+}
+
+// RequireHumanToShareNote is ShareNote's human gate for the share route. It
+// binds only when sharing would actually mint a link (an already shared note
+// returns its link and changes nothing) and the note holds an enabled app grant.
+func (ctx *MahresourcesContext) RequireHumanToShareNote(req context.Context, noteID uint) error {
+	if !ctx.AuthEnabled() {
+		return nil
+	}
+	var note models.Note
+	if err := ctx.unscopedDB().Select("id, share_token").Where("id = ?", noteID).Take(&note).Error; err != nil || note.ShareToken != nil {
+		return nil // a missing note is ShareNote's to report
+	}
+	blockID, err := FirstEnabledNoteAppGrantBlock(ctx.unscopedDB(), noteID, nil)
+	if err != nil {
+		return ownerInternal(err)
+	}
+	if blockID == 0 {
+		return nil
+	}
+	if e := ctx.requireHumanToShare(req, noteID, blockID, "sharing"); e != nil {
+		return e
+	}
+	return nil
 }
 
 // requireBrowserSession admits a cookie browser session, and with sign-in off

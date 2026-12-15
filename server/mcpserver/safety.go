@@ -360,6 +360,11 @@ func ClassifiedOperationIDs() []string {
 var humanGated = map[string]bool{
 	"enableNoteAppGrants": true,
 	"resumeNoteApp":       true,
+	// Sharing a note, or taking its share link over, turns on the app grants a
+	// person approved earlier. Its handler checks the flag only for a note
+	// that holds such a grant, and so does the strict-mode refusal.
+	"shareNote":       true,
+	"rotateNoteShare": true,
 }
 
 // humanGated reports whether op's confirmed dispatch carries the flag.

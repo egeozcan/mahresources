@@ -1,6 +1,8 @@
 package contracts
 
 import (
+	"context"
+
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -50,6 +52,10 @@ type NoteTypeReader interface {
 // NoteSharer provides note sharing operations via share tokens
 type NoteSharer interface {
 	ShareNote(noteId uint) (string, error)
+	// RequireHumanToShareNote refuses (with a note-app owner error carrying the
+	// note page's address) a share that would turn on approved note app grants
+	// when the request is not from a person. Nil when sharing may go ahead.
+	RequireHumanToShareNote(req context.Context, noteId uint) error
 	UnshareNote(noteId uint) error
 	GetNoteByShareToken(token string) (*models.Note, error)
 	BulkUnshareNotes(ids []uint) (int, error)

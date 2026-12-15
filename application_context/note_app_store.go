@@ -208,6 +208,24 @@ func DisableNoteAppGrants(db *gorm.DB, blockID uint, names []string) (int64, err
 	return res.RowsAffected, res.Error
 }
 
+// FirstEnabledNoteAppGrantBlock returns the id of the first app block of the
+// note that holds an enabled grant, or 0 when it holds none. A non-nil approver
+// narrows it to grants that account approved. The share gate asks it: a share
+// (or a takeover of one) is what turns such a grant on for visitors.
+func FirstEnabledNoteAppGrantBlock(db *gorm.DB, noteID uint, approver *uint) (uint, error) {
+	q := db.Model(&models.NoteAppGrant{}).
+		Joins("JOIN note_blocks ON note_blocks.id = note_app_grants.block_id").
+		Where("note_blocks.note_id = ? AND note_blocks.type = ? AND note_app_grants.state = ?", noteID, "app", models.NoteAppGrantEnabled)
+	if approver != nil {
+		q = q.Where("note_app_grants.approved_by_user_id = ?", *approver)
+	}
+	var ids []uint
+	if err := q.Order("note_app_grants.block_id").Limit(1).Pluck("note_app_grants.block_id", &ids).Error; err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
 // ResetNoteAppGrantsForNotes moves every enabled grant of the notes' app blocks
 // to pending, keeping configs and published code. Stopping sharing calls it in
 // the same transaction as the unshare, so sharing again exposes nothing until a
