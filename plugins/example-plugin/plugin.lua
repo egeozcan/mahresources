@@ -11,7 +11,8 @@ plugin = {
     -- need no capability.
     capabilities = { "hooks", "inject", "pages" },
     name = "example-plugin",
-    version = "1.0",
+    label = "Example Plugin",
+    version = "1.0.1",
     description = "Demonstrates the plugin API -- inject HTML, hook events, and use settings",
     settings = {
         { name = "greeting", type = "string", label = "Greeting Message", default = "Hello from Example Plugin!" },
@@ -57,14 +58,42 @@ function init()
     --     end
     -- end)
 
-    -- Register a custom plugin page that uses settings
+    -- Register custom plugin pages. A page with a title is listed in the
+    -- Plugins menu, in the page strip and on the plugin home; "order" sorts
+    -- listed pages (lower first). Page output starts at h2, because the host
+    -- renders the page title as the h1.
     mah.page("info", function(ctx)
         local greeting = mah.get_setting("greeting") or "Hello!"
-        return "<h2>Example Plugin</h2><p>" .. greeting .. "</p><p>This page is rendered by Lua.</p>"
-    end)
+        return "<p>" .. greeting .. "</p><p>This page is rendered by Lua.</p>"
+            .. '<p><a href="/plugins/example-plugin/item?id=1">Open item 1</a></p>'
+    end, {
+        title = "Plugin info",
+        description = "A page that reads a plugin setting and links to a detail page.",
+        order = 10,
+    })
 
-    -- Add a menu item for the page (appears in the Plugins dropdown)
-    mah.menu("Plugin Info", "info")
+    mah.page("settings-preview", function(ctx)
+        local greeting = mah.get_setting("greeting") or "Hello!"
+        local footer = mah.get_setting("show_footer")
+        return "<h2>Current settings</h2><ul><li>greeting: " .. tostring(greeting)
+            .. "</li><li>show_footer: " .. tostring(footer) .. "</li></ul>"
+    end, {
+        title = "Settings preview",
+        description = "Shows the values of this plugin's settings.",
+        order = 20,
+    })
+
+    -- A context page: menu = false keeps it out of navigation. It is reached by
+    -- a link from another page (mah.menu paths cannot carry a query string), and
+    -- "parent" gives it the Plugin info crumb and strip entry.
+    mah.page("item", function(ctx)
+        local id = (ctx.query or {}).id or "?"
+        return "<p>Detail for item " .. mah.html_escape(tostring(id)) .. ".</p>"
+    end, {
+        title = "Item detail",
+        menu = false,
+        parent = "info",
+    })
 
     -- =========================================================================
     -- Entity CRUD API Examples (mah.db.*)
