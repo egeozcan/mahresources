@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"mahresources/models"
 	"mahresources/models/block_types"
@@ -311,4 +314,36 @@ func TestOwnerInternalHidesTheCause(t *testing.T) {
 		assert.NotContains(t, e.Error(), leak)
 	}
 	assert.Equal(t, "internal error", e.Err)
+}
+
+// A refused app content maps to a 4xx only for the failures a caller can fix.
+// Anything else (a database error, an unexpected failure) is a 500 with a
+// generic body: the raw text can carry SQL, paths or driver detail.
+func TestAppContentErrorMapsKnownFailuresAndHidesTheRest(t *testing.T) {
+	_, parseErr := block_types.ParseAppContent(json.RawMessage(`{"title":"x","html":"y","bogus":1}`))
+	require.Error(t, parseErr)
+	_, tooLarge := block_types.ParseAppContent(json.RawMessage(`{"title":"x","html":"` + string(make([]byte, 0)) + strings.Repeat("a", block_types.AppMaxHTMLBytes+1) + `"}`))
+	require.Error(t, tooLarge)
+
+	cases := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"content validation", parseErr, http.StatusUnprocessableEntity},
+		{"too large", tooLarge, http.StatusRequestEntityTooLarge},
+		{"lint", &NoteAppLintError{}, http.StatusUnprocessableEntity},
+		{"out of scope", ErrBlockReferenceOutOfScope, http.StatusForbidden},
+		{"block validation", fmt.Errorf("wrapped: %w", errBlockInvalid("a note can have at most 10 app blocks")), http.StatusUnprocessableEntity},
+		{"missing", fmt.Errorf("note 3 not found: %w", gorm.ErrRecordNotFound), http.StatusNotFound},
+		{"unknown", errors.New(`pq: relation "note_blocks" does not exist at /srv/db`), http.StatusInternalServerError},
+	}
+	for _, c := range cases {
+		got := appContentError(c.err)
+		assert.Equal(t, c.status, got.Status, c.name)
+		if c.status == http.StatusInternalServerError {
+			assert.NotContains(t, got.Error(), "relation", "the raw error must not reach the response")
+			assert.NotContains(t, got.Error(), "/srv/db")
+		}
+	}
 }

@@ -1003,7 +1003,9 @@ func grantNamesOf(rs []NoteAppGrantResult) []string {
 }
 
 // appContentError maps a refused app content to its status: 413 for an oversize
-// fragment, 422 for the lint's errors, 422 otherwise.
+// fragment, 422 for the lint's errors and for content or a block the caller can
+// fix, 403 for a reference outside their scope and 404 for a missing row.
+// Anything else is a server failure: a generic 500, the cause only in the log.
 func appContentError(err error) *NoteAppOwnerError {
 	var lint *NoteAppLintError
 	switch {
@@ -1013,8 +1015,12 @@ func appContentError(err error) *NoteAppOwnerError {
 		return ownerErr(http.StatusUnprocessableEntity, "lint", lint.Error(), "errors", lint.Errors)
 	case errors.Is(err, ErrBlockReferenceOutOfScope):
 		return ownerErr(http.StatusForbidden, err.Error(), "")
+	case errors.Is(err, block_types.ErrAppContentInvalid), errors.Is(err, ErrBlockInvalid):
+		return ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return ownerNotFound()
 	}
-	return ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
+	return ownerInternal(err)
 }
 
 // noteAppDedicatedGroupName is the name a "groupId": "new" group gets.

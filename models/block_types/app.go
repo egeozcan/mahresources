@@ -46,6 +46,17 @@ var ErrAppContentTooLarge = errors.New("app content is too large")
 // IANA registry; <html lang> with an unknown tag is harmless.
 var appLangTag = regexp.MustCompile(`^(?:[A-Za-z]{2,8}|[xXiI](?:-[A-Za-z0-9]{1,8})+)(?:-[A-Za-z0-9]{1,8})*$`)
 
+// ErrAppContentInvalid marks content ParseAppContent refused for a reason the
+// author can fix, so a route can answer 422 with the message and keep every
+// other failure out of the response.
+var ErrAppContentInvalid = errors.New("app content is invalid")
+
+type appContentInvalid struct{ err error }
+
+func (e appContentInvalid) Error() string        { return e.err.Error() }
+func (e appContentInvalid) Unwrap() error        { return e.err }
+func (e appContentInvalid) Is(target error) bool { return target == ErrAppContentInvalid }
+
 // AppContent is an app block's content after defaults are applied.
 type AppContent struct {
 	Title string
@@ -56,6 +67,14 @@ type AppContent struct {
 // ParseAppContent validates content and returns it with defaults applied (an
 // absent lang is "en").
 func ParseAppContent(content json.RawMessage) (AppContent, error) {
+	c, err := parseAppContent(content)
+	if err != nil {
+		return c, appContentInvalid{err}
+	}
+	return c, nil
+}
+
+func parseAppContent(content json.RawMessage) (AppContent, error) {
 	var c AppContent
 	trimmed := bytes.TrimSpace(content)
 	if len(trimmed) == 0 || trimmed[0] != '{' {

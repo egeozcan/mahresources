@@ -50,6 +50,18 @@ func (ctx *MahresourcesContext) BlockTypeFilterSubject(noteID uint) (noteTypeID 
 	return row.NoteTypeId, row.OwnerCategoryId, nil
 }
 
+// ErrBlockInvalid marks a block write refused for a reason the caller can fix
+// (its type, content or the note's app block limit), as opposed to a failure
+// of the server.
+var ErrBlockInvalid = errors.New("block is invalid")
+
+type blockInvalid struct{ msg string }
+
+func (e blockInvalid) Error() string        { return e.msg }
+func (e blockInvalid) Is(target error) bool { return target == ErrBlockInvalid }
+
+func errBlockInvalid(msg string) error { return blockInvalid{msg} }
+
 // CreateBlock creates a new block in a note
 func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor) (*models.NoteBlock, error) {
 	// Validate note exists
@@ -61,7 +73,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 	// Validate block type
 	bt := block_types.GetBlockType(editor.Type)
 	if bt == nil {
-		return nil, errors.New("unknown block type: " + editor.Type)
+		return nil, errBlockInvalid("unknown block type: " + editor.Type)
 	}
 
 	// Enforce plugin block type filters
@@ -72,7 +84,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 				return nil, fmt.Errorf("cannot verify block type filters: %w", err)
 			}
 			if !pbt.Filters.Allows(noteTypeID, ownerCategoryID) {
-				return nil, fmt.Errorf("block type %q is not available for this note", editor.Type)
+				return nil, errBlockInvalid(fmt.Sprintf("block type %q is not available for this note", editor.Type))
 			}
 		}
 	}
@@ -81,7 +93,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 	if len(editor.Content) == 0 {
 		editor.Content = bt.DefaultContent()
 	} else if isNullJSON(editor.Content) {
-		return nil, errors.New("block content cannot be null")
+		return nil, errBlockInvalid("block content cannot be null")
 	} else if err := bt.ValidateContent(editor.Content); err != nil {
 		return nil, err
 	} else if err := ctx.checkBlockReferencesInScope(editor.Type, editor.Content); err != nil {
@@ -98,7 +110,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 			return nil, err
 		}
 		if existing >= AppMaxBlocksPerNote {
-			return nil, fmt.Errorf("a note can have at most %d app blocks", AppMaxBlocksPerNote)
+			return nil, errBlockInvalid(fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote))
 		}
 	}
 
@@ -154,7 +166,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 			}
 			noteAppHook("block:app-counted")
 			if existing >= AppMaxBlocksPerNote {
-				return fmt.Errorf("a note can have at most %d app blocks", AppMaxBlocksPerNote)
+				return errBlockInvalid(fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote))
 			}
 		}
 		if err := tx.Create(&block).Error; err != nil {
@@ -229,13 +241,13 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 
 	// Reject empty or literal-null content before it can blank out a block.
 	if len(bytes.TrimSpace(content)) == 0 || isNullJSON(content) {
-		return nil, errors.New("block content cannot be null")
+		return nil, errBlockInvalid("block content cannot be null")
 	}
 
 	// Validate content against block type
 	bt := block_types.GetBlockType(block.Type)
 	if bt == nil {
-		return nil, errors.New("unknown block type: " + block.Type)
+		return nil, errBlockInvalid("unknown block type: " + block.Type)
 	}
 	if err := bt.ValidateContent(content); err != nil {
 		return nil, err
