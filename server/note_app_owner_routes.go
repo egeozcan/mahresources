@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -23,6 +24,13 @@ import (
 func registerNoteAppOwnerRoutes(router *mux.Router, appContext *application_context.MahresourcesContext) {
 	h := func(f func(ctx *application_context.MahresourcesContext, w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			// A cross-site form or text/plain fetch needs no CORS preflight, so
+			// with sign-in off a non-JSON body is how a hostile page would
+			// reach a mutation. Every non-GET owner route takes JSON only.
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !ownerIsJSON(r) {
+				writeOwnerJSON(w, http.StatusUnsupportedMediaType, map[string]any{"error": "this route accepts application/json only"})
+				return
+			}
 			ctx, ok := appContext.WithRequest(r).(*application_context.MahresourcesContext)
 			if !ok {
 				writeOwnerJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal scoping error"})
@@ -44,6 +52,11 @@ func registerNoteAppOwnerRoutes(router *mux.Router, appContext *application_cont
 	router.Methods(http.MethodPost).Path("/v1/note/app/call").HandlerFunc(h(handleNoteAppOwnerCall))
 	router.Methods(http.MethodPost).Path("/v1/note/app/check").HandlerFunc(h(handleNoteAppCheck))
 	router.Methods(http.MethodPost).Path("/v1/note/share/rotate").HandlerFunc(h(handleNoteShareRotate))
+}
+
+func ownerIsJSON(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
 }
 
 func writeOwnerJSON(w http.ResponseWriter, status int, v any) {
@@ -464,9 +477,6 @@ func handleNoteShareRotate(ctx *application_context.MahresourcesContext, w http.
 // caller. Draft mode is the sample-data dispatcher; published mode is the live
 // preview, limited to enabled grants.
 func handleNoteAppOwnerCall(ctx *application_context.MahresourcesContext, w http.ResponseWriter, r *http.Request) {
-	if !requireJSON(w, r) {
-		return
-	}
 	obj, ok := ownerBody(w, r, "blockId", "mode", "grant", "op", "args")
 	if !ok {
 		return
