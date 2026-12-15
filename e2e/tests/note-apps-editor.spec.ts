@@ -403,6 +403,27 @@ test.describe('sharing from the sidebar', () => {
   });
 });
 
+test.describe('deleting an app block', () => {
+  test('a live app warns that its share link stops working; an app nobody can reach just asks', async ({ page, appServer }) => {
+    const live = await liveApp(appServer);
+    await openNote(page, live, true);
+    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('Notes app is shared at a public link with 1 enabled grant');
+    await expect(confirm).toContainText('The app stops working at that link');
+    await expect(confirm).toContainText('Entries visitors saved stay as notes');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(panel(page)).toBeVisible();
+
+    const quiet = await plainApp(appServer);
+    await openNote(page, quiet, true);
+    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('Delete this block?');
+    await expect(page.getByRole('alertdialog')).not.toContainText('share');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  });
+});
+
 test.describe('the grants editor', () => {
   test('Review changes names what saving does, including the grants it takes offline, before anything is saved', async ({ page, appServer }) => {
     const app = await liveApp(appServer);

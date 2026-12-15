@@ -828,6 +828,27 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
+    /**
+     * What the delete confirmation says. A live app (shared, with an enabled grant)
+     * says that its share link stops working, so deleting it is never a surprise to
+     * the people using the link. Any lookup failure falls back to the plain question.
+     */
+    async deletePrompt(block) {
+      const plain = 'Delete this block?';
+      if (!block || block.type !== 'app') return plain;
+      try {
+        const res = await fetch(`/v1/note/app?blockId=${block.id}`);
+        if (!res.ok) return plain;
+        const view = await res.json();
+        const enabled = (view.grants || []).filter(g => g.state === 'enabled').length;
+        if (!view.shared || !enabled) return plain;
+        return `Delete this app? ${view.title} is shared at a public link with ${enabled} enabled grant${enabled === 1 ? '' : 's'}. ` +
+          'The app stops working at that link as soon as it is deleted. Entries visitors saved stay as notes.';
+      } catch (e) {
+        return plain;
+      }
+    },
+
     deleteBlock(blockId) {
       return this._track(this._deleteBlock(blockId)).catch(() => {});
     },
