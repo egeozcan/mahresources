@@ -150,7 +150,9 @@ Owner bodies, grant objects, call bodies and field payloads are decoded with `de
 
 A `private` field is writable but never returned: not by `list`, nor in the answer to `create` or `update` (`appEntryView` skips them). `info` does list a private field, by name and with `private: true`, because the app needs to know the input exists; it never carries a value. A private field cannot be `searchable` (so it never reaches the generated description, which query grants can project). A query grant that projects `meta.<k>` is refused when `k` is private in a collection grant it could reach, at save, when a collection grant makes a field private (the conflicting query grant goes pending), and at call time (`TestNoteAppDispatch_PrivateFieldAfterMove`: a group moved into a query's scope after both were approved).
 
-- `TestValidateAppGrants_QueryCannotProjectAPrivateFieldOfACollection`, `TestVisitorAttacks_Read`.
+At call time a query that compares a `$param` against a private key is refused as unavailable, because the rows that match a probed value show it even with the key dropped from every row. A private key also stays hidden for any note that has an `app_entries` row under that collection grant, wherever the note now sits (`noteAppEntryPrivateKeys`), not only for notes whose group is inside the query's scope. Saving or approving a collection grant takes enabled query grants in other blocks and notes that project or probe a now private key back to pending (`noteAppDemoteConflictingQueries`), and the panel shows "This query now projects a private field" for them.
+
+- `TestValidateAppGrants_QueryCannotProjectAPrivateFieldOfACollection`, `TestVisitorAttacks_Read`, `TestNoteAppPrivate_QueryParamCannotProbeAPrivateKey`, `TestNoteAppPrivate_PrivateKeyFollowsTheEntry`, `TestNoteAppPrivate_SaveDemotesQueriesElsewhere` (each also on Postgres).
 
 ### 15. A query grant reads inside one group, as a read-only guest
 
