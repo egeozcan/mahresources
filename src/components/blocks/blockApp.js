@@ -221,6 +221,11 @@ export function blockApp(blockSource, cfg) {
                 return;
             }
             this.loadError = '';
+            const savedCaps = Object.create(null);
+            for (const g of this.view?.grants || []) {
+                const cap = this.limitKey(g);
+                if (cap) savedCaps[g.name] = g.config[cap];
+            }
             const before = checkSignature(this.view);
             this.view = r.data;
             if (include) {
@@ -233,7 +238,13 @@ export function blockApp(blockSource, cfg) {
             const drafts = Object.create(null);
             for (const g of this.view.grants) {
                 const cap = this.limitKey(g);
-                if (cap) drafts[g.name] = g.config[cap];
+                if (!cap) continue;
+                // A limit the owner is typing survives a read that did not come from
+                // their own save (the draft check reports and reloads on its own), as
+                // typed text in the grants editor does.
+                const typed = this.limitDrafts[g.name];
+                const editing = typed !== undefined && g.name in savedCaps && typed !== savedCaps[g.name];
+                drafts[g.name] = editing ? typed : g.config[cap];
             }
             this.limitDrafts = drafts;
             if (this._needFirst) {

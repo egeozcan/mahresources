@@ -753,6 +753,22 @@ test.describe('the grants editor and concurrent changes', () => {
     await expect(editors(page).getByTestId('app-load-current-grants')).toBeHidden();
   });
 
+  // The draft preview reports its check on its own and the panel reads the app
+  // again; a limit the owner is typing must survive that read.
+  test('a background read keeps a limit the owner is typing', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+    const limit = row.getByLabel('Most entries');
+    await limit.fill('100');
+    await limit.evaluate((el) => (window as any).Alpine.$data(el).reload());
+    await expect(limit).toHaveValue('100');
+    await press(row.getByRole('button', { name: 'Lower the limit of Party RSVPs' }));
+    await expect(page.getByTestId('app-message')).toContainText('Limit lowered to 100.');
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(100);
+  });
+
   test('a save made from the panel does not make the typed grants stale', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     await openNote(page, app, true);
