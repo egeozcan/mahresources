@@ -363,6 +363,19 @@ func LockNoteRow(tx *gorm.DB, noteID uint) error {
 	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", noteID).Take(&locked).Error
 }
 
+// lockNoteRowThenWrite is LockNoteRow for a transaction whose next statement is
+// a write. The lock is a no-op write of the row: Postgres takes the same row
+// lock, and a SQLite handle that begins deferred (a test fixture; the server's
+// own driver begins IMMEDIATE) takes its writer lock before it reads anything,
+// instead of failing a later write with SQLITE_BUSY_SNAPSHOT when another writer
+// committed in between.
+func lockNoteRowThenWrite(tx *gorm.DB, noteID uint) error {
+	if err := tx.Exec("UPDATE notes SET id = id WHERE id = ?", noteID).Error; err != nil {
+		return err
+	}
+	return LockNoteRow(tx, noteID)
+}
+
 // lockNoteAppBlockRows takes the row locks of a block's note and then of the
 // block itself, for the rest of the transaction. A block that is already gone
 // has nothing to lock.

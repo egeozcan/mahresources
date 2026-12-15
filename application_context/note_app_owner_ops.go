@@ -121,7 +121,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 			// The note row, then the block row, then the grants: the order every note
 			// app write takes. A disable or an unshare of this note waits here, so the
 			// state this save writes back below cannot undo it (see LockNoteRow).
-			if err := LockNoteRow(tx.unscopedDB(), block.NoteID); err != nil {
+			if err := lockNoteRowThenWrite(tx.unscopedDB(), block.NoteID); err != nil {
 				return err
 			}
 			// Write first: the lock every approve and save takes.
@@ -732,6 +732,9 @@ func (ctx *MahresourcesContext) DisableNoteAppGrantsByName(blockID uint, names [
 	// The note row and the block row first, like every note app write, so a save
 	// that is about to write a grant's old state back cannot do it after this.
 	if err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		if err := lockNoteRowThenWrite(tx.unscopedDB(), block.NoteID); err != nil {
+			return err
+		}
 		if err := lockNoteAppBlockRows(tx.unscopedDB(), block.ID); err != nil {
 			return err
 		}
