@@ -422,6 +422,33 @@ test.describe('deleting an app block', () => {
     await expect(page.getByRole('alertdialog')).not.toContainText('share');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   });
+
+  test('an app whose entries hold private fields says they are removed from those notes, and the delete does it', async ({ page, appServer }) => {
+    const app = await plainApp(appServer);
+    const fields = [{ name: 'name', type: 'string', required: true, maxLength: 80 }, { name: 'email', type: 'string', maxLength: 200, private: true }];
+    const put = await appServer.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: JSON.parse(grantsJSON(app.groupId, { fields })) } });
+    expect(put.ok(), await put.text()).toBe(true);
+    const view = await viewOf(appServer, app);
+    const en = await appServer.request.post('/v1/note/app/grant/enable', {
+      data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })) },
+    });
+    expect(en.ok(), await en.text()).toBe(true);
+    const made = await appServer.request.post('/v1/note/app/call', {
+      data: { blockId: app.blockId, mode: 'published', grant: 'rsvps', op: 'create', args: { fields: { name: 'Ann', email: 'ann-private@example.com' } } },
+    });
+    expect(made.ok(), await made.text()).toBe(true);
+
+    await openNote(page, app, true);
+    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('Deleting this app removes the private fields of 1 entry from their notes. The entry notes stay.');
+    await confirm.getByRole('button', { name: 'Confirm' }).click();
+    await expect(panel(page)).toBeHidden();
+
+    const notes = await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json();
+    expect(JSON.stringify(notes)).toContain('Ann');
+    expect(JSON.stringify(notes)).not.toContain('ann-private@example.com');
+  });
 });
 
 test.describe('the grants editor', () => {

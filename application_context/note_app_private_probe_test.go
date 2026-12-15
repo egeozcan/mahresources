@@ -338,6 +338,64 @@ func runNoteAppRemovingAPrivateFieldProtectsItsEntries(t *testing.T, newCtx naNe
 	require.Nil(t, got["meta.secret"], "after the removal a query finds nothing to return for the key")
 }
 
+// Deleting the app block (or the note that holds it) deletes the grants, and with
+// them the only marker saying which keys of the entry notes are private. The
+// entry notes stay, so the private keys leave them in the same transaction.
+func runNoteAppDeletingTheAppStripsPrivateEntryKeys(t *testing.T, newCtx naNewCtx) {
+	for _, how := range []string{"block", "note"} {
+		t.Run(how, func(t *testing.T) {
+			ctx := newCtx(t)
+			home := naGroup(t, ctx, "home", nil)
+			f := newNAFixture(t, ctx, naForm(home.ID))
+			dash := newNAFixture(t, ctx, naQuery("peek", `type = note`, home.ID, []string{"name", "meta.secret", "meta.diet"}))
+			_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+			require.Nil(t, e)
+			view, oe := ctx.GetNoteApp(f.block.ID, false)
+			require.Nil(t, oe)
+			require.EqualValues(t, 1, view.PrivateEntryCount, "the confirmation counts the entries whose private fields go")
+
+			if how == "block" {
+				require.NoError(t, ctx.DeleteBlock(f.block.ID))
+			} else {
+				require.NoError(t, ctx.DeleteNote(f.note.ID))
+			}
+			var note models.Note
+			require.NoError(t, ctx.db.Where("owner_id = ?", home.ID).First(&note).Error, "the entry note itself stays")
+			require.NotContains(t, string(note.Meta), "hunter2")
+			require.NotContains(t, string(note.Meta), "secret")
+			require.Contains(t, string(note.Meta), "veg", "other fields stay")
+			got := rowsOfQuery(t, dash.mustCall("peek", "query", "b", nil))[0]
+			require.Equal(t, "veg", got["meta.diet"])
+			require.Nil(t, got["meta.secret"])
+		})
+	}
+}
+
+// A block whose entries hold no private fields deletes without touching them.
+func runNoteAppDeletingTheAppLeavesPlainEntriesAlone(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	plain := naForm(home.ID)
+	plain.Collection.Fields = []AppField{{Name: "name", Type: AppFieldString, Required: true, MaxLength: naIntPtr(100)}}
+	f := newNAFixture(t, ctx, plain)
+	_, e := f.create("a", map[string]any{"name": "A"})
+	require.Nil(t, e)
+	view, oe := ctx.GetNoteApp(f.block.ID, false)
+	require.Nil(t, oe)
+	require.EqualValues(t, 0, view.PrivateEntryCount)
+	require.NoError(t, ctx.DeleteBlock(f.block.ID))
+	var note models.Note
+	require.NoError(t, ctx.db.Where("owner_id = ?", home.ID).First(&note).Error)
+	require.Contains(t, string(note.Meta), "A")
+}
+
+func TestNoteAppPrivate_DeletingTheAppStripsPrivateEntryKeys(t *testing.T) {
+	runNoteAppDeletingTheAppStripsPrivateEntryKeys(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_DeletingTheAppLeavesPlainEntriesAlone(t *testing.T) {
+	runNoteAppDeletingTheAppLeavesPlainEntriesAlone(t, newNoteAppWALContext)
+}
+
 // Keeping the field private, or making it public, needs no flag: the first has
 // nothing to strip and the second is a widening the owner re-approves.
 func runNoteAppFieldChangesThatKeepTheMarkerNeedNoFlag(t *testing.T, newCtx naNewCtx) {

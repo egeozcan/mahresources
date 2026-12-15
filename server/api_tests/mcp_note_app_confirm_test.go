@@ -524,6 +524,32 @@ func TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote(t *testing.T) {
 	assert.NotContains(t, seen[0], "Deleting this app")
 }
 
+// Deleting an app removes the private fields of its entries from their notes,
+// so the confirmation says how many entries that touches, shared or not.
+func TestMCPNoteAppConfirm_DeletingAnAppNamesThePrivateEntryFields(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.oe.createApp(ownerBearer, ownerHTML, false)
+	grants := fmt.Sprintf(`[{"name":"rsvps","kind":"collection","label":"RSVPs","config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
+		`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80},`+
+		`{"name":"email","type":"string","maxLength":200,"private":true}]}}]`, app.group)
+	w := ce.oe.req(ownerBearer, http.MethodPut, "/v1/note/app/grants", fmt.Sprintf(`{"blockId":%d,"grants":%s,"expectedVersions":{}}`, app.blockID, grants))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	g := decodeOwnerJSON(t, w)["grants"].([]any)[0].(map[string]any)
+	app.grantID, app.grantVersion = uint(g["id"].(float64)), uint(g["version"].(float64))
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept})
+	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
+	require.False(t, res.IsError, resultText(res))
+	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Ann","email":"ann@example.com"}}}`, app.blockID)
+	require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app/call", call).Code)
+	assert.EqualValues(t, 1, ce.viewOf(app)["privateEntryCount"])
+
+	var seen []string
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "deleteBlock", "arguments": map[string]any{"id": app.blockID, "noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Deleting this app removes the private fields of 1 entry from their notes. The entry notes stay.")
+}
+
 // createAppOn adds a second app block, with no grants, to an existing note.
 func (e *ownerEnv) createAppOn(noteID uint) uint {
 	e.t.Helper()

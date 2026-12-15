@@ -100,6 +100,7 @@ type appViewJSON struct {
 	SharerName              string         `json:"sharerName"`
 	ApprovingTakesOverShare bool           `json:"approvingTakesOverShare"`
 	Grants                  []appGrantJSON `json:"grants"`
+	PrivateEntryCount       int64          `json:"privateEntryCount"`
 	Lint                    struct {
 		Warnings []appFindingJSON `json:"warnings"`
 	} `json:"lint"`
@@ -800,16 +801,29 @@ func deleteAppBlockMessage(_ context.Context, c *caller, op *Operation, args map
 			isApp = true
 		}
 	}
-	if !isApp || apps != 1 {
+	if !isApp {
 		return "", nil
 	}
-	facts, err := c.noteFacts(uintArg(json.Number(noteID)))
-	if err != nil || !facts.shared {
+	var lines []string
+	if apps == 1 {
+		if facts, err := c.noteFacts(uintArg(json.Number(noteID))); err == nil && facts.shared {
+			lines = append(lines, fmt.Sprintf("Deleting this app makes the share page show the rest of this note again: the description, %d blocks and %d files.",
+				len(blocks)-1, facts.files))
+		}
+	}
+	// Removing the grants removes the only marker of which entry fields are
+	// private, so the delete strips those fields from the entry notes.
+	if view, err := c.noteApp(blockID); err == nil && view.PrivateEntryCount > 0 {
+		noun := "entries"
+		if view.PrivateEntryCount == 1 {
+			noun = "entry"
+		}
+		lines = append(lines, fmt.Sprintf("Deleting this app removes the private fields of %d %s from their notes. The entry notes stay.", view.PrivateEntryCount, noun))
+	}
+	if len(lines) == 0 {
 		return "", nil
 	}
-	line := fmt.Sprintf("Deleting this app makes the share page show the rest of this note again: the description, %d blocks and %d files.",
-		len(blocks)-1, facts.files)
-	return line + "\n\n" + c.preview(op, args), nil
+	return strings.Join(lines, "\n") + "\n\n" + c.preview(op, args), nil
 }
 
 // ---- note facts ------------------------------------------------------------

@@ -416,9 +416,13 @@ type NoteAppView struct {
 	PublishedAt          *time.Time `json:"publishedAt,omitempty"`
 	// DraftDiffersFromPublished is true when visitors run something other than
 	// the draft.
-	DraftDiffersFromPublished bool               `json:"draftDiffersFromPublished"`
-	Grants                    []NoteAppGrantView `json:"grants"`
-	Lint                      NoteAppLintView    `json:"lint"`
+	DraftDiffersFromPublished bool `json:"draftDiffersFromPublished"`
+	// PrivateEntryCount is how many live entries (of the groups the caller can
+	// see) hold private fields. Deleting this block removes those fields from
+	// their entry notes, which stay; a confirmation says so.
+	PrivateEntryCount int64              `json:"privateEntryCount"`
+	Grants            []NoteAppGrantView `json:"grants"`
+	Lint              NoteAppLintView    `json:"lint"`
 	// Render is a static description of what the draft's code does: its controls
 	// and their accessible names, buttons, headings and mah calls.
 	Render noteapplint.Report `json:"render"`
@@ -559,6 +563,9 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 					return nil, ownerInternal(err)
 				}
 				gv.EntryCount = &n
+				if len(g.Grant.Collection.PrivateFieldNames()) > 0 {
+					v.PrivateEntryCount += n
+				}
 				gv.OverCap = n > int64(g.Grant.Collection.MaxEntries)
 			}
 		}

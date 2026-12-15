@@ -831,7 +831,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     /**
      * What the delete confirmation says. A live app (shared, with an enabled grant)
      * says that its share link stops working, so deleting it is never a surprise to
-     * the people using the link. Any lookup failure falls back to the plain question.
+     * the people using the link; one whose entries hold private fields says those
+     * fields are removed from the entry notes. Any lookup failure falls back to the plain question.
      */
     async deletePrompt(block) {
       const plain = 'Delete this block?';
@@ -841,9 +842,18 @@ export function blockEditor(noteId, initialBlocks = []) {
         if (!res.ok) return plain;
         const view = await res.json();
         const enabled = (view.grants || []).filter(g => g.state === 'enabled').length;
-        if (!view.shared || !enabled) return plain;
-        return `Delete this app? ${view.title} is shared at a public link with ${enabled} enabled grant${enabled === 1 ? '' : 's'}. ` +
-          'The app stops working at that link as soon as it is deleted. Entries visitors saved stay as notes.';
+        let text = plain;
+        if (view.shared && enabled) {
+          text = `Delete this app? ${view.title} is shared at a public link with ${enabled} enabled grant${enabled === 1 ? '' : 's'}. ` +
+            'The app stops working at that link as soon as it is deleted. Entries visitors saved stay as notes.';
+        }
+        // The grants are the only marker of which entry fields are private, so the
+        // delete removes those fields from the entry notes (the notes stay).
+        const priv = Number(view.privateEntryCount) || 0;
+        if (priv > 0) {
+          text += ` Deleting this app removes the private fields of ${priv} ${priv === 1 ? 'entry' : 'entries'} from their notes. The entry notes stay.`;
+        }
+        return text;
       } catch (e) {
         return plain;
       }

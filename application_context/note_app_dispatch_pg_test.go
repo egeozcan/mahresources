@@ -93,6 +93,13 @@ func TestNoteAppPrivatePG_FieldChangesThatKeepTheMarkerNeedNoFlag(t *testing.T) 
 	runNoteAppFieldChangesThatKeepTheMarkerNeedNoFlag(t, newNoteAppPGContext)
 }
 
+func TestNoteAppPrivatePG_DeletingTheAppStripsPrivateEntryKeys(t *testing.T) {
+	runNoteAppDeletingTheAppStripsPrivateEntryKeys(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_DeletingTheAppLeavesPlainEntriesAlone(t *testing.T) {
+	runNoteAppDeletingTheAppLeavesPlainEntriesAlone(t, newNoteAppPGContext)
+}
+
 func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
 }

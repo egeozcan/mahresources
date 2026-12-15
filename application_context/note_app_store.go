@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -304,13 +305,31 @@ func CountNoteAppEntries(db *gorm.DB, grantID uint) (int64, error) {
 }
 
 // DeleteNoteAppRowsForBlock removes every note-app row that hangs off a block.
-// The note rows an entry points at are not touched. DeleteBlock and note
-// deletion call it in a later milestone.
+// The entry notes stay, but the private keys of a collection grant's entries are
+// removed from them first: the grant's config is the only marker saying which
+// keys are private, and it goes with the grant. Every path that drops an app
+// block (block delete, note delete, a replace import) reaches this function.
 func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var ids []uint
 		if err := tx.Model(&models.NoteAppGrant{}).Where("block_id = ?", blockID).Pluck("id", &ids).Error; err != nil {
 			return err
+		}
+		stored, err := ListNoteAppGrants(tx, blockID)
+		if err != nil {
+			return err
+		}
+		// The entry notes may sit in a group the deleting principal cannot see.
+		wide := tx
+		if tx.Statement != nil && scopeFromContext(tx.Statement.Context) != nil {
+			wide = tx.WithContext(context.WithValue(tx.Statement.Context, scopeCtxKey{}, (*scopeFilter)(nil)))
+		}
+		for _, g := range stored {
+			if c := g.Grant.Collection; c != nil && len(c.PrivateFieldNames()) > 0 {
+				if err := StripNoteAppEntryMetaKeys(wide, g.Row.ID, c.PrivateFieldNames()); err != nil {
+					return err
+				}
+			}
 		}
 		if len(ids) > 0 {
 			if err := tx.Where("grant_id IN ?", ids).Delete(&models.AppEntry{}).Error; err != nil {
