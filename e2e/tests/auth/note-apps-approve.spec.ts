@@ -79,6 +79,9 @@ const dialogApprove = async (page: Page, noteId: number, blockId: number) => {
   await page.goto(`/note?id=${noteId}&appApprove=${blockId}`);
   const dialog = page.getByRole('dialog', { name: /Approve/ });
   await expect(dialog).toBeVisible();
+  // Never-published code opens on its listing as added lines, before the grants.
+  const next = dialog.getByTestId('app-approve-continue');
+  if (await next.isVisible()) await next.click();
   await expect(dialog.getByTestId('app-check-line')).toContainText(/no problems|Checked/);
   return dialog;
 };
@@ -151,8 +154,9 @@ test('an admin who rotates an editor-approved app link leaves the grants asking 
   await confirm.getByRole('button', { name: 'Rotate link' }).click();
   await expect(adminPage.getByTestId('app-message')).toContainText('The link was replaced');
   const row = panel.getByTestId('app-grant').first();
-  await expect(row.getByTestId('app-grant-state')).toHaveText('Enabled, not working');
-  await expect(row).toContainText(/approve again/i);
+  // A sharer change moves every enabled grant the new sharer did not approve to pending.
+  await expect(row.getByTestId('app-grant-state')).toHaveText('Pending approval');
+  await expect(row).toContainText('Proposed, not yet approved.');
   const link = await panel.getByTestId('app-status').getByRole('link').getAttribute('href');
   const token = new URL(link!, 'http://x').pathname.split('/').pop()!;
   const refused = await visitor(shareURL, token, app.blockId, 'create', { fields: { name: 'Too soon' } });
