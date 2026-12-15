@@ -341,3 +341,33 @@ func TestSummarizeAppGrant_BriefKeepsWideScopeWording(t *testing.T) {
 	q.Query.Scope, q.Query.ScopeGroupID = AppScopeEverything, 0
 	assert.Contains(t, SummarizeAppGrant(q, testSummaryNames).Brief, "whole system")
 }
+
+// Two groups can share a name, so every summary form names the target group by
+// id as well: brief, detail lines and the query's scope line.
+func TestSummarizeAppGrant_SameNamedGroupsAreToldApartById(t *testing.T) {
+	names := AppSummaryNames{Groups: map[uint]string{12: "Inbox", 13: "Inbox"}}
+
+	c12 := baseCollection(t)
+	c12.Collection.GroupID = 12
+	c13 := baseCollection(t)
+	c13.Collection.GroupID = 13
+	s12, s13 := SummarizeAppGrant(c12, names), SummarizeAppGrant(c13, names)
+	assert.NotEqual(t, s12.Brief, s13.Brief)
+	assert.Contains(t, s12.Brief, "group “Inbox” (#12)")
+	assert.Contains(t, s13.Brief, "group “Inbox” (#13)")
+	assert.Contains(t, s12.Text(), "Entries are saved as notes in group “Inbox” (#12)")
+
+	// A long name is cut, never the id after it.
+	long := AppSummaryNames{Groups: map[uint]string{12: strings.Repeat("Long name ", 20)}}
+	assert.Contains(t, SummarizeAppGrant(c12, long).Brief, "(#12)")
+
+	q12 := baseQuery(t)
+	q12.Query.ScopeGroupID = 12
+	q13 := baseQuery(t)
+	q13.Query.ScopeGroupID = 13
+	sq12, sq13 := SummarizeAppGrant(q12, names), SummarizeAppGrant(q13, names)
+	assert.Contains(t, sq12.Brief, "group “Inbox” (#12)")
+	assert.Contains(t, sq13.Brief, "group “Inbox” (#13)")
+	assert.Contains(t, sq12.Text(), "inside group “Inbox” (#12) and its subgroups")
+	assert.Contains(t, SummarizeAppGrant(q12, long).Brief, "(#12)")
+}

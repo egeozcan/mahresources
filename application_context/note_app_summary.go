@@ -202,10 +202,10 @@ func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
 			fieldNames[i] += " (private)"
 		}
 	}
-	brief := composeBrief(fmt.Sprintf("%s in %s", headline, appTruncateRunes(nameOf(names.Groups, c.GroupID, "group"), 40)),
+	brief := composeBrief(fmt.Sprintf("%s in %s", headline, groupRef(names.Groups, c.GroupID, 40)),
 		"; fields: ", fieldNames, g.Label)
 
-	where := fmt.Sprintf("Entries are saved as notes in %s", nameOf(names.Groups, c.GroupID, "group"))
+	where := fmt.Sprintf("Entries are saved as notes in %s", groupRef(names.Groups, c.GroupID, 0))
 	if c.NoteTypeID != 0 {
 		where += " with " + nameOf(names.NoteTypes, c.NoteTypeID, "note type")
 	}
@@ -325,7 +325,7 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		brief = composeBrief("Visitors can run a fixed query over the whole system", "; reads: ", fields, g.Label)
 	} else {
 		brief = composeBrief(fmt.Sprintf("Visitors can run a fixed query in %s and its subgroups",
-			appTruncateRunes(nameOf(names.Groups, q.ScopeGroupID, "group"), 40)), "; reads: ", fields, g.Label)
+			groupRef(names.Groups, q.ScopeGroupID, 40)), "; reads: ", fields, g.Label)
 	}
 
 	entity := "rows"
@@ -337,7 +337,7 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	if q.Scope == AppScopeEverything {
 		strong("Can read anything in the whole system that matches this query")
 	} else {
-		add(fmt.Sprintf("Reads %s inside %s and its subgroups", entity, nameOf(names.Groups, q.ScopeGroupID, "group")))
+		add(fmt.Sprintf("Reads %s inside %s and its subgroups", entity, groupRef(names.Groups, q.ScopeGroupID, 0)))
 	}
 
 	if len(q.Params) == 0 {
@@ -387,6 +387,22 @@ func nameOf(names map[uint]string, id uint, kind string) string {
 		return kind + " “" + oneLine(n) + "”"
 	}
 	return fmt.Sprintf("%s %d", kind, id)
+}
+
+// groupRef names a group by name and id: "group “Inbox” (#12)". Two groups can
+// share a name, so the id is what tells the approver which one is meant. A name
+// longer than maxName runes (0 for no limit) is cut, never the id after it. An
+// unknown name is "group 12".
+func groupRef(names map[uint]string, id uint, maxName int) string {
+	n, ok := names[id]
+	if !ok || n == "" {
+		return fmt.Sprintf("group %d", id)
+	}
+	n = oneLine(n)
+	if maxName > 0 {
+		n = appTruncateRunes(n, maxName)
+	}
+	return fmt.Sprintf("group “%s” (#%d)", n, id)
 }
 
 // oneLine makes a value safe to place in a single summary line: control
