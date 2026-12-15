@@ -397,12 +397,15 @@ func TestComplete_SuggestsAllAggregatesAfterGroupByField(t *testing.T) {
 }
 
 // TestComplete_GroupByContextNotLeakedToNonGroupBy verifies that aggregate
-// suggestions do not appear in non-GROUP BY contexts.
+// suggestions do not appear in WHERE contexts. Directly after a complete filter
+// with an explicit entity type they are offered, because a summary may follow
+// (see completer_statistics_test.go); everywhere else in the filter they are not.
 func TestComplete_GroupByContextNotLeakedToNonGroupBy(t *testing.T) {
-	suggestions := Complete(`type = "resource" `, 19)
-	for _, s := range suggestions {
-		if s.Value == "COUNT()" || s.Value == "SUM(field)" || s.Value == "AVG(field)" {
-			t.Errorf("aggregate %q should not appear in non-GROUP BY post-value context", s.Value)
+	for _, q := range []string{`type = "resource" AND `, `type = "resource" AND name `, `type = "resource" AND name = `, `type = "resource" AND (name = "x" `} {
+		for _, s := range Complete(q, len(q)) {
+			if s.Value == "COUNT()" || s.Value == "SUM(field)" || s.Value == "AVG(field)" {
+				t.Errorf("query=%q: aggregate %q should not appear inside the filter", q, s.Value)
+			}
 		}
 	}
 }
@@ -426,14 +429,14 @@ func TestComplete_AfterGroupByCommaSuggestsFields(t *testing.T) {
 }
 
 // TestComplete_NoAggregatesOutsideGroupBy verifies that aggregate suggestions
-// never appear in non-GROUP BY contexts (e.g., after a simple comparison).
+// never appear where no aggregate list can start: after a comparison with no
+// entity type (a summary needs one), after ORDER BY and after LIMIT.
 func TestComplete_NoAggregatesOutsideGroupBy(t *testing.T) {
 	queries := []struct {
 		q string
 		c int
 	}{
 		{`name = "foo" `, 13},
-		{`type = "resource" AND name = "foo" `, 35},
 		{`ORDER BY name `, 14},
 		{`LIMIT 10 `, 9},
 	}

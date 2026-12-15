@@ -900,10 +900,16 @@ func TestParser_GroupByMinMax(t *testing.T) {
 	}
 }
 
-func TestParser_AggregateWithoutGroupByFails(t *testing.T) {
-	_, err := Parse(`type = "resource" COUNT()`)
-	if err == nil {
-		t.Fatal("expected error for aggregate without GROUP BY")
+// An aggregate with no GROUP BY is a whole-set summary, not a parse error. A
+// summary with no entity type is rejected by Validate (see
+// statistics_validation_test.go).
+func TestParser_AggregateWithoutGroupByIsSummary(t *testing.T) {
+	q, err := Parse(`type = "resource" COUNT()`)
+	if err != nil {
+		t.Fatalf("a summary must parse: %v", err)
+	}
+	if !q.IsSummary() {
+		t.Fatal("expected IsSummary() for aggregates with no GROUP BY")
 	}
 }
 
@@ -921,10 +927,15 @@ func TestParser_SumWithoutFieldFails(t *testing.T) {
 	}
 }
 
-func TestParser_CountWithFieldFails(t *testing.T) {
-	_, err := Parse(`type = "resource" GROUP BY contentType COUNT(fileSize)`)
-	if err == nil {
-		t.Fatal("expected error: COUNT does not take a field argument")
+// COUNT(field) counts non-NULL values and parses since the statistics grammar.
+func TestParser_CountWithFieldParses(t *testing.T) {
+	q, err := Parse(`type = "resource" GROUP BY contentType COUNT(fileSize)`)
+	if err != nil {
+		t.Fatalf("COUNT(field) must parse: %v", err)
+	}
+	agg := q.GroupBy.Aggregates[0]
+	if agg.Name != "COUNT" || agg.Field == nil || agg.Field.Name() != "fileSize" || agg.Distinct {
+		t.Errorf("unexpected aggregate: %+v", agg)
 	}
 }
 

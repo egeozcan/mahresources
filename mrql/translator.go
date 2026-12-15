@@ -194,6 +194,13 @@ type translateContext struct {
 	tableName  string
 	// visibleRoot is TranslateOptions.VisibleRootID.
 	visibleRoot uint
+	// opts are the options the context was built with. A PERCENT denominator
+	// or a COUNT_IF subquery builds a fresh context and applies the same scope
+	// with them.
+	opts TranslateOptions
+	// query is the query being translated. A PERCENT denominator rebuilds its
+	// FROM, WHERE and joins from it.
+	query *Query
 
 	// SIMILAR TO state (package 3). similarTarget is the single SimilarToExpr
 	// in the WHERE clause when exactly one exists — the validator guarantees
@@ -221,6 +228,8 @@ func newTranslateContext(db *gorm.DB, entityType EntityType, q *Query, opts Tran
 		entityType:          entityType,
 		tableName:           entityTableName(entityType),
 		visibleRoot:         opts.VisibleRootID,
+		opts:                opts,
+		query:               q,
 		similarityThreshold: resolveSimilarityThreshold(opts),
 		aHashThreshold:      opts.AHashThreshold,
 		similarTarget:       findSimilarTarget(q.Where),
@@ -1434,11 +1443,6 @@ func (tc *translateContext) metaJsonTextExprOn(alias string, segments []string) 
 	return tc.metaJsonExprOn(alias, segments)
 }
 
-// metaNumericExpr builds a safe numeric cast expression for a meta subpath.
-func (tc *translateContext) metaNumericExpr(segments []string) string {
-	return tc.metaNumericExprOn(tc.tableName, segments)
-}
-
 // metaNumericExprOn builds a safe numeric cast expression using a specific table alias.
 func (tc *translateContext) metaNumericExprOn(alias string, segments []string) string {
 	if tc.isPostgres() {
@@ -2304,15 +2308,27 @@ func (tc *translateContext) translateAggregatedGroupBy(db *gorm.DB, q *Query) (*
 // buildAggregatedGroupByDB composes the aggregated SELECT/GROUP BY/HAVING/ORDER
 // BY/LIMIT onto db and returns it without executing.
 func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*gorm.DB, error) {
-	// Add JOINs for relation fields (tags, owner, groups) if used in GROUP BY
+	// Add JOINs for relation fields (tags, owner, groups) if used in GROUP BY.
+	// BIN and <relation>.count keys are expressions over the entity row, not
+	// joins, and are routed out first.
 	var relationExprs map[string]groupByRelExpr
-	db, relationExprs = tc.groupByRelationJoins(db, q.GroupBy.Fields)
+	db, relationExprs = tc.groupByRelationJoins(db, joinKeys(q.GroupBy.Fields))
 
 	var selectCols []string
+	var selectVars []any
 	var groupCols []string
+	var groupRaw []bool // the group term is a select-list ordinal, which GORM must not quote
 
 	// Build SELECT and GROUP BY column lists
 	for _, f := range q.GroupBy.Fields {
+		// BIN and .count keys group by select-list ordinal: PostgreSQL refuses
+		// to group by a correlated subquery it would have to repeat.
+		if expr, ok := tc.statKeyExpr(f); ok {
+			selectCols = append(selectCols, expr+` AS "`+GroupKeyAlias(f)+`"`)
+			groupCols = append(groupCols, strconv.Itoa(len(selectCols)))
+			groupRaw = append(groupRaw, true)
+			continue
+		}
 		fieldName := f.Name()
 		// Check if this field has a relation-based expression
 		if rel, ok := relationExprs[fieldName]; ok {
@@ -2329,25 +2345,44 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 			selectCols = append(selectCols, selectExpr+` AS "`+fieldName+`"`)
 			groupCols = append(groupCols, groupExpr)
 		}
+		groupRaw = append(groupRaw, false)
 	}
 
 	// Build aggregate SELECT expressions
 	for _, agg := range q.GroupBy.Aggregates {
-		selectExpr, alias := tc.aggregateExpr(agg)
+		selectExpr, vars, alias, err := tc.aggregateSQL(q, agg)
+		if err != nil {
+			return nil, err
+		}
 		selectCols = append(selectCols, selectExpr+` AS "`+alias+`"`)
+		selectVars = append(selectVars, vars...)
 	}
 
-	db = db.Select(strings.Join(selectCols, ", "))
+	if len(selectVars) > 0 {
+		// A PERCENT denominator or a COUNT_IF id subquery is bound through the
+		// placeholder GORM renders as a subquery. No other select fragment
+		// contains a ?: field names pass the identifier validator.
+		if got := strings.Count(strings.Join(selectCols, ", "), "?"); got != len(selectVars) {
+			return nil, &TranslateError{Message: fmt.Sprintf("internal error: %d placeholders for %d bound subqueries", got, len(selectVars)), Pos: 0}
+		}
+		db = db.Select(strings.Join(selectCols, ", "), selectVars...)
+	} else {
+		db = db.Select(strings.Join(selectCols, ", "))
+	}
 
-	for _, gc := range groupCols {
-		db = db.Group(gc)
+	for i, gc := range groupCols {
+		if groupRaw[i] {
+			db = ordinalGroupBy(db, gc)
+		} else {
+			db = db.Group(gc)
+		}
 	}
 
 	// Apply HAVING — the aggregate expression is repeated rather than
 	// referencing the SELECT alias (PostgreSQL does not permit SELECT aliases
 	// in HAVING).
 	if q.GroupBy.Having != nil {
-		havingSQL, havingVals, err := tc.buildHavingClause(q.GroupBy.Having)
+		havingSQL, havingVals, err := tc.buildHavingClause(q, q.GroupBy.Having)
 		if err != nil {
 			return nil, err
 		}
@@ -2359,7 +2394,10 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	// (e.g., "groups"). ORDER BY must use the surviving alias, not the original name.
 	aliasMap := tc.buildGroupByAliasMap(q)
 
-	// ORDER BY
+	// ORDER BY. The new key kinds (BIN, .count) and the new aggregates sort
+	// NULLs last, explicitly, so both dialects agree on them; existing keys and
+	// aggregates keep each database's own NULL placement.
+	nullsLast := statisticsNullsLastKeys(q)
 	for _, ob := range q.OrderBy {
 		obName := ob.Field.Name()
 		if resolved, ok := aliasMap[obName]; ok {
@@ -2369,18 +2407,70 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 		if !ob.Ascending {
 			direction = "DESC"
 		}
-		db = db.Order(`"` + obName + `" ` + direction)
+		term := `"` + obName + `" ` + direction
+		if nullsLast[obName] {
+			term += " NULLS LAST"
+		}
+		db = db.Order(term)
+	}
+	// A first key that is a BIN without an ORDER BY sorts by its bins, so the
+	// default LIMIT keeps the lowest bins rather than an arbitrary subset.
+	if len(q.OrderBy) == 0 && len(q.GroupBy.Fields) > 0 && q.GroupBy.Fields[0].Bin != nil {
+		db = db.Order(`"` + GroupKeyAlias(q.GroupBy.Fields[0]) + `" ASC NULLS LAST`)
 	}
 
-	// LIMIT / OFFSET
-	if q.Limit >= 0 {
-		db = db.Limit(q.Limit)
+	// LIMIT / OFFSET. A summary has at most one row, so it takes LIMIT/OFFSET
+	// only from the query text (SummaryLimit/SummaryOffset), never from the
+	// request pagination other code writes into q.Limit/q.Offset.
+	limit, offset := q.Limit, q.Offset
+	if q.IsSummary() {
+		limit, offset = -1, -1
+		if q.GroupBy.SummaryLimit != nil {
+			limit = *q.GroupBy.SummaryLimit
+		}
+		if q.GroupBy.SummaryOffset != nil {
+			offset = *q.GroupBy.SummaryOffset
+		}
 	}
-	if q.Offset >= 0 {
-		db = db.Offset(q.Offset)
+	if limit >= 0 {
+		db = db.Limit(limit)
+	}
+	if offset >= 0 {
+		db = db.Offset(offset)
 	}
 
 	return db, nil
+}
+
+// statisticsNullsLastKeys names the output keys whose ORDER BY carries an
+// explicit NULLS LAST: BIN keys, .count keys and the aggregates that did not
+// exist before statistics. These are new, so nothing depends on their NULL
+// placement and both dialects can be made identical; changing an existing key
+// would reorder the results of saved queries.
+func statisticsNullsLastKeys(q *Query) map[string]bool {
+	keys := map[string]bool{}
+	for _, f := range q.GroupBy.Fields {
+		if f.Bin != nil || isCountPseudo(f) {
+			keys[GroupKeyAlias(f)] = true
+		}
+	}
+	for _, agg := range q.GroupBy.Aggregates {
+		if !isLegacyAggregate(agg) || (agg.Field != nil && isCountPseudo(agg.Field)) {
+			keys[AggregateAlias(agg)] = true
+		}
+	}
+	return keys
+}
+
+// SummaryTextLimit returns the LIMIT written in a summary's own text, or 0 when
+// the query is not a summary or states none. It is the read side of
+// GroupByClause.SummaryLimit for code outside this package (the applied_limit a
+// result reports), so that field is read only here and in the fingerprint.
+func SummaryTextLimit(q *Query) int {
+	if q.IsSummary() && q.GroupBy.SummaryLimit != nil {
+		return *q.GroupBy.SummaryLimit
+	}
+	return 0
 }
 
 // buildGroupByAliasMap creates a mapping from all original GROUP BY field names
@@ -2395,6 +2485,9 @@ func (tc *translateContext) buildGroupByAliasMap(q *Query) map[string]string {
 	// Build canonical column → surviving field name
 	canonToSurvivor := make(map[string]string)
 	for _, f := range q.GroupBy.Fields {
+		if f.Bin != nil {
+			continue
+		}
 		col := f.Name()
 		if len(f.Parts) == 1 {
 			if fd, ok := LookupField(tc.entityType, f.Parts[0].Value); ok {
@@ -2415,14 +2508,16 @@ func (tc *translateContext) buildGroupByAliasMap(q *Query) map[string]string {
 			aliasMap[name] = survivor
 		}
 	}
+	// BIN and .count keys are named by GroupKeyAlias
+	for _, f := range q.GroupBy.Fields {
+		if f.Bin != nil || isCountPseudo(f) {
+			aliasMap[GroupKeyAlias(f)] = GroupKeyAlias(f)
+		}
+	}
 	// Also map aggregate output keys to themselves
 	for _, agg := range q.GroupBy.Aggregates {
-		if agg.Field == nil {
-			aliasMap["count"] = "count"
-		} else {
-			key := strings.ToLower(agg.Name) + "_" + agg.Field.Name()
-			aliasMap[key] = key
-		}
+		key := AggregateAlias(agg)
+		aliasMap[key] = key
 	}
 	return aliasMap
 }
@@ -2483,19 +2578,24 @@ func (tc *translateContext) dateBucketFieldExpr(fieldName string) (string, bool)
 
 // dateBucketExpr builds the per-dialect date bucket expression. Labels are
 // strings whose lexicographic order equals chronological order. Week buckets
-// resolve to the Monday on or before the timestamp on both dialects.
+// resolve to the Monday on or before the timestamp on both dialects. Buckets
+// are UTC on both dialects.
 func (tc *translateContext) dateBucketExpr(column string, suffix string) string {
 	col := tc.qualifiedColumn(column)
 	if tc.isPostgres() {
+		// Every datetime column is a timestamptz, so AT TIME ZONE 'UTC' turns the
+		// instant into UTC wall time. Without it to_char and date_trunc use the
+		// session zone, while SQLite's strftime and date always bucket in UTC.
+		utc := col + " AT TIME ZONE 'UTC'"
 		switch suffix {
 		case "day":
-			return "to_char(" + col + ", 'YYYY-MM-DD')"
+			return "to_char(" + utc + ", 'YYYY-MM-DD')"
 		case "week":
-			return "to_char(date_trunc('week', " + col + "), 'YYYY-MM-DD')"
+			return "to_char(date_trunc('week', " + utc + "), 'YYYY-MM-DD')"
 		case "month":
-			return "to_char(" + col + ", 'YYYY-MM')"
+			return "to_char(" + utc + ", 'YYYY-MM')"
 		case "year":
-			return "to_char(" + col + ", 'YYYY')"
+			return "to_char(" + utc + ", 'YYYY')"
 		}
 	}
 	switch suffix {
@@ -2665,14 +2765,14 @@ func (tc *translateContext) groupByBuildChainJoins(db **gorm.DB, steps []Token, 
 
 // buildHavingClause renders a HAVING expression tree into one SQL string plus
 // its bound values. Leaves render via aggregateExpr (dropping the alias).
-func (tc *translateContext) buildHavingClause(node Node) (string, []interface{}, error) {
+func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []interface{}, error) {
 	switch n := node.(type) {
 	case *BinaryExpr:
-		leftSQL, leftVals, err := tc.buildHavingClause(n.Left)
+		leftSQL, leftVals, err := tc.buildHavingClause(q, n.Left)
 		if err != nil {
 			return "", nil, err
 		}
-		rightSQL, rightVals, err := tc.buildHavingClause(n.Right)
+		rightSQL, rightVals, err := tc.buildHavingClause(q, n.Right)
 		if err != nil {
 			return "", nil, err
 		}
@@ -2690,19 +2790,22 @@ func (tc *translateContext) buildHavingClause(node Node) (string, []interface{},
 		return leftSQL + " " + op + " " + rightSQL, append(leftVals, rightVals...), nil
 
 	case *NotExpr:
-		innerSQL, innerVals, err := tc.buildHavingClause(n.Expr)
+		innerSQL, innerVals, err := tc.buildHavingClause(q, n.Expr)
 		if err != nil {
 			return "", nil, err
 		}
 		return "NOT (" + innerSQL + ")", innerVals, nil
 
 	case *HavingComparison:
-		expr, _ := tc.aggregateExpr(n.Agg)
+		expr, vars, _, err := tc.aggregateSQL(q, n.Agg)
+		if err != nil {
+			return "", nil, err
+		}
 		val, err := tc.resolveHavingValue(n)
 		if err != nil {
 			return "", nil, err
 		}
-		return expr + " " + tc.sqlOperator(n.Operator) + " ?", []interface{}{val}, nil
+		return expr + " " + tc.sqlOperator(n.Operator) + " ?", append(vars, val), nil
 
 	default:
 		return "", nil, &TranslateError{
@@ -2725,25 +2828,6 @@ func (tc *translateContext) resolveHavingValue(hc *HavingComparison) (interface{
 	return tc.resolveValue(hc.Value, fd)
 }
 
-// aggregateExpr returns the SQL aggregate expression and the output alias.
-func (tc *translateContext) aggregateExpr(agg AggregateFunc) (string, string) {
-	switch agg.Name {
-	case "COUNT":
-		return "COUNT(*)", "count"
-	default:
-		fieldName := agg.Field.Name()
-		// SUM/AVG on meta require numeric cast (non-numeric → NULL).
-		// MIN/MAX on meta use text extraction — this includes all values (strings
-		// and numbers) but gives lexicographic order on PG for multi-digit numbers.
-		// This is the correct trade-off: casting would silently drop all string
-		// metadata from MIN/MAX, which is worse than imperfect numeric ordering.
-		needsNumericCast := (agg.Name == "SUM" || agg.Name == "AVG") && strings.HasPrefix(fieldName, "meta.")
-		col := tc.resolveAggregateColumn(fieldName, needsNumericCast)
-		alias := strings.ToLower(agg.Name) + "_" + fieldName
-		return fmt.Sprintf("%s(%s)", agg.Name, col), alias
-	}
-}
-
 // resolveAggregateColumn converts a field name to its SQL column expression.
 // numericCast controls whether meta fields are cast to numeric on PostgreSQL.
 // SUM/AVG require numeric (non-numeric → NULL). MIN/MAX use text extraction
@@ -2752,7 +2836,7 @@ func (tc *translateContext) resolveAggregateColumn(fieldName string, numericCast
 	if strings.HasPrefix(fieldName, "meta.") {
 		segments := metaSubpathSegments(fieldName)
 		if numericCast {
-			return tc.metaNumericExpr(segments)
+			return tc.numericMetaExpr(segments)
 		}
 		return tc.metaJsonExpr(segments)
 	}

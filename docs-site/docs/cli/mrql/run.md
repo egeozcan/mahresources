@@ -19,6 +19,13 @@ The table output and `mrql export --format csv` both follow it, so the
 two agree. Read `columns` rather than the key order of a `rows` entry --
 a JSON object carries no order.
 
+An `aggregated` result also carries `columnInfo`, one entry per column
+with its role (`key` or `aggregate`), kind, unit (`bytes` or `percent`) and
+bin width, and `truncated`, which is true only when a LIMIT cut off at
+least one more row. A summary (aggregates with no `GROUP BY`) is
+`aggregated` with a single row and no key columns. A NULL statistic is
+`null` in JSON and prints as `(null)` in the table.
+
 A `bucketed` result carries `keyColumns` for the same reason: the
 group-by key names in the order the query wrote them. The per-bucket
 header line and the CSV export's leading columns both follow it. A

@@ -3,6 +3,7 @@ package shortcodes
 import (
 	"fmt"
 	"html"
+	"sort"
 	"strings"
 )
 
@@ -160,16 +161,22 @@ func renderFlatCompact(m *renderMeter, items []QueryResultItem) string {
 	return b.String()
 }
 
-// renderAggregatedTable renders aggregated GROUP BY rows as an HTML table.
-func renderAggregatedTable(m *renderMeter, rows []map[string]any) string {
+// renderAggregatedTable renders aggregated GROUP BY rows as an HTML table, one
+// column per entry of columns in the order the query wrote them. When the
+// result carries no column list (an older caller) the first row's keys are used
+// in sorted order. A NULL cell is empty.
+func renderAggregatedTable(m *renderMeter, columns []string, rows []map[string]any) string {
 	if len(rows) == 0 {
 		return `<p class="text-sm text-stone-500 font-mono py-2 text-center">No results.</p>`
 	}
 
-	// Collect column keys from the first row
-	keys := make([]string, 0, len(rows[0]))
-	for k := range rows[0] {
-		keys = append(keys, k)
+	keys := columns
+	if len(keys) == 0 {
+		keys = make([]string, 0, len(rows[0]))
+		for k := range rows[0] {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 	}
 
 	var b strings.Builder
@@ -196,10 +203,13 @@ func renderAggregatedTable(m *renderMeter, rows []map[string]any) string {
 			if !m.tick() {
 				return ""
 			}
-			val := row[k]
+			cell := ""
+			if val := row[k]; val != nil {
+				cell = fmt.Sprintf("%v", val)
+			}
 			b.WriteString(fmt.Sprintf(
 				`<td class="px-3 py-2 text-stone-800 whitespace-nowrap">%s</td>`,
-				html.EscapeString(fmt.Sprintf("%v", val)),
+				html.EscapeString(cell),
 			))
 			if !c.flush(&b) {
 				return ""

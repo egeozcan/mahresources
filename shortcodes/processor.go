@@ -48,7 +48,10 @@ type QueryResult struct {
 	Mode       string
 	Items      []QueryResultItem
 	Rows       []map[string]any
-	Groups     []QueryResultGroup
+	// Columns is an aggregated result's column names in query order; the
+	// table is drawn in this order. Empty when the executor did not supply it.
+	Columns []string
+	Groups  []QueryResultGroup
 
 	// EffectiveQuery is the MRQL text actually executed (resolved from a saved
 	// query when SavedName was used). Empty for a bare/failed execution.

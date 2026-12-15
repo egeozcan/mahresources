@@ -13,10 +13,12 @@ A compact syntax reference for the Mahresources Query Language (MRQL). For the f
 ```
 [type = "resource|note|group" AND] <conditions>
   [SCOPE <group-id-or-name>]
-  [GROUP BY <field>[, <field>...] [<aggregates>] [HAVING <aggregate-conditions>]]
+  [GROUP BY <key>[, <key>...]] [<aggregates>] [HAVING <aggregate-conditions>]
   [ORDER BY <field> [ASC|DESC] | RANDOM() | RANK]
   [LIMIT <n>] [OFFSET <n>]
 ```
+
+`<key>` is a field, a date bucket (`created.month`), `<relation>.count` or `BIN(field, width)`. Aggregates without `GROUP BY` make a [summary](#summary----aggregates-without-group-by). `HAVING` needs at least one aggregate.
 
 ## Guardrails
 
@@ -94,7 +96,7 @@ Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash:
 
 ## Relation Counts
 
-Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key.
+Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
 
 ```
 type = resource AND tags.count = 0
@@ -163,32 +165,114 @@ type = note GROUP BY owner, noteType COUNT()
 type = resource AND fileSize > 10mb GROUP BY contentType MIN(fileSize) MAX(fileSize)
 ```
 
-Output keys: `count`, `sum_{field}`, `avg_{field}`, `min_{field}`, `max_{field}`.
+### Aggregate Functions
+
+Names are case-insensitive. A *numeric* argument is a numeric field (`id`, `fileSize`, `width`, `height`, `category`, `noteType`), a `meta.<key>` or a `<relation>.count`.
+
+| Function | Argument | Output key | Definition |
+|---|---|---|---|
+| `COUNT()` | none | `count` | Rows in the group |
+| `COUNT(field)` | scalar field, `meta.<key>`, `<relation>.count` | `count_{field}` | Rows with a non-NULL value (meta: key present and not JSON `null`) |
+| `COUNT(DISTINCT field)` | scalar field, `meta.<key>` | `count_distinct_{field}` | Distinct non-NULL values (meta: numbers compare as numbers, `"1"` differs from `1`, `true` counts, `null`, objects and arrays do not) |
+| `SUM(field)`, `AVG(field)` | numeric | `sum_{field}`, `avg_{field}` | Sum, mean |
+| `MIN(field)`, `MAX(field)` | numeric, datetime, `meta.<key>` | `min_{field}`, `max_{field}` | Smallest, largest |
+| `MEDIAN(field)` | numeric | `median_{field}` | `PERCENTILE(field, 50)` |
+| `PERCENTILE(field, p)` | numeric, `p` a number from 0 to 100 | `p{p}_{field}` | Linear interpolation between closest ranks (PostgreSQL `percentile_cont`). Sorted non-NULL values v[0..n-1], `rank = (n-1) * p / 100`: `v[floor] + (rank - floor) * (v[ceil] - v[floor])`. `90` and `90.0` give `p90_{field}`, `99.9` gives `p99_9_{field}` |
+| `IQR(field)` | numeric | `iqr_{field}` | `PERCENTILE(field, 75) - PERCENTILE(field, 25)` |
+| `STDDEV(field)`, `VARIANCE(field)` | numeric | `stddev_{field}`, `variance_{field}` | Sample statistics: divide by n - 1. NULL when n < 2 |
+| `STDDEV_POP(field)`, `VARIANCE_POP(field)` | numeric | `stddev_pop_{field}`, `variance_pop_{field}` | Population statistics: divide by n. 0 for one value, NULL for none |
+| `PERCENT()` | none | `percent` | Group rows × 100 / rows of all groups (counted before `HAVING` and `LIMIT`) |
+| `PERCENT(field)` | numeric | `percent_{field}` | Group `SUM(field)` × 100 / `SUM(field)` of all groups |
+| `COUNT_IF(condition)` | a filter expression | `count_if_{field}` | Rows in the group where the condition holds |
+| `PERCENT_IF(condition)` | a filter expression | `percent_if_{field}` | `COUNT_IF` × 100 / rows **in the same group** (a within-group share) |
+
+For `COUNT_IF` and `PERCENT_IF`, `{field}` is the first field the condition names. Output keys keep dots: `median_meta.rating`, `avg_tags.count`. Any key, derived or aliased, is at most 63 bytes. `MEDIAN`, `PERCENTILE`, `IQR`, `STDDEV` and `VARIANCE` take numbers only; use `MIN`/`MAX` for datetimes.
+
+```
+type = resource GROUP BY contentType COUNT() MEDIAN(fileSize) PERCENTILE(fileSize, 90) IQR(width)
+type = resource GROUP BY contentType COUNT() PERCENT() PERCENT(fileSize) AS storage_share
+type = resource GROUP BY contentType COUNT() PERCENT_IF(tags IS EMPTY) AS untagged_pct ORDER BY untagged_pct DESC
+type = resource AVG(tags.count) STDDEV(meta.rating) COUNT(DISTINCT meta.camera)
+```
+
+#### Statistical definitions
+
+- **Numeric meta rule.** `SUM`, `AVG`, `MEDIAN`, `PERCENTILE`, `IQR`, `STDDEV*`, `VARIANCE*`, `PERCENT(field)` and `BIN` read `meta.<key>` the same way on SQLite and PostgreSQL. A value is numeric if it is a JSON number or a JSON string that is a plain decimal (`"12"`, `"-3.25"`). JSON `true`/`false`, `null`, objects, arrays, a missing key and strings such as `"1e3"`, `"+5"`, `".5"`, `"abc"` are not numeric and are skipped. A magnitude of 1e300 or more is also skipped. `MIN`/`MAX` of a meta key do not use this rule.
+- **NULLs.** Every aggregate skips NULL (and non-numeric) values, in `AVG`'s denominator, in percentile ranks and in n for the variance. A `<relation>.count` is never NULL; a row with no related rows counts as 0.
+- **Empty sets.** `COUNT()`, `COUNT(field)`, `COUNT(DISTINCT field)` and `COUNT_IF` return 0. Every other aggregate returns NULL.
+- **Alias key.** An aggregate may end with `AS name` to replace its output key everywhere (columns, `ORDER BY`, CSV, chart). Not allowed on `BIN` keys; not usable inside `HAVING` (repeat the aggregate there).
+- **Duplicates.** Two aggregates with the same output key are an error (a repeated bare `COUNT()` or `SUM(x)` is still accepted). Output keys, including `GROUP BY` keys, are compared case-insensitively: `GROUP BY meta.Rating, meta.rating` is a duplicate, because SQLite treats column names case-insensitively.
+- **SQLite cap.** On SQLite, `MEDIAN`, `PERCENTILE` and `IQR` fail for a group of more than 10,000,000 values; PostgreSQL has no such cap.
+- **Junction keys.** With a relation key such as `tags`, rows are join rows, so `COUNT()`, `PERCENT()` and `COUNT_IF` count a resource once per tag; rows with no tag form a NULL group.
+- **NULL ordering.** `BIN` keys, `.count` keys and every aggregate other than a bare `COUNT()`, `SUM(x)`, `AVG(x)`, `MIN(x)`, `MAX(x)` sort NULLs last on both databases; older keys keep each database's own placement.
+
+Not supported: mode, skewness, kurtosis, correlation, arithmetic between aggregates, `COUNT(DISTINCT tags)`, percentiles of datetimes, automatic bin width and time-zone aware or hour/weekday buckets. See [MRQL Statistics](./mrql-statistics.md) for workarounds.
+
+### Summary -- Aggregates Without GROUP BY
+
+Aggregates directly after the filter (and `SCOPE`) return **one row** about the whole filtered set. An explicit `type =` is required.
+
+```
+type = resource AND contentType ~ "image/*" COUNT() AVG(fileSize) MEDIAN(fileSize) STDDEV(fileSize)
+type = resource SCOPE 42 COUNT() SUM(fileSize)
+type = resource COUNT() MEDIAN(fileSize) HAVING COUNT() >= 30
+```
+
+- `HAVING` keeps or drops the single row (the example above returns no row when fewer than 30 resources match). `ORDER BY` must name an aggregate key and has no visible effect. `LIMIT 0` or `OFFSET 1` removes the row. Request paging is ignored; only a `LIMIT`/`OFFSET` written in the query applies.
+- The server's default `LIMIT` is never added (`default_limit_applied` is false), and `truncated` is never set.
+- No row matching still returns one row: counts are 0, everything else NULL.
 
 ### HAVING -- Filter Aggregated Buckets
 
-`HAVING` keeps only buckets whose aggregates match the condition. It requires at least one aggregate function in the `GROUP BY` clause (aggregated mode only) and accepts aggregate comparisons combined with `AND` / `OR` / `NOT` and parentheses. The aggregate in `HAVING` does not need to appear in the aggregate list.
+`HAVING` keeps only buckets (or the one summary row) whose aggregates match the condition. It requires at least one aggregate, in a `GROUP BY` or in a summary, and accepts aggregate comparisons combined with `AND` / `OR` / `NOT` and parentheses. The aggregate in `HAVING` does not need to appear in the aggregate list, and every aggregate above is allowed.
 
 ```
 type = resource GROUP BY hash COUNT() HAVING COUNT() > 1 ORDER BY count DESC
 type = resource GROUP BY tags COUNT() SUM(fileSize) HAVING SUM(fileSize) > 1gb AND COUNT() >= 10
 type = note GROUP BY noteType COUNT() HAVING NOT (COUNT() < 5)
 type = resource GROUP BY tags COUNT() HAVING MAX(created) < -1y
+type = resource GROUP BY contentType COUNT() MEDIAN(fileSize) HAVING COUNT() >= 30
 ```
 
-Plain fields are not allowed on the left side of `HAVING` conditions -- filter them in the expression before `GROUP BY`.
+Plain fields are not allowed on the left side of `HAVING` conditions -- filter them in the expression before the aggregates.
 
 Note: when `GROUP BY` includes a junction relation (e.g. `tags`), `COUNT()` counts join rows. Grouping by a single relation yields correct per-bucket entity counts; grouping by two relations simultaneously multiplies rows.
 
+### Numeric Bins -- `BIN`
+
+`BIN(field, width)` is a `GROUP BY` key (with or without aggregates). The key is the bin's lower bound `floor(value / width) * width`, bins are `[lo, lo + width)`, and the output key is `bin_{field}`.
+
+```
+type = resource GROUP BY BIN(fileSize, 5mb) COUNT()
+type = resource GROUP BY BIN(width, 500) COUNT() AVG(height)
+type = resource GROUP BY BIN(meta.rating, 0.5) COUNT()
+type = resource GROUP BY tags.count COUNT()
+```
+
+- `field`: a numeric field, a `meta.<key>` (numeric rule above) or a `<relation>.count`. `width`: a positive number literal, never a `$param`. Size units (`kb`, `mb`, `gb`) are valid only on `fileSize`. The width has at most 9 decimal places and, multiplied by 10 to the power of its decimal places, must be below 2^53.
+- NULL and non-numeric values form a NULL bin. Empty bins are not returned.
+- A query whose first key is a `BIN` and that has no `ORDER BY` sorts by that key ascending, NULL bin last.
+
 ### Date Buckets
 
-Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. Use date ranges in the filter expression instead.
+Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Buckets are calendar periods in **UTC** on both databases. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. Use date ranges in the filter expression instead.
 
 ```
 type = note GROUP BY created.month COUNT() ORDER BY created.month ASC
 type = resource GROUP BY updated.week COUNT()
 type = resource GROUP BY created.year
 ```
+
+### Aggregated Results: `columnInfo`, `truncated`, Chart
+
+An aggregated response (grouped or summary) has `columns` (query order), `rows`, and:
+
+- `columnInfo`: one entry per column with `name`, `role` (`key` or `aggregate`), `kind` (`category`, `date`, `bin`, `number`, `datetime`, `text`) and, where they apply, `field`, `period`, `binWidth`, `binDecimals`, `measure` (`count`, `percent`, `percent_if`, `value`), `unit` (`bytes`, `percent`), `label` (the condition behind a `COUNT_IF`/`PERCENT_IF`) and `labels` (ID to name for `noteType` and `category` keys).
+- `truncated`: `true` only when `LIMIT` cut off at least one more row; omitted otherwise, and never set for a summary.
+
+On `/mrql` the result gets a chart above the table: a time series for one date key, a histogram for one `BIN` key, horizontal bars (in result order) for any other single key, and no chart for a summary, for two or more keys, or for a key with no numeric aggregate. Arrow keys, Home, End and Escape work on the focused chart; the **Dark chart** button switches the card to a dark palette. Details are in [MRQL Statistics](./mrql-statistics.md).
+
+`[mrql value="count"]` is the number of rows returned, not a column named `count`: for a summary it is 1. Name the column (`COUNT() AS n`) and read `value="n"`.
 
 ## GROUP BY -- Bucketed Mode
 
@@ -274,7 +358,7 @@ TEXT ~ "quarterly review"
 
 - Only the fields common to all three types are allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `guid`, `meta.<key>`, `TEXT`.
 - `ORDER BY` accepts `name`, `created`, `updated`.
-- `GROUP BY` is rejected.
+- `GROUP BY`, aggregates and summaries are rejected (they need an explicit `type =`).
 - Results are grouped by entity type in the response: resources, then notes, then groups.
 
 ## Ordering Keys
@@ -300,7 +384,7 @@ type = note AND TEXT ~ "kubernetes migration" ORDER BY RANK LIMIT 10
 
 ## Parameters -- `$name`
 
-Placeholders in value positions only (comparison RHS, `IN (...)` items, `HAVING` RHS). Not in field names, `LIMIT`/`OFFSET`, `SCOPE`, `WITHIN`, or `GROUP BY` keys. `$name` inside a quoted string is literal.
+Placeholders in value positions only (comparison RHS, `IN (...)` items, `HAVING` RHS). Not in field names, `LIMIT`/`OFFSET`, `SCOPE`, `WITHIN`, `GROUP BY` keys, a `BIN` width or a `PERCENTILE` percentage. `$name` inside a quoted string is literal.
 
 ```
 type = "resource" AND tags = $tag AND created > $since
@@ -333,7 +417,7 @@ Web: **Explain** button / `Mod-Shift-Enter`.
 
 `GET|POST /v1/mrql/export` / `mr mrql export` -- stream results as `format=csv` (default) or `format=json`. Same inputs as execution.
 
-- CSV aggregated: group keys + aggregate aliases. Flat: fixed scalar columns per entity (`meta` as JSON string); single entity type only. Bucketed: bucket-key columns + flat item columns.
+- CSV aggregated (and summaries): group keys + aggregate output keys (aliases when given); a NULL is an empty cell. Flat: fixed scalar columns per entity (`meta` as JSON string); single entity type only. Bucketed: bucket-key columns + flat item columns.
 - JSON: the exact `/v1/mrql` body.
 
 When no explicit `LIMIT` was given, the applied default is reported in the `X-MRQL-Default-Limit-Applied` response header, on CSV and JSON alike.
@@ -363,7 +447,7 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, `SCOPE`, `$name` params, or `type`. `SIMILAR TO resource(N)` is allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
+- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE`, `$name` params, or `type`. `SIMILAR TO resource(N)` is allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
 - Web: type in the bar above the list; submitting sets `?mrql=<expr>`. An invalid expression fails closed (error banner, zero results). The **Edit in MRQL editor** link opens `/mrql?q=type = <entity> AND (<expr>)`.
 - API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error.
 - CLI: `--mrql "<expr>"` on `mr resources list`, `mr notes list`, `mr groups list`.
@@ -383,4 +467,5 @@ mr resources list --mrql 'tags = "vacation" AND created > -30d'
 
 - [MRQL Query Language](./mrql.md) -- conceptual overview with worked examples
 - [Saved Queries (SQL)](./saved-queries.md) -- the raw-SQL query runner, separate from MRQL saved queries
+- [MRQL Statistics](./mrql-statistics.md) -- definitions, chart and API details for the statistics aggregates
 - CLI: [`mr mrql`](../cli/mrql/index.md), [`mr mrql run`](../cli/mrql/run.md), [`mr mrql explain`](../cli/mrql/explain.md), [`mr mrql export`](../cli/mrql/export.md), [`mr mrql list`](../cli/mrql/list.md)

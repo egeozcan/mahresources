@@ -150,9 +150,37 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 	}
 }
 
+// shapeAggregate hashes an aggregate. The statistics constructs add digest
+// input only when present, so the fingerprint of every query that predates them
+// is unchanged.
 func shapeAggregate(h hash.Hash, aggregate AggregateFunc) {
 	shapeWrite(h, "aggregate", strings.ToUpper(aggregate.Name))
 	shapeField(h, aggregate.Field)
+	if aggregate.Distinct {
+		shapeWrite(h, "aggregate-distinct", "true")
+	}
+	if aggregate.Percentile != nil {
+		// p is structural: it is part of the output key and the SQL.
+		shapeWrite(h, "aggregate-percentile", strconv.FormatFloat(aggregate.Percentile.Value, 'f', -1, 64))
+	}
+	if aggregate.Condition != nil {
+		shapeWrite(h, "aggregate-condition", "")
+		shapeNode(h, aggregate.Condition, "")
+	}
+	if aggregate.Alias != "" {
+		shapeWrite(h, "aggregate-alias", "true")
+	}
+}
+
+// shapeGroupKey hashes a GROUP BY key; a BIN key also hashes its width, which
+// is structural (it is part of the SQL and the output key).
+func shapeGroupKey(h hash.Hash, field *FieldExpr) {
+	shapeField(h, field)
+	if field != nil && field.Bin != nil {
+		shapeWrite(h, "bin-width", strconv.FormatFloat(field.Bin.Width, 'f', -1, 64))
+		shapeWrite(h, "bin-int", strconv.FormatBool(field.Bin.IsInt))
+		shapeWrite(h, "bin-unit", field.Bin.Unit)
+	}
 }
 
 func shapeGroupBy(h hash.Hash, group *GroupByClause) {
@@ -162,11 +190,17 @@ func shapeGroupBy(h hash.Hash, group *GroupByClause) {
 	}
 	shapeWrite(h, "group-fields", strconv.Itoa(len(group.Fields)))
 	for _, field := range group.Fields {
-		shapeField(h, field)
+		shapeGroupKey(h, field)
 	}
 	shapeWrite(h, "aggregates", strconv.Itoa(len(group.Aggregates)))
 	for _, aggregate := range group.Aggregates {
 		shapeAggregate(h, aggregate)
 	}
 	shapeNode(h, group.Having, "")
+	if group.SummaryLimit != nil {
+		shapeWrite(h, "summary-limit", strconv.Itoa(*group.SummaryLimit))
+	}
+	if group.SummaryOffset != nil {
+		shapeWrite(h, "summary-offset", strconv.Itoa(*group.SummaryOffset))
+	}
 }

@@ -351,6 +351,9 @@ func (l *Lexer) readWord(start int) Token {
 		if aggType, ok := aggregateKeywords[upper]; ok {
 			return Token{Type: aggType, Value: word, Pos: start, Length: l.pos - start}
 		}
+		if keyType, ok := groupKeyKeywords[upper]; ok {
+			return Token{Type: keyType, Value: word, Pos: start, Length: l.pos - start}
+		}
 	}
 
 	// Check if it's a function call: word followed by "()"
@@ -398,6 +401,24 @@ var aggregateKeywords = map[string]TokenType{
 	"AVG":   TokenAvg,
 	"MIN":   TokenMin,
 	"MAX":   TokenMax,
+
+	"MEDIAN":       TokenMedian,
+	"PERCENTILE":   TokenPercentile,
+	"IQR":          TokenIQR,
+	"STDDEV":       TokenStddev,
+	"STDDEV_POP":   TokenStddevPop,
+	"VARIANCE":     TokenVariance,
+	"VARIANCE_POP": TokenVariancePop,
+	"PERCENT":      TokenPercent,
+	"COUNT_IF":     TokenCountIf,
+	"PERCENT_IF":   TokenPercentIf,
+}
+
+// groupKeyKeywords maps GROUP BY key function names to token types. Like the
+// aggregate names they are keywords only when the next byte is '(', so a field
+// or meta key named bin keeps working.
+var groupKeyKeywords = map[string]TokenType{
+	"BIN": TokenBin,
 }
 
 // knownFunctions is the set of recognized built-in function names (uppercase).

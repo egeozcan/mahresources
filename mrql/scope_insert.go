@@ -7,8 +7,9 @@ import (
 
 // InsertScopeClause returns query with a `SCOPE <groupID>` clause spliced in at
 // the grammatically correct position: after any WHERE expression and before the
-// first of GROUP BY / ORDER BY / LIMIT / OFFSET / HAVING (the clause order the
-// parser enforces). It is used to build a "view all" link that reproduces a
+// first of GROUP BY / ORDER BY / LIMIT / OFFSET / HAVING or the first aggregate
+// (a summary's aggregates sit directly after the filter and SCOPE; the clause
+// order the parser enforces). It is used to build a "view all" link that reproduces a
 // shortcode's scoped result set.
 //
 // A naive append (query + " SCOPE <id>") is invalid for any query carrying one
@@ -22,6 +23,12 @@ func InsertScopeClause(query string, groupID uint) string {
 	lex := NewLexer(query)
 	for {
 		tok := lex.Next()
+		if isAggregateToken(tok.Type) {
+			// A summary's aggregates follow the filter and the SCOPE clause, so
+			// the first top-level aggregate token ends the insertion point.
+			head := strings.TrimRight(query[:tok.Pos], " \t\r\n")
+			return head + " " + clause + " " + query[tok.Pos:]
+		}
 		switch tok.Type {
 		case TokenScope:
 			// Already scoped — do not add a second SCOPE clause.

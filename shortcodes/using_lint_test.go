@@ -34,6 +34,7 @@ func TestLintUsing(t *testing.T) {
 		{"param with id", `[using type="group" id="1" param-x="1"]x[/using]`, "only with query=", SeverityWarning},
 		{"category id-prop", `[using type="group" id-prop="CategoryId"]x[/using]`, "holds a category ID", SeverityWarning},
 		{"group by", `[using query="type = note GROUP BY name"]x[/using]`, "cannot use GROUP BY", SeverityError},
+		{"summary", `[using query="type = note COUNT() MEDIAN(id)"]x[/using]`, "cannot use aggregates", SeverityError},
 		{"no type in query", `[using query='name = "x" ORDER BY name']x[/using]`, "does not name an entity type", SeverityWarning},
 		{"no order", `[using query="type = note"]x[/using]`, "no ORDER BY", SeverityWarning},
 		{"unknown attr", `[using type="group" id="1" limit="3"]x[/using]`, `unknown attribute "limit"`, SeverityWarning},

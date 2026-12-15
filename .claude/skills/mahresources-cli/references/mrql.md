@@ -10,7 +10,7 @@ MRQL is the structured query DSL for mahresources. It runs server-side and retur
 ```
 [type = "resource|note|group" AND] <conditions>
   [SCOPE <group-id-or-name>]
-  [GROUP BY <field>[, <field>...] [<aggregates>]]
+  [GROUP BY <key>[, <key>...]] [<aggregates>] [HAVING <aggregate-conditions>]
   [ORDER BY <field> [ASC|DESC] [, <field> [ASC|DESC]...]]
   [LIMIT <n>] [OFFSET <n>]
 ```
@@ -221,6 +221,10 @@ type = note GROUP BY owner, noteType COUNT()
 | `MAX(field)` | required | numeric, datetime, `meta.<key>` | `max_{field}` |
 
 All aggregate functions are case-insensitive: `COUNT()`, `count()`, `Count()` all work.
+
+**Statistics.** More aggregates: `COUNT(field)`, `COUNT(DISTINCT field)`, `MEDIAN`, `PERCENTILE(field, p)` (key `p90_fileSize`), `IQR`, `STDDEV` / `VARIANCE` (sample, n-1), `STDDEV_POP` / `VARIANCE_POP`, `PERCENT()`, `PERCENT(field)`, `COUNT_IF(cond)`, `PERCENT_IF(cond)` (a share within the group). Arguments may be a `<relation>.count`. `AS name` after an aggregate names its key. Percentiles interpolate linearly (PostgreSQL `percentile_cont`); non-numeric meta values and NULLs are skipped; an empty set gives 0 for counts and NULL otherwise. `GROUP BY BIN(field, width)` makes histogram bins (key `bin_{field}`; `5mb` units on `fileSize` only).
+
+**Summary.** Aggregates with no `GROUP BY` return one row for the whole filtered set and need an explicit `type`: `type = resource COUNT() MEDIAN(fileSize) HAVING COUNT() >= 30`. `[mrql value="count"]` is the row count, so name a summary's `COUNT()` with `AS n` and read `value="n"`. Full reference: `docs-site/docs/features/mrql-statistics.md`.
 
 ### Bucketed Mode
 

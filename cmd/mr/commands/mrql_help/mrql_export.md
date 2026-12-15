@@ -13,7 +13,9 @@ placeholders with repeatable `--param name=value` flags.
 
 `--format csv` (the default) writes one header row plus one row per
 result. The columns depend on the result mode: aggregated `GROUP BY`
-emits the group keys followed by the aggregate aliases; a flat query
+emits the group keys followed by the aggregate output keys (or `AS`
+aliases), a summary (aggregates with no `GROUP BY`) emits one row of
+aggregates, and a NULL is an empty cell; a flat query
 emits a fixed scalar column set for the entity (with `meta` as a JSON
 string); a bucketed `GROUP BY` prepends the bucket-key columns to the
 flat item columns. CSV export requires a single entity type -- use

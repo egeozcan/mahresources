@@ -562,7 +562,7 @@ Computes a number from values the page already holds: the entity's Meta, its num
 [calc expr="meta.qty * meta.unit_price * (1 - coalesce(meta.discount, 0))" decimals="2" default="-"]
 ```
 
-`[calc]` is inline only. It never runs a query and never calls a plugin, so it works everywhere `[meta inline="true"]` works (share pages, Custom MRQL Result cards, the live preview) and shows nothing the reader could not already see on the page. For totals across many entities, use an aggregate `[mrql value=…]` over a `GROUP BY` instead.
+`[calc]` is inline only. It never runs a query and never calls a plugin, so it works everywhere `[meta inline="true"]` works (share pages, Custom MRQL Result cards, the live preview) and shows nothing the reader could not already see on the page. For totals across many entities, use an aggregate `[mrql value=…]` (a summary such as `type = resource SUM(fileSize) AS total`, or a `GROUP BY` query) instead.
 
 ### Attributes
 
@@ -708,14 +708,14 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 <p>Largest file: [mrql query="type = resource GROUP BY contentType MAX(fileSize) ORDER BY max_fileSize DESC" value="max_fileSize"] bytes</p>
 ```
 
-- `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated).
+- `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated; a summary has one row, so this is 1, or 0 when `HAVING` or `LIMIT 0` removed it). It is never read as a column, so a summary's `COUNT()` needs an `AS` name (see the caution below).
 - `value="<column>"` -- `Rows[0][<column>]` from an aggregated result (the same contract as `aggregate=` on `[conditional]`). A column has no meaning on a non-aggregated result and renders empty.
 - `format=` / `layout=` post-process the value with the [value formats](#value-formats) (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column, `format="compact"` on a count).
 - Errors render as an inline `<span class="mrql-error">` rather than a block `<div>`, so they don't break the surrounding line.
 - A `value=` shortcode with a block body is a lint error; the body is ignored at render time.
 
 :::caution `value="count"` is capped by `limit`
-`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups instead of the count.
+`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
 :::
 
 ### Render Formats
@@ -730,7 +730,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 | `compact` | Inline comma-separated links |
 | `custom` | Uses each entity's CustomMRQLResult template for rendering |
 
-**For aggregated GROUP BY queries:** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate functions).
+**For aggregated queries (`GROUP BY` with aggregates, or a summary):** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate output keys), with an empty cell for NULL. There is no chart; the chart is a `/mrql` page feature.
 
 **For bucketed GROUP BY queries:** Renders bucket groups, each with a header bar showing the key values and item count, followed by the items rendered using the specified format.
 
@@ -817,7 +817,7 @@ Because the body is HTML, you can wrap shortcodes in any markup (grids, cards, b
 |------------|-------------------------|
 | Flat (no `GROUP BY`) | Body rendered once per entity |
 | Bucketed `GROUP BY` (with `buckets`) | Body rendered once per entity *within* each bucket; bucket header bars render normally |
-| Aggregated `GROUP BY` | Body ignored; the aggregated table renders as usual (aggregated rows are not entities, so there is nothing to bind) |
+| Aggregated `GROUP BY` or summary | Body ignored; the aggregated table renders as usual (aggregated rows are not entities, so there is nothing to bind) |
 
 #### Header, footer, and empty (`[else]`) slots
 

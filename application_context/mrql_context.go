@@ -7,6 +7,7 @@ import (
 	stdlog "log"
 	"math/rand/v2"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -273,6 +274,14 @@ type MRQLGroupedResult struct {
 	// AppliedLimit is the effective LIMIT that was applied — either the value
 	// parsed from the query or the configured default.
 	AppliedLimit int `json:"applied_limit,omitempty"`
+	// ColumnInfo describes each aggregated column (mrql.AggregatedColumnInfo),
+	// parallel to Columns, with ID-to-name Labels filled in on noteType and
+	// category keys. Empty for a bucketed result.
+	ColumnInfo []mrql.ColumnInfo `json:"columnInfo,omitempty"`
+	// Truncated is true only when the LIMIT cut off at least one more row: the
+	// executor fetches one row past the LIMIT and reports whether it existed.
+	// A summary never sets it.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // MRQLBucket is a single group of entities in bucketed mode.
@@ -617,12 +626,9 @@ func (ctx *MahresourcesContext) executeMRQLGrouped(reqCtx context.Context, parse
 	defer cancel()
 
 	// BH-013: record whether the default kicked in before mutating parsed.Limit.
-	defaultApplied := parsed.Limit < 0
-
 	// Apply a bounded default limit when no explicit LIMIT was specified.
-	if parsed.Limit < 0 {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), policy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, policy)
 	if err := validateMRQLExecutionBounds(parsed, policy); err != nil {
 		return nil, err
 	}
@@ -650,8 +656,32 @@ func (ctx *MahresourcesContext) executeMRQLGrouped(reqCtx context.Context, parse
 		return nil, err
 	}
 	result.DefaultLimitApplied = defaultApplied
-	result.AppliedLimit = parsed.Limit
+	result.AppliedLimit = mrqlResultAppliedLimit(parsed)
 	return result, nil
+}
+
+// mrqlAppliedLimit returns the LIMIT an aggregated or grouped query runs with
+// and whether the server injected the default to get it. An explicit LIMIT is
+// kept as written. A summary (aggregates with no GROUP BY key) has at most one
+// row, so it never receives the default; its LIMIT/OFFSET come only from its own
+// text (GroupByClause.SummaryLimit/SummaryOffset), not from request pagination.
+// The three execution paths (run, EXPLAIN, scoped run) all call this so they
+// cannot diverge.
+func (ctx *MahresourcesContext) mrqlAppliedLimit(parsed *mrql.Query, policy mrqlExecutionPolicy) (limit int, defaultApplied bool) {
+	if parsed.Limit >= 0 || parsed.IsSummary() {
+		return parsed.Limit, false
+	}
+	return min(ctx.defaultMRQLLimit(), policy.maxLimit), true
+}
+
+// mrqlResultAppliedLimit is the applied_limit reported for a grouped result: the
+// query's effective LIMIT, or for a summary the LIMIT written in its text (0,
+// omitted from the JSON, when it states none).
+func mrqlResultAppliedLimit(parsed *mrql.Query) int {
+	if parsed.IsSummary() {
+		return mrql.SummaryTextLimit(parsed)
+	}
+	return parsed.Limit
 }
 
 // derefMRQLRows replaces the *interface{} cells GORM's map scan leaves in
@@ -678,23 +708,123 @@ func (ctx *MahresourcesContext) executeAggregatedQuery(reqCtx context.Context, p
 	if err != nil {
 		return nil, err
 	}
+	return ctx.finishAggregated(reqCtx, db, parsed, "aggregated group select", func(fetch *mrql.Query) (*gorm.DB, error) {
+		return mrql.BuildAggregatedGroupBy(fetch, db, opts)
+	}, built)
+}
+
+// finishAggregated runs an aggregated query and assembles its result: rows,
+// column order, columnInfo and the exact truncation flag. It fetches one row
+// past the LIMIT (rebuilding the statement with LIMIT+1, so the SQL builder
+// shared with EXPLAIN keeps showing the user's LIMIT) and trims it. A summary
+// has at most one row and is never fetched past its LIMIT. built is the
+// statement for parsed itself, used when no extra row is needed.
+func (ctx *MahresourcesContext) finishAggregated(reqCtx context.Context, db *gorm.DB, parsed *mrql.Query, phase string, rebuild func(*mrql.Query) (*gorm.DB, error), built *gorm.DB) (*MRQLGroupedResult, error) {
+	fetchWithExtra := !parsed.IsSummary() && parsed.Limit > 0
+	if fetchWithExtra {
+		fetch := *parsed
+		fetch.Limit = parsed.Limit + 1
+		var err error
+		if built, err = rebuild(&fetch); err != nil {
+			return nil, err
+		}
+	}
 	var rows []map[string]any
-	if err := ctx.executeMRQLFind(built, &rows, parsed, "aggregated group select"); err != nil {
+	if err := ctx.executeMRQLFind(built, &rows, parsed, phase); err != nil {
 		return nil, err
 	}
 	derefMRQLRows(rows)
-
+	truncated := false
+	if fetchWithExtra && len(rows) > parsed.Limit {
+		rows, truncated = rows[:parsed.Limit], true
+	}
 	// Ensure Rows is never nil for consistent JSON
 	if rows == nil {
 		rows = []map[string]any{}
 	}
-
+	info := mrql.AggregatedColumnInfo(parsed)
+	ctx.fillColumnLabels(reqCtx, parsed, info, rows)
 	return &MRQLGroupedResult{
 		EntityType: parsed.EntityType.String(),
 		Mode:       "aggregated",
 		Columns:    mrql.AggregatedColumns(parsed),
+		ColumnInfo: info,
 		Rows:       rows,
+		Truncated:  truncated,
 	}, nil
+}
+
+// fillColumnLabels sets ColumnInfo.Labels on the noteType and category keys:
+// the names of the taxonomy rows whose IDs appear in rows, read through the
+// same handle the taxonomy list endpoints use. An ID with no row stays
+// unlabelled. A failed lookup leaves the labels off; they are decoration.
+func (ctx *MahresourcesContext) fillColumnLabels(reqCtx context.Context, parsed *mrql.Query, info []mrql.ColumnInfo, rows []map[string]any) {
+	entity := parsed.EntityType
+	if entity == mrql.EntityUnspecified {
+		entity = mrql.ExtractEntityType(parsed)
+	}
+	for i := range info {
+		if info[i].Role != "key" || info[i].Kind != "category" {
+			continue
+		}
+		var table string
+		switch {
+		case info[i].Field == "noteType" && entity == mrql.EntityNote:
+			table = "note_types"
+		case info[i].Field == "category" && entity == mrql.EntityResource:
+			table = "resource_categories"
+		case info[i].Field == "category" && entity == mrql.EntityGroup:
+			table = "categories"
+		default:
+			continue
+		}
+		var ids []uint
+		seen := map[uint]bool{}
+		for _, row := range rows {
+			if id, ok := mrqlRowID(row[info[i].Name]); ok && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		var named []struct {
+			ID   uint
+			Name string
+		}
+		if err := ctx.db.WithContext(reqCtx).Table(table).Select("id, name").Where("id IN ?", ids).Find(&named).Error; err != nil {
+			continue
+		}
+		labels := make(map[string]string, len(named))
+		for _, n := range named {
+			labels[strconv.FormatUint(uint64(n.ID), 10)] = n.Name
+		}
+		if len(labels) > 0 {
+			info[i].Labels = labels
+		}
+	}
+}
+
+// mrqlRowID reads a key cell as an entity ID (the driver returns int64, a
+// float64 or a string depending on the dialect and the column).
+func mrqlRowID(v any) (uint, bool) {
+	switch n := v.(type) {
+	case int64:
+		return uint(n), n > 0
+	case int:
+		return uint(n), n > 0
+	case float64:
+		return uint(n), n > 0 && n == float64(uint(n))
+	case uint:
+		return n, n > 0
+	case uint64:
+		return uint(n), n > 0
+	case string:
+		id, err := strconv.ParseUint(n, 10, 64)
+		return uint(id), err == nil && id > 0
+	}
+	return 0, false
 }
 
 func (ctx *MahresourcesContext) executeBucketedQuery(reqCtx context.Context, parsed *mrql.Query, opts mrql.TranslateOptions) (*MRQLGroupedResult, error) {
@@ -1306,10 +1436,8 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 	clone := *parsed
 	parsed = &clone
 	entityType := mrql.ExtractEntityType(parsed)
-	defaultApplied := parsed.Limit < 0
-	if defaultApplied {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), interactiveMRQLPolicy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, interactiveMRQLPolicy)
 	if err := validateMRQLExecutionBounds(parsed, interactiveMRQLPolicy); err != nil {
 		return nil, err
 	}
@@ -1317,7 +1445,7 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 		EntityType:          entityType.String(),
 		Statements:          make([]mrql.ExplainStatement, 0),
 		DefaultLimitApplied: defaultApplied,
-		AppliedLimit:        parsed.Limit,
+		AppliedLimit:        mrqlResultAppliedLimit(parsed),
 	}
 
 	queryCtx := reqCtx
@@ -1802,10 +1930,8 @@ func (ctx *MahresourcesContext) ExecuteMRQLGroupedWithScope(reqCtx context.Conte
 	queryCtx, cancel := context.WithTimeout(reqCtx, ctx.mrqlQueryTimeout())
 	defer cancel()
 
-	defaultApplied := parsed.Limit < 0
-	if defaultApplied {
-		parsed.Limit = min(ctx.defaultMRQLLimit(), interactiveMRQLPolicy.maxLimit)
-	}
+	var defaultApplied bool
+	parsed.Limit, defaultApplied = ctx.mrqlAppliedLimit(parsed, interactiveMRQLPolicy)
 	if err := validateMRQLExecutionBounds(parsed, interactiveMRQLPolicy); err != nil {
 		return nil, err
 	}
@@ -1823,7 +1949,7 @@ func (ctx *MahresourcesContext) ExecuteMRQLGroupedWithScope(reqCtx context.Conte
 		return nil, err
 	}
 	result.DefaultLimitApplied = defaultApplied
-	result.AppliedLimit = parsed.Limit
+	result.AppliedLimit = mrqlResultAppliedLimit(parsed)
 	return result, nil
 }
 
@@ -1837,22 +1963,9 @@ func (ctx *MahresourcesContext) executeAggregatedQueryScoped(reqCtx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	var rows []map[string]any
-	if err := ctx.executeMRQLFind(built, &rows, parsed, "scoped aggregated group select"); err != nil {
-		return nil, err
-	}
-	derefMRQLRows(rows)
-
-	if rows == nil {
-		rows = []map[string]any{}
-	}
-
-	return &MRQLGroupedResult{
-		EntityType: parsed.EntityType.String(),
-		Mode:       "aggregated",
-		Columns:    mrql.AggregatedColumns(parsed),
-		Rows:       rows,
-	}, nil
+	return ctx.finishAggregated(reqCtx, db, parsed, "scoped aggregated group select", func(fetch *mrql.Query) (*gorm.DB, error) {
+		return mrql.BuildAggregatedGroupBy(fetch, db, opts)
+	}, built)
 }
 
 // executeBucketedQueryScoped is like executeBucketedQuery but applies

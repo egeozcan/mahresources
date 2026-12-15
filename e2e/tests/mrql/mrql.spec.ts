@@ -212,6 +212,7 @@ test.describe('MRQL Docs Panel', () => {
     'ORDER BY / LIMIT / OFFSET',
     'Random & Relevance Ordering',
     'GROUP BY',
+    'Statistics',
     'Examples',
   ];
 

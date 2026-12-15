@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"sort"
@@ -57,6 +58,12 @@ type mrqlGroupedResponse struct {
 	// command used to do unconditionally.
 	Columns []string         `json:"columns,omitempty"`
 	Rows    []map[string]any `json:"rows,omitempty"`
+	// ColumnInfo describes each aggregated column (role, kind, bin width,
+	// unit, labels). It is passed through to --json; the table and CSV keep
+	// the raw numbers.
+	ColumnInfo []mrqlColumnInfo `json:"columnInfo,omitempty"`
+	// Truncated is true when the LIMIT cut off at least one more row.
+	Truncated bool `json:"truncated,omitempty"`
 	// KeyColumns is the bucketed result's group-by key names in the order the
 	// query wrote them. Same reason as Columns: the bucket header used to sort
 	// the key names alphabetically, so `GROUP BY width, height` and
@@ -67,6 +74,21 @@ type mrqlGroupedResponse struct {
 	Warnings    []string     `json:"warnings,omitempty"`
 	NextOffset  *int         `json:"nextOffset,omitempty"`
 	TotalGroups int          `json:"totalGroups,omitempty"`
+}
+
+// mrqlColumnInfo matches mrql.ColumnInfo.
+type mrqlColumnInfo struct {
+	Name        string            `json:"name"`
+	Role        string            `json:"role"`
+	Kind        string            `json:"kind"`
+	Field       string            `json:"field,omitempty"`
+	Period      string            `json:"period,omitempty"`
+	BinWidth    *float64          `json:"binWidth,omitempty"`
+	BinDecimals *int              `json:"binDecimals,omitempty"`
+	Measure     string            `json:"measure,omitempty"`
+	Unit        string            `json:"unit,omitempty"`
+	Label       string            `json:"label,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
 }
 
 type mrqlBucket struct {
@@ -565,6 +587,9 @@ func printMRQLResponse(opts output.Options, raw json.RawMessage) {
 				output.PrintMessage("No results found.")
 			} else {
 				output.Print(opts, columns, rows, raw)
+				if grouped.Truncated && !opts.JSON && !opts.Quiet {
+					fmt.Fprintf(os.Stderr, "Showing the first %d rows; more exist. Raise LIMIT to include them.\n", len(rows))
+				}
 			}
 		} else {
 			if len(grouped.Groups) == 0 && !opts.JSON && !opts.Quiet {
@@ -653,7 +678,7 @@ func aggregatedToTable(order []string, rows []map[string]any) ([]string, [][]str
 	for _, row := range rows {
 		var cells []string
 		for _, col := range columns {
-			cells = append(cells, fmt.Sprintf("%v", row[col]))
+			cells = append(cells, aggregatedCell(row[col]))
 		}
 		tableRows = append(tableRows, cells)
 	}
@@ -665,6 +690,23 @@ func aggregatedToTable(order []string, rows []map[string]any) ([]string, [][]str
 	}
 
 	return headers, tableRows
+}
+
+// aggregatedCell formats one aggregated value. NULL prints as (null), matching
+// the /mrql table, where Go's %v would print <nil>. Whole numbers print in full.
+func aggregatedCell(v any) string {
+	switch n := v.(type) {
+	case nil:
+		return "(null)"
+	case float64:
+		// The response decodes every JSON number to a float64, which %v prints
+		// with an exponent from a million up. A whole number below 1e15 is
+		// exact, so it prints in full.
+		if n == math.Trunc(n) && math.Abs(n) < 1e15 {
+			return strconv.FormatFloat(n, 'f', -1, 64)
+		}
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 // bucketKeyParts formats a bucket's key as "name=value" pairs, ordered by the

@@ -394,7 +394,7 @@ func convertResultItemsWithData(reqCtx context.Context, result *application_cont
 func convertGroupedResultItems(reqCtx context.Context, result *application_context.MRQLGroupedResult, appCtx mrqlShortcodeRunner) (*shortcodes.QueryResult, error) {
 	qr := &shortcodes.QueryResult{EntityType: result.EntityType}
 	if result.Mode == "aggregated" {
-		qr.Mode, qr.Rows = "aggregated", result.Rows
+		qr.Mode, qr.Rows, qr.Columns = "aggregated", result.Rows, result.Columns
 		return qr, nil
 	}
 

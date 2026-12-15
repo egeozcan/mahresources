@@ -160,6 +160,8 @@ func TestCalendarComposeRejections(t *testing.T) {
 	cases := map[string]string{
 		`type = "note" AND name = $x`:         "[calendar] mrql cannot use $parameters",
 		`type = "note" GROUP BY name COUNT()`: clause,
+		`type = "note" COUNT()`:               clause, // a summary is aggregated input too
+		`type = "note" MEDIAN(id) LIMIT 1`:    clause,
 		`type = "note" ORDER BY name ASC`:     clause,
 		`type = "note" LIMIT 5`:               clause,
 		`type = "note" LIMIT 5 OFFSET 2`:      clause,

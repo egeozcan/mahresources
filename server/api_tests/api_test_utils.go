@@ -16,6 +16,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"mahresources/models"
 	"mahresources/models/seed"
+	"mahresources/models/sqlitestats"
 	"mahresources/server"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +53,7 @@ import (
 func openTestDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	db, err := gorm.Open(sqlite.Open(path+"?_journal_mode=WAL&_busy_timeout=10000&_synchronous=OFF"), &gorm.Config{})
+	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: path + "?_journal_mode=WAL&_busy_timeout=10000&_synchronous=OFF"}, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("Failed to open test database: %v", err)
 	}
@@ -76,7 +77,7 @@ var sharedCacheDBSeq atomic.Uint64
 func openSharedCacheTestDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), sharedCacheDBSeq.Add(1))
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(&sqlite.Dialector{DriverName: sqlitestats.TestDriverName, DSN: dsn}, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("Failed to open shared-cache test database: %v", err)
 	}

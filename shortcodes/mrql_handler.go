@@ -173,7 +173,7 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 
 	switch result.Mode {
 	case "aggregated":
-		inner = renderAggregatedTable(m, result.Rows)
+		inner = renderAggregatedTable(m, result.Columns, result.Rows)
 	case "bucketed":
 		inner = renderBucketed(reqCtx, result.Groups, format, ctx, renderer, executor, depth)
 	default: // "flat" or empty

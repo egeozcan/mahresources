@@ -92,11 +92,13 @@ func TestDateBucketExprsPostgres(t *testing.T) {
 		field string
 		want  string
 	}{
-		{"created.day", `to_char(notes.created_at, 'YYYY-MM-DD')`},
-		{"created.week", `to_char(date_trunc('week', notes.created_at), 'YYYY-MM-DD')`},
-		{"created.month", `to_char(notes.created_at, 'YYYY-MM')`},
-		{"created.year", `to_char(notes.created_at, 'YYYY')`},
-		{"updated.year", `to_char(notes.updated_at, 'YYYY')`},
+		// Buckets are UTC: AT TIME ZONE 'UTC' keeps to_char and date_trunc off
+		// the session time zone, matching SQLite's strftime.
+		{"created.day", `to_char(notes.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')`},
+		{"created.week", `to_char(date_trunc('week', notes.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD')`},
+		{"created.month", `to_char(notes.created_at AT TIME ZONE 'UTC', 'YYYY-MM')`},
+		{"created.year", `to_char(notes.created_at AT TIME ZONE 'UTC', 'YYYY')`},
+		{"updated.year", `to_char(notes.updated_at AT TIME ZONE 'UTC', 'YYYY')`},
 	}
 	for _, c := range cases {
 		sel, grp := tc.groupByFieldExprs(c.field)
