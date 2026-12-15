@@ -371,15 +371,18 @@ func grantLine(g *appGrantJSON) string {
 	return clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap)
 }
 
-// minGrantMRQL and minGrantLine bound the minimal detail block of a grant.
-const (
-	minGrantMRQL = 160
-	minGrantLine = 100
-)
+// minGrantLine bounds the compact lines of a grant's minimal detail block. The
+// query text is never one of them: it is shown whole or the call is refused.
+const minGrantLine = 100
 
 // grantDetail is one grant's detail block in two sizes.
 type grantDetail struct{ full, min string }
 
+// grantDetailOf builds a grant's detail block. The minimal block keeps what the
+// brief may have cut and what an approver must never miss: the target group
+// line, a collection's scopes, and a query's whole MRQL. The MRQL is never
+// clipped, because approving a query whose text was cut approves text nobody
+// read; when the whole MRQL of every grant cannot fit, the call is refused.
 func grantDetailOf(g *appGrantJSON) grantDetail {
 	var full, min strings.Builder
 	fmt.Fprintf(&full, "%s:", g.Name)
@@ -388,8 +391,12 @@ func grantDetailOf(g *appGrantJSON) grantDetail {
 	for i := 1; i < len(lines); i++ {
 		full.WriteString("\n  " + oneLineText(lines[i].Text))
 	}
-	// The brief already names the group, the permissions and the fields, so the
-	// minimal block adds what it does not: a collection's scopes, a query's text.
+	for _, l := range lines {
+		if strings.HasPrefix(l.Text, "Entries are saved as notes in") || strings.HasPrefix(l.Text, "Reads ") {
+			min.WriteString("\n  " + clipRunes(oneLineText(l.Text), minGrantLine))
+			break
+		}
+	}
 	for _, l := range lines {
 		if strings.HasPrefix(l.Text, "Scopes:") {
 			min.WriteString("\n  " + clipRunes(oneLineText(l.Text), minGrantLine))
@@ -397,8 +404,9 @@ func grantDetailOf(g *appGrantJSON) grantDetail {
 		}
 	}
 	if g.Summary.MRQL != "" {
-		full.WriteString("\n  Query:\n    " + strings.ReplaceAll(g.Summary.MRQL, "\n", "\n    "))
-		min.WriteString("\n  Query: " + clipRunes(oneLineText(g.Summary.MRQL), minGrantMRQL))
+		query := "\n  Query:\n    " + strings.ReplaceAll(g.Summary.MRQL, "\n", "\n    ")
+		full.WriteString(query)
+		min.WriteString(query)
 	}
 	return grantDetail{full: full.String(), min: min.String()}
 }

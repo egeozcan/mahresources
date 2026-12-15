@@ -95,3 +95,41 @@ func TestAssembleEnableMessageAlwaysShowsEveryGrantsMinimalDetail(t *testing.T) 
 		t.Fatal("an oversized head was assembled")
 	}
 }
+
+// A query grant's MRQL is what visitors run, so even the minimal detail block
+// carries all of it, and a collection's keeps the target group line.
+func TestGrantDetailNeverClipsAQueryAndKeepsTheGroupLine(t *testing.T) {
+	mrql := "type = note AND name ~ \"" + strings.Repeat("x", 4096) + "\""
+	q := &appGrantJSON{Name: "q"}
+	q.Summary.MRQL = mrql
+	q.Summary.Lines = []struct {
+		Text string `json:"text"`
+	}{{Text: "Visitors can run a fixed query: Q"}, {Text: "Reads notes inside group “Inbox” (#12) and its subgroups"}}
+	d := grantDetailOf(q)
+	if !strings.Contains(d.min, mrql) || !strings.Contains(d.full, mrql) {
+		t.Fatal("a detail block clipped the query")
+	}
+	if !strings.Contains(d.min, "Reads notes inside group “Inbox” (#12)") {
+		t.Fatalf("minimal block lost the group line: %q", d.min[:200])
+	}
+
+	c := &appGrantJSON{Name: "c"}
+	c.Summary.Lines = []struct {
+		Text string `json:"text"`
+	}{{Text: "Visitors can list entries: C"}, {Text: "Entries are saved as notes in group “Inbox” (#12)"}, {Text: "Scopes: listScope: own, editScope: own"}}
+	if m := grantDetailOf(c).min; !strings.Contains(m, "group “Inbox” (#12)") || !strings.Contains(m, "Scopes:") {
+		t.Fatalf("collection minimal block: %q", m)
+	}
+
+	// Several 4 KiB queries cannot all be shown whole: no message is built.
+	var details []grantDetail
+	for i := 0; i < 3; i++ {
+		details = append(details, grantDetailOf(q))
+	}
+	if _, ok := assembleEnableMessage([]string{"CHECK"}, details); ok {
+		t.Fatal("a message that cannot show every query whole was assembled")
+	}
+	if msg, ok := assembleEnableMessage([]string{"CHECK"}, details[:1]); !ok || !strings.Contains(msg, mrql) {
+		t.Fatal("one 4 KiB query fits and must be shown whole")
+	}
+}

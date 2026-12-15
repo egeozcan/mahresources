@@ -588,3 +588,56 @@ func TestMCPNoteAppConfirm_EnableWithShareNamesGrantsAlreadyLive(t *testing.T) {
 	require.Len(t, seen, 1)
 	assert.NotContains(t, seen[0], "Sharing also makes these app grants live")
 }
+
+// A query grant's whole MRQL is in the confirmation, or the call is refused
+// before anybody is asked: an approval never covers query text that was cut.
+func TestMCPNoteAppConfirm_QueryGrantsShowTheirWholeMRQLOrAreRefused(t *testing.T) {
+	create := func(ce *confirmEnv, n int) (blockID any, hash any, refs []any, mrqls []string) {
+		var grants []string
+		for i := 0; i < n; i++ {
+			group := ce.env.tc.CreateDummyGroup(fmt.Sprintf("Big scope %d", i))
+			mrql := fmt.Sprintf(`type = note AND name ~ \"%d%s\"`, i, strings.Repeat("x", 4000))
+			mrqls = append(mrqls, strings.ReplaceAll(mrql, `\"`, `"`))
+			grants = append(grants, fmt.Sprintf(`{"name":"q%02d","kind":"query","label":"Big query","config":{"mrql":"%s","params":[],"fields":["id","name"],"scopeGroupId":%d,"limit":10}}`,
+				i, mrql, group.ID))
+		}
+		body := fmt.Sprintf(`{"name":"Big","title":"Big","html":%q,"grants":[%s]}`, ownerHTML, strings.Join(grants, ","))
+		w := ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app", body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String()[:min(600, w.Body.Len())])
+		m := decodeOwnerJSON(t, w)
+		for _, g := range m["grants"].([]any) {
+			gm := g.(map[string]any)
+			refs = append(refs, map[string]any{"id": gm["id"], "version": gm["version"]})
+		}
+		return m["blockId"], m["contentHash"], refs, mrqls
+	}
+	enable := func(blockID, hash any, refs []any) map[string]any {
+		return map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{"blockId": blockID, "contentHash": hash, "grants": refs}}
+	}
+
+	t.Run("one 4 KiB query is shown whole", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		blockID, hash, refs, mrqls := create(ce, 1)
+		var seen []string
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+		callTool(t, cs, "call_operation", enable(blockID, hash, refs))
+		require.Len(t, seen, 1)
+		assert.Contains(t, seen[0], mrqls[0])
+		assert.Contains(t, seen[0], "group “Big scope 0” (#")
+		assert.LessOrEqual(t, len(seen[0]), 8<<10)
+	})
+	t.Run("three 4 KiB queries are refused without asking", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		blockID, hash, refs, _ := create(ce, 3)
+		var seen []string
+		cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+		res := callTool(t, cs, "call_operation", enable(blockID, hash, refs))
+		require.True(t, res.IsError, resultText(res))
+		assert.Empty(t, seen, "nobody is asked about queries that cannot be shown whole")
+		assert.Contains(t, resultText(res), "approve them in the browser")
+		assert.Contains(t, resultText(res), "/note?id=")
+		var n int64
+		ce.env.tc.DB.Model(&models.NoteAppGrant{}).Where("block_id = ? AND state = ?", blockID, models.NoteAppGrantEnabled).Count(&n)
+		assert.EqualValues(t, 0, n)
+	})
+}
