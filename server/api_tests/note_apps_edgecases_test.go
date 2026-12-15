@@ -86,8 +86,7 @@ func TestNoteAppEdge_RotateByAnotherAccountNeedsANewApproval(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, res.Code, "the editor shared it, the admin approved it: nothing serves")
 	assert.Equal(t, application_context.NoteAppForbidden, errCode(t, res))
 	m := decodeOwnerJSON(t, e.req(ownerCookie, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""))
-	problem, _ := m["grants"].([]any)[0].(map[string]any)["problem"].(string)
-	assert.Contains(t, problem, "approve again")
+	assert.Equal(t, "pending", m["grants"].([]any)[0].(map[string]any)["state"], "the sharer changed, so the approval was withdrawn")
 
 	// The admin approves again, which makes the admin the sharer; the new link works.
 	w = e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`))
@@ -290,4 +289,68 @@ func roleBearerNamed(t *testing.T, tc *TestContext, username string) string {
 	raw, _, err := tc.AppCtx.CreateApiToken(userIDByName(t, tc, username), "t", nil)
 	require.NoError(t, err)
 	return "Bearer " + raw
+}
+
+// A sharer change must not leave the previous sharer's approvals in place for a
+// later change back to revive: A approves and shares, B rotates (A's grants go
+// pending), A rotates again, and nothing serves until A approves again.
+func TestNoteAppEdge_RotateAwayAndBackDoesNotReviveOldApprovals(t *testing.T) {
+	e := newOwnerEnv(t, true)
+	app := e.createApp(ownerBearer, ownerHTML, true)
+	require.Equal(t, http.StatusOK, e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`)).Code)
+	_, err := e.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "ed-away", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	editorToken := roleBearerNamed(t, e.tc, "ed-away")
+	body := fmt.Sprintf(`{"noteId":%d}`, app.noteID)
+
+	rot := doReq(e.tc, http.MethodPost, "/v1/note/share/rotate", map[string]string{"Authorization": editorToken, "Content-Type": "application/json"}, nil, strings.NewReader(body))
+	require.Equal(t, http.StatusOK, rot.Code, rot.Body.String())
+	var row models.NoteAppGrant
+	require.NoError(t, e.tc.DB.First(&row, app.grantID).Error)
+	assert.Equal(t, models.NoteAppGrantPending, row.State, "the previous sharer's approval is withdrawn when the sharer changes")
+
+	back := e.req(ownerCookie, http.MethodPost, "/v1/note/share/rotate", body)
+	require.Equal(t, http.StatusOK, back.Code, back.Body.String())
+	token := decodeOwnerJSON(t, back)["shareToken"].(string)
+	res := e.visitorOf(app, token).call("rsvps", "list", `{}`)
+	assert.Equal(t, http.StatusForbidden, res.Code, "the old approval must not come back by rotating back")
+
+	// Rotating as the same sharer changes nothing about approvals.
+	require.Equal(t, http.StatusOK, e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`)).Code)
+	again := e.req(ownerCookie, http.MethodPost, "/v1/note/share/rotate", body)
+	require.Equal(t, http.StatusOK, again.Code, again.Body.String())
+	require.NoError(t, e.tc.DB.First(&row, app.grantID).Error)
+	assert.Equal(t, models.NoteAppGrantEnabled, row.State)
+}
+
+// Taking a share over by approving with share also withdraws the approvals the
+// previous sharer made on the note's other grants.
+func TestNoteAppEdge_ApproveTakeoverWithdrawsTheOldSharersApprovals(t *testing.T) {
+	e := newOwnerEnv(t, true)
+	app := e.createApp(ownerBearer, ownerHTML, true)
+	require.Equal(t, http.StatusOK, e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`)).Code)
+
+	second := fmt.Sprintf(`{"noteId":%d,"title":"Second","html":%q,"grants":[%s]}`, app.noteID, ownerHTML, ownerGrantJSON(app.group, "RSVPs 2"))
+	w := e.req(ownerBearer, http.MethodPost, "/v1/note/app", second)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	m := decodeOwnerJSON(t, w)
+	g2 := m["grants"].([]any)[0].(map[string]any)
+	approve := fmt.Sprintf(`{"blockId":%d,"contentHash":%q,"grants":[{"id":%d,"version":%d}],"share":true}`,
+		uint(m["blockId"].(float64)), m["contentHash"], uint(g2["id"].(float64)), uint(g2["version"].(float64)))
+
+	_, err := e.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "ed-take", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	login := doReq(e.tc, http.MethodPost, "/v1/auth/login", map[string]string{"Content-Type": "application/json"}, nil,
+		strings.NewReader(`{"username":"ed-take","password":"password1"}`))
+	require.Equal(t, http.StatusOK, login.Code, login.Body.String())
+	cookie := sessionCookie(t, login)
+	res := doReq(e.tc, http.MethodPost, "/v1/note/app/grant/enable",
+		map[string]string{"Content-Type": "application/json", "X-CSRF-Token": csrfFor(t, e.tc, cookie)}, []*http.Cookie{cookie}, strings.NewReader(approve))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+
+	var first, other models.NoteAppGrant
+	require.NoError(t, e.tc.DB.First(&first, app.grantID).Error)
+	require.NoError(t, e.tc.DB.First(&other, uint(g2["id"].(float64))).Error)
+	assert.Equal(t, models.NoteAppGrantPending, first.State, "the previous sharer's other approval is withdrawn")
+	assert.Equal(t, models.NoteAppGrantEnabled, other.State, "the approval made in this call stands")
 }

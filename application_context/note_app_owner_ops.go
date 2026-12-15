@@ -505,6 +505,11 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 					if err := db.Model(&models.Note{}).Where("id = ?", block.NoteID).Update("share_created_by_user_id", *approver).Error; err != nil {
 						return err
 					}
+					// The grants approved in this call carry the approver; the
+					// others on the note were approved by the previous sharer.
+					if err := ResetNoteAppGrantsNotApprovedBy(db, block.NoteID, approver); err != nil {
+						return err
+					}
 				}
 			}
 			res.Shared, res.ShareToken, res.ShareURL = true, token, "/s/"+token
@@ -674,7 +679,7 @@ func (ctx *MahresourcesContext) RotateNoteShare(noteID uint) (*RotateNoteShareRe
 		return nil, e
 	}
 	var note models.Note
-	if err := ctx.unscopedDB().Select("id, name, share_token").Where("id = ?", noteID).Take(&note).Error; err != nil {
+	if err := ctx.unscopedDB().Select("id, name, share_token, share_created_by_user_id").Where("id = ?", noteID).Take(&note).Error; err != nil {
 		return nil, ownerNotFound()
 	}
 	if note.ShareToken == nil {
@@ -694,6 +699,11 @@ func (ctx *MahresourcesContext) RotateNoteShare(noteID uint) (*RotateNoteShareRe
 		if res.RowsAffected != 1 {
 			lost = true
 			return errNoteAppRefusal
+		}
+		// A new sharer withdraws the previous sharer's approvals, the way
+		// stopping sharing does.
+		if now := sharerID(tx.principal); tx.AuthEnabled() && !sameUintPtr(note.ShareCreatedByUserId, now) {
+			return ResetNoteAppGrantsNotApprovedBy(tx.unscopedDB(), noteID, now)
 		}
 		return nil
 	})
@@ -923,4 +933,8 @@ func (ctx *MahresourcesContext) OwnerNoteAppCall(blockID uint, mode, op string) 
 		return block.NoteID, NoteAppModePreview, nil
 	}
 	return 0, "", ownerBadRequest(`mode must be "published" or "draft"`)
+}
+
+func sameUintPtr(a, b *uint) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }

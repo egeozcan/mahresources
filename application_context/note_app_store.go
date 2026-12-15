@@ -221,6 +221,21 @@ func ResetNoteAppGrantsForNotes(db *gorm.DB, noteIDs []uint) error {
 		Updates(map[string]any{"state": models.NoteAppGrantPending, "updated_at": time.Now()}).Error
 }
 
+// ResetNoteAppGrantsNotApprovedBy moves the note's enabled grants that the given
+// account did not approve (or that no account approved) to pending. A sharer
+// change calls it in the transaction that changes the sharer: with sign-in on a
+// grant serves only while its approver is the sharer, so without the reset a
+// later change back to the old sharer would bring the old approvals back to
+// life without anybody approving anything.
+func ResetNoteAppGrantsNotApprovedBy(db *gorm.DB, noteID uint, newSharer *uint) error {
+	sub := db.Model(&models.NoteBlock{}).Select("id").Where("note_id = ? AND type = ?", noteID, "app")
+	q := db.Model(&models.NoteAppGrant{}).Where("state = ? AND block_id IN (?)", models.NoteAppGrantEnabled, sub)
+	if newSharer != nil {
+		q = q.Where("(approved_by_user_id IS NULL OR approved_by_user_id <> ?)", *newSharer)
+	}
+	return q.Updates(map[string]any{"state": models.NoteAppGrantPending, "updated_at": time.Now()}).Error
+}
+
 // UpsertNoteAppCheck records the owner's draft preview's accessibility result
 // for one version of the code.
 func UpsertNoteAppCheck(db *gorm.DB, blockID uint, contentHash string, findings json.RawMessage) error {

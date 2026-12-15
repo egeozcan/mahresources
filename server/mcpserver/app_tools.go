@@ -131,7 +131,7 @@ func appToolSpecs() []appToolSpec {
 		},
 		{
 			name: "rotate_share_link", title: "Replace a note's share link", opID: "rotateNoteShare",
-			description: "Issue a new share link and kill the old one. The user is asked to confirm. The caller becomes the sharer, which matters when the note has an app: grants approved by someone else then need approving again.",
+			description: "Issue a new share link and kill the old one. The user is asked to confirm. The caller becomes the sharer, which matters when the note has an app: enabled grants on the note that the caller did not approve go back to pending and need approving again.",
 			decorate:    decorateShareResult,
 		},
 		{

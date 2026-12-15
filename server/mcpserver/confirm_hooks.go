@@ -312,7 +312,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	}
 
 	if share && view.ApprovingTakesOverShare {
-		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, so approvals made by %s stop applying to them.", view.SharerName, view.SharerName))
+		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, and every other enabled grant on this note that you did not approve here goes back to pending.", view.SharerName))
 	} else if view.ApprovingTakesOverShare {
 		head = append(head, fmt.Sprintf("The note is shared by %s, so these approvals only go live under your own share. Call again with share set to true to take it over.", view.SharerName))
 	}
@@ -711,7 +711,7 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 			}
 			view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10))
 			if err == nil && view.ApprovingTakesOverShare {
-				head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s).", view.SharerName))
+				head = append(head, fmt.Sprintf("Rotating also makes you the sharer, so visitors act as you (currently %s), and every enabled grant on this note that you did not approve goes back to pending.", view.SharerName))
 			}
 			break
 		}

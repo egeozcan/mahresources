@@ -158,8 +158,8 @@ The draft preview reports structural problems (a control, image or button with n
 
 With sign-in on, a visitor acts as the account that **shared the note**, and a grant serves only while its approver is that account. Consequences:
 
-- If someone else shares, re-shares or [rotates](#pausing-rotating-and-stopping) the link, every grant counts as pending. The panel says "Shared by Alice but approved by Bob: approve again to run as Alice".
-- Approving with "Also share" over another account's share takes it over: the token stays, you become the sharer, and the grants that account approved need approval again. The dialog says so before you confirm.
+- If another account [rotates](#pausing-rotating-and-stopping) the link, every enabled grant that account did not approve goes back to pending in the same step, so rotating back later does not bring the old approvals back. Rotating as the current sharer changes no approval. A note that already has a share link keeps its sharer when someone shares it again. The panel says "Shared by Alice but approved by Bob: approve again to run as Alice" for a grant approved by another account that is still enabled, for example one approved while Alice was not yet the sharer.
+- Approving with "Also share" over another account's share takes it over: the token stays, you become the sharer, and the enabled grants on the note that you did not approve in this call go back to pending. The dialog says so before you confirm.
 - The Approve dialog sends the takeover for you when you are not the sharer. An approval through the REST API or MCP without `share: true` over another account's share enables the grants, but they stay inert until the sharer and the approver match.
 - A share with no recorded sharer (shared before sign-in was enabled), a deleted or disabled sharer, or a grant approved while sign-in was off is inert too. The panel says why. A guest-role sharer can read but not write.
 - The sharer's rights are read on every call. A group moved out of their subtree, or a role change, takes effect on the next call.
