@@ -674,3 +674,59 @@ test.describe('keyboard and accessibility', () => {
     await expect(page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' })).toBeFocused();
   });
 });
+
+test.describe('the grants editor and concurrent changes', () => {
+  test('a change made elsewhere is refused, keeps the typed grants and offers to load the current ones', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app, true);
+    const text = editors(page).getByTestId('app-grants-input');
+    const typed = JSON.parse(await text.inputValue());
+    typed[0].label = 'My label';
+    await text.fill(JSON.stringify(typed));
+
+    // An agent saves the grants first.
+    const view = await viewOf(appServer, app);
+    const theirs = JSON.parse(grantsJSON(app.groupId));
+    theirs[0].label = 'Their label';
+    const put = await appServer.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: { rsvps: view.grants[0].version }, grants: theirs } });
+    expect(put.ok(), await put.text()).toBe(true);
+
+    await press(editors(page).getByTestId('app-save-grants'));
+    const status = editors(page).getByTestId('app-grants-status');
+    await expect(status).toContainText('Load the current grants');
+    expect(JSON.parse(await text.inputValue())[0].label).toBe('My label');
+    expect((await viewOf(appServer, app)).grants[0].label).toBe('Their label');
+
+    await press(editors(page).getByTestId('app-load-current-grants'));
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('discards what you typed');
+    await confirm.getByRole('button', { name: 'Load current grants' }).click();
+    await expect.poll(async () => JSON.parse(await text.inputValue())[0].label).toBe('Their label');
+    await expect(editors(page).getByTestId('app-load-current-grants')).toBeHidden();
+  });
+
+  test('a save made from the panel does not make the typed grants stale', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app, true);
+    const text = editors(page).getByTestId('app-grants-input');
+    const typed = JSON.parse(await text.inputValue());
+    typed[0].label = 'Typed label';
+    await text.fill(JSON.stringify(typed));
+
+    // The Lower button on the panel saves the grants itself.
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+    await row.getByLabel('Most entries').fill('100');
+    await press(row.getByRole('button', { name: 'Lower the limit of Party RSVPs' }));
+    await expect(page.getByTestId('app-message')).toContainText('Limit lowered to 100.');
+    expect((await viewOf(appServer, app)).grants[0].config.maxEntries).toBe(100);
+
+    // The typed text is still there, and saving it is not refused as a conflict.
+    // It still says the limit is 200, so the review says it widens the grant.
+    expect(JSON.parse(await text.inputValue())[0].label).toBe('Typed label');
+    await press(editors(page).getByTestId('app-save-grants'));
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Take offline and save' }).click();
+    await expect(editors(page).getByTestId('app-grants-status')).not.toContainText('Load the current grants');
+    await expect.poll(async () => (await viewOf(appServer, app)).grants[0].label).toBe('Typed label');
+  });
+});

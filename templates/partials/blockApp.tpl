@@ -53,7 +53,7 @@
                     <p class="text-sm font-semibold text-stone-900" x-show="!hasPublished">Not published yet: showing your draft with sample data</p>
                     <p class="text-xs text-stone-700" data-testid="app-draft-label">Draft with sample data. Not the live app; don't type real information here.</p>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" x-show="!draftInteractive" @click="draftInteractive = true" class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600">Interact with draft</button>
+                        <button type="button" x-show="!draftInteractive" @click="interactWithDraft()" class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600">Interact with draft</button>
                         <button type="button" @click="runDraft()" data-testid="app-run-draft" class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-600">Run draft</button>
                         <button type="button" x-show="!hasPublished" @click="openApprove({ names: null, opener: $el })" class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Review and publish</button>
                     </div>
@@ -140,6 +140,8 @@
                             <button type="button" @click="saveGrantsText()" :disabled="grantsEditor.busy || !grantsDirty" data-testid="app-save-grants"
                                     class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Save grants</button>
                             <p role="status" data-testid="app-grants-status" class="m-0 text-sm" :class="grantsEditor.statusIsError ? 'text-red-800' : 'text-stone-800'" x-text="grantsEditor.status"></p>
+                            <button type="button" x-show="grantsEditor.conflict" @click="loadCurrentGrants()" data-testid="app-load-current-grants"
+                                    class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Load current grants</button>
                         </div>
                         <template x-if="grantsReviewIsCurrent">
                             <div data-testid="app-grants-review" class="border border-stone-300 rounded p-2 space-y-2 bg-stone-50 text-sm">

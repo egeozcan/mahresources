@@ -124,7 +124,7 @@ export function blockApp(blockSource, cfg) {
         editor: { title: '', html: '', savedTitle: '', savedHtml: '', baseHash: '', conflict: false, busy: false, errors: [], status: '', statusIsError: false },
         // The grants editor: the grants as JSON, the versions it was loaded at (so a
         // concurrent change is a 409, never overwritten), and the dry-run result.
-        grantsEditor: { text: '', savedText: '', versions: {}, busy: false, review: null, reviewedText: null, strip: null, errors: [], status: '', statusIsError: false },
+        grantsEditor: { text: '', savedText: '', versions: {}, conflict: false, busy: false, review: null, reviewedText: null, strip: null, errors: [], status: '', statusIsError: false },
         // The widening forms, one per grant: add a field, raise the limit.
         widen: {},
         publishedCode: null,
@@ -141,6 +141,7 @@ export function blockApp(blockSource, cfg) {
         _reloadLatest: null,
         _wantPublished: false,
         _needFirst: false,
+        _ownGrantSave: false,
         _entriesSeq: 0,
         _detach: {},
 
@@ -241,6 +242,11 @@ export function blockApp(blockSource, cfg) {
                 ge.strip = null;
                 ge.errors = [];
                 ge.versions = versions;
+                ge.conflict = false;
+            } else if (this._ownGrantSave) {
+                // This panel's own save moved the versions. Typed text stays, and it
+                // is saved against them, not refused for a change the owner just made.
+                ge.versions = versions;
             }
             ge.savedText = text;
             const forms = {};
@@ -269,9 +275,12 @@ export function blockApp(blockSource, cfg) {
             this.detachPreview(mode);
             // The frame carries data-src, not src: attach starts it once it is counting
             // the frame's loads, so the app cannot navigate away before the host watches.
+            // The draft this frame is about to run. Its check is a result for that
+            // code, whatever the draft is by the time the report arrives.
+            const ranHash = this.view && this.view.draftContentHash;
             this._detach[mode] = host.attach(frame, '/v1/note/app/call', 'preview');
             if (mode === 'draft') {
-                section.addEventListener('noteapp:a11y', (e) => this.recordCheck(e.detail && e.detail.findings));
+                section.addEventListener('noteapp:a11y', (e) => this.recordCheck(e.detail && e.detail.findings, ranHash));
             }
         },
 
@@ -292,11 +301,17 @@ export function blockApp(blockSource, cfg) {
             this.draftOpen = true;
         },
 
-        async recordCheck(findings) {
-            if (!Array.isArray(findings)) return;
+        /**
+         * Store the accessibility check of the draft preview. ranHash is the draft
+         * the frame ran; a report that arrives after the draft changed describes
+         * code that is no longer the draft, so it is dropped (the next Run draft
+         * reports on the current one).
+         */
+        async recordCheck(findings, ranHash) {
+            if (!Array.isArray(findings) || !ranHash) return;
             await this._ready;
-            if (!this.view) return;
-            const hash = this.view.draftContentHash;
+            if (!this.view || this.view.draftContentHash !== ranHash) return;
+            const hash = ranHash;
             const list = findings.map((f) => ({
                 rule: f.rule,
                 kind: STRUCTURAL_RULES.has(f.rule) ? 'structural' : 'contrast',
@@ -456,6 +471,15 @@ export function blockApp(blockSource, cfg) {
             // frame and a new attach, which a frame reload would not.
             await new Promise((resolve) => setTimeout(resolve, 0));
             this.showDraft();
+            // The button that was pressed went with the section; focus the new one,
+            // unless the person has moved on (a save or typing keeps its own focus).
+            this.focusWhenShown(() => document.querySelector('#note-app-draft-' + this.blockId + ' [data-testid="app-run-draft"]'));
+        },
+
+        /** Make the draft preview usable. The button that did it hides itself, so the frame takes focus. */
+        interactWithDraft() {
+            this.draftInteractive = true;
+            this.focusWhenShown(() => document.querySelector('#note-app-draft-' + this.blockId + ' iframe'));
         },
 
         // ---- The grants editor (edit mode) -------------------------------------
@@ -534,12 +558,44 @@ export function blockApp(blockSource, cfg) {
             return r.data;
         },
 
+        /**
+         * A 409: the grants changed after the editor read them. With nothing typed the
+         * editor just shows the current grants. With typed text it keeps it, and the
+         * owner chooses when to drop it (loadCurrentGrants), as the code editor does.
+         */
         async grantsChangedUnderneath() {
             const ge = this.grantsEditor;
-            ge.text = ge.savedText;
+            const typed = ge.text !== ge.savedText;
             await this.reload();
-            ge.status = 'Someone changed this app\'s grants after you opened the editor. It now shows the current grants; your edit was not saved.';
+            if (!typed) {
+                ge.status = 'Someone changed this app\'s grants after you opened the editor. It now shows the current grants; your edit was not saved.';
+            } else {
+                ge.conflict = true;
+                ge.review = null;
+                ge.reviewedText = null;
+                ge.status = 'Someone changed this app\'s grants after you opened the editor, so your text was not saved and is still here. Load the current grants to carry on; that discards your text.';
+            }
             ge.statusIsError = true;
+        },
+
+        /** After a conflict: replace the typed grants with the saved ones, once the owner agrees. */
+        async loadCurrentGrants() {
+            const ge = this.grantsEditor;
+            const ok = await this.askConfirm('Load the current grants? This discards what you typed in the grants editor.', 'Load current grants', true);
+            if (!ok) return;
+            await this.reload();
+            const text = grantsAsEditable(this.view.grants);
+            const versions = {};
+            for (const g of this.view.grants) versions[g.name] = g.version;
+            ge.text = ge.savedText = text;
+            ge.versions = versions;
+            ge.conflict = false;
+            ge.review = null;
+            ge.reviewedText = null;
+            ge.strip = null;
+            ge.errors = [];
+            ge.status = 'Loaded the current grants.';
+            ge.statusIsError = false;
         },
 
         async saveGrantsText() {
@@ -657,7 +713,8 @@ export function blockApp(blockSource, cfg) {
                 this.say(describeError(r), true);
                 return false;
             }
-            await this.reload();
+            this._ownGrantSave = true;
+            try { await this.reload(); } finally { this._ownGrantSave = false; }
             const offline = (r.data.takenOffline || []).map((n) => {
                 const g = this.view.grants.find((x) => x.name === n);
                 return g ? g.label : n;

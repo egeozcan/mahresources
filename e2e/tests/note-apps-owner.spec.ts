@@ -588,3 +588,21 @@ test.describe('Exposure panel: focus after an action swaps its control', () => {
     await expect(panel(page).getByRole('button', { name: 'Exposure' })).toBeFocused();
   });
 });
+
+test.describe('draft preview: where focus goes', () => {
+  test('Run draft leaves focus on the new Run draft button, and Interact with draft moves it into the frame', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+    const draft = page.getByTestId('app-draft-preview');
+    await expect(draft.frameLocator('iframe').getByLabel('Your name')).toBeAttached();
+
+    // Run draft remounts the whole section, taking the pressed button with it.
+    await press(draft.getByTestId('app-run-draft'));
+    await expect(draft.getByTestId('app-run-draft')).toBeFocused();
+
+    // Interact with draft hides its own button; the frame it enables takes focus.
+    await press(draft.getByRole('button', { name: 'Interact with draft' }));
+    await expect(draft.locator('iframe')).toHaveJSProperty('inert', false);
+    await expect(draft.locator('iframe')).toBeFocused();
+  });
+});

@@ -6,7 +6,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { reactive } from '@vue/reactivity';
 import { blockApp } from './blockApp.js';
 
-beforeEach(() => vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search: '' } })));
+beforeEach(() => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { search: '' } }));
+  // focusWhenShown looks for the control to focus; nothing is rendered here.
+  const body = {};
+  vi.stubGlobal('document', { body, activeElement: body, querySelector: () => null });
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -319,5 +325,101 @@ describe('the Approve dialog while it works', () => {
     }));
     c.clearDeepLink();
     expect(replaceState).not.toHaveBeenCalled();
+  });
+});
+
+describe('the draft preview check', () => {
+  function section() {
+    const listeners: Record<string, (e: any) => void> = {};
+    return {
+      isConnected: true,
+      querySelector: () => ({}),
+      addEventListener: (name: string, fn: (e: any) => void) => { listeners[name] = fn; },
+      fire: (findings: unknown[]) => listeners['noteapp:a11y']({ detail: { findings } }),
+    };
+  }
+
+  it('reports the hash of the code the frame ran, and drops a report for a draft that has since changed', async () => {
+    (window as any).mahNoteAppHost = { attach: vi.fn(() => () => {}) };
+    const c = panel(view({ draftContentHash: 'h1' }));
+    c._ready = Promise.resolve();
+    const posts: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (init.method === 'POST') posts.push(JSON.parse(init.body));
+      return json(200, view({ draftContentHash: 'h1' }));
+    }));
+    const s = section();
+    await c.attachPreview(s, 'draft');
+
+    // The draft is saved while the frame still runs the old code.
+    c.view.draftContentHash = 'h2';
+    s.fire([{ rule: 'label', count: 1 }]);
+    await flush();
+    expect(posts).toEqual([]);
+
+    // A frame that ran the current draft reports it, under the hash it ran.
+    c.view.draftContentHash = 'h1';
+    s.fire([{ rule: 'label', count: 1 }]);
+    await flush();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].contentHash).toBe('h1');
+  });
+});
+
+describe('the grants editor and concurrent changes', () => {
+  it('a 409 keeps the typed text, says so, and offers the current grants instead of discarding it', async () => {
+    const c = panel();
+    const typed = c.grantsEditor.text.replace('RSVPs', 'My edit');
+    c.grantsEditor.text = typed;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (init.method === 'PUT') return json(409, { error: 'stale' });
+      return json(200, view({ grants: [grant({ version: 9, label: 'Theirs' })] }));
+    }));
+    await c.saveGrantsText();
+    expect(c.grantsEditor.text).toBe(typed);
+    expect(c.grantsEditor.conflict).toBe(true);
+    expect(c.grantsEditor.status).toContain('Load the current grants');
+    expect(c.grantsEditor.statusIsError).toBe(true);
+
+    await c.loadCurrentGrants();
+    expect(c.grantsEditor.text).toContain('Theirs');
+    expect(c.grantsEditor.versions).toEqual({ rsvps: 9 });
+    expect(c.grantsEditor.conflict).toBe(false);
+    expect(c.grantsDirty).toBe(false);
+  });
+
+  it('declining the load keeps the typed text', async () => {
+    const c = panel();
+    const typed = c.grantsEditor.text.replace('RSVPs', 'My edit');
+    c.grantsEditor.text = typed;
+    c.grantsEditor.conflict = true;
+    c.askConfirm = vi.fn(async () => false);
+    await c.loadCurrentGrants();
+    expect(c.grantsEditor.text).toBe(typed);
+    expect(c.grantsEditor.conflict).toBe(true);
+  });
+
+  it('with nothing typed, a 409 just shows the current grants', async () => {
+    const c = panel();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (init.method === 'PUT') return json(409, { error: 'stale' });
+      return json(200, view({ grants: [grant({ version: 9, label: 'Theirs' })] }));
+    }));
+    await c.reviewGrants();
+    expect(c.grantsEditor.text).toContain('Theirs');
+    expect(c.grantsEditor.conflict).toBe(false);
+  });
+
+  it('a save made from the panel moves the editor to the new versions, so the typed text is not refused for it', async () => {
+    const c = panel();
+    const typed = c.grantsEditor.text.replace('RSVPs', 'My edit');
+    c.grantsEditor.text = typed;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+      if (init.method === 'PUT') return json(200, { grants: [{ name: 'rsvps', version: 4 }], takenOffline: [], removed: [] });
+      return json(200, view({ grants: [grant({ version: 4 })] }));
+    }));
+    await c.saveGrants((grants: any[]) => { grants[0].config.maxEntries = 5; }, 'Saved.');
+    expect(c.grantsEditor.text).toBe(typed);
+    expect(c.grantsEditor.versions).toEqual({ rsvps: 4 });
   });
 });
