@@ -459,6 +459,13 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 				}
 			}
 			if q := g.Grant.Query; q != nil {
+				// Saving checked the query against the private fields that
+				// existed then; a collection approved or moved since can have
+				// made it read one.
+				if msg := tx.noteAppQueryPrivateProblem(block.NoteID, block.ID, q); msg != "" {
+					refusal = ownerErr(http.StatusUnprocessableEntity, "private_field", "grant "+g.Row.Name+": "+msg, "grant", g.Row.Name)
+					return errNoteAppRefusal
+				}
 				ok := true
 				var cerr error
 				if q.Scope == AppScopeEverything {

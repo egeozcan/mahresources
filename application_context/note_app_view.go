@@ -465,32 +465,32 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 	if err != nil {
 		return nil, errAppUnavailable("query no longer validates")
 	}
-	res, err := ctx.ExecuteMRQLParsed(r, parsed, 0, 0)
-	if err != nil {
-		return nil, noteAppQueryError(err)
-	}
 	private, err := ctx.noteAppPrivateMetaKeys(q.ScopeGroupID, q.Scope == AppScopeEverything)
 	if err != nil {
 		return nil, errAppUnavailable("private fields could not be read")
 	}
 	// A $param compared against a private key would let a visitor read the value
-	// by probing it, even though the key is dropped from every row. Fail closed,
-	// for the keys private in the query's scope and for those private in the
-	// grants the returned notes are entries of.
-	if probed := appQueryParamMetaKeys(q); len(probed) > 0 {
-		entryPrivate, err := ctx.noteAppEntryPrivateKeys(noteIDsOf(res.Notes))
+	// by probing it, and a fixed ORDER BY on one shows the ranking of the values,
+	// even though the key is dropped from every row. Fail closed, before the
+	// query runs and from the grants and entries alone, so the answer is the same
+	// whether or not any row matches: a different answer for "matched" and "did
+	// not" is itself the oracle. The keys covered are those private in the
+	// query's scope and those private in a grant that has an entry in scope, which
+	// includes entries moved out of their collection's group.
+	if guarded := append(appQueryParamMetaKeys(q), appQueryOrderMetaKeys(q)...); len(guarded) > 0 {
+		entryPrivate, err := ctx.noteAppScopedEntryPrivateKeys(q.ScopeGroupID, q.Scope == AppScopeEverything)
 		if err != nil {
 			return nil, errAppUnavailable("private fields could not be read")
 		}
-		for _, k := range probed {
-			hit := private[k]
-			for _, keys := range entryPrivate {
-				hit = hit || keys[k]
-			}
-			if hit {
-				return nil, errAppUnavailable("query compares a private field")
+		for _, k := range guarded {
+			if private[k] || entryPrivate[k] {
+				return nil, errAppUnavailable("query compares or sorts by a private field")
 			}
 		}
+	}
+	res, err := ctx.ExecuteMRQLParsed(r, parsed, 0, 0)
+	if err != nil {
+		return nil, noteAppQueryError(err)
 	}
 
 	type item struct {

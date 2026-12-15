@@ -363,7 +363,7 @@ What is tested is the share page, the example apps in `app_guide` and the apps t
 ## Limitations
 
 - Entries are normal notes. Another shared note that lists the same group (a table or references block, an `[mrql]` shortcode) can show their metadata, including private fields.
-- A query grant projecting `meta.<key>` is checked against private fields by name, conservatively. The check also runs when a group moves into a query's scope.
+- A query grant projecting, sorting by or probing `meta.<key>` is checked against private fields by name, conservatively. The check also runs when a group moves into a query's scope, and again when you approve the grant. At run time a query that compares a `$param` against, or sorts by, a key that is private in any grant with an entry in the query's scope is refused (`unavailable`) whether or not rows match, so a visitor cannot learn anything from which calls fail.
 - A query with `scope: "everything"` reads the approver's whole visible system.
 - Approved code is trusted with what visitors type, including write-only fields. A sandboxed frame can still navigate itself, so a malicious app could carry visitor input out. Approval is pinned to the exact code hash for this reason, and any change to the code needs approval again. A frame that navigates itself is replaced with a notice.
 - Visitor entries run `before_note_*` and `after_note_*` plugin hooks like any note write.

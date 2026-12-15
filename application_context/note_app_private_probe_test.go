@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -120,6 +121,57 @@ func runNoteAppPrivateFieldSaveDemotesQueriesElsewhere(t *testing.T, newCtx naNe
 	require.Contains(t, problem, "meta.diet")
 }
 
+// The group-move scenario: a query is scoped to one group, the collection that
+// holds the private key is in another, and the entries are moved into the
+// query's scope afterwards. A $param probe or a fixed ORDER BY on the private key
+// must give one answer whether or not any row matches, because "unavailable
+// when something matched, an empty list when nothing did" is the oracle.
+func runNoteAppPrivateKeyProbeAndOrderAreUniformAfterAMove(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	elsewhere := naGroup(t, ctx, "elsewhere", nil)
+	secret := AppQueryParam{Name: "s", Type: "string", MaxLength: naIntPtr(50), Default: ""}
+	f := newNAFixture(t, ctx, naForm(home.ID),
+		naQuery("probe", `type = note AND meta.secret = $s`, elsewhere.ID, []string{"name"}, secret),
+		naQuery("ranked", `type = note ORDER BY meta.secret`, elsewhere.ID, []string{"name"}))
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2"})
+	require.Nil(t, e)
+	require.NoError(t, ctx.db.Model(&models.Note{}).Where("owner_id = ?", home.ID).Update("owner_id", elsewhere.ID).Error)
+
+	for _, value := range []string{"hunter2", "wrong"} {
+		_, e = f.call("probe", "query", "b", map[string]any{"params": map[string]any{"s": value}})
+		requireNACode(t, e, NoteAppUnavailable)
+	}
+	_, e = f.call("ranked", "query", "b", nil)
+	requireNACode(t, e, NoteAppUnavailable)
+}
+
+// Approving a query grant is refused while the query reads a key that is private
+// in a collection grant it reaches: saving checked this, but the collection
+// grant may have been approved or moved since.
+func runNoteAppApproveRefusesAQueryOnAPrivateKey(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	newNAFixture(t, ctx, naForm(home.ID))
+	dash := newNAFixture(t, ctx, naQuery("peek", `type = note`, home.ID, []string{"name", "meta.secret"}))
+	dash.setState("peek", models.NoteAppGrantPending)
+	row := dash.grantRow("peek")
+	hash := noteAppHashOf(t, dash.block.Content)
+
+	_, oe := ctx.ApproveNoteApp(context.Background(), ApproveNoteAppInput{BlockID: dash.block.ID, ContentHash: hash,
+		Grants: []NoteAppGrantRef{{ID: row.ID, Version: row.Version}}})
+	require.NotNil(t, oe)
+	require.Equal(t, "private_field", oe.Err, oe.Error())
+	require.Contains(t, oe.Message, "meta.secret")
+	require.Equal(t, models.NoteAppGrantPending, dash.grantRow("peek").State)
+}
+
+func TestNoteAppPrivate_ProbeAndOrderAreUniformAfterAMove(t *testing.T) {
+	runNoteAppPrivateKeyProbeAndOrderAreUniformAfterAMove(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_ApproveRefusesAQueryOnAPrivateKey(t *testing.T) {
+	runNoteAppApproveRefusesAQueryOnAPrivateKey(t, newNoteAppWALContext)
+}
 func TestNoteAppPrivate_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppWALContext)
 }

@@ -125,17 +125,9 @@ func (ctx *MahresourcesContext) noteAppEntryPrivateKeys(noteIDs []uint) (map[uin
 	for id := range grantIDs {
 		ids = append(ids, id)
 	}
-	var grants []models.NoteAppGrant
-	if err := ctx.unscopedDB().Where("id IN ? AND kind = ?", ids, models.NoteAppGrantKindCollection).Find(&grants).Error; err != nil {
+	privateOf, err := ctx.noteAppCollectionPrivateKeys(ids)
+	if err != nil {
 		return nil, err
-	}
-	privateOf := map[uint][]string{}
-	for _, gr := range grants {
-		g, err := AppGrantFromStored(gr.Name, gr.Kind, gr.Label, json.RawMessage(gr.Config))
-		if err != nil || g.Collection == nil {
-			continue
-		}
-		privateOf[gr.ID] = g.Collection.PrivateFieldNames()
 	}
 	for _, r := range rows {
 		for _, k := range privateOf[r.GrantID] {
@@ -146,6 +138,62 @@ func (ctx *MahresourcesContext) noteAppEntryPrivateKeys(noteIDs []uint) (map[uin
 		}
 	}
 	return out, nil
+}
+
+// noteAppCollectionPrivateKeys returns the private keys each collection grant
+// declares, in any state, for the given grant ids.
+func (ctx *MahresourcesContext) noteAppCollectionPrivateKeys(grantIDs []uint) (map[uint][]string, error) {
+	out := map[uint][]string{}
+	if len(grantIDs) == 0 {
+		return out, nil
+	}
+	var grants []models.NoteAppGrant
+	if err := ctx.unscopedDB().Where("id IN ? AND kind = ?", grantIDs, models.NoteAppGrantKindCollection).Find(&grants).Error; err != nil {
+		return nil, err
+	}
+	for _, gr := range grants {
+		g, err := AppGrantFromStored(gr.Name, gr.Kind, gr.Label, json.RawMessage(gr.Config))
+		if err != nil || g.Collection == nil {
+			continue
+		}
+		out[gr.ID] = g.Collection.PrivateFieldNames()
+	}
+	return out, nil
+}
+
+// noteAppScopedEntryPrivateKeys returns the keys that are private in a
+// collection grant (any state) with at least one entry whose note now sits inside
+// the query's scope (anywhere for "everything"). An entry follows its grant when
+// it is moved, so a collection in one group can have private entries in another.
+// It reads grants and entries only, never the rows a query matched, so a check
+// built on it gives the same answer whether or not anything matched.
+func (ctx *MahresourcesContext) noteAppScopedEntryPrivateKeys(scopeGroupID uint, everything bool) (map[string]bool, error) {
+	q := ctx.unscopedDB().Model(&models.AppEntry{}).Joins("JOIN notes ON notes.id = app_entries.note_id")
+	if !everything {
+		ids, err := ctx.collectSubtreeGroupIDs(scopeGroupID)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			return map[string]bool{}, nil
+		}
+		q = q.Where("notes.owner_id IN ?", ids)
+	}
+	var grantIDs []uint
+	if err := q.Distinct().Pluck("app_entries.grant_id", &grantIDs).Error; err != nil {
+		return nil, err
+	}
+	privateOf, err := ctx.noteAppCollectionPrivateKeys(grantIDs)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for _, ks := range privateOf {
+		for _, k := range ks {
+			keys[k] = true
+		}
+	}
+	return keys, nil
 }
 
 // noteAppQueryPrivateProblem is the text for a query grant that projects, or is

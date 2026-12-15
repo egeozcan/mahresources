@@ -69,6 +69,13 @@ func TestNoteAppOwnerPG_ContentBaseHashIsAtomic(t *testing.T) {
 	runNoteAppOwnerContentBaseHashIsAtomic(t, newNoteAppPGContext)
 }
 
+func TestNoteAppPrivatePG_ProbeAndOrderAreUniformAfterAMove(t *testing.T) {
+	runNoteAppPrivateKeyProbeAndOrderAreUniformAfterAMove(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_ApproveRefusesAQueryOnAPrivateKey(t *testing.T) {
+	runNoteAppApproveRefusesAQueryOnAPrivateKey(t, newNoteAppPGContext)
+}
+
 func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
 }
