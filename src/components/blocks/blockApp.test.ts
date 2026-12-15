@@ -173,6 +173,74 @@ describe('the grants editor', () => {
   });
 });
 
+describe('removing a grant that holds entries', () => {
+  it('a save refused with grant_has_entries asks, and resends with dropEntries only on a yes', async () => {
+    const c = panel();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (!b.dropEntries) return Promise.resolve(json(409, { error: 'grant_has_entries', grants: ['rsvps'], entries: 3 }));
+        return Promise.resolve(json(200, { grants: [], takenOffline: [], removed: ['rsvps'], drops: [{ grant: 'rsvps', entries: 3 }] }));
+      }
+      return Promise.resolve(json(200, view({ grants: [] })));
+    }));
+    c.askConfirm = vi.fn(async () => false);
+    expect(await c.saveGrants((g: any[]) => g.filter((x) => x.name !== 'rsvps'))).toBe(false);
+    expect(bodies).toHaveLength(1);
+    expect(c.askConfirm.mock.calls[0][0]).toContain('3 entries');
+    expect(c.askConfirm.mock.calls[0][0]).toContain('rsvps');
+    expect(c.message).toContain('Not saved');
+
+    c.askConfirm = vi.fn(async () => true);
+    expect(await c.saveGrants((g: any[]) => g.filter((x) => x.name !== 'rsvps'))).toBe(true);
+    expect(bodies.at(-1).dropEntries).toBe(true);
+    expect(bodies.at(-1).stripPrivateFields).toBeUndefined();
+  });
+
+  it('a removal that needs both answers asks both, in order', async () => {
+    const c = panel();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (!b.stripPrivateFields) return Promise.resolve(json(409, { error: 'private_entries', grants: ['rsvps'], entries: 2 }));
+        if (!b.dropEntries) return Promise.resolve(json(409, { error: 'grant_has_entries', grants: ['rsvps'], entries: 2 }));
+        return Promise.resolve(json(200, { grants: [], takenOffline: [], removed: ['rsvps'] }));
+      }
+      return Promise.resolve(json(200, view({ grants: [] })));
+    }));
+    c.askConfirm = vi.fn(async () => true);
+    expect(await c.saveGrants((g: any[]) => g.filter((x) => x.name !== 'rsvps'))).toBe(true);
+    expect(c.askConfirm).toHaveBeenCalledTimes(2);
+    expect(bodies.at(-1).stripPrivateFields).toBe(true);
+    expect(bodies.at(-1).dropEntries).toBe(true);
+  });
+
+  it('the review reports the removal and saving confirms before unlinking', async () => {
+    const c = panel();
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if (!b.dropEntries) return Promise.resolve(json(409, { error: 'grant_has_entries', grants: ['rsvps'], entries: 1 }));
+        return Promise.resolve(json(200, { grants: [], takenOffline: [], removed: ['rsvps'] }));
+      }
+      return Promise.resolve(json(200, view()));
+    }));
+    c.grantsEditor.text = '[]';
+    await c.reviewGrants();
+    expect(c.grantsEditor.review).not.toBeNull();
+    expect(c.grantsEditor.drop.entries).toBe(1);
+    await c.saveGrantsText();
+    expect(c.askConfirm).toHaveBeenCalledTimes(1);
+    expect(bodies.find((b) => !b.dryRun).dropEntries).toBe(true);
+  });
+});
+
 describe('reading the app', () => {
   it('an older answer that arrives last does not replace the newer one', async () => {
     const c = panel();

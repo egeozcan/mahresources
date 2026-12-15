@@ -740,7 +740,12 @@ func TestNoteAppOwner_RemovingAGrantWithPrivateEntriesNeedsTheFlag(t *testing.T)
 	e.tc.DB.Model(&models.AppEntry{}).Count(&n)
 	assert.EqualValues(t, 1, n, "the refused removal changed nothing")
 
-	require.Equal(t, http.StatusOK, remove(`,"stripPrivateFields":true`).Code)
+	// Stripping the private keys is not enough: the removal also drops the
+	// entries' link to the app, which is its own flag.
+	w = remove(`,"stripPrivateFields":true`)
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Equal(t, "grant_has_entries", decodeOwnerJSON(t, w)["error"])
+	require.Equal(t, http.StatusOK, remove(`,"stripPrivateFields":true,"dropEntries":true`).Code)
 	var note models.Note
 	require.NoError(t, e.tc.DB.Where("owner_id = ?", app.group).First(&note).Error)
 	assert.NotContains(t, string(note.Meta), "ann@example.com")

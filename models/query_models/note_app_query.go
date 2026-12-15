@@ -39,6 +39,10 @@ type NoteAppGrantsRequest struct {
 	// StripPrivateFields allows removing a collection grant whose entries hold
 	// private fields: those keys are removed from the entry notes in the same save.
 	StripPrivateFields bool `json:"stripPrivateFields"`
+	// DropEntries allows removing (or renaming) a grant that holds live entries.
+	// The entry notes stay but lose their link to the app. Without it such a save
+	// is refused with 409 grant_has_entries.
+	DropEntries bool `json:"dropEntries"`
 }
 
 // NoteAppGrantRefRequest names one grant at the version a person saw.

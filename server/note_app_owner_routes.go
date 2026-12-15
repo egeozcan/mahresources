@@ -247,7 +247,7 @@ func handleNoteAppContent(ctx *application_context.MahresourcesContext, w http.R
 }
 
 func handleNoteAppGrants(ctx *application_context.MahresourcesContext, w http.ResponseWriter, r *http.Request) {
-	obj, ok := ownerBody(w, r, "blockId", "grants", "expectedVersions", "dryRun", "stripPrivateFields")
+	obj, ok := ownerBody(w, r, "blockId", "grants", "expectedVersions", "dryRun", "stripPrivateFields", "dropEntries")
 	if !ok {
 		return
 	}
@@ -259,6 +259,9 @@ func handleNoteAppGrants(ctx *application_context.MahresourcesContext, w http.Re
 		return
 	}
 	if in.StripPrivateFields, ok = ownerBool(w, obj, "stripPrivateFields"); !ok {
+		return
+	}
+	if in.DropEntries, ok = ownerBool(w, obj, "dropEntries"); !ok {
 		return
 	}
 	if raw, present := obj["expectedVersions"]; present && string(raw) != "null" {

@@ -186,7 +186,9 @@ Update and delete run the same checks while holding a per-entry in-process lock,
 
 Postgres migrates with foreign keys disabled, so a declared cascade does nothing there. `DeleteBlock`, `deleteNoteInTransaction`, bulk note delete and `ReplaceNoteAppGrants` delete the dependent rows explicitly, in the same transaction. The FK declarations stay as documentation and as a second line of defence on SQLite. Orphan `app_entries` rows never count toward `maxEntries` or appear in a list, whether or not a cascade fired. Deleting an entry note through any path frees its slot.
 
-- `TestNoteAppStore_PublishControlsAndCleanup`, `TestNoteAppDispatch_DeleteCleanup`.
+`ReplaceNoteAppGrants` drops the `app_entries` rows of a grant the new set does not name, which unlinks live entry notes from the app (the owner's entries view, a visitor editing their own entry and `maxEntries` all read those rows). It does so silently, so the save that reaches it is the one that asks: `PutNoteAppGrants` counts the live entries of every grant it removes (a rename is a removal and an addition) and refuses with 409 `grant_has_entries` unless the body says `dropEntries`. Over MCP `effectiveSafety` makes a real save with `dropEntries` destructive, and its confirmation hook reads `drops` from the same save run as a dry run. When a save needs both flags, `private_entries` is raised first.
+
+- `TestNoteAppStore_PublishControlsAndCleanup`, `TestNoteAppDispatch_DeleteCleanup`, `TestNoteAppOwner_RemovingAGrantWithEntriesNeedsDropEntries`, `TestMCPNoteAppConfirm_DroppingEntriesNeedsAConfirmation`.
 
 ### 18. Uniqueness is created explicitly
 

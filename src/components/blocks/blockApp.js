@@ -84,6 +84,16 @@ function privateEntriesText(d) {
         '? The notes themselves stay, with their other fields.';
 }
 
+/** The question a 409 grant_has_entries asks: removing or renaming a grant unlinks its entry notes from the app. */
+function dropEntriesText(d) {
+    const n = Number(d && d.entries) || 0;
+    const names = Array.isArray(d && d.grants) && d.grants.length ? d.grants.join(', ') : 'a grant';
+    const what = n ? n + (n === 1 ? ' entry' : ' entries') : 'its entries';
+    return 'Saving this removes ' + names + ', which holds ' + what + '. The entry notes stay, but they lose their link to the app: ' +
+        'they leave your entries view, visitors can no longer edit their own, and they stop counting toward the entry limit. ' +
+        '(Renaming a grant removes the old name.) Remove the grant and unlink the entries?';
+}
+
 const MAX_HTML_BYTES = 512 << 10;
 const byteLength = (text) => new TextEncoder().encode(text || '').length;
 
@@ -124,7 +134,7 @@ export function blockApp(blockSource, cfg) {
         editor: { title: '', html: '', savedTitle: '', savedHtml: '', baseHash: '', conflict: false, busy: false, errors: [], status: '', statusIsError: false },
         // The grants editor: the grants as JSON, the versions it was loaded at (so a
         // concurrent change is a 409, never overwritten), and the dry-run result.
-        grantsEditor: { text: '', savedText: '', versions: {}, conflict: false, busy: false, review: null, reviewedText: null, strip: null, errors: [], status: '', statusIsError: false },
+        grantsEditor: { text: '', savedText: '', versions: {}, conflict: false, busy: false, review: null, reviewedText: null, strip: null, drop: null, errors: [], status: '', statusIsError: false },
         // The widening forms, one per grant: add a field, raise the limit.
         widen: {},
         publishedCode: null,
@@ -256,6 +266,7 @@ export function blockApp(blockSource, cfg) {
                 ge.review = null;
                 ge.reviewedText = null;
                 ge.strip = null;
+                ge.drop = null;
                 ge.errors = [];
                 ge.versions = versions;
                 ge.conflict = false;
@@ -549,11 +560,20 @@ export function blockApp(blockSource, cfg) {
             const dry = { blockId: this.blockId, grants, expectedVersions: ge.versions, dryRun: true };
             let r = await send('PUT', '/v1/note/app/grants', dry);
             ge.strip = null;
-            if (r.status === 409 && r.data.error === 'private_entries') {
-                // The dry run reports what a save would refuse; ask again as if the
-                // private fields may go, so the review still lists everything else.
-                ge.strip = { entries: r.data.entries, grants: r.data.grants };
-                r = await send('PUT', '/v1/note/app/grants', { ...dry, stripPrivateFields: true });
+            ge.drop = null;
+            // The dry run reports what a save would refuse; ask again as if the
+            // private fields may go and the entries may be unlinked, so the review
+            // still lists everything else. Saving asks the owner about each.
+            const flags = {};
+            for (let i = 0; i < 2 && r.status === 409; i++) {
+                if (r.data.error === 'private_entries' && !flags.stripPrivateFields) {
+                    ge.strip = { entries: r.data.entries, grants: r.data.grants };
+                    flags.stripPrivateFields = true;
+                } else if (r.data.error === 'grant_has_entries' && !flags.dropEntries) {
+                    ge.drop = { entries: r.data.entries, grants: r.data.grants };
+                    flags.dropEntries = true;
+                } else break;
+                r = await send('PUT', '/v1/note/app/grants', { ...dry, ...flags });
             }
             ge.busy = false;
             if (r.status === 409) {
@@ -562,6 +582,7 @@ export function blockApp(blockSource, cfg) {
             }
             if (!r.ok) {
                 ge.strip = null;
+                ge.drop = null;
                 ge.errors = Array.isArray(r.data.errors) && r.data.errors.length ? r.data.errors : [{ path: '', message: describeError(r) }];
                 ge.review = null;
                 ge.reviewedText = null;
@@ -632,21 +653,23 @@ export function blockApp(blockSource, cfg) {
             }
             let strip = false;
             if (ge.strip) {
-                if (!(await this.askConfirm(privateEntriesText(ge.strip), 'Also remove the private fields', true))) return;
+                if (!(await this.askConfirm(privateEntriesText(ge.strip), 'Also remove the private fields', true))) return this.grantsNotConfirmed();
                 strip = true;
+            }
+            let drop = false;
+            if (ge.drop) {
+                if (!(await this.askConfirm(dropEntriesText(ge.drop), 'Remove grant and unlink entries', true))) return this.grantsNotConfirmed();
+                drop = true;
             }
             const grants = this.parseGrantsText(text);
             if (!grants) return;
             ge.busy = true;
             const body = { blockId: this.blockId, grants, expectedVersions: ge.versions };
             if (strip) body.stripPrivateFields = true;
+            if (drop) body.dropEntries = true;
             const { r, cancelled } = await this.putGrants(body);
             ge.busy = false;
-            if (cancelled) {
-                ge.status = 'Not saved: the entries still hold private fields.';
-                ge.statusIsError = true;
-                return;
-            }
+            if (cancelled) return this.grantsNotConfirmed();
             if (r.status === 409) {
                 await this.grantsChangedUnderneath();
                 return;
@@ -664,6 +687,7 @@ export function blockApp(blockSource, cfg) {
             ge.review = null;
             ge.reviewedText = null;
             ge.strip = null;
+            ge.drop = null;
             const versions = {};
             for (const g of r.data.grants || []) versions[g.name] = g.version;
             ge.versions = versions;
@@ -672,9 +696,14 @@ export function blockApp(blockSource, cfg) {
             if ((r.data.takenOffline || []).length) {
                 parts.push(r.data.takenOffline.map((n) => this.reviewLabel(n)).join(', ') + ' is offline for visitors until you approve it again.');
             }
-            if ((r.data.removed || []).length) parts.push('Removed grants keep their entries: they are still notes.');
+            if ((r.data.removed || []).length) parts.push('Removed grants leave their entries as ordinary notes' + ((r.data.drops || []).length ? ', no longer linked to the app.' : '.'));
             ge.status = parts.join(' ');
             ge.statusIsError = false;
+        },
+
+        grantsNotConfirmed() {
+            this.grantsEditor.status = 'Not saved: you did not confirm.';
+            this.grantsEditor.statusIsError = true;
         },
 
         /**
@@ -684,9 +713,16 @@ export function blockApp(blockSource, cfg) {
          */
         async putGrants(body) {
             let r = await send('PUT', '/v1/note/app/grants', body);
-            if (r.status === 409 && r.data.error === 'private_entries' && !body.stripPrivateFields && !body.dryRun) {
-                if (!(await this.askConfirm(privateEntriesText(r.data), 'Also remove the private fields', true))) return { r, cancelled: true };
-                r = await send('PUT', '/v1/note/app/grants', { ...body, stripPrivateFields: true });
+            // Each question is asked at most once: a save can need both answers.
+            for (let i = 0; i < 2 && r.status === 409 && !body.dryRun; i++) {
+                if (r.data.error === 'private_entries' && !body.stripPrivateFields) {
+                    if (!(await this.askConfirm(privateEntriesText(r.data), 'Also remove the private fields', true))) return { r, cancelled: true };
+                    body = { ...body, stripPrivateFields: true };
+                } else if (r.data.error === 'grant_has_entries' && !body.dropEntries) {
+                    if (!(await this.askConfirm(dropEntriesText(r.data), 'Remove grant and unlink entries', true))) return { r, cancelled: true };
+                    body = { ...body, dropEntries: true };
+                } else break;
+                r = await send('PUT', '/v1/note/app/grants', body);
             }
             return { r, cancelled: false };
         },
@@ -720,7 +756,7 @@ export function blockApp(blockSource, cfg) {
             const { r, cancelled } = await this.putGrants({ blockId: this.blockId, grants: out || grants, expectedVersions });
             this.busy = false;
             if (cancelled) {
-                this.say('Not saved: the entries still hold private fields. Nothing was changed.', true);
+                this.say('Not saved: you did not confirm. Nothing was changed.', true);
                 return false;
             }
             if (r.status === 409) {

@@ -44,6 +44,12 @@ type PutNoteAppGrantsInput struct {
 	// Without it such a removal is refused, because with the grant gone nothing
 	// marks those keys private any more.
 	StripPrivateFields bool
+	// DropEntries lets a save remove (or rename, which is a removal and an
+	// addition) a grant whose entries are live. The entry notes stay, but they
+	// lose their link to the app: the owner's entries view, a visitor editing
+	// their own entry and maxEntries stop seeing them. Without it such a save is
+	// refused with 409 grant_has_entries.
+	DropEntries bool
 }
 
 // PutNoteAppGrantsResult is its response.
@@ -62,6 +68,15 @@ type PutNoteAppGrantsResult struct {
 	// notes and how many entries lose them. With DryRun it is what a save with
 	// stripPrivateFields would do; it is empty when nothing is stripped.
 	Strips []NoteAppStripResult `json:"strips,omitempty"`
+	// Drops lists, per removed grant, how many live entries lose their link to
+	// the app. With DryRun it is what a save with dropEntries would do.
+	Drops []NoteAppDropResult `json:"drops,omitempty"`
+}
+
+// NoteAppDropResult is one removed grant's share of a dropEntries save.
+type NoteAppDropResult struct {
+	Grant   string `json:"grant"`
+	Entries int64  `json:"entries"`
 }
 
 // NoteAppStripResult is one grant's share of a stripPrivateFields save.
@@ -201,6 +216,41 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 				"grants", stripNames, "entries", stripEntries)
 			return errNoteAppRefusal
 		}
+		// A removed grant takes its app_entries rows with it, which is what ties
+		// an entry note to the app. Refuse unless the owner said to drop them.
+		var drops []NoteAppDropResult
+		var dropNames []string
+		var dropEntries int64
+		keptNames := map[string]bool{}
+		for _, g := range grants {
+			keptNames[g.Name] = true
+		}
+		for _, g := range stored {
+			if keptNames[g.Row.Name] {
+				continue
+			}
+			n, err := CountLiveNoteAppEntries(tx.unscopedDB(), g.Row.ID, "")
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			drops = append(drops, NoteAppDropResult{Grant: g.Row.Name, Entries: n})
+			dropNames = append(dropNames, g.Row.Name)
+			dropEntries += n
+		}
+		if len(drops) > 0 && !in.DropEntries {
+			parts := make([]string, len(drops))
+			for i, d := range drops {
+				parts[i] = fmt.Sprintf("%s (%d)", d.Grant, d.Entries)
+			}
+			refusal = ownerErr(http.StatusConflict, "grant_has_entries",
+				fmt.Sprintf("saving would remove %s, which holds entries: %s. The entry notes stay, but they lose their link to the app: they no longer show in the owner's entries view, visitors can no longer edit their own, and they stop counting toward maxEntries. Send dropEntries true to remove the grants anyway, or keep them (renaming a grant is a removal)",
+					strings.Join(dropNames, ", "), strings.Join(parts, ", ")),
+				"grants", dropNames, "entries", dropEntries)
+			return errNoteAppRefusal
+		}
 		inSubtree := tx.noteAppSubtreeFunc()
 		type decision struct {
 			grant  AppGrant
@@ -210,7 +260,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		}
 		decisions := make([]decision, 0, len(grants))
 		kept := map[string]bool{}
-		res := &PutNoteAppGrantsResult{DryRun: in.DryRun, Grants: []NoteAppGrantResult{}, Removed: []string{}, TakenOffline: []string{}, Strips: stripped}
+		res := &PutNoteAppGrantsResult{DryRun: in.DryRun, Grants: []NoteAppGrantResult{}, Removed: []string{}, TakenOffline: []string{}, Strips: stripped, Drops: drops}
 		for _, g := range grants {
 			kept[g.Name] = true
 			d := decision{grant: g}

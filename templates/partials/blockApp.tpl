@@ -166,6 +166,9 @@
                                 <template x-if="grantsEditor.strip">
                                     <p class="m-0" data-testid="app-review-strip" x-text="'Saving also asks to remove the private fields from ' + (grantsEditor.strip.entries || 'the') + ' entry notes: nothing marks them private once the grant stops declaring them. The notes stay.'"></p>
                                 </template>
+                                <template x-if="grantsEditor.drop">
+                                    <p class="m-0" data-testid="app-review-drop" x-text="'Saving also asks to unlink ' + (grantsEditor.drop.entries || 'the') + ' entries from the app, because the grant that holds them is removed: they leave your entries view and visitors can no longer edit their own. The notes stay.'"></p>
+                                </template>
                                 <template x-if="grantsEditor.review.removed.length > 0">
                                     <p class="m-0" x-text="'Removes ' + grantsEditor.review.removed.map((n) => '\'' + reviewLabel(n) + '\'').join(', ') + '. Entries visitors already saved stay as notes: nothing is deleted.'"></p>
                                 </template>

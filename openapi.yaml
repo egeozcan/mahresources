@@ -1772,6 +1772,8 @@ components:
             properties:
                 blockId:
                     type: integer
+                dropEntries:
+                    type: boolean
                 dryRun:
                     type: boolean
                 expectedVersions:
@@ -9954,7 +9956,7 @@ paths:
                 - note-apps
     /v1/note/app/grants:
         put:
-            description: Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Removing a collection grant, turning it into a query grant, or dropping one of its private fields while its entry notes hold values for it gives 409 private_entries, because nothing would mark those keys private any more; send stripPrivateFields true to remove those keys from the entry notes in the same save. Grants accept only name, kind, label and config.
+            description: Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Removing a collection grant, turning it into a query grant, or dropping one of its private fields while its entry notes hold values for it gives 409 private_entries, because nothing would mark those keys private any more; send stripPrivateFields true to remove those keys from the entry notes in the same save. Removing a grant, or renaming one (a removal plus an addition), while it holds live entries gives 409 grant_has_entries, because the app_entries rows that link those entry notes to the app go with it (the notes stay, but leave the owner's entries view, visitors can no longer edit their own entry and they stop counting toward maxEntries); send dropEntries true to save anyway. A response lists them in drops when dropEntries is set. Grants accept only name, kind, label and config.
             operationId: putNoteAppGrants
             requestBody:
                 content:

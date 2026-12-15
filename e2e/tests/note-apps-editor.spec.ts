@@ -469,7 +469,7 @@ test.describe('removing a private field that entries hold', () => {
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toContainText('Also remove the private fields from that note');
     await confirm.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByTestId('app-message')).toContainText('Not saved: the entries still hold private fields.');
+    await expect(page.getByTestId('app-message')).toContainText('Not saved: you did not confirm.');
     expect((await viewOf(appServer, app)).grants[0].config.fields.map((f: any) => f.name)).toContain('email');
 
     await row.getByRole('button', { name: 'Remove field email from Party RSVPs' }).click();
@@ -493,6 +493,35 @@ test.describe('removing a private field that entries hold', () => {
     await expect(editors(page).getByTestId('app-grants-status')).toContainText('Grants saved.');
     const notes = JSON.stringify(await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json());
     expect(notes).not.toContain('ann-private@example.com');
+  });
+});
+
+test.describe('removing a grant that holds entries', () => {
+  test('the review says the entries are unlinked, saving asks, and a no changes nothing', async ({ page, appServer }) => {
+    const app = await appWithPrivateEntry(appServer);
+    await openNote(page, app, true);
+    await editors(page).getByTestId('app-grants-input').fill('[]');
+    await press(editors(page).getByTestId('app-review-grants'));
+    await expect(editors(page).getByTestId('app-review-drop')).toContainText('unlink 1 entries from the app');
+
+    // The save asks about the private fields first, then about the unlinking; a no to the second saves nothing.
+    await press(editors(page).getByTestId('app-save-grants'));
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Also remove the private fields' }).click();
+    const drop = page.getByRole('alertdialog');
+    await expect(drop).toContainText('lose their link to the app');
+    await expect(drop).toContainText('rsvps');
+    await drop.getByRole('button', { name: 'Cancel' }).click();
+    await expect(editors(page).getByTestId('app-grants-status')).toContainText('Not saved: you did not confirm.');
+    expect((await viewOf(appServer, app)).grants.map((g: any) => g.name)).toContain('rsvps');
+    expect((await viewOf(appServer, app)).grants[0].entryCount).toBe(1);
+
+    await press(editors(page).getByTestId('app-save-grants'));
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Also remove the private fields' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove grant and unlink entries' }).click();
+    await expect(editors(page).getByTestId('app-grants-status')).toContainText('Grants saved.');
+    expect((await viewOf(appServer, app)).grants).toHaveLength(0);
+    const notes = JSON.stringify(await (await appServer.request.get(`/v1/notes?ownerId=${app.groupId}`)).json());
+    expect(notes).toContain('Ann');
   });
 });
 

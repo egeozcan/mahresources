@@ -320,7 +320,9 @@ func foldKey(s string) string {
 //     re-derives the group's category and deletes the relations that no
 //     longer fit it. A create touches no existing relation.
 //   - putNoteAppGrants with stripPrivateFields removes visitors' private
-//     values from their entry notes for good. A dry run strips nothing.
+//     values from their entry notes for good. With dropEntries it removes
+//     grants that hold entries, which unlinks those entries from the app. A dry
+//     run does neither.
 func effectiveSafety(op *Operation, args map[string]any) Safety {
 	switch op.ID {
 	case "createOrUpdateGroup":
@@ -329,8 +331,9 @@ func effectiveSafety(op *Operation, args map[string]any) Safety {
 		}
 	case "putNoteAppGrants":
 		strip, _ := args["stripPrivateFields"].(bool)
+		drop, _ := args["dropEntries"].(bool)
 		dry, _ := args["dryRun"].(bool)
-		if strip && !dry {
+		if (strip || drop) && !dry {
 			return Destructive
 		}
 	}

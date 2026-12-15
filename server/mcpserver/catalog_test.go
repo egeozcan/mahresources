@@ -211,9 +211,9 @@ func TestConfirmHooksAreOnDestructiveOperations(t *testing.T) {
 	}
 }
 
-// A dry run strips nothing, so it never needs a confirmation; a real save that
-// strips private fields always does.
-func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStrips(t *testing.T) {
+// A dry run strips and drops nothing, so it never needs a confirmation; a real
+// save that strips private fields or drops entries always does.
+func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStripsOrDrops(t *testing.T) {
 	c := buildCatalog(t)
 	op, _ := c.Get("putNoteAppGrants")
 	for _, tc := range []struct {
@@ -225,6 +225,9 @@ func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStrips(t *testing.T) {
 		{map[string]any{"stripPrivateFields": true}, mcpserver.Destructive},
 		{map[string]any{"stripPrivateFields": true, "dryRun": false}, mcpserver.Destructive},
 		{map[string]any{"stripPrivateFields": true, "dryRun": true}, mcpserver.Mutating},
+		{map[string]any{"dropEntries": false}, mcpserver.Mutating},
+		{map[string]any{"dropEntries": true}, mcpserver.Destructive},
+		{map[string]any{"dropEntries": true, "dryRun": true}, mcpserver.Mutating},
 	} {
 		if got := mcpserver.EffectiveSafety(op, tc.args); got != tc.want {
 			t.Errorf("%v: class %v, want %v", tc.args, got, tc.want)

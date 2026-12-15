@@ -767,11 +767,12 @@ func assembleMessage(head, detail []string) string {
 	return msg
 }
 
-// ---- putNoteAppGrants (stripPrivateFields) ---------------------------------
+// ---- putNoteAppGrants (stripPrivateFields, dropEntries) --------------------
 
 // putNoteAppGrantsMessage is the confirmation of a grants save that strips
-// private fields from entry notes. The counts come from the same save run as a
-// dry run, as the caller, so they are what the confirmed call will remove.
+// private fields from entry notes or removes grants that hold entries. The counts
+// come from the same save run as a dry run, as the caller, so they are what the
+// confirmed call will do.
 func putNoteAppGrantsMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
 	dry := make(map[string]any, len(args)+1)
 	for k, v := range args {
@@ -794,28 +795,44 @@ func putNoteAppGrantsMessage(_ context.Context, c *caller, op *Operation, args m
 			Keys    []string `json:"keys"`
 			Entries int64    `json:"entries"`
 		} `json:"strips"`
+		Drops []struct {
+			Grant   string `json:"grant"`
+			Entries int64  `json:"entries"`
+		} `json:"drops"`
 	}
 	if err := json.Unmarshal(resp.Body, &out); err != nil {
 		return "", fmt.Errorf("could not read the preview of this save: %w", err)
 	}
-	if len(out.Strips) == 0 {
-		return "stripPrivateFields is set, but no entry holds a private field this save would remove, so nothing is stripped. The grants are saved as described.\n\n" + c.preview(op, args), nil
+	if len(out.Strips) == 0 && len(out.Drops) == 0 {
+		return "stripPrivateFields or dropEntries is set, but this save removes no private field from an entry and no grant that holds entries, so nothing is lost. The grants are saved as described.\n\n" + c.preview(op, args), nil
 	}
-	var total int64
-	lines := make([]string, 0, len(out.Strips))
-	for _, s := range out.Strips {
-		total += s.Entries
-		keys := make([]string, len(s.Keys))
-		for i, k := range s.Keys {
-			keys[i] = clipRunes(oneLineText(k), 60)
+	var head []string
+	if len(out.Strips) > 0 {
+		var total int64
+		lines := make([]string, 0, len(out.Strips))
+		for _, s := range out.Strips {
+			total += s.Entries
+			keys := make([]string, len(s.Keys))
+			for i, k := range s.Keys {
+				keys[i] = clipRunes(oneLineText(k), 60)
+			}
+			lines = append(lines, fmt.Sprintf("- %s: %s removed from %d %s", clipRunes(oneLineText(s.Grant), 60), strings.Join(keys, ", "), s.Entries, plural(int(s.Entries), "entry", "entries")))
 		}
-		lines = append(lines, fmt.Sprintf("- %s: %s removed from %d %s", clipRunes(oneLineText(s.Grant), 60), strings.Join(keys, ", "), s.Entries, plural(int(s.Entries), "entry", "entries")))
+		head = append(head, fmt.Sprintf("This save permanently removes private fields from %d %s in %d %s. This cannot be undone: the values visitors typed are deleted from the entry notes (the notes and their other fields stay).",
+			total, plural(int(total), "entry note", "entry notes"), len(out.Strips), plural(len(out.Strips), "grant", "grants")))
+		head = append(head, lines...)
 	}
-	head := []string{
-		fmt.Sprintf("This save permanently removes private fields from %d %s in %d %s. This cannot be undone: the values visitors typed are deleted from the entry notes (the notes and their other fields stay).",
-			total, plural(int(total), "entry note", "entry notes"), len(out.Strips), plural(len(out.Strips), "grant", "grants")),
+	if len(out.Drops) > 0 {
+		var total int64
+		lines := make([]string, 0, len(out.Drops))
+		for _, d := range out.Drops {
+			total += d.Entries
+			lines = append(lines, fmt.Sprintf("- %s: %d %s", clipRunes(oneLineText(d.Grant), 60), d.Entries, plural(int(d.Entries), "entry", "entries")))
+		}
+		head = append(head, fmt.Sprintf("This save removes %d %s that hold entries, so %d %s lose their link to the app: they leave the owner's entries view, visitors can no longer edit their own, and they stop counting toward maxEntries. The entry notes themselves stay.",
+			len(out.Drops), plural(len(out.Drops), "grant", "grants"), total, plural(int(total), "entry", "entries")))
+		head = append(head, lines...)
 	}
-	head = append(head, lines...)
 	return assembleMessage(head, nil) + "\n\n" + c.preview(op, args), nil
 }
 

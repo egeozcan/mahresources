@@ -843,33 +843,83 @@ func TestMCPNoteAppConfirm_StrippingPrivateFieldsNeedsAConfirmation(t *testing.T
 	var seen []string
 	// A client that cannot confirm is refused with the same text, nothing stripped.
 	plain := ce.env.connect(t, clientOpts{bearer: ce.env.bearer})
-	res := callTool(t, plain, "call_operation", strip(map[string]any{"stripPrivateFields": true}))
+	res := callTool(t, plain, "call_operation", strip(map[string]any{"stripPrivateFields": true, "dropEntries": true}))
 	require.True(t, res.IsError, resultText(res))
 	assert.Contains(t, resultText(res), "needs a confirmation")
 	assert.Contains(t, entryMeta(), "ann@example.com")
 
 	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
-	callTool(t, declining, "call_operation", strip(map[string]any{"stripPrivateFields": true}))
+	callTool(t, declining, "call_operation", strip(map[string]any{"stripPrivateFields": true, "dropEntries": true}))
 	require.Len(t, seen, 1)
 	assert.Contains(t, seen[0], "1 entry")
 	assert.Contains(t, seen[0], "email")
 	assert.Contains(t, seen[0], "rsvps")
 	assert.Contains(t, seen[0], "cannot be undone")
+	assert.Contains(t, seen[0], "lose their link to the app", "the same save also drops the grant's entries")
 	assert.Contains(t, entryMeta(), "ann@example.com", "a declined confirmation strips nothing")
 
 	// A dry run strips nothing and asks nothing.
 	seen = nil
 	dry := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
-	res = callTool(t, dry, "call_operation", strip(map[string]any{"stripPrivateFields": true, "dryRun": true}))
+	res = callTool(t, dry, "call_operation", strip(map[string]any{"stripPrivateFields": true, "dropEntries": true, "dryRun": true}))
 	require.False(t, res.IsError, resultText(res))
 	assert.Empty(t, seen)
 	assert.Contains(t, entryMeta(), "ann@example.com")
 
 	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept})
-	res = callTool(t, accepting, "call_operation", strip(map[string]any{"stripPrivateFields": true}))
+	res = callTool(t, accepting, "call_operation", strip(map[string]any{"stripPrivateFields": true, "dropEntries": true}))
 	require.False(t, res.IsError, resultText(res))
 	assert.NotContains(t, entryMeta(), "ann@example.com")
 	assert.Contains(t, entryMeta(), "Ann")
+}
+
+// Removing a grant that holds entries needs its own flag, and over MCP that flag
+// is destructive: the confirmation says how many entries lose their link.
+func TestMCPNoteAppConfirm_DroppingEntriesNeedsAConfirmation(t *testing.T) {
+	ce := newShareGateEnv(t)
+	app := ce.enabledApp()
+	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Ann"}}}`, app.blockID)
+	require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app/call", call).Code)
+	version := uint(ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["version"].(float64))
+	remove := func(extra map[string]any) map[string]any {
+		a := map[string]any{"blockId": app.blockID, "grants": []any{}, "expectedVersions": map[string]any{"rsvps": version}}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return map[string]any{"operationId": "putNoteAppGrants", "arguments": a}
+	}
+	entries := func() int64 {
+		var n int64
+		ce.env.tc.DB.Model(&models.AppEntry{}).Count(&n)
+		return n
+	}
+
+	// Without the flag: an ordinary mutation, refused by the route.
+	var seen []string
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	res := callTool(t, declining, "call_operation", remove(nil))
+	require.True(t, res.IsError)
+	assert.Contains(t, resultText(res), "grant_has_entries")
+	assert.Empty(t, seen, "no confirmation for a call the route refuses")
+
+	callTool(t, declining, "call_operation", remove(map[string]any{"dropEntries": true}))
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "1 entry")
+	assert.Contains(t, seen[0], "rsvps")
+	assert.Contains(t, seen[0], "lose their link to the app")
+	assert.EqualValues(t, 1, entries(), "a declined confirmation drops nothing")
+
+	seen = nil
+	dry := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	res = callTool(t, dry, "call_operation", remove(map[string]any{"dropEntries": true, "dryRun": true}))
+	require.False(t, res.IsError, resultText(res))
+	assert.Empty(t, seen)
+	assert.EqualValues(t, 1, entries())
+
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept})
+	res = callTool(t, accepting, "call_operation", remove(map[string]any{"dropEntries": true}))
+	require.False(t, res.IsError, resultText(res))
+	assert.EqualValues(t, 0, entries())
 }
 
 // A takeover (approving with share, or rotating, as someone other than the
