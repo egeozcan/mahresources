@@ -312,6 +312,18 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	}
 	if share {
 		head = append(head, c.sharingSentence(view))
+		// Sharing a note that is not shared yet also exposes the grants that
+		// are already live, in this block or another app block of the note.
+		if !view.Shared {
+			live, err := c.liveGrantLines(strconv.FormatUint(uint64(view.NoteID), 10))
+			if err != nil {
+				return "", err
+			}
+			if len(live) > 0 {
+				head = append(head, "Sharing also makes these app grants live:")
+				head = append(head, live...)
+			}
+		}
 	}
 
 	head = append(head, c.codeDataLines(view, chosen)...)
@@ -616,21 +628,14 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 	return assembleMessage(head, nil), nil
 }
 
-// ---- shareNote -------------------------------------------------------------
-
-func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
-	noteID, err := oneID(args["noteId"])
-	if err != nil {
-		return "", nil // the route reports the missing argument
-	}
-	facts, err := c.noteFacts(uintArg(json.Number(noteID)))
-	if err != nil || facts.shared {
-		// Sharing a shared note returns its existing link and changes nothing.
-		return "", nil
-	}
+// liveGrantLines is the one-line summary of every app grant on the note that
+// sharing it would put in front of visitors: enabled, approved for the
+// published code and, with sign-in on, approved by the person who would become
+// the sharer. An unreadable block list yields none.
+func (c *caller) liveGrantLines(noteID string) ([]string, error) {
 	blocks, err := c.noteBlocks(noteID)
 	if err != nil {
-		return "", nil
+		return nil, nil
 	}
 	var live []string
 	for _, b := range blocks {
@@ -639,7 +644,7 @@ func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[stri
 		}
 		view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10))
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, g := range view.Grants {
 			if g.State != "enabled" || !g.ApprovedForPublished {
@@ -652,6 +657,25 @@ func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[stri
 			}
 			live = append(live, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
 		}
+	}
+	return live, nil
+}
+
+// ---- shareNote -------------------------------------------------------------
+
+func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return "", nil // the route reports the missing argument
+	}
+	facts, err := c.noteFacts(uintArg(json.Number(noteID)))
+	if err != nil || facts.shared {
+		// Sharing a shared note returns its existing link and changes nothing.
+		return "", nil
+	}
+	live, err := c.liveGrantLines(noteID)
+	if err != nil {
+		return "", err
 	}
 	if len(live) == 0 {
 		return "", nil

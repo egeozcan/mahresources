@@ -479,3 +479,33 @@ func (e *ownerEnv) createAppOn(noteID uint) uint {
 	require.Equal(e.t, http.StatusCreated, w.Code, w.Body.String())
 	return uint(decodeOwnerJSON(e.t, w)["blockId"].(float64))
 }
+
+// Enabling with share on a note that is not shared yet also exposes the grants
+// that are already live (here, ones approved earlier without sharing). The
+// confirmation names them, as the separate share confirmation does.
+func TestMCPNoteAppConfirm_EnableWithShareNamesGrantsAlreadyLive(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	var seen []string
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
+	require.False(t, res.IsError, resultText(res))
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+	require.False(t, ce.shared(app.noteID))
+
+	seen = nil
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	call := map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{
+		"blockId": app.blockID, "contentHash": app.hash, "grants": []any{}, "share": true,
+	}}
+	callTool(t, declining, "call_operation", call)
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "Sharing also makes these app grants live:\n- "+first, seen[0])
+
+	// Without share, or on a note that is already shared, the list is absent.
+	seen = nil
+	call["arguments"].(map[string]any)["share"] = false
+	callTool(t, declining, "call_operation", call)
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Sharing also makes these app grants live")
+}
