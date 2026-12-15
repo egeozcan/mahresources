@@ -19,14 +19,19 @@
     <div data-testid="plugin-home">
         {% if pluginHome.Entries %}
         <h2 class="sr-only">Pages</h2>
-        <ul class="grid gap-4 sm:grid-cols-2">
+        <ul role="list" class="grid gap-4 sm:grid-cols-2">
             {% for entry in pluginHome.Entries %}
-            <li class="bg-white rounded-md shadow p-4">
+            <li class="plugin-home-card bg-white rounded-md shadow p-4">
                 <h3 class="font-semibold"><a class="text-amber-700 underline hover:text-amber-900" href="{{ entry.URL }}">{{ entry.Title }}</a></h3>
                 {% if entry.Description %}<p class="text-sm text-stone-600">{{ entry.Description }}</p>{% endif %}
             </li>
             {% endfor %}
         </ul>
+        {% endif %}
+        {% if pluginHome.HasDocs %}
+        <section class="mt-6" aria-labelledby="plugin-home-docs">
+            <h2 id="plugin-home-docs" class="text-lg font-semibold text-stone-900"><a class="text-amber-700 underline hover:text-amber-900" href="{{ pluginHome.DocsURL }}">Documentation</a></h2>
+        </section>
         {% endif %}
     </div>
     {% elif pluginError %}

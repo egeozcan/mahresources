@@ -36,7 +36,7 @@
 
         <!-- Admin dropdown (editor and above; the server enforces per-item access) -->
         {% if not authEnabled or currentUser.CanEditorWrite %}
-        <div class="navbar-dropdown" @click.outside="adminOpen = false" @keydown.escape="if (adminOpen) { adminOpen = false; $el.querySelector('button').focus(); }">
+        <div class="navbar-dropdown" @click.outside="adminOpen = false" @focusout="if ($event.relatedTarget && !$el.contains($event.relatedTarget)) adminOpen = false" @keydown.escape="if (adminOpen) { adminOpen = false; $el.querySelector('button').focus(); }">
             <button @click="adminOpen = !adminOpen"
                     class="navbar-link navbar-link--dropdown"
                     :class="{ 'navbar-link--active': adminOpen {% for adminEntry in adminMenu %}|| '{{ adminEntry.Url }}' == activeNav{% endfor %} || '/admin/users' == activeNav }"
@@ -77,12 +77,15 @@
         {% endif %}
 
         {% if hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginNavMenu.Groups) %}
-        <div class="navbar-dropdown" @click.outside="pluginsOpen = false" @keydown.escape="if (pluginsOpen) { pluginsOpen = false; $el.querySelector('button').focus(); }">
+        {# A disclosure, not a menu: the panel holds a filter field and groups of links, so the button #}
+        {# carries aria-expanded and aria-controls and no aria-haspopup. Highlight comes from the      #}
+        {# server's boolean; no plugin string is ever interpolated into an Alpine expression.          #}
+        <div class="navbar-dropdown" @click.outside="pluginsOpen = false" @focusout="if ($event.relatedTarget && !$el.contains($event.relatedTarget)) pluginsOpen = false" @keydown.escape="if (pluginsOpen) { pluginsOpen = false; $el.querySelector('button').focus(); }">
             <button @click="pluginsOpen = !pluginsOpen"
                     class="navbar-link navbar-link--dropdown"
                     :class="{ 'navbar-link--active': pluginsOpen || {% if pluginNavMenu.Active %}true{% else %}false{% endif %} }"
                     :aria-expanded="pluginsOpen.toString()"
-                    aria-haspopup="true">
+                    aria-controls="plugins-nav-panel">
                 <span>Plugins</span>
                 {% if pluginUpdateCount and (not authEnabled or currentUser.IsAdmin) %}
                 <span class="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-amber-700 px-1.5 text-xs font-semibold text-white" data-testid="plugin-update-count">{{ pluginUpdateCount }}<span class="sr-only"> plugin update{{ pluginUpdateCount|pluralize }} available</span></span>
@@ -93,32 +96,52 @@
             </button>
             <div x-show="pluginsOpen"
                  x-cloak
-                 x-transition:enter="transition ease-out duration-150"
+                 id="plugins-nav-panel"
+                 x-transition:enter="transition ease-out duration-150 motion-reduce:transition-none"
                  x-transition:enter-start="opacity-0 -translate-y-1"
                  x-transition:enter-end="opacity-100 translate-y-0"
-                 x-transition:leave="transition ease-in duration-100"
+                 x-transition:leave="transition ease-in duration-100 motion-reduce:transition-none"
                  x-transition:leave-start="opacity-100 translate-y-0"
                  x-transition:leave-end="opacity-0 -translate-y-1"
-                 class="navbar-dropdown-menu">
+                 class="navbar-dropdown-menu navbar-dropdown-menu--scroll">
                 {% if not authEnabled or currentUser.IsAdmin %}
                 <a href="/plugins/manage"
-                   class="navbar-dropdown-item {% if '/plugins/manage' == currentPath %}navbar-dropdown-item--active{% endif %}"
+                   class="navbar-dropdown-item {% if '/plugins/manage' == path %}navbar-dropdown-item--active{% endif %}"
                    @click="pluginsOpen = false">
                     Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
                 </a>
-                {% if pluginNavMenu.Groups %}
                 <div class="navbar-dropdown-divider" role="separator"></div>
                 {% endif %}
-                {% endif %}
-                {% for group in pluginNavMenu.Groups %}
-                {% for entry in group.Entries %}
-                <a href="{{ entry.URL }}"
-                   class="navbar-dropdown-item {% if entry.URL == currentPath %}navbar-dropdown-item--active{% endif %}"
+                <div x-data="pluginNavFilter()">
+                    {% if pluginNavMenu.ShowFilter %}
+                    <div class="navbar-dropdown-filter">
+                        <label for="plugin-nav-filter" class="navbar-dropdown-heading">Filter plugin pages</label>
+                        <input type="search" id="plugin-nav-filter" autocomplete="off" class="navbar-dropdown-filter-input"
+                               x-model="query" @keydown.enter.prevent="focusFirst()">
+                        <p class="sr-only" aria-live="polite" x-text="announcement"></p>
+                    </div>
+                    {% endif %}
+                    {% for group in pluginNavMenu.Groups %}
+                    <div role="group" aria-labelledby="plugin-nav-{{ group.Name }}" x-show="groupVisible($el)">
+                        <span id="plugin-nav-{{ group.Name }}" class="navbar-dropdown-heading">{{ group.Label }}</span>
+                        <ul role="list">
+                            {% for entry in group.Entries %}
+                            <li data-filter-text="{{ entry.Title }} {{ group.Label }}" x-show="matches($el)"><a href="{{ entry.URL }}"
+                               class="navbar-dropdown-item {% if entry.URL == path %}navbar-dropdown-item--active{% endif %}"
+                               {% if entry.URL == path %}aria-current="page"{% endif %}
+                               @click="pluginsOpen = false">{{ entry.Title }}</a></li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="navbar-dropdown-divider" role="separator"></div>
+                <a href="/plugins"
+                   class="navbar-dropdown-item {% if path == '/plugins' %}navbar-dropdown-item--active{% endif %}"
+                   {% if path == '/plugins' %}aria-current="page"{% endif %}
                    @click="pluginsOpen = false">
-                    {{ entry.Title }}
+                    All plugin pages
                 </a>
-                {% endfor %}
-                {% endfor %}
             </div>
         </div>
         {% endif %}
@@ -202,20 +225,40 @@
             <span class="navbar-mobile-label">Plugins</span>
             {% if not authEnabled or currentUser.IsAdmin %}
             <a href="/plugins/manage"
-               class="navbar-mobile-link {% if '/plugins/manage' == currentPath %}navbar-mobile-link--active{% endif %}"
+               class="navbar-mobile-link {% if '/plugins/manage' == path %}navbar-mobile-link--active{% endif %}"
                @click="mobileOpen = false">
                 Manage Plugins{% if pluginUpdateCount %} <span class="text-xs font-semibold text-amber-800">({{ pluginUpdateCount }} update{{ pluginUpdateCount|pluralize }})</span>{% endif %}
             </a>
             {% endif %}
-            {% for group in pluginNavMenu.Groups %}
-            {% for entry in group.Entries %}
-            <a href="{{ entry.URL }}"
-               class="navbar-mobile-link {% if entry.URL == currentPath %}navbar-mobile-link--active{% endif %}"
+            <div x-data="pluginNavFilter()">
+                {% if pluginNavMenu.ShowFilter %}
+                <div class="navbar-dropdown-filter">
+                    <label for="plugin-nav-filter-mobile" class="navbar-dropdown-heading">Filter plugin pages</label>
+                    <input type="search" id="plugin-nav-filter-mobile" autocomplete="off" class="navbar-dropdown-filter-input"
+                           x-model="query" @keydown.enter.prevent="focusFirst()">
+                    <p class="sr-only" aria-live="polite" x-text="announcement"></p>
+                </div>
+                {% endif %}
+                {% for group in pluginNavMenu.Groups %}
+                <div role="group" aria-labelledby="plugin-nav-{{ group.Name }}-mobile" x-show="groupVisible($el)">
+                    <span id="plugin-nav-{{ group.Name }}-mobile" class="navbar-dropdown-heading">{{ group.Label }}</span>
+                    <ul role="list">
+                        {% for entry in group.Entries %}
+                        <li data-filter-text="{{ entry.Title }} {{ group.Label }}" x-show="matches($el)"><a href="{{ entry.URL }}"
+                           class="navbar-mobile-link {% if entry.URL == path %}navbar-mobile-link--active{% endif %}"
+                           {% if entry.URL == path %}aria-current="page"{% endif %}
+                           @click="mobileOpen = false">{{ entry.Title }}</a></li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endfor %}
+            </div>
+            <a href="/plugins"
+               class="navbar-mobile-link {% if path == '/plugins' %}navbar-mobile-link--active{% endif %}"
+               {% if path == '/plugins' %}aria-current="page"{% endif %}
                @click="mobileOpen = false">
-                {{ entry.Title }}
+                All plugin pages
             </a>
-            {% endfor %}
-            {% endfor %}
         </div>
         {% endif %}
     </div>
