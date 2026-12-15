@@ -314,6 +314,25 @@ test.describe('the code editor', () => {
   });
 });
 
+test.describe('sharing from the sidebar', () => {
+  test('unsharing and sharing in the sidebar update the Exposure panel without a reload', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    await openNote(page, app);
+    await expect(panel(page).getByTestId('app-status')).toContainText('Shared publicly at');
+    const loads: string[] = [];
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) loads.push(f.url()); });
+
+    await page.getByRole('button', { name: 'Unshare' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
+    await expect(panel(page).getByTestId('app-status')).toContainText('Not shared: only people who can edit this note can use it.');
+    expect((await viewOf(appServer, app)).shared).toBe(false);
+
+    await page.getByRole('button', { name: 'Share Note' }).click();
+    await expect(panel(page).getByTestId('app-status')).toContainText('Shared publicly at');
+    expect(loads).toHaveLength(0);
+  });
+});
+
 test.describe('the grants editor', () => {
   test('Review changes names what saving does, including the grants it takes offline, before anything is saved', async ({ page, appServer }) => {
     const app = await liveApp(appServer);

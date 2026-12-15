@@ -718,7 +718,13 @@ export function blockApp(blockSource, cfg) {
         },
 
         announceShare(token) {
-            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token } }));
+            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token, from: 'panel' } }));
+        },
+
+        /** The sidebar's Share and Unshare say so with the same event; this panel's own already reloaded. */
+        async shareChangedElsewhere(event) {
+            if (!this.view || (event.detail && event.detail.from === 'panel')) return;
+            await this.reload();
         },
 
         async copyLink() {
