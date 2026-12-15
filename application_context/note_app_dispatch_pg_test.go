@@ -82,3 +82,7 @@ func TestNoteAppPrivatePG_NarrowingRegeneratesEntryDescriptions(t *testing.T) {
 func TestNoteAppDispatchPG_UpdateRenamesTheNote(t *testing.T) {
 	runNoteAppUpdateRenamesTheNote(t, newNoteAppPGContext)
 }
+
+func TestNoteAppDispatchPG_UpdateRacingDelete(t *testing.T) {
+	runNoteAppUpdateRacingDelete(t, newNoteAppPGContext)
+}

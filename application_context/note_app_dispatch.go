@@ -445,6 +445,9 @@ func (a appActor) update(snap *appSnapshot, gp appGateParams, in NoteAppCallInpu
 	}
 	updated, err := a.ctx.CreateOrUpdateNote(editor)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return NoteAppCallResult{}, errAppEntryNotFound() // deleted since it was read
+		}
 		return NoteAppCallResult{}, noteAppWriteError(err)
 	}
 	a.logWrite(models.LogActionUpdate, updated, in, g, "Updated entry through a note app")

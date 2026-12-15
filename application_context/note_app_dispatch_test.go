@@ -887,6 +887,29 @@ func runNoteAppSearchableDescription(t *testing.T, newCtx naNewCtx) {
 	require.Contains(t, stored.Description, "two")
 }
 
+// The owner deleting the entry note between the update's read and its write is
+// the entry no longer existing: not_found, as for any other missing entry, not
+// an unavailable error.
+func runNoteAppUpdateRacingDelete(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "rsvps", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	id, e := f.create("a", map[string]any{"name": "A"})
+	require.Nil(t, e)
+	var entry models.Note
+	require.NoError(t, ctx.db.Where("owner_id = ?", group.ID).First(&entry).Error)
+
+	var once sync.Once
+	noteAppTestHook = func(p string) {
+		if p == "update:before-write" {
+			once.Do(func() { require.NoError(t, ctx.DeleteNote(entry.ID)) })
+		}
+	}
+	t.Cleanup(func() { noteAppTestHook = nil })
+	_, e = f.call("rsvp", "update", "a", map[string]any{"id": id, "fields": map[string]any{"name": "B"}})
+	requireNACode(t, e, NoteAppNotFound)
+}
+
 // ---- SQLite entry points ----------------------------------------------------
 
 func TestNoteAppDispatch_EntryLifecycle(t *testing.T) {
@@ -1033,4 +1056,8 @@ func runNoteAppUpdateRenamesTheNote(t *testing.T, newCtx naNewCtx) {
 
 func TestNoteAppDispatch_UpdateRenamesTheNote(t *testing.T) {
 	runNoteAppUpdateRenamesTheNote(t, newNoteAppWALContext)
+}
+
+func TestNoteAppDispatch_UpdateRacingDelete(t *testing.T) {
+	runNoteAppUpdateRacingDelete(t, newNoteAppWALContext)
 }
