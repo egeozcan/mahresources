@@ -578,6 +578,25 @@ func TestValidateAppGrants_QueryCannotProjectAPrivateFieldOfACollection(t *testi
 		assert.EqualValues(t, 42, env.lastElse.scope)
 		assert.False(t, env.lastElse.everything)
 	})
+	t.Run("a static ORDER BY on a private key leaks the ranking", func(t *testing.T) {
+		sorted := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			cfg(g)["mrql"] = `type = note AND name ~ $q ORDER BY meta.email DESC`
+		})
+		_, errs := validateGrants(t, newFakeAppEnv(), grantsJSON(rsvpCollection, sorted))
+		requireError(t, errs, "grants[1].config.mrql", "meta.email is private in 'Party RSVPs'")
+		fine := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			cfg(g)["mrql"] = `type = note AND name ~ $q ORDER BY meta.going DESC`
+		})
+		_, errs = validateGrants(t, newFakeAppEnv(), grantsJSON(rsvpCollection, fine))
+		assert.Empty(t, errs)
+		env := newFakeAppEnv()
+		env.privateElse = []AppPrivateField{{Grant: "Other RSVPs", Field: "phone"}}
+		elsewhere := mutateGrant(t, openTasksQuery, func(g map[string]any) {
+			cfg(g)["mrql"] = `type = note AND name ~ $q ORDER BY meta.phone`
+		})
+		_, errs = validateGrants(t, env, grantsJSON(elsewhere))
+		requireError(t, errs, "grants[0].config.mrql", "meta.phone is private in 'Other RSVPs'")
+	})
 	t.Run("everything checks every collection", func(t *testing.T) {
 		env := newFakeAppEnv()
 		env.privateElse = []AppPrivateField{{Grant: "Elsewhere", Field: "ssn"}}
@@ -590,6 +609,11 @@ func TestValidateAppGrants_QueryCannotProjectAPrivateFieldOfACollection(t *testi
 		requireError(t, errs, "grants[0].config.fields[2]", "meta.ssn is private in 'Elsewhere'")
 		assert.True(t, env.lastElse.everything)
 	})
+}
+
+func TestAppQueryPrivateConflictsIncludeOrderBy(t *testing.T) {
+	q := &AppQueryConfig{MRQL: `type = note ORDER BY meta.email DESC`, Fields: []string{"name"}}
+	assert.Equal(t, []string{"email"}, appQueryPrivateConflicts(q, map[string]bool{"email": true}))
 }
 
 func TestAppQueryProjectsMeta(t *testing.T) {

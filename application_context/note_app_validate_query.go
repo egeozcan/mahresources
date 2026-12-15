@@ -506,7 +506,8 @@ func checkQueriesAgainstPrivateFields(env AppGrantEnv, v AppGrantValidation, gra
 				hasMeta = true
 			}
 		}
-		if !hasMeta {
+		orderKeys := appQueryOrderMetaKeys(g.Query)
+		if !hasMeta && len(orderKeys) == 0 {
 			continue
 		}
 		reachable := inSave
@@ -524,6 +525,14 @@ func checkQueriesAgainstPrivateFields(env AppGrantEnv, v AppGrantValidation, gra
 			for _, p := range reachable {
 				if p.Field == key {
 					errs.add(fmt.Sprintf("grants[%d].config.fields[%d]", i, j), "meta.%s is private in '%s'", key, p.Grant)
+					break
+				}
+			}
+		}
+		for _, key := range orderKeys {
+			for _, p := range reachable {
+				if p.Field == key {
+					errs.add(fmt.Sprintf("grants[%d].config.mrql", i), "ORDER BY meta.%s would reveal the order of a private value: meta.%s is private in '%s'", key, key, p.Grant)
 					break
 				}
 			}

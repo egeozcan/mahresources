@@ -49,8 +49,31 @@ func appQueryParamMetaKeys(q *AppQueryConfig) []string {
 	return keys
 }
 
-// appQueryPrivateConflicts lists the meta keys the query projects, or compares
-// against a $param, that are in private. Sorted, each key once.
+// appQueryOrderMetaKeys returns the meta keys a query sorts by. A fixed sort on a
+// private key shows the ranking of its values even with the key dropped from
+// every row. A query that does not parse yields none.
+func appQueryOrderMetaKeys(q *AppQueryConfig) []string {
+	parsed, err := mrql.Parse(q.MRQL)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, ob := range parsed.OrderBy {
+		if ob.Field == nil {
+			continue
+		}
+		if k := appMetaKey(ob.Field.Name()); k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// appQueryPrivateConflicts lists the meta keys the query projects, sorts by, or
+// compares against a $param, that are in private. Sorted, each key once.
 func appQueryPrivateConflicts(q *AppQueryConfig, private map[string]bool) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -64,6 +87,9 @@ func appQueryPrivateConflicts(q *AppQueryConfig, private map[string]bool) []stri
 		add(appMetaKey(f))
 	}
 	for _, k := range appQueryParamMetaKeys(q) {
+		add(k)
+	}
+	for _, k := range appQueryOrderMetaKeys(q) {
 		add(k)
 	}
 	sort.Strings(out)
