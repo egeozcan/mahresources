@@ -30,6 +30,7 @@ type confirmMessageHook func(ctx context.Context, c *caller, op *Operation, args
 // last app block of a shared note.
 var confirmMessageHooks = map[string]confirmMessageHook{
 	"enableNoteAppGrants": enableNoteAppGrantsMessage,
+	"putNoteAppGrants":    putNoteAppGrantsMessage,
 	"resumeNoteApp":       resumeNoteAppMessage,
 	"rotateNoteShare":     rotateNoteShareMessage,
 	"shareNote":           shareNoteMessage,
@@ -699,6 +700,58 @@ func assembleMessage(head, detail []string) string {
 		msg = msg[:cut] + "..."
 	}
 	return msg
+}
+
+// ---- putNoteAppGrants (stripPrivateFields) ---------------------------------
+
+// putNoteAppGrantsMessage is the confirmation of a grants save that strips
+// private fields from entry notes. The counts come from the same save run as a
+// dry run, as the caller, so they are what the confirmed call will remove.
+func putNoteAppGrantsMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	dry := make(map[string]any, len(args)+1)
+	for k, v := range args {
+		dry[k] = v
+	}
+	dry["dryRun"] = true
+	resp, err := dispatch(c.h.opts.Dispatch, c.readOnly(), op, dry, 4<<20)
+	if err != nil {
+		return "", err
+	}
+	if resp.Truncated {
+		return "", fmt.Errorf("%s returned too much to describe in a confirmation", op.ID)
+	}
+	if resp.Status >= 300 {
+		return "", fmt.Errorf("%d %s", resp.Status, errorText(resp))
+	}
+	var out struct {
+		Strips []struct {
+			Grant   string   `json:"grant"`
+			Keys    []string `json:"keys"`
+			Entries int64    `json:"entries"`
+		} `json:"strips"`
+	}
+	if err := json.Unmarshal(resp.Body, &out); err != nil {
+		return "", fmt.Errorf("could not read the preview of this save: %w", err)
+	}
+	if len(out.Strips) == 0 {
+		return "stripPrivateFields is set, but no entry holds a private field this save would remove, so nothing is stripped. The grants are saved as described.\n\n" + c.preview(op, args), nil
+	}
+	var total int64
+	lines := make([]string, 0, len(out.Strips))
+	for _, s := range out.Strips {
+		total += s.Entries
+		keys := make([]string, len(s.Keys))
+		for i, k := range s.Keys {
+			keys[i] = clipRunes(oneLineText(k), 60)
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %s removed from %d %s", clipRunes(oneLineText(s.Grant), 60), strings.Join(keys, ", "), s.Entries, plural(int(s.Entries), "entry", "entries")))
+	}
+	head := []string{
+		fmt.Sprintf("This save permanently removes private fields from %d %s in %d %s. This cannot be undone: the values visitors typed are deleted from the entry notes (the notes and their other fields stay).",
+			total, plural(int(total), "entry note", "entry notes"), len(out.Strips), plural(len(out.Strips), "grant", "grants")),
+	}
+	head = append(head, lines...)
+	return assembleMessage(head, nil) + "\n\n" + c.preview(op, args), nil
 }
 
 // ---- resumeNoteApp ---------------------------------------------------------

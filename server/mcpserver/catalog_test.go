@@ -189,7 +189,7 @@ func TestFormValueFieldsAreQueryParameters(t *testing.T) {
 // operation must be a real, destructive one.
 func TestConfirmHooksAreOnDestructiveOperations(t *testing.T) {
 	c := buildCatalog(t)
-	want := "bulkDeleteNotes,deleteBlock,deleteBlockPost,deleteNote,enableNoteAppGrants,resumeNoteApp,rotateNoteShare,shareNote,unshareNote"
+	want := "bulkDeleteNotes,deleteBlock,deleteBlockPost,deleteNote,enableNoteAppGrants,putNoteAppGrants,resumeNoteApp,rotateNoteShare,shareNote,unshareNote"
 	if got := strings.Join(mcpserver.ConfirmHookOperationIDs(), ","); got != want {
 		t.Fatalf("hooks = %s, want %s", got, want)
 	}
@@ -199,8 +199,35 @@ func TestConfirmHooksAreOnDestructiveOperations(t *testing.T) {
 			t.Errorf("%s is not in the catalog", id)
 			continue
 		}
-		if op.Safety != mcpserver.Destructive {
+		// putNoteAppGrants is destructive only with stripPrivateFields (see
+		// effectiveSafety), so its hook is checked against those arguments.
+		args := map[string]any{}
+		if id == "putNoteAppGrants" {
+			args["stripPrivateFields"] = true
+		}
+		if mcpserver.EffectiveSafety(op, args) != mcpserver.Destructive {
 			t.Errorf("%s has a confirmation hook but its class is %v", id, op.Safety)
+		}
+	}
+}
+
+// A dry run strips nothing, so it never needs a confirmation; a real save that
+// strips private fields always does.
+func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStrips(t *testing.T) {
+	c := buildCatalog(t)
+	op, _ := c.Get("putNoteAppGrants")
+	for _, tc := range []struct {
+		args map[string]any
+		want mcpserver.Safety
+	}{
+		{map[string]any{}, mcpserver.Mutating},
+		{map[string]any{"stripPrivateFields": false}, mcpserver.Mutating},
+		{map[string]any{"stripPrivateFields": true}, mcpserver.Destructive},
+		{map[string]any{"stripPrivateFields": true, "dryRun": false}, mcpserver.Destructive},
+		{map[string]any{"stripPrivateFields": true, "dryRun": true}, mcpserver.Mutating},
+	} {
+		if got := mcpserver.EffectiveSafety(op, tc.args); got != tc.want {
+			t.Errorf("%v: class %v, want %v", tc.args, got, tc.want)
 		}
 	}
 }

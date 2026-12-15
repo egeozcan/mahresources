@@ -70,3 +70,6 @@ func NamedToolOperation(name string) (string, bool) {
 	}
 	return "", false
 }
+
+// EffectiveSafety is the class a call's arguments give op.
+func EffectiveSafety(op *Operation, args map[string]any) Safety { return effectiveSafety(op, args) }

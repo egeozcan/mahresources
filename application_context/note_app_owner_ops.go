@@ -57,6 +57,17 @@ type PutNoteAppGrantsResult struct {
 	// DemotedElsewhere names enabled query grants in other blocks that this save
 	// moved to pending: they project a field that is now private.
 	DemotedElsewhere []string `json:"demotedElsewhere,omitempty"`
+	// Strips lists, per grant, the private keys this save removes from entry
+	// notes and how many entries lose them. With DryRun it is what a save with
+	// stripPrivateFields would do; it is empty when nothing is stripped.
+	Strips []NoteAppStripResult `json:"strips,omitempty"`
+}
+
+// NoteAppStripResult is one grant's share of a stripPrivateFields save.
+type NoteAppStripResult struct {
+	Grant   string   `json:"grant"`
+	Keys    []string `json:"keys"`
+	Entries int64    `json:"entries"`
 }
 
 func (ctx *MahresourcesContext) noteAppSubtreeFunc() AppSubtreeFunc {
@@ -141,6 +152,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 			keys    []string
 		}
 		var strips []stripJob
+		var stripped []NoteAppStripResult
 		var stripNames, stripKeys []string
 		var stripEntries int64
 		for _, g := range stored {
@@ -171,6 +183,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 				continue
 			}
 			strips = append(strips, stripJob{grantID: g.Row.ID, keys: lost})
+			stripped = append(stripped, NoteAppStripResult{Grant: g.Row.Name, Keys: append([]string(nil), lost...), Entries: n})
 			stripNames = append(stripNames, g.Row.Name)
 			stripKeys = append(stripKeys, lost...)
 			stripEntries += n
@@ -196,7 +209,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		}
 		decisions := make([]decision, 0, len(grants))
 		kept := map[string]bool{}
-		res := &PutNoteAppGrantsResult{DryRun: in.DryRun, Grants: []NoteAppGrantResult{}, Removed: []string{}, TakenOffline: []string{}}
+		res := &PutNoteAppGrantsResult{DryRun: in.DryRun, Grants: []NoteAppGrantResult{}, Removed: []string{}, TakenOffline: []string{}, Strips: stripped}
 		for _, g := range grants {
 			kept[g.Name] = true
 			d := decision{grant: g}
