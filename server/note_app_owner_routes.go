@@ -527,11 +527,16 @@ func handleNoteAppOwnerFrame(ctx *application_context.MahresourcesContext, w htt
 		writeOwnerError(w, e)
 		return
 	}
+	// The draft and the live frame sit on one page, so their landmark names differ.
+	label := app.Label
+	if mode == "draft" {
+		label = "Draft of " + app.Label
+	}
 	var doc string
 	if !app.Published {
-		doc = noteAppFixedPage(app.Title, "This app hasn't been published yet.")
+		doc = noteAppFixedPage(label, "This app hasn't been published yet.")
 	} else {
-		doc = noteAppFrameDocument(app.Title, app.Title, app.Lang, app.HTML, true)
+		doc = noteAppFrameDocument(app.Title, label, app.Lang, app.HTML, true)
 	}
 	setNoteAppFrameHeaders(w.Header(), "")
 	w.Header().Set("Cache-Control", "private, no-store")

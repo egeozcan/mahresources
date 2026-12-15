@@ -147,6 +147,22 @@ export function blockApp(blockSource, cfg) {
 
         get block() { return typeof blockSource === 'function' ? blockSource() : blockSource; },
         get blockId() { return this.block.id; },
+        /**
+         * The name this app's landmarks and frames go by: its title, and "Title (2)" for
+         * the second app of the note with that title, as on the share page. Axe's
+         * landmark-unique and frame-title-unique rules need names that differ.
+         */
+        get appLabel() {
+            const titleOf = (b) => (b.content && b.content.title) || 'App';
+            const title = this.view ? this.view.title : titleOf(this.block);
+            const apps = this.cfg.appBlocks ? this.cfg.appBlocks() : [];
+            let n = 1;
+            for (const b of apps) {
+                if (b.id === this.blockId) break;
+                if (titleOf(b) === title) n++;
+            }
+            return n > 1 ? title + ' (' + n + ')' : title;
+        },
         get frameBase() { return '/v1/note/app/frame?blockId=' + this.blockId; },
         get editing() { return !!this.cfg.isEditing && !!this.cfg.isEditing(); },
         get hasPublished() { return !!(this.view && this.view.publishedContentHash); },
@@ -319,9 +335,12 @@ export function blockApp(blockSource, cfg) {
             }));
             const key = hash + JSON.stringify(list);
             if (key === this._lastCheckKey) return;
-            this._lastCheckKey = key;
             const r = await send('POST', '/v1/note/app/check', { blockId: this.blockId, contentHash: hash, findings: list });
-            if (r.ok) await this.reload();
+            // Only a stored report counts as sent: after a failure the next run reports again.
+            if (r.ok) {
+                this._lastCheckKey = key;
+                await this.reload();
+            }
         },
 
         ruleText(rule) { return RULE_TEXT[rule] || rule; },
@@ -748,12 +767,18 @@ export function blockApp(blockSource, cfg) {
             await saved();
         },
 
-        async makeFieldPrivate(g, name) {
-            await this.saveGrants((grants) => {
+        async makeFieldPrivate(g, name, box) {
+            const ok = await this.saveGrants((grants) => {
                 const f = grants.find((x) => x.name === g.name).config.fields.find((x) => x.name === name);
                 f.private = true;
                 f.searchable = false;
             }, '\'' + name + '\' is now write-only: visitors never see it.');
+            // The checkbox shows what is saved, not what was clicked: a failed save puts it back.
+            if (!ok && box) {
+                const now = this.view && this.view.grants.find((x) => x.name === g.name);
+                const field = now && (now.config.fields || []).find((x) => typeof x !== 'string' && x.name === name);
+                box.checked = !!(field && field.private);
+            }
         },
 
         async removeField(g, name) {
@@ -964,12 +989,17 @@ export function blockApp(blockSource, cfg) {
         },
 
         announceShare(token) {
-            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token, from: 'panel' } }));
+            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token, from: 'panel', blockId: this.blockId } }));
         },
 
-        /** The sidebar's Share and Unshare say so with the same event; this panel's own already reloaded. */
+        /**
+         * The sidebar's Share and Unshare say so with the same event, and so does every
+         * panel. A panel has already reloaded for its own announcement, so it skips that
+         * one; the other apps on the note have not.
+         */
         async shareChangedElsewhere(event) {
-            if (!this.view || (event.detail && event.detail.from === 'panel')) return;
+            const d = event.detail || {};
+            if (!this.view || (d.from === 'panel' && d.blockId === this.blockId)) return;
             await this.reload();
         },
 
@@ -1148,8 +1178,14 @@ export function blockApp(blockSource, cfg) {
             return v.grants.filter((g) => g.state === 'enabled' && g.approvedForPublished && !this.approve.selected[g.name]);
         },
 
+        /** True while the Also share tick will make the note public with this approval. */
+        get sharesOnApprove() {
+            return !!this.view && !this.view.shared && this.approve.share;
+        },
+
         get approveConfirmLabel() {
-            return this.selectedGrants.length ? 'Approve' : 'Publish code only';
+            const label = this.selectedGrants.length ? 'Approve' : 'Publish code only';
+            return this.sharesOnApprove ? label + ' and share' : label;
         },
 
         get approveBlockedBy() {

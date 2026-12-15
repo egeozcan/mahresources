@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1014,12 +1015,55 @@ func removedGrantResults(stored []StoredAppGrant, kept map[string]bool) []NoteAp
 // in published or draft form. Published never falls back to the draft.
 type OwnerFrameApp struct {
 	Title, Lang, HTML, ContentHash string
+	// Label is Title made unique among the note's apps ("Title (2)"), like the
+	// share page's, so two frames on the owner's page never share a landmark name.
+	Label string
 	// Published is false when mode is published and nothing was published.
 	Published bool
 }
 
 // OwnerFrame resolves the frame the caller may open.
 func (ctx *MahresourcesContext) OwnerFrame(blockID uint, mode string) (*OwnerFrameApp, *NoteAppOwnerError) {
+	frame, e := ctx.ownerFrame(blockID, mode)
+	if e != nil {
+		return nil, e
+	}
+	block, _ := ctx.noteAppOwnerBlock(blockID)
+	frame.Label = ctx.noteAppOwnerLabel(block)
+	return frame, nil
+}
+
+// noteAppOwnerLabel is the draft title of the block, with " (n)" when n-1 apps
+// before it on the note have the same title. The panel computes the same name
+// for its landmarks and frame titles.
+func (ctx *MahresourcesContext) noteAppOwnerLabel(block *models.NoteBlock) string {
+	var blocks []models.NoteBlock
+	if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Select("id, note_id, type, position, content").
+		Where("note_id = ? AND type = ?", block.NoteID, "app").Order("position ASC, id ASC").Find(&blocks).Error; err != nil {
+		blocks = []models.NoteBlock{*block}
+	}
+	titleOf := func(b *models.NoteBlock) string {
+		if c, err := noteAppContentFromBlock(b); err == nil && c.Title != "" {
+			return c.Title
+		}
+		return "App"
+	}
+	title, n := titleOf(block), 1
+	for i := range blocks {
+		if blocks[i].ID == block.ID {
+			break
+		}
+		if titleOf(&blocks[i]) == title {
+			n++
+		}
+	}
+	if n > 1 {
+		return title + " (" + strconv.Itoa(n) + ")"
+	}
+	return title
+}
+
+func (ctx *MahresourcesContext) ownerFrame(blockID uint, mode string) (*OwnerFrameApp, *NoteAppOwnerError) {
 	block, e := ctx.noteAppOwnerBlock(blockID)
 	if e != nil {
 		return nil, e

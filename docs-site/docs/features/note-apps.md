@@ -141,7 +141,7 @@ A person approves on the note page, in the Approve dialog, or through an MCP con
 - the code's lint warnings;
 - what the share page will show (the note name and its apps);
 - for query grants, the first 5 rows a visitor would get, run as you;
-- an "Also share this note publicly at a link" box.
+- an "Also share this note publicly at a link" box. While it is ticked, the confirm button reads "Approve and share" (or "Publish code only and share" when no grant is selected) and a sentence beside it says the note becomes public.
 
 Approving does three things in one transaction: it copies the draft to the **published** code, enables the named grants pinned to that exact code, and optionally shares the note.
 

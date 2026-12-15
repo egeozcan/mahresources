@@ -7,6 +7,7 @@
         shareUrlConfigured: {% if shareUrlConfigured %}true{% else %}false{% endif %},
         assetVersion: '{{ assetVersion|escapejs }}',
         isFirstApp: () => (blocks.find(b => b.type === 'app') || {}).id === block.id,
+        appBlocks: () => blocks.filter(b => b.type === 'app'),
         isEditing: () => editMode
     })" @note-share-changed.window="shareChangedElsewhere($event)" class="note-app-block space-y-4" data-testid="note-app-block" role="group" :aria-labelledby="'note-app-title-' + block.id">
     <h3 :id="'note-app-title-' + block.id" class="text-lg font-semibold font-mono text-stone-900" x-text="view ? view.title : ((block.content || {}).title || 'App')"></h3>
@@ -30,13 +31,13 @@
 
             {# Published preview: the published code against live grants, as visitors run it. #}
             <template x-if="hasPublished && liveShown">
-                <section data-note-app data-app-state="live" x-init="attachPreview($el, 'published')" aria-label="Live preview" class="space-y-1">
+                <section data-note-app data-app-state="live" x-init="attachPreview($el, 'published')" :aria-label="'Live preview of ' + appLabel" class="space-y-1">
                     <p class="text-xs text-stone-700">Live preview: writes are real.<span x-show="view.approvingTakesOverShare"> Previewing with your rights; visitors use <span x-text="view.sharerName"></span>'s.</span></p>
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
                     <button type="button" data-app-reload hidden class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Reload app</button>
-                    <iframe :title="'Live preview of ' + view.title" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white"
+                    <iframe :title="'Live preview of ' + appLabel" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white"
                             :data-src="frameBase + '&mode=published'" :data-block-id="block.id" data-preview-mode="published" height="320"></iframe>
-                    <div role="region" :aria-label="'Messages from ' + view.title">
+                    <div role="region" :aria-label="'Messages from ' + appLabel">
                         <p class="sr-only" role="status" data-app-live></p>
                         <p class="sr-only" role="alert" data-app-alert></p>
                         <div data-app-toast hidden class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-xl flex flex-wrap items-center justify-between gap-3 bg-white text-stone-900 border-2 border-amber-700 rounded-lg shadow-lg px-4 py-3">
@@ -49,7 +50,7 @@
 
             {# Draft preview: sample data only, inert until the owner chooses to interact. #}
             <template x-if="draftLoaded">
-                <section x-show="draftOpen" :id="'note-app-draft-' + block.id" data-note-app data-app-state="live" x-init="attachPreview($el, 'draft')" aria-label="Draft preview" class="space-y-1 border border-dashed border-stone-400 rounded p-2" data-testid="app-draft-preview">
+                <section x-show="draftOpen" :id="'note-app-draft-' + block.id" data-note-app data-app-state="live" x-init="attachPreview($el, 'draft')" :aria-label="'Draft preview of ' + appLabel" class="space-y-1 border border-dashed border-stone-400 rounded p-2" data-testid="app-draft-preview">
                     <p class="text-sm font-semibold text-stone-900" x-show="!hasPublished">Not published yet: showing your draft with sample data</p>
                     <p class="text-xs text-stone-700" data-testid="app-draft-label">Draft with sample data. Not the live app; don't type real information here.</p>
                     <div class="flex flex-wrap gap-2">
@@ -59,9 +60,9 @@
                     </div>
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
                     <button type="button" data-app-reload hidden class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Reload app</button>
-                    <iframe :title="'Draft preview of ' + view.title" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white" :inert="!draftInteractive"
+                    <iframe :title="'Draft preview of ' + appLabel" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white" :inert="!draftInteractive"
                             :data-src="frameBase + '&mode=draft'" :data-block-id="block.id" data-preview-mode="draft" height="320"></iframe>
-                    <div role="region" :aria-label="'Messages from the draft of ' + view.title">
+                    <div role="region" :aria-label="'Messages from the draft of ' + appLabel">
                         <p class="sr-only" role="status" data-app-live></p>
                         <p class="sr-only" role="alert" data-app-alert></p>
                         <div data-app-toast hidden class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-xl flex flex-wrap items-center justify-between gap-3 bg-white text-stone-900 border-2 border-amber-700 rounded-lg shadow-lg px-4 py-3">
@@ -78,7 +79,7 @@
             {# ---- Edit mode: the code and the grants ---- #}
             <template x-if="editing">
                 <div class="space-y-4" data-testid="app-editors">
-                    <section :aria-labelledby="'note-app-code-heading-' + block.id" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
+                    <section :aria-label="'App code of ' + appLabel" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
                         <h3 :id="'note-app-code-heading-' + block.id" class="m-0 text-sm font-semibold font-mono text-stone-900">App code</h3>
                         <p class="text-xs text-stone-700 m-0">Saving changes the draft only. Visitors keep running the published version until you review and publish.</p>
                         <div>
@@ -118,7 +119,7 @@
                         </div>
                     </section>
 
-                    <section :aria-labelledby="'note-app-grants-heading-' + block.id" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
+                    <section :aria-label="'Grants (JSON) of ' + appLabel" class="border border-stone-300 rounded-lg p-3 space-y-2 bg-white">
                         <h3 :id="'note-app-grants-heading-' + block.id" class="m-0 text-sm font-semibold font-mono text-stone-900">Grants (JSON)</h3>
                         <p class="text-xs text-stone-700 m-0">What the app may read and write, as a list of {name, kind, label, config}. A new grant, or a change that gives visitors more, saves as pending and needs your approval. Narrowing keeps a grant's state. Adding <code>"searchable": true</code> to a field adds that answer to what global search finds; private fields can't be searchable.</p>
                         <div>
@@ -175,7 +176,7 @@
             </template>
 
             {# ---- The Exposure panel ---- #}
-            <section :aria-labelledby="'note-app-exposure-' + block.id" class="border border-stone-200 rounded-lg bg-stone-50" data-testid="app-exposure">
+            <section :aria-label="'Exposure of ' + appLabel" class="border border-stone-200 rounded-lg bg-stone-50" data-testid="app-exposure">
                 <h4 :id="'note-app-exposure-' + block.id" class="m-0">
                     <button type="button" @click="panelOpen = !panelOpen" :aria-expanded="panelOpen.toString()" :aria-controls="'note-app-exposure-body-' + block.id"
                             class="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-semibold font-mono text-stone-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-stone-600">
@@ -278,7 +279,7 @@
                                                         </template>
                                                         <template x-if="typeof f !== 'string'">
                                                             <label class="inline-flex items-center gap-1">
-                                                                <input type="checkbox" :checked="f.private" :disabled="f.private || busy" @change="makeFieldPrivate(g, f.name)" class="rounded border-stone-400">
+                                                                <input type="checkbox" :checked="f.private" :disabled="f.private || busy" @change="makeFieldPrivate(g, f.name, $el)" class="rounded border-stone-400">
                                                                 <span x-text="'Write-only: ' + f.name + ' (never shown to visitors)'"></span>
                                                             </label>
                                                         </template>
@@ -537,7 +538,8 @@
                             <p x-show="approveBlockedBy" class="text-xs text-stone-700" x-text="approveBlockedBy"></p>
                             </div>
                         </div>
-                        <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
+                        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
+                            <p x-show="sharesOnApprove" class="m-0 mr-auto text-sm font-medium text-amber-950" data-testid="app-approve-share-note">Approving also shares this note: it becomes public at a link, and anyone with the link can use the app.</p>
                             <button type="button" :disabled="approve.busy" @click="closeApprove()" data-testid="app-approve-cancel" class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Cancel</button>
                             <button type="button" x-show="approve.step === 'grants' && (approve.diffStats || approve.metaChanges.length)" @click="backToDiff()" data-testid="app-approve-back"
                                     class="py-2 px-4 border border-stone-300 text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-stone-500">Back to code changes</button>

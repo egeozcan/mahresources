@@ -606,3 +606,153 @@ test.describe('draft preview: where focus goes', () => {
     await expect(draft.locator('iframe')).toBeFocused();
   });
 });
+
+/** A second app block on the app's note, with its grant proposed and then approved without sharing. */
+async function addSecondApp(server: NoteAppServer, app: OwnerApp, title: string): Promise<OwnerApp> {
+  const group = await createEntriesGroup(server, 'Second party');
+  const block = await server.api.createBlock(app.noteId, 'app', 'b', { title, html: RSVP_HTML });
+  const res = await server.request.put('/v1/note/app/grants', {
+    data: { blockId: block.id, grants: [{ name: 'rsvps', kind: 'collection', label: 'Second RSVPs', config: rsvpConfig(group.ID) }], expectedVersions: {} },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  return { noteId: app.noteId, blockId: block.id, groupId: group.ID };
+}
+
+test.describe('two apps on one note', () => {
+  test('sharing in one panel updates the other panel', async ({ page, appServer }) => {
+    const first = await proposedApp(appServer);
+    const second = await addSecondApp(appServer, first, 'Second app');
+    await approveAll(appServer, first, false);
+    await approveAll(appServer, second, false);
+    await page.goto(`/note?id=${first.noteId}`);
+    const panels = page.getByTestId('app-exposure');
+    await expect(panels).toHaveCount(2);
+    await expect(panels.nth(1).getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+
+    await panels.nth(0).getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(panels.nth(0).getByRole('button', { name: 'Stop sharing' })).toBeVisible();
+    await expect(panels.nth(1).getByRole('button', { name: 'Stop sharing' })).toBeVisible();
+    await expect(panels.nth(1).getByTestId('app-status')).not.toContainText('Not shared');
+  });
+
+  test('a panel announcing a share reloads every other panel and not itself', async ({ page, appServer }) => {
+    const first = await proposedApp(appServer);
+    const second = await addSecondApp(appServer, first, 'Second app');
+    await approveAll(appServer, first, false);
+    await approveAll(appServer, second, false);
+    await page.goto(`/note?id=${first.noteId}`);
+    const panels = page.getByTestId('app-exposure');
+    await expect(panels).toHaveCount(2);
+    await expect(panels.nth(0).getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+    await expect(panels.nth(1).getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+
+    // The note is shared behind both panels, and the first announces it.
+    const shared = await appServer.request.post(`/v1/note/share?noteId=${first.noteId}`);
+    expect(shared.ok(), await shared.text()).toBe(true);
+    let reloads = 0;
+    await page.route('**/v1/note/app?blockId=*', async (route) => { reloads++; await route.continue(); });
+    await page.evaluate((blockId) => window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token: 't', from: 'panel', blockId } })), first.blockId);
+    await expect(panels.nth(1).getByRole('button', { name: 'Stop sharing' })).toBeVisible();
+    // Only the other panel read the app again.
+    expect(reloads).toBe(1);
+  });
+
+  test('every landmark of two apps with the same title has its own name, and axe agrees', async ({ page, appServer }) => {
+    const first = await proposedApp(appServer);
+    const second = await addSecondApp(appServer, first, 'RSVP');
+    await approveAll(appServer, first, false);
+    await approveAll(appServer, second, false);
+    await page.goto(`/note?id=${first.noteId}`);
+    await expect(page.getByTestId('app-exposure')).toHaveCount(2);
+    // Show both drafts, and open the editors, so every landmark of both apps is on the page.
+    await page.getByRole('button', { name: 'Show draft preview' }).first().click();
+    await page.getByRole('button', { name: 'Show draft preview' }).first().click();
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await expect(page.getByTestId('app-editors')).toHaveCount(2);
+    await expect(page.locator('iframe[title="Live preview of RSVP"]')).toHaveCount(1);
+    await expect(page.locator('iframe[title="Live preview of RSVP (2)"]')).toHaveCount(1);
+
+    const regions = await page.getByTestId('note-app-block').first().page().evaluate(() =>
+      Array.from(document.querySelectorAll('[data-testid="note-app-block"] section[aria-label], [data-testid="note-app-block"] [role="region"][aria-label]'))
+        .filter((e) => (e as HTMLElement).getClientRects().length > 0)
+        .map((e) => e.getAttribute('aria-label')));
+    expect(new Set(regions).size, regions.join(' | ')).toBe(regions.length);
+    for (const base of ['Live preview', 'Draft preview', 'Exposure', 'App code', 'Grants (JSON)']) {
+      expect(regions.filter((r) => r!.startsWith(base)).length, base + ': ' + regions.join(' | ')).toBe(2);
+    }
+
+    const results = await new AxeBuilder({ page }).withTags(WCAG_AA_TAGS).withRules(['landmark-unique']).analyze();
+    expect(results.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.html.slice(0, 140)).join(' | '))).toEqual([]);
+    expect(results.passes.some((r) => r.id === 'landmark-unique'), 'landmark-unique must have been evaluated').toBe(true);
+  });
+});
+
+test.describe('approve dialog: when it also shares', () => {
+  test('the button and a sentence say the note becomes public while Also share is ticked', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    await page.goto(view.approveUrl);
+    const dialog = page.getByRole('dialog', { name: 'Approve RSVP' });
+    await expect(dialog).toBeVisible();
+    await press(dialog.getByTestId('app-approve-continue'));
+    const confirm = dialog.getByTestId('app-approve-confirm');
+    const note = dialog.getByTestId('app-approve-share-note');
+    const tick = dialog.getByRole('checkbox', { name: /Also share this note publicly/ });
+
+    await expect(tick).toBeChecked();
+    await expect(confirm).toHaveText('Approve and share');
+    await expect(note).toBeVisible();
+    await expect(note).toContainText('becomes public');
+
+    await dialog.getByRole('button', { name: 'Clear' }).click();
+    await expect(confirm).toHaveText('Publish code only and share');
+
+    await tick.uncheck();
+    await expect(confirm).toHaveText('Publish code only');
+    await expect(note).toBeHidden();
+    await dialog.getByRole('button', { name: 'Approve all' }).click();
+    await expect(confirm).toHaveText('Approve');
+  });
+});
+
+test.describe('grants panel: a failed save leaves no false state', () => {
+  test('the Write-only box unticks again when the save fails', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app, false);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+    const box = row.getByRole('checkbox', { name: 'Write-only: going (never shown to visitors)' });
+    await page.route('**/v1/note/app/grants', async (route) => {
+      if (route.request().method() === 'PUT') await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal error"}' });
+      else await route.continue();
+    });
+    await box.check();
+    await expect(box).not.toBeChecked();
+    await expect(box).toBeEnabled();
+  });
+});
+
+test.describe('draft preview: a check that was not stored is reported again', () => {
+  test('a failed report does not stop the next identical one from being sent', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    const statuses: number[] = [];
+    await page.route('**/v1/note/app/check', async (route) => {
+      if (statuses.length === 0) {
+        statuses.push(500);
+        await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal error"}' });
+        return;
+      }
+      statuses.push(200);
+      await route.continue();
+    });
+    await openNote(page, app);
+    const draft = page.getByTestId('app-draft-preview');
+    await expect(draft.frameLocator('iframe').getByLabel('Your name')).toBeAttached();
+    await expect.poll(() => statuses.length).toBe(1);
+
+    await press(draft.getByTestId('app-run-draft'));
+    await expect.poll(() => statuses.length).toBe(2);
+    await expect.poll(async () => (await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json()).check).not.toBeNull();
+  });
+});

@@ -361,7 +361,8 @@ test.describe('the code editor', () => {
     await expect(dialog).toContainText('The app changed while you were reviewing it');
     await press(dialog.getByTestId('app-approve-continue'));
     await expect(box).not.toBeChecked();
-    await expect(dialog.getByTestId('app-approve-confirm')).toHaveText('Publish code only');
+    // The deep link ticks Also share, so the button says the note becomes public too.
+    await expect(dialog.getByTestId('app-approve-confirm')).toHaveText('Publish code only and share');
     expect((await viewOf(appServer, app)).grants[0].state).toBe('pending');
   });
 
