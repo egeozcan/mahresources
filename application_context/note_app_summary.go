@@ -381,7 +381,8 @@ func describeParam(p AppQueryParam) string {
 	return fmt.Sprintf("%s (%s)", oneLine(p.Name), strings.Join(parts, ", "))
 }
 
-// nameOf is "group “Party 2027”" or, when the name is unknown, "group 42".
+// nameOf is "note type “RSVP”" or, when the name is unknown, "note type 7".
+// Groups go through groupRef, which adds the id.
 func nameOf(names map[uint]string, id uint, kind string) string {
 	if n, ok := names[id]; ok && n != "" {
 		return kind + " “" + oneLine(n) + "”"
