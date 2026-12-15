@@ -180,7 +180,7 @@ func runNoteAppRemovingACollectionGrantProtectsItsPrivateKeys(t *testing.T, newC
 	row := f.grantRow("rsvp")
 	remove := func(strip bool) *NoteAppOwnerError {
 		_, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: f.block.ID, Grants: json.RawMessage(`[]`),
-			ExpectedVersions: map[string]uint{"rsvp": row.Version}, StripPrivateFields: strip})
+			ExpectedVersions: map[string]uint{"rsvp": row.Version}, StripPrivateFields: strip, DropEntries: true})
 		return oe
 	}
 	peek := func() map[string]any { return rowsOfQuery(t, dash.mustCall("peek", "query", "b", nil))[0] }
@@ -224,7 +224,12 @@ func runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing.T, newCtx 
 	require.Nil(t, e)
 	row = g.grantRow("rsvp")
 	_, oe = ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: g.block.ID, Grants: json.RawMessage(`[]`), ExpectedVersions: map[string]uint{"rsvp": row.Version}})
-	require.Nil(t, oe, "entries without private fields, nothing to protect")
+	require.NotNil(t, oe, "the entries would lose their link to the app")
+	require.Equal(t, "grant_has_entries", oe.Err)
+	require.EqualValues(t, 1, g.entryCount(), "the refusal removed nothing")
+	_, oe = ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: g.block.ID, Grants: json.RawMessage(`[]`), ExpectedVersions: map[string]uint{"rsvp": row.Version}, DropEntries: true})
+	require.Nil(t, oe, "entries without private fields need only dropEntries, not stripPrivateFields")
+	require.EqualValues(t, 0, g.entryCount())
 }
 
 func TestNoteAppPrivate_RemovingACollectionGrantProtectsItsPrivateKeys(t *testing.T) {

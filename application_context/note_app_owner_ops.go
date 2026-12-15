@@ -246,8 +246,8 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 				parts[i] = fmt.Sprintf("%s (%d)", d.Grant, d.Entries)
 			}
 			refusal = ownerErr(http.StatusConflict, "grant_has_entries",
-				fmt.Sprintf("saving would remove %s, which holds entries: %s. The entry notes stay, but they lose their link to the app: they no longer show in the owner's entries view, visitors can no longer edit their own, and they stop counting toward maxEntries. Send dropEntries true to remove the grants anyway, or keep them (renaming a grant is a removal)",
-					strings.Join(dropNames, ", "), strings.Join(parts, ", ")),
+				fmt.Sprintf("saving would remove grants that hold entries: %s. The entry notes stay, but they lose their link to the app: they no longer show in the owner's entries view, visitors can no longer edit their own, and they stop counting toward maxEntries. Send dropEntries true to remove the grants anyway, or keep them (renaming a grant is a removal)",
+					strings.Join(parts, ", ")),
 				"grants", dropNames, "entries", dropEntries)
 			return errNoteAppRefusal
 		}
