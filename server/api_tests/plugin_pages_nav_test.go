@@ -381,3 +381,37 @@ func TestPluginNavEscapesPluginStrings(t *testing.T) {
 		}
 	}
 }
+
+func writeContextOnlyPlugin(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, name), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lua := fmt.Sprintf(`
+plugin = { name = %q, version = "1.0", description = "context only", label = "Hidden Label" }
+
+function init()
+    mah.page("detail", function(ctx) return "<p>detail</p>" end, { title = "Detail", menu = false })
+end
+`, name)
+	if err := os.WriteFile(filepath.Join(root, name, "plugin.lua"), []byte(lua), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plugin with no index page, entries or docs has no home: the 404 says so
+// instead of naming an empty path.
+func TestPluginHomeNotFoundNamesTheMissingHome(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeContextOnlyPlugin, "ctxonly")
+	admin := roleBearer(t, tc, models.RoleAdmin)
+	code, body, _ := navGet(tc, "/plugins/ctxonly", admin, "text/html")
+	if code != http.StatusNotFound {
+		t.Fatalf("home = %d, want 404", code)
+	}
+	if strings.Contains(body, "There is no page") || !strings.Contains(body, "Hidden Label has no home page.") {
+		t.Fatalf("home 404 message is wrong: %s", regexp.MustCompile(`(?s)<div data-testid="plugin-not-found".*?</div>`).FindString(body))
+	}
+	if code, _, _ := navGet(tc, "/plugins/ctxonly/detail", admin, "text/html"); code != http.StatusOK {
+		t.Fatalf("the context page itself = %d, want 200", code)
+	}
+}

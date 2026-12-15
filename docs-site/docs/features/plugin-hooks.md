@@ -410,7 +410,7 @@ How the options combine:
 
 The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
 
-A plugin whose pages are all context pages and no `mah.menu` links has no section in the Plugins menu, which shows documentation only through a `mah.menu` link to `docs`. It has no entry in the `/plugins` directory unless it has generated documentation. Its home at `/plugins/<name>` answers 404 unless it has generated documentation or registers an `index` page. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
+A plugin whose pages are all context pages, and which has no `mah.menu` links, has no section in the Plugins menu. (Generated documentation alone does not give a plugin a section; a `mah.menu` link to `docs` does.) It has no entry in the `/plugins` directory unless it has generated documentation. Its home at `/plugins/<name>` answers 404 unless it has generated documentation or registers an `index` page. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
 
 ### Titles
 
@@ -466,7 +466,7 @@ The host renders the page's title as the h1, so the HTML a handler returns shoul
 
 ### Not found
 
-A path that is not a page of an enabled plugin returns HTTP 404 inside the normal page layout, with the h1 "Page not found". For a plugin that exists, the page names the missing path and lists the plugin's entries. For an unknown or disabled plugin it links to `/plugins`. A JSON request (an `Accept: application/json` header) gets the same status with `pluginError: "Page not found"` in the body. A page that vanishes while it is being rendered, because its plugin was disabled or reloaded at that moment, gets the same 404. An error raised by a page handler is different: it keeps HTTP 200 and shows a red "Plugin Error" box inside the layout.
+A path that is not a page of an enabled plugin returns HTTP 404 inside the normal page layout, with the h1 "Page not found". For a plugin that exists, the page names the missing path and lists the plugin's entries; at the home path of a plugin that has no home, it says the plugin has no home page. For an unknown or disabled plugin it links to `/plugins`. A JSON request (an `Accept: application/json` header) gets the same status with `pluginError: "Page not found"` in the body. A page that vanishes while it is being rendered, because its plugin was disabled or reloaded at that moment, gets the same 404. An error raised by a page handler is different: it keeps HTTP 200 and shows a red "Plugin Error" box inside the layout.
 
 ### Path Validation
 

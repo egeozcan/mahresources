@@ -3,7 +3,11 @@
     {% if pluginNotFound %}
     <div data-testid="plugin-not-found" class="bg-white rounded-md shadow p-4 mb-4">
         {% if pluginNotFound.KnownPlugin %}
+        {% if pluginNotFound.Path %}
         <p class="text-stone-700 mb-3">There is no page <span class="font-mono">{{ pluginNotFound.Path }}</span> in {{ pluginNotFound.Label }}.</p>
+        {% else %}
+        <p class="text-stone-700 mb-3">{{ pluginNotFound.Label }} has no home page.</p>
+        {% endif %}
         {% if pluginNotFound.Entries %}
         <ul class="list-disc pl-5 space-y-1">
             {% for entry in pluginNotFound.Entries %}
