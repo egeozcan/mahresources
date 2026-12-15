@@ -47,7 +47,7 @@ Each field has these keys:
 | `name` | all | `[a-zA-Z][a-zA-Z0-9_]{0,39}`, unique in the grant |
 | `type` | all | `string` (one line), `text` (multi-line), `number`, `boolean`, `enum`, `date` (`YYYY-MM-DD`) |
 | `required` | all | Default `false`. A create without it is refused. An update cannot blank it |
-| `private` | all | Default `false`. The visitor can write it, but never gets it back: not in `list`, not in the answer to `create` or `update`. You see it in the entries dialog |
+| `private` | all | Default `false`. The visitor can write it, but never gets it back: not in `list`, not in the answer to `create` or `update`. `mah.info()` still lists the field by name with `private: true`, so the app knows the input exists, but never a value. You see it in the entries dialog |
 | `searchable` | non-private | Default `false`. Adds the value to what global search finds ([Entries and search](#entries-and-search)) |
 | `maxLength` | `string`, `text` | `string`: at most 500, default 200. `text`: at most 5000, default 2000 |
 | `min`, `max`, `integer` | `number` | Optional bounds, and whole numbers only |

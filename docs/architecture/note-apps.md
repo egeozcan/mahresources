@@ -148,7 +148,7 @@ Owner bodies, grant objects, call bodies and field payloads are decoded with `de
 
 ### 14. Private fields never reach a visitor
 
-A `private` field is writable but never returned: not by `list`, nor in the answer to `create` or `update` (`appEntryView` skips them). `info` lists the field's name with `private: true` and never a value. A private field cannot be `searchable` (so it never reaches the generated description, which query grants can project). A query grant that projects `meta.<k>` is refused when `k` is private in a collection grant it could reach, at save, when a collection grant makes a field private (the conflicting query grant goes pending), and at call time (`TestNoteAppDispatch_PrivateFieldAfterMove`: a group moved into a query's scope after both were approved).
+A `private` field is writable but never returned: not by `list`, nor in the answer to `create` or `update` (`appEntryView` skips them). `info` does list a private field, by name and with `private: true`, because the app needs to know the input exists; it never carries a value. A private field cannot be `searchable` (so it never reaches the generated description, which query grants can project). A query grant that projects `meta.<k>` is refused when `k` is private in a collection grant it could reach, at save, when a collection grant makes a field private (the conflicting query grant goes pending), and at call time (`TestNoteAppDispatch_PrivateFieldAfterMove`: a group moved into a query's scope after both were approved).
 
 - `TestValidateAppGrants_QueryCannotProjectAPrivateFieldOfACollection`, `TestVisitorAttacks_Read`.
 
