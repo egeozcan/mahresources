@@ -64,6 +64,8 @@ Lint refuses to save a page when, certainly, a form control has no label, an `<i
 
 `render` in the answer lists the controls with their computed accessible names, the buttons, the heading outline and every literal `mah.*` call with the grant it names. `render.problems` lists calls that cannot work: a grant that does not exist, or an operation the grant does not permit. The report is read from the code, so a call assembled at run time (`mah['cr'+'eate']`) is not in it.
 
+`check` (null until someone opens the draft) is what the draft preview's own page reported about itself, so the app's code can influence it. Treat it as advisory and never tell the user the app was verified accessible; the confirmation they see says "reported by the app's own page, not verified".
+
 ## Grants
 
 A grant is `{name, kind, label, config}`. `name` is `[a-z][a-z0-9_]{0,39}` and unique in the app. `label` is what visitors and the approval dialog call it. A whole set is validated together and refused together; an error names the JSON path to fix, so change only the paths it names. At most 20 grants per app.

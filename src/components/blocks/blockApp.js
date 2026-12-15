@@ -1128,7 +1128,7 @@ export function blockApp(blockSource, cfg) {
             const c = this.view && this.view.check;
             if (!c) return 'This code has not been run in a browser yet, so it has not been checked for accessibility problems. Not checked yet: run the draft preview first.';
             const total = c.findings.reduce((n, f) => n + (f.count || 1), 0);
-            if (!total) return 'Reported by the draft preview: no problems.';
+            if (!total) return 'Reported by the draft preview: no problems (reported by the app\'s own page, not verified).';
             return 'Checked: ' + total + (total === 1 ? ' problem' : ' problems') + ' (reported by the draft preview, which the app\'s own code could influence).';
         },
 

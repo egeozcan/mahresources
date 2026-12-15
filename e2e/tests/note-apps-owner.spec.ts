@@ -95,7 +95,7 @@ test.describe('Exposure panel: approving', () => {
     await expect(dialog.locator('[data-diff-type="del"]')).toHaveCount(0);
     await press(dialog.getByTestId('app-approve-continue'));
     // The draft ran in the browser, so the check line fills in by itself.
-    await expect(dialog.getByTestId('app-check-line')).toHaveText('Reported by the draft preview: no problems.');
+    await expect(dialog.getByTestId('app-check-line')).toHaveText("Reported by the draft preview: no problems (reported by the app's own page, not verified).");
     await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
     await dialog.getByRole('checkbox', { name: /Also share this note publicly/ }).check();
     await press(dialog.getByTestId('app-approve-confirm'));
@@ -155,7 +155,7 @@ test.describe('Exposure panel: approving', () => {
     await expect(dialog.getByRole('checkbox', { name: 'Guest book' })).toBeChecked();
     await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).not.toBeChecked();
     // The draft ran automatically on the deep link and reported its check.
-    await expect(dialog.getByTestId('app-check-line')).toHaveText('Reported by the draft preview: no problems.');
+    await expect(dialog.getByTestId('app-check-line')).toHaveText("Reported by the draft preview: no problems (reported by the app's own page, not verified).");
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   });

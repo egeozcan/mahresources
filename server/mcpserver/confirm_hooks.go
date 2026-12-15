@@ -645,10 +645,10 @@ func checkLineFor(view *appViewJSON, ack string) (line, refuse string) {
 	}
 	if len(structural) == 0 {
 		if len(other) > 0 {
-			return fmt.Sprintf("The draft preview reported no structural accessibility problems and %d contrast %s (advisory).",
+			return fmt.Sprintf("The draft preview reported no structural accessibility problems and %d contrast %s (advisory; reported by the app's own page, not verified).",
 				len(other), plural(len(other), "warning", "warnings")), ""
 		}
-		return "The draft preview reported no accessibility problems.", ""
+		return "The draft preview reported no accessibility problems (reported by the app's own page, not verified).", ""
 	}
 	var parts []string
 	for i, f := range structural {
@@ -663,7 +663,7 @@ func checkLineFor(view *appViewJSON, ack string) (line, refuse string) {
 		return "", fmt.Sprintf("the draft preview reported %d accessibility %s: %s. Fix them with update_app, or pass acknowledgeCheck \"problems\" if the user asks to publish anyway.",
 			len(structural), plural(len(structural), "problem", "problems"), listed)
 	}
-	return fmt.Sprintf("This app has %d accessibility %s: %s. Approving publishes it anyway.",
+	return fmt.Sprintf("This app has %d accessibility %s: %s. Approving publishes it anyway. The app's own page reported these, and they are not verified.",
 		len(structural), plural(len(structural), "problem", "problems"), listed), ""
 }
 

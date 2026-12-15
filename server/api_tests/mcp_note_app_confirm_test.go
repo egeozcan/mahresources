@@ -128,7 +128,7 @@ func TestMCPNoteAppConfirm_CheckLine(t *testing.T) {
 		prefix   string
 		refused  string
 	}{
-		{name: "no problems", findings: `[]`, prefix: "The draft preview reported no accessibility problems."},
+		{name: "no problems", findings: `[]`, prefix: "The draft preview reported no accessibility problems (reported by the app's own page, not verified)."},
 		{name: "contrast only does not block", findings: `[{"rule":"color-contrast","kind":"contrast"}]`,
 			prefix: "The draft preview reported no structural accessibility problems"},
 		{name: "structural problems need the acknowledgement", findings: `[{"rule":"button-name","kind":"structural","message":"A button has no name","line":3}]`,
@@ -156,6 +156,7 @@ func TestMCPNoteAppConfirm_CheckLine(t *testing.T) {
 			if c.name == "acknowledged problems lead the message" {
 				assert.Contains(t, seen[0], "A button has no name")
 				assert.Contains(t, seen[0], "Approving publishes it anyway.")
+				assert.Contains(t, seen[0], "not verified")
 			}
 		})
 	}
