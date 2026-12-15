@@ -236,7 +236,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		sort.Strings(res.Removed)
 
 		if in.DryRun {
-			names := tx.noteAppSummaryNames(grants)
+			names := tx.noteAppSummaryNames(block.ID, grants)
 			for _, d := range decisions {
 				r := NoteAppGrantResult{Name: d.grant.Name, State: models.NoteAppGrantPending, Change: d.change,
 					Summary: noteAppSummaryView(d.grant, names), WillCreateGroup: d.group}
@@ -311,7 +311,7 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		if err != nil {
 			return err
 		}
-		names := tx.noteAppSummaryNames(grantsOf(after))
+		names := tx.noteAppSummaryNames(block.ID, grantsOf(after))
 		changeOf := map[string]string{}
 		for _, d := range decisions {
 			changeOf[d.grant.Name] = d.change
@@ -614,7 +614,7 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 		if err != nil {
 			return err
 		}
-		sn := tx.noteAppSummaryNames(grantsOf(after))
+		sn := tx.noteAppSummaryNames(block.ID, grantsOf(after))
 		for _, g := range after {
 			res.Grants = append(res.Grants, NoteAppGrantResult{ID: g.Row.ID, Name: g.Row.Name, State: g.Row.State,
 				Version: g.Row.Version, Summary: noteAppSummaryView(g.Grant, sn)})

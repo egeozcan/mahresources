@@ -538,6 +538,70 @@ func (e noteAppGrantEnv) PrivateFieldsElsewhere(noteID, blockID, scopeGroupID ui
 	return out, nil
 }
 
+// noteAppOwnReach finds, for each query grant among grants (a block's grants,
+// as stored or as a save would leave them), the collection grants whose visitors
+// list only their own entries but whose group the query's scope reaches: the
+// grants of the same block among grants, and the stored ones of every other
+// app. Keyed like AppSummaryNames.OwnReach. A lookup that fails yields nothing
+// for the summary rather than failing the read.
+func (ctx *MahresourcesContext) noteAppOwnReach(blockID uint, grants []AppGrant) map[uint][]AppOwnReach {
+	var queries []*AppQueryConfig
+	var cands []AppOwnReach
+	for _, g := range grants {
+		switch {
+		case g.Query != nil:
+			queries = append(queries, g.Query)
+		case g.Collection != nil && g.Collection.GroupID != 0 && ownScopedLister(g.Collection):
+			cands = append(cands, AppOwnReach{GroupID: g.Collection.GroupID, Grant: g.Label})
+		}
+	}
+	if len(queries) == 0 {
+		return nil
+	}
+	var rows []models.NoteAppGrant
+	if err := ctx.unscopedDB().Where("kind = ? AND block_id <> ?", models.NoteAppGrantKindCollection, blockID).
+		Order("id ASC").Find(&rows).Error; err != nil {
+		return nil
+	}
+	for _, r := range rows {
+		g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
+		if err == nil && g.Collection != nil && g.Collection.GroupID != 0 && ownScopedLister(g.Collection) {
+			cands = append(cands, AppOwnReach{GroupID: g.Collection.GroupID, Grant: g.Label})
+		}
+	}
+	out := map[uint][]AppOwnReach{}
+	for _, q := range queries {
+		key := ownReachKey(q)
+		if _, done := out[key]; done {
+			continue
+		}
+		inScope := map[uint]bool{}
+		if q.Scope != AppScopeEverything {
+			ids, err := ctx.collectSubtreeGroupIDs(q.ScopeGroupID)
+			if err != nil {
+				continue
+			}
+			for _, id := range ids {
+				inScope[id] = true
+			}
+		}
+		seen := map[AppOwnReach]bool{}
+		for _, c := range cands {
+			if (q.Scope == AppScopeEverything || inScope[c.GroupID]) && !seen[c] {
+				seen[c] = true
+				out[key] = append(out[key], c)
+			}
+		}
+	}
+	return out
+}
+
+// ownScopedLister is a collection grant that lets visitors list, but only the
+// entries made in their own browser.
+func ownScopedLister(c *AppCollectionConfig) bool {
+	return c.Permits(AppPermList) && c.ListScope != AppScopeAll
+}
+
 // sameJSON compares two JSON documents by value: Postgres jsonb reorders keys
 // and drops whitespace, so a byte comparison would see a change in every
 // stored grant.

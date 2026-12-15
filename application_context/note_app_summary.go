@@ -24,7 +24,33 @@ type AppSummaryNames struct {
 	Groups    map[uint]string
 	NoteTypes map[uint]string
 	Tags      map[uint]string
+	// OwnReach lists, per query scope (the scope group's id, 0 for the whole
+	// system), the collection grants whose visitors see only their own entries
+	// but whose group the query reaches, so the query shows everyone's.
+	OwnReach map[uint][]AppOwnReach
 }
+
+// AppOwnReach is one own-scoped collection grant a query reaches: the group
+// holding its entries and the grant's label.
+type AppOwnReach struct {
+	GroupID uint
+	Grant   string
+}
+
+// ownReachKey is the OwnReach key of a query's scope.
+func ownReachKey(q *AppQueryConfig) uint {
+	if q.Scope == AppScopeEverything {
+		return 0
+	}
+	return q.ScopeGroupID
+}
+
+// appOwnReachMarker is the short form of the warning, in the headline and the
+// brief, where the full line does not fit.
+const appOwnReachMarker = "shows every visitor's entries"
+
+// maxOwnReachLines bounds the warning lines of one query grant.
+const maxOwnReachLines = 5
 
 // AppSummaryLine is one line of a summary. Strong lines are the ones that widen
 // exposure beyond a visitor's own data; they render in bold.
@@ -314,18 +340,26 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	for i, f := range q.Fields {
 		fields[i] = oneLine(f)
 	}
-	if q.Scope == AppScopeEverything {
-		strong("Visitors can run a fixed query over the whole system: " + oneLine(g.Label))
-	} else {
+	reach := names.OwnReach[ownReachKey(q)]
+	marker := ""
+	if len(reach) > 0 {
+		marker = " (" + appOwnReachMarker + ")"
+	}
+	switch {
+	case q.Scope == AppScopeEverything:
+		strong("Visitors can run a fixed query over the whole system" + marker + ": " + oneLine(g.Label))
+	case len(reach) > 0:
+		strong(fmt.Sprintf("Visitors can run a fixed query%s: %s", marker, oneLine(g.Label)))
+	default:
 		add(fmt.Sprintf("Visitors can run a fixed query: %s", oneLine(g.Label)))
 	}
 	add("Visitors read: " + strings.Join(fields, ", "))
 	var brief string
 	if q.Scope == AppScopeEverything {
-		brief = composeBrief("Visitors can run a fixed query over the whole system", "; reads: ", fields, g.Label)
+		brief = composeBrief("Visitors can run a fixed query over the whole system"+marker, "; reads: ", fields, g.Label)
 	} else {
-		brief = composeBrief(fmt.Sprintf("Visitors can run a fixed query in %s and its subgroups",
-			groupRef(names.Groups, q.ScopeGroupID, 40)), "; reads: ", fields, g.Label)
+		brief = composeBrief(fmt.Sprintf("Visitors can run a fixed query in %s and its subgroups%s",
+			groupRef(names.Groups, q.ScopeGroupID, 40), marker), "; reads: ", fields, g.Label)
 	}
 
 	entity := "rows"
@@ -338,6 +372,15 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		strong("Can read anything in the whole system that matches this query")
 	} else {
 		add(fmt.Sprintf("Reads %s inside %s and its subgroups", entity, groupRef(names.Groups, q.ScopeGroupID, 0)))
+	}
+
+	for i, r := range reach {
+		if i == maxOwnReachLines {
+			strong(fmt.Sprintf("and %d more own-entries grants whose entries this query also shows to every visitor", len(reach)-i))
+			break
+		}
+		strong(fmt.Sprintf("Visitors see every visitor's entries in %s through this query, although grant “%s” shows each visitor only their own",
+			groupRef(names.Groups, r.GroupID, 0), oneLine(r.Grant)))
 	}
 
 	if len(q.Params) == 0 {

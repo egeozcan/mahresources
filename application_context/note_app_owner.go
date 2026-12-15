@@ -330,9 +330,15 @@ func noteAppSummaryView(g AppGrant, names AppSummaryNames) NoteAppSummaryView {
 
 // noteAppSummaryNames resolves the ids the grants mention to names, through this
 // context, so an id outside a scoped caller's subtree stays "group 42".
-func (ctx *MahresourcesContext) noteAppSummaryNames(grants []AppGrant) AppSummaryNames {
+func (ctx *MahresourcesContext) noteAppSummaryNames(blockID uint, grants []AppGrant) AppSummaryNames {
 	names := AppSummaryNames{Groups: map[uint]string{}, NoteTypes: map[uint]string{}, Tags: map[uint]string{}}
+	names.OwnReach = ctx.noteAppOwnReach(blockID, grants)
 	var groups, types, tags []uint
+	for _, rs := range names.OwnReach {
+		for _, r := range rs {
+			groups = append(groups, r.GroupID)
+		}
+	}
 	for _, g := range grants {
 		if c := g.Collection; c != nil {
 			if c.GroupID != 0 {
@@ -592,7 +598,7 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 	for _, g := range snap.Grants {
 		grants = append(grants, g.Grant)
 	}
-	names := ctx.noteAppSummaryNames(grants)
+	names := ctx.noteAppSummaryNames(block.ID, grants)
 	problems := ctx.noteAppGrantProblems(snap, block.NoteID)
 	approvers := ctx.noteAppApproverNames(snap.Grants)
 	for _, g := range snap.Grants {
@@ -998,7 +1004,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 		if err != nil {
 			return err
 		}
-		names := tx.noteAppSummaryNames(grantsOf(stored))
+		names := tx.noteAppSummaryNames(block.ID, grantsOf(stored))
 		out := &CreateNoteAppResult{NoteID: noteID, BlockID: block.ID, ContentHash: parsed.Hash(), Grants: []NoteAppGrantResult{},
 			ApproveURL: NoteAppApproveURL(noteID, block.ID)}
 		gnames := []string{}

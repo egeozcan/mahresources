@@ -259,7 +259,7 @@ Each grant has a row with:
 
 - its label and a state badge (Pending approval, Enabled, Disabled);
 - a `problem` line when an enabled grant is inert (the sharer cannot write to the group, the group is gone, the query no longer validates, the approval does not match the sharer or the published code);
-- the plain-language summary, rendered by the server from the saved config: what visitors can do, which fields (and which are write-only), the group entries land in, entry count against `maxEntries`, and for a query grant the full MRQL text and "up to N per page, N x 50 in total". Wide scopes (`listScope: "all"`, `editScope: "all"`, `scope: "everything"`) are in bold;
+- the plain-language summary, rendered by the server from the saved config: what visitors can do, which fields (and which are write-only), the group entries land in, entry count against `maxEntries`, and for a query grant the full MRQL text and "up to N per page, N x 50 in total". Wide scopes (`listScope: "all"`, `editScope: "all"`, `scope: "everything"`) are in bold, and so is a query that reaches the group of a collection grant whose visitors see only their own entries: its line says visitors see every visitor's entries in that group through the query, and the headline and the MCP confirmation line carry a short marker for it;
 - who approved it and when;
 - controls to narrow, widen, approve, disable or enable, view entries, and remove.
 

@@ -397,3 +397,32 @@ func TestEscapeDisplay(t *testing.T) {
 	assert.Equal(t, "x⟨U+2067⟩y⟨U+FEFF⟩", EscapeDisplay("x\u2067y"+string(rune(0xFEFF)), false))
 	assert.Equal(t, "plain ünïcode 日本", EscapeDisplay("plain ünïcode 日本", false))
 }
+
+// A query over the group of a collection grant whose listScope is own shows
+// every visitor everyone's entries: the summary says so in bold, in the
+// headline and in the brief a confirmation shows (finding 3).
+func TestSummarizeAppGrant_QueryReachingAnOwnScopedGroupSaysSo(t *testing.T) {
+	q := baseQuery(t)
+	names := AppSummaryNames{
+		Groups:   map[uint]string{42: "Party 2027"},
+		OwnReach: map[uint][]AppOwnReach{q.Query.ScopeGroupID: {{GroupID: 42, Grant: "Party RSVPs"}}},
+	}
+	s := SummarizeAppGrant(q, names)
+	want := "Visitors see every visitor's entries in group “Party 2027” (#42) through this query, although grant “Party RSVPs” shows each visitor only their own"
+	var found bool
+	for _, l := range s.Lines {
+		if l.Text == want {
+			found = true
+			assert.True(t, l.Strong, "the line must be bold")
+		}
+	}
+	assert.True(t, found, s.Text())
+	assert.Contains(t, s.Brief, "shows every visitor's entries")
+	assert.Contains(t, s.FirstLine(), "shows every visitor's entries")
+	assert.True(t, s.Lines[0].Strong)
+	assert.LessOrEqual(t, utf8.RuneCountInString(s.Brief), AppSummaryBriefMax)
+
+	plain := SummarizeAppGrant(q, testSummaryNames)
+	assert.NotContains(t, plain.Text(), "every visitor's entries")
+	assert.NotContains(t, plain.Brief, "every visitor's entries")
+}
