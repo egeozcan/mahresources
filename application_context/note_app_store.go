@@ -277,6 +277,17 @@ func GetNoteAppPublished(db *gorm.DB, blockID uint) (*models.NoteAppPublished, e
 	return &row, nil
 }
 
+// getNoteAppPublishedHead is GetNoteAppPublished without the code: the hash and
+// who published it, when only the hash is compared.
+func getNoteAppPublishedHead(db *gorm.DB, blockID uint) (*models.NoteAppPublished, error) {
+	var row models.NoteAppPublished
+	res := db.Select("block_id, content_hash, published_by_user_id, published_at").Where("block_id = ?", blockID).Limit(1).Find(&row)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, res.Error
+	}
+	return &row, nil
+}
+
 // NoteAppPaused reports the block's kill switch; a block with no control row is not paused.
 func NoteAppPaused(db *gorm.DB, blockID uint) (bool, error) {
 	var row models.NoteAppControl

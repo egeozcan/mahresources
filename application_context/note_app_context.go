@@ -129,6 +129,16 @@ func errAppRateLimited(retry time.Duration) *NoteAppError {
 		Message: fmt.Sprintf("Too many requests from your connection. Try again in %d seconds.", secs)}
 }
 
+// SpendNoteAppCall counts one visitor call of the given op against the rate
+// limiter and answers the 429 error when it does not fit. The token must already
+// be known to be the note's current one, so an unknown token never makes a key.
+func (ctx *MahresourcesContext) SpendNoteAppCall(token, clientIP, op string) *NoteAppError {
+	if ok, retry := ctx.noteAppLimiter.Allow(token, clientIP, noteAppCallClassOf(op)); !ok {
+		return errAppRateLimited(retry)
+	}
+	return nil
+}
+
 // NoteAppMode picks which dispatcher a call goes to.
 type NoteAppMode string
 
@@ -167,6 +177,10 @@ type NoteAppCallInput struct {
 	VisitorKnown bool
 	// ClientIP is ctx.ClientIP(r), the rate limiter's address key.
 	ClientIP string
+	// RateLimited says the caller already spent this request's rate limit
+	// (SpendNoteAppCall), so the dispatcher must not count it a second time. The
+	// share route does it before the dispatcher reads anything about the app.
+	RateLimited bool
 }
 
 // NoteAppCallResult is the JSON object the route sends back.

@@ -67,7 +67,7 @@ func (ctx *MahresourcesContext) DispatchNoteAppCall(r context.Context, in NoteAp
 	}
 	preview := in.Mode == NoteAppModePreview
 
-	snap, e := ctx.noteAppSnapshot(ctx.unscopedDB(), in.NoteID, in.BlockID, false)
+	snap, e := ctx.noteAppCallSnapshot(ctx.unscopedDB(), in.NoteID, in.BlockID)
 	if e != nil {
 		return NoteAppCallResult{}, e
 	}
@@ -81,9 +81,12 @@ func (ctx *MahresourcesContext) DispatchNoteAppCall(r context.Context, in NoteAp
 		if e := snap.tokenGate(gp); e != nil {
 			return NoteAppCallResult{}, e
 		}
-		// The token and block resolved, so this request counts.
-		if ok, retry := ctx.noteAppLimiter.Allow(in.ShareToken, in.ClientIP, noteAppCallClassOf(in.Op)); !ok {
-			return NoteAppCallResult{}, errAppRateLimited(retry)
+		// The token and block resolved, so this request counts, unless the route
+		// already counted it before it read the app.
+		if !in.RateLimited {
+			if e := ctx.SpendNoteAppCall(in.ShareToken, in.ClientIP, in.Op); e != nil {
+				return NoteAppCallResult{}, e
+			}
 		}
 		if e := snap.pauseGate(); e != nil {
 			return NoteAppCallResult{}, e

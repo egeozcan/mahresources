@@ -56,6 +56,13 @@ func (s *appSnapshot) publishedTitle() (string, bool) {
 	if s.Published == nil {
 		return "", false
 	}
+	if len(s.Published.Content) == 0 && s.db != nil {
+		full, err := GetNoteAppPublished(s.db, s.Published.BlockID)
+		if err != nil || full == nil {
+			return "", false
+		}
+		s.Published = full
+	}
 	c, err := block_types.ParseAppContent(json.RawMessage(s.Published.Content))
 	if err != nil {
 		return "", false

@@ -31,13 +31,30 @@ type appSnapshot struct {
 	Grants     []StoredAppGrant
 	// Title is the draft's title (draft mode only).
 	Title string
+	// db is kept by a call snapshot, whose Published lacks its Content until
+	// publishedTitle reads it.
+	db *gorm.DB
 }
 
 // noteAppSnapshot reads the block (it must be an app block of noteID), the
 // note's share state, the pause flag, the published code and the grants, all
 // through db. A missing block or note is not_found; a read failure unavailable.
 func (ctx *MahresourcesContext) noteAppSnapshot(db *gorm.DB, noteID, blockID uint, withDraft bool) (*appSnapshot, *NoteAppError) {
+	return ctx.readNoteAppSnapshot(db, noteID, blockID, withDraft, false)
+}
+
+// noteAppCallSnapshot is noteAppSnapshot for a call, which gates on the
+// published hash and rarely needs the published code (up to 512 KiB): that is
+// read only when a call asks for the title (publishedTitle).
+func (ctx *MahresourcesContext) noteAppCallSnapshot(db *gorm.DB, noteID, blockID uint) (*appSnapshot, *NoteAppError) {
+	return ctx.readNoteAppSnapshot(db, noteID, blockID, false, true)
+}
+
+func (ctx *MahresourcesContext) readNoteAppSnapshot(db *gorm.DB, noteID, blockID uint, withDraft, publishedHead bool) (*appSnapshot, *NoteAppError) {
 	var s appSnapshot
+	if publishedHead {
+		s.db = db
+	}
 	cols := "id, note_id, type"
 	if withDraft {
 		cols += ", content"
@@ -64,7 +81,12 @@ func (ctx *MahresourcesContext) noteAppSnapshot(db *gorm.DB, noteID, blockID uin
 	if s.Paused, err = NoteAppPaused(db, blockID); err != nil {
 		return nil, errAppUnavailable("pause read failed")
 	}
-	if s.Published, err = GetNoteAppPublished(db, blockID); err != nil {
+	if publishedHead {
+		s.Published, err = getNoteAppPublishedHead(db, blockID)
+	} else {
+		s.Published, err = GetNoteAppPublished(db, blockID)
+	}
+	if err != nil {
 		return nil, errAppUnavailable("published read failed")
 	}
 	if s.Grants, err = ListNoteAppGrants(db, blockID); err != nil {
@@ -147,7 +169,7 @@ func (s *appSnapshot) gateGrant(g *StoredAppGrant, p appGateParams) *NoteAppErro
 // sharer still the approver. It runs under the reserve step's grant lock, and
 // again after the entry is created and immediately before an update or delete.
 func (ctx *MahresourcesContext) noteAppRecheckGrant(db *gorm.DB, noteID, blockID uint, started StoredAppGrant, p appGateParams) *NoteAppError {
-	s, e := ctx.noteAppSnapshot(db, noteID, blockID, false)
+	s, e := ctx.noteAppCallSnapshot(db, noteID, blockID)
 	if e != nil {
 		return e
 	}

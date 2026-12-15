@@ -10,12 +10,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gorilla/mux"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"mahresources/application_context"
 	"mahresources/models"
@@ -717,4 +719,43 @@ func TestShareApp_NoBlockTypeLeaksIntoAnAppNote(t *testing.T) {
 	body := a.get("/s/" + a.token).Body.String()
 	marks := pageMarks(body)
 	assert.Equal(t, []string{fmt.Sprintf("block:%d", a.block.ID)}, marks)
+}
+
+// The call route spends the rate limit before it reads the app: a visitor who is
+// over budget costs the server nothing but the token check. The published code
+// can be 512 KiB, so a refused call must not load it.
+func TestShareApp_LimitedCallsNeverReadTheApp(t *testing.T) {
+	tc := newShareAppEnv(t)
+	g := tc.CreateDummyGroup("entries")
+	a := newShareApp(t, tc, "Poll", `<p>x</p>`, true, rsvpGrant(g.ID, 5))
+
+	var reads atomic.Int64
+	require.NoError(t, tc.DB.Callback().Query().Before("gorm:query").Register("count-app-reads", func(db *gorm.DB) {
+		if db.Statement != nil && db.Statement.Table == "note_app_published" {
+			reads.Add(1)
+		}
+	}))
+
+	ok := 0
+	var limited *httptest.ResponseRecorder
+	for i := 0; i < 130 && limited == nil; i++ {
+		w := a.call("rsvps", "info", `{}`)
+		switch w.Code {
+		case http.StatusOK:
+			ok++
+		case http.StatusTooManyRequests:
+			limited = w
+		default:
+			t.Fatalf("call %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	require.NotNil(t, limited, "120 calls a minute is the budget")
+	assert.Equal(t, 120, ok, "each call is counted once")
+	assert.NotEmpty(t, limited.Header().Get("Retry-After"))
+
+	before := reads.Load()
+	for i := 0; i < 5; i++ {
+		assert.Equal(t, http.StatusTooManyRequests, a.call("rsvps", "info", `{}`).Code)
+	}
+	assert.Equal(t, before, reads.Load(), "a limited call read the published code")
 }

@@ -193,6 +193,14 @@ func (s *ShareServer) handleNoteAppCall(w http.ResponseWriter, r *http.Request) 
 		writeNoteAppError(w, nerr)
 		return
 	}
+	// The token and block resolved, so this call counts. It is counted here, as
+	// the frame and health routes do, before anything about the app is read, and
+	// the dispatcher is told not to count it again.
+	clientIP := s.appContext.ClientIP(r)
+	if nerr := s.appContext.SpendNoteAppCall(token, clientIP, op); nerr != nil {
+		writeNoteAppError(w, nerr)
+		return
+	}
 
 	// The visitor cookie: the value is read only if it has exactly the shape the
 	// server mints; anything else is ignored and a fresh one is issued, on this
@@ -213,7 +221,7 @@ func (s *ShareServer) handleNoteAppCall(w http.ResponseWriter, r *http.Request) 
 	res, nerr := s.appContext.DispatchNoteAppCall(r.Context(), application_context.NoteAppCallInput{
 		NoteID: ref.NoteID, BlockID: ref.BlockID, Mode: application_context.NoteAppModePublished,
 		ShareToken: token, Grant: grant, Op: op, Args: args,
-		VisitorHash: visitorHash, VisitorKnown: known, ClientIP: s.appContext.ClientIP(r),
+		VisitorHash: visitorHash, VisitorKnown: known, ClientIP: clientIP, RateLimited: true,
 	})
 	if nerr != nil {
 		writeNoteAppError(w, nerr)
