@@ -275,6 +275,7 @@ The content hash is SHA-256 over the UTF-8 bytes of `title`, `lang` and `html`, 
 | MCP flow, confirmation text, catalog, guide drift | `mcp_note_apps_test.go`, `mcp_note_app_confirm_test.go` (+ `_pg`), `mcp_human_confirmed_test.go`, `server/mcpserver/app_*_test.go` |
 | Admin setting presentation | `server/template_handlers/template_context_providers/admin_settings_presentation_test.go`, `application_context/runtime_setting_spec_test.go` |
 | Visitor E2E (keyboard flow, toast, timers, frame canary) | `e2e/tests/note-apps-visitor.spec.ts`, `note-apps-frame.spec.ts`, `note-apps-frame-engines.spec.ts` |
+| Owner entries view needs `CanSeeGroup` on the grant's group (route, count, group name) | `note_apps_authz_test.go` (`TestNoteAppOwner_EntriesOfAnOutOfScopeGroupAreNotReadable`) |
 | Owner E2E (review, narrow, revoke, find entries, editor, entries dialog) | `note-apps-owner.spec.ts`, `note-apps-owner-flow.spec.ts`, `note-apps-editor.spec.ts`, `note-apps-entries.spec.ts` |
 | MCP E2E through `mr mcp` | `note-apps-mcp.spec.ts`, `e2e/tests/cli/cli-mcp.spec.ts`, helper `e2e/helpers/mcp-bridge-client.ts` |
 | Auth project | `e2e/tests/auth/note-apps-approve.spec.ts`, `note-apps-viewer.spec.ts` |

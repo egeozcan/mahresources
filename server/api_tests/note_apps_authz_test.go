@@ -339,3 +339,43 @@ func TestNoteAppOwner_StrictModeCanOnlyBeLoosenedFromABrowserSession(t *testing.
 	// Other settings are unaffected by the guard.
 	assert.Equal(t, http.StatusOK, put(ownerBearer, "/v1/admin/settings/docs_links_disabled", `{"value":"1"}`))
 }
+
+// A group-confined user can edit a note that lives in their subtree, but the
+// entries a grant collects live in the grant's target group. When that group is
+// outside their subtree the entries view, the counts and the group's name are
+// not theirs to read.
+func TestNoteAppOwner_EntriesOfAnOutOfScopeGroupAreNotReadable(t *testing.T) {
+	e := newOwnerEnv(t, true)
+	app := e.createApp(ownerBearer, ownerHTML, true) // the grant targets "Party"
+	home := e.tc.CreateDummyGroup("home")
+	require.NoError(t, e.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("owner_id", home.ID).Error)
+	vn := &models.Note{Name: "SecretGuest", OwnerId: &app.group, Meta: []byte(`{"name":"SecretGuest"}`)}
+	require.NoError(t, e.tc.DB.Create(vn).Error)
+	require.NoError(t, e.tc.DB.Create(&models.AppEntry{GrantID: app.grantID, NoteID: &vn.ID, PublicID: "visitorentry000000000000b", Source: models.AppEntrySourceVisitor}).Error)
+
+	cu, err := e.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "home-user", Password: "password1", Role: models.RoleUser, ScopeGroupId: &home.ID})
+	require.NoError(t, err)
+	raw, _, err := e.tc.AppCtx.CreateApiToken(cu.ID, "t", nil)
+	require.NoError(t, err)
+	get := func(path string) (int, string) {
+		w := doReq(e.tc, http.MethodGet, path, map[string]string{"Authorization": "Bearer " + raw}, nil, strings.NewReader(""))
+		return w.Code, w.Body.String()
+	}
+
+	for _, extra := range []string{"", "&idsOnly=true", "&source=visitor"} {
+		code, body := get(fmt.Sprintf("/v1/note/app/entries?blockId=%d&grant=rsvps%s", app.blockID, extra))
+		assert.Equal(t, http.StatusForbidden, code, body)
+		assert.NotContains(t, body, "SecretGuest")
+		assert.NotContains(t, body, "Party")
+	}
+
+	code, body := get(fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID))
+	require.Equal(t, http.StatusOK, code, body)
+	assert.NotContains(t, body, "entryCount", "the count of entries in a group the caller cannot see")
+	assert.Contains(t, body, "group 1", "the group is named by id, not by name")
+
+	// The administrator still sees them.
+	w := e.req(ownerBearer, http.MethodGet, fmt.Sprintf("/v1/note/app/entries?blockId=%d&grant=rsvps", app.blockID), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "SecretGuest")
+}

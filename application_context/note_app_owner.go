@@ -547,12 +547,20 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 			gv.LabelChangedSinceApproval = true
 		}
 		if g.Grant.Collection != nil {
-			n, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID, "")
+			// The entries live in the grant's group: a caller who cannot see it
+			// gets no count either.
+			visible, err := ctx.NoteAppGrantEnv().CanSeeGroup(g.Grant.Collection.GroupID)
 			if err != nil {
 				return nil, ownerInternal(err)
 			}
-			gv.EntryCount = &n
-			gv.OverCap = n > int64(g.Grant.Collection.MaxEntries)
+			if visible {
+				n, err := CountLiveNoteAppEntries(ctx.unscopedDB(), g.Row.ID, "")
+				if err != nil {
+					return nil, ownerInternal(err)
+				}
+				gv.EntryCount = &n
+				gv.OverCap = n > int64(g.Grant.Collection.MaxEntries)
+			}
 		}
 		v.Grants = append(v.Grants, gv)
 	}
@@ -785,8 +793,10 @@ func (ctx *MahresourcesContext) noteAppGrantProblems(s *appSnapshot, noteID uint
 }
 
 func (ctx *MahresourcesContext) noteAppGroupName(id uint) string {
+	// Through the caller's scoped handle: a group outside their subtree is
+	// "group N", not its name.
 	var g models.Group
-	if res := ctx.unscopedDB().Select("id, name").Where("id = ?", id).Limit(1).Find(&g); res.Error == nil && res.RowsAffected > 0 {
+	if res := ctx.db.Select("id, name").Where("id = ?", id).Limit(1).Find(&g); res.Error == nil && res.RowsAffected > 0 {
 		return g.Name
 	}
 	return "group " + strconv.FormatUint(uint64(id), 10)

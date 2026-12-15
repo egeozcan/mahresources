@@ -302,7 +302,7 @@ Pause, rotate, stop sharing and removing a grant never need re-approval of what 
 
 ## Entries and Search
 
-Entries are ordinary notes in the grant's group. The entries dialog (View entries) lists one grant's entries with every field, including private ones, a link to each note, who made it (Visitor, or Test for an owner preview) and an Open all notes in `<group>` link that filters the notes list by group. It offers Delete test entries and Delete all entries (each after a confirmation that states the count and group). If you edit an entry while a visitor updates it, the later save wins.
+Entries are ordinary notes in the grant's group. The entries dialog (View entries) lists one grant's entries with every field, including private ones, a link to each note, who made it (Visitor, or Test for an owner preview) and an Open all notes in `<group>` link that filters the notes list by group. It offers Delete test entries and Delete all entries (each after a confirmation that states the count and group). If you edit an entry while a visitor updates it, the later save wins. An account confined to a subtree that does not include the grant's group can edit the note but gets 403 from the entries route, no entry count in the grant list, and the group shown by id instead of by name.
 
 How to find entries:
 

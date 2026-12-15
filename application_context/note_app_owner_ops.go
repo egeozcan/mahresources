@@ -805,6 +805,13 @@ func (ctx *MahresourcesContext) ListNoteAppEntries(q NoteAppEntriesQuery) (*Note
 	if c == nil {
 		return nil, ownerBadRequest("grant " + q.Grant + " is not a collection grant")
 	}
+	// The entries are notes in the grant's group. A caller confined to a subtree
+	// that does not include it can edit this note but not read them.
+	if visible, err := ctx.NoteAppGrantEnv().CanSeeGroup(c.GroupID); err != nil {
+		return nil, ownerInternal(err)
+	} else if !visible {
+		return nil, ownerErr(http.StatusForbidden, "you cannot see the group this grant collects entries in", "")
+	}
 	db := ctx.unscopedDB()
 	all, err := CountLiveNoteAppEntries(db, g.Row.ID, "")
 	if err != nil {
