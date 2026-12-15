@@ -128,6 +128,10 @@ func TestNoteAppOwner_HumanGate(t *testing.T) {
 	t.Run("a bearer token cannot resume", func(t *testing.T) {
 		w := e.req(ownerBearer, http.MethodPost, "/v1/note/app/resume", fmt.Sprintf(`{"blockId":%d}`, app.blockID))
 		assert.Equal(t, http.StatusForbidden, w.Code)
+		msg, _ := decodeOwnerJSON(t, w)["error"].(string)
+		assert.Contains(t, msg, "open the note page and press Resume", "resume has no Approve dialog to open")
+		assert.Contains(t, msg, fmt.Sprintf("/note?id=%d", app.noteID))
+		assert.NotContains(t, msg, "appApprove")
 	})
 	t.Run("a bearer token cannot record a check", func(t *testing.T) {
 		body := fmt.Sprintf(`{"blockId":%d,"contentHash":%q,"findings":[]}`, app.blockID, app.hash)

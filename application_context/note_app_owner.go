@@ -148,6 +148,11 @@ func NoteAppApproveURL(noteID, blockID uint) string {
 	return "/note?id=" + strconv.FormatUint(uint64(noteID), 10) + "&appApprove=" + strconv.FormatUint(uint64(blockID), 10)
 }
 
+// NoteAppNotePageURL is the note page, where the Resume button is.
+func NoteAppNotePageURL(noteID uint) string {
+	return "/note?id=" + strconv.FormatUint(uint64(noteID), 10)
+}
+
 // NoteAppsBrowserApproval is the strict mode in effect: the stored setting, and
 // only while sign-in is on (with it off there are no sessions to tell apart).
 func (ctx *MahresourcesContext) NoteAppsBrowserApproval() bool {
@@ -178,7 +183,7 @@ func (ctx *MahresourcesContext) noteAppActingUser() *uint {
 // drops the second. Anything else, a bearer token on the REST API included, is
 // refused with the note page's address. With sign-in off every request is the
 // implicit administrator and the gate is open: the documented exception.
-func (ctx *MahresourcesContext) requireHumanApproval(req context.Context, noteID, blockID uint) *NoteAppOwnerError {
+func (ctx *MahresourcesContext) requireHumanApproval(req context.Context, noteID, blockID uint, resume bool) *NoteAppOwnerError {
 	if !ctx.AuthEnabled() {
 		return nil
 	}
@@ -193,6 +198,14 @@ func (ctx *MahresourcesContext) requireHumanApproval(req context.Context, noteID
 	msg := "approve this on the note page: " + u
 	if strict {
 		msg = "this server accepts approval only in the browser: open " + u
+	}
+	if resume {
+		// Resuming has no Approve dialog: it is the Resume button on the note page.
+		page := NoteAppNotePageURL(noteID)
+		msg = "resume this on the note page: open the note page and press Resume: " + page
+		if strict {
+			msg = "this server accepts resuming only in the browser: open the note page and press Resume: " + page
+		}
 	}
 	return ownerErr(http.StatusForbidden, msg, "", "approveUrl", u, "browserOnly", strict)
 }

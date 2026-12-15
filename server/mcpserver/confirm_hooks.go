@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"mahresources/application_context"
 )
 
 // confirmMessageHook builds the text a person reads before a destructive call
@@ -167,7 +169,7 @@ func (c *caller) noteApp(blockID string) (*appViewJSON, error) {
 
 // browserOnlyRefusal is the answer to a human-gated call while strict mode is
 // on: the note page's address, absolute, and nothing asked or changed.
-func (c *caller) browserOnlyRefusal(args map[string]any) string {
+func (c *caller) browserOnlyRefusal(op *Operation, args map[string]any) string {
 	const lead = "This server accepts approval only in the browser, so this was refused without asking for a confirmation and nothing was changed."
 	blockID, err := oneID(args["blockId"])
 	if err != nil {
@@ -176,6 +178,9 @@ func (c *caller) browserOnlyRefusal(args map[string]any) string {
 	view, err := c.noteApp(blockID)
 	if err != nil || view.ApproveURL == "" {
 		return lead
+	}
+	if op.ID == "resumeNoteApp" {
+		return lead + " Ask the user to open the note page and press Resume: " + c.absoluteURL(application_context.NoteAppNotePageURL(view.NoteID))
 	}
 	return lead + " Ask the user to open " + c.absoluteURL(view.ApproveURL)
 }

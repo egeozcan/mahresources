@@ -366,7 +366,7 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 	if e != nil {
 		return nil, e
 	}
-	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID); e != nil {
+	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID, false); e != nil {
 		return nil, e
 	}
 	if in.ContentHash == "" {
@@ -594,7 +594,7 @@ func (ctx *MahresourcesContext) ResumeNoteApp(reqCtx context.Context, blockID ui
 	if e != nil {
 		return e
 	}
-	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID); e != nil {
+	if e := ctx.requireHumanApproval(reqCtx, block.NoteID, block.ID, true); e != nil {
 		return e
 	}
 	if err := SetNoteAppPaused(ctx.unscopedDB(), block.ID, false, ctx.noteAppActingUser()); err != nil {

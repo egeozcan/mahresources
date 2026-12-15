@@ -338,7 +338,9 @@ func TestMCPNoteAppConfirm_StrictModeRefusesWithTheApproveURL(t *testing.T) {
 	seen = nil
 	res = callTool(t, cs, "call_operation", map[string]any{"operationId": "resumeNoteApp", "arguments": map[string]any{"blockId": app.blockID}})
 	require.True(t, res.IsError, resultText(res))
-	assert.Contains(t, resultText(res), fmt.Sprintf("appApprove=%d", app.blockID))
+	assert.Contains(t, resultText(res), "open the note page and press Resume")
+	assert.Contains(t, resultText(res), fmt.Sprintf("/note?id=%d", app.noteID))
+	assert.NotContains(t, resultText(res), "appApprove", "resume has no Approve dialog to open")
 	assert.Empty(t, seen, "resume is refused before any elicitation too")
 }
 
