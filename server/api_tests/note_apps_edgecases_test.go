@@ -88,7 +88,9 @@ func TestNoteAppEdge_RotateByAnotherAccountNeedsANewApproval(t *testing.T) {
 	m := decodeOwnerJSON(t, e.req(ownerCookie, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", app.blockID), ""))
 	assert.Equal(t, "pending", m["grants"].([]any)[0].(map[string]any)["state"], "the sharer changed, so the approval was withdrawn")
 
-	// The admin approves again, which makes the admin the sharer; the new link works.
+	// The admin approves again, which makes the admin the sharer; the new link
+	// works. The takeover raised the grant's version, so the admin reads it first.
+	e.reread(ownerCookie, app)
 	w = e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NoError(t, e.tc.DB.First(&note, app.noteID).Error)
@@ -315,7 +317,11 @@ func TestNoteAppEdge_RotateAwayAndBackDoesNotReviveOldApprovals(t *testing.T) {
 	res := e.visitorOf(app, token).call("rsvps", "list", `{}`)
 	assert.Equal(t, http.StatusForbidden, res.Code, "the old approval must not come back by rotating back")
 
-	// Rotating as the same sharer changes nothing about approvals.
+	// Approving the version the takeover left is what turns it on again; rotating
+	// as the same sharer after that changes nothing about approvals.
+	stale := e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`))
+	assert.Equal(t, http.StatusConflict, stale.Code, "an approval prepared before the takeover is stale: "+stale.Body.String())
+	e.reread(ownerCookie, app)
 	require.Equal(t, http.StatusOK, e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(`,"share":true`)).Code)
 	again := e.req(ownerCookie, http.MethodPost, "/v1/note/share/rotate", body)
 	require.Equal(t, http.StatusOK, again.Code, again.Body.String())

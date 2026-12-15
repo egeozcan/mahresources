@@ -137,6 +137,17 @@ func (e *ownerEnv) createApp(a ownerAuth, html string, withGrant bool) *ownerApp
 
 const ownerHTML = `<label for="n">Name</label><input id="n"><button>Go</button><p role="status"></p><script>mah.create('rsvps',{name:'x'})</script>`
 
+// reread takes the first grant's current version, as a person approving after
+// the app changed underneath them does: an approval pins the version it was
+// shown, so one prepared before a takeover or a disable is stale by design.
+func (e *ownerEnv) reread(auth ownerAuth, a *ownerApp) {
+	e.t.Helper()
+	w := e.req(auth, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", a.blockID), "")
+	require.Equal(e.t, http.StatusOK, w.Code, w.Body.String())
+	g := decodeOwnerJSON(e.t, w)["grants"].([]any)[0].(map[string]any)
+	a.grantVersion = uint(g["version"].(float64))
+}
+
 func (a *ownerApp) enableBody(extra string) string {
 	return fmt.Sprintf(`{"blockId":%d,"contentHash":%q,"grants":[{"id":%d,"version":%d}]%s}`, a.blockID, a.hash, a.grantID, a.grantVersion, extra)
 }

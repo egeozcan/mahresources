@@ -82,3 +82,30 @@ func TestSharedApps_UnpublishedDraftTitleDoesNotReachVisitors(t *testing.T) {
 	require.Equal(t, "App", apps[0].Label)
 	require.Equal(t, "App (2)", apps[1].Label, "two unpublished apps still get distinct names")
 }
+
+// A takeover withdraws the previous sharer's approvals like a disable does, so
+// the grant's version goes up: an approval someone prepared before the takeover
+// pins the old version and must fail instead of turning the grant back on.
+func TestResetNoteAppGrantsNotApprovedBy_RaisesTheVersionOfWhatItTurnsOff(t *testing.T) {
+	ctx := newNoteAppWALContext(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	mine, theirs := uint(11), uint(12)
+	before := f.grantRow("rsvp")
+	require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Where("id = ?", before.ID).Update("approved_by_user_id", theirs).Error)
+
+	// The grant its approver keeps is untouched.
+	require.NoError(t, ResetNoteAppGrantsNotApprovedBy(ctx.db, f.note.ID, &theirs))
+	kept := f.grantRow("rsvp")
+	require.Equal(t, models.NoteAppGrantEnabled, kept.State)
+	require.Equal(t, before.Version, kept.Version)
+
+	require.NoError(t, ResetNoteAppGrantsNotApprovedBy(ctx.db, f.note.ID, &mine))
+	reset := f.grantRow("rsvp")
+	require.Equal(t, models.NoteAppGrantPending, reset.State)
+	require.Equal(t, before.Version+1, reset.Version)
+
+	// So the approval prepared against the old version is stale.
+	err := ApproveNoteAppGrantRows(ctx.db, f.block.ID, "h1", &theirs, []NoteAppGrantRef{{ID: before.ID, Version: before.Version}})
+	require.ErrorIs(t, err, ErrNoteAppGrantStale)
+}

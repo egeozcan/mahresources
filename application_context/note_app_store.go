@@ -254,7 +254,10 @@ func ResetNoteAppGrantsNotApprovedBy(db *gorm.DB, noteID uint, newSharer *uint) 
 	if newSharer != nil {
 		q = q.Where("(approved_by_user_id IS NULL OR approved_by_user_id <> ?)", *newSharer)
 	}
-	return q.Updates(map[string]any{"state": models.NoteAppGrantPending, "updated_at": time.Now()}).Error
+	// The version goes up, like a disable: an approval prepared before the
+	// takeover pins the old version and fails instead of turning the grant back
+	// on. A person approving after the takeover re-reads the versions.
+	return q.Updates(map[string]any{"state": models.NoteAppGrantPending, "version": gorm.Expr("version + 1"), "updated_at": time.Now()}).Error
 }
 
 // UpsertNoteAppCheck records the owner's draft preview's accessibility result
