@@ -495,7 +495,7 @@ func renderDocsIndex(pluginName string, items []docItem) string {
 		b.WriteString(html.EscapeString(item.Label))
 		b.WriteString(`</h3>`)
 		if item.Category != "" {
-			b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 uppercase tracking-wider">`)
+			b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 uppercase tracking-wider">`)
 			b.WriteString(html.EscapeString(item.Category))
 			b.WriteString(`</span>`)
 		}
@@ -536,7 +536,7 @@ func renderDocsDetail(reqCtx context.Context, pm *PluginManager, pluginName stri
 	b.WriteString(`<div class="max-w-4xl mx-auto px-4 py-8">`)
 
 	// Breadcrumb
-	b.WriteString(`<nav class="text-sm mb-4" aria-label="Breadcrumb">`)
+	b.WriteString(`<nav class="text-sm mb-4" aria-label="Documentation trail">`)
 	fmt.Fprintf(&b, `<a href="/plugins/%s/docs" class="text-amber-700 hover:underline">%s Docs</a>`,
 		html.EscapeString(pluginName), html.EscapeString(pluginName))
 	b.WriteString(`<span class="text-stone-400 mx-1">/</span>`)
@@ -549,7 +549,7 @@ func renderDocsDetail(reqCtx context.Context, pm *PluginManager, pluginName stri
 	b.WriteString(html.EscapeString(item.Label))
 	b.WriteString(`</h1>`)
 	if item.Category != "" {
-		b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 uppercase tracking-wider">`)
+		b.WriteString(`<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 uppercase tracking-wider">`)
 		b.WriteString(html.EscapeString(item.Category))
 		b.WriteString(`</span> `)
 	}

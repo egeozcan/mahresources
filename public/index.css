@@ -7232,7 +7232,9 @@ progress.export-progress-bar::-moz-progress-bar {
     margin-top: 0.75rem;
     overflow-x: auto;
     scrollbar-width: thin;
-    scroll-snap-type: x proximity;
+    /* No scroll-snap: proximity snapping pulled the strip back after a focused
+       link was scrolled into view, leaving its edge and focus ring clipped. */
+    scroll-padding-inline: 0.5rem;
     /* The local covers must match the page background (body bg-stone-50) so a  */
     /* shadow shows only where content lies beyond that edge.                    */
     background:
@@ -7262,7 +7264,6 @@ progress.export-progress-bar::-moz-progress-bar {
     white-space: nowrap;
     color: var(--nav-text);
     text-decoration: none;
-    scroll-snap-align: center;
 }
 
 .plugin-page-nav-link:hover {
