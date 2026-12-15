@@ -8,6 +8,7 @@
     <noscript><p class="note-app-status">This app needs JavaScript.</p></noscript>
     <div class="note-app-messages" role="region" aria-label="Messages from {{ block.App.Label }}">
         <p class="note-app-live" role="status" data-app-live></p>
+        <p class="note-app-live" role="alert" data-app-alert></p>
         <div class="note-app-toast" data-app-toast hidden>
             <span class="note-app-toast-text" data-app-toast-text></span>
             <button type="button" class="note-app-button" data-app-toast-dismiss>Dismiss</button>

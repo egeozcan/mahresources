@@ -83,7 +83,11 @@ test.describe('refusals are shown by the host', () => {
     await expect(page.locator('[data-app-toast-text]')).toHaveText("This app isn't accepting that right now.");
     // The text stays in the accessibility tree: a keyboard user who lands on Dismiss reads what it dismisses.
     await expect(page.locator('[data-app-toast-text]')).not.toHaveAttribute('aria-hidden', /.*/);
-    await expect(page.locator('[data-app-live]')).toHaveText("This app isn't accepting that right now.");
+    // A refusal is an alert; the polite status region stays for what the app itself announces.
+    await expect(page.locator('[data-app-alert]')).toHaveAttribute('role', 'alert');
+    await expect(page.locator('[data-app-alert]')).toHaveText("This app isn't accepting that right now.");
+    await expect(page.locator('[data-app-live]')).toHaveText('');
+    await expect(page.locator('[data-app-live]')).toHaveAttribute('role', 'status');
     // Fixed to the viewport, and the page leaves room for it.
     const box = await toast.boundingBox();
     const vh = page.viewportSize()!.height;
@@ -94,6 +98,15 @@ test.describe('refusals are shown by the host', () => {
     await appFrame(page).locator('#x').focus();
     await page.keyboard.press('Escape');
     await expect(toast).toBeHidden();
+  });
+
+  test('what the app announces goes to the polite region, not the alert region', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.goto(app.shareUrl);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await appFrame(page).evaluate(() => (window as any).mah.announce('Saved your answer'));
+    await expect(page.locator('[data-app-live]')).toHaveText('Saved your answer');
+    await expect(page.locator('[data-app-alert]')).toHaveText('');
   });
 
   test('a quiet call shows no toast', async ({ page, appServer }) => {
@@ -124,7 +137,7 @@ test.describe('refusals are shown by the host', () => {
     await page.goto(app.shareUrl);
     await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
     await page.evaluate(() => {
-      const live = document.querySelector('[data-app-live]')!;
+      const live = document.querySelector('[data-app-alert]')!;
       (window as any).__announced = [] as string[];
       new MutationObserver(() => {
         if (live.textContent) (window as any).__announced.push(live.textContent);

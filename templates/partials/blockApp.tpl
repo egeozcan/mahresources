@@ -38,6 +38,7 @@
                             :src="frameBase + '&mode=published'" :data-block-id="block.id" data-preview-mode="published" height="320"></iframe>
                     <div role="region" :aria-label="'Messages from ' + view.title">
                         <p class="sr-only" role="status" data-app-live></p>
+                        <p class="sr-only" role="alert" data-app-alert></p>
                         <div data-app-toast hidden class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-xl flex flex-wrap items-center justify-between gap-3 bg-white text-stone-900 border-2 border-amber-700 rounded-lg shadow-lg px-4 py-3">
                             <span data-app-toast-text></span>
                             <button type="button" data-app-toast-dismiss class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Dismiss</button>
@@ -62,6 +63,7 @@
                             :src="frameBase + '&mode=draft'" :data-block-id="block.id" data-preview-mode="draft" height="320"></iframe>
                     <div role="region" :aria-label="'Messages from the draft of ' + view.title">
                         <p class="sr-only" role="status" data-app-live></p>
+                        <p class="sr-only" role="alert" data-app-alert></p>
                         <div data-app-toast hidden class="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-xl flex flex-wrap items-center justify-between gap-3 bg-white text-stone-900 border-2 border-amber-700 rounded-lg shadow-lg px-4 py-3">
                             <span data-app-toast-text></span>
                             <button type="button" data-app-toast-dismiss class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Dismiss</button>

@@ -47,6 +47,9 @@
     var statusEl = section.querySelector('[data-app-status]');
     var reloadBtn = section.querySelector('[data-app-reload]');
     var liveEl = section.querySelector('[data-app-live]');
+    // Refusals are urgent and the visitor did not ask for them: an assertive alert
+    // region of their own, so the polite status region only carries what the app announces.
+    var alertEl = section.querySelector('[data-app-alert]') || liveEl;
     var toastEl = section.querySelector('[data-app-toast]');
     var toastText = section.querySelector('[data-app-toast-text]');
     var dismissBtn = section.querySelector('[data-app-toast-dismiss]');
@@ -200,11 +203,13 @@
     var toastKey = '';
     var toastShownAt = 0;
     var lastRateLimitAt = -Infinity;
-    function announceText(text) {
-      if (!liveEl) { return; }
-      liveEl.textContent = '';
-      setTimeout(function () { liveEl.textContent = text; }, 50);
+    function announceInto(el, text) {
+      if (!el) { return; }
+      el.textContent = '';
+      setTimeout(function () { el.textContent = text; }, 50);
     }
+    function announceText(text) { announceInto(liveEl, text); }
+    function alertText(text) { announceInto(alertEl, text); }
     function padScroll() {
       doc.documentElement.style.scrollPaddingBottom = toastOpen && toastEl ? toastEl.offsetHeight + 'px' : '';
     }
@@ -234,20 +239,20 @@
         toastText.textContent = text;
         var quiet = now - lastRateLimitAt > RATE_LIMIT_QUIET_MS;
         lastRateLimitAt = now;
-        if (quiet) { announceText(text); }
+        if (quiet) { alertText(text); }
         return;
       }
       if (code === 'rate_limited') { lastRateLimitAt = now; }
       var key = code + '|' + text;
       if (toastOpen && key === toastKey && now - toastShownAt < REPEAT_MS) {
         // The same refusal again: no second toast, but it is announced again.
-        announceText(text);
+        alertText(text);
         return;
       }
       toastKey = key;
       toastShownAt = now;
       showToast(text);
-      announceText(text);
+      alertText(text);
     }
 
     // Escape dismisses the toast. A lightbox, or an app's own dialog, that handled
