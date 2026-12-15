@@ -122,7 +122,7 @@ A client that cannot show the confirmation is refused with the text of what it w
 
 ### The confirmation
 
-The confirmation text is built by the server from the stored rows the call pins, never from text the agent supplies. It starts with the accessibility check line, then one line for each grant's plain-language summary (120 characters each), then what the code does with data, the code's short hash and size, the diff against the published code, lint warnings and a link to the note page. It is capped at 8 KiB, and a longer diff is shown as line counts. It also says when approving with `share` makes the note public, and when it takes over a share from another account.
+The confirmation text is built by the server from the stored rows the call pins, never from text the agent supplies. It starts with the accessibility check line, then one line for each grant's plain-language summary (120 characters each), then what the code does with data, the code's short hash and size, how the code differs from the published code as approximate counts of added and removed lines (not the diff text), lint warnings and a link to the note page. The Approve dialog on the note page shows the line diff itself. The message is capped at 8 KiB. It also says when approving with `share` makes the note public, and when it takes over a share from another account.
 
 The confirmation binds `blockId`, `contentHash`, every `{id, version}` and `share`. If the draft or any grant changed after the agent read it, the call fails with HTTP 409 before anyone is asked, and the answer names what moved. The agent reads `get_app` and approves again.
 
@@ -168,7 +168,7 @@ With sign-in off there are no identities. Visitors act as the implicit administr
 
 ### Strict mode
 
-By default an MCP confirmation can approve. Strict mode makes approval **browser-only**: enabling a grant and resuming a paused app refuse every caller except a cookie browser session. An agent ends at `approveUrl`, and a person clicks Approve on the note page. An MCP client is still asked to confirm, and the call is then refused with the link.
+By default an MCP confirmation can approve. Strict mode makes approval **browser-only**: enabling a grant and resuming a paused app refuse every caller except a cookie browser session. An agent ends at `approveUrl`, and a person clicks Approve on the note page. An MCP call to either operation is refused before any confirmation is shown, with the note page link, so nobody is asked to confirm something that will be refused. Strict mode covers approving and resuming. It does not cover sharing a note whose app is already approved: that stays an ordinary share confirmation, which lists the grants it makes live.
 
 | Setting | Value |
 |---------|-------|
@@ -296,7 +296,7 @@ Every save sends the versions it read. If another editor changed a grant in the 
 - **Pause** is one click and needs no confirmation. Every visitor data call gets `forbidden` and the share page shows "Paused". Grants and approvals are untouched. **Resume** restores exactly what was approved before, and needs the same human approval as enabling (a light confirmation in the UI).
 - **Rotate link** replaces the share token. The old link answers 404 at once, grants stay as they are, and the rotating account becomes the sharer. If that is not the previous sharer, with sign-in on every grant needs approval again, and the dialog says so.
 - **Stop sharing** clears the share and moves every enabled grant of the note's apps to `pending` in the same transaction. Configs, published code and entries are kept. Sharing again exposes nothing until a person approves again. Bulk unshare and the `/admin/shares` page do the same.
-- **Remove** deletes a grant. Removing, rotating, stopping sharing or deleting the app block never deletes entry notes: they are your data.
+- **Remove** deletes a grant. Removing, rotating, stopping sharing or deleting the app block never deletes entry notes: they are your data. Removing a collection grant leaves its entry notes as ordinary notes. Their meta stays on them, private fields included, and with the grant gone nothing marks those keys private any more, so a query grant that projects them would return the values.
 
 Pause, rotate, stop sharing and removing a grant never need re-approval of what stays.
 
