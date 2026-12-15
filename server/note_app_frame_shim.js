@@ -14,8 +14,13 @@
 
   var CODES = ['not_found', 'forbidden', 'invalid', 'rate_limited', 'limit_reached', 'unavailable', 'too_large', 'timeout'];
 
+  // One id per document. The host keeps the first it hears and stops the frame when
+  // a message carries another one: the app navigated itself to a fresh document.
+  var DOC = String(Math.random()).slice(2) + String(Date.now());
+
   function post(msg) {
     msg[NS] = 1;
+    msg.doc = DOC;
     try { parentWin.postMessage(msg, '*'); } catch (e) { /* the host is gone */ }
   }
 

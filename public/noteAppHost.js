@@ -57,6 +57,10 @@
 
     var loads = 0;
     var ready = false;
+    // The shim's per-document id, taken from the first message. A message from any
+    // other document means the frame navigated itself, even when its first load
+    // happened before this script attached and so was never counted.
+    var docId = null;
     var t10 = null, t30 = null;
 
     // ---- Loading status. An unpublished app serves a fixed page that runs no
@@ -130,6 +134,7 @@
       iframe = fresh;
       loads = 0;
       ready = false;
+      docId = null;
       wireIframe();
       startTimers();
     }
@@ -334,6 +339,9 @@
       if (!iframe.contentWindow || event.source !== iframe.contentWindow) { return; }
       var d = event.data;
       if (!d || typeof d !== 'object' || d[NS] !== 1) { return; }
+      if (typeof d.doc !== 'string') { return; }
+      if (docId === null) { docId = d.doc; }
+      else if (d.doc !== docId) { stopped(); return; }
       switch (d.kind) {
         case 'ready': markReady(); break;
         case 'call': handleCall(event.source, d); break;

@@ -184,6 +184,49 @@ test.describe('the host chrome', () => {
     await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
   });
 
+  test('a frame that navigates itself after the host attached late is still stopped, not trusted again', async ({ page, appServer }) => {
+    // The frame finishes loading before the host script runs, so the host never
+    // counted that first load. Its next load is the app navigating itself.
+    const app = await rsvpApp(appServer);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    await page.route('**/public/noteAppHost.js*', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(app.shareUrl, { waitUntil: 'commit' });
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    release();
+    await expect(page.locator('[data-app-status]')).toHaveText('');
+    await appFrame(page).evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await expect(page.locator('.note-app-stopped')).toHaveText('This app tried to open another page and was stopped. Reload to start it again.');
+    await expect(page.locator('.note-app-stopped')).toHaveAttribute('role', 'alert');
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
+  });
+
+  test('a message that does not come from the frame is ignored, whatever it claims', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.goto(app.shareUrl);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    const calls: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/call')) { calls.push(r.url()); } });
+    const before = await page.locator('iframe').getAttribute('height');
+    // The page itself, not the frame, posts every kind the host understands.
+    await page.evaluate(() => {
+      const base = { mahNoteApp: 1, doc: 'forged' };
+      window.postMessage({ ...base, kind: 'call', id: 1, grant: 'rsvps', op: 'list', args: {} }, '*');
+      window.postMessage({ ...base, kind: 'resize', height: 4000 }, '*');
+      window.postMessage({ ...base, kind: 'announce', text: 'forged announcement' }, '*');
+    });
+    // A real call from the frame afterwards proves the host is still listening, and orders after the forged ones.
+    await appFrame(page).evaluate(() => (window as any).mah.list('nope').catch(() => undefined));
+    await expect(page.locator('[data-app-toast]')).toBeVisible();
+    expect(calls).toHaveLength(1);
+    await expect(page.locator('iframe')).toHaveAttribute('height', before!);
+    await expect(page.locator('[data-app-live]')).not.toHaveText('forged announcement');
+  });
+
   test('at 320 px wide nothing scrolls sideways, with a toast showing', async ({ page, appServer }) => {
     const app = await rsvpApp(appServer);
     await page.setViewportSize({ width: 320, height: 640 });
