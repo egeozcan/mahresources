@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"mahresources/auth"
@@ -37,6 +38,11 @@ type PutNoteAppGrantsInput struct {
 	// caller read. A missing or different one is a 409.
 	ExpectedVersions map[string]uint
 	DryRun           bool
+	// StripPrivateFields lets a save remove a collection grant that has entries
+	// with private fields: the private keys are removed from those entry notes.
+	// Without it such a removal is refused, because with the grant gone nothing
+	// marks those keys private any more.
+	StripPrivateFields bool
 }
 
 // PutNoteAppGrantsResult is its response.
@@ -125,6 +131,51 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		for _, g := range stored {
 			old[g.Row.Name] = g
 		}
+		// A collection grant that is removed (or becomes a query grant) takes with
+		// it the marker that says which keys of its entry notes are private.
+		type stripJob struct {
+			grantID uint
+			keys    []string
+		}
+		var strips []stripJob
+		var stripNames, stripKeys []string
+		var stripEntries int64
+		for _, g := range stored {
+			c := g.Grant.Collection
+			if c == nil || len(c.PrivateFieldNames()) == 0 {
+				continue
+			}
+			stillCollection := false
+			for _, ng := range grants {
+				stillCollection = stillCollection || (ng.Name == g.Row.Name && ng.Collection != nil)
+			}
+			if stillCollection {
+				continue
+			}
+			n, err := CountLiveNoteAppEntries(tx.unscopedDB(), g.Row.ID, "")
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			strips = append(strips, stripJob{grantID: g.Row.ID, keys: c.PrivateFieldNames()})
+			stripNames = append(stripNames, g.Row.Name)
+			stripKeys = append(stripKeys, c.PrivateFieldNames()...)
+			stripEntries += n
+		}
+		if len(strips) > 0 && !in.StripPrivateFields {
+			sort.Strings(stripKeys)
+			noun := "notes"
+			if stripEntries == 1 {
+				noun = "note"
+			}
+			refusal = ownerErr(http.StatusConflict, "private_entries",
+				fmt.Sprintf("removing %s would leave %d entry %s holding private fields (%s) with nothing marking them private. Send stripPrivateFields true to remove those fields from the entry notes as part of the save, or keep the grant",
+					strings.Join(stripNames, ", "), stripEntries, noun, strings.Join(stripKeys, ", ")),
+				"grants", stripNames, "entries", stripEntries)
+			return errNoteAppRefusal
+		}
 		inSubtree := tx.noteAppSubtreeFunc()
 		type decision struct {
 			grant  AppGrant
@@ -188,6 +239,11 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		if err := tx.noteAppCreateNewGroups(grants, &nn); err != nil {
 			refusal = ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
 			return errNoteAppRefusal
+		}
+		for _, s := range strips {
+			if err := StripNoteAppEntryMetaKeys(tx.unscopedDB(), s.grantID, s.keys); err != nil {
+				return err
+			}
 		}
 		if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
 			return err

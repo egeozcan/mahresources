@@ -76,6 +76,13 @@ func TestNoteAppPrivatePG_ApproveRefusesAQueryOnAPrivateKey(t *testing.T) {
 	runNoteAppApproveRefusesAQueryOnAPrivateKey(t, newNoteAppPGContext)
 }
 
+func TestNoteAppPrivatePG_RemovingACollectionGrantProtectsItsPrivateKeys(t *testing.T) {
+	runNoteAppRemovingACollectionGrantProtectsItsPrivateKeys(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_RemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing.T) {
+	runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t, newNoteAppPGContext)
+}
+
 func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
 }

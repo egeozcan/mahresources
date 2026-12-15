@@ -711,3 +711,38 @@ func TestNoteAppOwner_EntriesViewForTheDialog(t *testing.T) {
 		assert.Equal(t, true, m["groupHasOtherNotes"])
 	})
 }
+
+// Removing a collection grant whose entries hold private fields is refused until
+// the caller says the private keys may go, and the saved entry notes lose them.
+func TestNoteAppOwner_RemovingAGrantWithPrivateEntriesNeedsTheFlag(t *testing.T) {
+	e := newOwnerEnv(t, false)
+	app := e.createApp(ownerNoAuth, ownerHTML, false)
+	body := fmt.Sprintf(`[{"name":"rsvps","kind":"collection","label":"RSVPs","config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
+		`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80},`+
+		`{"name":"email","type":"string","maxLength":200,"private":true}]}}]`, app.group)
+	w := e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/grants", fmt.Sprintf(`{"blockId":%d,"grants":%s,"expectedVersions":{}}`, app.blockID, body))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	g := decodeOwnerJSON(t, w)["grants"].([]any)[0].(map[string]any)
+	app.grantID, app.grantVersion = uint(g["id"].(float64)), uint(g["version"].(float64))
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody("")).Code)
+	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Ann","email":"ann@example.com"}}}`, app.blockID)
+	require.Equal(t, http.StatusOK, e.req(ownerNoAuth, http.MethodPost, "/v1/note/app/call", call).Code)
+
+	remove := func(extra string) *httptest.ResponseRecorder {
+		return e.req(ownerNoAuth, http.MethodPut, "/v1/note/app/grants",
+			fmt.Sprintf(`{"blockId":%d,"grants":[],"expectedVersions":{"rsvps":%d}%s}`, app.blockID, app.grantVersion, extra))
+	}
+	w = remove("")
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Equal(t, "private_entries", decodeOwnerJSON(t, w)["error"])
+	assert.Contains(t, w.Body.String(), "email")
+	var n int64
+	e.tc.DB.Model(&models.AppEntry{}).Count(&n)
+	assert.EqualValues(t, 1, n, "the refused removal changed nothing")
+
+	require.Equal(t, http.StatusOK, remove(`,"stripPrivateFields":true`).Code)
+	var note models.Note
+	require.NoError(t, e.tc.DB.Where("owner_id = ?", app.group).First(&note).Error)
+	assert.NotContains(t, string(note.Meta), "ann@example.com")
+	assert.Contains(t, string(note.Meta), "Ann")
+}

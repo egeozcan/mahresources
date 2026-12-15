@@ -166,6 +166,74 @@ func runNoteAppApproveRefusesAQueryOnAPrivateKey(t *testing.T, newCtx naNewCtx) 
 	require.Equal(t, models.NoteAppGrantPending, dash.grantRow("peek").State)
 }
 
+// Removing a collection grant used to delete the only marker that said which
+// keys of its entry notes are private, so a query grant projecting them started
+// returning the values. A removal that would orphan private values is refused
+// until the owner asks for those keys to be stripped from the entry notes.
+func runNoteAppRemovingACollectionGrantProtectsItsPrivateKeys(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	f := newNAFixture(t, ctx, naForm(home.ID))
+	dash := newNAFixture(t, ctx, naQuery("peek", `type = note`, home.ID, []string{"name", "meta.secret", "meta.diet"}))
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+	require.Nil(t, e)
+	row := f.grantRow("rsvp")
+	remove := func(strip bool) *NoteAppOwnerError {
+		_, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: f.block.ID, Grants: json.RawMessage(`[]`),
+			ExpectedVersions: map[string]uint{"rsvp": row.Version}, StripPrivateFields: strip})
+		return oe
+	}
+	peek := func() map[string]any { return rowsOfQuery(t, dash.mustCall("peek", "query", "b", nil))[0] }
+
+	// Refused: nothing is removed, the entry keeps its marker, the query still hides the key.
+	oe := remove(false)
+	require.NotNil(t, oe)
+	require.Equal(t, "private_entries", oe.Err, oe.Error())
+	require.Contains(t, oe.Message, "secret")
+	require.EqualValues(t, 1, f.entryCount())
+	require.NotContains(t, peek(), "meta.secret")
+
+	// Asked for: the private keys leave the entry notes, the other keys stay, and
+	// the query has nothing to return for the key.
+	require.Nil(t, remove(true))
+	require.EqualValues(t, 0, f.entryCount())
+	var note models.Note
+	require.NoError(t, ctx.db.Where("owner_id = ?", home.ID).First(&note).Error)
+	meta := string(note.Meta)
+	require.NotContains(t, meta, "hunter2")
+	require.NotContains(t, meta, "secret")
+	require.Contains(t, meta, "veg")
+	got := peek()
+	require.Equal(t, "veg", got["meta.diet"])
+	require.Nil(t, got["meta.secret"])
+}
+
+// Removing a grant that has no entries, or no private fields, needs no flag.
+func runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	empty := newNAFixture(t, ctx, naForm(home.ID))
+	row := empty.grantRow("rsvp")
+	_, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: empty.block.ID, Grants: json.RawMessage(`[]`), ExpectedVersions: map[string]uint{"rsvp": row.Version}})
+	require.Nil(t, oe, "no entries, nothing to protect")
+
+	plain := naForm(home.ID)
+	plain.Collection.Fields = []AppField{{Name: "name", Type: AppFieldString, Required: true, MaxLength: naIntPtr(100)}}
+	g := newNAFixture(t, ctx, plain)
+	_, e := g.create("a", map[string]any{"name": "A"})
+	require.Nil(t, e)
+	row = g.grantRow("rsvp")
+	_, oe = ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: g.block.ID, Grants: json.RawMessage(`[]`), ExpectedVersions: map[string]uint{"rsvp": row.Version}})
+	require.Nil(t, oe, "entries without private fields, nothing to protect")
+}
+
+func TestNoteAppPrivate_RemovingACollectionGrantProtectsItsPrivateKeys(t *testing.T) {
+	runNoteAppRemovingACollectionGrantProtectsItsPrivateKeys(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_RemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing.T) {
+	runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t, newNoteAppWALContext)
+}
+
 func TestNoteAppPrivate_ProbeAndOrderAreUniformAfterAMove(t *testing.T) {
 	runNoteAppPrivateKeyProbeAndOrderAreUniformAfterAMove(t, newNoteAppWALContext)
 }

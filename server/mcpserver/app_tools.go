@@ -83,6 +83,7 @@ func appToolSpecs() []appToolSpec {
 			name: "propose_app_grants", title: "Propose an app's grants", opID: "putNoteAppGrants",
 			description: "Replace an app's whole grant set (what visitors may read or write). Saving never exposes anything: a new grant is pending, and a change that is not a pure narrowing puts an enabled grant back to pending (takenOffline names those first). " +
 				"expectedVersions must list every existing grant by name with the version you read (get_app), or the call is HTTP 409. dryRun true validates and returns summaries without saving anything. " +
+				"Removing a collection grant whose entries hold private fields is HTTP 409 private_entries; stripPrivateFields true removes those fields from the entry notes (their other fields stay), so only pass it when the user asks. " +
 				grantSchema + " Errors name the JSON path to fix. The answer carries each grant's {id, version}, the app's draftContentHash and the exact approve_app_grants call to make next.",
 			decorate: decorateProposeGrants,
 		},

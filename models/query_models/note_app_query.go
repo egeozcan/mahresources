@@ -36,6 +36,9 @@ type NoteAppGrantsRequest struct {
 	// ExpectedVersions lists every existing grant by name with the version read.
 	ExpectedVersions map[string]uint `json:"expectedVersions"`
 	DryRun           bool            `json:"dryRun"`
+	// StripPrivateFields allows removing a collection grant whose entries hold
+	// private fields: those keys are removed from the entry notes in the same save.
+	StripPrivateFields bool `json:"stripPrivateFields"`
 }
 
 // NoteAppGrantRefRequest names one grant at the version a person saw.

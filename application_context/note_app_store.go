@@ -660,6 +660,53 @@ func ListNoteAppEntryNoteIDs(db *gorm.DB, grantID uint, source string) ([]uint, 
 	return ids, err
 }
 
+// StripNoteAppEntryMetaKeys removes the given meta keys from the notes of a
+// grant's live entries. Removing a collection grant calls it when the owner asked
+// for the grant's private fields to go with it: once the grant is gone nothing
+// marks those keys private, so they must not stay on notes a query can read. It
+// reads and writes in batches by note id, on db (the caller's transaction).
+func StripNoteAppEntryMetaKeys(db *gorm.DB, grantID uint, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	var after uint
+	for {
+		var rows []struct {
+			ID   uint
+			Meta []byte
+		}
+		if err := noteAppEntryScope(db, grantID, "").
+			Select("notes.id AS id, notes.meta AS meta").Where("notes.id > ?", after).
+			Order("notes.id ASC").Limit(appDescriptionBatch).Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			after = r.ID
+			meta := appMetaMap(r.Meta)
+			changed := false
+			for _, k := range keys {
+				if _, ok := meta[k]; ok {
+					delete(meta, k)
+					changed = true
+				}
+			}
+			if !changed {
+				continue
+			}
+			raw, err := json.Marshal(meta)
+			if err != nil {
+				return err
+			}
+			if err := db.Model(&models.Note{}).Where("id = ?", r.ID).Update("meta", types.JSON(raw)).Error; err != nil {
+				return err
+			}
+		}
+		if len(rows) < appDescriptionBatch {
+			return nil
+		}
+	}
+}
+
 // CountNoteAppGroupNotesOutsideEntries counts the notes owned by a group that
 // are not entries of the given grant.
 func CountNoteAppGroupNotesOutsideEntries(db *gorm.DB, groupID, grantID uint) (int64, error) {
