@@ -4209,7 +4209,7 @@ func registerNoteAppOwnerRoutesOpenAPI(r *openapi.Registry) {
 		"mode draft uses sample data and touches no database; mode published runs the real dispatcher as the caller, limited to enabled grants, and writes are real. op delete is refused there.",
 		query_models.NoteAppCallRequest{})
 	reg(http.MethodPost, "/v1/note/app/check", "recordNoteAppCheck", "Record a draft's accessibility check",
-		"Browser sessions only. Stores the findings for the draft's hash; it changes no exposure.", query_models.NoteAppCheckRequest{})
+		"With sign-in on, browser sessions only (a bearer token or MCP call is refused); with sign-in off, open to any request. Stores the findings for the draft's hash; it changes no exposure.", query_models.NoteAppCheckRequest{})
 	reg(http.MethodPost, "/v1/note/share/rotate", "rotateNoteShare", "Replace a note's share link",
 		"Issues a new share token and kills the old one in one commit. The note must be shared. Returns {shareToken, shareUrl}.", query_models.NoteShareRotateRequest{})
 }

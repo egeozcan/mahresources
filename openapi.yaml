@@ -9818,7 +9818,7 @@ paths:
                 - note-apps
     /v1/note/app/check:
         post:
-            description: Browser sessions only. Stores the findings for the draft's hash; it changes no exposure.
+            description: With sign-in on, browser sessions only (a bearer token or MCP call is refused); with sign-in off, open to any request. Stores the findings for the draft's hash; it changes no exposure.
             operationId: recordNoteAppCheck
             requestBody:
                 content:
