@@ -264,7 +264,7 @@
                                             <legend class="px-1 text-xs font-medium">What visitors can do</legend>
                                             <template x-for="perm in ['list', 'create', 'update', 'delete']" :key="perm">
                                                 <label class="mr-4 inline-flex items-center gap-1">
-                                                    <input type="checkbox" :checked="permits(g, perm)" :disabled="busy" @change="togglePermission(g, perm, $event.target)" class="rounded border-stone-400">
+                                                    <input type="checkbox" :checked="permits(g, perm)" :aria-disabled="busy" @change="togglePermission(g, perm, $event.target)" class="rounded border-stone-400">
                                                     <span x-text="perm"></span>
                                                 </label>
                                             </template>
@@ -282,13 +282,13 @@
                                                         </template>
                                                         <template x-if="typeof f !== 'string'">
                                                             <label class="inline-flex items-center gap-1">
-                                                                <input type="checkbox" :checked="f.private" :disabled="f.private || busy" @change="makeFieldPrivate(g, f.name, $el)" class="rounded border-stone-400">
+                                                                <input type="checkbox" :checked="f.private" :aria-disabled="f.private || busy" @change="makeFieldPrivate(g, f.name, $el)" class="rounded border-stone-400">
                                                                 <span x-text="'Write-only: ' + f.name + ' (never shown to visitors)'"></span>
                                                             </label>
                                                         </template>
-                                                        <button type="button" :disabled="busy" @click="removeField(g, typeof f === 'string' ? f : f.name)"
+                                                        <button type="button" :aria-disabled="busy" @click="removeField(g, typeof f === 'string' ? f : f.name)" :data-app-field-remove="typeof f === 'string' ? f : f.name"
                                                                 :aria-label="'Remove field ' + (typeof f === 'string' ? f : f.name) + ' from ' + g.label"
-                                                                class="px-2 py-0.5 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Remove field</button>
+                                                                class="px-2 py-0.5 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Remove field</button>
                                                     </li>
                                                 </template>
                                             </ul>
@@ -300,17 +300,17 @@
                                                 <input :id="'note-app-limit-' + block.id + '-' + g.name" type="number" min="1" x-model.number="limitDrafts[g.name]" :disabled="busy"
                                                        class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
                                             </div>
-                                            <button type="button" :disabled="busy" @click="lowerLimit(g)" :aria-label="'Lower the limit of ' + g.label"
-                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Lower</button>
+                                            <button type="button" :aria-disabled="busy" @click="lowerLimit(g)" :aria-label="'Lower the limit of ' + g.label"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Lower</button>
                                         </div>
 
                                         <div class="flex flex-wrap gap-2">
-                                            <button type="button" x-show="isCollection(g) && g.config.listScope === 'all' && permits(g, 'list')" :disabled="busy" @click="narrowScope(g, 'listScope')"
-                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Show visitors only their own entries</button>
-                                            <button type="button" x-show="isCollection(g) && g.config.editScope === 'all' && (permits(g, 'update') || permits(g, 'delete'))" :disabled="busy" @click="narrowScope(g, 'editScope')"
-                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Let visitors change only their own entries</button>
-                                            <button type="button" x-show="g.kind === 'query' && g.config.total" :disabled="busy" @click="hideTotal(g)"
-                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Stop showing the total</button>
+                                            <button type="button" x-show="isCollection(g) && g.config.listScope === 'all' && permits(g, 'list')" :aria-disabled="busy" @click="narrowScope(g, 'listScope')"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Show visitors only their own entries</button>
+                                            <button type="button" x-show="isCollection(g) && g.config.editScope === 'all' && (permits(g, 'update') || permits(g, 'delete'))" :aria-disabled="busy" @click="narrowScope(g, 'editScope')"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Let visitors change only their own entries</button>
+                                            <button type="button" x-show="g.kind === 'query' && g.config.total" :aria-disabled="busy" @click="hideTotal(g)"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Stop showing the total</button>
                                         </div>
                                     </div>
                                 </details>
@@ -324,7 +324,7 @@
                                             <legend class="px-1 text-xs font-medium">Let visitors do more</legend>
                                             <template x-for="perm in missingPermissions(g)" :key="perm">
                                                 <label class="mr-4 inline-flex items-center gap-1">
-                                                    <input type="checkbox" :disabled="busy" @change="togglePermission(g, perm, $event.target)" class="rounded border-stone-400">
+                                                    <input type="checkbox" :aria-disabled="busy" @change="togglePermission(g, perm, $event.target)" class="rounded border-stone-400">
                                                     <span x-text="'Allow visitors to ' + perm"></span>
                                                 </label>
                                             </template>
@@ -336,8 +336,8 @@
                                                 <input :id="'note-app-raise-' + block.id + '-' + g.name" type="number" min="1" x-model="widen[g.name].limit" :disabled="busy" data-testid="app-raise-input"
                                                        class="w-28 px-2 py-1 border border-stone-400 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">
                                             </div>
-                                            <button type="button" :disabled="busy" @click="raiseLimit(g)" :aria-label="'Raise the limit of ' + g.label"
-                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Raise</button>
+                                            <button type="button" :aria-disabled="busy" @click="raiseLimit(g)" :aria-label="'Raise the limit of ' + g.label"
+                                                    class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Raise</button>
                                         </div>
 
                                         <fieldset x-show="isCollection(g)" class="border border-stone-200 rounded p-2 space-y-2">
@@ -384,8 +384,8 @@
                                             <div class="flex flex-wrap items-center gap-4">
                                                 <label class="inline-flex items-center gap-1"><input type="checkbox" x-model="widen[g.name].required" class="rounded border-stone-400"> <span>New field is required</span></label>
                                                 <label class="inline-flex items-center gap-1"><input type="checkbox" x-model="widen[g.name].private" class="rounded border-stone-400"> <span>New field is write-only (never shown to visitors)</span></label>
-                                                <button type="button" :disabled="busy" @click="addField(g)" :aria-label="'Add the field to ' + g.label" data-testid="app-add-field"
-                                                        class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Add field</button>
+                                                <button type="button" :aria-disabled="busy" @click="addField(g)" :aria-label="'Add the field to ' + g.label" data-testid="app-add-field"
+                                                        class="px-2 py-1 text-xs rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Add field</button>
                                             </div>
                                         </fieldset>
                                     </div>
@@ -410,8 +410,8 @@
                     <div class="flex flex-wrap gap-2" role="group" aria-label="Sharing and pausing">
                         <button type="button" x-show="!view.shared" data-app-action="share" :disabled="busy" @click="share()"
                                 class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Share</button>
-                        <button type="button" x-show="view.shared" data-app-action="rotate" :disabled="busy" @click="rotate()"
-                                class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Rotate link</button>
+                        <button type="button" x-show="view.shared" data-app-action="rotate" :aria-disabled="busy" @click="rotate()"
+                                class="px-3 py-1 text-sm rounded border border-stone-400 bg-white text-stone-800 hover:bg-stone-50 aria-disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-stone-600">Rotate link</button>
                         <button type="button" x-show="view.shared" data-app-action="stop-sharing" :disabled="busy" @click="stopSharing()"
                                 class="px-3 py-1 text-sm rounded border border-red-700 bg-white text-red-800 hover:bg-red-50 disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-600">Stop sharing</button>
                         <button type="button" x-show="!view.paused" data-app-action="pause" :disabled="busy" @click="pause()"

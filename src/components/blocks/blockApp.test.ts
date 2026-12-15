@@ -541,3 +541,40 @@ describe('the exposure panel health line', () => {
     expect(panel(view({ health: { counters: { scriptErrors: {}, a11y: {}, refused: {} }, recentErrors: [] } })).healthLine).toBe('');
   });
 });
+
+describe('controls that stay focusable while a save runs (aria-disabled)', () => {
+  it('a press that arrives while a save is in flight is ignored, not sent twice', async () => {
+    const c = panel();
+    const put = gate<Response>();
+    const puts: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) => {
+      if (init.method === 'PUT') { puts.push(JSON.parse(init.body)); return put.promise; }
+      return Promise.resolve(json(200, view()));
+    }));
+    c.limitDrafts.rsvps = 5;
+    const first = c.lowerLimit(c.view.grants[0]);
+    await flush();
+    expect(c.busy).toBe(true);
+    await c.lowerLimit(c.view.grants[0]);
+    await c.narrowScope(c.view.grants[0], 'listScope');
+    expect(puts).toHaveLength(1);
+    put.open(json(200, { grants: [], takenOffline: [], removed: [] }));
+    await first;
+    await flush();
+    expect(c.busy).toBe(false);
+  });
+
+  it('a pause pressed twice sends one request', async () => {
+    const c = panel();
+    const post = gate<Response>();
+    const fetchMock = vi.fn((url: string, init: any) => (init.method === 'POST' ? post.promise : Promise.resolve(json(200, view()))));
+    vi.stubGlobal('fetch', fetchMock);
+    const first = c.pause();
+    await flush();
+    await c.pause();
+    expect(fetchMock.mock.calls.filter(([, i]: any) => i.method === 'POST')).toHaveLength(1);
+    post.open(json(200, {}));
+    await first;
+    await flush();
+  });
+});

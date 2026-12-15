@@ -755,6 +755,9 @@ export function blockApp(blockSource, cfg) {
 
         /** Save the whole grant set with `mutate` applied; true when it saved. */
         async saveGrants(mutate, done) {
+            // The controls use aria-disabled so a focused one keeps focus while a save runs;
+            // that means a press still arrives, and it is ignored here.
+            if (this.busy) return false;
             const v = this.view;
             const grants = v.grants.map((g) => ({ name: g.name, kind: g.kind, label: g.label, config: clone(g.config) }));
             const out = mutate(grants);
@@ -812,6 +815,13 @@ export function blockApp(blockSource, cfg) {
         },
 
         async makeFieldPrivate(g, name, box) {
+            // aria-disabled keeps focus on the box once the field is write-only, so a press
+            // on an already private field (or during a save) only puts the box back.
+            const current = g.config.fields.find((x) => typeof x !== 'string' && x.name === name);
+            if (this.busy || (current && current.private)) {
+                if (box) box.checked = !!(current && current.private);
+                return;
+            }
             const ok = await this.saveGrants((grants) => {
                 const f = grants.find((x) => x.name === g.name).config.fields.find((x) => x.name === name);
                 f.private = true;
@@ -826,11 +836,25 @@ export function blockApp(blockSource, cfg) {
         },
 
         async removeField(g, name) {
-            await this.saveGrants((grants) => {
+            const names = (g.config.fields || []).map((x) => (typeof x === 'string' ? x : x.name));
+            const at = names.indexOf(name);
+            const saved = await this.saveGrants((grants) => {
                 const c = grants.find((x) => x.name === g.name).config;
                 // A collection's fields are objects; a query's are projected names.
                 c.fields = c.fields.filter((x) => (typeof x === 'string' ? x : x.name) !== name);
             }, 'Removed \'' + name + '\' from \'' + g.label + '\'.');
+            if (!saved) return;
+            // The pressed button left with its row: the next field's Remove button takes focus,
+            // else the previous one's, else the Narrow summary the list sat under.
+            const rest = names.filter((n) => n !== name);
+            const next = rest[at] !== undefined ? rest[at] : rest[at - 1];
+            this.focusWhenShown(() => {
+                const row = [...document.querySelectorAll('#note-app-exposure-body-' + this.blockId + ' [data-testid="app-grant"]')]
+                    .find((li) => li.dataset.grantName === g.name);
+                if (!row) return null;
+                const btn = next === undefined ? null : [...row.querySelectorAll('[data-app-field-remove]')].find((b) => b.dataset.appFieldRemove === next);
+                return btn || row.querySelector('details > summary');
+            });
         },
 
         // ---- Widening: saved as pending, live once approved --------------------
@@ -924,6 +948,7 @@ export function blockApp(blockSource, cfg) {
         },
 
         async disableGrant(g) {
+            if (this.busy) return;
             this.busy = true;
             const r = await send('POST', '/v1/note/app/grant/disable', { blockId: this.blockId, names: [g.name] });
             this.busy = false;
@@ -936,6 +961,7 @@ export function blockApp(blockSource, cfg) {
         // ---- Pause, share, rotate, stop ---------------------------------------
 
         async pause() {
+            if (this.busy) return;
             this.busy = true;
             const r = await send('POST', '/v1/note/app/pause', { blockId: this.blockId });
             this.busy = false;
@@ -946,6 +972,7 @@ export function blockApp(blockSource, cfg) {
         },
 
         async resume() {
+            if (this.busy) return;
             const lines = this.view.grants.filter((g) => g.state === 'enabled').map((g) => g.summary.firstLine);
             const text = 'Resume the app? Visitors regain exactly what was approved before the pause' +
                 (lines.length ? ': ' + lines.join(' ') : '.');
@@ -960,6 +987,7 @@ export function blockApp(blockSource, cfg) {
         },
 
         async share() {
+            if (this.busy) return;
             this.busy = true;
             const r = await send('POST', '/v1/note/share?noteId=' + this.view.noteId);
             this.busy = false;
@@ -971,6 +999,7 @@ export function blockApp(blockSource, cfg) {
         },
 
         async rotate() {
+            if (this.busy) return;
             const takeover = this.view.approvingTakesOverShare
                 ? ' You are not the current sharer (' + (this.view.sharerName || 'someone else') + '): after rotating, visitors act as you, and every enabled grant on this note ' +
                   'that you did not approve goes back to pending until you approve it.'
@@ -983,9 +1012,12 @@ export function blockApp(blockSource, cfg) {
             this.announceShare(r.data.shareToken);
             await this.reload();
             this.say('The link was replaced. The old one no longer works.');
+            // The Rotate button survives the reload; focus returns to it from the dialog or the page.
+            this.focusPanelAction('rotate');
         },
 
         async stopSharing() {
+            if (this.busy) return;
             const ok = await this.askConfirm('Stop sharing this note? The link stops working for everyone who has it, and every grant goes back to pending: ' +
                 'sharing again needs one approval. Entries visitors saved, and the app\'s code, stay: nothing is deleted.', 'Stop sharing');
             if (!ok) return;

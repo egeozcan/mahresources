@@ -589,6 +589,44 @@ test.describe('Exposure panel: focus after an action swaps its control', () => {
   });
 });
 
+test.describe('Exposure panel: focus stays put through a narrowing save', () => {
+  test('Lower, Make private, Remove field and Rotate link keep or hand on focus instead of dropping it to the body', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app, true);
+    await openNote(page, app);
+    const row = grantRow(page, 'Party RSVPs');
+    await row.getByText('Narrow this grant').click();
+
+    await row.getByLabel('Most entries').fill('50');
+    const lower = row.getByRole('button', { name: 'Lower the limit of Party RSVPs' });
+    await press(lower);
+    await expect(row.getByTestId('app-grant-count')).toHaveText('0 of 50 used');
+    await expect(lower).toBeFocused();
+
+    const going = row.getByRole('checkbox', { name: /Write-only: going/ });
+    await going.focus();
+    await going.press('Space');
+    await expect(row.getByRole('checkbox', { name: /Write-only: going/ })).toBeChecked();
+    await expect(page.getByTestId('app-message')).toContainText("'going' is now write-only");
+    await expect(going).toBeFocused();
+
+    // Removing a field hands focus to the next field's Remove button, else the previous one's.
+    await press(row.getByRole('button', { name: 'Remove field email from Party RSVPs' }));
+    await expect(row.getByRole('button', { name: 'Remove field email from Party RSVPs' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Remove field going from Party RSVPs' })).toBeFocused();
+    await press(row.getByRole('button', { name: 'Remove field going from Party RSVPs' }));
+    await expect(row.getByRole('button', { name: 'Remove field going from Party RSVPs' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Remove field name from Party RSVPs' })).toBeFocused();
+
+    // Rotating the link keeps the Rotate button, and focus returns to it.
+    const rotate = panel(page).getByRole('button', { name: 'Rotate link' });
+    await press(rotate);
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Rotate link' }).click();
+    await expect(page.getByTestId('app-message')).toContainText('The link was replaced.');
+    await expect(rotate).toBeFocused();
+  });
+});
+
 test.describe('draft preview: where focus goes', () => {
   test('Run draft leaves focus on the new Run draft button, and Interact with draft moves it into the frame', async ({ page, appServer }) => {
     const app = await proposedApp(appServer);
