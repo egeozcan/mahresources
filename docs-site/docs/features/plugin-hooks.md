@@ -409,7 +409,7 @@ How the options combine:
 
 The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
 
-A plugin whose pages are all context pages and no `mah.menu` links has no section in the Plugins menu, which shows documentation only through a `mah.menu` link to `docs`. It has no entry in the `/plugins` directory and no home at `/plugins/<name>` (that path answers 404) unless it has generated documentation. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
+A plugin whose pages are all context pages and no `mah.menu` links has no section in the Plugins menu, which shows documentation only through a `mah.menu` link to `docs`. It has no entry in the `/plugins` directory unless it has generated documentation. Its home at `/plugins/<name>` answers 404 unless it has generated documentation or registers an `index` page. Its pages still work, and the host logs `[plugin] <name>: no page is listed in navigation; its pages are reachable only by link` after `init()`.
 
 ### Titles
 
@@ -455,7 +455,7 @@ Parents are resolved when the page is rendered, so registration order does not m
 
 ### Special paths
 
-- `index` also answers `/plugins/<name>`. `mah.menu(label, "index")` lists the `index` page under that label and links to `/plugins/<name>`.
+- `index` also answers `/plugins/<name>`. `mah.menu(label, "index")` lists the `index` page, under that label unless the page has a `title`, and links to `/plugins/<name>`.
 - `docs` and `docs/<item>` serve the plugin's generated documentation. A page registered at `docs` replaces only the documentation index: `docs/<item>` pages are still generated unless the plugin registers that exact path, and in the page strip they sit under the registered `docs` page.
 - `public/...` serves static assets and shadows any page at that path (see [Static Assets](#static-assets)).
 
