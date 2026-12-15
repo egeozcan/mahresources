@@ -52,7 +52,7 @@ The currently active section is highlighted in bold. If the current page belongs
 
 ### Mobile View
 
-On smaller screens, the navigation collapses into a hamburger menu. Tap the menu icon to reveal a dropdown list of all sections.
+On smaller screens, the navigation collapses into a hamburger menu. Tap the menu icon to reveal a dropdown list of all sections. Its Plugins section holds the same plugin groups as the desktop Plugins dropdown, with the same filter field when they hold more than 12 pages, followed by **All plugin pages**.
 
 ### Settings
 
