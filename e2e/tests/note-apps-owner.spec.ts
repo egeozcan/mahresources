@@ -389,3 +389,48 @@ test.describe('accessibility of the note page sections', () => {
     await scan('live panel');
   });
 });
+
+test.describe('draft preview: a frame that leaves before the host attaches', () => {
+  test('a draft that navigates itself while the host script is still loading is stopped, with a message', async ({ page, appServer }) => {
+    // The preview frame starts loading as soon as the note page renders it. Hold the
+    // host script back so the frame runs, and navigates away, before the host attaches.
+    const app = await proposedApp(appServer, {
+      html: `<p>leaving</p><script>if (!window.name) { window.name = 'left'; setTimeout(function () { location.reload(); }, 50); }</script>`,
+    });
+    let frameLoads = 0;
+    page.on('framenavigated', (f) => { if (f !== page.mainFrame() && f.url().includes('/v1/note/app/frame')) frameLoads++; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/public/noteAppHost.js*', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(`/note?id=${app.noteId}`, { waitUntil: 'commit' });
+    const draft = page.getByTestId('app-draft-preview');
+    await expect(draft).toBeVisible();
+    // Wait until the frame has had its chance to leave before the host exists: it
+    // loaded twice, or it has no source yet (the host sets the source once it is attached,
+    // so nothing can run before it).
+    await expect.poll(async () => frameLoads >= 2 || (await draft.locator('iframe').getAttribute('src')) === null).toBe(true);
+    release();
+    await expect(draft.locator('.note-app-stopped')).toHaveText('This app tried to open another page and was stopped. Reload to start it again.');
+    await expect(draft.locator('iframe')).toHaveCount(0);
+    await expect(draft.getByRole('button', { name: 'Reload app' })).toBeVisible();
+  });
+});
+
+test.describe('draft preview: what the host leaves on the page', () => {
+  test('a refusal toast open in the draft does not leave scroll padding behind when the draft runs again', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await openNote(page, app);
+    const draft = page.getByTestId('app-draft-preview');
+    await expect(draft.frameLocator('iframe').getByLabel('Your name')).toBeAttached();
+    const frame = page.frames().find((f) => f.url().includes('mode=draft'))!;
+    await frame.evaluate(() => (window as any).mah.list('nope').catch(() => undefined));
+    await expect(draft.locator('[data-app-toast]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.style.scrollPaddingBottom)).not.toBe('');
+
+    await draft.getByTestId('app-run-draft').click();
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.scrollPaddingBottom)).toBe('');
+  });
+});

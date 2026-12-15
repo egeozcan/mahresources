@@ -17,7 +17,7 @@ A note app is a note block of type `app`: an HTML fragment that runs in a sandbo
 | Lint and syntax check (leaf package) | `noteapplint/` |
 | Share routes, frame, shim | `server/share_note_app.go`, `server/note_app_frame.go`, `.css`, `note_app_frame_shim.js`, `server/share_server.go` |
 | Owner routes | `server/note_app_owner_routes.go`, `server/routes_openapi.go`, `server/authz_policy.go`, `server/route_body_limit.go` |
-| Host bridge | `public/noteAppHost.js` (hand-written, not in the Vite bundle) |
+| Host bridge | `public/noteAppHost.js` (hand-written, not in the Vite bundle). The note page's preview frames carry `data-src`, not `src`: `attach` starts a frame after its load listener is wired, so a frame cannot navigate itself away before the host is counting its loads. `attach` returns `detach()`, which removes the page-level listeners and the toast's scroll padding when a preview section is unmounted or mounted again. |
 | Note page UI | `src/components/blocks/blockApp.js`, `templates/partials/blockApp.tpl` |
 | Share page | `templates/partials/blocks/sharedApp.tpl`, `templates/shared/` |
 | MCP | `server/mcpserver/app_tools.go`, `appguide.md`, `appguide.go`, `appexamples/`, `confirm_hooks.go`, `safety.go`, `tools.go` |

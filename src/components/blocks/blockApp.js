@@ -123,6 +123,7 @@ export function blockApp(blockSource, cfg) {
         },
         _ready: null,
         _lastCheckKey: '',
+        _detach: {},
 
         get block() { return typeof blockSource === 'function' ? blockSource() : blockSource; },
         get blockId() { return this.block.id; },
@@ -215,12 +216,29 @@ export function blockApp(blockSource, cfg) {
         async attachPreview(section, mode) {
             let host;
             try { host = await loadHost(this.cfg.assetVersion); } catch (e) { this.say('The preview could not start.', true); return; }
+            // The section can be unmounted while the script loads (Run draft, a remount).
+            if (!section.isConnected) return;
             const frame = section.querySelector('iframe');
             if (!frame) return;
-            host.attach(frame, '/v1/note/app/call', 'preview');
+            this.detachPreview(mode);
+            // The frame carries data-src, not src: attach starts it once it is counting
+            // the frame's loads, so the app cannot navigate away before the host watches.
+            this._detach[mode] = host.attach(frame, '/v1/note/app/call', 'preview');
             if (mode === 'draft') {
                 section.addEventListener('noteapp:a11y', (e) => this.recordCheck(e.detail && e.detail.findings));
             }
+        },
+
+        /** Take a preview's page-level listeners off the page, before its section goes or is mounted again. */
+        detachPreview(mode) {
+            const detach = this._detach[mode];
+            delete this._detach[mode];
+            if (detach) detach();
+        },
+
+        destroy() {
+            this.detachPreview('published');
+            this.detachPreview('draft');
         },
 
         showDraft() {
@@ -372,6 +390,7 @@ export function blockApp(blockSource, cfg) {
 
         /** Remount the published preview so it runs the code just published. */
         async restartLive() {
+            this.detachPreview('published');
             this.liveShown = false;
             await new Promise((resolve) => setTimeout(resolve, 0));
             this.liveShown = true;
@@ -379,6 +398,7 @@ export function blockApp(blockSource, cfg) {
 
         /** Run the saved draft again, in a fresh frame, against sample data. */
         async runDraft() {
+            this.detachPreview('draft');
             this.draftLoaded = false;
             this.draftInteractive = false;
             // The section is an x-if: unmounting and mounting it again gives a new

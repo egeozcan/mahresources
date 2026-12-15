@@ -2,7 +2,7 @@
    loads it as a static file (with ?v= from assetVersion), and the owner's note page
    loads the same file, so the two hosts cannot drift.
 
-   window.mahNoteAppHost.attach(iframe, callUrl, mode)
+   window.mahNoteAppHost.attach(iframe, callUrl, mode) -> detach()
      mode 'visitor': callUrl is /s/{token}/app/{blockId}/call on the share server.
      mode 'preview': callUrl is /v1/note/app/call on the main server; the request
                      also carries blockId and mode from the iframe's data attributes.
@@ -10,7 +10,12 @@
    The host decides nothing on the server. It relays a fixed set of keys from the
    frame to callUrl and the reply back, shows every refusal in a toast that lives in
    the page (the frame can be scrolled far out of view), and sends a small health
-   report. A message counts only if event.source is this iframe's window. */
+   report. A message counts only if event.source is this iframe's window.
+
+   A frame that carries data-src and no src is started by attach, after its load
+   listener is wired, so the host counts every document the frame ever loads and a
+   frame cannot navigate itself away before the host is watching. detach() removes the
+   listeners the host put on the page, for a section that is being unmounted. */
 (function () {
   'use strict';
   if (window.mahNoteAppHost) { return; }
@@ -40,7 +45,7 @@
   window.mahNoteAppHost = host;
 
   function attach(iframe, callUrl, mode) {
-    if (!iframe) { return; }
+    if (!iframe) { return function () {}; }
     var section = iframe.closest('[data-note-app]') || iframe.parentElement;
     var doc = iframe.ownerDocument;
     var state = section.getAttribute('data-app-state') || 'live';
@@ -111,6 +116,15 @@
       });
     }
 
+    // A frame given data-src instead of src starts here, once something is
+    // counting its loads. Returns true when it started the frame.
+    function startFrame() {
+      var deferred = iframe.getAttribute('data-src');
+      if (!deferred || iframe.getAttribute('src')) { return false; }
+      iframe.setAttribute('src', deferred);
+      return true;
+    }
+
     // A sandboxed frame can still navigate itself. After its first load, any other
     // load replaces it with a notice.
     function stopped() {
@@ -143,6 +157,7 @@
       docId = null;
       wireIframe();
       startTimers();
+      startFrame();
       if (hadFocus && statusEl) {
         statusEl.setAttribute('tabindex', '-1');
         statusEl.focus();
@@ -258,10 +273,11 @@
     // Escape dismisses the toast. A lightbox, or an app's own dialog, that handled
     // the key called preventDefault; the flag is read in a later task, after every
     // listener has run, so the order listeners were added in does not matter.
-    doc.addEventListener('keydown', function (e) {
+    function onKeydown(e) {
       if (e.key !== 'Escape' || !toastOpen) { return; }
       setTimeout(function () { if (!e.defaultPrevented) { dismissToast(); } }, 0);
-    });
+    }
+    doc.addEventListener('keydown', onKeydown);
 
     // ---- Calls.
     function reply(source, id, ok, payload) {
@@ -347,7 +363,7 @@
       iframe.setAttribute('height', String(n));
     }
 
-    window.addEventListener('message', function (event) {
+    function onMessage(event) {
       if (!iframe.contentWindow || event.source !== iframe.contentWindow) { return; }
       var d = event.data;
       if (!d || typeof d !== 'object' || d[NS] !== 1) { return; }
@@ -363,10 +379,22 @@
         case 'scriptError': noteScriptError(d); break;
         case 'a11y': noteA11y(d); break;
       }
-    });
+    }
+    window.addEventListener('message', onMessage);
+
+    // The section is being unmounted (or mounted again): take the page-level
+    // listeners and the padding the open toast added off the page.
+    function detach() {
+      doc.removeEventListener('keydown', onKeydown);
+      window.removeEventListener('message', onMessage);
+      clearTimers();
+      clearTimeout(health.timer);
+      if (toastOpen) { toastOpen = false; padScroll(); }
+    }
 
     wireIframe();
     startTimers();
-    hello();
+    if (!startFrame()) { hello(); }
+    return detach;
   }
 })();

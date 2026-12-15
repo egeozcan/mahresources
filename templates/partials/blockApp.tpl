@@ -35,7 +35,7 @@
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
                     <button type="button" data-app-reload hidden class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Reload app</button>
                     <iframe :title="'Live preview of ' + view.title" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white"
-                            :src="frameBase + '&mode=published'" :data-block-id="block.id" data-preview-mode="published" height="320"></iframe>
+                            :data-src="frameBase + '&mode=published'" :data-block-id="block.id" data-preview-mode="published" height="320"></iframe>
                     <div role="region" :aria-label="'Messages from ' + view.title">
                         <p class="sr-only" role="status" data-app-live></p>
                         <p class="sr-only" role="alert" data-app-alert></p>
@@ -60,7 +60,7 @@
                     <p class="text-sm text-stone-700" role="status" data-app-status></p>
                     <button type="button" data-app-reload hidden class="px-3 py-1 text-sm rounded border border-amber-700 bg-amber-700 text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-amber-600">Reload app</button>
                     <iframe :title="'Draft preview of ' + view.title" sandbox="allow-scripts allow-forms" class="block w-full h-80 border border-stone-300 bg-white" :inert="!draftInteractive"
-                            :src="frameBase + '&mode=draft'" :data-block-id="block.id" data-preview-mode="draft" height="320"></iframe>
+                            :data-src="frameBase + '&mode=draft'" :data-block-id="block.id" data-preview-mode="draft" height="320"></iframe>
                     <div role="region" :aria-label="'Messages from the draft of ' + view.title">
                         <p class="sr-only" role="status" data-app-live></p>
                         <p class="sr-only" role="alert" data-app-alert></p>
