@@ -68,6 +68,10 @@ func TestNoteAppOwnerPG_ConditionalApproveWrite(t *testing.T) {
 	runNoteAppOwnerConditionalApproveWrite(t, newNoteAppPGContext)
 }
 
+func TestNoteAppOwnerPG_DeletesLockNoteThenBlockThenGrants(t *testing.T) {
+	runNoteAppDeletesLockNoteThenBlockThenGrants(t, newNoteAppPGContext)
+}
+
 func TestNoteAppOwnerPG_BlockCapIsAtomic(t *testing.T) {
 	runNoteAppBlockCapIsAtomic(t, newNoteAppPGContext)
 }

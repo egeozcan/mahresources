@@ -316,6 +316,34 @@ func LockNoteRow(tx *gorm.DB, noteID uint) error {
 	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", noteID).Take(&locked).Error
 }
 
+// lockNoteAppBlockRows takes the row locks of a block's note and then of the
+// block itself, for the rest of the transaction. A block that is already gone
+// has nothing to lock.
+func lockNoteAppBlockRows(tx *gorm.DB, blockID uint) error {
+	var blk struct{ NoteID uint }
+	res := tx.Model(&models.NoteBlock{}).Select("note_id").Where("id = ?", blockID).Limit(1).Find(&blk)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return res.Error
+	}
+	if err := LockNoteRow(tx, blk.NoteID); err != nil {
+		return err
+	}
+	var locked models.NoteBlock
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", blockID).Take(&locked).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	return err
+}
+
+// unscopedTx lifts the principal's subtree filter from a handle.
+func unscopedTx(tx *gorm.DB) *gorm.DB {
+	if tx.Statement != nil && scopeFromContext(tx.Statement.Context) != nil {
+		return tx.WithContext(context.WithValue(tx.Statement.Context, scopeCtxKey{}, (*scopeFilter)(nil)))
+	}
+	return tx
+}
+
 // DeleteNoteAppRowsForBlock removes every note-app row that hangs off a block.
 // The entry notes stay, but the private keys of a collection grant's entries are
 // removed from them first: the grant's config is the only marker saying which
@@ -323,6 +351,14 @@ func LockNoteRow(tx *gorm.DB, noteID uint) error {
 // block (block delete, note delete, a replace import) reaches this function.
 func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		// The lock order every note app write follows: the note row, the block
+		// row, then the grant rows. An approval holds the first two before it
+		// touches a grant, so a delete that took grants first would deadlock
+		// with it on Postgres. The locks ignore the caller's subtree: the delete
+		// was already authorised against the note.
+		if err := lockNoteAppBlockRows(unscopedTx(tx), blockID); err != nil {
+			return err
+		}
 		var ids []uint
 		if err := tx.Model(&models.NoteAppGrant{}).Where("block_id = ?", blockID).Pluck("id", &ids).Error; err != nil {
 			return err
@@ -332,10 +368,7 @@ func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
 			return err
 		}
 		// The entry notes may sit in a group the deleting principal cannot see.
-		wide := tx
-		if tx.Statement != nil && scopeFromContext(tx.Statement.Context) != nil {
-			wide = tx.WithContext(context.WithValue(tx.Statement.Context, scopeCtxKey{}, (*scopeFilter)(nil)))
-		}
+		wide := unscopedTx(tx)
 		for _, g := range stored {
 			if c := g.Grant.Collection; c != nil && len(c.PrivateFieldNames()) > 0 {
 				if err := StripNoteAppEntryMetaKeys(wide, g.Row.ID, c.PrivateFieldNames()); err != nil {
@@ -622,6 +655,10 @@ func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uin
 			ctx.noteAppTables.Store(true)
 		}
 	}
+	// The note row first, as every note app write takes it (see LockNoteRow).
+	if err := LockNoteRow(unscopedTx(db), noteID); err != nil {
+		return err
+	}
 	if err := db.Where("note_id = ?", noteID).Delete(&models.AppEntry{}).Error; err != nil {
 		return err
 	}
@@ -642,7 +679,7 @@ func (ctx *MahresourcesContext) deleteNoteAppBlockRows(db *gorm.DB, noteID uint)
 		}
 	}
 	var blockIDs []uint
-	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Pluck("id", &blockIDs).Error; err != nil {
+	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Order("id ASC").Pluck("id", &blockIDs).Error; err != nil {
 		return err
 	}
 	for _, id := range blockIDs {
