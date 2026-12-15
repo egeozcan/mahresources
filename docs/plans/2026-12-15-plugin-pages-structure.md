@@ -76,7 +76,7 @@ The third argument keeps today's handling: absent or nil means defaults, a non-t
 
 - **Errors.** Each one is `L.ArgError(3, msg)`, where `msg` names the option and the rule, for example `page option "order" must be an integer between -1000 and 1000`. Two combinations are errors:
   - `menu = true` with no `title`: `page option "menu" needs a "title"`.
-  - `parent` on a page with `menu = true`: `a listed page cannot have a "parent"`.
+  - `parent` on a page that is listed through `menu = true` or through a `title` (with `menu` not given): `a listed page cannot have a "parent"`.
 - **Unknown keys** log `[plugin] warning: <plugin>: mah.page("<path>"): unknown option "<key>"` and are otherwise ignored, so existing plugins keep loading.
 - **Re-registering a path** replaces the entry's metadata but **keeps its original sequence number**, so its place among equal `order` values is stable.
 
@@ -113,21 +113,23 @@ Its signature, validation and errors are unchanged.
 ### 2.7 Special paths
 - `index` also answers `/plugins/<name>`. This is new; no plugin uses `index` today.
 - `docs` and `docs/...` serve the generated docs unless the plugin registers `docs` itself.
-- `public/...` serves static assets and shadows any page at that path.
+- `public/...` serves static assets to GET and HEAD requests, so a page at a path under `public/` is shadowed for those methods. A page at exactly `public` is not shadowed.
 
 ### 2.8 End-of-init notice
 After `init` returns successfully, if any pages are neither titled nor listed, one line is logged: `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`.
 
-### 2.9 Rule table (put into the docs verbatim; each row is a Go table-test row)
+### 2.9 Rule table (each row is a row of `TestPageRuleTable` or `TestPageOptionErrors`; the docs carry the same table)
 
 | title | menu | parent | mah.menu targets it | kind / outcome |
 |---|---|---|---|---|
 | set | not given | not given | no | listed |
 | set | false | any | no | context, titled |
 | not set | not given | any | no | context, derived title |
-| any | any | any (ignored) | yes | listed; label = title or menu label |
-| not set | true | n/a | n/a | error: `menu` needs a `title` |
-| set | true | set | n/a | error: listed page cannot have a `parent` |
+| any combination not marked as an error | | | yes | listed; label = title or menu label; a `parent` is ignored |
+| not set | true | any | any | error: `menu` needs a `title` |
+| set | not given or true | set | any | error: a listed page cannot have a `parent` |
+
+The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid them.
 
 ## 3. What the user sees
 
@@ -240,7 +242,7 @@ The header lives inside title.tpl's region. That region sits above the content g
   - `GET /plugins` with the suffixes `""`, `.json` and `.body` (the same loop pattern as routes.go:612), rendering pluginDirectory.tpl.
   - `GET /plugins/`, which returns a 301 to `/plugins`.
 - **Authorization.** `withAuthorization` gets an exact `GET /plugins/` exemption (path and method) next to the block-batch exemption. `pluginCodePathName` is unchanged.
-- **Provider.** It reads through a small `pluginPages` interface (`ResolvePluginPage`, `HandlePage`), which `*PluginManager` satisfies and a test double can interleave.
+- **Provider.** It reads through a small exported `PluginPages` interface (`ResolvePluginPage`, `PluginNav`, `HandlePage`), which `*PluginManager` satisfies and a test double can interleave.
   - **Header keys:** `pageTitle`, `headingTitle`, `breadcrumb`, `pluginNav` (with Current), `pluginPageDescription`, plus the home or not-found data.
   - **Not found:** `_statusCode: 404` and `_statusKeepsPage: true`.
   - **Plugin gone:** if `HandlePage` fails because the plugin vanished after the snapshot, the result is also a 404.
@@ -420,7 +422,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - **Deterministic re-enable interleave:** generation A, then generation B under the same name, then `unregisterPluginLocked(name, stateA)`. Only B's entries remain.
   - **Reload with a changed script:** titles changed, one page removed, one added. Only the new generation is visible.
   - **Disable and enable:** the plugin leaves `AllPluginNav` on disable and returns on enable.
-  - **Vanish after snapshot:** a `pluginPages` test double disables the plugin between `ResolvePluginPage` and `HandlePage`. The result is a 404.
+  - **Vanish after snapshot:** a `PluginPages` test double disables the plugin between `ResolvePluginPage` and `HandlePage`. The result is a 404.
 - **E2E, default project.** Disable test-pages through the manage API: on the next load its section is gone and its URLs return 404. Enable it again and the section is back.
 - **E2E, auth project: `e2e/tests/auth/plugin-pages-access.spec.ts`.**
   - A confined guest with test-pages opened through `scopedAccess` sees only its section in the dropdown and in `/plugins`, and gets 403 on test-pages-lite.
@@ -443,7 +445,7 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
   - `/plugins/<name>/` reaches the provider through the existing `PathPrefix("/plugins/")`. The provider's `SplitN` yields an empty page path, which renders the home, the same as `/plugins/<name>`. A Go router test covers both.
   - `/plugins/<name>/<page>/` is not normalized and returns 404, as it does today.
 - **`parent` cannot form cycles.** A `parent` must name a *listed* page, and listed pages have no parent, so the relation is always one step deep. A page that names itself is a context page naming a non-listed page, so it falls back. A Go row covers the self-parent case.
-- **`label` parsing.** It is read in `readPluginIdentity` (manager.go:756). That one function serves both discovery (`readPluginHeader`) and load, so the label shows on `/plugins/manage` too.
+- **`label` parsing.** It is read in `readPluginIdentity` (manager.go:756). That one function serves both discovery (`readPluginHeader`) and load. `/plugins/manage` does not show the label yet (a follow-up in section 9).
 - **End-of-init notices are advisory.** Render-time resolution is what governs. A page registered after `init`, for example in a setup action, is resolved correctly at render and is simply not mentioned in the notice.
 - **Keyboard contract.** The Plugins panel follows the WAI-ARIA disclosure navigation pattern: Tab and Shift+Tab move through it, Enter activates, Escape closes. Arrow-key navigation is deliberately absent, since that belongs to `role="menu"`, which this is not. The docs and the PR say so.
 - **Mobile ids.** The mobile copy uses `plugin-nav-mobile-group-<name>` for group headings and `plugin-nav-filter-mobile` for the filter input and its `label for`; the live regions have no id. The dropdown uses `plugin-nav-group-<name>` and `plugin-nav-filter`, so no plugin name can collide. An E2E test and `TestPluginNavIdsAreUniqueAcrossPluginNames` assert that the ids are unique across the page.
@@ -503,7 +505,7 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
 
 ## 9. Review
 
-Built as planned, with these differences found in review and fixed on the branch:
+Built as planned, with these differences found in review and fixed on the branch. Sections 2 and 4 above already describe the shipped behaviour:
 
 - **Strip scroll-snap dropped.** Proximity snapping pulled the strip back after a focused link scrolled into view, clipping its focus ring. The strip reveals the focused link on `focusin` instead.
 - **Generated docs pages own no h1 or trail.** The host header supplies both, so a docs page has one h1.
