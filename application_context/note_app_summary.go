@@ -114,7 +114,25 @@ func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	add := func(text string) { lines = append(lines, AppSummaryLine{Text: text}) }
 	strong := func(text string) { lines = append(lines, AppSummaryLine{Text: text, Strong: true}) }
 
-	add(fmt.Sprintf("Visitors can %s entries: %s", joinWords(c.Permissions, "and"), oneLine(g.Label)))
+	// A grant that is wider than a visitor's own entries says so in the
+	// headline, before the label, so a client that shows only the headline (the
+	// MCP confirmation) still shows it and a long label can only lose its tail.
+	var wide []string
+	if c.Permits(AppPermList) && c.ListScope == AppScopeAll {
+		wide = append(wide, "everyone sees every entry")
+	}
+	if (c.Permits(AppPermUpdate) || c.Permits(AppPermDelete)) && c.EditScope == AppScopeAll {
+		wide = append(wide, "anyone can edit any entry")
+	}
+	headline := fmt.Sprintf("Visitors can %s entries", joinWords(c.Permissions, "and"))
+	if len(wide) > 0 {
+		headline += " (" + strings.Join(wide, "; ") + ")"
+	}
+	if len(wide) > 0 {
+		strong(headline + ": " + oneLine(g.Label))
+	} else {
+		add(headline + ": " + oneLine(g.Label))
+	}
 
 	where := fmt.Sprintf("Entries are saved as notes in %s", nameOf(names.Groups, c.GroupID, "group"))
 	if c.NoteTypeID != 0 {
@@ -225,7 +243,11 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	for i, f := range q.Fields {
 		fields[i] = oneLine(f)
 	}
-	add(fmt.Sprintf("Visitors can run a fixed query: %s", oneLine(g.Label)))
+	if q.Scope == AppScopeEverything {
+		strong("Visitors can run a fixed query over the whole system: " + oneLine(g.Label))
+	} else {
+		add(fmt.Sprintf("Visitors can run a fixed query: %s", oneLine(g.Label)))
+	}
 	add("Visitors read: " + strings.Join(fields, ", "))
 
 	entity := "rows"

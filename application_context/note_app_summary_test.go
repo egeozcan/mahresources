@@ -263,3 +263,35 @@ func TestSummarizeAppGrant_LongLabelNeverHidesThePermissions(t *testing.T) {
 	// The fields the query reads moved to a line of their own.
 	assert.Contains(t, SummarizeAppGrant(q, testSummaryNames).Text(), "Visitors read: id, name, created, tags, meta.priority")
 }
+
+// A grant wider than a visitor's own data says so in the headline, before the
+// label, so the one line a client shows (and the cut at 120 characters) never
+// hides it.
+func TestSummarizeAppGrant_HeadlineCarriesTheWideScopeFacts(t *testing.T) {
+	label := strings.Repeat("x", 190)
+
+	c := baseCollection(t)
+	c.Label = label
+	c.Collection.Permissions = []string{"list", "create", "update", "delete"}
+	c.Collection.ListScope, c.Collection.EditScope = AppScopeAll, AppScopeAll
+	first := SummarizeAppGrant(c, testSummaryNames).FirstLine()
+	assert.LessOrEqual(t, utf8.RuneCountInString(first), 120)
+	assert.Contains(t, first, "everyone sees every entry")
+	assert.Contains(t, first, "anyone can edit any entry")
+	assert.True(t, strings.HasPrefix(first, "Visitors can list, create, update and delete entries ("), first)
+
+	c.Collection.Permissions = []string{"list", "create"}
+	first = SummarizeAppGrant(c, testSummaryNames).FirstLine()
+	assert.Contains(t, first, "everyone sees every entry")
+	assert.NotContains(t, first, "anyone can edit", "no update or delete is granted, so editScope exposes nothing")
+
+	c.Collection.ListScope, c.Collection.EditScope = AppScopeOwn, AppScopeOwn
+	assert.NotContains(t, SummarizeAppGrant(c, testSummaryNames).FirstLine(), "everyone sees")
+
+	q := baseQuery(t)
+	q.Label = label
+	q.Query.Scope, q.Query.ScopeGroupID = AppScopeEverything, 0
+	first = SummarizeAppGrant(q, testSummaryNames).FirstLine()
+	assert.True(t, strings.HasPrefix(first, "Visitors can run a fixed query over the whole system: "), first)
+	assert.True(t, SummarizeAppGrant(q, testSummaryNames).Lines[0].Strong)
+}
