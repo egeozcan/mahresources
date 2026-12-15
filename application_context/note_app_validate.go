@@ -241,6 +241,16 @@ func decodeExactObject(raw json.RawMessage, allowed []string, path string, errs 
 		}
 		out[key] = val
 	}
+	// The closing brace must be there (an unterminated object is an error, not
+	// the keys read so far) and nothing may follow it.
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		errs.add(path, "is not valid JSON")
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		errs.add(path, "is not valid JSON: nothing may follow the object")
+		return nil, false
+	}
 	return out, ok
 }
 

@@ -648,3 +648,24 @@ func anyMap(m map[string]bool) map[string]any {
 	}
 	return out
 }
+
+func TestDecodeExactObject_RejectsTrailingAndUnterminated(t *testing.T) {
+	for name, raw := range map[string]string{
+		"trailing token":    `{"a":1} x`,
+		"second object":     `{"a":1}{"b":2}`,
+		"trailing value":    `{"a":1} 5`,
+		"unterminated":      `{"a":1`,
+		"unterminated tail": `{"a":1,`,
+	} {
+		var errs AppGrantErrors
+		_, ok := decodeExactObject(json.RawMessage(raw), nil, "args", &errs)
+		if ok || len(errs) == 0 {
+			t.Errorf("%s: %q was accepted", name, raw)
+		}
+	}
+	var errs AppGrantErrors
+	obj, ok := decodeExactObject(json.RawMessage("  {\"a\": 1}\n "), nil, "args", &errs)
+	if !ok || len(errs) != 0 || len(obj) != 1 {
+		t.Fatalf("a plain object with whitespace around it was refused: %v", errs)
+	}
+}
