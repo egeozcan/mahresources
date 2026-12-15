@@ -114,7 +114,7 @@ export function blockApp(blockSource, cfg) {
         widen: {},
         publishedCode: null,
         approve: {
-            open: false, step: 'grants', selected: {}, share: false, ack: false, busy: false, error: '',
+            open: false, step: 'grants', selected: {}, contentHash: '', picks: {}, share: false, ack: false, busy: false, error: '',
             findings: null, samples: {}, opener: null, containment: null, takeoverNote: '', diff: [], diffHidden: 0, diffStats: null, metaChanges: [],
         },
         entries: {
@@ -904,9 +904,50 @@ export function blockApp(blockSource, cfg) {
                 selected[g.name] = want;
             }
             a.selected = selected;
+            this.captureReviewed();
             this.buildDiff();
             a.open = true;
             this.loadSamples();
+        },
+
+        /**
+         * Remember what the dialog is about to show: the draft's hash and each grant's
+         * id and version. Approving sends these, never whatever is current at the
+         * click, so a change behind the open dialog is a 409 and not an approval of
+         * something the owner has not read.
+         */
+        captureReviewed() {
+            const a = this.approve;
+            a.contentHash = this.view.draftContentHash;
+            const picks = {};
+            for (const g of this.view.grants) picks[g.name] = { id: g.id, version: g.version };
+            a.picks = picks;
+        },
+
+        /**
+         * The app changed behind the open dialog: load what it is now with its diff,
+         * capture that as the reviewed state, and start again from the diff step with
+         * the "Publish anyway" tick cleared.
+         */
+        async rereview(message) {
+            const a = this.approve;
+            const prev = a.selected;
+            await this.reload(false, true);
+            if (this.loadError) {
+                a.error = this.loadError;
+                return;
+            }
+            const selected = {};
+            for (const g of this.view.grants) {
+                selected[g.name] = !!prev[g.name] && !(g.state === 'enabled' && g.approvedForPublished);
+            }
+            a.selected = selected;
+            a.ack = false;
+            this.captureReviewed();
+            this.buildDiff();
+            a.error = message;
+            this.loadSamples();
+            setTimeout(() => document.querySelector('#note-app-approve-' + this.blockId + ' [data-approve-heading]')?.focus(), 0);
         },
 
         /**
@@ -1013,8 +1054,8 @@ export function blockApp(blockSource, cfg) {
             if (this.approveBlockedBy || a.busy) return;
             const body = {
                 blockId: this.blockId,
-                contentHash: this.view.draftContentHash,
-                grants: this.selectedGrants.map((g) => ({ id: g.id, version: g.version })),
+                contentHash: a.contentHash,
+                grants: Object.keys(a.picks).filter((name) => a.selected[name]).map((name) => a.picks[name]),
             };
             if (a.ack) body.acknowledgeCheck = 'problems';
             // The dialog says visitors will act as the approver when the note is shared
@@ -1038,17 +1079,13 @@ export function blockApp(blockSource, cfg) {
                 return;
             }
             if (r.data.error === 'a11y_problems') {
-                a.findings = r.data.findings || [];
-                a.error = 'The draft preview reported accessibility problems. Fix them, or tick "Publish anyway".';
-                await this.reload();
+                const findings = r.data.findings || [];
+                await this.rereview('The draft preview reported accessibility problems. Fix them, or tick "Publish anyway".');
+                a.findings = findings;
                 return;
             }
             if (r.status === 409) {
-                await this.reload();
-                a.error = 'The app changed while you were reviewing it. What is shown now is the latest; review it again.';
-                for (const g of this.view.grants) {
-                    if (a.selected[g.name] && g.state === 'enabled' && g.approvedForPublished) a.selected[g.name] = false;
-                }
+                await this.rereview('The app changed while you were reviewing it. What is shown now is the latest; review it again.');
                 return;
             }
             a.error = describeError(r);

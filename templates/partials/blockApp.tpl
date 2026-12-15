@@ -423,6 +423,7 @@
                             <p x-show="approve.diffStats || approve.metaChanges.length" class="m-0 text-xs text-stone-700" data-testid="app-approve-step"
                                x-text="approve.step === 'diff' ? 'Step 1 of 2: what changes in the code' : 'Step 2 of 2: what visitors can do'"></p>
 
+                            <p x-show="approve.error" role="alert" class="text-red-800 bg-red-50 border border-red-200 rounded p-2" x-text="approve.error"></p>
                             {# Step 1 after a code change: the draft against what visitors run now. #}
                             <div x-show="approve.step === 'diff'" class="space-y-2" data-testid="app-diff">
                                 <p class="font-medium m-0">Code changes visitors will run once you publish</p>
@@ -516,7 +517,6 @@
                             </label>
 
                             <p x-show="!selectedGrants.length && hasCodeToPublish" class="m-0" data-testid="app-publish-only">No grants are selected: this publishes the code and changes no data access.</p>
-                            <p x-show="approve.error" role="alert" class="text-red-800 bg-red-50 border border-red-200 rounded p-2" x-text="approve.error"></p>
                             <p x-show="approveBlockedBy" class="text-xs text-stone-700" x-text="approveBlockedBy"></p>
                             </div>
                         </div>

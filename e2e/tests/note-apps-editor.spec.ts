@@ -165,6 +165,44 @@ test.describe('the code editor', () => {
     expect(live.grants[0].approvedForPublished).toBe(false);
   });
 
+  test('a draft changed while the dialog is open is refused, re-reviewed from its new diff, and never approved unseen', async ({ page, appServer }) => {
+    const app = await liveApp(appServer);
+    const v2 = '<h2>Reviewed v2</h2>';
+    const v3 = '<h2>Swapped in v3</h2>';
+    const put2 = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: v2 } });
+    expect(put2.ok(), await put2.text()).toBe(true);
+    await openNote(page, app);
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await expect(dialog.locator('[data-diff-type="add"]')).toContainText('Reviewed v2');
+    await press(dialog.getByTestId('app-approve-continue'));
+
+    // The draft changes behind the open dialog.
+    const put3 = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: v3 } });
+    expect(put3.ok(), await put3.text()).toBe(true);
+    const sent: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/v1/note/app/grant/enable')) sent.push(r.postData() || ''); });
+
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(dialog).toContainText('The app changed while you were reviewing it');
+    // Back on the diff step, showing the draft as it is now.
+    await expect(dialog.getByTestId('app-diff')).toBeVisible();
+    await expect(dialog.locator('[data-diff-type="add"]')).toContainText('Swapped in v3');
+    expect(sent).toHaveLength(1);
+    expect((await viewOf(appServer, app)).publishedContentHash).toBe(app.hash);
+
+    // Approving from the re-opened review sends the hash of what was just shown.
+    await press(dialog.getByTestId('app-approve-continue'));
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(dialog).toBeHidden();
+    const live = await viewOf(appServer, app);
+    expect(live.publishedContentHash).toBe(live.draftContentHash);
+    expect(live.html).toBe(v3);
+    expect(sent).toHaveLength(2);
+    expect(JSON.parse(sent[1]).contentHash).toBe(live.draftContentHash);
+    expect(JSON.parse(sent[0]).contentHash).not.toBe(live.draftContentHash);
+  });
+
   test('with nothing to publish and no grant ticked there is nothing to approve', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     await page.goto(`/note?id=${app.noteId}&appApprove=${app.blockId}`);
