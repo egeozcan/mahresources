@@ -641,3 +641,90 @@ func TestMCPNoteAppConfirm_QueryGrantsShowTheirWholeMRQLOrAreRefused(t *testing.
 		assert.EqualValues(t, 0, n)
 	})
 }
+
+// addGrant adds a second collection grant, "extra", to the app and returns its
+// id and version. rsvps keeps its own version, because its config is unchanged.
+func (ce *confirmEnv) addExtraGrant(app *ownerApp) (id, version uint) {
+	ce.t.Helper()
+	extra := fmt.Sprintf(`{"name":"extra","kind":"collection","label":"Extras","config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
+		`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80}]}}`, app.group)
+	body := fmt.Sprintf(`{"blockId":%d,"grants":[%s,%s],"expectedVersions":{"rsvps":%d}}`,
+		app.blockID, ownerGrantJSON(app.group, "RSVPs"), extra, app.grantVersion)
+	w := ce.oe.req(ownerBearer, http.MethodPut, "/v1/note/app/grants", body)
+	require.Equal(ce.t, http.StatusOK, w.Code, w.Body.String())
+	for _, g := range decodeOwnerJSON(ce.t, w)["grants"].([]any) {
+		gm := g.(map[string]any)
+		if gm["name"] == "extra" {
+			return uint(gm["id"].(float64)), uint(gm["version"].(float64))
+		}
+	}
+	ce.t.Fatal("extra grant missing from the response")
+	return 0, 0
+}
+
+// Approving new code re-pins only the grants it names, so a grant that is live
+// for the old code and not chosen stops serving. The confirmation says so
+// instead of listing it as live.
+func TestMCPNoteAppConfirm_UnchosenGrantsStopServingWhenTheCodeChanges(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	extraID, extraVersion := ce.addExtraGrant(app)
+	view := ce.viewOf(app)
+	app.hash = view["draftContentHash"].(string)
+	var seen []string
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	both := map[string]any{"grants": []any{
+		map[string]any{"id": app.grantID, "version": app.grantVersion},
+		map[string]any{"id": extraID, "version": extraVersion},
+	}}
+	res := callTool(t, accepting, "call_operation", enableCall(app, both))
+	require.False(t, res.IsError, resultText(res))
+	require.Equal(t, models.NoteAppGrantEnabled, ce.grantState(app.grantID))
+
+	// The code changes; only "extra" is approved again.
+	w := ce.oe.req(ownerBearer, http.MethodPut, "/v1/note/app/content", fmt.Sprintf(`{"blockId":%d,"title":"Changed"}`, app.blockID))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	app.hash = decodeOwnerJSON(t, w)["contentHash"].(string)
+	rsvpsBrief := ""
+	for _, g := range ce.viewOf(app)["grants"].([]any) {
+		gm := g.(map[string]any)
+		if gm["name"] == "rsvps" {
+			rsvpsBrief = gm["summary"].(map[string]any)["brief"].(string)
+		}
+	}
+	require.NotEmpty(t, rsvpsBrief)
+
+	seen = nil
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	only := map[string]any{"grants": []any{map[string]any{"id": extraID, "version": extraVersion}}, "share": true}
+	callTool(t, declining, "call_operation", enableCall(app, only))
+	require.Len(t, seen, 1)
+	msg := seen[0]
+	assert.Contains(t, msg, "stop serving", msg)
+	assert.Contains(t, msg, "- "+rsvpsBrief, "the grant that stops serving is named")
+	assert.NotContains(t, msg, "Sharing also makes these app grants live", "an unchosen grant is not live after this approval")
+	assert.Contains(t, msg, "rsvps: create (", "the code's call on a grant this approval leaves off is flagged")
+}
+
+// Resuming restores only the grants that would serve: with sign-in on, one
+// approved by someone other than the sharer stays off.
+func TestMCPNoteAppConfirm_ResumeSkipsGrantsApprovedByAnotherAccount(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	var seen []string
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, accepting, "call_operation", enableCall(app, map[string]any{"share": true}))
+	require.False(t, res.IsError, resultText(res))
+	editor, err := ce.env.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "other-sharer", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	require.NoError(t, ce.env.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("share_created_by_user_id", editor.ID).Error)
+	require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app/pause", fmt.Sprintf(`{"blockId":%d}`, app.blockID)).Code)
+
+	seen = nil
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "resumeNoteApp", "arguments": map[string]any{"blockId": app.blockID}})
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "Visitors regain 1 grant", seen[0])
+	assert.Contains(t, seen[0], "Visitors regain the page only", seen[0])
+	assert.Contains(t, seen[0], "stay off", seen[0])
+}

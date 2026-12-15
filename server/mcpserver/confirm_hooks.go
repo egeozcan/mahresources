@@ -77,6 +77,7 @@ type appGrantJSON struct {
 	Version              uint           `json:"version"`
 	ApprovedForPublished bool           `json:"approvedForPublished"`
 	ApprovedByUserID     *uint          `json:"approvedByUserId"`
+	Problem              string         `json:"problem"`
 	Summary              appSummaryJSON `json:"summary"`
 }
 
@@ -311,6 +312,15 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 			head = append(head, "- "+grantLine(g))
 		}
 	}
+	// Approving new code re-pins only the grants it names. An enabled grant that
+	// is not named stays approved for the old code, so it stops serving.
+	if stopping := stoppingGrants(view, chosen); len(stopping) > 0 {
+		head = append(head, fmt.Sprintf("This approval publishes new code and re-approves only the grants above, so %d enabled %s will stop serving until approved again:",
+			len(stopping), plural(len(stopping), "grant", "grants")))
+		for _, g := range stopping {
+			head = append(head, "- "+grantLine(g))
+		}
+	}
 
 	if share && view.ApprovingTakesOverShare {
 		head = append(head, fmt.Sprintf("Visitors will act as you (currently %s). Approving with share takes the share over, and every other enabled grant on this note that you did not approve here goes back to pending.", view.SharerName))
@@ -322,7 +332,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 		// Sharing a note that is not shared yet also exposes the grants that
 		// are already live, in this block or another app block of the note.
 		if !view.Shared {
-			live, err := c.liveGrantLines(strconv.FormatUint(uint64(view.NoteID), 10))
+			live, err := c.liveGrantLines(strconv.FormatUint(uint64(view.NoteID), 10), view, chosen)
 			if err != nil {
 				return "", err
 			}
@@ -359,6 +369,27 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 			len(chosen), confirmMessageCap, c.absoluteURL(view.ApproveURL))
 	}
 	return msg, nil
+}
+
+// stoppingGrants are the enabled grants of the block that are live for the
+// published code, are not among the chosen, and lose that approval when this
+// approval publishes a different draft.
+func stoppingGrants(view *appViewJSON, chosen []*appGrantJSON) []*appGrantJSON {
+	if view.PublishedContentHash == "" || view.DraftContentHash == view.PublishedContentHash {
+		return nil
+	}
+	picked := map[uint]bool{}
+	for _, g := range chosen {
+		picked[g.ID] = true
+	}
+	var out []*appGrantJSON
+	for i := range view.Grants {
+		g := &view.Grants[i]
+		if g.State == "enabled" && g.ApprovedForPublished && !picked[g.ID] {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // grantLine is the one line a confirmation shows for a grant: the server's
@@ -508,7 +539,9 @@ func (c *caller) codeDataLines(view *appViewJSON, chosen []*appGrantJSON) []stri
 		case !exists:
 			line += " (no grant has this name: these calls will be refused)"
 		case live[name]:
+		case g.State == "enabled" && g.ApprovedForPublished && view.DraftContentHash == view.PublishedContentHash:
 		case g.State == "enabled" && g.ApprovedForPublished:
+			line += " (not approved again by this approval: these calls will be refused until it is)"
 		default:
 			line += " (not enabled by this approval: these calls will be refused until it is)"
 		}
@@ -676,11 +709,20 @@ func resumeNoteAppMessage(_ context.Context, c *caller, _ *Operation, args map[s
 	if err != nil {
 		return "", err
 	}
-	var live []string
-	for _, g := range view.Grants {
-		if g.State == "enabled" && g.ApprovedForPublished {
-			live = append(live, "- "+grantLine(&g))
+	// A grant serves again only if nothing else keeps it inert. With sign-in on
+	// that includes its approver being the sharer, which the view reports as the
+	// grant's problem; resuming does not change the sharer.
+	var live, off []string
+	for i := range view.Grants {
+		g := &view.Grants[i]
+		if g.State != "enabled" || !g.ApprovedForPublished {
+			continue
 		}
+		if g.Problem != "" {
+			off = append(off, "- "+grantLine(g)+" ("+clipRunes(oneLineText(g.Problem), 160)+")")
+			continue
+		}
+		live = append(live, "- "+grantLine(g))
 	}
 	var head []string
 	if !view.Paused {
@@ -693,6 +735,10 @@ func resumeNoteAppMessage(_ context.Context, c *caller, _ *Operation, args map[s
 	} else {
 		head = append(head, fmt.Sprintf("Visitors regain %d %s:", len(live), plural(len(live), "grant", "grants")))
 		head = append(head, live...)
+	}
+	if len(off) > 0 {
+		head = append(head, fmt.Sprintf("%d enabled %s will stay off after resuming:", len(off), plural(len(off), "grant", "grants")))
+		head = append(head, off...)
 	}
 	if !view.Shared {
 		head = append(head, "The note is not shared, so nobody can reach the app until it is.")
@@ -732,7 +778,7 @@ func rotateNoteShareMessage(_ context.Context, c *caller, _ *Operation, args map
 // sharing it would put in front of visitors: enabled, approved for the
 // published code and, with sign-in on, approved by the person who would become
 // the sharer. An unreadable block list yields none.
-func (c *caller) liveGrantLines(noteID string) ([]string, error) {
+func (c *caller) liveGrantLines(noteID string, approving *appViewJSON, chosen []*appGrantJSON) ([]string, error) {
 	blocks, err := c.noteBlocks(noteID)
 	if err != nil {
 		return nil, nil
@@ -746,9 +792,26 @@ func (c *caller) liveGrantLines(noteID string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		// An approval in progress re-pins only the grants it chose, and the chosen
+		// ones are listed with it. When it publishes different code, the rest of
+		// its block stops serving, so none of them is live.
+		inApproval := approving != nil && b.ID == approving.BlockID
+		stops := inApproval && approving.PublishedContentHash != "" && approving.DraftContentHash != approving.PublishedContentHash
 		for _, g := range view.Grants {
 			if g.State != "enabled" || !g.ApprovedForPublished {
 				continue
+			}
+			if inApproval {
+				if stops {
+					continue
+				}
+				chosenHere := false
+				for _, ch := range chosen {
+					chosenHere = chosenHere || ch.ID == g.ID
+				}
+				if chosenHere {
+					continue
+				}
 			}
 			// With sign-in on, a grant serves only while its approver is the
 			// sharer, and the person confirming becomes the sharer.
@@ -773,7 +836,7 @@ func shareNoteMessage(_ context.Context, c *caller, op *Operation, args map[stri
 		// Sharing a shared note returns its existing link and changes nothing.
 		return "", nil
 	}
-	live, err := c.liveGrantLines(noteID)
+	live, err := c.liveGrantLines(noteID, nil, nil)
 	if err != nil {
 		return "", err
 	}
