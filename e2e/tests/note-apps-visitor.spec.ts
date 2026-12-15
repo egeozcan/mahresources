@@ -113,8 +113,10 @@ test.describe('refusals are shown by the host', () => {
     const app = await rsvpApp(appServer);
     await page.goto(app.shareUrl);
     await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
-    await appFrame(page).evaluate(() => (window as any).mah.list('nope', { quiet: true }).catch(() => undefined));
-    await page.waitForTimeout(300);
+    // The refused call settling in the frame is the signal: the host answers the frame
+    // and then decides about a toast in the same task, so nothing is pending after it.
+    const outcome = await appFrame(page).evaluate(() => (window as any).mah.list('nope', { quiet: true }).then(() => 'resolved', (e: any) => e.code));
+    expect(outcome).not.toBe('resolved');
     await expect(page.locator('[data-app-toast]')).toBeHidden();
   });
 
@@ -122,13 +124,19 @@ test.describe('refusals are shown by the host', () => {
     const app = await rsvpApp(appServer, `<label for="x">Anything</label><input id="x">
       <script>
         window.addEventListener('load', function () { mah.list('nope').catch(function () {}); });
-        window.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); } });
+        window.addEventListener('keydown', function (e) {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          // Queued after the frame shim's own deferred check of the same key, so the
+          // shim has decided (and sent nothing) before the host hears this.
+          setTimeout(function () { mah.announce('escape handled by the app'); }, 0);
+        });
       </script>`);
     await page.goto(app.shareUrl);
     await expect(page.locator('[data-app-toast]')).toBeVisible();
     await appFrame(page).locator('#x').focus();
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
+    await expect(page.locator('[data-app-live]')).toHaveText('escape handled by the app');
     await expect(page.locator('[data-app-toast]')).toBeVisible();
   });
 
@@ -276,9 +284,16 @@ test.describe('the host chrome', () => {
     await expect(page.locator('[data-app-toast]')).toBeVisible();
     await page.evaluate(() => (window as any).sharedLightbox.open(['/public/favicon/favicon-32x32.png'], 0));
     await expect(page.locator('#shared-lightbox')).toBeVisible();
+    // The host decides about the key in a task after every listener has run. A task
+    // queued by a listener added after the host's runs after that decision, so the
+    // flag it sets says the host has already chosen to leave the toast.
+    await page.evaluate(() => {
+      (window as any).__afterEscape = false;
+      document.addEventListener('keydown', () => setTimeout(() => { (window as any).__afterEscape = true; }, 0), { once: true });
+    });
     await page.keyboard.press('Escape');
     await expect(page.locator('#shared-lightbox')).toBeHidden();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => (window as any).__afterEscape === true);
     await expect(page.locator('[data-app-toast]')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-app-toast]')).toBeHidden();

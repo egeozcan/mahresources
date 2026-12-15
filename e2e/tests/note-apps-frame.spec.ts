@@ -87,7 +87,8 @@ test('an app with body min-height 100vh does not grow its frame without end', as
   const iframe = page.locator('iframe[title="Full height"]');
   await expect(page.frameLocator('iframe[title="Full height"]').getByRole('heading', { name: 'Full height app' })).toBeVisible();
   // Each measure used to add the body's padding to its own 100vh, so the frame grew a
-  // little on every resize until it hit the cap. Give that time to show.
+  // little on every resize until it hit the cap. Nothing signals "will never grow
+  // again", so this is a bounded wait on purpose: long enough for the old loop to show.
   await iframe.scrollIntoViewIfNeeded();
   await page.waitForTimeout(2000);
   const first = await iframe.evaluate((el) => el.getBoundingClientRect().height);

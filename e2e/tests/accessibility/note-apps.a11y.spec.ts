@@ -113,7 +113,8 @@ test('a write that gets no answer shows the "couldn\'t confirm" message in the a
   await frame.getByLabel('Your name').fill('Slow Sam');
   await frame.getByRole('button', { name: 'Send RSVP' }).click();
   await reached;
-  await page.waitForTimeout(100); // the host arms its timer right after it sends
+  // The host arms its 12 s timer before it sends, so the request reaching the route
+  // means the timer exists on the fake clock.
   await page.clock.fastForward(13000);
   const text = "We couldn't confirm this was saved. Check before trying again.";
   await expect(frame.locator('#status')).toHaveText(text);

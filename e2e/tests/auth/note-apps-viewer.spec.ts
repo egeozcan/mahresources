@@ -47,8 +47,10 @@ test.describe('auth: a note app on the note page', () => {
     await expect(page.getByTestId('app-exposure')).toHaveCount(0);
     await expect(page.locator('iframe[title*="preview" i]')).toHaveCount(0);
     await expect(page.getByRole('link', { name: /entries/i })).toHaveCount(0);
-    // The page keeps a live connection open, so networkidle never comes: give any late request a moment.
-    await page.waitForTimeout(750);
+    // The page keeps a live connection open, so networkidle never comes. The signal is
+    // Alpine having flushed every effect the card's render queued: a request those
+    // effects make is issued by then, and Playwright reports requests in order.
+    await page.evaluate(() => new Promise<void>((resolve) => (window as any).Alpine.nextTick(() => resolve())));
     expect(appCalls).toEqual([]);
     expect(failed).toEqual([]);
 
