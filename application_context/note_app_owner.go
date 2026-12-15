@@ -955,7 +955,32 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
 		noteID := in.NoteID
 		var note models.Note
+		var grants []AppGrant
+		validateGrants := func() bool {
+			if len(in.Grants) == 0 || string(in.Grants) == "null" {
+				return true
+			}
+			var verrs AppGrantErrors
+			grants, verrs = ValidateAppGrants(tx.NoteAppGrantEnv(), AppGrantValidation{NoteID: noteID, AllowNewGroup: true}, in.Grants)
+			if len(verrs) > 0 {
+				refusal = grantErrorsToOwner(verrs)
+				return false
+			}
+			return true
+		}
 		if noteID == 0 {
+			// Everything that can be refused is refused before the note exists:
+			// creating it logs and fires after_note_create at once, and a
+			// rollback later would leave that hook run (and its side effects)
+			// describing a note that is gone. A new note has no other blocks,
+			// so validating its grants against note 0 loses nothing.
+			if err := tx.lintAppBlock(contentJSON, 0); err != nil {
+				refusal = appContentError(err)
+				return errNoteAppRefusal
+			}
+			if !validateGrants() {
+				return errNoteAppRefusal
+			}
 			name := strings.TrimSpace(in.Name)
 			if name == "" {
 				name = parsed.Title
@@ -984,15 +1009,8 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			refusal = ownerErr(http.StatusUnprocessableEntity, fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote), "")
 			return errNoteAppRefusal
 		}
-
-		var grants []AppGrant
-		if len(in.Grants) > 0 && string(in.Grants) != "null" {
-			var verrs AppGrantErrors
-			grants, verrs = ValidateAppGrants(tx.NoteAppGrantEnv(), AppGrantValidation{NoteID: noteID, AllowNewGroup: true}, in.Grants)
-			if len(verrs) > 0 {
-				refusal = grantErrorsToOwner(verrs)
-				return errNoteAppRefusal
-			}
+		if in.NoteID != 0 && !validateGrants() {
+			return errNoteAppRefusal
 		}
 
 		block, err := tx.CreateBlock(&query_models.NoteBlockEditor{NoteID: noteID, Type: "app", Content: contentJSON})
