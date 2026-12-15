@@ -131,3 +131,7 @@ func TestNoteAppDispatchPG_UpdateRenamesTheNote(t *testing.T) {
 func TestNoteAppDispatchPG_UpdateRacingDelete(t *testing.T) {
 	runNoteAppUpdateRacingDelete(t, newNoteAppPGContext)
 }
+
+func TestNoteAppPrivatePG_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
+	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppPGContext)
+}

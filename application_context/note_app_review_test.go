@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"mahresources/models"
 )
@@ -108,4 +109,52 @@ func TestResetNoteAppGrantsNotApprovedBy_RaisesTheVersionOfWhatItTurnsOff(t *tes
 	// So the approval prepared against the old version is stale.
 	err := ApproveNoteAppGrantRows(ctx.db, f.block.ID, "h1", &theirs, []NoteAppGrantRef{{ID: before.ID, Version: before.Version}})
 	require.ErrorIs(t, err, ErrNoteAppGrantStale)
+}
+
+// The demote of a query grant in another block runs without that block's lock,
+// so it must write only if the grant is still the version it judged. An
+// unconditional "version + 1 from the version I read" collides with a save that
+// landed in between: the grant ends at the very version that save wrote, and an
+// approval prepared against that version would turn it back on.
+func runNoteAppDemoteIsConditionalOnTheVersionItJudged(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	form := naForm(home.ID)
+	for i := range form.Collection.Fields {
+		form.Collection.Fields[i].Private = false
+	}
+	dash := newNAFixture(t, ctx, naQuery("peek", `type = note`, home.ID, []string{"name", "meta.diet"}))
+	forms := newNAFixture(t, ctx, form)
+	judged := dash.grantRow("peek").Version
+
+	// The other block's owner relabels the query between the read and the write.
+	var bumped uint
+	noteAppDemoteInterleave = func(db *gorm.DB, grantID uint) {
+		if bumped == 0 {
+			require.NoError(t, db.Model(&models.NoteAppGrant{}).Where("id = ?", grantID).
+				Updates(map[string]any{"label": "Renamed", "version": judged + 1}).Error)
+			bumped = judged + 1
+		}
+	}
+	t.Cleanup(func() { noteAppDemoteInterleave = nil })
+
+	private := form
+	private.Collection = &AppCollectionConfig{}
+	*private.Collection = *form.Collection
+	private.Collection.Fields = append([]AppField(nil), form.Collection.Fields...)
+	for i := range private.Collection.Fields {
+		if private.Collection.Fields[i].Name == "diet" {
+			private.Collection.Fields[i].Private = true
+		}
+	}
+	naPutGrants(t, ctx, forms, private)
+
+	require.NotZero(t, bumped, "the interleave ran")
+	got := dash.grantRow("peek")
+	require.Equal(t, models.NoteAppGrantPending, got.State, "it still projects the key that became private")
+	require.Equal(t, bumped+1, got.Version, "the demote raised the version it found, not the one it first read")
+}
+
+func TestNoteAppPrivate_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
+	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppWALContext)
 }

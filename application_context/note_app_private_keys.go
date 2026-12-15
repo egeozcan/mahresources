@@ -233,12 +233,26 @@ func (ctx *MahresourcesContext) noteAppQueryReachablePrivate(noteID, blockID uin
 	return private, label, nil
 }
 
+// noteAppDemoteInterleave lets a test change a grant on the transaction's own
+// handle between the judgment and the write of a demote (a second connection
+// would wait on the writer lock the transaction holds).
+var noteAppDemoteInterleave func(db *gorm.DB, grantID uint)
+
 // noteAppDemoteConflictingQueries moves to pending every enabled query grant in
 // a block other than exceptBlockID that now projects, or is probed on, a private
 // key of a collection grant it reaches, and returns the names it moved. The
 // version goes up, so an approval prepared before sees the change. Called after
 // a collection grant was saved or approved: saving a query validates against the
 // private fields that already exist, and this is the same check the other way.
+//
+// Lock order: the caller already holds its own block row (and, on approve, the
+// note row), and this writes grant rows of other blocks without taking those
+// blocks' rows. Two saves in different blocks can therefore reach the same
+// foreign grant from opposite ends. The grants are visited in ascending grant
+// id, so two such calls take any shared pair in the same order, and each write
+// is conditional on the version that was judged (DemoteNoteAppGrantToPending):
+// a grant that changed since is read again and judged again, never overwritten
+// from a stale read.
 func (ctx *MahresourcesContext) noteAppDemoteConflictingQueries(db *gorm.DB, exceptBlockID uint) ([]string, error) {
 	type row struct {
 		models.NoteAppGrant
@@ -253,21 +267,42 @@ func (ctx *MahresourcesContext) noteAppDemoteConflictingQueries(db *gorm.DB, exc
 	}
 	var moved []string
 	for _, r := range rows {
-		g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
-		if err != nil || g.Query == nil {
-			continue
+		// A grant that changed under this write is judged again at its new
+		// version; the loop is bounded so a grant being rewritten without pause
+		// cannot hold the save.
+		for attempt := 0; attempt < 4; attempt++ {
+			g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
+			if err != nil || g.Query == nil {
+				break
+			}
+			private, _, err := ctx.noteAppQueryReachablePrivate(r.NoteID, r.BlockID, g.Query)
+			if err != nil {
+				return nil, err
+			}
+			if len(appQueryPrivateConflicts(g.Query, private)) == 0 {
+				break
+			}
+			if noteAppDemoteInterleave != nil {
+				noteAppDemoteInterleave(db, r.ID)
+			}
+			done, err := DemoteNoteAppGrantToPending(db, r.ID, r.Version)
+			if err != nil {
+				return nil, err
+			}
+			if done {
+				moved = append(moved, r.Name)
+				break
+			}
+			var cur models.NoteAppGrant
+			res := db.Where("id = ? AND state = ?", r.ID, models.NoteAppGrantEnabled).Limit(1).Find(&cur)
+			if res.Error != nil {
+				return nil, res.Error
+			}
+			if res.RowsAffected == 0 || cur.Kind != models.NoteAppGrantKindQuery {
+				break // no longer an enabled query grant: nothing to demote
+			}
+			r.NoteAppGrant = cur
 		}
-		private, _, err := ctx.noteAppQueryReachablePrivate(r.NoteID, r.BlockID, g.Query)
-		if err != nil {
-			return nil, err
-		}
-		if len(appQueryPrivateConflicts(g.Query, private)) == 0 {
-			continue
-		}
-		if err := DemoteNoteAppGrantToPending(db, r.ID, r.Version); err != nil {
-			return nil, err
-		}
-		moved = append(moved, r.Name)
 	}
 	return moved, nil
 }
