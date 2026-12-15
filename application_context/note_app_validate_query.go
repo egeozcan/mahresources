@@ -153,6 +153,9 @@ func checkQueryText(src string, params []AppQueryParam, path string, errs *AppGr
 	if parsed.Limit >= 0 || parsed.Offset >= 0 {
 		errs.add(path, "LIMIT and OFFSET are not allowed in a grant's query: paging belongs to the grant's limit and the visitor's page")
 	}
+	if paramRegexOperator(parsed.Where) {
+		errs.add(path, "~* and !~* cannot be compared against a $param: a visitor-supplied regular expression can run for a long time and match more than a visitor is shown")
+	}
 	if containsSimilarTo(parsed.Where) {
 		errs.add(path, "SIMILAR TO is not allowed in a grant's query: it is heavy and needs resource ids from visitors")
 	}
@@ -230,6 +233,21 @@ func containsSimilarTo(n mrql.Node) bool {
 		return containsSimilarTo(x.Left) || containsSimilarTo(x.Right)
 	case *mrql.NotExpr:
 		return containsSimilarTo(x.Expr)
+	}
+	return false
+}
+
+// paramRegexOperator reports a regular-expression comparison (~*, !~*) whose
+// value is a $param, anywhere in the filter.
+func paramRegexOperator(n mrql.Node) bool {
+	switch x := n.(type) {
+	case *mrql.BinaryExpr:
+		return paramRegexOperator(x.Left) || paramRegexOperator(x.Right)
+	case *mrql.NotExpr:
+		return paramRegexOperator(x.Expr)
+	case *mrql.ComparisonExpr:
+		_, isParam := x.Value.(*mrql.ParamRef)
+		return isParam && (x.Operator.Type == mrql.TokenRegex || x.Operator.Type == mrql.TokenNotRegex)
 	}
 	return false
 }

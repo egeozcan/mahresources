@@ -410,6 +410,8 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["params"] = []any{}
 		}, "grants[0].config.mrql", "SIMILAR TO"},
 		{"TEXT with param", func(c map[string]any) { c["mrql"] = "type = note AND TEXT ~ $q" }, "grants[0].config.mrql", "TEXT ~"},
+		{"regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name ~* $q" }, "grants[0].config.mrql", "regular expression"},
+		{"negated regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name !~* $q" }, "grants[0].config.mrql", "regular expression"},
 		{"RANDOM order", func(c map[string]any) { c["mrql"] = "type = note ORDER BY RANDOM()"; c["params"] = []any{} }, "grants[0].config.mrql", "RANDOM()"},
 		{"LIMIT in query", func(c map[string]any) { c["mrql"] = "type = note LIMIT 10"; c["params"] = []any{} }, "grants[0].config.mrql", "LIMIT"},
 		{"OFFSET in query", func(c map[string]any) { c["mrql"] = "type = note LIMIT 10 OFFSET 5"; c["params"] = []any{} }, "grants[0].config.mrql", "LIMIT"},
