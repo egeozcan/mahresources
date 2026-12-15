@@ -83,4 +83,15 @@ describe('markInvisible', () => {
     it('leaves visible astral text and the surrogate pairs of emoji alone', () => {
         expect(markInvisible('\u{1F600} \u{1D11E}')).toEqual([{ text: '\u{1F600} \u{1D11E}', mark: false }]);
     });
+
+    it('marks the musical symbol format characters U+1D173 to U+1D17A', () => {
+        for (let cp = 0x1D173; cp <= 0x1D17A; cp++) {
+            const ch = String.fromCodePoint(cp);
+            const segs = markInvisible('x' + ch + 'y');
+            expect(segs.filter((s: any) => s.mark).map((s: any) => s.text)).toEqual(['\u27E8U+' + cp.toString(16).toUpperCase() + '\u27E9']);
+            expect(segs.map((s: any) => s.text).join('')).not.toContain(ch);
+        }
+        // The neighbours outside the format range are ordinary symbols.
+        expect(markInvisible('\u{1D172}\u{1D17B}').every((s: any) => !s.mark)).toBe(true);
+    });
 });

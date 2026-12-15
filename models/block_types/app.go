@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -104,6 +105,14 @@ func parseAppContent(content json.RawMessage) (AppContent, error) {
 	}
 	if n := utf8.RuneCountInString(title); n > AppMaxTitleChars {
 		return c, fmt.Errorf("app title is %d characters; the limit is %d", n, AppMaxTitleChars)
+	}
+	// The title is named in the approval and on the share page: control and
+	// format characters could hide or reorder it, as in a grant label
+	// (application_context's checkShownText applies the same rule there).
+	for _, r := range title {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return c, errors.New("app title contains control or formatting characters")
+		}
 	}
 
 	html, ok, err := appString(fields, "html")

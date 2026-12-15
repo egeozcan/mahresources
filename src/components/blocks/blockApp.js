@@ -128,7 +128,9 @@ export function blockApp(blockSource, cfg) {
         liveShown: true,
         draftOpen: false,
         draftInteractive: false,
-        limitDrafts: {},
+        // Maps keyed by grant name have no prototype: a grant may be named
+        // `constructor`, and a plain object would answer for it with a function.
+        limitDrafts: Object.create(null),
         // The code editor (edit mode): the draft's title and html as typed, and the
         // lint errors the last save was refused with.
         editor: { title: '', html: '', savedTitle: '', savedHtml: '', baseHash: '', conflict: false, busy: false, errors: [], status: '', statusIsError: false },
@@ -136,7 +138,7 @@ export function blockApp(blockSource, cfg) {
         // concurrent change is a 409, never overwritten), and the dry-run result.
         grantsEditor: { text: '', savedText: '', versions: {}, conflict: false, busy: false, review: null, reviewedText: null, strip: null, drop: null, errors: [], status: '', statusIsError: false },
         // The widening forms, one per grant: add a field, raise the limit.
-        widen: {},
+        widen: Object.create(null),
         publishedCode: null,
         approve: {
             open: false, step: 'grants', selected: {}, contentHash: '', picks: {}, share: false, ack: false, busy: false, error: '',
@@ -228,7 +230,7 @@ export function blockApp(blockSource, cfg) {
             // A tick given for one check result does not carry to another.
             if (checkSignature(this.view) !== before) this.approve.ack = false;
             this.syncEditors();
-            const drafts = {};
+            const drafts = Object.create(null);
             for (const g of this.view.grants) {
                 const cap = this.limitKey(g);
                 if (cap) drafts[g.name] = g.config[cap];
@@ -259,7 +261,7 @@ export function blockApp(blockSource, cfg) {
             }
             const ge = this.grantsEditor;
             const text = grantsAsEditable(v.grants);
-            const versions = {};
+            const versions = Object.create(null);
             for (const g of v.grants) versions[g.name] = g.version;
             if (ge.text === ge.savedText) {
                 ge.text = text;
@@ -276,7 +278,7 @@ export function blockApp(blockSource, cfg) {
                 ge.versions = versions;
             }
             ge.savedText = text;
-            const forms = {};
+            const forms = Object.create(null);
             for (const g of v.grants) forms[g.name] = this.widen[g.name] || blankFieldForm();
             this.widen = forms;
         },
@@ -521,8 +523,8 @@ export function blockApp(blockSource, cfg) {
         },
 
         reviewLabel(name) {
-            const g = (this.grantsEditor.labels || {})[name];
-            return g || name;
+            const labels = this.grantsEditor.labels;
+            return (labels && Object.hasOwn(labels, name) && labels[name]) || name;
         },
 
         /** Parse the textarea; on a mistake, list it and return null. */
@@ -541,7 +543,7 @@ export function blockApp(blockSource, cfg) {
                 ge.review = null;
                 return null;
             }
-            ge.labels = {};
+            ge.labels = Object.create(null);
             for (const g of parsed) {
                 if (g && typeof g === 'object' && typeof g.name === 'string') ge.labels[g.name] = typeof g.label === 'string' && g.label ? g.label : g.name;
             }
@@ -625,7 +627,7 @@ export function blockApp(blockSource, cfg) {
             if (!ok) return;
             await this.reload();
             const text = grantsAsEditable(this.view.grants);
-            const versions = {};
+            const versions = Object.create(null);
             for (const g of this.view.grants) versions[g.name] = g.version;
             ge.text = ge.savedText = text;
             ge.versions = versions;
@@ -688,7 +690,7 @@ export function blockApp(blockSource, cfg) {
             ge.reviewedText = null;
             ge.strip = null;
             ge.drop = null;
-            const versions = {};
+            const versions = Object.create(null);
             for (const g of r.data.grants || []) versions[g.name] = g.version;
             ge.versions = versions;
             await this.reload();

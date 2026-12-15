@@ -241,6 +241,35 @@ describe('removing a grant that holds entries', () => {
   });
 });
 
+describe('a grant named like an Object property', () => {
+  const named = (name: string) => view({ grants: [grant({ name, label: 'Ctor' })] });
+
+  it('gets its own widening form, limit draft and label, never an inherited member', () => {
+    const c = panel(named('constructor'));
+    expect(c.widen.constructor).toEqual({ name: '', type: 'string', required: false, private: false, maxLength: '', options: '', min: '', max: '', limit: '' });
+    expect(typeof c.widen.constructor).toBe('object');
+    c.grantsEditor.text = JSON.stringify([{ name: 'constructor', kind: 'collection', label: 'Ctor', config: {} }]);
+    expect(c.parseGrantsText()).not.toBeNull();
+    expect(c.reviewLabel('constructor')).toBe('Ctor');
+    // A name that is not in the editor falls back to itself, not to Object.prototype.
+    expect(c.reviewLabel('toString')).toBe('toString');
+    expect(c.reviewLabel('hasOwnProperty')).toBe('hasOwnProperty');
+  });
+
+  it('a limit draft is stored under the name, and an absent one reads as undefined', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, view({ grants: [grant({ name: 'constructor' })] }))));
+    const c = panel(named('constructor'));
+    await c.reload();
+    expect(c.limitDrafts.constructor).toBe(10);
+    const q = grant({ name: 'constructor', kind: 'query', config: { mrql: 'type = note', fields: ['name'], limit: 5 } });
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, view({ grants: [q] }))));
+    await c.reload();
+    expect(c.limitDrafts.constructor).toBe(5);
+    expect(c.limitDrafts.valueOf).toBeUndefined();
+    expect(c.limitDrafts.toString).toBeUndefined();
+  });
+});
+
 describe('reading the app', () => {
   it('an older answer that arrives last does not replace the newer one', async () => {
     const c = panel();
