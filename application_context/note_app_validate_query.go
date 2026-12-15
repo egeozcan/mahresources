@@ -486,8 +486,9 @@ func validateQueryParam(raw json.RawMessage, path string, errs *AppGrantErrors) 
 	return p, len(*errs) == before
 }
 
-// checkQueriesAgainstPrivateFields rejects a query grant that projects a
-// meta.<key> which is a private field of a collection grant it could reach:
+// checkQueriesAgainstPrivateFields rejects a query grant that projects, filters
+// on or sorts by a meta.<key> which is a private field of a collection grant it
+// could reach:
 // one in the same save, one in another block of the note, or one whose group
 // lies inside the query's scope. The match is by field name and does not
 // evaluate the query, so it is conservative.
@@ -512,7 +513,8 @@ func checkQueriesAgainstPrivateFields(env AppGrantEnv, v AppGrantValidation, gra
 			}
 		}
 		orderKeys := appQueryOrderMetaKeys(g.Query)
-		if !hasMeta && len(orderKeys) == 0 {
+		whereKeys := appQueryWhereMetaKeys(g.Query)
+		if !hasMeta && len(orderKeys) == 0 && len(whereKeys) == 0 {
 			continue
 		}
 		reachable := inSave
@@ -530,6 +532,14 @@ func checkQueriesAgainstPrivateFields(env AppGrantEnv, v AppGrantValidation, gra
 			for _, p := range reachable {
 				if p.Field == key {
 					errs.add(fmt.Sprintf("grants[%d].config.fields[%d]", i, j), "meta.%s is private in '%s'", key, p.Grant)
+					break
+				}
+			}
+		}
+		for _, key := range whereKeys {
+			for _, p := range reachable {
+				if p.Field == key {
+					errs.add(fmt.Sprintf("grants[%d].config.mrql", i), "a filter on meta.%s would reveal which entries hold a private value: meta.%s is private in '%s'", key, key, p.Grant)
 					break
 				}
 			}

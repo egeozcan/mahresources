@@ -476,22 +476,23 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 	if err != nil {
 		return nil, errAppUnavailable("private fields could not be read")
 	}
-	// A $param compared against a private key would let a visitor read the value
-	// by probing it, and a fixed ORDER BY on one shows the ranking of the values,
-	// even though the key is dropped from every row. Fail closed, before the
+	// A filter on a private key (a $param or a fixed value, with any operator)
+	// would let a visitor read the value by probing it, and a fixed ORDER BY on
+	// one shows the ranking of the values, even though the key is dropped from
+	// every row. Fail closed, before the
 	// query runs and from the grants and entries alone, so the answer is the same
 	// whether or not any row matches: a different answer for "matched" and "did
 	// not" is itself the oracle. The keys covered are those private in the
 	// query's scope and those private in a grant that has an entry in scope, which
 	// includes entries moved out of their collection's group.
-	if guarded := append(appQueryParamMetaKeys(q), appQueryOrderMetaKeys(q)...); len(guarded) > 0 {
+	if guarded := append(appQueryWhereMetaKeys(q), appQueryOrderMetaKeys(q)...); len(guarded) > 0 {
 		entryPrivate, err := ctx.noteAppScopedEntryPrivateKeys(q.ScopeGroupID, q.Scope == AppScopeEverything)
 		if err != nil {
 			return nil, errAppUnavailable("private fields could not be read")
 		}
 		for _, k := range guarded {
 			if private[k] || entryPrivate[k] {
-				return nil, errAppUnavailable("query compares or sorts by a private field")
+				return nil, errAppUnavailable("query filters or sorts by a private field")
 			}
 		}
 	}

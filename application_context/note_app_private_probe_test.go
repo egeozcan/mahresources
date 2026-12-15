@@ -3,6 +3,7 @@ package application_context
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -492,4 +493,69 @@ func runNoteAppNarrowingRegeneratesEntryDescriptions(t *testing.T, newCtx naNewC
 
 func TestNoteAppPrivate_NarrowingRegeneratesEntryDescriptions(t *testing.T) {
 	runNoteAppNarrowingRegeneratesEntryDescriptions(t, newNoteAppWALContext)
+}
+
+// A fixed WHERE on a private key is an oracle as well as a $param: the rows that
+// match show the value even though the key is dropped from every row. Every
+// reference counts, whatever the operator, and the answer must be the same
+// whether or not anything matched.
+func runNoteAppFixedWhereCannotProbeAPrivateKey(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	root := naGroup(t, ctx, "root", nil)
+	home := naGroup(t, ctx, "home", &root.ID)
+	where := map[string]string{
+		"eq":    `type = note AND meta.secret = "hunter2"`,
+		"miss":  `type = note AND meta.secret = "wrong"`,
+		"like":  `type = note AND meta.secret ~ "hun%"`,
+		"in":    `type = note AND meta.secret IN ("hunter2", "x")`,
+		"empty": `type = note AND meta.secret IS NOT EMPTY`,
+		"not":   `type = note AND NOT (meta.secret = "wrong")`,
+		"deep":  `type = note AND (name ~ "a" OR meta.secret.x = 1)`,
+	}
+	grants := []AppGrant{naForm(home.ID), naQuery("fine", `type = note AND meta.diet = "veg"`, root.ID, []string{"name"})}
+	for name, q := range where {
+		grants = append(grants, naQuery(name, q, root.ID, []string{"name"}))
+	}
+	f := newNAFixture(t, ctx, grants...)
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+	require.Nil(t, e)
+
+	for name := range where {
+		_, e = f.call(name, "query", "b", nil)
+		requireNACode(t, e, NoteAppUnavailable)
+	}
+	// A key that is not private still filters.
+	rows := rowsOfQuery(t, f.mustCall("fine", "query", "b", nil))
+	require.Len(t, rows, 1)
+}
+
+// Saving refuses a query grant whose filter reads a private key, whatever the
+// operator, and so does approving one that got there after the save.
+func runNoteAppSaveAndApproveRefuseAFixedWhereOnAPrivateKey(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	f := newNAFixture(t, ctx, naForm(home.ID))
+	peek := naQuery("peek", `type = note AND meta.secret = "hunter2"`, home.ID, []string{"name"})
+	_, oe := naPutGrantsFlag(t, ctx, f, false, naForm(home.ID), peek)
+	require.NotNil(t, oe)
+	require.Equal(t, "invalid", oe.Err)
+	detail := fmt.Sprint(oe.Extra["errors"])
+	require.Contains(t, detail, "meta.secret")
+	require.Contains(t, detail, "private")
+
+	dash := newNAFixture(t, ctx, naQuery("peek", `type = note AND meta.secret = "hunter2"`, home.ID, []string{"name"}))
+	dash.setState("peek", models.NoteAppGrantPending)
+	row := dash.grantRow("peek")
+	_, oe = ctx.ApproveNoteApp(context.Background(), ApproveNoteAppInput{BlockID: dash.block.ID, ContentHash: noteAppHashOf(t, dash.block.Content),
+		Grants: []NoteAppGrantRef{{ID: row.ID, Version: row.Version}}})
+	require.NotNil(t, oe)
+	require.Equal(t, "private_field", oe.Err, oe.Error())
+	require.Equal(t, models.NoteAppGrantPending, dash.grantRow("peek").State)
+}
+
+func TestNoteAppPrivate_FixedWhereCannotProbeAPrivateKey(t *testing.T) {
+	runNoteAppFixedWhereCannotProbeAPrivateKey(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_SaveAndApproveRefuseAFixedWhereOnAPrivateKey(t *testing.T) {
+	runNoteAppSaveAndApproveRefuseAFixedWhereOnAPrivateKey(t, newNoteAppWALContext)
 }

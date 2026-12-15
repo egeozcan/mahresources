@@ -122,6 +122,12 @@ func TestNoteAppPrivatePG_DeletingTheAppLeavesPlainEntriesAlone(t *testing.T) {
 	runNoteAppDeletingTheAppLeavesPlainEntriesAlone(t, newNoteAppPGContext)
 }
 
+func TestNoteAppPrivatePG_FixedWhereCannotProbeAPrivateKey(t *testing.T) {
+	runNoteAppFixedWhereCannotProbeAPrivateKey(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_SaveAndApproveRefuseAFixedWhereOnAPrivateKey(t *testing.T) {
+	runNoteAppSaveAndApproveRefuseAFixedWhereOnAPrivateKey(t, newNoteAppPGContext)
+}
 func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
 }

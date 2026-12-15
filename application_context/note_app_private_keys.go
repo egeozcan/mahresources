@@ -28,23 +28,44 @@ func appMetaKey(field string) string {
 	return key
 }
 
-// appQueryParamMetaKeys returns the meta keys a query compares against a $param.
-// A query that does not parse yields none; the dispatcher refuses it anyway.
-func appQueryParamMetaKeys(q *AppQueryConfig) []string {
+// appQueryWhereMetaKeys returns every meta key the query's filter references,
+// whatever the operator and whatever the value is (a fixed literal, a $param, a
+// list, IS EMPTY). A filter on a private key is an oracle even when the value is
+// fixed: which rows match shows the value although the key is dropped from every
+// row. A query that does not parse yields none; the dispatcher refuses it anyway.
+func appQueryWhereMetaKeys(q *AppQueryConfig) []string {
 	parsed, err := mrql.Parse(q.MRQL)
 	if err != nil {
 		return nil
 	}
-	compared := map[string]string{}
-	paramComparedFields(parsed.Where, compared)
 	seen := map[string]bool{}
 	var keys []string
-	for field := range compared {
-		if k := appMetaKey(field); k != "" && !seen[k] {
+	var walk func(n mrql.Node)
+	add := func(f *mrql.FieldExpr) {
+		if f == nil {
+			return
+		}
+		if k := appMetaKey(f.Name()); k != "" && !seen[k] {
 			seen[k] = true
 			keys = append(keys, k)
 		}
 	}
+	walk = func(n mrql.Node) {
+		switch x := n.(type) {
+		case *mrql.BinaryExpr:
+			walk(x.Left)
+			walk(x.Right)
+		case *mrql.NotExpr:
+			walk(x.Expr)
+		case *mrql.ComparisonExpr:
+			add(x.Field)
+		case *mrql.InExpr:
+			add(x.Field)
+		case *mrql.IsExpr:
+			add(x.Field)
+		}
+	}
+	walk(parsed.Where)
 	sort.Strings(keys)
 	return keys
 }
@@ -72,8 +93,8 @@ func appQueryOrderMetaKeys(q *AppQueryConfig) []string {
 	return keys
 }
 
-// appQueryPrivateConflicts lists the meta keys the query projects, sorts by, or
-// compares against a $param, that are in private. Sorted, each key once.
+// appQueryPrivateConflicts lists the meta keys the query projects, filters on or
+// sorts by, that are in private. Sorted, each key once.
 func appQueryPrivateConflicts(q *AppQueryConfig, private map[string]bool) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -86,7 +107,7 @@ func appQueryPrivateConflicts(q *AppQueryConfig, private map[string]bool) []stri
 	for _, f := range q.Fields {
 		add(appMetaKey(f))
 	}
-	for _, k := range appQueryParamMetaKeys(q) {
+	for _, k := range appQueryWhereMetaKeys(q) {
 		add(k)
 	}
 	for _, k := range appQueryOrderMetaKeys(q) {

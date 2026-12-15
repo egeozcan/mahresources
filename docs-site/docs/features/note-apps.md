@@ -79,7 +79,7 @@ A query grant is refused when its query:
 - contains `SCOPE`, `GROUP BY`, `LIMIT`, `OFFSET`, `SIMILAR TO` or `ORDER BY RANDOM()`;
 - uses `TEXT ~ $param` (a full-text match searches name and description whether or not they are listed; `TEXT ~ "fixed words"` is fine);
 - compares a `$param` against a field that is not also in `fields`, so a visitor can only probe values they are shown;
-- projects `meta.<key>` where `<key>` is a `private` field of a collection grant the query could reach (same note, or a group inside the query's scope).
+- projects, filters on or sorts by `meta.<key>` where `<key>` is a `private` field of a collection grant the query could reach (same note, or a group inside the query's scope). A filter counts with any operator and a fixed value too (`meta.secret = "x"`, `IN`, `IS EMPTY`, under `NOT` or `OR`): the rows that match would show the value even though the key is dropped from every row.
 
 Visitor-supplied values are bound as values, never spliced into the query text. `%` and `_` in a `~` match are literal.
 
@@ -368,7 +368,7 @@ What is tested is the share page, the example apps in `app_guide` and the apps t
 ## Limitations
 
 - Entries are normal notes. Another shared note that lists the same group (a table or references block, an `[mrql]` shortcode) can show their metadata, including private fields.
-- A query grant projecting, sorting by or probing `meta.<key>` is checked against private fields by name, conservatively. The check also runs when a group moves into a query's scope, and again when you approve the grant. At run time a query that compares a `$param` against, or sorts by, a key that is private in any grant with an entry in the query's scope is refused (`unavailable`) whether or not rows match, so a visitor cannot learn anything from which calls fail.
+- A query grant projecting, filtering on or sorting by `meta.<key>` is checked against private fields by name, conservatively. The check also runs when a group moves into a query's scope, and again when you approve the grant. At run time a query that filters on (with a `$param` or a fixed value), or sorts by, a key that is private in any grant with an entry in the query's scope is refused (`unavailable`) whether or not rows match, so a visitor cannot learn anything from which calls fail.
 - A query with `scope: "everything"` reads the approver's whole visible system.
 - Approved code is trusted with what visitors type, including write-only fields. A sandboxed frame can still navigate itself, so a malicious app could carry visitor input out. Approval is pinned to the exact code hash for this reason, and any change to the code needs approval again. A frame that navigates itself is replaced with a notice.
 - Visitor entries run `before_note_*` and `after_note_*` plugin hooks like any note write.
