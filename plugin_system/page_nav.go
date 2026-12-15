@@ -79,11 +79,16 @@ func (p PluginInfo) DisplayName() string {
 }
 
 // derivedPageTitle builds a title from a path when the author gave none:
-// "reports/monthly-sales" becomes "Reports / monthly sales".
+// "reports/monthly-sales" becomes "Reports / monthly sales". Spaces left at
+// the ends of a segment ("_internal") are trimmed; a segment made only of
+// "-" and "_" stays as written.
 func derivedPageTitle(path string) string {
 	segments := strings.Split(path, "/")
-	for i, seg := range segments {
-		seg = strings.NewReplacer("-", " ", "_", " ").Replace(seg)
+	for i, raw := range segments {
+		seg := strings.TrimSpace(strings.NewReplacer("-", " ", "_", " ").Replace(raw))
+		if seg == "" {
+			seg = raw
+		}
 		if i == 0 {
 			r, size := utf8.DecodeRuneInString(seg)
 			seg = string(unicode.ToUpper(r)) + seg[size:]
@@ -443,7 +448,9 @@ func (pm *PluginManager) pageNotices(name string) []string {
 				break
 			}
 		}
-		if !listed && e.title == "" {
+		// An untitled index page is the plugin's home, reached at
+		// /plugins/<name>, so it is not an unoffered page.
+		if !listed && e.title == "" && p != "index" {
 			hidden = append(hidden, p)
 		}
 		if !listed && e.parent != "" {

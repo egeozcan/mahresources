@@ -312,6 +312,10 @@ func TestDerivedTitles(t *testing.T) {
 		"a":                     "A",
 		"my_page/sub-page/x":    "My page / sub page / x",
 		"über":                  "Über",
+		"_internal":             "Internal",
+		"reports/__x__":         "Reports / x",
+		"-":                     "-",
+		"a/-":                   "A / -",
 	} {
 		if got := derivedPageTitle(in); got != want {
 			t.Errorf("derivedPageTitle(%q) = %q, want %q", in, got, want)
@@ -579,6 +583,16 @@ mah.page("listed", `+pageFn+`, {title="L"})`)
 		}
 		if strings.Contains(buf.String(), "pages not offered") {
 			t.Fatalf("a titled context page is not an unoffered page: %q", buf.String())
+		}
+	})
+	t.Run("an untitled index page is the home, not an unoffered page", func(t *testing.T) {
+		buf := captureLog(t)
+		pm := navPlugin(t, t.TempDir(), "homeidx", "", `
+mah.page("index", `+pageFn+`)
+mah.page("listed", `+pageFn+`, {title="L"})`)
+		enableNav(t, pm, "homeidx")
+		if strings.Contains(buf.String(), "pages not offered") {
+			t.Fatalf("the index page answers /plugins/<name>; it is not unoffered: %q", buf.String())
 		}
 	})
 	t.Run("a mah.menu link to docs counts as listed", func(t *testing.T) {

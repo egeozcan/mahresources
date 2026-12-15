@@ -418,7 +418,7 @@ A page's title comes from the first of these that exists:
 
 1. its `title` option
 2. the label of a `mah.menu` call that targets it
-3. a title derived from the path: split on `/`, turn `-` and `_` into spaces within each segment, and upper-case the first letter of the first segment only. The segments are joined with ` / `. For example `reports/monthly-sales` becomes "Reports / monthly sales".
+3. a title derived from the path: split on `/`, turn `-` and `_` into spaces within each segment, trim spaces at each segment's ends (a segment made only of `-` and `_` stays as written), and upper-case the first letter of the first segment only. The segments are joined with ` / `. For example `reports/monthly-sales` becomes "Reports / monthly sales".
 
 The host shows the title as the page's h1 and in the browser tab, as "Title · Plugin label - " followed by the site title (the generated plugin home's tab shows only the plugin label before the site title). It has no other name for a page than its path, so add a `title` to choose the wording.
 
@@ -440,7 +440,7 @@ A context page's breadcrumb crumb and current strip entry come from its parent:
 2. otherwise the listed entry, Documentation aside, with the longest path that is a `/`-prefix of this page's path (so `reports/monthly/detail` hangs under `reports/monthly`, and under `reports` when `reports/monthly` is not listed)
 3. otherwise none. No strip entry is current, and the breadcrumb ends Plugins, the plugin's label, then the page's title.
 
-Parents are resolved when the page is rendered, so registration order does not matter. A listed page has no parent, so the relation is never more than one step deep. When `init()` finishes, a context page whose `parent` names no listed entry logs `[plugin] warning: <name>: page "<path>" names parent "<parent>", which is not a listed page; using "<fallback or none>"`. A page that no navigation reaches (no title and no `mah.menu`) logs `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`. Both notices are advisory and only cover pages registered by the end of `init()`.
+Parents are resolved when the page is rendered, so registration order does not matter. A listed page has no parent, so the relation is never more than one step deep. When `init()` finishes, a context page whose `parent` names no listed entry logs `[plugin] warning: <name>: page "<path>" names parent "<parent>", which is not a listed page; using "<fallback or none>"`. A page that no navigation reaches (no title and no `mah.menu`; an `index` page is exempt, because it answers `/plugins/<name>`) logs `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`. Both notices are advisory and only cover pages registered by the end of `init()`.
 
 ### What the host builds from the options
 

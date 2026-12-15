@@ -27,7 +27,7 @@ Accepted 2026-12-15 after independent evaluation (navigation 9, author API 9, ac
    - An unknown page gives a not-found inside the chrome.
    - Go and E2E tests run on SQLite and on Postgres.
 
-## 1. Facts this plan relies on (verified in code)
+## 1. Facts this plan relies on (verified in code on base `6b7d9462`, before this change)
 - **Pages.** `mah.page(path, handler, {hide_sidebar})` (manager.go ~1341) stores `pageEntry{state, fn, hideSidebar}`. If argument 3 is non-nil, `L.CheckTable(3)` already runs. Several pages already work, but they have no metadata.
 - **Menus.** `mah.menu(label, path)` appends to the flat `pm.menuItems`. `ctx["pluginMenuItems"]` is set at server.go:161 and routes.go:265, and it is in the JSON discard list (render_template.go:78). menu.tpl reads it at lines 79, 83, 109, 113, 196 and 208. The result is one flat list, and project-management works around it with "PM …" prefixes.
 - **The page context provider.**
@@ -89,7 +89,7 @@ Each page resolves to exactly one of two kinds.
 A page's title comes from the first of these that exists:
 1. `title`
 2. the label of a `mah.menu` call targeting the page
-3. a title derived from the path. Split the path on `/`. In each segment, turn `-` and `_` into spaces, then upper-case the first letter of the first segment only. Join the segments with " / ". For example, `reports/monthly-sales` becomes "Reports / monthly sales".
+3. a title derived from the path. Split the path on `/`. In each segment, turn `-` and `_` into spaces and trim spaces at the segment's ends (a segment made only of `-` and `_` stays as written), then upper-case the first letter of the first segment only. Join the segments with " / ". For example, `reports/monthly-sales` becomes "Reports / monthly sales".
 
 Every page needs an h1 and a tab title. The path is the only name the host has, so the docs say "add a `title` to choose the wording".
 
@@ -139,8 +139,8 @@ After `init` returns successfully, if any pages are neither titled nor listed, o
 2. The filter field, when there are more than 12 entries (3.4).
 3. One section per reachable plugin that has at least one listed entry. Sections are sorted by label, case-insensitively, then by name:
    ```html
-   <div role="group" aria-labelledby="plugin-nav-<name>">
-     <span id="plugin-nav-<name>" class="navbar-dropdown-heading">Label</span>
+   <div role="group" aria-labelledby="plugin-nav-group-<name>">
+     <span id="plugin-nav-group-<name>" class="navbar-dropdown-heading">Label</span>
      <ul role="list"><li><a class="navbar-dropdown-item" href="…" [aria-current="page"]>Entry</a></li> …</ul>
    </div>
    ```
@@ -157,7 +157,7 @@ After `init` returns successfully, if any pages are neither titled nor listed, o
 - **Reduced motion.** The `x-transition` classes gain `motion-reduce:transition-none`.
 
 ### 3.2 Mobile panel
-The panel's Plugins section stays last and gains the same groups and filter, with ids suffixed `-mobile`. Reaching a page takes 2 clicks: the hamburger, then the link. The panel already scrolls.
+The panel's Plugins section stays last and gains the same groups and filter. Its group headings use `plugin-nav-mobile-group-<name>` and its filter field `plugin-nav-filter-mobile`. Reaching a page takes 2 clicks: the hamburger, then the link. The panel already scrolls.
 
 ### 3.3 Header on every plugin page
 The header lives inside title.tpl's region. That region sits above the content grid, so the header looks identical with and without `hide_sidebar`.
@@ -174,7 +174,7 @@ The header lives inside title.tpl's region. That region sits above the content g
     Paths are unique, and a context page has at most one parent, so at most one entry is current.
   - **Links** are at least 44px tall, with at least 12px of inline padding.
   - **Focus** uses the existing focus colour, a 2px outline and `outline-offset: -2px`, so the scroller does not clip the ring.
-  - **Scrolling.** The strip scrolls on the x axis with `scrollbar-width: thin` and proximity scroll-snap.
+  - **Scrolling.** The strip scrolls on the x axis with `scrollbar-width: thin` and no scroll-snap (snapping clipped a focused link's ring; see §9).
   - **Scroll cue.** The edges carry scroll-shadow gradients, attached `local, local, scroll, scroll`, so a shadow shows only where more entries lie past the edge. Forced colors drops these backgrounds, and the native scrollbar is the cue there.
   - **Load position.** An `x-init` sets `scrollLeft` so the current entry is centred. It moves neither the window nor focus.
 - **Browser title.** "*Page title* · *Label*". The `<title>` block in pluginPage.tpl is removed.
@@ -227,7 +227,7 @@ The header lives inside title.tpl's region. That region sits above the content g
   - `(pm) PluginNav(name) (PluginNav, bool)`
   - `(pm) AllPluginNav() []PluginNav`: enabled plugins that have entries or docs, sorted.
   - `(pm) ResolvePluginPage(name, path) (ResolvedPage, bool)`: one `RLock` snapshot holding the kind (page, context, docs, docsItem, home or index), the title, description, `HideSidebar`, the parent entry, the `PluginNav` and the current index.
-  - All of it is computed from in-memory maps on each call, **with no cache**, so it can never be stale. `BenchmarkAllPluginNav` (20 plugins × 10 pages × 10 doc items) must come in under 50µs/op, which is under 1% of a 5ms page render. The benchmark runs in milestone 1. A miss is a P1 to fix before going further.
+  - All of it is computed from in-memory maps on each call, **with no cache**, so it can never be stale. `BenchmarkAllPluginNav` (20 plugins × 10 pages × 10 doc items) had a target of under 50µs/op, which is under 1% of a 5ms page render. It measured 21.5µs/op and 462 allocs/op on an idle machine in milestone 1. The benchmark reports the figure and asserts no threshold.
 - **End-of-init warnings** are emitted in `loadPlugin` after `init` returns.
 - `GetMenuItems`, `GetPages`, `HasPage` and `PageHidesSidebar` stay as they are.
 
@@ -239,7 +239,7 @@ The header lives inside title.tpl's region. That region sits above the content g
 - **Routes.** These are added inside `if pm != nil`, before the prefix catch-all:
   - `GET /plugins` with the suffixes `""`, `.json` and `.body` (the same loop pattern as routes.go:612), rendering pluginDirectory.tpl.
   - `GET /plugins/`, which returns a 301 to `/plugins`.
-- **Authorization.** `withAuthorization` gets an exact `r.URL.Path == "/plugins/"` exemption next to the block-batch exemption. `pluginCodePathName` is unchanged.
+- **Authorization.** `withAuthorization` gets an exact `GET /plugins/` exemption (path and method) next to the block-batch exemption. `pluginCodePathName` is unchanged.
 - **Provider.** It reads through a small `pluginPages` interface (`ResolvePluginPage`, `HandlePage`), which `*PluginManager` satisfies and a test double can interleave.
   - **Header keys:** `pageTitle`, `headingTitle`, `breadcrumb`, `pluginNav` (with Current), `pluginPageDescription`, plus the home or not-found data.
   - **Not found:** `_statusCode: 404` and `_statusKeepsPage: true`.
@@ -426,7 +426,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - A confined guest with test-pages opened through `scopedAccess` sees only its section in the dropdown and in `/plugins`, and gets 403 on test-pages-lite.
   - A guest with nothing opened gets no Plugins button.
   - A non-admin editor sees all the sections.
-- **Benchmark.** `BenchmarkAllPluginNav` must be under 50µs/op. The figure is reported in the PR.
+- **Benchmark.** `BenchmarkAllPluginNav` targets under 50µs/op; it reports the figure and asserts no threshold. The figure is reported in the PR.
 
 ### Runs (all must pass before review)
 - `npm run build`
@@ -446,7 +446,7 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
 - **`label` parsing.** It is read in `readPluginIdentity` (manager.go:756). That one function serves both discovery (`readPluginHeader`) and load, so the label shows on `/plugins/manage` too.
 - **End-of-init notices are advisory.** Render-time resolution is what governs. A page registered after `init`, for example in a setup action, is resolved correctly at render and is simply not mentioned in the notice.
 - **Keyboard contract.** The Plugins panel follows the WAI-ARIA disclosure navigation pattern: Tab and Shift+Tab move through it, Enter activates, Escape closes. Arrow-key navigation is deliberately absent, since that belongs to `role="menu"`, which this is not. The docs and the PR say so.
-- **Mobile ids.** Every id in the mobile copy carries the `-mobile` suffix: the group headings, the filter input and its `label for`, and the live region. An E2E test asserts that the ids are unique across the page.
+- **Mobile ids.** The mobile copy uses `plugin-nav-mobile-group-<name>` for group headings and `plugin-nav-filter-mobile` for the filter input and its `label for`; the live regions have no id. The dropdown uses `plugin-nav-group-<name>` and `plugin-nav-filter`, so no plugin name can collide. An E2E test and `TestPluginNavIdsAreUniqueAcrossPluginNames` assert that the ids are unique across the page.
 - **Caching.** HTML responses carry no `Cache-Control`; only static delivery sets one (`server/static_delivery.go`). A disabled plugin's pages therefore leave every next page load, and its URLs return 404 at once.
 - **Window between snapshot and handler.** A page can vanish between the nav snapshot and the handler run, during a disable. That request returns 404 inside the chrome. The vanish-after-snapshot test covers it.
 - **project-management** has no h1 of its own: pm.js renders none (grep). After its h2 is removed, the host h1 "Projects" is the only page heading.
@@ -461,14 +461,14 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
     - A Go template test renders the nav with a label and title of `"><img src=x onerror=alert(1)>'"` and asserts the raw markup is escaped.
     - An E2E test registers such a title in the test-pages fixture (`title = [["Quote' \"<b>"]]`) and asserts the page shows it as literal text and no dialog fires.
 - **Ids are safe.** Every generated id comes from the plugin *name*, which `validPluginName` (`^[a-z][a-z0-9_-]{0,49}$`, manager.go:105) restricts to id-safe characters. A label never goes into an id.
-- **Docs are not in the dropdown.** Generated documentation is reference material, not a destination a plugin lists. It appears in the strip and on the home, one click from any of the plugin's pages. "Listed in navigation" in criterion 1 means a plugin's listed pages and `mah.menu` links. The docs say so.
+- **Docs are not in the dropdown.** Generated documentation is reference material, not a destination a plugin lists. It appears in the strip and on the home, one click from any of the plugin's pages. "Listed in navigation" in criterion 1 means a plugin's listed pages and `mah.menu` links. A `mah.menu` link to `docs` is the one documentation entry the dropdown keeps (`MenuListed`), because the author listed it. The docs say so.
 - **A plugin with only context pages** has no dropdown section and no directory entry (unless it has docs). Its pages still resolve with the full header. The docs say so, and a Go row covers it.
 - **Menu-link entry becoming a page.** An entry merges by path. When a `mah.menu` link is registered first and `mah.page` registers the same path later (or the reverse), there is one entry. It keeps the **lower** of the two sequence numbers, and its label follows 2.5.
 - **`index` and `mah.menu`.** `mah.menu(label, "index")` lists the `index` page under that label, like any page. Its link points to `/plugins/<name>`. Without a registered `index` page, the menu link is a plain link to `/plugins/<name>/index`, which returns the 404 not-found page. That is the same rule as any menu link to a missing path. Both cases have Go rows.
 - **Menu paths cannot carry a query string.** `mah.menu` validates its path with `validPagePath`, which allows no `?`. A context page such as `item?id=1` is therefore linked from a page's own HTML, never from `mah.menu`. The docs and the example say so.
 - **Entry count.** There is no hard cap on pages per plugin. The filter (over 12 entries) and the panel's scrolling cover large lists. The benchmark sizes 20 plugins × 10 pages.
 - **Cost on JSON requests.** `pluginNavMenuContext` is computed only when the request will render HTML (`!http_utils.TemplateRequestWantsJSON(r)`). JSON responses discard it anyway. A Go test asserts that `AllPluginNav` is not called for an `Accept: application/json` request to `/notes`, using a counting test double.
-- **Allocations.** The benchmark runs with `-benchmem`. Bytes/op and allocs/op are reported in the PR next to ns/op. The bar stays 50µs/op.
+- **Allocations.** The benchmark runs with `-benchmem`. Bytes/op and allocs/op are reported in the PR next to ns/op. The target stays 50µs/op, measured rather than asserted.
 - **Index changing between snapshot and handler.** The provider decides once, from the snapshot, whether `/plugins/<name>` renders the `index` page or the generated home. If the snapshot says `index` and `HandlePage` then finds it gone, the request returns 404 under the same vanish rule. It never falls through to a mixed render.
 - **More E2E coverage.**
   - **auth project:** a confined guest with test-pages open loads a page. An admin then disables test-pages through the API. The guest's next load has no section, and the page URL returns 404.
@@ -512,6 +512,8 @@ Built as planned, with these differences found in review and fixed on the branch
 - **A `mah.menu` link to `docs`** is the Documentation entry (not a second one) and stays in the Plugins menu (`MenuListed`), so plugins that listed docs that way keep the link.
 - **Group heading ids** use `plugin-nav-group-<name>` and `plugin-nav-mobile-group-<name>`, so no plugin name collides with another or with the filter fields.
 - **A plugin with no home** answers `/plugins/<name>` with "has no home page", and its breadcrumb names it without a link.
+- **Derived titles trim segment ends**, so `_internal` reads "Internal", not " internal".
+- **An untitled `index` page** is the plugin's home, so the end-of-init notice no longer calls it unoffered.
 - **Filter field boundary** uses `--nav-text-muted` for 3:1 contrast (WCAG 1.4.11); axe does not check it, so an E2E test measures it.
 - **Docs** were audited sentence by sentence against the code twice; the Complete Example in `plugin-hooks.md` now decodes `meta`, which arrives as a JSON string.
 
