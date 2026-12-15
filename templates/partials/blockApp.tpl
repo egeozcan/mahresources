@@ -519,7 +519,9 @@
                                 <span>Also share this note publicly at a link: anyone with the link can use the app.</span>
                             </label>
 
-                            <p x-show="!selectedGrants.length && hasCodeToPublish" class="m-0" data-testid="app-publish-only">No grants are selected: this publishes the code and changes no data access.</p>
+                            <p x-show="!selectedGrants.length && hasCodeToPublish" class="m-0" data-testid="app-publish-only">No grants are selected: this publishes the code only.</p>
+                            <p x-show="offlineOnPublish.length > 0" class="m-0 border-l-4 border-amber-700 bg-amber-50 text-amber-950 p-2" data-testid="app-offline-on-publish"
+                               x-text="'Publishing takes ' + offlineOnPublish.map((g) => '\'' + g.label + '\'').join(', ') + ' offline for visitors until you approve ' + (offlineOnPublish.length === 1 ? 'it' : 'them') + ' again.'"></p>
                             <p x-show="approveBlockedBy" class="text-xs text-stone-700" x-text="approveBlockedBy"></p>
                             </div>
                         </div>

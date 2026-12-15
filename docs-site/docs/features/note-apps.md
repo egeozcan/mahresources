@@ -140,7 +140,7 @@ A person approves on the note page, in the Approve dialog, or through an MCP con
 
 Approving does three things in one transaction: it copies the draft to the **published** code, enables the named grants pinned to that exact code, and optionally shares the note.
 
-You can approve with no grants selected. That publishes the code and changes no data access.
+You can approve with no grants selected. That publishes the code and enables nothing. An enabled grant you leave unselected stays enabled but is approved only for the old code, so visitors lose it until you approve it again; the dialog names each such grant before you confirm.
 
 ### Draft and published
 

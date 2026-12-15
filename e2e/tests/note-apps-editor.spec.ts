@@ -155,7 +155,12 @@ test.describe('the code editor', () => {
     await dialog.getByRole('button', { name: 'Clear' }).click();
     await expect(approve).toHaveText('Publish code only');
     await expect(approve).toBeEnabled();
-    await expect(dialog.getByTestId('app-publish-only')).toHaveText('No grants are selected: this publishes the code and changes no data access.');
+    await expect(dialog.getByTestId('app-publish-only')).toHaveText('No grants are selected: this publishes the code only.');
+    // Publishing new code leaves every grant approved for the old code waiting, so the dialog names what goes offline.
+    await expect(dialog.getByTestId('app-offline-on-publish')).toHaveText("Publishing takes 'Party RSVPs' offline for visitors until you approve it again.");
+    await dialog.getByRole('checkbox', { name: 'Party RSVPs' }).check();
+    await expect(dialog.getByTestId('app-offline-on-publish')).toBeHidden();
+    await dialog.getByRole('button', { name: 'Clear' }).click();
     await press(approve);
     await expect(dialog).toBeHidden();
     const live = await viewOf(appServer, app);

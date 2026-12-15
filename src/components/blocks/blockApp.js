@@ -867,6 +867,17 @@ export function blockApp(blockSource, cfg) {
             return !!this.view && (!this.hasPublished || this.view.draftDiffersFromPublished);
         },
 
+        /**
+         * The enabled grants left unticked while new code is published: each stays
+         * enabled but is approved only for the old code, so visitors lose it until
+         * it is approved again.
+         */
+        get offlineOnPublish() {
+            const v = this.view;
+            if (!v || !this.hasPublished || !v.draftDiffersFromPublished) return [];
+            return v.grants.filter((g) => g.state === 'enabled' && g.approvedForPublished && !this.approve.selected[g.name]);
+        },
+
         get approveConfirmLabel() {
             return this.selectedGrants.length ? 'Approve' : 'Publish code only';
         },
