@@ -104,7 +104,7 @@ Usage: Enable the plugin, then add a "Counter" block in the note block editor.
 
 ## example-plugin
 
-Reference implementation demonstrating the plugin API: injections, hooks, pages, menus, settings, and the database/HTTP/KV APIs. Most API calls are commented out to serve as copy-paste examples.
+Reference implementation demonstrating the plugin API: injections, hooks, listed and context pages, settings, and the database/HTTP/KV APIs. Most API calls are commented out to serve as copy-paste examples.
 
 | Feature | Description |
 |---------|-------------|
