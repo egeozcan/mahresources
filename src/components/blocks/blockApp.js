@@ -944,14 +944,22 @@ export function blockApp(blockSource, cfg) {
         async rereview(message) {
             const a = this.approve;
             const prev = a.selected;
+            const prevPicks = a.picks;
             await this.reload(false, true);
             if (this.loadError) {
                 a.error = this.loadError;
                 return;
             }
+            // A tick carries over only for a grant that is the same row at the same
+            // version the owner reviewed: a grant that was replaced or edited behind
+            // the dialog needs a fresh tick after its new summary is read. A grant the
+            // new code does not need approving again (already live for it) is cleared too.
+            const codeChanges = this.hasPublished && this.view.draftDiffersFromPublished;
             const selected = {};
             for (const g of this.view.grants) {
-                selected[g.name] = !!prev[g.name] && !(g.state === 'enabled' && g.approvedForPublished);
+                const pick = prevPicks[g.name];
+                const unchanged = !!pick && pick.id === g.id && pick.version === g.version;
+                selected[g.name] = !!prev[g.name] && unchanged && !(g.state === 'enabled' && g.approvedForPublished && !codeChanges);
             }
             a.selected = selected;
             a.ack = false;

@@ -211,6 +211,70 @@ test.describe('the code editor', () => {
     expect(JSON.parse(sent[0]).contentHash).not.toBe(live.draftContentHash);
   });
 
+  test('after a 409 only the grants that did not change stay ticked; a changed one needs a fresh tick', async ({ page, appServer }) => {
+    const app = await plainApp(appServer);
+    const second = await createEntriesGroup(appServer, 'Second entries');
+    const both = [
+      ...JSON.parse(grantsJSON(app.groupId)),
+      { ...JSON.parse(grantsJSON(second.ID))[0], name: 'extras', label: 'Extra RSVPs' },
+    ];
+    const put = await appServer.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: both } });
+    expect(put.ok(), await put.text()).toBe(true);
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const en = await appServer.request.post('/v1/note/app/grant/enable', {
+      data: { blockId: app.blockId, contentHash: view.draftContentHash, grants: view.grants.map((g: any) => ({ id: g.id, version: g.version })), share: true },
+    });
+    expect(en.ok(), await en.text()).toBe(true);
+    const put2 = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: '<h2>Two grants v2</h2>' } });
+    expect(put2.ok(), await put2.text()).toBe(true);
+
+    await openNote(page, app);
+    await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    await press(dialog.getByTestId('app-approve-continue'));
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: 'Extra RSVPs' })).toBeChecked();
+
+    // One grant is narrowed behind the open dialog: its version moves, the other's does not.
+    const now = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const edited = now.grants.map((g: any) => ({ name: g.name, kind: g.kind, label: g.label, config: g.name === 'rsvps' ? { ...g.config, maxEntries: 100 } : g.config }));
+    const put3 = await appServer.request.put('/v1/note/app/grants', {
+      data: { blockId: app.blockId, expectedVersions: Object.fromEntries(now.grants.map((g: any) => [g.name, g.version])), grants: edited },
+    });
+    expect(put3.ok(), await put3.text()).toBe(true);
+
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await press(dialog.getByTestId('app-approve-continue'));
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
+    await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).not.toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: 'Extra RSVPs' })).toBeChecked();
+  });
+
+  test('a pending grant edited behind the dialog is unticked after the 409, so it is never approved unread', async ({ page, appServer }) => {
+    const app = await plainApp(appServer);
+    const put = await appServer.request.put('/v1/note/app/grants', { data: { blockId: app.blockId, expectedVersions: {}, grants: JSON.parse(grantsJSON(app.groupId)) } });
+    expect(put.ok(), await put.text()).toBe(true);
+    await page.goto(`/note?id=${app.noteId}&appApprove=${app.blockId}`);
+    const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
+    const box = dialog.getByRole('checkbox', { name: 'Party RSVPs' });
+    await expect(box).toBeChecked();
+
+    const now = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const wider = now.grants.map((g: any) => ({ name: g.name, kind: g.kind, label: g.label, config: { ...g.config, maxEntries: 900 } }));
+    const put2 = await appServer.request.put('/v1/note/app/grants', {
+      data: { blockId: app.blockId, expectedVersions: { rsvps: now.grants[0].version }, grants: wider },
+    });
+    expect(put2.ok(), await put2.text()).toBe(true);
+
+    await press(dialog.getByTestId('app-approve-confirm'));
+    await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await expect(box).not.toBeChecked();
+    await expect(dialog.getByTestId('app-approve-confirm')).toHaveText('Publish code only');
+    expect((await viewOf(appServer, app)).grants[0].state).toBe('pending');
+  });
+
   test('a truncated diff must be expanded before Approve is enabled', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     const lines = Array.from({ length: 1700 }, (_, i) => `<p>Line ${i}</p>`).join('\n');
