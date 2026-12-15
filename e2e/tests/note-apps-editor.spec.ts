@@ -176,6 +176,8 @@ test.describe('the code editor', () => {
     const dialog = page.getByRole('dialog', { name: 'Approve Notes app' });
     await expect(dialog.locator('[data-diff-type="add"]')).toContainText('Reviewed v2');
     await press(dialog.getByTestId('app-approve-continue'));
+    // Continue moves focus to the step heading a tick later; wait for it, or it lands after the next focus.
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
 
     // The draft changes behind the open dialog.
     const put3 = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: v3 } });
@@ -193,6 +195,7 @@ test.describe('the code editor', () => {
 
     // Approving from the re-opened review sends the hash of what was just shown.
     await press(dialog.getByTestId('app-approve-continue'));
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(dialog).toBeHidden();
     const live = await viewOf(appServer, app);
@@ -214,13 +217,17 @@ test.describe('the code editor', () => {
     const note = dialog.getByTestId('app-diff-truncated');
     await expect(note).toContainText('more lines are not shown');
     await expect(note).not.toContainText('sections');
+    const heading = dialog.getByRole('heading', { name: 'Approve Notes app' });
     await press(dialog.getByTestId('app-approve-continue'));
+    await expect(heading).toBeFocused();
     const approve = dialog.getByTestId('app-approve-confirm');
     await expect(approve).toBeDisabled();
     await expect(dialog).toContainText('Show the whole diff before approving.');
     await press(dialog.getByTestId('app-approve-back'));
+    await expect(heading).toBeFocused();
     await press(dialog.getByRole('button', { name: 'Show the whole diff' }));
     await expect(dialog.getByTestId('app-diff-truncated')).toBeHidden();
+    await expect(dialog.getByRole('region', { name: 'Code changes' })).toBeFocused();
     await expect(dialog.locator('[data-diff-type="add"]').last()).toContainText('Line 1699');
     await press(dialog.getByTestId('app-approve-continue'));
     await expect(approve).toBeEnabled();
