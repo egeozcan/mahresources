@@ -696,10 +696,13 @@ test.describe('Filter', () => {
     await expect(live).toHaveText('1 page shown');
 
     await input.fill('alpha');
-    await expect(live).toHaveText('1 page shown');
+    // The live text was already "1 page shown" for the previous query, so it
+    // proves nothing here: wait for the filtered list itself before tabbing.
+    await expect(panel.getByRole('group', { name: 'Project Management' })).toBeHidden();
+    await expect(panel.getByRole('link', { name: 'Alpha', exact: true })).toBeVisible();
     await input.focus();
     await page.keyboard.press('Tab');
-    await expect(page.locator(':focus')).toHaveText('Alpha');
+    await expect(panel.getByRole('link', { name: 'Alpha', exact: true })).toBeFocused();
 
     await input.focus();
     await page.keyboard.press('Escape');
