@@ -13,6 +13,7 @@
     {% block head %}{% endblock %}
 </head>
 <body class="bg-stone-50 min-h-screen">
+    <a href="#content" class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:text-stone-900 focus:ring-2 focus:ring-amber-700 focus:outline-hidden">Skip to content</a>
     <div class="max-w-4xl mx-auto py-8 px-4">
         {% block content %}{% endblock %}
     </div>
@@ -23,7 +24,8 @@
             <button onclick="window.sharedLightbox.close()" class="absolute top-4 right-4 text-white text-4xl hover:text-stone-300 z-10" aria-label="Close">&times;</button>
             <button onclick="window.sharedLightbox.prev()" class="absolute left-4 top-1/2 -translate-y-1/2 text-white text-5xl hover:text-stone-300 p-4 z-10" aria-label="Previous">&lsaquo;</button>
             <button onclick="window.sharedLightbox.next()" class="absolute right-4 top-1/2 -translate-y-1/2 text-white text-5xl hover:text-stone-300 p-4 z-10" aria-label="Next">&rsaquo;</button>
-            <img id="lightbox-img" class="max-h-[90vh] max-w-[90vw] object-contain" src="" alt="Gallery image">
+            {# No src until the lightbox opens: an empty src makes the browser re-request the page. #}
+            <img id="lightbox-img" class="max-h-[90vh] max-w-[90vw] object-contain" alt="Gallery image">
         </div>
         <div id="lightbox-counter" class="absolute bottom-4 left-1/2 -translate-x-1/2 text-white text-sm z-10"></div>
     </div>
@@ -89,7 +91,8 @@
         document.addEventListener('keydown', function(e) {
             var lightbox = document.getElementById('shared-lightbox');
             if (lightbox.classList.contains('hidden')) return;
-            if (e.key === 'Escape') window.sharedLightbox.close();
+            // preventDefault marks the Escape as handled, so an app's toast (public/noteAppHost.js) leaves it alone.
+            if (e.key === 'Escape') { e.preventDefault(); window.sharedLightbox.close(); }
             if (e.key === 'ArrowRight') window.sharedLightbox.next();
             if (e.key === 'ArrowLeft') window.sharedLightbox.prev();
         });

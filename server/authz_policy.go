@@ -90,6 +90,16 @@ func requiredCapability(method, rawPath string) capability {
 	case path == "/mcp":
 		return capRead
 
+	// Note apps' owner routes: reads need capRead and everything else capWrite,
+	// the level of sharing a note. capRead alone is not enough for the GETs (the
+	// entries view shows private fields, the frame carries draft code), so the
+	// application layer's RequireNoteEditable carries the weight there.
+	case isNoteAppOwnerPath(path):
+		if safe {
+			return capRead
+		}
+		return capWrite
+
 	// System administration — restricted for reads and writes alike.
 	case isSystemPath(path):
 		return capSystem
@@ -378,4 +388,10 @@ func denyAccess(appCtx *application_context.MahresourcesContext, w http.Response
 		return
 	}
 	renderForbiddenPage(appCtx, w, r, "Your role does not have permission to view this page.")
+}
+
+// isNoteAppOwnerPath reports the note apps' owner routes: /v1/note/app, every
+// route under it, and the share-token rotation.
+func isNoteAppOwnerPath(path string) bool {
+	return path == "/v1/note/app" || strings.HasPrefix(path, "/v1/note/app/") || path == "/v1/note/share/rotate"
 }

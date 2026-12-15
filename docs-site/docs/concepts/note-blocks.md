@@ -32,7 +32,7 @@ This separation means users can interact with blocks (checking items, sorting ta
 
 ## Block Types
 
-Eight built-in block types ship with Mahresources. Plugins can register additional types using `mah.block_type()` -- these appear with the prefix `plugin:<plugin-name>:<type>`.
+Ten built-in block types ship with Mahresources. Plugins can register additional types using `mah.block_type()` -- these appear with the prefix `plugin:<plugin-name>:<type>`.
 
 ### Text
 
@@ -194,6 +194,14 @@ Calendar view from iCal sources (URL or stored Resource) with optional custom ev
 - Every calendar needs a non-empty `id`, and `color`, when given, must match `#rgb` or `#rrggbb`.
 - A `url` source must use `http` or `https`, checked when the block is saved and again when it is fetched.
 - A URL resolving to a loopback, link-local, RFC1918 or CGNAT address is denied unless the operator listed it in `-allow-private-fetch`.
+
+### App
+
+A web page (HTML, CSS and JavaScript) that runs in a sandboxed frame on the note page and, once approved, for visitors of the note's share link. Its data access is declared as grants stored apart from the block. See [Note Apps](../features/note-apps.md).
+
+**Content:** `{"title": "RSVP", "html": "<form>...</form>", "lang": "en"}`. `title` is at most 120 characters, `html` is a body fragment of at most 512 KiB, and `lang` is a language tag (default `en`). Keys are matched exactly.
+
+**State:** An empty object `{}`. A non-empty state is refused with "app blocks have no state".
 
 ## Position Ordering
 

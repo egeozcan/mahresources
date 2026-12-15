@@ -37,7 +37,7 @@
 {% elif block.Type == "gallery" %}
     <div class="grid grid-cols-2 md:grid-cols-3 gap-4 shared-gallery" data-gallery-id="{{ block.ID }}">
         {% for resourceId in block.Content.resourceIds %}
-        <a href="/s/{{ shareToken }}/resource/{{ resourceHashMap|lookup:resourceId }}"
+        <a href="/s/{{ shareToken }}/resource/{{ resourceHashMap|lookup:resourceId }}" data-share-item="resource:{{ resourceId|integer }}"
            class="block aspect-square bg-stone-100 rounded-lg overflow-hidden cursor-pointer hover:opacity-90 transition-opacity gallery-item">
             <img
                 src="/s/{{ shareToken }}/resource/{{ resourceHashMap|lookup:resourceId }}"
@@ -140,6 +140,8 @@
         {% endfor %}
     </div>
     {% endif %}
+{% elif block.Type == "app" %}
+    {% include "/partials/blocks/sharedApp.tpl" %}
 {% elif block.Type == "calendar" %}
     {# Calendar block - read-only view with month/agenda toggle #}
     <div x-data="sharedCalendar({{ block.ID }}, {{ block.Content|json }}, {{ block.State|json }}, '{{ shareToken }}')" x-init="init()">

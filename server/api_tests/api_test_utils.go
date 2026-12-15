@@ -180,10 +180,15 @@ func setupTestEnvOn(t *testing.T, db *gorm.DB, mutate func(*application_context.
 		&models.JobImportCommandFact{},
 		&models.PluginCommandImportCommandFact{}, &models.PluginCommandImportCommandFactGroup{},
 		&models.JobOutput{}, &models.JobReplayEnvelope{}, &models.JobClaim{},
+		// Note apps: none readable by saved SQL.
+		&models.NoteAppGrant{}, &models.NoteAppPublished{}, &models.NoteAppControl{}, &models.NoteAppHealth{}, &models.NoteAppCheck{}, &models.AppEntry{},
 		&models.JobCapacityLease{}, &models.JobCommandRequest{}, &models.JobWriterEpoch{}, &models.JobRuntimeFence{},
 	)
 	if err != nil {
 		t.Fatalf("Failed to migrate database: %v", err)
+	}
+	if err := models.EnsureNoteAppIndexes(db); err != nil {
+		t.Fatalf("Failed to create note app indexes: %v", err)
 	}
 	if err := models.EnsureJobWriterEpoch(db); err != nil {
 		t.Fatalf("Failed to initialize Job writer epoch: %v", err)

@@ -428,7 +428,7 @@ Bound the size of request bodies the server accepts:
 | `-max-user-tokens` | `MAX_USER_TOKENS` | `100` | Maximum API tokens a single user may hold; `0` disables the cap |
 
 :::tip Harden JSON limits under `-auth`
-`-max-json-body` defaults to `0` (unlimited) to preserve the historical unbounded behaviour. When `-auth` is enabled, any authenticated user can POST JSON, so setting an explicit limit is recommended. The limit keys on `Content-Type`, so multipart uploads (bounded by `-max-upload-size`) are unaffected. The login endpoints are always capped at a fixed 64 KiB, whatever this is set to.
+`-max-json-body` defaults to `0` (unlimited) to preserve the historical unbounded behaviour. When `-auth` is enabled, any authenticated user can POST JSON, so setting an explicit limit is recommended. The limit keys on `Content-Type`, so multipart uploads (bounded by `-max-upload-size`) are unaffected. The login endpoints are always capped at a fixed 64 KiB, whatever this is set to. A few routes carry their own, lower or higher cap (the note app owner routes: 4 MiB to create an app or save its content, 256 KiB for grants, 64 KiB for calls, 16 KiB for approvals). Those caps never lift this limit: a request has to fit both, so saving a large app while `-max-json-body` is smaller is refused with the 413 for this limit.
 :::
 
 ## Background Jobs and Exports
@@ -528,6 +528,7 @@ Serve the [Model Context Protocol](../features/mcp-server.md) at `/mcp` for AI a
 |------|--------------|---------|-------------|
 | `-mcp` | `MCP_ENABLED=1` | `false` | Serve the MCP endpoint at `/mcp`. With authentication enabled it requires an API token |
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Comma-separated browser origins `/mcp` accepts. Empty refuses every browser request |
+| `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make approving a [note app](../features/note-apps.md) browser-only: an MCP confirmation can no longer enable grants or resume an app. Requires `-auth`; the server refuses to start without it. Runtime-editable |
 
 ## Log Cleanup
 
@@ -713,6 +714,7 @@ Each plugin lives in a subdirectory of the plugin path and must contain a `plugi
 | `-docs-links-disabled` | `DOCS_LINKS_DISABLED=1` | `false` | Hide contextual documentation links |
 | `-mcp` | `MCP_ENABLED=1` | `false` | Serve the MCP endpoint at `/mcp` |
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Browser origins `/mcp` accepts |
+| `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make note app approval browser-only (needs `-auth`) |
 | `-cleanup-logs-days` | `CLEANUP_LOGS_DAYS` | `0` (disabled) | Delete old logs on startup |
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Plugin directory |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable plugin system |

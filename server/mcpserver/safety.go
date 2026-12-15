@@ -89,6 +89,10 @@ var excluded = map[string]string{
 	"browseEntities":           "browser entity-picker widget",
 	"resolvePickerEntities":    "browser entity-picker widget",
 
+	// Note apps' owner surface: a document, and a browser-only check.
+	"noteAppFrame":       "returns the sandboxed app document for the owner's preview",
+	"recordNoteAppCheck": "the browser's accessibility result; it must not be sendable by the agent whose draft it judges",
+
 	// Legacy aliases of the canonical /v1/jobs routes.
 	"submitDownload":   "legacy alias of jobsSubmitDownload",
 	"cancelDownload":   "legacy alias of jobsCancel",
@@ -152,6 +156,14 @@ var destructive = map[string]bool{
 	"deleteBlockPost": true,
 	"shareNote":       true,
 	"unshareNote":     true,
+	// rotateNoteShare issues a new public link for the note. Like shareNote,
+	// the token is something the person is meant to hand out, not a credential
+	// for this account, so it is destructive (the old link dies) and not excluded.
+	"rotateNoteShare": true,
+	// Enabling grants and resuming a paused app expose data to visitors, so each
+	// needs a person: the confirmation, and the handler's human gate.
+	"enableNoteAppGrants": true,
+	"resumeNoteApp":       true,
 
 	// Resources
 	"deleteResource":             true,
@@ -220,6 +232,8 @@ var destructive = map[string]bool{
 // confirmation. It is explicit, rather than "everything else", so that a new
 // route has to be classified before it is reachable (see the drift test).
 var mutating = map[string]bool{
+	"createNoteApp": true, "updateNoteAppContent": true, "putNoteAppGrants": true,
+	"disableNoteAppGrants": true, "pauseNoteApp": true, "noteAppCall": true,
 	"createSavedSearch": true, "updateSavedSearch": true,
 	"setOwnSetting": true, "deleteOwnSetting": true,
 	"recomputeSimilarities": true, "retryFailedHashes": true,
@@ -336,4 +350,24 @@ func ClassifiedOperationIDs() []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// humanGated lists the destructive operations whose confirmed dispatch carries
+// auth.WithHumanConfirmation, so their handlers can tell a call a person
+// approved from any other bearer request. It is deliberately not every
+// destructive operation: an operation joins it only when its handler checks
+// auth.HumanConfirmed. Options.HumanGated extends it for tests.
+var humanGated = map[string]bool{
+	"enableNoteAppGrants": true,
+	"resumeNoteApp":       true,
+	// Sharing a note, or taking its share link over, turns on the app grants a
+	// person approved earlier. Its handler checks the flag only for a note
+	// that holds such a grant, and so does the strict-mode refusal.
+	"shareNote":       true,
+	"rotateNoteShare": true,
+}
+
+// humanGated reports whether op's confirmed dispatch carries the flag.
+func (h *Handler) humanGated(operationID string) bool {
+	return humanGated[operationID] || h.opts.HumanGated[operationID]
 }

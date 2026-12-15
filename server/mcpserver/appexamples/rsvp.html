@@ -1,0 +1,77 @@
+<p>You can change your answer from this browser.</p>
+<form id="rsvp" aria-label="RSVP" novalidate>
+  <p><label for="name">Your name</label><br>
+  <input id="name" autocomplete="name" aria-describedby="name-error"></p>
+  <p id="name-error"></p>
+  <p><label for="email">Email (only the host sees it)</label><br>
+  <input id="email" type="email" autocomplete="email" aria-describedby="email-error"></p>
+  <p id="email-error"></p>
+  <p><label for="going">Are you coming?</label><br>
+  <select id="going">
+    <option value="yes">Yes</option>
+    <option value="no">No</option>
+    <option value="maybe">Maybe</option>
+  </select></p>
+  <p><label for="guests">How many guests are you bringing?</label><br>
+  <input id="guests" type="number" min="0" max="10" value="0"></p>
+  <button type="submit">Send RSVP</button>
+</form>
+<div id="status" role="status" tabindex="-1"></div>
+<h3>Your answers from this browser</h3>
+<ul id="answers"></ul>
+<script>
+(function () {
+  var form = document.getElementById('rsvp');
+  var status = document.getElementById('status');
+  var answers = document.getElementById('answers');
+  var errors = { name: document.getElementById('name-error'), email: document.getElementById('email-error') };
+
+  function say(message) {
+    status.textContent = message;
+    status.focus();
+  }
+
+  function showAnswers(entries) {
+    answers.textContent = '';
+    entries.forEach(function (entry) {
+      var item = document.createElement('li');
+      item.textContent = entry.fields.name + ': ' + entry.fields.going;
+      answers.appendChild(item);
+    });
+  }
+
+  function refresh() {
+    return mah.list('rsvps', { quiet: true }).then(function (result) {
+      showAnswers(result.entries);
+    }).catch(function () {});
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    errors.name.textContent = '';
+    errors.email.textContent = '';
+    var data = {
+      name: document.getElementById('name').value,
+      going: document.getElementById('going').value,
+      guests: Number(document.getElementById('guests').value)
+    };
+    var email = document.getElementById('email').value;
+    if (email) { data.email = email; }
+    mah.create('rsvps', data, { quiet: true }).then(function () {
+      form.reset();
+      say('Thanks, ' + data.name + '. Your RSVP is saved.');
+      return refresh();
+    }).catch(function (err) {
+      var fields = err.fieldErrors || {};
+      Object.keys(errors).forEach(function (key) {
+        if (fields[key]) { errors[key].textContent = fields[key]; }
+      });
+      say(err.message);
+      var first = Object.keys(fields)[0];
+      if (first && document.getElementById(first)) { document.getElementById(first).focus(); }
+    });
+  });
+
+  refresh();
+})();
+</script>

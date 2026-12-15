@@ -498,6 +498,7 @@ Built-in block types:
 | `table` | Data table (manual data or query-based) |
 | `calendar` | Calendar view driven by ICS URLs, resources, and custom events |
 | `spreadsheet` | A workbook of one or more sheets whose cells hold values or formulas |
+| `app` | A sandboxed web page with owner-approved data grants ([Note Apps](../features/note-apps.md)) |
 
 Plugins can register additional block types with the prefix `plugin:<plugin-name>:<type>`.
 

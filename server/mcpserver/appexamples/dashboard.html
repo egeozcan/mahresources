@@ -1,0 +1,83 @@
+<form id="search" role="search" aria-label="Search tasks" novalidate>
+  <p><label for="q">Search open tasks</label><br>
+  <input id="q" type="search" autocomplete="off"></p>
+  <button type="submit">Search</button>
+</form>
+<p id="summary" role="status" tabindex="-1">Loading tasks.</p>
+<svg id="chart" role="img" aria-label="Open tasks by priority" viewBox="0 0 300 80"></svg>
+<table>
+  <caption>Open tasks</caption>
+  <thead>
+    <tr><th scope="col">Task</th><th scope="col">Priority</th><th scope="col">Created</th></tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+(function () {
+  var form = document.getElementById('search');
+  var summary = document.getElementById('summary');
+  var rows = document.getElementById('rows');
+  var chart = document.getElementById('chart');
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  function cell(text) {
+    var td = document.createElement('td');
+    td.textContent = text;
+    return td;
+  }
+
+  function drawChart(counts) {
+    chart.textContent = '';
+    var levels = Object.keys(counts);
+    var max = 1;
+    levels.forEach(function (level) { max = Math.max(max, counts[level]); });
+    levels.forEach(function (level, i) {
+      var height = Math.round(50 * counts[level] / max);
+      var bar = document.createElementNS(SVG, 'rect');
+      bar.setAttribute('x', String(10 + i * 70));
+      bar.setAttribute('y', String(60 - height));
+      bar.setAttribute('width', '50');
+      bar.setAttribute('height', String(height));
+      bar.setAttribute('fill', '#92400e');
+      chart.appendChild(bar);
+      var label = document.createElementNS(SVG, 'text');
+      label.setAttribute('x', String(10 + i * 70));
+      label.setAttribute('y', '75');
+      label.setAttribute('font-size', '10');
+      label.setAttribute('fill', '#1c1917');
+      label.textContent = level + ' ' + counts[level];
+      chart.appendChild(label);
+    });
+  }
+
+  function show(result) {
+    rows.textContent = '';
+    var counts = {};
+    result.rows.forEach(function (row) {
+      var priority = row['meta.priority'] || 'none';
+      counts[priority] = (counts[priority] || 0) + 1;
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(row.name));
+      tr.appendChild(cell(priority));
+      tr.appendChild(cell(row.created.slice(0, 10)));
+      rows.appendChild(tr);
+    });
+    drawChart(counts);
+    var more = result.hasMore ? ' (more are not shown)' : '';
+    summary.textContent = result.rows.length + ' open ' + (result.rows.length === 1 ? 'task' : 'tasks') + more + '.';
+  }
+
+  function load(q) {
+    return mah.query('open_tasks', { q: q }, { quiet: true }).then(show).catch(function (err) {
+      summary.textContent = err.message;
+    });
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    load(document.getElementById('q').value);
+  });
+
+  load('');
+})();
+</script>

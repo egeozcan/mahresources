@@ -50,6 +50,7 @@
                 const data = await response.json();
                 this.shareToken = data.shareToken;
                 this.shared = true;
+                window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token: this.shareToken, from: 'sidebar' } }));
                 if (this.shareUrlConfigured) {
                     await updateClipboard(this.getShareUrl());
                 }
@@ -70,6 +71,7 @@
                 if (!response.ok) throw new Error('Failed to unshare');
                 this.shareToken = '';
                 this.shared = false;
+                window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token: '', from: 'sidebar' } }));
             } catch (e) {
                 this.error = e.message;
             } finally {
@@ -88,7 +90,8 @@
             }
             await updateClipboard(this.getShareUrl());
         }
-    }">
+    }" @note-share-changed.window="shareToken = $event.detail.token || ''; shared = !!shareToken">
+        {# The note app panel (blockApp.js) rotates, stops and starts sharing too, and says so with this event; this control says so the same way, so the panel reloads. #}
         {% if shareEnabled %}
         <template x-if="!shared">
             <button
@@ -140,6 +143,7 @@
                         type="text"
                         :value="getShareUrl()"
                         readonly
+                        aria-label="Share URL"
                         class="flex-1 text-xs px-2 py-1 border border-stone-300 rounded-l-md bg-stone-50 text-stone-700 min-w-0"
                     >
                     <button

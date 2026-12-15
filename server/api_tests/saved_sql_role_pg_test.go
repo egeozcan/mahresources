@@ -94,6 +94,13 @@ var pgSensitiveQueries = []string{
 	"SELECT * FROM log_entries",
 	"SELECT * FROM plugin_kvs",
 	"SELECT * FROM jobs",
+	// Note apps: grants, published code, visitor cookie hashes.
+	"SELECT * FROM note_app_grants",
+	"SELECT * FROM note_app_published",
+	"SELECT * FROM note_app_controls",
+	"SELECT * FROM note_app_health",
+	"SELECT * FROM note_app_checks",
+	"SELECT * FROM app_entries",
 	// USING and NATURAL join columns, which SQLite's authorizer does not see;
 	// Postgres checks the privilege on every column a join reads.
 	"SELECT password_hash FROM (SELECT NULL::text AS password_hash WHERE false) s FULL JOIN users USING (password_hash)",

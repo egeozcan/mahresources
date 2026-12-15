@@ -35,6 +35,14 @@ What remains private:
 - Calendar feed URLs and resource IDs. A calendar block's subscription address is never sent to visitors
 - Other notes and resources
 
+## Apps on Shared Notes
+
+A note with an `app` block shares only its apps: the page shows the note name and the apps, and no description, other block or attached file. Apps collect entries or show data through grants that a person approves. See [Note Apps](./note-apps.md).
+
+Deleting the last app block of a shared note also stops sharing the note, so the existing link never starts showing the description and other blocks. The delete prompt (and the MCP confirmation) says so first. Share the note again if you want it public without the app.
+
+With sign-in on, sharing such a note turns on the app grants a person already approved, so it needs a person as well: the note page's Share button, or an MCP confirmation. A bearer token calling `POST /v1/note/share` on a note that holds an enabled app grant gets 403 and the note page's address, and so does a bearer token rotating the link in a way that takes over the share. A note with no enabled grant is shared as before.
+
 ## Enabling Note Sharing
 
 Note sharing requires configuring the share server. See [Public Sharing Deployment](../deployment/public-sharing.md) for detailed setup instructions.

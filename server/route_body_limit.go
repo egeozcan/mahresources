@@ -25,6 +25,19 @@ const (
 	// mr client sends json.Marshal output, which writes each <, > and & as six
 	// bytes, so a valid workbook can be six times larger on the wire.
 	noteBlockBodyLimit = 8 << 20
+	// noteAppBodyLimit covers /v1/note/app (create) and /v1/note/app/content: an
+	// app's html is capped at 512 KiB, and json.Marshal writes <, > and & as six
+	// bytes each, so a valid app can be several times larger on the wire.
+	noteAppBodyLimit = 4 << 20
+	// noteAppGrantsBodyLimit covers /v1/note/app/grants: at most a few dozen
+	// grants of a few KiB each.
+	noteAppGrantsBodyLimit = 256 << 10
+	// noteAppCallBodyLimit covers /v1/note/app/call, the same cap as the share
+	// server's call route.
+	noteAppCallBodyLimit = 64 << 10
+	// noteAppSmallBodyLimit covers the owner routes whose body is a few ids or
+	// names: grant/enable, grant/disable, pause, resume, check and share/rotate.
+	noteAppSmallBodyLimit = 16 << 10
 )
 
 // routeBodyLimit is the byte limit for a request path, or 0 for none.
@@ -39,6 +52,16 @@ func routeBodyLimit(path string) int64 {
 		return resourceMergeBodyLimit
 	case path == "/v1/note/block":
 		return noteBlockBodyLimit
+	case path == "/v1/note/app" || path == "/v1/note/app/content":
+		return noteAppBodyLimit
+	case path == "/v1/note/app/grants":
+		return noteAppGrantsBodyLimit
+	case path == "/v1/note/app/call":
+		return noteAppCallBodyLimit
+	case path == "/v1/note/app/grant/enable", path == "/v1/note/app/grant/disable",
+		path == "/v1/note/app/pause", path == "/v1/note/app/resume",
+		path == "/v1/note/app/check", path == "/v1/note/share/rotate":
+		return noteAppSmallBodyLimit
 	}
 	return 0
 }

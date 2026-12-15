@@ -348,3 +348,28 @@ func sorted(set map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestNoteAppLintStaysBelowItsConsumers keeps noteapplint a leaf. Both
+// application_context (CreateBlock, UpdateBlockContent) and server/mcpserver
+// call it, so it may import nothing of this module but constants/: not
+// application_context, server, models or contracts.
+func TestNoteAppLintStaysBelowItsConsumers(t *testing.T) {
+	// A leaf with no intra-module imports has no entry in pkgImports, so the
+	// package's existence is asserted separately: a rename must not turn this
+	// guard into a vacuous pass.
+	if _, err := os.Stat(filepath.Join(moduleRoot(t), "noteapplint")); err != nil {
+		t.Fatalf("noteapplint/ is missing; update this guard if it moved: %v", err)
+	}
+	for dir, imports := range pkgImports(t) {
+		if !under(dir, "noteapplint") {
+			continue
+		}
+		for _, imp := range sorted(imports) {
+			if imp != modulePath+"/constants" {
+				t.Errorf("%s imports %s\n"+
+					"\tnoteapplint/ sits below application_context/ and server/mcpserver, which\n"+
+					"\tboth call it. It may import only constants/ from this module.", dir, imp)
+			}
+		}
+	}
+}

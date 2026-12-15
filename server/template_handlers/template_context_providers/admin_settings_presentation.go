@@ -75,6 +75,7 @@ var takesEffectSentences = map[string]string{
 	"next hash comparison":                       "Next time similar images are looked up.",
 	"next backfill cycle":                        "On the backfill's next round.",
 	"next pin":                                   "The next time someone pins a job.",
+	"next note app approval":                     "On the next note app approval.",
 }
 
 // settingPresentations is in display order: by section, then row order.
@@ -110,6 +111,7 @@ var settingPresentations = []settingPresentation{
 
 	{Key: "share_public_url", Section: "links", SummaryText: "The public address used in shared-note links, such as https://share.example.com.", EmptyMeans: "links show only the /s/<token> path", BootFlag: "-share-public-url", EnvVar: "SHARE_PUBLIC_URL", Timing: "next share link render", Keywords: "share link public domain"},
 	{Key: "docs_site_base_url", Section: "links", SummaryText: "Where the in-app documentation links point.", BootFlag: "-docs-site-base-url", EnvVar: "DOCS_SITE_BASE_URL", Timing: "next page render", Keywords: "help documentation"},
+	{Key: "note_apps_browser_approval", Section: "links", SummaryText: "Makes note app approvals browser-only: an agent can propose, but a person must click Approve on the note page.", Format: "flag", FlagLabel: "Approve note apps in the browser only", BootFlag: "-note-apps-browser-approval", EnvVar: "NOTE_APPS_BROWSER_APPROVAL", Timing: "next note app approval", Keywords: "share shared note app agent mcp approve approval human browser confirm"},
 	{Key: "docs_links_disabled", Section: "links", SummaryText: "Hides the links to the documentation site throughout the app.", Format: "flag", FlagLabel: "Hide documentation links", BootFlag: "-docs-links-disabled", EnvVar: "DOCS_LINKS_DISABLED", Timing: "next page render", Keywords: "help documentation"},
 }
 

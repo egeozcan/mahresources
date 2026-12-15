@@ -110,7 +110,7 @@ func (c *caller) run(ctx context.Context, req *mcp.CallToolRequest, toolName str
 
 // runOp is run that also reports whether the operation was dispatched. A
 // confirmation request, a refusal and a declined confirmation report false.
-func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName string, op *Operation, args map[string]any) (*mcp.CallToolResult, bool) {
+func (c *caller) runOp(ctx context.Context, req *mcp.CallToolRequest, toolName string, op *Operation, args map[string]any) (*mcp.CallToolResult, bool) {
 	if op.Safety == Excluded {
 		return toolError(fmt.Sprintf("%s is not available over MCP", op.ID)), false
 	}
@@ -124,7 +124,13 @@ func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName str
 		return toolError(err.Error()), false
 	}
 	if effectiveSafety(op, args) != Destructive {
-		return c.execute(op, args), true
+		return c.execute(c.r, op, args), true
+	}
+
+	// Strict mode refuses a human-gated operation whatever the person answers, so
+	// nobody is asked to confirm something that will be refused.
+	if c.h.humanGated(op.ID) && c.h.opts.BrowserApprovalOnly != nil && c.h.opts.BrowserApprovalOnly() && c.gateBinds(op, args) {
+		return toolError(c.browserOnlyRefusal(op, args)), false
 	}
 
 	if err := refuseUnpinnedSelection(op, args); err != nil {
@@ -161,10 +167,31 @@ func (c *caller) runOp(_ context.Context, req *mcp.CallToolRequest, toolName str
 		if err := c.h.confirmer.redeem(req.Params.RequestState, want); err != nil {
 			return toolError(err.Error()), false
 		}
-		return c.execute(op, args), true
+		// The confirmation just redeemed covers exactly this operation and
+		// argument hash. A human-gated operation runs on a derived request
+		// that carries that fact; c.r itself is never mutated.
+		parent := c.r
+		if c.h.humanGated(op.ID) {
+			parent = c.r.WithContext(auth.WithHumanConfirmation(c.r.Context()))
+		}
+		return c.execute(parent, op, args), true
 	}
 
-	preview := c.preview(op, args)
+	// An operation's hook builds the message from the state its arguments pin,
+	// and that text replaces the generic preview everywhere it is shown: in
+	// the elicitation and in the refusal to a client that cannot confirm. A
+	// hook error fails the call before anything is asked.
+	preview := ""
+	if hook := confirmMessageHooks[op.ID]; hook != nil {
+		msg, err := hook(ctx, c, op, args)
+		if err != nil {
+			return toolError(err.Error()), false
+		}
+		preview = msg
+	}
+	if preview == "" {
+		preview = c.preview(op, args)
+	}
 	if !canConfirm(req) {
 		return toolError(preview + "\n\nThis action needs a confirmation this client cannot show, so it was refused and nothing was changed. " +
 			"Use an MCP client that supports elicitation (protocol " + protocolStateless + "), the `mr mcp` bridge, or the REST API."), false
@@ -292,10 +319,21 @@ func foldKey(s string) string {
 //   - createOrUpdateGroup with an ID updates a group, and every update
 //     re-derives the group's category and deletes the relations that no
 //     longer fit it. A create touches no existing relation.
+//   - putNoteAppGrants with stripPrivateFields removes visitors' private
+//     values from their entry notes for good. With dropEntries it removes
+//     grants that hold entries, which unlinks those entries from the app. A dry
+//     run does neither.
 func effectiveSafety(op *Operation, args map[string]any) Safety {
 	switch op.ID {
 	case "createOrUpdateGroup":
 		if v, ok := args["ID"]; ok && !isZeroArg(v) {
+			return Destructive
+		}
+	case "putNoteAppGrants":
+		strip, _ := args["stripPrivateFields"].(bool)
+		drop, _ := args["dropEntries"].(bool)
+		dry, _ := args["dryRun"].(bool)
+		if (strip || drop) && !dry {
 			return Destructive
 		}
 	}
@@ -409,10 +447,9 @@ func (c *caller) readOnly() *http.Request {
 
 // execute dispatches op and turns the response into a tool result. A
 // read-only operation runs under the read-only mark.
-func (c *caller) execute(op *Operation, args map[string]any) *mcp.CallToolResult {
-	parent := c.r
+func (c *caller) execute(parent *http.Request, op *Operation, args map[string]any) *mcp.CallToolResult {
 	if effectiveSafety(op, args) == ReadOnly {
-		parent = c.readOnly()
+		parent = parent.WithContext(plugin_system.WithModelPreview(parent.Context()))
 	}
 	switch op.Response {
 	case ResponseLink:
@@ -440,6 +477,9 @@ func (c *caller) execute(op *Operation, args map[string]any) *mcp.CallToolResult
 		return toolError(fmt.Sprintf("The response is larger than %d bytes, so it was not returned. Narrow the request (a smaller page or limit, or a filter).", c.h.opts.MaxResponse))
 	}
 	if resp.Status >= 300 {
+		if isNoteAppOp(op) {
+			return noteAppHTTPError(resp)
+		}
 		return httpError(resp)
 	}
 	body := bytes.TrimSpace(resp.Body)
@@ -979,5 +1019,10 @@ func buildNamedTools(c *Catalog) ([]namedTool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, templates...), nil
+	out = append(out, templates...)
+	apps, err := buildAppTools(c)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, apps...), nil
 }

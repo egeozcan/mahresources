@@ -358,7 +358,8 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 		if !canShare {
 			stripped := *note
 			stripped.ShareToken = nil
-			note = &stripped
+			// An app block's content is its draft code, which only editors read.
+			note = models.NoteWithoutAppDrafts(&stripped)
 		}
 
 		var sectionConfig models.NoteSectionConfig

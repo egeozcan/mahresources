@@ -10,3 +10,4 @@ export { blockSpreadsheet } from './blockSpreadsheet.js';
 export { blockCalendar } from './blockCalendar.js';
 export { eventModal } from './eventModal.js';
 export { blockPlugin } from './blockPlugin.js';
+export { blockApp } from './blockApp.js';

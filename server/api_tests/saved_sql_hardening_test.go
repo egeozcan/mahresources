@@ -72,6 +72,64 @@ func TestSavedSQLCannotReadSensitiveTables(t *testing.T) {
 	}
 }
 
+// Note apps: no table behind an app's grants, published code, health, checks,
+// controls or entry origins is readable by saved SQL, for an editor or a user.
+func TestSavedSQLNeverSeesNoteAppTables(t *testing.T) {
+	tc := setupAuthEnv(t)
+	editor := roleBearer(t, tc, models.RoleEditor)
+	user := roleBearer(t, tc, models.RoleUser)
+	// Something in every table, so a leak would be visible.
+	note := models.Note{Name: "app note"}
+	if err := tc.DB.Create(&note).Error; err != nil {
+		t.Fatal(err)
+	}
+	block := models.NoteBlock{NoteID: note.ID, Type: "app", Position: "a", Content: []byte(`{"title":"x","html":"LEAK-HTML"}`), State: []byte(`{}`)}
+	grant := models.NoteAppGrant{Name: "g", Kind: models.NoteAppGrantKindCollection, Config: []byte(`{"leak":"LEAK-CONFIG"}`)}
+	for _, step := range []func() error{
+		func() error { return tc.DB.Create(&block).Error },
+		func() error { grant.BlockID = block.ID; return tc.DB.Create(&grant).Error },
+		func() error {
+			return tc.DB.Create(&models.NoteAppPublished{BlockID: block.ID, ContentHash: "h", Content: []byte(`{"html":"LEAK-HTML"}`)}).Error
+		},
+		func() error { return tc.DB.Create(&models.NoteAppControl{BlockID: block.ID, Paused: true}).Error },
+		func() error {
+			return tc.DB.Create(&models.NoteAppHealth{BlockID: block.ID, Counters: []byte(`{"scriptErrors":1}`), RecentErrors: []byte(`[]`)}).Error
+		},
+		func() error {
+			return tc.DB.Create(&models.NoteAppCheck{BlockID: block.ID, ContentHash: "h", Findings: []byte(`[]`)}).Error
+		},
+		func() error {
+			return tc.DB.Create(&models.AppEntry{GrantID: grant.ID, PublicID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", VisitorHash: "LEAK-VISITOR-HASH"}).Error
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	positive := editorSavesQuery(t, tc, editor, "content", "SELECT count(*) AS n FROM note_blocks")
+	for _, bearer := range []string{editor, user} {
+		if code, body := runSavedQuery(tc, bearer, positive); code != http.StatusOK {
+			t.Fatalf("positive control: a content query = %d, want 200: %s", code, body)
+		}
+	}
+
+	for i, table := range models.NoteAppTables {
+		name := editorSavesQuery(t, tc, editor, fmt.Sprintf("app-table-%d", i), "SELECT * FROM "+table)
+		for role, bearer := range map[string]string{"editor": editor, "user": user} {
+			code, body := runSavedQuery(tc, bearer, name)
+			if code == http.StatusOK {
+				t.Errorf("%s read %s through saved SQL: 200 %s", role, table, body)
+			}
+			for _, leak := range []string{"LEAK-HTML", "LEAK-CONFIG", "LEAK-VISITOR-HASH"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("%s reading %s leaked %q: %s", role, table, leak, body)
+				}
+			}
+		}
+	}
+}
+
 // GitHub #87 and #88: saved SQL cannot write, directly or through an attached
 // copy of the database, so an editor cannot make themselves admin.
 func TestSavedSQLCannotEscalateEditorToAdmin(t *testing.T) {

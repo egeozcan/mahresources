@@ -1,5 +1,15 @@
 import {test,expect,loginAs} from '../../fixtures/auth.fixture';
 
+// Auth specs share one server per worker, so leave project-management as it
+// was: opened to scoped accounts and enabled, it shows up in the plugin menu of
+// every later spec's guest.
+test.afterEach(async ({page,authSeed}) => {
+  await loginAs(page,authSeed.admin);
+  const headers = {'X-CSRF-Token':(await (await page.request.get('/v1/auth/me')).json()).csrfToken};
+  await page.request.post('/v1/plugin/scopedAccess',{headers,form:{name:'project-management',allowed:'false'}});
+  await page.request.post('/v1/plugin/disable',{headers,form:{name:'project-management'}});
+});
+
 test('scoped PM guest sees styled badges and no edit controls',async ({page,authSeed}) => {
   await loginAs(page,authSeed.admin);
   const headers = {'X-CSRF-Token':(await (await page.request.get('/v1/auth/me')).json()).csrfToken};

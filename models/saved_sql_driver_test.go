@@ -207,6 +207,7 @@ func TestSavedSQLTableAllowList(t *testing.T) {
 		"users", "sessions", "api_tokens", "plugin_states", "plugin_kvs",
 		"runtime_settings", "log_entries", "user_settings", "saved_searches", "job_replay_envelopes",
 		"jobs", "template_revisions", "resource_reductions", "download_history_entries",
+		"note_app_grants", "note_app_published", "note_app_controls", "note_app_health", "note_app_checks", "app_entries",
 	} {
 		if IsSavedSQLAllowedTable(table) {
 			t.Errorf("%s is readable by saved SQL", table)

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "open_tasks",
+    "kind": "query",
+    "label": "Open tasks",
+    "config": {
+      "mrql": "type = note AND tags = \"todo\" AND name ~ $q ORDER BY created DESC",
+      "params": [{"name": "q", "type": "string", "maxLength": 50, "default": ""}],
+      "fields": ["id", "name", "created", "meta.priority"],
+      "scopeGroupId": 42,
+      "limit": 50
+    }
+  }
+]

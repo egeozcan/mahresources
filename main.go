@@ -267,6 +267,7 @@ func main() {
 	// Documentation link options
 	docsSiteBaseURL := flag.String("docs-site-base-url", getEnvOrDefault("DOCS_SITE_BASE_URL", application_context.DefaultDocsSiteBaseURL), "Base URL for contextual links to the published documentation site (env: DOCS_SITE_BASE_URL)")
 	docsLinksDisabled := flag.Bool("docs-links-disabled", os.Getenv("DOCS_LINKS_DISABLED") == "1", "Disable contextual external documentation links in the app (env: DOCS_LINKS_DISABLED=1)")
+	noteAppsBrowserApproval := flag.Bool("note-apps-browser-approval", os.Getenv("NOTE_APPS_BROWSER_APPROVAL") == "1", "Make enabling a note app's grants and resuming a paused app refuse every caller except a signed-in browser session, MCP confirmations included, so an agent ends at an approve link. Needs -auth (env: NOTE_APPS_BROWSER_APPROVAL=1)")
 	mcpEnabled := flag.Bool("mcp", os.Getenv("MCP_ENABLED") == "1", "Serve the Model Context Protocol endpoint at /mcp for AI agents. With authentication enabled it requires an API token (env: MCP_ENABLED=1)")
 	mcpAllowedOrigins := flag.String("mcp-allowed-origins", os.Getenv("MCP_ALLOWED_ORIGINS"), "Comma-separated browser origins the /mcp endpoint accepts, e.g. https://agent.example.com. Empty (default) refuses every browser request (env: MCP_ALLOWED_ORIGINS)")
 
@@ -313,6 +314,10 @@ func main() {
 			return
 		}
 		fmt.Print(script)
+		return
+	}
+	if *noteAppsBrowserApproval && !*authEnabled {
+		fail("-note-apps-browser-approval needs -auth: with sign-in off there are no browser sessions to tell apart from a script")
 		return
 	}
 	setFlags := make(map[string]bool)
@@ -440,6 +445,7 @@ func main() {
 		SharePublicURL:               *sharePublicURL,
 		DocsSiteBaseURL:              *docsSiteBaseURL,
 		DocsLinksDisabled:            *docsLinksDisabled,
+		NoteAppsBrowserApproval:      *noteAppsBrowserApproval,
 		MCPEnabled:                   *mcpEnabled,
 		MCPAllowedOrigins:            splitCommaList(*mcpAllowedOrigins),
 		FfmpegPath:                   *ffmpegPath,
@@ -611,6 +617,13 @@ func main() {
 	// Idempotent, self-healing, and a no-op once the unique index exists.
 	if err := models.EnsureImageHashResourceIdUnique(db); err != nil {
 		log.Printf("Warning: ensuring image_hashes.resource_id unique index failed: %v", err)
+	}
+
+	// The note-app grant and entry uniqueness rules rest on these indexes, so
+	// they are created explicitly rather than left to AutoMigrate's tags.
+	if err := models.EnsureNoteAppIndexes(db); err != nil {
+		fail("failed to create the note app indexes: %v", err)
+		return
 	}
 
 	// Postgres has no collation tag for AutoMigrate: the Reduction Cluster keys get
@@ -1255,6 +1268,13 @@ func migrateModels(db *gorm.DB) error {
 		&models.ResourceSimilarity{}, // FK to Resource
 		&models.Session{},            // FK to User
 		&models.ApiToken{},           // FK to User
+		// Note apps: FK to NoteBlock (and Note for entries). None is readable by saved SQL.
+		&models.NoteAppGrant{},
+		&models.NoteAppPublished{},
+		&models.NoteAppControl{},
+		&models.NoteAppHealth{},
+		&models.NoteAppCheck{},
+		&models.AppEntry{}, // FK to NoteAppGrant and Note
 	)
 }
 

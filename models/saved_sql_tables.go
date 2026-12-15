@@ -73,6 +73,14 @@ var savedSQLTables = map[string]bool{
 	"resource_cleanup_manifest":  false,
 	"reduction_migration_rows":   false,
 	"reduction_migrations":       false,
+	// Note apps: grants, the published code, entry origin rows and visitor
+	// cookie hashes are owner-managed exposure state, not content.
+	"note_app_grants":    false,
+	"note_app_published": false,
+	"note_app_controls":  false,
+	"note_app_health":    false,
+	"note_app_checks":    false,
+	"app_entries":        false, // visitor cookie hashes and opaque entry ids
 	// Template history: snapshots the API does not expose.
 	"template_revisions": false,
 	// Plugin state: settings hold secrets in plaintext.

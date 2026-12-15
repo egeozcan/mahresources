@@ -5,6 +5,14 @@ const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
 const SAVE_DEBOUNCE_MS = 500;
 
+// What a new note app block holds: a page that passes the lint (no controls, so
+// nothing to label) and says what to do next.
+const APP_STARTER_CONTENT = {
+  title: 'My app',
+  lang: 'en',
+  html: '<h2>My app</h2>\n<p>Edit this code in the app code editor on this page, then review and publish it. It can read and write nothing until you add grants and approve them.</p>',
+};
+
 // A string as it reads back from an HTML attribute: the parser turns CR LF
 // and lone CR into LF, and NUL into U+FFFD. renderedSource comes from one.
 const asParsed = (str) => str.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
@@ -314,7 +322,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         todos: '☑️',
         table: '📊',
         calendar: '📅',
-        spreadsheet: '🧮'
+        spreadsheet: '🧮',
+        app: '🧩'
       };
       return icons[type] || '📦';
     },
@@ -819,6 +828,42 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
+    /**
+     * What the delete confirmation says. A live app (shared, with an enabled grant)
+     * says that its share link stops working, so deleting it is never a surprise to
+     * the people using the link; one whose entries hold private fields says those
+     * fields are removed from the entry notes. Any lookup failure falls back to the plain question.
+     */
+    async deletePrompt(block) {
+      const plain = 'Delete this block?';
+      if (!block || block.type !== 'app') return plain;
+      try {
+        const res = await fetch(`/v1/note/app?blockId=${block.id}`);
+        if (!res.ok) return plain;
+        const view = await res.json();
+        const enabled = (view.grants || []).filter(g => g.state === 'enabled').length;
+        let text = plain;
+        if (view.shared && enabled) {
+          text = `Delete this app? ${view.title} is shared at a public link with ${enabled} enabled grant${enabled === 1 ? '' : 's'}. ` +
+            'The app stops working at that link as soon as it is deleted. Entries visitors saved stay as notes.';
+        }
+        // With no other app left the share page would show the whole note, so the
+        // delete stops sharing it. Say so for any shared note, enabled grants or not.
+        if (view.shared && this.blocks.filter(b => b.type === 'app').length <= 1) {
+          text += ' This note is shared. Deleting its last app also stops sharing the note.';
+        }
+        // The grants are the only marker of which entry fields are private, so the
+        // delete removes those fields from the entry notes (the notes stay).
+        const priv = Number(view.privateEntryCount) || 0;
+        if (priv > 0) {
+          text += ` Deleting this app removes the private fields of ${priv} ${priv === 1 ? 'entry' : 'entries'} from their notes. The entry notes stay.`;
+        }
+        return text;
+      } catch (e) {
+        return plain;
+      }
+    },
+
     deleteBlock(blockId) {
       return this._track(this._deleteBlock(blockId)).catch(() => {});
     },
@@ -1035,6 +1080,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     getDefaultContent(type) {
+      // A new app starts as a small working page, so the preview shows something
+      // and the owner has code to change. It has no grants, so it reads and writes
+      // nothing until the owner adds and approves some.
+      if (type === 'app') return APP_STARTER_CONTENT;
       // First check if we have server-provided defaults
       const blockType = this.blockTypes.find(bt => bt.type === type);
       if (blockType && blockType.defaultContent) {

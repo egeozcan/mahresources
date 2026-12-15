@@ -47,6 +47,10 @@ func GetSetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(errors.New("a string setting value is required"), w, r, http.StatusBadRequest)
 			return
 		}
+		if err := ctx.GuardNoteAppsStrictMode(r.Context(), map[string]string{key: *req.Value}, nil); err != nil {
+			http_utils.HandleError(err, w, r, http.StatusForbidden)
+			return
+		}
 		actor := ctx.ClientIP(r)
 		if err := ctx.Settings().Set(key, *req.Value, req.Reason, actor); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
@@ -70,6 +74,10 @@ func GetUpdateSettingsHandler(ctx SettingsContext) http.HandlerFunc {
 				return
 			}
 			values[key] = *value
+		}
+		if err := ctx.GuardNoteAppsStrictMode(r.Context(), values, req.Reset); err != nil {
+			http_utils.HandleError(err, w, r, http.StatusForbidden)
+			return
 		}
 		if err := ctx.Settings().Apply(values, req.Reset, req.Reason, ctx.ClientIP(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
@@ -97,6 +105,10 @@ func GetResetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 		key := mux.Vars(r)["key"]
 		var req resetSettingRequest
 		_ = json.NewDecoder(r.Body).Decode(&req) // empty body is fine
+		if err := ctx.GuardNoteAppsStrictMode(r.Context(), nil, []string{key}); err != nil {
+			http_utils.HandleError(err, w, r, http.StatusForbidden)
+			return
+		}
 		actor := ctx.ClientIP(r)
 		if err := ctx.Settings().Reset(key, req.Reason, actor); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))

@@ -177,6 +177,7 @@ const (
 	KeySharePublicURL           = "share_public_url"
 	KeyDocsSiteBaseURL          = "docs_site_base_url"
 	KeyDocsLinksDisabled        = "docs_links_disabled"
+	KeyNoteAppsBrowserApproval  = "note_apps_browser_approval"
 	KeyHashSimilarityThreshold  = "hash_similarity_threshold"
 	KeyHashAHashThreshold       = "hash_ahash_threshold"
 	KeyHashBackfillPaused       = "hash_backfill_paused"
@@ -313,6 +314,12 @@ func buildSpecs() map[string]SettingSpec {
 			Group:       GroupDocs, Type: SettingTypeInt,
 			MinNumeric: 0, MaxNumeric: 1, AllowZero: true,
 		},
+		KeyNoteAppsBrowserApproval: {
+			Key: KeyNoteAppsBrowserApproval, Label: "Note apps: approve in the browser only",
+			Description: "Set to 1 to make enabling a note app's grants, and resuming a paused app, refuse every caller except a signed-in browser session, MCP confirmations included. An agent then ends at an approve link and a person approves on the note page. 0 = a confirmed MCP call may approve too. Turning it off needs a signed-in browser session; an API token can only turn it on. Needs sign-in to be on: with it off this setting has no effect.",
+			Group:       GroupSharing, Type: SettingTypeInt,
+			MinNumeric: 0, MaxNumeric: 1, AllowZero: true,
+		},
 		KeyHashSimilarityThreshold: {
 			Key: KeyHashSimilarityThreshold, Label: "Hash similarity threshold",
 			Description: "Maximum perceptual distance to consider two resources similar. Applied at read time as a filter over COALESCE(p_distance, hamming_distance), so changes take effect instantly with no recompute. v2 pairs are stored up to distance 11, so values above 11 have no additional effect for v2.",
@@ -403,6 +410,10 @@ func BuildDefaultsFromConfig(cfg *MahresourcesConfig) map[string]any {
 	}
 	docsBaseURL := DefaultDocsSiteBaseURL
 	docsLinksDisabled := 0
+	noteAppsBrowserApproval := 0
+	if cfg.NoteAppsBrowserApproval {
+		noteAppsBrowserApproval = 1
+	}
 	if cfg.DocsSiteBaseURL != "" {
 		docsBaseURL = cfg.DocsSiteBaseURL
 	}
@@ -426,6 +437,7 @@ func BuildDefaultsFromConfig(cfg *MahresourcesConfig) map[string]any {
 		KeySharePublicURL:           cfg.SharePublicURL,
 		KeyDocsSiteBaseURL:          docsBaseURL,
 		KeyDocsLinksDisabled:        docsLinksDisabled,
+		KeyNoteAppsBrowserApproval:  noteAppsBrowserApproval,
 		KeyHashSimilarityThreshold:  cfg.HashSimilarityThreshold,
 		KeyHashAHashThreshold:       cfg.HashAHashThreshold,
 		// Runtime-only operational toggle; defaults to running (not paused).

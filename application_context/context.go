@@ -71,6 +71,11 @@ type MahresourcesConfig struct {
 	// DocsLinksDisabled hides contextual links to the external documentation
 	// site when true. Runtime overrides live in RuntimeSettings.
 	DocsLinksDisabled bool
+	// NoteAppsBrowserApproval makes enabling a note app's grants (and resuming a
+	// paused app) refuse every caller except a cookie browser session, MCP
+	// confirmations included. It needs authentication on. The runtime setting
+	// overrides it.
+	NoteAppsBrowserApproval bool
 	// MCPEnabled serves the Model Context Protocol endpoint at /mcp. See
 	// server/mcpserver and -mcp.
 	MCPEnabled bool
@@ -288,6 +293,8 @@ type MahresourcesInputConfig struct {
 	DocsSiteBaseURL string
 	// DocsLinksDisabled hides contextual external documentation links when true.
 	DocsLinksDisabled bool
+	// NoteAppsBrowserApproval is the startup value of the note-app strict mode.
+	NoteAppsBrowserApproval bool
 	// MCPEnabled serves the MCP endpoint at /mcp.
 	MCPEnabled bool
 	// MCPAllowedOrigins lists the browser origins /mcp accepts.
@@ -605,6 +612,13 @@ type MahresourcesContext struct {
 	// via defaultActorID() (a pure atomic load); refreshed synchronously after
 	// every user mutation. See root_admin.go.
 	rootAdmin *rootAdminCache
+	// noteAppLimiter is the share server's per-process rate limiter for note
+	// apps. A pointer, like rootAdmin, so every shallow copy shares one set of
+	// buckets.
+	noteAppLimiter *NoteAppLimiter
+	// noteAppTables remembers that the note-app tables exist, so a note delete
+	// asks the catalog once. Shared by pointer with derived contexts.
+	noteAppTables *atomic.Bool
 	// deferredSigningKey is the HMAC key that authenticates the tokens backing the
 	// [lazy]/[details] deferred-render shortcodes (lib/deferredtoken). Derived from
 	// Config.TemplateSigningKey when set, otherwise a per-boot random 32 bytes.
@@ -1033,6 +1047,8 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		icsCache:                  icsCache,
 		DefaultResourceCategoryID: 1,
 		rootAdmin:                 newRootAdminCache(),
+		noteAppLimiter:            NewNoteAppLimiter(nil),
+		noteAppTables:             &atomic.Bool{},
 		deferredSigningKey:        deriveDeferredSigningKey(config.TemplateSigningKey),
 		shareServerListening:      &atomic.Bool{},
 		dispatchChecks:            newDispatchCheckDeferrals(),
@@ -1334,6 +1350,9 @@ func (ctx *MahresourcesContext) Settings() *RuntimeSettings {
 // after AutoMigrate. Must happen before workers that read through Settings start.
 func (ctx *MahresourcesContext) SetSettings(rs *RuntimeSettings) {
 	ctx.settings = rs
+	if rs != nil && !ctx.AuthEnabled() {
+		rs.MarkUnavailable(KeyNoteAppsBrowserApproval, NoteAppsBrowserApprovalNeedsSignIn)
+	}
 }
 
 // MRQLGenerator returns the configured natural-language MRQL generator.
@@ -1953,6 +1972,7 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 		SharePublicURL:               cfg.SharePublicURL,
 		DocsSiteBaseURL:              cfg.DocsSiteBaseURL,
 		DocsLinksDisabled:            cfg.DocsLinksDisabled,
+		NoteAppsBrowserApproval:      cfg.NoteAppsBrowserApproval,
 		MCPEnabled:                   cfg.MCPEnabled,
 		MCPAllowedOrigins:            cfg.MCPAllowedOrigins,
 		RemoteResourceConnectTimeout: connectTimeout,

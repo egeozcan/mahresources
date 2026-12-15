@@ -1,0 +1,6 @@
+{
+  "nonAppNote": [
+    { "rule": "heading-order", "target": ["h3"] }
+  ],
+  "appNote": []
+}

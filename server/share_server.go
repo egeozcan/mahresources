@@ -38,6 +38,9 @@ type templateBlock struct {
 	// TablesJSON is a spreadsheet's linked tables of the same Note (ADR 0014),
 	// escaped into an attribute like ContentJSON.
 	TablesJSON string
+	// App is set for an app block: what the share page needs to wrap its frame.
+	// It never carries the app's HTML.
+	App *templateApp
 }
 
 // groupInfo holds group data for template rendering in shared views
@@ -144,9 +147,15 @@ func withPrimarySecurityHeaders(next http.Handler) http.Handler {
 
 // Handler returns an http.Handler for the share server's routes (useful for testing).
 func (s *ShareServer) Handler() http.Handler {
+	return withSecurityHeaders(s.Router())
+}
+
+// Router returns the share server's routes, so a test can walk them: a route
+// under /s/{token}/ that forgot the app-only guard fails the walk.
+func (s *ShareServer) Router() *mux.Router {
 	router := mux.NewRouter()
 	s.registerShareRoutes(router)
-	return withSecurityHeaders(router)
+	return router
 }
 
 // Start begins the share server on the specified address and port.
@@ -176,8 +185,7 @@ func (s *ShareServer) Start(bindAddress string, port string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	router := mux.NewRouter()
-	s.registerShareRoutes(router)
+	router := s.Router()
 
 	addr := fmt.Sprintf("%s:%s", bindAddress, port)
 	srv := &http.Server{
@@ -280,6 +288,9 @@ func (s *ShareServer) registerShareRoutes(router *mux.Router) {
 	// Resource serving (for gallery images)
 	router.Methods(http.MethodGet).Path("/s/{token}/resource/{hash}").HandlerFunc(s.handleSharedResource)
 
+	// Note apps: the sandboxed frame, the bridge's call route and its health report
+	s.registerNoteAppRoutes(router)
+
 	// Static assets
 	router.PathPrefix("/public/").Handler(compressStatic(cacheHashedBuildAssets(http.StripPrefix("/public/", mimeTypeHandler(http.FileServer(http.Dir("public")))))))
 }
@@ -312,7 +323,7 @@ func (s *ShareServer) handleBlockStateUpdate(w http.ResponseWriter, r *http.Requ
 
 	// Verify token and get note
 	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil {
+	if err != nil || s.appOnly(note) {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
@@ -380,7 +391,7 @@ func (s *ShareServer) handleCalendarEvents(w http.ResponseWriter, r *http.Reques
 
 	// Verify token and get note
 	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil {
+	if err != nil || s.appOnly(note) {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
@@ -456,7 +467,7 @@ func (s *ShareServer) handleSharedResource(w http.ResponseWriter, r *http.Reques
 
 	// Verify token
 	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil {
+	if err != nil || s.appOnly(note) {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
@@ -661,6 +672,13 @@ func sharedCalendarContent(raw []byte) map[string]interface{} {
 func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note, shareToken string) {
 	template := pongo2.Must(s.templateSet.FromFile("/shared/displayNote.tpl"))
 
+	// SharedNoteExposure decides what this page shows; the template renders by it.
+	exposure := application_context.SharedNoteExposure(note)
+	if exposure.AppOnly {
+		s.renderSharedAppNote(w, template, note, shareToken, exposure)
+		return
+	}
+
 	// Block references resolve as the account that shared the note (issue #89).
 	reader := s.appContext.ShareReaderFor(note)
 
@@ -823,6 +841,9 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 		"assetVersion":    template_context_providers.AssetVersion,
 		"customHeader":    shareCustomHeader,
 		"customCSS":       shareCustomCSS,
+		"exposure":        exposure,
+		"showHeader":      exposure.Has("header"),
+		"showDescription": exposure.Has("description"),
 		// The share page renders the note's Description and text blocks, so
 		// they are sanitized under auth as on the primary server (#92).
 		"authEnabled": s.appContext.AuthEnabled(),

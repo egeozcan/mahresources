@@ -32,7 +32,7 @@ export default defineConfig({
       // under the dedicated `auth` project below.
       name: 'default',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['**/cli/**', '**/auth/**'],
+      testIgnore: ['**/cli/**', '**/auth/**', '**/note-apps-frame-engines.spec.ts'],
     },
     {
       // Per-role RBAC browser specs. Each worker starts its own auth-enabled
@@ -63,5 +63,22 @@ export default defineConfig({
       use: {},
       workers: 1,
     },
+    // Firefox and WebKit run only the frame canary and the keyboard RSVP flow
+    // (sandboxed-frame behaviour differs most between engines). The spec
+    // launches both engines itself, so one project covers them. Opt in with
+    // PW_ENGINES=1 so a normal run needs no extra browsers installed; run it
+    // with `npx playwright install firefox webkit` then
+    // `PW_ENGINES=1 npx playwright test --project=engines`.
+    ...(process.env.PW_ENGINES === '1'
+      ? [
+          {
+            name: 'engines',
+            testMatch: /note-apps-frame-engines\.spec\.ts/,
+            fullyParallel: false,
+            workers: 1,
+            use: {},
+          },
+        ]
+      : []),
   ],
 });

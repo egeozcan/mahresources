@@ -52,6 +52,18 @@ func GetShareNoteHandler(ctx contracts.NoteSharer) func(writer http.ResponseWrit
 			return
 		}
 
+		if err := effectiveCtx.RequireHumanToShareNote(request.Context(), noteId); err != nil {
+			var owner *application_context.NoteAppOwnerError
+			if errors.As(err, &owner) {
+				writer.Header().Set("Content-Type", constants.JSON)
+				writer.WriteHeader(owner.Status)
+				_ = json.NewEncoder(writer).Encode(owner.Body())
+				return
+			}
+			http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+			return
+		}
+
 		token, err := effectiveCtx.ShareNote(noteId)
 		if err != nil {
 			if err.Error() == "record not found" {

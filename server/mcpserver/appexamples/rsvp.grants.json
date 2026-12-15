@@ -1,0 +1,21 @@
+[
+  {
+    "name": "rsvps",
+    "kind": "collection",
+    "label": "Party RSVPs",
+    "config": {
+      "groupId": "new",
+      "titleField": "name",
+      "permissions": ["create", "list"],
+      "listScope": "own",
+      "editScope": "own",
+      "maxEntries": 500,
+      "fields": [
+        {"name": "name", "type": "string", "required": true, "maxLength": 80},
+        {"name": "email", "type": "string", "format": "email", "maxLength": 200, "private": true},
+        {"name": "going", "type": "enum", "options": ["yes", "no", "maybe"], "searchable": true},
+        {"name": "guests", "type": "number", "min": 0, "max": 10, "integer": true}
+      ]
+    }
+  }
+]

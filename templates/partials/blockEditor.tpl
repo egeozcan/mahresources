@@ -60,7 +60,7 @@
                             </svg>
                         </button>
                         <button
-                            @click="if (await $store.confirmDialog.ask('Delete this block?')) deleteBlock(block.id)"
+                            @click="if (await $store.confirmDialog.ask(await deletePrompt(block))) deleteBlock(block.id)"
                             data-block-control="delete"
                             :aria-label="'Delete block ' + (index + 1)"
                             class="p-1 text-red-400 hover:text-red-700"
@@ -1000,6 +1000,11 @@
                                 </div>
                             </template>
                         </div>
+                    </template>
+
+                    {# Note app: preview, Exposure panel and Approve dialog (blockApp.js) #}
+                    <template x-if="block.type === 'app'">
+                        <div>{% include "/partials/blockApp.tpl" %}</div>
                     </template>
 
                     {# Plugin block (enabled) #}

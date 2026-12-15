@@ -1,0 +1,71 @@
+name: Note app engines
+
+# Firefox and WebKit run the sandboxed-frame canary and the keyboard RSVP flow.
+# Chromium covers everything else on every push (ci.yml); the other engines are
+# slower to set up, so they run weekly, on demand, and on pull requests that touch
+# the frame, its host script or the share server.
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'public/noteAppHost.js'
+      - 'templates/shared/**'
+      - 'server/share_server.go'
+      - 'application_context/note_app_*.go'
+      - 'e2e/tests/note-apps-*.spec.ts'
+      - 'e2e/fixtures/note-app.fixture.ts'
+      - 'e2e/playwright.config.ts'
+      - '.github/workflows/engines.yml'
+
+jobs:
+  engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: build
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+
+      - name: Install frontend deps
+        run: npm ci
+        env:
+          HUSKY: 0
+
+      - name: Install E2E deps
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Firefox and WebKit
+        working-directory: e2e
+        run: npx playwright install --with-deps firefox webkit
+
+      - name: Build frontend assets and server binary
+        run: npm run build
+
+      - name: Run the engines project
+        working-directory: e2e
+        run: node scripts/run-tests.js test --project=engines --workers=1 --retries=2
+        env:
+          PW_ENGINES: '1'
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-engines
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 7

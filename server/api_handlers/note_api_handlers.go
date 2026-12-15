@@ -60,6 +60,10 @@ func GetNoteHandler(ctx contracts.NoteReader) func(writer http.ResponseWriter, r
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)
+		// An app block's content is its draft code: only editors read it.
+		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+			note = models.NoteWithoutAppDrafts(note)
+		}
 		// The share token never serializes from models.Note (#107). This is its
 		// one read disclosure, to principals that may share the note anyway: the
 		// capability POST /v1/note/share demands. The embedded field shadowing
