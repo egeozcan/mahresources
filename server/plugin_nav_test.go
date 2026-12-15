@@ -126,3 +126,35 @@ func TestPluginsDirectoryAuthorizationShape(t *testing.T) {
 		t.Errorf("pluginCodePathName(/plugins/) = %q, %v; unchanged: refused unless exempted", name, isPlugin)
 	}
 }
+
+// Generated documentation is reference material, not a destination a plugin
+// lists: the dropdown and its filter count leave it out.
+func TestPluginNavMenuContext_LeavesDocsOutOfTheDropdown(t *testing.T) {
+	all := func(string) bool { return true }
+	withDocs := navGroup("a", 2)
+	withDocs.Entries = append(withDocs.Entries, plugin_system.NavEntry{Title: "Documentation", URL: "/plugins/a/docs", IsDocs: true})
+	docsOnly := plugin_system.PluginNav{Name: "docsonly", Label: "docsonly", HasDocs: true,
+		Entries: []plugin_system.NavEntry{{Title: "Documentation", URL: "/plugins/docsonly/docs", IsDocs: true}}}
+	src := &countingNavSource{groups: []plugin_system.PluginNav{withDocs, docsOnly}}
+
+	m := pluginNavMenuContext(all, src, "/notes")
+	if len(m.Groups) != 1 || m.Groups[0].Name != "a" || len(m.Groups[0].Entries) != 2 || m.EntryCount != 2 {
+		t.Fatalf("docs leaked into the dropdown: %+v", m)
+	}
+	for _, e := range m.Groups[0].Entries {
+		if e.IsDocs {
+			t.Fatalf("docs entry in dropdown: %+v", e)
+		}
+	}
+	if len(src.groups[0].Entries) != 3 {
+		t.Fatal("the source groups must not be modified")
+	}
+
+	// 12 listed entries plus docs entries must not turn the filter on.
+	big := navGroup("big", 12)
+	big.Entries = append(big.Entries, plugin_system.NavEntry{Title: "Documentation", IsDocs: true})
+	src = &countingNavSource{groups: []plugin_system.PluginNav{big}}
+	if m := pluginNavMenuContext(all, src, "/notes"); m.EntryCount != 12 || m.ShowFilter {
+		t.Fatalf("docs counted toward the filter: %+v", m)
+	}
+}

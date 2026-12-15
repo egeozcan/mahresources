@@ -7233,9 +7233,11 @@ progress.export-progress-bar::-moz-progress-bar {
     overflow-x: auto;
     scrollbar-width: thin;
     scroll-snap-type: x proximity;
+    /* The local covers must match the page background (body bg-stone-50) so a  */
+    /* shadow shows only where content lies beyond that edge.                    */
     background:
-        linear-gradient(to right, white 30%, transparent) left center / 2rem 100% no-repeat local,
-        linear-gradient(to left, white 30%, transparent) right center / 2rem 100% no-repeat local,
+        linear-gradient(to right, var(--color-stone-50, #fafaf9) 30%, transparent) left center / 2rem 100% no-repeat local,
+        linear-gradient(to left, var(--color-stone-50, #fafaf9) 30%, transparent) right center / 2rem 100% no-repeat local,
         radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.18), transparent) left center / 0.5rem 100% no-repeat scroll,
         radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.18), transparent) right center / 0.5rem 100% no-repeat scroll;
 }

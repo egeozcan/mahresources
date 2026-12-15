@@ -232,3 +232,22 @@ func TestPluginPageProvider_HandlerErrorKeepsTheChrome(t *testing.T) {
 		t.Fatalf("handler error: %v", ctx)
 	}
 }
+
+func TestPluginPageProvider_HomeCardsExcludeDocs(t *testing.T) {
+	nav := testNav()
+	nav.HasDocs = true
+	nav.Entries = append(nav.Entries, plugin_system.NavEntry{Title: "Documentation", URL: "/plugins/demo/docs", Path: "docs", IsDocs: true})
+	pm := &fakePluginPages{
+		resolve: func(name, path string) (plugin_system.ResolvedPage, bool) {
+			return plugin_system.ResolvedPage{Kind: plugin_system.PageKindHome, Path: path, Title: "Demo", Nav: nav, Current: -1}, true
+		},
+	}
+	home := provide(pm, "/plugins/demo")["pluginHome"].(pongo2.Context)
+	cards := home["Entries"].([]PluginNavEntryView)
+	if len(cards) != 2 || cards[0].Title != "Alpha" || cards[1].Title != "Beta" {
+		t.Fatalf("home cards = %+v", cards)
+	}
+	if home["HasDocs"] != true || home["DocsURL"] != "/plugins/demo/docs" {
+		t.Fatalf("the Documentation section must remain: %v", home)
+	}
+}

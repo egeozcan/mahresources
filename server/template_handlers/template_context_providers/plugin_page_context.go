@@ -56,6 +56,18 @@ func pluginNavView(nav plugin_system.PluginNav, current int) pongo2.Context {
 	}
 }
 
+// homeCardEntries leaves the Documentation entry out of the home's cards: the
+// home shows it once, as its own "Documentation" section.
+func homeCardEntries(entries []PluginNavEntryView) []PluginNavEntryView {
+	cards := make([]PluginNavEntryView, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDocs {
+			cards = append(cards, e)
+		}
+	}
+	return cards
+}
+
 func pluginBreadcrumb(entries ...template_entities.Entry) pongo2.Context {
 	return pongo2.Context{"HomeName": "Home", "HomeUrl": "/", "Entries": entries}
 }
@@ -142,7 +154,7 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 				"Label":       nav.Label,
 				"Description": nav.Description,
 				"Version":     nav.Version,
-				"Entries":     pluginNavView(nav, -1)["Entries"],
+				"Entries":     homeCardEntries(pluginNavView(nav, -1)["Entries"].([]PluginNavEntryView)),
 				"HasDocs":     nav.HasDocs,
 				"DocsURL":     nav.HomeURL + "/docs",
 			}

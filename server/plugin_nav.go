@@ -48,10 +48,32 @@ func offeredPluginNav(access auth.PluginAccess, groups []plugin_system.PluginNav
 	return offered
 }
 
+// withoutDocsEntries drops the generated Documentation entry from every group
+// and then the groups left with nothing. Documentation is reference material,
+// reached from the strip and the plugin home, not a page a plugin lists, so the
+// dropdown and its filter count never include it. The input is not modified.
+func withoutDocsEntries(groups []plugin_system.PluginNav) []plugin_system.PluginNav {
+	out := make([]plugin_system.PluginNav, 0, len(groups))
+	for _, g := range groups {
+		entries := make([]plugin_system.NavEntry, 0, len(g.Entries))
+		for _, e := range g.Entries {
+			if !e.IsDocs {
+				entries = append(entries, e)
+			}
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		g.Entries = entries
+		out = append(out, g)
+	}
+	return out
+}
+
 // pluginNavMenuContext builds the nav bar's plugin section for a request path.
 func pluginNavMenuContext(access auth.PluginAccess, src pluginNavSource, path string) pluginNavMenu {
 	menu := pluginNavMenu{
-		Groups: offeredPluginNav(access, src.AllPluginNav()),
+		Groups: withoutDocsEntries(offeredPluginNav(access, src.AllPluginNav())),
 		Active: path == "/plugins" || path == "/plugins.body" || strings.HasPrefix(path, "/plugins/"),
 	}
 	for _, g := range menu.Groups {
