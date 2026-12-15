@@ -107,6 +107,7 @@ type appViewJSON struct {
 	Grants                  []appGrantJSON `json:"grants"`
 	PrivateEntryCount       int64          `json:"privateEntryCount"`
 	Lint                    struct {
+		Errors   []appFindingJSON `json:"errors"`
 		Warnings []appFindingJSON `json:"warnings"`
 	} `json:"lint"`
 	Render struct {
@@ -293,6 +294,20 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	}
 	if hashMoved || len(moved) > 0 {
 		return "", staleError(view, moved)
+	}
+
+	// The route refuses a draft with lint errors, so nobody is asked about one.
+	if len(view.Lint.Errors) > 0 {
+		var parts []string
+		for i, f := range view.Lint.Errors {
+			if i == maxCheckFindingsShown {
+				parts = append(parts, fmt.Sprintf("and %d more", len(view.Lint.Errors)-i))
+				break
+			}
+			parts = append(parts, clipRunes(oneLineText(findingText(f)), 160))
+		}
+		return "", fmt.Errorf("422 lint: the draft has %d %s that block publishing: %s. Fix them with update_app, then approve again.",
+			len(view.Lint.Errors), plural(len(view.Lint.Errors), "error", "errors"), strings.Join(parts, "; "))
 	}
 
 	share, _ := args["share"].(bool)

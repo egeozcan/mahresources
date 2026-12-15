@@ -654,7 +654,7 @@ func (ctx *MahresourcesContext) DisableNoteAppGrantsByName(blockID uint, names [
 		return nil, e
 	}
 	if len(names) == 0 {
-		return nil, ownerBadRequest("grants is required: the names of the grants to disable")
+		return nil, ownerBadRequest("names is required: the names of the grants to disable")
 	}
 	stored, err := ListNoteAppGrants(ctx.unscopedDB(), block.ID)
 	if err != nil {

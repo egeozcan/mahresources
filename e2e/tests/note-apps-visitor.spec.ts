@@ -213,6 +213,35 @@ test.describe('the host chrome', () => {
     await expect(reload).toBeHidden();
   });
 
+  test('a host script that fails to load says the app did not start, and Reload app tries again', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.route('**/public/noteAppHost.js*', (route) => route.abort());
+    await page.goto(app.shareUrl);
+    await expect(page.locator('[data-app-status]')).toHaveText("This app didn't start.");
+    const reload = page.getByRole('button', { name: 'Reload app' });
+    await expect(reload).toBeVisible();
+    // Without the bridge the app is not left running half-connected.
+    await expect(page.locator('iframe')).toHaveCount(0);
+
+    await page.unroute('**/public/noteAppHost.js*');
+    await reload.click();
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await expect(page.locator('[data-app-status]')).toHaveText('');
+  });
+
+  test('arguments that cannot be sent are refused as invalid instead of leaving the call hanging', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    await page.goto(app.shareUrl);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    const code = (expr: () => Promise<unknown>) => appFrame(page).evaluate(expr as () => Promise<unknown>);
+    // A function cannot be cloned for postMessage: the shim rejects.
+    expect(await code(() => (window as any).mah.create('rsvps', { name: () => 1 }, { quiet: true }).then(() => 'ok', (e: any) => e.code))).toBe('invalid');
+    // A BigInt clones, but the host cannot turn it into JSON: the host replies invalid.
+    expect(await code(() => (window as any).mah.create('rsvps', { name: BigInt(1) }, { quiet: true }).then(() => 'ok', (e: any) => e.code))).toBe('invalid');
+    // The bridge still works afterwards.
+    expect(await code(() => (window as any).mah.info().then((i: any) => i.grants.length, (e: any) => e.code))).toBe(1);
+  });
+
   test('a frame that navigates itself is replaced by a notice', async ({ page, appServer }) => {
     const app = await rsvpApp(appServer, `<p>going away</p><script>window.addEventListener('load', function () { setTimeout(function () { location.reload(); }, 100); });</script>`);
     await page.goto(app.shareUrl);

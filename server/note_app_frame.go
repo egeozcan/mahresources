@@ -25,7 +25,7 @@ var noteAppFrameCSS string
 // noteAppWrapperVersion is part of the frame's ETag. Bump it whenever the shim,
 // the base CSS or the wrapper markup below changes; TestNoteAppWrapperVersion
 // fails until you do, and records the hash it expects.
-const noteAppWrapperVersion = "3"
+const noteAppWrapperVersion = "4"
 
 // noteAppFrameCSP is the frame route's Content-Security-Policy, which the header
 // unit test pins to the character. frame-ancestors 'self' was checked in Chromium,

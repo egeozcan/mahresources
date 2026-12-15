@@ -38,6 +38,13 @@ describe('markInvisible', () => {
     // Characters that draw nothing yet are not whitespace to a parser or a reader.
     const ranges: Array<[string, number, number]> = [
         ['Hangul fillers and halfwidth filler', 0x3164, 0x3164],
+        ['Khmer inherent vowels', 0x17B4, 0x17B5],
+        ['no-break space', 0x00A0, 0x00A0],
+        ['Ogham space mark', 0x1680, 0x1680],
+        ['en and em spaces through hair space', 0x2000, 0x200A],
+        ['narrow no-break space', 0x202F, 0x202F],
+        ['medium mathematical space', 0x205F, 0x205F],
+        ['ideographic space', 0x3000, 0x3000],
         ['halfwidth Hangul filler', 0xFFA0, 0xFFA0],
         ['Hangul choseong filler', 0x115F, 0x115F],
         ['Hangul jungseong filler', 0x1160, 0x1160],

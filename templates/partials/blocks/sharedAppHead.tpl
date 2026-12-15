@@ -21,7 +21,21 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('[data-note-app]').forEach(function (section) {
-        window.mahNoteAppHost.attach(section.querySelector('iframe'), section.getAttribute('data-call-url'), 'visitor');
+        var frame = section.querySelector('iframe');
+        if (window.mahNoteAppHost) {
+            window.mahNoteAppHost.attach(frame, section.getAttribute('data-call-url'), 'visitor');
+            return;
+        }
+        // The host script did not load. The app would run with no bridge, so it is
+        // taken off the page and the visitor can try again.
+        if (frame) { frame.remove(); }
+        var status = section.querySelector('[data-app-status]');
+        if (status) { status.textContent = "This app didn't start."; }
+        var reload = section.querySelector('[data-app-reload]');
+        if (reload) {
+            reload.hidden = false;
+            reload.addEventListener('click', function () { window.location.reload(); });
+        }
     });
 });
 </script>

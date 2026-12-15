@@ -309,6 +309,15 @@
         body.blockId = Number(iframe.getAttribute('data-block-id'));
         body.mode = iframe.getAttribute('data-preview-mode') || 'published';
       }
+      // Arguments the frame could post but JSON cannot carry (a BigInt, say) are
+      // refused here: letting the exception out would leave the call unanswered.
+      var payload;
+      try {
+        payload = JSON.stringify(body);
+      } catch (e) {
+        reply(source, id, false, failure('invalid', MESSAGES.invalid));
+        return;
+      }
       var quiet = d.quiet === true;
       var isWrite = d.op === 'create' || d.op === 'update' || d.op === 'delete';
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -329,7 +338,7 @@
       window.fetch(callUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: payload,
         credentials: 'same-origin',
         signal: ctl ? ctl.signal : undefined
       }).then(function (res) {

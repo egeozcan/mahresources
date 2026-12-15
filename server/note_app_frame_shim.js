@@ -18,10 +18,14 @@
   // a message carries another one: the app navigated itself to a fresh document.
   var DOC = String(Math.random()).slice(2) + String(Date.now());
 
+  // post reports why a message could not be sent, or null when it was: most
+  // messages do not care (the host is gone), but a call must not wait for a reply
+  // to a message that never left.
   function post(msg) {
     msg[NS] = 1;
     msg.doc = DOC;
-    try { parentWin.postMessage(msg, '*'); } catch (e) { /* the host is gone */ }
+    try { parentWin.postMessage(msg, '*'); } catch (e) { return e || new Error('postMessage failed'); }
+    return null;
   }
 
   function MahError(code, message, fieldErrors, retryAfter) {
@@ -47,7 +51,14 @@
       return new Promise(function (resolve, reject) {
         var id = nextId++;
         pending[id] = { resolve: resolve, reject: reject };
-        post({ kind: 'call', id: id, grant: grant == null ? '' : String(grant), op: op, args: args || {}, quiet: !!quiet });
+        var failed = post({ kind: 'call', id: id, grant: grant == null ? '' : String(grant), op: op, args: args || {}, quiet: !!quiet });
+        if (failed) {
+          delete pending[id];
+          // A value that cannot be cloned (a function, a DOM node) is the app's mistake.
+          reject(failed.name === 'DataCloneError'
+            ? MahError('invalid', 'Some fields need attention.')
+            : unavailable());
+        }
       });
     });
   }

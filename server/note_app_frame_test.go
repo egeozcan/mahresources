@@ -60,8 +60,8 @@ func TestNoteAppFrameETag(t *testing.T) {
 // noteAppWrapperVersion, so a cached frame revalidates. This fails with the new
 // hash when any of them changes; bump the version and update both constants.
 func TestNoteAppWrapperVersion(t *testing.T) {
-	const wantVersion = "3"
-	const wantHash = "2962f9c399475d22a97dd62b5b78dbc5e49773dfbeb366f208394e1ada7f2b08"
+	const wantVersion = "4"
+	const wantHash = "a48a68ddbebbe918d4e72469bb6ffd799cb5377d15101dd929c57e5d8ba79191"
 	sum := sha256.Sum256([]byte(
 		noteAppFrameDocument("T", "L", "en", "<p>F</p>", true) + "\x00" + noteAppFixedPage("L", "S")))
 	got := hex.EncodeToString(sum[:])

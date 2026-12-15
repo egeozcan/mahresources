@@ -917,3 +917,27 @@ func TestMCPNoteAppConfirm_TakeoverAndRotateListGrantsThatGoLive(t *testing.T) {
 	assert.Contains(t, seen[0], "Rotating also makes you the sharer", seen[0])
 	assert.Contains(t, seen[0], "Rotating also makes these app grants live:\n- "+first, seen[0])
 }
+
+// A draft the route would refuse for lint errors is refused before anyone is
+// asked, with the findings: nobody confirms an approval that cannot happen.
+func TestMCPNoteAppConfirm_LintErrorsRefuseBeforeAskingAnyone(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	// Saving refuses a lint error, so the draft is written underneath the route,
+	// as content stored before a lint rule existed would be: a form that writes
+	// with no status region.
+	bad := `{"title":"T","html":"<form><label for=\"n\">Name</label><input id=\"n\"></form><script>mah.create('rsvps',{name:'x'})</script>"}`
+	require.NoError(t, ce.env.tc.DB.Model(&models.NoteBlock{}).Where("id = ?", app.blockID).Update("content", []byte(bad)).Error)
+	view := ce.viewOf(app)
+	require.NotEmpty(t, view["lint"].(map[string]any)["errors"], "the fixture must have a lint error")
+	app.hash = view["draftContentHash"].(string)
+
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, cs, "call_operation", enableCall(app, nil))
+	require.True(t, res.IsError)
+	assert.Empty(t, seen, "nobody is asked")
+	assert.Contains(t, resultText(res), "status region")
+	assert.Contains(t, resultText(res), "update_app")
+	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+}
