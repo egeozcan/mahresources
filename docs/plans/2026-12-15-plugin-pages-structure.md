@@ -28,7 +28,7 @@ Accepted 2026-12-15 after independent evaluation (navigation 9, author API 9, ac
    - Go and E2E tests run on SQLite and on Postgres.
 
 ## 1. Facts this plan relies on (verified in code on base `6b7d9462`, before this change)
-- **Pages.** `mah.page(path, handler, {hide_sidebar})` (manager.go ~1341) stores `pageEntry{state, fn, hideSidebar}`. If argument 3 is non-nil, `L.CheckTable(3)` already runs. Several pages already work, but they have no metadata.
+- **Pages.** `mah.page(path, handler, {hide_sidebar})` (manager.go ~1376) stores `pageEntry{state, fn, hideSidebar}`. If argument 3 is non-nil, `L.CheckTable(3)` already runs. Several pages already work, but they have no metadata.
 - **Menus.** `mah.menu(label, path)` appends to the flat `pm.menuItems`. `ctx["pluginMenuItems"]` is set at server.go:161 and routes.go:265, and it is in the JSON discard list (render_template.go:78). menu.tpl reads it at lines 79, 83, 109, 113, 196 and 208. The result is one flat list, and project-management works around it with "PM …" prefixes.
 - **The page context provider.**
   - It sets `pageTitle = "Plugin: <name>"`.
@@ -52,8 +52,8 @@ Accepted 2026-12-15 after independent evaluation (navigation 9, author API 9, ac
   - The mobile panel `.navbar-mobile` is fixed and full-screen, with `overflow-y: auto` (index.css:331). It traps focus with `x-trap`. Its Plugins section is the last section and is always expanded.
 - **CSS.**
   - `.navbar-dropdown-menu` has no max-height (index.css:295).
-  - The only reduced-motion rule (index.css:176) covers `.job-drawer`.
-  - There is no dark mode.
+  - Two reduced-motion rules exist: index.css:176 (`.job-drawer`) and index.css:4957 (the reload-shortcode spinner). None covers the nav dropdown.
+  - The site has no dark mode; only `.mrql-chart` has a dark variant.
 - **E2E fixtures.**
   - `e2e/test-plugins/{ketchup,location-history,project-management}` are byte-identical copies, guarded by Go tests.
   - `e2e/test-plugins/fal-ai` is a frozen fixture that differs.
@@ -78,7 +78,7 @@ The third argument keeps today's handling: absent or nil means defaults, a non-t
   - `menu = true` with no `title`: `page option "menu" needs a "title"`.
   - `parent` on a page that is listed through `menu = true` or through a `title` (with `menu` not given): `a listed page cannot have a "parent"`.
 - **Unknown keys** log `[plugin] warning: <plugin>: mah.page("<path>"): unknown option "<key>"` and are otherwise ignored, so existing plugins keep loading.
-- **Re-registering a path** replaces the entry's metadata but **keeps its original sequence number**, so its place among equal `order` values is stable.
+- **Re-registering a path** from the same plugin load replaces the entry's metadata but **keeps its original sequence number**, so its place among equal `order` values is stable. A reload numbers its pages afresh.
 
 ### 2.2 Listed pages and context pages
 Each page resolves to exactly one of two kinds.
@@ -94,8 +94,8 @@ A page's title comes from the first of these that exists:
 Every page needs an h1 and a tab title. The path is the only name the host has, so the docs say "add a `title` to choose the wording".
 
 ### 2.4 Parent of a context page
-1. `parent`, if it names a listed page of the same plugin.
-2. Otherwise, the longest listed path that is a `/`-prefix of the page's path.
+1. `parent`, if it names a listed entry of the same plugin: a listed page or a `mah.menu` link, never the Documentation entry.
+2. Otherwise, the listed entry with the longest path that is a `/`-prefix of the page's path, Documentation aside.
 3. Otherwise, none: no strip entry is current, and the breadcrumb ends Plugins › Label › Page.
 
 Parents are resolved at render time, so registration order does not matter. At the end of `init`, any `parent` that names no listed page logs `[plugin] warning: <name>: page "<p>" names parent "<x>", which is not a listed page; using "<fallback|none>"`. A `parent` on a page that a `mah.menu` call lists is ignored, because listed pages have no parent.
@@ -104,19 +104,19 @@ Parents are resolved at render time, so registration order does not matter. At t
 Its signature, validation and errors are unchanged.
 - **Pointing at a registered page,** it makes that page listed. This happens even if the page has `menu = false`, because listing is the call's only purpose. The entry's label is the page's `title` if set, otherwise the menu label.
 - **Pointing at a path with no page,** it becomes a link entry in the plugin's section and strip.
-- **Ordering.** Pages and menu items share one registration sequence counter, and menu entries use order 0.
+- **Ordering.** Pages and menu items share one registration sequence counter. A link to a path with no page has order 0; a link to a registered page takes that page's `order`.
 - **The same path twice:** one entry, and the last label wins.
 
 ### 2.6 Plugin header `label`
-`plugin = { name = ..., label = "Project Management" }`. The value must be a string, trimmed to 1–60 runes, with no control characters. If it is invalid, a warning is logged and the label is ignored. Every surface shows the label, or the name when there is none.
+`plugin = { name = ..., label = "Project Management" }`. The value must be a string, trimmed to 1–60 runes, with no control characters. If it is invalid, a warning is logged and the label is ignored. The Plugins menu, breadcrumbs, browser tab, page strip, plugin home and `/plugins` directory show the label, or the name when there is none. `/plugins/manage` does not yet.
 
 ### 2.7 Special paths
 - `index` also answers `/plugins/<name>`. This is new; no plugin uses `index` today.
-- `docs` and `docs/...` serve the generated docs unless the plugin registers `docs` itself.
+- `docs` serves the generated documentation index and `docs/<item>` the generated item pages, each unless the plugin registers that exact path. A registered `docs` page replaces only the index.
 - `public/...` serves static assets to GET and HEAD requests, so a page at a path under `public/` is shadowed for those methods. A page at exactly `public` is not shadowed.
 
 ### 2.8 End-of-init notice
-After `init` returns successfully, if any pages are neither titled nor listed, one line is logged: `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`.
+After `init` returns successfully, if any pages have no title and are not listed, one line is logged (an `index` page is exempt, because it answers `/plugins/<name>`): `[plugin] <name>: pages not offered in navigation (no title and no mah.menu): a, b`.
 
 ### 2.9 Rule table (each row is a row of `TestPageRuleTable` or `TestPageOptionErrors`; the docs carry the same table)
 
@@ -151,10 +151,10 @@ The errors are raised by `mah.page` itself, so a `mah.menu` call cannot avoid th
 
 **Behaviour:**
 - **Scrolling.** The panel has `max-height: min(70vh, 32rem); overflow-y: auto`. A focused link is scrolled into view by the browser.
-- **Closing on focus-out.** `@focusout="if ($event.relatedTarget && !$el.contains($event.relatedTarget)) open = false"`, on both Admin and Plugins.
+- **Closing on focus-out.** `@focusout="if ($event.relatedTarget && !$el.contains($event.relatedTarget)) <flag> = false"`, where `<flag>` is `adminOpen` or `pluginsOpen`.
   - The `relatedTarget` guard keeps a Safari click on a link from closing the panel before the click lands. A click on the scroll area or scrollbar also leaves the panel open.
   - Outside clicks still close it through the existing `@click.outside`, and Escape still closes it.
-- **Highlight.** The Plugins button is highlighted when `pluginNavMenu.Active` is true, which is the case for any `/plugins...` path.
+- **Highlight.** The Plugins button is highlighted when `pluginNavMenu.Active` is true, which is the case for `/plugins`, `/plugins.body` and any path under `/plugins/`.
 - **Visibility.** The Plugins button shows when `hasPluginManager and (not authEnabled or currentUser.IsAdmin or pluginNavMenu.Groups)`.
 - **Reduced motion.** The `x-transition` classes gain `motion-reduce:transition-none`.
 
@@ -186,7 +186,7 @@ The header lives inside title.tpl's region. That region sits above the content g
 - The server counts the entries after access filtering and renders the filter only above 12.
 - The markup is a visible `<label for="plugin-nav-filter">Filter plugin pages</label>`, then `<input type="search" id="plugin-nav-filter" autocomplete="off">`, then one `<p class="sr-only" aria-live="polite">`.
 - Typing hides entries whose title and plugin label do not contain the text, case-insensitively, using `x-show`. Hidden entries are not focusable. A section with no matches is hidden.
-- The live region reads "N pages shown" or "No pages match", debounced by 250ms.
+- The live region reads "N pages shown" ("1 page shown" for a single match) or "No pages match", debounced by 250ms.
 - Enter focuses the first visible link. Tab moves to the first visible link. Escape closes the panel and returns focus to the button.
 - With JavaScript off, every link still shows.
 
@@ -222,9 +222,9 @@ The header lives inside title.tpl's region. That region sits above the content g
   - `pageEntry` gains `title`, `description`, `parent`, `order`, `menuSet` (whether `menu` was explicit), `menu` and `seq`.
   - `MenuRegistration` gains `seq`.
   - `pm.navSeq` is incremented under `pm.mu`.
-- **Label.** `PluginInfo.Label` is parsed in the header parser (~773). `DisplayName()` returns the label, or the name.
+- **Label.** `PluginInfo.Label` is parsed in `readPluginIdentity`. `DisplayName()` returns the label, or the name.
 - **New file `page_nav.go`.**
-  - `NavEntry{Title, Description, URL, Path string; IsDocs bool}`
+  - `NavEntry{Title, Description, URL, Path string; IsDocs, MenuListed bool}`, plus unexported `order` and `seq`
   - `PluginNav{Name, Label, Description, Version, HomeURL string; Entries []NavEntry; HasDocs, HasIndexPage bool}`
   - `(pm) PluginNav(name) (PluginNav, bool)`
   - `(pm) AllPluginNav() []PluginNav`: enabled plugins that have entries or docs, sorted.
@@ -239,7 +239,7 @@ The header lives inside title.tpl's region. That region sits above the content g
   - The JSON discard list swaps `pluginMenuItems` for `pluginNavMenu`.
 - **One access filter.** `offeredPluginNav(access, groups)` is the only access filter, keyed by plugin name. `docs/architecture/plugin-pages.md` records that any per-page rule belongs there.
 - **Routes.** These are added inside `if pm != nil`, before the prefix catch-all:
-  - `GET /plugins` with the suffixes `""`, `.json` and `.body` (the same loop pattern as routes.go:612), rendering pluginDirectory.tpl.
+  - `GET /plugins` with the suffixes `""`, `.json` and `.body` (the same loop pattern as the other template routes in routes.go), rendering pluginDirectory.tpl.
   - `GET /plugins/`, which returns a 301 to `/plugins`.
 - **Authorization.** `withAuthorization` gets an exact `GET /plugins/` exemption (path and method) next to the block-batch exemption. `pluginCodePathName` is unchanged.
 - **Provider.** It reads through a small exported `PluginPages` interface (`ResolvePluginPage`, `PluginNav`, `HandlePage`), which `*PluginManager` satisfies and a test double can interleave.
@@ -253,9 +253,9 @@ The header lives inside title.tpl's region. That region sits above the content g
 - **`pluginDirectory.tpl`** is new.
 - **`menu.tpl`** changes as described in 3.1, 3.2 and 3.4. The filter's Alpine logic is a small `pluginNavFilter` `Alpine.data` in `src/components/`, registered in main.js.
 - **CSS.**
-  - `index.css` gains `.navbar-dropdown-heading`, `.navbar-dropdown-menu--scroll`, `.plugin-page-nav*` and `.plugin-home-card`.
+  - `index.css` gains `.navbar-dropdown-heading`, `.navbar-dropdown-menu--scroll`, `.navbar-dropdown-filter`, `.navbar-dropdown-filter-input`, `.plugin-page-description`, `.plugin-page-version`, `.plugin-page-nav*` and `.plugin-home-card`.
   - The `:focus-visible` outline rule is extended to the new interactive classes.
-  - Only existing palette tokens are used.
+  - It uses the existing `--nav-*` and stone tokens, plus a few literal colours (`#57534e` and two translucent `rgba` values).
 
 ### Bundled plugins
 Each gets a patch version bump. Every old version string is grepped across `plugins/`, `e2e/`, `docs-site/` and `*_test.go` first. The three byte-identical e2e copies are kept identical.
@@ -286,11 +286,11 @@ Each gets a patch version bump. Every old version string is grepped across `plug
 
 ### Docs
 - **`docs-site/docs/features/plugin-hooks.md`**
-  - **Pages:** the example snippet, the options table, the 2.9 rule table, then Titles, Parents, Strip/home/directory, "Special paths", "Headings (start at h2)" and "Not found".
+  - **Pages:** the example snippet, the options table, the 2.9 rule table, then "Page options", "Listed pages and context pages", "What the host builds from the options", "Plugin label", "Special paths", "Headings: start at h2" and not-found behaviour.
   - **Menus:** the 2.5 rules.
   - **Complete Example:** updated.
-- **`plugin-lua-api.md` and the header-fields doc** get the new options and `label`, wherever `mah.page` or the header table appears (grep).
-- **`docs/architecture/plugin-pages.md`**: invariants, why there is no cache, the access-filter rule, and why `/plugins` is not a plugin-code path. It is added to the subsystem list in `agents.md`.
+- **`plugin-system.md`** (the header-fields table) documents `label`, and **`api/plugins.md`** documents the new routes. `plugin-lua-api.md` describes neither `mah.page` nor the header, so it needed no change.
+- **`docs/architecture/plugin-pages.md`**: invariants, why there is no cache, the access-filter rule, and why `/plugins` is not a plugin-code path. It is added to the subsystem list in `AGENTS.md`.
 - **Wording** must match the code. No em dashes.
 
 ## 5. Verification
@@ -302,6 +302,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - Context page `reports/monthly/detail`: default parent `reports/monthly`.
   - Context page `item`: `parent="alpha"`, linked from alpha.
   - A legacy `mah.menu("Legacy", "legacy")` on an untitled page.
+  - Context page `broken` (`title = "Broken"`, `menu = false`): its handler raises an error.
   - One shortcode, so it has docs.
   - That makes 7 entries.
 - **`test-pages-lite`** (no label): listed pages `one` and `two`, no `index`, so it covers the generated home.
@@ -321,7 +322,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - **Mobile (390px):** the same sections.
   - **Header:** breadcrumb, h1, description, and the strip's current entry on a listed page, `reports/monthly`, `reports/monthly/detail` (parent marked, parent crumb), `item` (reached by clicking its link on alpha), a docs item, and the `index`/home at `/plugins/test-pages`.
   - **Strip:** clicking an entry navigates.
-  - **2-click walk:** with test-pages, test-pages-lite, test-banner, ketchup and project-management enabled, for every dropdown link:
+  - **2-click walk:** with test-pages, test-pages-lite, test-banner, ketchup, project-management, location-history and fal-ai enabled, for every dropdown link:
     - from `/notes`, open Plugins, click the link, and assert a 200 status and that the h1 equals the entry text.
     - on mobile, the hamburger, then the link.
   - **Mobile at 390×640:** scroll the panel to the last section's last link and activate it.
@@ -334,7 +335,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - an unknown key loads the plugin and logs the warning.
   - the end-of-init notices for unlisted pages and for an unresolved parent, triggered through enable and through reload.
   - `label` valid, invalid (warned and ignored) and absent.
-  - every error text is asserted exactly.
+  - every error text is asserted by substring.
 - **Legacy compatibility.**
   - test-banner and the frozen fal-ai load unchanged, and `plugin-pages.spec.ts` passes unchanged.
   - One added test checks that test-banner's links sit under a "test-banner" section.
@@ -354,7 +355,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
 - **Reflow.** At 320px, on a listed page, the home, the directory and the 404, `documentElement.scrollWidth` is at most 320, and the h1 and breadcrumb are not clipped.
 - **Keyboard, desktop.**
   - Tab to Plugins, Enter, then Tab to the group links, then Enter navigates.
-  - On the page, Tab through the strip. At 390px and 768px, where the strip overflows (asserted first), each focused link must lie inside the strip's rect, have `outline-style: solid`, and have an outline width of at least 2px.
+  - On the page, Tab through the strip. At 390px and 520px, where the strip overflows (asserted first), each focused link must lie inside the strip's rect, have `outline-style: solid`, and have an outline width of at least 2px.
   - Focus-out on both Admin and Plugins:
     - Tab past the last item closes the panel.
     - Shift+Tab from the first item back to the button keeps it open.
@@ -371,7 +372,7 @@ Each gets a patch version bump. Every old version string is grepped across `plug
   - Escape closes the panel.
   - With 12 or fewer entries, there is no filter and no live region.
 - **Aria snapshots (`toMatchAriaSnapshot`).**
-  - the open dropdown: `button "Plugins" [expanded]`, the groups with their names, the links in order, and `aria-current`.
+  - the open dropdown: the `Test Pages` group's list in order; a separate assertion checks `aria-current`. The mobile snapshot covers the `test-pages-lite` group.
   - the mobile Plugins section.
   - the home's heading tree: h1, then h2 Pages, then h3s, then h2 Documentation.
 - **Consistency.**
@@ -440,18 +441,18 @@ Each gets a patch version bump. Every old version string is grepped across `plug
 Postgres coverage is regression coverage only, since nothing here touches SQL.
 
 ## 6. Settled questions
-- **The plugin home** is the breadcrumb target, the destination for the directory's section heading, and the not-found fallback. It is not a listed page, and the dropdown section heading is a non-interactive label. This avoids announcing the plugin name twice and keeps the dropdown to destinations only. Every listed page is in the dropdown. The home is one click from any of its plugin's pages, through the breadcrumb. When a plugin registers `index`, the home *is* a listed page and appears in the dropdown like any other.
+- **The plugin home** is the breadcrumb target, the destination for the directory's section heading, and the not-found fallback. It is not a listed page, and the dropdown section heading is a non-interactive label. This avoids announcing the plugin name twice and keeps the dropdown to destinations only. Every listed page is in the dropdown. The home is one click from any of its plugin's pages, through the breadcrumb. When a plugin registers `index` with a `title` (or lists it with `mah.menu`), the home is a listed page and appears in the dropdown. An untitled `index` is the home but is not listed.
 - **Trailing slashes.**
   - `/plugins/<name>/` reaches the provider through the existing `PathPrefix("/plugins/")`. The provider's `SplitN` yields an empty page path, which renders the home, the same as `/plugins/<name>`. A Go router test covers both.
   - `/plugins/<name>/<page>/` is not normalized and returns 404, as it does today.
 - **`parent` cannot form cycles.** A `parent` must name a *listed* page, and listed pages have no parent, so the relation is always one step deep. A page that names itself is a context page naming a non-listed page, so it falls back. A Go row covers the self-parent case.
-- **`label` parsing.** It is read in `readPluginIdentity` (manager.go:756). That one function serves both discovery (`readPluginHeader`) and load. `/plugins/manage` does not show the label yet (a follow-up in section 9).
+- **`label` parsing.** It is read in `readPluginIdentity` (manager.go). That one function serves both discovery (`readPluginHeader`) and load. `/plugins/manage` does not show the label yet (a follow-up in section 9).
 - **End-of-init notices are advisory.** Render-time resolution is what governs. A page registered after `init`, for example in a setup action, is resolved correctly at render and is simply not mentioned in the notice.
 - **Keyboard contract.** The Plugins panel follows the WAI-ARIA disclosure navigation pattern: Tab and Shift+Tab move through it, Enter activates, Escape closes. Arrow-key navigation is deliberately absent, since that belongs to `role="menu"`, which this is not. The docs and the PR say so.
 - **Mobile ids.** The mobile copy uses `plugin-nav-mobile-group-<name>` for group headings and `plugin-nav-filter-mobile` for the filter input and its `label for`; the live regions have no id. The dropdown uses `plugin-nav-group-<name>` and `plugin-nav-filter`, so no plugin name can collide. An E2E test and `TestPluginNavIdsAreUniqueAcrossPluginNames` assert that the ids are unique across the page.
 - **Caching.** HTML responses carry no `Cache-Control`; only static delivery sets one (`server/static_delivery.go`). A disabled plugin's pages therefore leave every next page load, and its URLs return 404 at once.
 - **Window between snapshot and handler.** A page can vanish between the nav snapshot and the handler run, during a disable. That request returns 404 inside the chrome. The vanish-after-snapshot test covers it.
-- **project-management** has no h1 of its own: pm.js renders none (grep). After its h2 is removed, the host h1 "Projects" is the only page heading.
+- **project-management** has no h1 of its own: pm.js renders none (grep). After its old title heading is removed, the host h1 is the only h1; `pm.js` headings start at h2.
 
 - **Escaping and injection.**
   - Plugin-supplied strings (`label`, `title`, `description`, derived titles, menu labels) go only into HTML text nodes and quoted attribute values, through pongo2's autoescape.
@@ -461,7 +462,7 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
     - The existing `'{{ pi.FullPath }}' == currentPath` expression in menu.tpl:83 is deleted.
   - Tests:
     - A Go template test renders the nav with a label and title of `"><img src=x onerror=alert(1)>'"` and asserts the raw markup is escaped.
-    - An E2E test registers such a title in the test-pages fixture (`title = [["Quote' \"<b>"]]`) and asserts the page shows it as literal text and no dialog fires.
+    - An E2E test registers such a title in the test-pages fixture (`title = [[Beta Quote' "<b>]]`) and asserts the page shows it as literal text and no dialog fires.
 - **Ids are safe.** Every generated id comes from the plugin *name*, which `validPluginName` (`^[a-z][a-z0-9_-]{0,49}$`, manager.go:105) restricts to id-safe characters. A label never goes into an id.
 - **Docs are not in the dropdown.** Generated documentation is reference material, not a destination a plugin lists. It appears in the strip and on the home, one click from any of the plugin's pages. "Listed in navigation" in criterion 1 means a plugin's listed pages and `mah.menu` links. A `mah.menu` link to `docs` is the one documentation entry the dropdown keeps (`MenuListed`), because the author listed it. The docs say so.
 - **A plugin with only context pages** has no dropdown section and no directory entry (unless it has docs). Its pages still resolve with the full header. The docs say so, and a Go row covers it.
@@ -473,12 +474,12 @@ Postgres coverage is regression coverage only, since nothing here touches SQL.
 - **Allocations.** The benchmark runs with `-benchmem`. Bytes/op and allocs/op are reported in the PR next to ns/op. The target stays 50µs/op, measured rather than asserted.
 - **Index changing between snapshot and handler.** The provider decides once, from the snapshot, whether `/plugins/<name>` renders the `index` page or the generated home. If the snapshot says `index` and `HandlePage` then finds it gone, the request returns 404 under the same vanish rule. It never falls through to a mixed render.
 - **More E2E coverage.**
-  - **auth project:** a confined guest with test-pages open loads a page. An admin then disables test-pages through the API. The guest's next load has no section, and the page URL returns 404.
+  - **auth project:** a confined guest with test-pages open loads a page. An admin then disables test-pages through the API. The guest's next load has no section, and the page URL returns 403, the same as a plugin that never existed.
   - **default project:** `/plugins/test-pages-lite` returns 200 with the generated home. It used to return 200 with "Page not found".
 - **VoiceOver is not a gate.** The aria snapshots and axe are the gates. The VoiceOver spot check is extra evidence reported in the PR.
 - **Admin and Plugins differ.** The PR's "Behaviour changes" section calls out that the Plugins button is now a disclosure button while Admin keeps `aria-haspopup`.
 
-- **Lists inside groups.** Each dropdown group wraps its links in `ul role="list"` (Tailwind's list reset strips the implicit role in Safari, so the role is explicit). A screen reader announces "Test Pages, group, list, 7 items". The aria snapshot pins it.
+- **Lists inside groups.** Each dropdown group wraps its links in `ul role="list"` (Tailwind's list reset strips the implicit role in Safari, so the role is explicit). A screen reader announces "Test Pages, group, list, 6 items" (Documentation is not in the dropdown). The aria snapshot pins the list and its item order.
 - **Current marker under forced colors.** Forced colors keeps borders and repaints their colour to `CanvasText`, so the 2px bottom border stays visible, and only the current entry has one. As a precaution the rule also sets `border-bottom-color: CanvasText` inside `@media (forced-colors: active)`, matching the existing forced-colors blocks at index.css:6803. An E2E check with `page.emulateMedia({ forcedColors: 'active' })` asserts that the current link's computed `border-bottom-width` is `2px` and `border-bottom-style` is `solid`, and that no other strip link has a bottom border.
 - **Focus-out when `relatedTarget` is null** (focus going to browser chrome, or a click on a non-focusable spot). The panel stays open. That is deliberate, since the same guard is what keeps Safari link clicks working. `@click.outside` and Escape close it as before. An E2E test clicks the page body outside the panel and asserts it closes.
 - **Docs in the 2-click walk.** The walk also clicks Plugins, then a test-pages entry, then the strip's Documentation entry. It asserts status 200, the h1 "Documentation" and `aria-current` on that entry.
