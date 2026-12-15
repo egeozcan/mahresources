@@ -17,6 +17,11 @@ type adminSharesRow struct {
 	Name                    string
 	ShareToken              string
 	ShareCreatedAtFormatted string
+	// HasApp is true when the note holds an app block; LiveGrants and CollectsData
+	// are the badges the row shows for it.
+	HasApp       bool
+	LiveGrants   int
+	CollectsData bool
 }
 
 // AdminSharesContextProvider returns the Pongo2 context for /admin/shares —
@@ -38,9 +43,18 @@ func AdminSharesContextProvider(context AdminSharesPageContext) func(request *ht
 			return addErrContext(err, baseContext)
 		}
 
+		ids := make([]uint, 0, len(notes))
+		for _, n := range notes {
+			ids = append(ids, n.ID)
+		}
+		badges := context.NoteAppShareBadges(ids)
+
 		rows := make([]adminSharesRow, 0, len(notes))
 		for _, n := range notes {
 			row := adminSharesRow{ID: n.ID, Name: n.Name}
+			if b, ok := badges[n.ID]; ok {
+				row.HasApp, row.LiveGrants, row.CollectsData = true, b.LiveGrants, b.CollectsData
+			}
 			if n.ShareToken != nil {
 				row.ShareToken = *n.ShareToken
 			}

@@ -1066,3 +1066,54 @@ func noteAppFrameURLQuery(blockID uint, mode string) string {
 	v.Set("mode", mode)
 	return v.Encode()
 }
+
+// NoteAppShareBadge is what /admin/shares shows for a shared note that holds
+// apps: how many grants are serving visitors right now, and whether any of them
+// lets a visitor write.
+type NoteAppShareBadge struct {
+	LiveGrants   int
+	CollectsData bool
+}
+
+// NoteAppShareBadges summarises the shared notes' apps. A grant counts as live
+// under the dispatcher's own gate (enabled, approved for the published code, the
+// sharer still the approver with sign-in on), and a paused app has none.
+// Notes without an app block are absent from the map.
+func (ctx *MahresourcesContext) NoteAppShareBadges(noteIDs []uint) map[uint]NoteAppShareBadge {
+	out := map[uint]NoteAppShareBadge{}
+	if len(noteIDs) == 0 {
+		return out
+	}
+	var blocks []models.NoteBlock
+	if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Select("id, note_id").
+		Where("type = ? AND note_id IN ?", "app", noteIDs).Find(&blocks).Error; err != nil {
+		return out
+	}
+	authOn := ctx.AuthEnabled()
+	for _, b := range blocks {
+		s, e := ctx.noteAppSnapshot(ctx.unscopedDB(), b.NoteID, b.ID, false)
+		if e != nil {
+			continue
+		}
+		badge := out[b.NoteID]
+		if !s.Paused {
+			p := appGateParams{visitor: true, authOn: authOn, sharerID: s.SharedBy}
+			for i := range s.Grants {
+				g := &s.Grants[i]
+				if s.gateGrant(g, p) != nil {
+					continue
+				}
+				badge.LiveGrants++
+				if g.Grant.Collection != nil {
+					for _, perm := range g.Grant.Collection.Permissions {
+						if perm == AppPermCreate || perm == AppPermUpdate {
+							badge.CollectsData = true
+						}
+					}
+				}
+			}
+		}
+		out[b.NoteID] = badge
+	}
+	return out
+}

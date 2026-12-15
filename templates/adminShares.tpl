@@ -77,6 +77,10 @@
             </td>
             <td class="p-2">
               <a href="/note?id={{ note.ID }}" class="text-amber-700 hover:underline">{{ note.Name }}</a>
+              {% if note.HasApp %}
+              <span class="ml-1 inline-block px-2 py-0.5 rounded text-xs font-medium border bg-stone-50 text-stone-800 border-stone-400" data-testid="admin-share-app-live">{{ note.LiveGrants }} live grant{% if note.LiveGrants != 1 %}s{% endif %}</span>
+              {% if note.CollectsData %}<span class="ml-1 inline-block px-2 py-0.5 rounded text-xs font-medium border bg-amber-50 text-amber-950 border-amber-600" data-testid="admin-share-app-collects">collects data</span>{% endif %}
+              {% endif %}
             </td>
             <td class="p-2 font-mono text-xs break-all">
               {% if shareUrlConfigured %}

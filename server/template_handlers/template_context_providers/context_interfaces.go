@@ -77,6 +77,7 @@ type AdminSettingsPageContext interface {
 // AdminSharesPageContext serves /admin/shares.
 type AdminSharesPageContext interface {
 	GetSharedNotes() ([]models.Note, error)
+	NoteAppShareBadges(noteIDs []uint) map[uint]application_context.NoteAppShareBadge
 	Settings() *application_context.RuntimeSettings
 }
 
