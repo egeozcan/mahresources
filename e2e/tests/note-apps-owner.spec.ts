@@ -756,3 +756,24 @@ test.describe('draft preview: a check that was not stored is reported again', ()
     await expect.poll(async () => (await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json()).check).not.toBeNull();
   });
 });
+
+test.describe('Exposure panel: visitor health', () => {
+  test('shows the counters a visitor report adds up to, in words', async ({ page, appServer }) => {
+    const app = await proposedApp(appServer);
+    await approveAll(appServer, app, true);
+    const view = await (await appServer.request.get(`/v1/note/app?blockId=${app.blockId}`)).json();
+    const healthUrl = `${appServer.shareURL}${view.shareUrl}/app/${app.blockId}/health`;
+    for (const data of [
+      { scriptErrors: [{ class: 'TypeError', line: 5, col: 1 }] },
+      { scriptErrors: [{ class: 'TypeError', line: 12, col: 4 }], a11y: [{ rule: 'label', count: 1 }], refused: { forbidden: 4 } },
+    ]) {
+      const res = await appServer.request.post(healthUrl, { data });
+      expect(res.status(), await res.text()).toBe(204);
+    }
+    await openNote(page, app);
+    await expect(panel(page)).toContainText(
+      "Last 24 h (reported by visitors' browsers, not verified): 2 script errors (TypeError at line 12), 4 refused calls, 1 accessibility problem.",
+    );
+    await expect(panel(page)).not.toContainText('[object Object]');
+  });
+});

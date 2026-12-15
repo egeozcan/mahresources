@@ -384,15 +384,21 @@ export function blockApp(blockSource, cfg) {
         get healthLine() {
             const h = this.view && this.view.health;
             if (!h) return '';
+            // The server counts per class / rule / code; a plain number is tolerated.
+            const total = (v) => (v && typeof v === 'object'
+                ? Object.values(v).reduce((n, x) => n + (Number(x) || 0), 0)
+                : Number(v) || 0);
             const c = h.counters || {};
-            const errs = c.scriptErrors || 0;
-            const refused = c.refused || 0;
-            const a11y = c.a11y || 0;
+            const errs = total(c.scriptErrors);
+            const refused = total(c.refused);
+            const a11y = total(c.a11y);
             if (!errs && !refused && !a11y) return '';
-            const recent = (h.recentErrors || [])[0];
+            const recents = h.recentErrors || [];
+            const recent = recents[recents.length - 1];
             const at = recent ? ' (' + recent.class + ' at line ' + recent.line + ')' : '';
-            return 'Last 24 h (reported by visitors\' browsers, not verified): ' + errs + ' script errors' + at +
-                ', ' + refused + ' refused calls, ' + a11y + ' accessibility problems.';
+            const n = (count, one, many) => count + ' ' + (count === 1 ? one : many);
+            return 'Last 24 h (reported by visitors\' browsers, not verified): ' + n(errs, 'script error', 'script errors') + at +
+                ', ' + n(refused, 'refused call', 'refused calls') + ', ' + n(a11y, 'accessibility problem', 'accessibility problems') + '.';
         },
 
         grantStateText(g) {

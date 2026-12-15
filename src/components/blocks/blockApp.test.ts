@@ -520,3 +520,24 @@ describe('the grants editor and concurrent changes', () => {
     expect(c.grantsEditor.versions).toEqual({ rsvps: 4 });
   });
 });
+
+describe('the exposure panel health line', () => {
+  it('sums the per-class maps the server sends and names the newest error', () => {
+    const c = panel(view({
+      health: {
+        counters: { scriptErrors: { TypeError: 1, RangeError: 1 }, a11y: { label: 1 }, refused: { forbidden: 3, rate: 1 } },
+        recentErrors: [{ class: 'RangeError', line: 3, col: 1 }, { class: 'TypeError', line: 12, col: 4 }],
+      },
+    }));
+    expect(c.healthLine).toBe(
+      "Last 24 h (reported by visitors' browsers, not verified): 2 script errors (TypeError at line 12), 4 refused calls, 1 accessibility problem.",
+    );
+    expect(c.healthLine).not.toContain('[object Object]');
+  });
+
+  it('still accepts plain numbers and says nothing when every counter is empty', () => {
+    expect(panel(view({ health: { counters: { scriptErrors: 2, refused: 0, a11y: 0 }, recentErrors: [] } })).healthLine)
+      .toContain('2 script errors, 0 refused calls, 0 accessibility problems');
+    expect(panel(view({ health: { counters: { scriptErrors: {}, a11y: {}, refused: {} }, recentErrors: [] } })).healthLine).toBe('');
+  });
+});
