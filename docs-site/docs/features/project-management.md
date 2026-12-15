@@ -297,8 +297,11 @@ necessary when the action runs. An unknown content type on a resource list does
 not hide content-type-filtered actions.
 
 The four views have distinct URLs: `/plugins/project-management/board`,
-`/backlog`, `/dashboard` and `/timeline` under the same prefix. Their menu entries
-appear in the host's **Plugins** dropdown. Existing `?view=` links still work.
+`/backlog`, `/dashboard` and `/timeline` under the same prefix. Only **Projects**
+(the board) is listed in the host's **Plugins** dropdown, under **Project Management**.
+The other three are context pages of the board: the page strip and breadcrumb treat
+them as part of it, and the board's own toolbar switches between the views.
+Existing `?view=` links still work.
 
 ## Status defaults and rollups
 

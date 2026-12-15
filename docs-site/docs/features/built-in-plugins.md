@@ -110,12 +110,12 @@ Reference implementation demonstrating the plugin API: injections, hooks, pages,
 |---------|-------------|
 | Page injection | Footer banner controlled by a boolean setting |
 | Hooks | Logs note and resource creation events |
-| Custom page | `/plugins/example-plugin/info` displays the greeting setting |
-| Menu item | "Plugin Info" links to the custom page |
+| Custom pages | `/plugins/example-plugin/info` ("Plugin info") displays the greeting setting, `/plugins/example-plugin/settings-preview` ("Settings preview") lists the settings, and `/plugins/example-plugin/item?id=1` ("Item detail") is a context page linked from the first |
+| Plugins menu | Both listed pages appear under "Example Plugin"; the context page does not |
 
 ## fal-ai
 
-AI-powered image processing using [fal.ai](https://fal.ai). Requires a FAL.AI API key configured in plugin settings. The plugin registers seven resource actions (available from the resource detail view, and some from resource cards in list views) plus a **Generate Image** page.
+AI-powered image processing using [fal.ai](https://fal.ai). Requires a FAL.AI API key configured in plugin settings. The plugin registers seven resource actions (available from the resource detail view, and some from resource cards in list views) plus a **Generate image** page.
 
 Supported input formats: PNG, JPEG, WebP, GIF, TIFF, BMP. SVG inputs are filtered out; **Vectorize** produces SVG output from a raster source.
 
@@ -165,7 +165,7 @@ The `edit` (AI Edit) action accepts more than one input image through an `extra_
 
 ### Generate Image page
 
-The plugin also adds a **Generate Image** page (`/plugins/fal-ai/generate`, linked from the plugin menu) for text-to-image generation. It runs as an asynchronous job and supports `nanobanana2` (default), `nanobanana21`, `nanobananapro`, `nanobanana_lite`, `gptimage25_flare`, `gptimage25_sunburst`, `flux3`, `flux3klein`, `krea3`, `qwen3`, `seedream5lite`, `mai25`, `mai25pro`, `ideogram_v4`, `recraft_v4_style`, `recraft_v4_style_pro`, `krea2_style`, `gptimage2`, `seedream5`, `grok2`, `muse`, and `fibo15`. The withdrawn Imagen 4 preview endpoints were removed after their live schemas and queue routes began returning 404. Generated images are saved as new resources.
+The plugin also adds a **Generate image** page (`/plugins/fal-ai/generate`, linked from the plugin menu) for text-to-image generation. It runs as an asynchronous job and supports `nanobanana2` (default), `nanobanana21`, `nanobananapro`, `nanobanana_lite`, `gptimage25_flare`, `gptimage25_sunburst`, `flux3`, `flux3klein`, `krea3`, `qwen3`, `seedream5lite`, `mai25`, `mai25pro`, `ideogram_v4`, `recraft_v4_style`, `recraft_v4_style_pro`, `krea2_style`, `gptimage2`, `seedream5`, `grok2`, `muse`, and `fibo15`. The withdrawn Imagen 4 preview endpoints were removed after their live schemas and queue routes began returning 404. Generated images are saved as new resources.
 
 The page renders a documented union of prompt, sizing, format, seed, quality/background, safety, Nano Banana advanced controls, and Bria style preset. Each model receives only the fields its own schema declares:
 
@@ -208,7 +208,7 @@ Draw new images and edit existing ones in [Ketchup](https://github.com/egeozcan/
 |----------------|-------|--------|
 | **Edit in Ketchup** | Sidebar of a PNG, JPEG, WebP or BMP resource, and the card menu on resource lists | **Save as new version** uploads the edit as a new version of the resource. **Save as new resource** files it as a separate resource, named after the original with "(edited)" and owned by the same group, instead. Tags, notes and other groups are not copied. |
 | **New image in this group** | Sidebar of a group | **Save to library** creates a resource owned by the group. |
-| **New Image** | Plugins menu | **Save to library** creates a resource with no owner. |
+| **Image editor** | Plugins menu | **Save to library** creates a resource with no owner. |
 
 After a new image is first saved, the page switches to editing that resource, so saving again adds a version. Ctrl/Cmd+S saves too.
 
@@ -223,7 +223,7 @@ The editor itself is Ketchup's embeddable build, committed as `plugins/ketchup/p
 
 ## location-history
 
-Import a Google location export and ask it where you were. Upload the JSON file and run **Import location history** on it (resource sidebar or card menu). Then open **Location History** from the Plugins menu (`/plugins/location-history/query`).
+Import a Google location export and ask it where you were. Upload the JSON file and run **Import location history** on it (resource sidebar or card menu). Then open **Timeline** under **Location History** in the Plugins menu (`/plugins/location-history/query`).
 
 | File | Where it comes from |
 |------|---------------------|
