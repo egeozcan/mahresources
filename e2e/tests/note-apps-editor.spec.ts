@@ -213,11 +213,13 @@ test.describe('the code editor', () => {
   test('a bidi override or zero-width character in the code is shown by its code point in the diff', async ({ page, appServer }) => {
     const app = await liveApp(appServer);
     const tricky = '<h2>Notes app</h2>\n<p>safe\u202E gnirts\u200B</p>';
-    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, title: 'Notes\u202Eapp', html: tricky } });
+    // The title is refused the same characters, so only the code carries them.
+    const badTitle = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, title: 'Notes\u202Eapp' } });
+    expect(badTitle.status()).toBe(422);
+    const put = await appServer.request.put('/v1/note/app/content', { data: { blockId: app.blockId, html: tricky } });
     expect(put.ok(), await put.text()).toBe(true);
     await openNote(page, app);
     await page.getByTestId('app-draft-note').getByRole('button', { name: 'Review and publish' }).click();
-    // The title carries the override too, so the dialog's own name is not 'Approve Notes app'.
     const dialog = page.getByTestId('app-approve-dialog');
     const added = dialog.locator('[data-diff-type="add"]').filter({ hasText: 'safe' });
     await expect(added).toHaveCount(1);
@@ -225,8 +227,6 @@ test.describe('the code editor', () => {
     await expect(marks).toHaveText(['\u27E8U+202E\u27E9', '\u27E8U+200B\u27E9']);
     // The raw characters are gone from the rendered text, so nothing reorders it.
     expect(await added.evaluate((el) => /[\u202E\u200B]/.test(el.textContent || ''))).toBe(false);
-    // A title change is a meta line, marked the same way.
-    await expect(dialog.getByTestId('app-diff').locator('p [data-invisible="true"]')).toHaveText('\u27E8U+202E\u27E9');
   });
 
   test('with no grants ticked, an approval publishes the code and enables nothing', async ({ page, appServer }) => {
