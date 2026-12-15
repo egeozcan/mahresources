@@ -123,8 +123,8 @@
                     {% endif %}
                     {% for group in pluginNavMenu.Groups %}
                     <div role="group" aria-labelledby="plugin-nav-group-{{ group.Name }}" x-show="groupVisible($el)">
-                        <span id="plugin-nav-group-{{ group.Name }}" class="navbar-dropdown-heading">{{ group.Label }}</span>
-                        <ul role="list">
+                        <span id="plugin-nav-group-{{ group.Name }}" class="navbar-dropdown-heading my-1 border-l-3 border-stone-400 bg-stone-100 py-1!">{{ group.Label }}</span>
+                        <ul role="list" class="pl-3">
                             {% for entry in group.Entries %}
                             <li data-filter-text="{{ entry.Title }} {{ group.Label }}" x-show="matches($el)"><a href="{{ entry.URL }}"
                                class="navbar-dropdown-item {% if entry.URL == path %}navbar-dropdown-item--active{% endif %}"
@@ -243,8 +243,8 @@
                 {% endif %}
                 {% for group in pluginNavMenu.Groups %}
                 <div role="group" aria-labelledby="plugin-nav-mobile-group-{{ group.Name }}" x-show="groupVisible($el)">
-                    <span id="plugin-nav-mobile-group-{{ group.Name }}" class="navbar-dropdown-heading">{{ group.Label }}</span>
-                    <ul role="list">
+                    <span id="plugin-nav-mobile-group-{{ group.Name }}" class="navbar-dropdown-heading my-1 border-l-3 border-stone-400 bg-stone-100 py-1!">{{ group.Label }}</span>
+                    <ul role="list" class="pl-3">
                         {% for entry in group.Entries %}
                         <li data-filter-text="{{ entry.Title }} {{ group.Label }}" x-show="matches($el)"><a href="{{ entry.URL }}"
                            class="navbar-mobile-link {% if entry.URL == path %}navbar-mobile-link--active{% endif %}"
