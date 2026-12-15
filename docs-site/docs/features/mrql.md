@@ -45,7 +45,7 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, `SCOPE`, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate is allowed.
+Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, aggregates (so no summaries), `SCOPE`, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate is allowed.
 
 The bar additionally accepts a trailing `ORDER BY`, which it applies as the list's own sort rather than passing to the filter; a sort key the list cannot express is dropped. `ORDER BY` is rejected on the `mrql=` API parameter and on `--mrql`.
 
@@ -77,7 +77,7 @@ Global search (`Ctrl/Cmd+K`) recognizes MRQL:
 ### Basic Structure
 
 ```
-[type = "resource|note|group" AND] <conditions> [GROUP BY <field> [<aggregates>] [HAVING <aggregate-conditions>]] [ORDER BY <field> [ASC|DESC]] [LIMIT <n>] [OFFSET <n>]
+[type = "resource|note|group" AND] <conditions> [GROUP BY <key>[, <key>...]] [<aggregates>] [HAVING <aggregate-conditions>] [ORDER BY <field> [ASC|DESC]] [LIMIT <n>] [OFFSET <n>]
 ```
 
 Conditions are field-value comparisons joined with `AND`, `OR`, and `NOT`.
@@ -433,6 +433,7 @@ Scope is applied before grouping:
 
 ```
 type = resource SCOPE 42 GROUP BY contentType COUNT()
+type = resource SCOPE 42 COUNT() MEDIAN(fileSize)
 ```
 
 ### No Scope
@@ -446,30 +447,45 @@ Omitting `SCOPE` or using `SCOPE 0` returns all matching entities regardless of 
 
 ## GROUP BY and Aggregation
 
-Group results by field values with optional aggregate functions. GROUP BY requires an explicit entity type (`type = "resource"`, `type = "note"`, or `type = "group"`).
+Group results by field values with optional aggregate functions, or leave out `GROUP BY` and aggregate the whole filtered set. Both need an explicit entity type (`type = "resource"`, `type = "note"`, or `type = "group"`).
 
 ```
-type = "<entity>" [<conditions>] GROUP BY <field>[, <field>...] [<aggregates>] [ORDER BY ...] [LIMIT <n>]
+type = "<entity>" [<conditions>] GROUP BY <key>[, <key>...] [<aggregates>] [HAVING ...] [ORDER BY ...] [LIMIT <n>]
+type = "<entity>" [<conditions>] <aggregates> [HAVING ...] [ORDER BY ...] [LIMIT <n>]
 ```
 
-### Two Modes
+A `<key>` is a field, a [date bucket](#aggregated-mode) such as `created.month`, a `<relation>.count`, or `BIN(field, width)`.
+
+### Modes
 
 | Mode | Trigger | Returns |
 |------|---------|---------|
-| Aggregated | GROUP BY with aggregate functions | Flat rows with computed values |
-| Bucketed | GROUP BY without aggregate functions | Entity rows organized into groups |
+| Aggregated | `GROUP BY` with aggregate functions | One flat row of computed values per group |
+| Summary | Aggregate functions with no `GROUP BY` | One flat row for the whole filtered set |
+| Bucketed | `GROUP BY` without aggregate functions | Entity rows organized into groups |
 
 ### Aggregate Functions
 
 | Function | Argument | Field types | Output key |
 |----------|----------|-------------|------------|
 | `COUNT()` | none | n/a | `count` |
-| `SUM(field)` | required | numeric, meta | `sum_{field}` |
-| `AVG(field)` | required | numeric, meta | `avg_{field}` |
-| `MIN(field)` | required | numeric, datetime, meta | `min_{field}` |
-| `MAX(field)` | required | numeric, datetime, meta | `max_{field}` |
+| `COUNT(field)` | required | scalar, meta, `<relation>.count` | `count_{field}` |
+| `COUNT(DISTINCT field)` | required | scalar, meta | `count_distinct_{field}` |
+| `SUM(field)` | required | numeric, meta, `<relation>.count` | `sum_{field}` |
+| `AVG(field)` | required | numeric, meta, `<relation>.count` | `avg_{field}` |
+| `MIN(field)` | required | numeric, datetime, meta, `<relation>.count` | `min_{field}` |
+| `MAX(field)` | required | numeric, datetime, meta, `<relation>.count` | `max_{field}` |
+| `MEDIAN(field)` | required | numeric, meta, `<relation>.count` | `median_{field}` |
+| `PERCENTILE(field, p)` | field and a number 0 to 100 | numeric, meta, `<relation>.count` | `p{p}_{field}` (`p90_fileSize`, `p99_9_width`) |
+| `IQR(field)` | required | numeric, meta, `<relation>.count` | `iqr_{field}` |
+| `STDDEV(field)`, `STDDEV_POP(field)` | required | numeric, meta, `<relation>.count` | `stddev_{field}`, `stddev_pop_{field}` |
+| `VARIANCE(field)`, `VARIANCE_POP(field)` | required | numeric, meta, `<relation>.count` | `variance_{field}`, `variance_pop_{field}` |
+| `PERCENT()` | none | n/a | `percent` |
+| `PERCENT(field)` | required | numeric, meta, `<relation>.count` | `percent_{field}` |
+| `COUNT_IF(condition)` | a filter expression | n/a | `count_if_{field}` (first field the condition names) |
+| `PERCENT_IF(condition)` | a filter expression | n/a | `percent_if_{field}` |
 
-Aggregate functions are case-insensitive (`count()`, `COUNT()`, `Count()` all work).
+Aggregate functions are case-insensitive (`count()`, `COUNT()`, `Count()` all work). Any aggregate can end with `AS name` to choose its output key (`COUNT() AS n`). The statistics functions, their exact definitions (sample versus population, the percentile method, which meta values count as numbers, empty sets) and the chart are documented in [MRQL Statistics](./mrql-statistics.md).
 
 ### Aggregated Mode
 
@@ -482,24 +498,48 @@ type = resource GROUP BY contentType COUNT() ORDER BY count DESC
 type = resource GROUP BY meta.source COUNT()
 type = note GROUP BY owner, noteType COUNT()
 type = resource AND fileSize > 10mb GROUP BY contentType MIN(fileSize) MAX(fileSize)
+type = resource GROUP BY contentType COUNT() MEDIAN(fileSize) PERCENTILE(fileSize, 90)
 ```
 
 Each result row includes the grouped field values plus one key per aggregate function (e.g., `count`, `sum_fileSize`, `avg_fileSize`).
 
-The response also carries a `columns` array: the column names in the order the query wrote them, grouped fields first and then aggregates. The `/mrql` results table, `mr mrql run` and `mrql export --format csv` all follow it, so the three agree. Read `columns` rather than the key order of a `rows` entry -- a JSON object carries no order, and enumerating a row's keys gives you the parser's order, not the query's.
+The response also carries a `columns` array: the column names in the order the query wrote them, grouped fields first and then aggregates. The `/mrql` results table, `mr mrql run` and `mrql export --format csv` all follow it, so the three agree. Read `columns` rather than the key order of a `rows` entry -- a JSON object carries no order, and enumerating a row's keys gives you the parser's order, not the query's. It also carries `columnInfo` (the role, kind, unit and bin width of each column) and `truncated`; see [MRQL Statistics](./mrql-statistics.md#columninfo-and-truncated).
 
-Add `HAVING` after the aggregate list to keep only buckets whose aggregates match; conditions use aggregate functions (never plain fields) and combine with `AND` / `OR` / `NOT`:
+Add `HAVING` after the aggregate list to keep only buckets whose aggregates match; conditions use aggregate functions (never plain fields) and combine with `AND` / `OR` / `NOT`. Any aggregate above can be used, and it does not have to be in the aggregate list:
 
 ```
 type = resource GROUP BY hash COUNT() HAVING COUNT() > 1 ORDER BY count DESC
 type = resource GROUP BY tags COUNT() HAVING SUM(fileSize) > 1gb AND COUNT() >= 10
 ```
 
-Datetime fields can be bucketed by calendar period with `.day`, `.week` (Monday start), `.month`, or `.year` -- valid in GROUP BY (both modes) and its ORDER BY only:
+Datetime fields can be bucketed by calendar period in UTC with `.day`, `.week` (Monday start), `.month`, or `.year` -- valid in GROUP BY (both modes) and its ORDER BY only:
 
 ```
 type = note GROUP BY created.month COUNT() ORDER BY created.month ASC
 ```
+
+### Summary Mode
+
+Aggregates written directly after the filter, with no `GROUP BY`, summarise the whole filtered set in a single row (`SCOPE` still goes before the aggregates):
+
+```
+type = resource COUNT() SUM(fileSize) AVG(fileSize) MEDIAN(fileSize)
+type = resource AND contentType ~ "image/*" SCOPE 42 COUNT() PERCENTILE(width, 90)
+type = resource COUNT() MEDIAN(fileSize) HAVING COUNT() >= 30
+```
+
+`HAVING`, `ORDER BY`, `LIMIT` and `OFFSET` mean what they mean in SQL for one group: `HAVING` keeps or drops the row, so the last example returns no row unless at least 30 resources match. A summary returns a row even when nothing matches (counts are 0, other aggregates NULL), and the server never adds its default `LIMIT` to it. See [MRQL Statistics](./mrql-statistics.md#summaries).
+
+### Numeric Bins
+
+`BIN(field, width)` is a `GROUP BY` key that groups a number into fixed-width bins, the basis of a histogram. The key is the bin's lower bound and is named `bin_{field}`. `fileSize` accepts the size units in the width:
+
+```
+type = resource GROUP BY BIN(fileSize, 5mb) COUNT()
+type = resource AND contentType ~ "image/*" GROUP BY BIN(width, 200) COUNT() AVG(height)
+```
+
+`<relation>.count` can be a key too (`GROUP BY tags.count COUNT()`). See [MRQL Statistics](./mrql-statistics.md#histograms-bin) for the exact bin rules.
 
 ### Bucketed Mode
 
@@ -517,12 +557,13 @@ A bucketed response carries a `keyColumns` array, the counterpart of `columns` a
 
 ### ORDER BY with GROUP BY
 
-- **Aggregated mode:** ORDER BY can reference group fields or aggregate output keys (`count`, `sum_fileSize`, etc.)
+- **Aggregated mode:** ORDER BY can reference group fields or aggregate output keys (`count`, `sum_fileSize`, `median_fileSize`, an `AS` alias, etc.)
+- **Summary mode:** ORDER BY can reference aggregate output keys only; with one row it changes nothing
 - **Bucketed mode:** ORDER BY applies to items within each bucket
 
 ### Constraints
 
-- GROUP BY requires `type = "resource|note|group"` (cross-entity grouping is not supported)
+- GROUP BY, and aggregates without it (a summary), require `type = "resource|note|group"` (cross-entity grouping is not supported)
 - Traversal paths are supported: `owner.name`, `owner.parent.name`, `owner.meta.key`, etc.
 - Maximum 1000 buckets in bucketed mode
 
@@ -795,6 +836,30 @@ type = resource AND fileSize > 10mb GROUP BY contentType MIN(fileSize) MAX(fileS
 type = note GROUP BY owner, noteType COUNT()
 ```
 
+### Median and 90th percentile file size per content type
+
+```
+type = resource GROUP BY contentType COUNT() MEDIAN(fileSize) PERCENTILE(fileSize, 90)
+```
+
+### File size histogram in 5 MB bins
+
+```
+type = resource GROUP BY BIN(fileSize, 5mb) COUNT()
+```
+
+### Share of untagged resources per content type
+
+```
+type = resource GROUP BY contentType COUNT() PERCENT_IF(tags IS EMPTY) AS untagged_pct ORDER BY untagged_pct DESC
+```
+
+### Library summary in one row
+
+```
+type = resource COUNT() SUM(fileSize) AVG(fileSize) MEDIAN(fileSize) STDDEV(fileSize)
+```
+
 ### Resources bucketed by content type (5 per bucket)
 
 ```
@@ -859,7 +924,7 @@ plugin `mah.db.mrql_query`, supply `param-<name>` attributes / a `params` table.
 query would run **without executing it**. The reported SQL reflects what would
 actually run: the default `LIMIT` is applied, `SCOPE` is resolved, and RBAC forced
 scoping is included. A flat single-entity query yields one statement; a
-cross-entity query yields one per entity table; aggregated `GROUP BY` yields one;
+cross-entity query yields one per entity table; aggregated `GROUP BY` or a summary yields one;
 bucketed `GROUP BY` shows the key-discovery query and notes the per-bucket fan-out.
 
 ```bash
@@ -877,7 +942,7 @@ raw parameterized SQL and its bind variables.
 download. `format=csv` (default) or `format=json`. The same inputs as execution
 apply (`query` or `id`/`name`, `params`, `limit`, `page`, `buckets`, `offset`).
 
-- **CSV -- aggregated**: the `GROUP BY` keys then the aggregate aliases, in query order.
+- **CSV -- aggregated**: the `GROUP BY` keys (none for a summary) then the aggregate output keys or `AS` aliases, in query order. A NULL is an empty cell.
 - **CSV -- flat**: a fixed scalar column set per entity (`meta` as a JSON string).
   CSV requires a single entity type -- use `format=json` for cross-entity results.
 - **CSV -- bucketed**: the bucket-key columns prepended to the flat item columns.
@@ -897,4 +962,5 @@ re-submit the current query and parameters.
 ## See Also
 
 - [MRQL Reference](./mrql-reference.md) -- compact syntax cheatsheet for quick lookup
+- [MRQL Statistics](./mrql-statistics.md) -- summaries, percentiles, spread, shares, histograms and the result chart
 - [Saved Queries (SQL)](./saved-queries.md) -- the raw-SQL query runner, separate from MRQL saved queries (documented above)

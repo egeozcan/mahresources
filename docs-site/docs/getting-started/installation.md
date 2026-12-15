@@ -13,7 +13,7 @@ Authentication is **off by default**. Never expose the server directly to the pu
 ## Prerequisites
 
 ### Building from Source
-- **Go 1.26+** - [Download Go](https://go.dev/dl/)
+- **Go 1.27.5+** - [Download Go](https://go.dev/dl/). On macOS, Go 1.27 requires macOS 13 Ventura or later.
 - **Node.js 20.19+ or 22.12+** - [Download Node.js](https://nodejs.org/). This is Vite 8's supported range; older 20.x and 22.x releases fail `npm install` with `EBADENGINE`
 - **A C compiler** - the SQLite driver is cgo-based, so it needs one: Xcode command line tools on macOS, `build-essential` on Debian or Ubuntu. Do not set `CGO_ENABLED=0`, or the binary builds without working SQLite
 

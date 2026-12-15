@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -35,7 +35,7 @@ import (
 // sanitizeUnderAuthFilter is the `sanitize_under_auth` filter. Its parameter
 // is whether auth is on; only an explicit false skips sanitizing, so a page
 // whose context forgot to say renders sanitized rather than raw.
-func sanitizeUnderAuthFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func sanitizeUnderAuthFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	if enabled, ok := param.Interface().(bool); ok && !enabled {
 		return in, nil
 	}

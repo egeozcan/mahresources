@@ -110,6 +110,18 @@ Smaller wins, individually shippable:
   and `ts_rank` are available).
 - Regex match on Postgres.
 
+## Package 7: Statistics
+
+Design: `v3-package-7-statistics-design.md`
+
+Statistical analysis in MRQL: summaries (aggregates with no `GROUP BY`),
+`MEDIAN`, `PERCENTILE`, `IQR`, sample and population `STDDEV`/`VARIANCE`,
+`COUNT(field)`, `COUNT(DISTINCT field)`, `PERCENT`, `COUNT_IF`, `PERCENT_IF`,
+`AS` aliases, `BIN(field, width)` histogram keys, `<relation>.count` as an
+aggregate argument and key, a chart above aggregated results on `/mrql`, and
+`columnInfo` / `truncated` in the aggregated response. User docs:
+`docs-site/docs/features/mrql-statistics.md`.
+
 ## Explicitly deferred
 
 - **Sub-queries** (`group IN (SELECT ...)`): adds a lot of grammar and validator

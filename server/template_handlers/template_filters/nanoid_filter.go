@@ -1,12 +1,12 @@
 package template_filters
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/matoous/go-nanoid/v2"
 )
 
 //goland:noinspection GoUnusedParameter
-func nanoidFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func nanoidFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	input := in.String()
 	id, err := gonanoid.New()
 

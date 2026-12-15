@@ -13,6 +13,14 @@ import (
 	"mahresources/skills"
 )
 
+// mrqlStatisticsExamples are complete queries the mrql_query description quotes.
+// TestMRQLStatisticsExamplesParse parses them, so the help text cannot teach
+// syntax the parser rejects.
+var mrqlStatisticsExamples = []string{
+	`type = resource COUNT() MEDIAN(fileSize) PERCENTILE(fileSize, 90)`,
+	`type = resource GROUP BY BIN(fileSize, 5mb) COUNT()`,
+}
+
 // MRQLFacts are the deployment facts a model needs to write MRQL that runs
 // here, not merely MRQL that parses.
 type MRQLFacts struct {
@@ -274,6 +282,20 @@ func vocabularyRow(sec vocabularySection, it map[string]any) any {
 	return row
 }
 
+// mrqlQueryDescription is the mrql_query tool's description.
+func mrqlQueryDescription() string {
+	return "Run a Mahresources Query Language query and return matching resources, notes or groups, or GROUP BY rows/buckets. " +
+		"Shape: [type = resource|note|group AND] <conditions> [SCOPE <group>] [GROUP BY ...] [ORDER BY ...] [LIMIT n] [OFFSET n]. " +
+		"Example: type = resource AND tags = \"photo\" AND created > -30d ORDER BY created DESC LIMIT 20. " +
+		"Strings are double-quoted; ~ is a case-insensitive wildcard match (name ~ \"report*\"); there is no LIKE, HAS or CONTAINS. " +
+		"category and noteType take numeric IDs. " +
+		"Statistics: aggregates written right after the filter, with no GROUP BY, return one summary row (" + mrqlStatisticsExamples[0] + "); " +
+		"functions are COUNT, COUNT(DISTINCT), SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE(field, p), IQR, STDDEV, VARIANCE (sample), STDDEV_POP, VARIANCE_POP (population), " +
+		"PERCENT, COUNT_IF and PERCENT_IF; GROUP BY BIN(field, width) makes histogram keys (" + mrqlStatisticsExamples[1] + "); AS names a column. " +
+		"Read mrql_reference before writing a non-trivial query, " +
+		"and look up local tag, category and meta key names with mrql_vocabulary."
+}
+
 // buildMRQLTools returns the MRQL tools: running, validating and saving
 // queries, plus the reference and the caller's vocabulary to write them from.
 func buildMRQLTools(c *Catalog) ([]namedTool, error) {
@@ -313,14 +335,9 @@ func buildMRQLTools(c *Catalog) ([]namedTool, error) {
 	return []namedTool{
 		{
 			tool: &mcp.Tool{
-				Name:  "mrql_query",
-				Title: "Run an MRQL query",
-				Description: "Run a Mahresources Query Language query and return matching resources, notes or groups, or GROUP BY rows/buckets. " +
-					"Shape: [type = resource|note|group AND] <conditions> [SCOPE <group>] [GROUP BY ...] [ORDER BY ...] [LIMIT n] [OFFSET n]. " +
-					"Example: type = resource AND tags = \"photo\" AND created > -30d ORDER BY created DESC LIMIT 20. " +
-					"Strings are double-quoted; ~ is a case-insensitive wildcard match (name ~ \"report*\"); there is no LIKE, HAS or CONTAINS. " +
-					"category and noteType take numeric IDs. Read mrql_reference before writing a non-trivial query, " +
-					"and look up local tag, category and meta key names with mrql_vocabulary.",
+				Name:        "mrql_query",
+				Title:       "Run an MRQL query",
+				Description: mrqlQueryDescription(),
 				InputSchema: map[string]any{"type": "object", "properties": queryProps, "required": []any{"query"}},
 				Annotations: ro,
 			},
@@ -344,7 +361,7 @@ func buildMRQLTools(c *Catalog) ([]namedTool, error) {
 				Name:  "mrql_reference",
 				Title: "MRQL language reference",
 				Description: "The MRQL language reference: query shape, operators, every field per entity type, metadata, relation counts, " +
-					"relative dates, SCOPE, GROUP BY/HAVING, hierarchy traversal, similarity, ordering and $params, plus what this server supports. " +
+					"relative dates, SCOPE, GROUP BY/HAVING, statistics (summaries, percentiles, spread, shares, histograms), hierarchy traversal, similarity, ordering and $params, plus what this server supports. " +
 					"topic \"recipes\" returns task-shaped example queries instead.",
 				InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 					"topic": map[string]any{"type": "string", "enum": []any{"language", "recipes"}, "description": "language (default) or recipes"},

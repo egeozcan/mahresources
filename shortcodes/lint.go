@@ -847,6 +847,11 @@ func lintUsing(w *schemaWork, tk token, itemBound bool, add func(start, end int,
 			return
 		}
 		start, end := attrOffsetW(w, tk, "query")
+		if parsed.IsSummary() {
+			add(start, end, SeverityError,
+				"[using] query cannot use aggregates: it needs one entity, not a summary row")
+			return
+		}
 		if parsed.GroupBy != nil {
 			add(start, end, SeverityError,
 				"[using] query cannot use GROUP BY: it needs one entity, not buckets")

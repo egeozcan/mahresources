@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 
 	"mahresources/models"
 	"mahresources/shortcodes"
@@ -314,7 +314,7 @@ func BuildRelationPanel(g *models.Group, forward, reverse bool, limit int) Relat
 	return panel
 }
 
-func relationPanelFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func relationPanelFilter(in, param *pongo2.Value) (*pongo2.Value, error) {
 	var group *models.Group
 	switch g := in.Interface().(type) {
 	case *models.Group:
@@ -339,7 +339,7 @@ func relationPanelFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error)
 // relationListRowsFilter resolves each /relations row's reverse row and sentences:
 // relations|relationListRows:reverses, with reverses the provider's
 // map[subject ID]*GroupRelation.
-func relationListRowsFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func relationListRowsFilter(in, param *pongo2.Value) (*pongo2.Value, error) {
 	relations, _ := in.Interface().([]*models.GroupRelation)
 	reverses, _ := param.Interface().(map[uint]*models.GroupRelation)
 	rows := make([]RelationListRow, 0, len(relations))
@@ -364,15 +364,4 @@ func relationListRowsFilter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Err
 		rows = append(rows, row)
 	}
 	return pongo2.AsValue(rows), nil
-}
-
-func init() {
-	for name, fn := range map[string]pongo2.FilterFunction{
-		"relationPanel":    relationPanelFilter,
-		"relationListRows": relationListRowsFilter,
-	} {
-		if err := pongo2.RegisterFilter(name, fn); err != nil {
-			fmt.Println("error when registering "+name+" filter", err)
-		}
-	}
 }

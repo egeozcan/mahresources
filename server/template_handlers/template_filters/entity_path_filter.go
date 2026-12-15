@@ -1,7 +1,7 @@
 package template_filters
 
 import (
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 var entityPaths = map[string]string{
@@ -12,7 +12,7 @@ var entityPaths = map[string]string{
 }
 
 //goland:noinspection GoUnusedParameter
-func entityPathFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func entityPathFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
 	if path, ok := entityPaths[in.String()]; ok {
 		return pongo2.AsValue(path), nil
 	}

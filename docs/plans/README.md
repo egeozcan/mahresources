@@ -94,6 +94,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-14-note-apps.md](2026-12-14-note-apps.md)
 - [2026-12-14-plugin-git-tokens.md](2026-12-14-plugin-git-tokens.md)
 - [2026-12-14-queries-page-ux.md](2026-12-14-queries-page-ux.md)
+- [2026-12-15-pongo2-v8.md](2026-12-15-pongo2-v8.md)
 
 ## Archive
 

@@ -5,11 +5,11 @@ import (
 	"html"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/mentions"
 )
 
-func renderMentionsFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+func renderMentionsFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
 	interfaceVal := in.Interface()
 	var text string
 

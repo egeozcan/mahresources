@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/plugin_system"
 	"mahresources/shortcodes"
 )
@@ -29,7 +29,7 @@ type customCSSNode struct {
 	expr pongo2.IEvaluator
 }
 
-func (node *customCSSNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
+func (node *customCSSNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	val, err := node.expr.Evaluate(ctx)
 	if err != nil {
 		return err
@@ -214,7 +214,7 @@ func customCSSPluginRenderer(ctx *pongo2.ExecutionContext, reqCtx context.Contex
 	}
 }
 
-func customCSSTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func customCSSTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, error) {
 	expr, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -223,10 +223,4 @@ func customCSSTagParser(doc *pongo2.Parser, start *pongo2.Token, arguments *pong
 		return nil, arguments.Error("custom_css tag takes exactly one argument (an entity or a collection of entities)", nil)
 	}
 	return &customCSSNode{expr: expr}, nil
-}
-
-func init() {
-	if err := pongo2.RegisterTag("custom_css", customCSSTagParser); err != nil {
-		fmt.Println("error when registering custom_css tag:", err)
-	}
 }

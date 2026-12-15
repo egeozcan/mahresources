@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 func navItems(t *testing.T, nav pongo2.Context, key string) []pongo2.Context {

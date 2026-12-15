@@ -6925,3 +6925,252 @@ progress.export-progress-bar::-moz-progress-bar {
 #settings-search::-webkit-search-cancel-button {
     appearance: none;
 }
+
+/* The chart above an aggregated /mrql result (src/components/mrqlChart.js).
+   The card follows the page: light by default, whatever the OS prefers. Two
+   ways reach the dark palette, one block: the "Dark chart" button
+   (data-chart-theme="dark" on the card) and, when the app gains a dark theme,
+   data-theme="dark" on <html>. src/components/mrqlChart.test.ts reads both
+   token blocks and asserts their contrast ratios, so a colour change here that
+   breaks them fails the unit tests. */
+.mrql-chart {
+    --chart-bg: #ffffff;
+    --chart-fg: #1c1917;
+    --chart-muted: #57534e;
+    --chart-axis: #78716c;
+    --chart-grid: #e7e5e4;
+    --chart-bar: #2563eb;
+    --chart-bar-active: #1e3a8a;
+    --chart-border: #d6d3d1;
+    --chart-focus: #1d4ed8;
+    background: var(--chart-bg);
+    color: var(--chart-fg);
+    border: 1px solid var(--chart-border);
+    border-radius: 0.5rem;
+    padding: 0.5rem 1rem 0.75rem;
+    max-width: 100%;
+    min-width: 0;
+}
+
+:root[data-theme="dark"] .mrql-chart,
+.mrql-chart[data-chart-theme="dark"] {
+    --chart-bg: #1c1917;
+    --chart-fg: #f5f5f4;
+    --chart-muted: #d6d3d1;
+    --chart-axis: #a8a29e;
+    --chart-grid: #57534e;
+    --chart-bar: #60a5fa;
+    --chart-bar-active: #bfdbfe;
+    --chart-border: #78716c;
+    --chart-focus: #93c5fd;
+    color-scheme: dark;
+}
+
+.mrql-chart__message {
+    font-size: 0.875rem;
+    color: var(--chart-muted);
+}
+
+.mrql-chart__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.mrql-chart__heading {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.mrql-chart__controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+}
+
+.mrql-chart__measure select,
+.mrql-chart__btn {
+    font: inherit;
+    background: var(--chart-bg);
+    color: var(--chart-fg);
+    border: 1px solid var(--chart-axis);
+    border-radius: 0.25rem;
+    padding: 0.125rem 0.5rem;
+    cursor: pointer;
+}
+
+.mrql-chart__btn[aria-pressed="true"] {
+    background: var(--chart-fg);
+    color: var(--chart-bg);
+}
+
+/* A visible on-state beside the inverted colours; the empty alt text keeps the
+   accessible name "Dark chart" (the state is announced via aria-pressed). */
+.mrql-chart__btn[aria-pressed="true"]::before {
+    content: "\2713\00a0" / "";
+}
+
+.mrql-chart__btn:focus-visible,
+.mrql-chart__measure select:focus-visible {
+    outline: 2px solid var(--chart-focus);
+    outline-offset: 2px;
+}
+
+.mrql-chart__figure {
+    margin: 0.25rem 0 0;
+}
+
+.mrql-chart__figure figcaption {
+    font-size: 0.8125rem;
+    color: var(--chart-muted);
+    margin-bottom: 0.25rem;
+}
+
+/* The plot is capped at 18rem; a wider or taller canvas (hundreds of bins, 50
+   category bars) scrolls inside it and never widens the page. */
+.mrql-chart__plot {
+    max-height: 18rem;
+    overflow: auto;
+}
+
+.mrql-chart__canvas {
+    position: relative;
+    width: max-content;
+    min-width: 100%;
+}
+
+.mrql-chart__svg {
+    display: block;
+    max-width: none;
+    height: auto;
+}
+
+.mrql-chart__overlay {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.25rem;
+    outline: 2px solid transparent;
+}
+
+.mrql-chart__overlay:focus-visible {
+    outline: 2px solid var(--chart-focus);
+    outline-offset: -2px;
+}
+
+.mrql-chart__tooltip {
+    position: absolute;
+    z-index: 1;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--chart-bg);
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    background: var(--chart-fg);
+    color: var(--chart-bg);
+}
+
+.mrql-chart__notes {
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--chart-muted);
+}
+
+.mrql-chart__svg text {
+    font-family: inherit;
+}
+
+.mrql-chart__grid {
+    stroke: var(--chart-grid);
+}
+
+.mrql-chart__axis {
+    stroke: var(--chart-axis);
+}
+
+.mrql-chart__cursor {
+    stroke: var(--chart-axis);
+    stroke-dasharray: 3 3;
+}
+
+.mrql-chart__tick,
+.mrql-chart__key-label {
+    fill: var(--chart-muted);
+    font-size: 11px;
+}
+
+.mrql-chart__axis-title {
+    fill: var(--chart-fg);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mrql-chart__bar,
+.mrql-chart__dot {
+    fill: var(--chart-bar);
+}
+
+.mrql-chart__line {
+    fill: none;
+    stroke: var(--chart-bar);
+    stroke-width: 2;
+}
+
+.mrql-chart__bar--active,
+.mrql-chart__dot--active {
+    fill: var(--chart-bar-active);
+    stroke: var(--chart-fg);
+    stroke-width: 2;
+}
+
+@media (forced-colors: active) {
+    .mrql-chart {
+        border-color: CanvasText;
+    }
+
+    .mrql-chart__grid {
+        stroke: GrayText;
+    }
+
+    .mrql-chart__axis,
+    .mrql-chart__cursor {
+        stroke: CanvasText;
+    }
+
+    .mrql-chart__tick,
+    .mrql-chart__key-label,
+    .mrql-chart__axis-title {
+        fill: CanvasText;
+    }
+
+    .mrql-chart__bar,
+    .mrql-chart__dot {
+        fill: Highlight;
+    }
+
+    .mrql-chart__line {
+        stroke: Highlight;
+    }
+
+    .mrql-chart__bar--active,
+    .mrql-chart__dot--active {
+        fill: Highlight;
+        stroke: CanvasText;
+        stroke-width: 3;
+    }
+
+    .mrql-chart__tooltip {
+        background: Canvas;
+        color: CanvasText;
+        border: 1px solid CanvasText;
+    }
+
+    .mrql-chart__btn[aria-pressed="true"] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+    }
+}

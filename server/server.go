@@ -16,7 +16,7 @@ import (
 	"mahresources/server/openapi"
 	"mahresources/server/template_handlers"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 )
 
 // BuildPrimaryRouter assembles the primary mux.Router with every route, the

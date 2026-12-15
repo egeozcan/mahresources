@@ -266,7 +266,7 @@ func TestLayoutHelpersStopAtTheFirstOverBudgetRow(t *testing.T) {
 		"table":      func(m *renderMeter) string { return renderFlatTable(m, items) },
 		"list":       func(m *renderMeter) string { return renderFlatList(m, items) },
 		"compact":    func(m *renderMeter) string { return renderFlatCompact(m, items) },
-		"aggregated": func(m *renderMeter) string { return renderAggregatedTable(m, rows) },
+		"aggregated": func(m *renderMeter) string { return renderAggregatedTable(m, nil, rows) },
 	}
 	for name, render := range layouts {
 		m := newRenderMeter(WithRenderBudget(context.Background(), RenderBudget{OutputBytes: 256 << 10, ParsedSourceBytes: 1 << 20}))

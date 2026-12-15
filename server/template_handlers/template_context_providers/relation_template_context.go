@@ -2,7 +2,7 @@ package template_context_providers
 
 import (
 	"fmt"
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/models"

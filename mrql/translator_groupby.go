@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -66,15 +67,22 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 
 	// Add JOINs for relation fields
 	var relationExprs map[string]groupByRelExpr
-	result, relationExprs = tc.groupByRelationJoins(result, q.GroupBy.Fields)
+	result, relationExprs = tc.groupByRelationJoins(result, joinKeys(q.GroupBy.Fields))
 
 	// Build SELECT DISTINCT for group-by fields.
 	// For relation fields with non-unique names (owner, groups), we SELECT both
 	// the display name and the identity (FK/ID) so bucket filtering can match by ID.
 	var selectCols []string
 	var groupCols []string
+	var groupRaw []bool // a select-list ordinal, for BIN and .count keys
 	for _, f := range q.GroupBy.Fields {
 		fieldName := f.Name()
+		if expr, ok := tc.statKeyExpr(f); ok {
+			selectCols = append(selectCols, expr+` AS "`+GroupKeyAlias(f)+`"`)
+			groupCols = append(groupCols, strconv.Itoa(len(selectCols)))
+			groupRaw = append(groupRaw, true)
+			continue
+		}
 		if rel, ok := relationExprs[fieldName]; ok {
 			if rel.selectExpr != rel.groupExpr {
 				// PostgreSQL: wrap display column in MAX() since it's not in GROUP BY
@@ -89,18 +97,28 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 			selectCols = append(selectCols, selectExpr+` AS "`+fieldName+`"`)
 			groupCols = append(groupCols, groupExpr)
 		}
+		groupRaw = append(groupRaw, false)
 	}
 
 	result = result.Select(strings.Join(selectCols, ", "))
-	for _, gc := range groupCols {
-		result = result.Group(gc)
+	for i, gc := range groupCols {
+		if groupRaw[i] {
+			result = ordinalGroupBy(result, gc)
+		} else {
+			result = result.Group(gc)
+		}
 	}
 
 	// Deterministic ORDER BY on group columns so paged key queries are stable.
 	// This is safe on PostgreSQL because we only order by expressions already
-	// in the GROUP BY clause.
-	for _, gc := range groupCols {
-		result = result.Order(gc)
+	// in the GROUP BY clause. A BIN or .count key orders by its ordinal, NULLs
+	// last on both dialects.
+	for i, gc := range groupCols {
+		if groupRaw[i] {
+			result = result.Order(gc + " ASC NULLS LAST")
+		} else {
+			result = result.Order(gc)
+		}
 	}
 
 	// Always fetch all keys up to MaxBuckets+1. Pagination (OFFSET/BucketLimit)
@@ -143,7 +161,7 @@ func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts Tran
 
 	// Add JOINs for relation fields
 	var relationExprs map[string]groupByRelExpr
-	result, relationExprs = tc.groupByRelationJoins(result, q.GroupBy.Fields)
+	result, relationExprs = tc.groupByRelationJoins(result, joinKeys(q.GroupBy.Fields))
 
 	// Add bucket key constraints. For relation fields with separate identity
 	// expressions (owner, groups), prefer the _gbid_ key for filtering to avoid
@@ -152,7 +170,11 @@ func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts Tran
 		fieldName := f.Name()
 		var expr string
 		var val any
-		if rel, ok := relationExprs[fieldName]; ok {
+		if statExpr, ok := tc.statKeyExpr(f); ok {
+			// The key was discovered under its output alias.
+			expr = statExpr
+			val = key[GroupKeyAlias(f)]
+		} else if rel, ok := relationExprs[fieldName]; ok {
 			if rel.selectExpr != rel.groupExpr {
 				// Use the identity (FK/ID) for filtering
 				expr = rel.groupExpr

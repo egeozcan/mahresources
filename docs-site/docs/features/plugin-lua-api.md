@@ -585,6 +585,8 @@ local result, err = mah.db.mrql_query("type=resource AND name ~ $needle", {
 
 Runs an [MRQL](./mrql.md) query and returns a result table (`{entity_type, mode, items|rows|groups}`) or `nil, error_string`. The `params` table binds `$name` placeholders; values are stringified and coerced like typed literals. Every placeholder must be supplied or the call errors. Results are cached per `(query, resolved scope owner id, limit, buckets, params, acting user)`, where the scope owner id is the group id that `scope` resolves to for this entity, not the literal scope string. The cache lives for the duration of one request, so nothing is reused between requests.
 
+An aggregated query returns `mode = "aggregated"` and `rows`, one table per row keyed by the aggregate's output key. That covers `GROUP BY` queries with aggregates and summaries (aggregates with no `GROUP BY`, which return one row). The statistics aggregates (`MEDIAN`, `PERCENTILE`, `IQR`, `STDDEV`, `STDDEV_POP`, `VARIANCE`, `VARIANCE_POP`, `PERCENT`, `COUNT_IF`, `PERCENT_IF`) and `AS` aliases are available, and their keys appear as the row keys: `median_fileSize`, `p90_fileSize`, `percent`, `count_if_tags`, or the alias. A NULL value (an average over no rows, say) is a nil field. Plugin results have no `columns`, `columnInfo` or `truncated`. See [MRQL Statistics](./mrql-statistics.md).
+
 ### Resource File Access
 
 ```lua
@@ -623,8 +625,10 @@ decode whole. Only one piece is decoded at a time, so memory follows the
 largest piece rather than the file, and the bytes never pass through a Lua
 string. The file may be up to **1 GiB**. One piece (an array element, or a
 top-level member with its key) may be up to **4 MiB** and hold up to
-**200,000 values** (each scalar, array and object counts one), and nesting may
-be up to 10,000 levels deep. Needs `db:read`.
+**200,000 values** (each scalar, array and object counts one). The whole
+document may nest objects and arrays up to **10,000 levels** deep. The root
+counts as one level, so an array inside a root object leaves 9,998 levels
+for each element. Needs `db:read`.
 
 | Root of the file | Calls |
 |------------------|-------|

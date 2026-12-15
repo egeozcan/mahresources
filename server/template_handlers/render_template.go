@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"log"
 
-	_ "github.com/flosch/pongo2-addons"
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/constants"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/loaders"
 	"mahresources/server/template_handlers/template_context_providers"
-	_ "mahresources/server/template_handlers/template_filters"
+	"mahresources/server/template_handlers/template_filters"
 	"mahresources/shortcodes"
 	"net/http"
 	"strings"
@@ -109,7 +108,7 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 		}
 		// FromFile mutates its TemplateSet. Share only the immutable loaders
 		// and read the selected template afresh so edits stay visible.
-		template := pongo2.Must(pongo2.NewSet("", loader).FromFile(name))
+		template := pongo2.Must(template_filters.NewSet("", loader).FromFile(name))
 		writer.Header().Set("Content-Type", constants.HTML)
 		if writeStatus {
 			writer.WriteHeader(statusCode)
@@ -149,7 +148,7 @@ func renderErrorPage(
 	contextEnricher func(ctx pongo2.Context) pongo2.Context,
 	fallback string,
 ) {
-	renderer := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
+	renderer := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("./templates", make(map[string]string)))
 	errorTpl := pongo2.Must(renderer.FromFile("error.tpl"))
 	context := template_context_providers.StaticTemplateCtx(request)
 	context["errorMessage"] = message

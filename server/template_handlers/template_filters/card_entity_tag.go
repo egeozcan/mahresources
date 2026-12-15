@@ -4,23 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"html"
 	"strings"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/models"
 	"mahresources/models/types"
 )
-
-func init() {
-	if err := pongo2.RegisterTag("card_entity", cardEntityTagParser); err != nil {
-		fmt.Println("error when registering card_entity tag", err)
-	}
-	if err := pongo2.RegisterTag("card_entity_attr", cardEntityAttrTagParser); err != nil {
-		fmt.Println("error when registering card_entity_attr tag", err)
-	}
-}
 
 // cardEntityMarkerKey holds, for the card being rendered, the marker that
 // {% card_entity_attr %} writes where the data-entity value goes. It is random
@@ -56,7 +46,7 @@ type cardEntityNode struct {
 	wrapper *pongo2.NodeWrapper
 }
 
-func cardEntityTagParser(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func cardEntityTagParser(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, error) {
 	entity, err := arguments.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -71,7 +61,7 @@ func cardEntityTagParser(doc *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.
 	return &cardEntityNode{entity: entity, wrapper: wrapper}, nil
 }
 
-func (node *cardEntityNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
+func (node *cardEntityNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	value, err := node.entity.Evaluate(ctx)
 	if err != nil {
 		return err
@@ -117,14 +107,14 @@ func (node *cardEntityNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.
 
 type cardEntityAttrNode struct{}
 
-func cardEntityAttrTagParser(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func cardEntityAttrTagParser(_ *pongo2.Parser, _ *pongo2.Token, arguments *pongo2.Parser) (pongo2.INodeTag, error) {
 	if arguments.Remaining() > 0 {
 		return nil, arguments.Error("card_entity_attr takes no arguments.", nil)
 	}
 	return &cardEntityAttrNode{}, nil
 }
 
-func (node *cardEntityAttrNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) *pongo2.Error {
+func (node *cardEntityAttrNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	marker, ok := ctx.Private[cardEntityMarkerKey].(string)
 	if !ok {
 		return ctx.Error("card_entity_attr outside a card_entity block", nil)

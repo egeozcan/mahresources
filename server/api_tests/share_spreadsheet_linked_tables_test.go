@@ -162,8 +162,7 @@ func TestShareSpreadsheet_LinkedQueryTableAndCap(t *testing.T) {
 
 // Only what the share page's table renders is published: a "Rows" key the
 // renderers do not read, a value a later column of the same id hides, the rows
-// of a table with no columns, and column ids stay out. A number past float64
-// keeps its text, as the note page reads it.
+// of a table with no columns, and column ids stay out.
 func TestShareSpreadsheet_LinkedTablesPublishOnlyWhatTheTableShows(t *testing.T) {
 	tc := setupShareEnabledTestEnv(t)
 	shareRouter := setupShareServer(t, tc)
@@ -194,6 +193,47 @@ func TestShareSpreadsheet_LinkedTablesPublishOnlyWhatTheTableShows(t *testing.T)
 	assert.Equal(t, sharedTable{Kind: "manual", Columns: []string{}, Rows: [][]any{}}, read(empty.ID))
 	// A number past float64 is null, as the share page's own decode leaves it for its table
 	assert.Equal(t, [][]any{{"v"}, {nil}}, read(ids.ID).Rows)
+}
+
+func TestShareSpreadsheet_TableNumberOverflow(t *testing.T) {
+	tc := setupShareEnabledTestEnv(t)
+	shareRouter := setupShareServer(t, tc)
+	note := tc.CreateDummyNote("shared-table-numbers")
+	token := shareNote(t, tc, note.ID)
+	table := createBlock(t, tc, note.ID, "table", "a", []byte(`{
+		"columns":[{"id":"n","label":"Number"}],
+		"rows":[[1e309],{"n":-1e309},[0],{"n":2.5}]
+	}`))
+	createBlock(t, tc, note.ID, "spreadsheet", "b", linkedWorkbookJSON(table.ID))
+
+	page := shareGet(t, shareRouter, "/s/"+token)
+	require.Equal(t, http.StatusOK, page.Code)
+	body := page.Body.String()
+	doc, err := html.Parse(strings.NewReader(body))
+	require.NoError(t, err)
+	var cells []string
+	for node := range doc.Descendants() {
+		if node.Type == html.ElementNode && node.Data == "td" {
+			var text string
+			for child := range node.Descendants() {
+				if child.Type == html.TextNode {
+					text += child.Data
+				}
+			}
+			cells = append(cells, strings.TrimSpace(text))
+		}
+	}
+	require.Len(t, cells, 4)
+	assert.Empty(t, cells[0])
+	assert.Empty(t, cells[1])
+	assert.Regexp(t, `^0(\.0+)?$`, cells[2], "a real zero must remain visible")
+	assert.Regexp(t, `^2\.50*$`, cells[3])
+
+	attrs := sharedTablesAttr(t, body)
+	require.Len(t, attrs, 1)
+	var linked sharedTable
+	require.NoError(t, json.Unmarshal(attrs[0][fmt.Sprint(table.ID)], &linked))
+	assert.Equal(t, [][]any{{nil}, {nil}, {float64(0)}, {2.5}}, linked.Rows)
 }
 
 // A column id that a later column repeats shows that column's value in the

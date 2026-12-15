@@ -3,7 +3,7 @@ package template_context_providers
 import (
 	"net/http"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"mahresources/contracts"
 	"mahresources/models/query_models"
 	"mahresources/server/template_handlers/template_entities"

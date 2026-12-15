@@ -124,6 +124,47 @@ mr mrql --buckets 10 'type = resource GROUP BY contentType LIMIT 5'
 
 Page further buckets with `--offset`, reading `nextOffset` from the previous response.
 
+## Statistics
+
+An aggregate with no `GROUP BY` is a summary: one row about the whole filtered set. It needs an explicit `type`.
+
+**Typical and spread of file sizes** (`STDDEV` is a sample statistic, `STDDEV_POP` the population one)
+
+```bash
+mr mrql 'type = resource AND contentType ~ "image/*" COUNT() AVG(fileSize) MEDIAN(fileSize) PERCENTILE(fileSize, 90) STDDEV(fileSize)'
+```
+
+**Report a statistic only when the sample is big enough** (`HAVING` drops the single row)
+
+```bash
+mr mrql 'type = resource COUNT() MEDIAN(fileSize) HAVING COUNT() >= 30'
+```
+
+**File size histogram in 5 MB bins**
+
+```bash
+mr mrql 'type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize ASC'
+```
+
+**Share of untagged resources per content type** (`PERCENT_IF` is a share within each group; `PERCENT()` is a share of all rows)
+
+```bash
+mr mrql 'type = resource GROUP BY contentType COUNT() PERCENT_IF(tags IS EMPTY) AS untagged_pct ORDER BY untagged_pct DESC'
+```
+
+**Average number of tags per resource, and how tag counts are distributed**
+
+```bash
+mr mrql 'type = resource AVG(tags.count)'
+mr mrql 'type = resource GROUP BY tags.count COUNT() ORDER BY tags.count ASC'
+```
+
+**Read one number in a script.** Name a summary's `COUNT()`, because the key `count` is also what the server uses for the row count in `[mrql value="count"]`; with `--json`, `columnInfo` says which column is a count, a percent or bytes.
+
+```bash
+mr mrql 'type = resource COUNT() AS n MEDIAN(fileSize) AS median_size' --json | jq '.rows[0] | {n, median_size}'
+```
+
 ## Metadata
 
 **Numeric metadata comparison**

@@ -12,10 +12,10 @@ or a saved query via `--saved <name-or-id>`. Bind any `$name` parameter
 placeholders with repeatable `--param name=value` flags.
 
 The reported SQL reflects what would actually run: the default `LIMIT`
-is applied (and noted on stderr), `SCOPE` is resolved, and RBAC forced
+is applied, except to a summary (and noted on stderr), `SCOPE` is resolved, and RBAC forced
 scoping for group-limited users is included. Flat single-entity queries
 produce one statement; cross-entity queries produce one per entity table
-(resources/notes/groups); aggregated `GROUP BY` produces one statement;
+(resources/notes/groups); aggregated `GROUP BY` and summaries (aggregates with no `GROUP BY`) produce one statement;
 bucketed `GROUP BY` shows the key-discovery query with a note that the
 per-bucket item query repeats once per group key.
 

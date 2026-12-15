@@ -2,6 +2,13 @@
 
 Patterns captured to avoid repeating mistakes. Newest first.
 
+## Check the worktree before editing
+
+Run `git worktree list` and `git status -sb` before starting a change. For a
+PR, use a dedicated branch and worktree from the requested base. Check that
+the working directory belongs to that branch before editing, testing or
+committing so the main checkout stays available for other work.
+
 ## Keep mahlayf's deployment checkout clean
 
 Mahlayf updates itself on push. Make and verify fixes in the development

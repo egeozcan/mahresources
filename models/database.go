@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"mahresources/constants"
+	"mahresources/models/sqlitestats"
 	"os"
 	"strings"
 	"sync"
@@ -44,7 +45,8 @@ func registerSQLiteDriver() {
 				if _, err := conn.Exec("PRAGMA busy_timeout = 10000", nil); err != nil {
 					return err
 				}
-				return nil
+				// MRQL's MEDIAN, PERCENTILE, STDDEV and VARIANCE compile to these.
+				return sqlitestats.Register(conn)
 			},
 		}})
 	})

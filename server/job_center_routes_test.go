@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
+	"github.com/flosch/pongo2/v8"
 	"github.com/gorilla/mux"
 	"mahresources/server/template_handlers/loaders"
 	"mahresources/server/template_handlers/template_context_providers"
 	"mahresources/server/template_handlers/template_entities"
+	"mahresources/server/template_handlers/template_filters"
 )
 
 func TestJobCenterRoutesAreOptIn(t *testing.T) {
@@ -38,7 +39,7 @@ func TestJobCenterRoutesAreOptIn(t *testing.T) {
 }
 
 func TestJobCenterTemplatesRender(t *testing.T) {
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	for _, testCase := range []struct {
 		path     string
 		template string
@@ -90,7 +91,7 @@ func TestJobCenterTemplatesRender(t *testing.T) {
 // Previous still leads to Jobs. The shared empty state reads a page position as
 // no filter at all and would say "No jobs yet".
 func TestAnEmptiedJobPageDoesNotClaimThereAreNoJobs(t *testing.T) {
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	page, err := set.FromFile("listJobs.tpl")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -113,7 +114,7 @@ func TestAnEmptiedJobPageDoesNotClaimThereAreNoJobs(t *testing.T) {
 // start time, in a <time> the page shows in the reader's zone, no progress bar,
 // and a badge whose colour is its state's tone.
 func TestAScheduledJobCardSaysWhenItStarts(t *testing.T) {
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	page, err := set.FromFile("listJobs.tpl")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -148,7 +149,7 @@ func TestAScheduledJobCardSaysWhenItStarts(t *testing.T) {
 // total is unknown. Its bar may pulse only for a reader who has not asked for
 // reduced motion, as the drawer's and the detail page's bars do.
 func TestAnIndeterminateJobCardHonoursReducedMotion(t *testing.T) {
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	page, err := set.FromFile("listJobs.tpl")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -181,7 +182,7 @@ func TestAnIndeterminateJobCardHonoursReducedMotion(t *testing.T) {
 // fields: they are listed under their labels in the card's details, and the
 // card shows no JSON.
 func TestAJobCardListsItsSummaryAsFields(t *testing.T) {
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	page, err := set.FromFile("listJobs.tpl")
 	if err != nil {
 		t.Fatalf("parse: %v", err)

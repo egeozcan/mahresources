@@ -61,6 +61,22 @@ const (
 
 	TokenEOF
 	TokenIllegal
+
+	// Statistics keywords. They are appended after TokenIllegal on purpose:
+	// the query shape fingerprint hashes operator token types by value, so
+	// inserting them earlier would change the fingerprint of every existing
+	// query.
+	TokenMedian      // MEDIAN (followed by '(')
+	TokenPercentile  // PERCENTILE (followed by '(')
+	TokenIQR         // IQR (followed by '(')
+	TokenStddev      // STDDEV (followed by '(')
+	TokenStddevPop   // STDDEV_POP (followed by '(')
+	TokenVariance    // VARIANCE (followed by '(')
+	TokenVariancePop // VARIANCE_POP (followed by '(')
+	TokenPercent     // PERCENT (followed by '(')
+	TokenCountIf     // COUNT_IF (followed by '(')
+	TokenPercentIf   // PERCENT_IF (followed by '(')
+	TokenBin         // BIN (followed by '('): a GROUP BY key, not an aggregate
 )
 
 // Token represents a single lexical token with its position in the source.

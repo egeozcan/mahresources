@@ -6,17 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v4"
-
 	"mahresources/server/template_handlers/loaders"
-
 	"mahresources/server/template_handlers/template_context_providers"
+	"mahresources/server/template_handlers/template_filters"
 )
 
 // renderJobCardForTest renders /jobs with one card and answers that card's markup.
 func renderJobCardForTest(t *testing.T, row template_context_providers.JobRow) string {
 	t.Helper()
-	set := pongo2.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
+	set := template_filters.NewSet("", loaders.MustNewLocalFileSystemLoader("../templates", nil))
 	page, err := set.FromFile("listJobs.tpl")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
