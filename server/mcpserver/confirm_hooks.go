@@ -35,6 +35,9 @@ var confirmMessageHooks = map[string]confirmMessageHook{
 	"shareNote":           shareNoteMessage,
 	"deleteBlock":         deleteAppBlockMessage,
 	"deleteBlockPost":     deleteAppBlockMessage,
+	"deleteNote":          deleteNoteMessage,
+	"bulkDeleteNotes":     deleteNoteMessage,
+	"unshareNote":         unshareNoteMessage,
 }
 
 // ConfirmHookOperationIDs lists the operations that carry a confirmation
@@ -895,6 +898,97 @@ func deleteAppBlockMessage(_ context.Context, c *caller, op *Operation, args map
 		return "", nil
 	}
 	return strings.Join(lines, "\n") + "\n\n" + c.preview(op, args), nil
+}
+
+// ---- deleteNote / bulkDeleteNotes / unshareNote -----------------------------
+
+// maxNotesChecked bounds how many notes of a bulk delete are read for apps.
+const maxNotesChecked = 25
+
+// appBlocksOf reads each app block of the note as the caller. A block that
+// cannot be read is skipped, since the hook only describes.
+func (c *caller) appBlocksOf(noteID string) []*appViewJSON {
+	blocks, err := c.noteBlocks(noteID)
+	if err != nil {
+		return nil
+	}
+	var out []*appViewJSON
+	for _, b := range blocks {
+		if b.Type != "app" {
+			continue
+		}
+		if view, err := c.noteApp(strconv.FormatUint(uint64(b.ID), 10)); err == nil {
+			out = append(out, view)
+		}
+	}
+	return out
+}
+
+// deleteNoteMessage says what deleting notes does to the apps they hold: the
+// private fields of their entries are removed from the entry notes, and a share
+// link that serves an app stops working. A note without an app adds nothing.
+func deleteNoteMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	var ids []string
+	for _, key := range []string{"Id", "ID", "id", "Ids"} {
+		if got := idList(args[key]); len(got) > 0 {
+			ids = got
+			break
+		}
+	}
+	var lines []string
+	for i, id := range ids {
+		if i == maxNotesChecked {
+			lines = append(lines, fmt.Sprintf("%d more notes were not checked for apps.", len(ids)-i))
+			break
+		}
+		apps := c.appBlocksOf(id)
+		if len(apps) == 0 {
+			continue
+		}
+		var entries int64
+		for _, v := range apps {
+			entries += v.PrivateEntryCount
+		}
+		line := fmt.Sprintf("Note #%s %s holds %d %s.", id, c.nameOf("getNote", id), len(apps), plural(len(apps), "app", "apps"))
+		if entries > 0 {
+			line += fmt.Sprintf(" Deleting it means the private fields of %d %s will be removed from their notes (the entry notes stay).",
+				entries, plural(int(entries), "entry", "entries"))
+		}
+		if apps[0].Shared {
+			line += " Its share link stops working."
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return strings.Join(lines, "\n") + "\n\n" + c.preview(op, args), nil
+}
+
+// unshareNoteMessage names the enabled grants that go back to pending, because
+// sharing again does not bring an old approval back.
+func unshareNoteMessage(_ context.Context, c *caller, op *Operation, args map[string]any) (string, error) {
+	noteID, err := oneID(args["noteId"])
+	if err != nil {
+		return "", nil // the route reports the missing argument
+	}
+	var enabled []string
+	for _, view := range c.appBlocksOf(noteID) {
+		if !view.Shared {
+			return "", nil // nothing to unshare: the route answers
+		}
+		for i := range view.Grants {
+			if view.Grants[i].State == "enabled" {
+				enabled = append(enabled, "- "+grantLine(&view.Grants[i]))
+			}
+		}
+	}
+	if len(enabled) == 0 {
+		return "", nil
+	}
+	head := append([]string{fmt.Sprintf("Unsharing stops the share link at once. %d enabled app %s go back to pending, so sharing again does not bring %s back: each needs a new approval.",
+		len(enabled), plural(len(enabled), "grant", "grants"), plural(len(enabled), "it", "them"))}, enabled...)
+	return assembleMessage(head, nil) + "\n\n" + c.preview(op, args), nil
 }
 
 // ---- note facts ------------------------------------------------------------

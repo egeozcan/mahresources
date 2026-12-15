@@ -189,7 +189,7 @@ func TestFormValueFieldsAreQueryParameters(t *testing.T) {
 // operation must be a real, destructive one.
 func TestConfirmHooksAreOnDestructiveOperations(t *testing.T) {
 	c := buildCatalog(t)
-	want := "deleteBlock,deleteBlockPost,enableNoteAppGrants,resumeNoteApp,rotateNoteShare,shareNote"
+	want := "bulkDeleteNotes,deleteBlock,deleteBlockPost,deleteNote,enableNoteAppGrants,resumeNoteApp,rotateNoteShare,shareNote,unshareNote"
 	if got := strings.Join(mcpserver.ConfirmHookOperationIDs(), ","); got != want {
 		t.Fatalf("hooks = %s, want %s", got, want)
 	}

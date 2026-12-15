@@ -524,10 +524,11 @@ func TestMCPNoteAppConfirm_DeletingTheLastAppBlockOfASharedNote(t *testing.T) {
 	assert.NotContains(t, seen[0], "Deleting this app")
 }
 
-// Deleting an app removes the private fields of its entries from their notes,
-// so the confirmation says how many entries that touches, shared or not.
-func TestMCPNoteAppConfirm_DeletingAnAppNamesThePrivateEntryFields(t *testing.T) {
-	ce := newConfirmEnv(t)
+// privateEntryApp builds an app whose collection has a private field and holds
+// one entry, with its grant approved (the note is not shared).
+func (ce *confirmEnv) privateEntryApp() *ownerApp {
+	ce.t.Helper()
+	t := ce.t
 	app := ce.oe.createApp(ownerBearer, ownerHTML, false)
 	grants := fmt.Sprintf(`[{"name":"rsvps","kind":"collection","label":"RSVPs","config":{"groupId":%d,"titleField":"name","permissions":["list","create"],`+
 		`"listScope":"own","editScope":"own","maxEntries":100,"fields":[{"name":"name","type":"string","required":true,"maxLength":80},`+
@@ -542,12 +543,71 @@ func TestMCPNoteAppConfirm_DeletingAnAppNamesThePrivateEntryFields(t *testing.T)
 	call := fmt.Sprintf(`{"blockId":%d,"mode":"published","grant":"rsvps","op":"create","args":{"fields":{"name":"Ann","email":"ann@example.com"}}}`, app.blockID)
 	require.Equal(t, http.StatusOK, ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app/call", call).Code)
 	assert.EqualValues(t, 1, ce.viewOf(app)["privateEntryCount"])
+	return app
+}
 
+// Deleting an app removes the private fields of its entries from their notes,
+// so the confirmation says how many entries that touches, shared or not.
+func TestMCPNoteAppConfirm_DeletingAnAppNamesThePrivateEntryFields(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.privateEntryApp()
 	var seen []string
 	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
 	callTool(t, declining, "call_operation", map[string]any{"operationId": "deleteBlock", "arguments": map[string]any{"id": app.blockID, "noteId": app.noteID}})
 	require.Len(t, seen, 1)
 	assert.Contains(t, seen[0], "Deleting this app removes the private fields of 1 entry from their notes. The entry notes stay.")
+}
+
+// Deleting the note drops its app blocks the same way, so the confirmation of
+// deleteNote and of the bulk delete says so, and says the share link dies.
+func TestMCPNoteAppConfirm_DeletingANoteNamesTheAppsPrivateFieldsAndShare(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.privateEntryApp()
+	plain := ce.env.tc.CreateDummyNote("Plain note")
+	var seen []string
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "deleteNote", "arguments": map[string]any{"Id": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "the private fields of 1 entry will be removed from their notes", seen[0])
+	assert.NotContains(t, seen[0], "share link", "an unshared note has no link to lose")
+
+	require.NoError(t, ce.env.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Update("share_token", strings.Repeat("t", 32)).Error)
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "bulkDeleteNotes", "arguments": map[string]any{"ID": []any{app.noteID, plain.ID}}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "the private fields of 1 entry will be removed from their notes", seen[0])
+	assert.Contains(t, seen[0], fmt.Sprintf("Note #%d", app.noteID), seen[0])
+	assert.Contains(t, seen[0], "share link stops working", seen[0])
+
+	// A note without an app keeps the generic preview alone.
+	seen = nil
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "deleteNote", "arguments": map[string]any{"Id": plain.ID}})
+	require.Len(t, seen, 1)
+	assert.NotContains(t, seen[0], "private fields")
+	var n int64
+	ce.env.tc.DB.Model(&models.Note{}).Where("id = ?", app.noteID).Count(&n)
+	assert.EqualValues(t, 1, n, "a declined delete removes nothing")
+}
+
+// Unsharing sends every enabled grant back to pending; the confirmation names
+// them, because sharing again will not bring them back.
+func TestMCPNoteAppConfirm_UnshareNamesTheGrantsThatGoBackToPending(t *testing.T) {
+	ce := newConfirmEnv(t)
+	app := ce.app()
+	var seen []string
+	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
+	res := callTool(t, accepting, "call_operation", enableCall(app, map[string]any{"share": true}))
+	require.False(t, res.IsError, resultText(res))
+	brief := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["brief"].(string)
+
+	seen = nil
+	declining := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	callTool(t, declining, "call_operation", map[string]any{"operationId": "unshareNote", "arguments": map[string]any{"noteId": app.noteID}})
+	require.Len(t, seen, 1)
+	assert.Contains(t, seen[0], "go back to pending", seen[0])
+	assert.Contains(t, seen[0], "- "+brief, seen[0])
+	assert.Equal(t, models.NoteAppGrantEnabled, ce.grantState(app.grantID), "a declined unshare changes nothing")
 }
 
 // createAppOn adds a second app block, with no grants, to an existing note.
