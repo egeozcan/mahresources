@@ -1,0 +1,199 @@
+package application_context
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"mahresources/models"
+	"mahresources/mrql"
+)
+
+// Private fields and query grants. A private field is write-only: visitors never
+// read it. A query grant reads notes by their Meta, so two things keep a private
+// key out of its answers: the key is dropped from every row, and no $param may be
+// compared against it, because the rows that match a probed value would show the
+// value anyway.
+
+// appMetaKey is the top-level meta key a field path names: "meta.email" and
+// "meta.email.x" are both "email". Anything else is "".
+func appMetaKey(field string) string {
+	if len(field) <= len("meta.") || !strings.EqualFold(field[:len("meta.")], "meta.") {
+		return ""
+	}
+	key, _, _ := strings.Cut(field[len("meta."):], ".")
+	return key
+}
+
+// appQueryParamMetaKeys returns the meta keys a query compares against a $param.
+// A query that does not parse yields none; the dispatcher refuses it anyway.
+func appQueryParamMetaKeys(q *AppQueryConfig) []string {
+	parsed, err := mrql.Parse(q.MRQL)
+	if err != nil {
+		return nil
+	}
+	compared := map[string]string{}
+	paramComparedFields(parsed.Where, compared)
+	seen := map[string]bool{}
+	var keys []string
+	for field := range compared {
+		if k := appMetaKey(field); k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// appQueryPrivateConflicts lists the meta keys the query projects, or compares
+// against a $param, that are in private. Sorted, each key once.
+func appQueryPrivateConflicts(q *AppQueryConfig, private map[string]bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(k string) {
+		if k != "" && private[k] && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	for _, f := range q.Fields {
+		add(appMetaKey(f))
+	}
+	for _, k := range appQueryParamMetaKeys(q) {
+		add(k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// noteAppEntryPrivateKeys returns, for each of the notes that is an entry of a
+// collection grant, the keys that grant declares private. It follows the entry,
+// not its group: an entry moved out of the collection's group is still the
+// grant's entry. Every state of the grant counts, so pausing or removing the
+// approval does not reopen the key.
+func (ctx *MahresourcesContext) noteAppEntryPrivateKeys(noteIDs []uint) (map[uint]map[string]bool, error) {
+	out := map[uint]map[string]bool{}
+	if len(noteIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		NoteID  uint
+		GrantID uint
+	}
+	if err := ctx.unscopedDB().Model(&models.AppEntry{}).Select("note_id, grant_id").
+		Where("note_id IN ?", noteIDs).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	grantIDs := map[uint]bool{}
+	for _, r := range rows {
+		grantIDs[r.GrantID] = true
+	}
+	ids := make([]uint, 0, len(grantIDs))
+	for id := range grantIDs {
+		ids = append(ids, id)
+	}
+	var grants []models.NoteAppGrant
+	if err := ctx.unscopedDB().Where("id IN ? AND kind = ?", ids, models.NoteAppGrantKindCollection).Find(&grants).Error; err != nil {
+		return nil, err
+	}
+	privateOf := map[uint][]string{}
+	for _, gr := range grants {
+		g, err := AppGrantFromStored(gr.Name, gr.Kind, gr.Label, json.RawMessage(gr.Config))
+		if err != nil || g.Collection == nil {
+			continue
+		}
+		privateOf[gr.ID] = g.Collection.PrivateFieldNames()
+	}
+	for _, r := range rows {
+		for _, k := range privateOf[r.GrantID] {
+			if out[r.NoteID] == nil {
+				out[r.NoteID] = map[string]bool{}
+			}
+			out[r.NoteID][k] = true
+		}
+	}
+	return out, nil
+}
+
+// noteAppQueryPrivateProblem is the text for a query grant that projects, or is
+// probed through a $param on, a key that is private in a collection grant it
+// reaches. Empty when there is none.
+func (ctx *MahresourcesContext) noteAppQueryPrivateProblem(noteID, blockID uint, q *AppQueryConfig) string {
+	private, label, err := ctx.noteAppQueryReachablePrivate(noteID, blockID, q)
+	if err != nil {
+		return ""
+	}
+	conflicts := appQueryPrivateConflicts(q, private)
+	if len(conflicts) == 0 {
+		return ""
+	}
+	parts := make([]string, len(conflicts))
+	for i, k := range conflicts {
+		parts[i] = fmt.Sprintf("meta.%s (private in '%s')", k, label[k])
+	}
+	return "This query now projects a private field: " + strings.Join(parts, ", ") + ". Visitors never see it; remove it from the query."
+}
+
+// noteAppQueryReachablePrivate returns the private keys of every collection
+// grant outside blockID that the query could reach, and a grant label for each.
+func (ctx *MahresourcesContext) noteAppQueryReachablePrivate(noteID, blockID uint, q *AppQueryConfig) (map[string]bool, map[string]string, error) {
+	fields, err := ctx.NoteAppGrantEnv().PrivateFieldsElsewhere(noteID, blockID, q.ScopeGroupID, q.Scope == AppScopeEverything)
+	if err != nil {
+		return nil, nil, err
+	}
+	private := map[string]bool{}
+	label := map[string]string{}
+	for _, f := range fields {
+		private[f.Field] = true
+		if _, ok := label[f.Field]; !ok {
+			label[f.Field] = f.Grant
+		}
+	}
+	return private, label, nil
+}
+
+// noteAppDemoteConflictingQueries moves to pending every enabled query grant in
+// a block other than exceptBlockID that now projects, or is probed on, a private
+// key of a collection grant it reaches, and returns the names it moved. The
+// version goes up, so an approval prepared before sees the change. Called after
+// a collection grant was saved or approved: saving a query validates against the
+// private fields that already exist, and this is the same check the other way.
+func (ctx *MahresourcesContext) noteAppDemoteConflictingQueries(db *gorm.DB, exceptBlockID uint) ([]string, error) {
+	type row struct {
+		models.NoteAppGrant
+		NoteID uint
+	}
+	var rows []row
+	if err := db.Table("note_app_grants AS g").Select("g.*, b.note_id AS note_id").
+		Joins("JOIN note_blocks AS b ON b.id = g.block_id").
+		Where("g.kind = ? AND g.state = ? AND g.block_id <> ?", models.NoteAppGrantKindQuery, models.NoteAppGrantEnabled, exceptBlockID).
+		Order("g.id ASC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	var moved []string
+	for _, r := range rows {
+		g, err := AppGrantFromStored(r.Name, r.Kind, r.Label, json.RawMessage(r.Config))
+		if err != nil || g.Query == nil {
+			continue
+		}
+		private, _, err := ctx.noteAppQueryReachablePrivate(r.NoteID, r.BlockID, g.Query)
+		if err != nil {
+			return nil, err
+		}
+		if len(appQueryPrivateConflicts(g.Query, private)) == 0 {
+			continue
+		}
+		if err := DemoteNoteAppGrantToPending(db, r.ID, r.Version); err != nil {
+			return nil, err
+		}
+		moved = append(moved, r.Name)
+	}
+	return moved, nil
+}

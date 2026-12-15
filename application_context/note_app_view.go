@@ -473,6 +473,25 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 	if err != nil {
 		return nil, errAppUnavailable("private fields could not be read")
 	}
+	// A $param compared against a private key would let a visitor read the value
+	// by probing it, even though the key is dropped from every row. Fail closed,
+	// for the keys private in the query's scope and for those private in the
+	// grants the returned notes are entries of.
+	if probed := appQueryParamMetaKeys(q); len(probed) > 0 {
+		entryPrivate, err := ctx.noteAppEntryPrivateKeys(noteIDsOf(res.Notes))
+		if err != nil {
+			return nil, errAppUnavailable("private fields could not be read")
+		}
+		for _, k := range probed {
+			hit := private[k]
+			for _, keys := range entryPrivate {
+				hit = hit || keys[k]
+			}
+			if hit {
+				return nil, errAppUnavailable("query compares a private field")
+			}
+		}
+	}
 
 	type item struct {
 		id          uint
@@ -528,6 +547,22 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 		}
 	}
 
+	var entryPrivate map[uint]map[string]bool
+	for _, f := range q.Fields {
+		if appMetaKey(f) != "" && len(res.Notes) > 0 {
+			ids := make([]uint, 0, len(items))
+			for _, it := range items {
+				if it.tagKind == "note" {
+					ids = append(ids, it.id)
+				}
+			}
+			if entryPrivate, err = ctx.noteAppEntryPrivateKeys(ids); err != nil {
+				return nil, errAppUnavailable("private fields could not be read")
+			}
+			break
+		}
+	}
+
 	rows := make([]any, 0, len(items))
 	for _, it := range items {
 		meta := appMetaMap(it.meta)
@@ -556,7 +591,7 @@ func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryCo
 				row[f] = names
 			case strings.HasPrefix(f, "meta."):
 				k := strings.TrimPrefix(f, "meta.")
-				if private[k] {
+				if private[k] || (it.tagKind == "note" && entryPrivate[it.id][k]) {
 					continue
 				}
 				v, ok := meta[k]
@@ -599,4 +634,12 @@ func noteAppQueryError(err error) *NoteAppError {
 		return errAppUnavailable("query target is gone")
 	}
 	return errAppUnavailable("query failed")
+}
+
+func noteIDsOf(notes []models.Note) []uint {
+	ids := make([]uint, len(notes))
+	for i := range notes {
+		ids[i] = notes[i].ID
+	}
+	return ids
 }

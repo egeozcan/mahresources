@@ -48,6 +48,9 @@ type PutNoteAppGrantsResult struct {
 	// stop serving visitors until a person approves them again.
 	TakenOffline []string        `json:"takenOffline"`
 	Lint         NoteAppLintView `json:"lint"`
+	// DemotedElsewhere names enabled query grants in other blocks that this save
+	// moved to pending: they project a field that is now private.
+	DemotedElsewhere []string `json:"demotedElsewhere,omitempty"`
 }
 
 func (ctx *MahresourcesContext) noteAppSubtreeFunc() AppSubtreeFunc {
@@ -205,6 +208,11 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 		if err := noteAppFailAt("put-grants:after-write"); err != nil {
 			return err
 		}
+		demoted, err := tx.noteAppDemoteConflictingQueries(tx.unscopedDB(), block.ID)
+		if err != nil {
+			return err
+		}
+		res.DemotedElsewhere = demoted
 		after, err = ListNoteAppGrants(tx.unscopedDB(), block.ID)
 		if err != nil {
 			return err
@@ -488,6 +496,9 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 			res.Shared, res.ShareToken, res.ShareURL = true, token, "/s/"+token
 		}
 		if err := noteAppFailAt("approve:after-share"); err != nil {
+			return err
+		}
+		if _, err := tx.noteAppDemoteConflictingQueries(db, block.ID); err != nil {
 			return err
 		}
 		after, err := ListNoteAppGrants(db, block.ID)

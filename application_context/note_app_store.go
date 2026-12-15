@@ -126,6 +126,14 @@ func SetNoteAppGrantState(db *gorm.DB, grantID uint, state string) error {
 	return nil
 }
 
+// DemoteNoteAppGrantToPending takes an enabled grant back to pending and raises
+// its version, so an approval prepared before it sees the change. Used when
+// something other than the grant's own save made it unsafe to serve.
+func DemoteNoteAppGrantToPending(db *gorm.DB, grantID, version uint) error {
+	return db.Model(&models.NoteAppGrant{}).Where("id = ?", grantID).
+		Updates(map[string]any{"state": models.NoteAppGrantPending, "version": version + 1}).Error
+}
+
 // NoteAppGrantRef names one grant row at one version: what an approval pins.
 type NoteAppGrantRef struct {
 	ID      uint `json:"id"`

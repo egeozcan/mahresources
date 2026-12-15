@@ -1,0 +1,140 @@
+package application_context
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"mahresources/models"
+)
+
+// Private fields and query grants (docs/plans/2026-12-14-note-apps.md, "Private
+// fields"). The bodies take a context builder so the Postgres wrappers in
+// note_app_dispatch_pg_test.go run the same tests.
+
+func rowsOfQuery(t *testing.T, body map[string]any) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, r := range body["rows"].([]any) {
+		out = append(out, r.(map[string]any))
+	}
+	return out
+}
+
+// A $param compared against a key that is private, by a query saved before the
+// field became private (or in another block), turns every visitor call into an
+// oracle: the value is never shown, but the rows that match are. Refuse it.
+func runNoteAppQueryParamCannotProbeAPrivateKey(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	root := naGroup(t, ctx, "root", nil)
+	home := naGroup(t, ctx, "home", &root.ID)
+	secret := AppQueryParam{Name: "s", Type: "string", MaxLength: naIntPtr(50), Default: ""}
+	diet := AppQueryParam{Name: "d", Type: "string", MaxLength: naIntPtr(50), Default: ""}
+	f := newNAFixture(t, ctx, naForm(home.ID),
+		naQuery("probe", `type = note AND meta.secret = $s`, root.ID, []string{"name", "meta.secret"}, secret),
+		naQuery("fine", `type = note AND meta.diet = $d`, root.ID, []string{"name", "meta.diet"}, diet))
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+	require.Nil(t, e)
+
+	_, e = f.call("probe", "query", "b", map[string]any{"params": map[string]any{"s": "hunter2"}})
+	requireNACode(t, e, NoteAppUnavailable)
+	_, e = f.call("probe", "query", "b", map[string]any{"params": map[string]any{"s": "wrong"}})
+	requireNACode(t, e, NoteAppUnavailable)
+
+	// A key that is not private still filters.
+	body := f.mustCall("fine", "query", "b", map[string]any{"params": map[string]any{"d": "veg"}})
+	rows := rowsOfQuery(t, body)
+	require.Len(t, rows, 1)
+	require.Equal(t, "veg", rows[0]["meta.diet"])
+}
+
+// An entry that was moved to a group outside every scope its collection grant
+// reaches is still an entry of that grant: its private keys stay hidden wherever
+// it now sits.
+func runNoteAppPrivateKeyFollowsTheEntry(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	elsewhere := naGroup(t, ctx, "elsewhere", nil)
+	f := newNAFixture(t, ctx, naForm(home.ID),
+		naQuery("peek", `type = note`, elsewhere.ID, []string{"name", "meta.secret", "meta.diet"}))
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+	require.Nil(t, e)
+	require.NoError(t, ctx.db.Model(&models.Note{}).Where("owner_id = ?", home.ID).Update("owner_id", elsewhere.ID).Error)
+
+	rows := rowsOfQuery(t, f.mustCall("peek", "query", "b", nil))
+	require.Len(t, rows, 1)
+	require.Equal(t, "veg", rows[0]["meta.diet"], "the other keys still come back")
+	require.NotContains(t, rows[0], "meta.secret", "the entry's private key follows it out of the collection's group")
+}
+
+// Making a field private in one block takes every enabled query grant that
+// projects that key, in any other block or note, back to pending, and the panel
+// says why.
+func runNoteAppPrivateFieldSaveDemotesQueriesElsewhere(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	form := naForm(home.ID)
+	for i := range form.Collection.Fields {
+		form.Collection.Fields[i].Private = false
+	}
+	dash := newNAFixture(t, ctx,
+		naQuery("peek", `type = note`, home.ID, []string{"name", "meta.diet"}),
+		naQuery("other", `type = note`, home.ID, []string{"name", "meta.going"}))
+	forms := newNAFixture(t, ctx, form)
+	require.Equal(t, models.NoteAppGrantEnabled, dash.grantRow("peek").State)
+
+	stored, err := ListNoteAppGrants(ctx.db, forms.block.ID)
+	require.NoError(t, err)
+	versions := map[string]uint{}
+	for _, s := range stored {
+		versions[s.Row.Name] = s.Row.Version
+	}
+	private := form
+	private.Collection = &AppCollectionConfig{}
+	*private.Collection = *form.Collection
+	private.Collection.Fields = append([]AppField(nil), form.Collection.Fields...)
+	for i := range private.Collection.Fields {
+		if private.Collection.Fields[i].Name == "diet" {
+			private.Collection.Fields[i].Private = true
+		}
+	}
+	cfg, err := private.ConfigJSON()
+	require.NoError(t, err)
+	raw, err := json.Marshal([]map[string]any{{"name": private.Name, "kind": private.Kind, "label": private.Label, "config": json.RawMessage(cfg)}})
+	require.NoError(t, err)
+	_, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: forms.block.ID, Grants: raw, ExpectedVersions: versions})
+	require.Nil(t, oe)
+
+	require.Equal(t, models.NoteAppGrantPending, dash.grantRow("peek").State, "it projects the key that just became private")
+	require.Equal(t, models.NoteAppGrantEnabled, dash.grantRow("other").State, "a query that does not project it is left alone")
+	view, oe := ctx.GetNoteApp(dash.block.ID, false)
+	require.Nil(t, oe)
+	var problem string
+	for _, g := range view.Grants {
+		if g.Name == "peek" {
+			problem = g.Problem
+		}
+	}
+	require.Contains(t, problem, "now projects a private field")
+	require.Contains(t, problem, "meta.diet")
+}
+
+func TestNoteAppPrivate_QueryParamCannotProbeAPrivateKey(t *testing.T) {
+	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_PrivateKeyFollowsTheEntry(t *testing.T) {
+	runNoteAppPrivateKeyFollowsTheEntry(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_SaveDemotesQueriesElsewhere(t *testing.T) {
+	runNoteAppPrivateFieldSaveDemotesQueriesElsewhere(t, newNoteAppWALContext)
+}
+
+func TestAppQueryPrivateConflicts(t *testing.T) {
+	q := &AppQueryConfig{MRQL: `type = note AND meta.phone.area = $p AND name ~ $n`, Fields: []string{"name", "meta.email", "meta.ok"}}
+	got := appQueryPrivateConflicts(q, map[string]bool{"email": true, "phone": true, "other": true})
+	require.Equal(t, []string{"email", "phone"}, got, "a projected key and a $param-compared key, each once, nested paths by their first segment")
+	require.Empty(t, appQueryPrivateConflicts(q, map[string]bool{"other": true}))
+	require.Equal(t, "", appMetaKey("name"))
+	require.Equal(t, "Mixed", appMetaKey("META.Mixed.x"), "only the prefix is case-folded")
+}

@@ -693,6 +693,14 @@ func (ctx *MahresourcesContext) noteAppGrantProblems(s *appSnapshot, noteID uint
 
 	for i := range s.Grants {
 		g := &s.Grants[i]
+		if g.Grant.Query != nil && g.Row.State != models.NoteAppGrantDisabled {
+			// A private key can become reachable after a query was saved, so this
+			// is read on every view, for pending grants as well as enabled ones.
+			if msg := ctx.noteAppQueryPrivateProblem(noteID, s.Block.ID, g.Grant.Query); msg != "" {
+				out[g.Row.ID] = msg
+				continue
+			}
+		}
 		if g.Row.State != models.NoteAppGrantEnabled {
 			continue
 		}

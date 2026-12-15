@@ -64,3 +64,13 @@ func TestNoteAppOwnerPG_ApproveShareRollsBack(t *testing.T) {
 func TestNoteAppOwnerPG_ConditionalApproveWrite(t *testing.T) {
 	runNoteAppOwnerConditionalApproveWrite(t, newNoteAppPGContext)
 }
+
+func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
+	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_PrivateKeyFollowsTheEntry(t *testing.T) {
+	runNoteAppPrivateKeyFollowsTheEntry(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_SaveDemotesQueriesElsewhere(t *testing.T) {
+	runNoteAppPrivateFieldSaveDemotesQueriesElsewhere(t, newNoteAppPGContext)
+}
