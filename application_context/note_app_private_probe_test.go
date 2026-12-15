@@ -234,6 +234,13 @@ func TestNoteAppPrivate_RemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing.T
 	runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t, newNoteAppWALContext)
 }
 
+func TestNoteAppPrivate_RemovingAPrivateFieldProtectsItsEntries(t *testing.T) {
+	runNoteAppRemovingAPrivateFieldProtectsItsEntries(t, newNoteAppWALContext)
+}
+func TestNoteAppPrivate_FieldChangesThatKeepTheMarkerNeedNoFlag(t *testing.T) {
+	runNoteAppFieldChangesThatKeepTheMarkerNeedNoFlag(t, newNoteAppWALContext)
+}
+
 func TestNoteAppPrivate_ProbeAndOrderAreUniformAfterAMove(t *testing.T) {
 	runNoteAppPrivateKeyProbeAndOrderAreUniformAfterAMove(t, newNoteAppWALContext)
 }
@@ -263,6 +270,15 @@ func TestAppQueryPrivateConflicts(t *testing.T) {
 // stored versions, as the owner's save does.
 func naPutGrants(t *testing.T, ctx *MahresourcesContext, f *naFixture, grants ...AppGrant) *PutNoteAppGrantsResult {
 	t.Helper()
+	res, oe := naPutGrantsFlag(t, ctx, f, false, grants...)
+	require.Nil(t, oe)
+	return res
+}
+
+// naPutGrantsFlag is naPutGrants that returns the owner error and can ask for
+// the private fields of entries to be stripped.
+func naPutGrantsFlag(t *testing.T, ctx *MahresourcesContext, f *naFixture, strip bool, grants ...AppGrant) (*PutNoteAppGrantsResult, *NoteAppOwnerError) {
+	t.Helper()
 	stored, err := ListNoteAppGrants(ctx.db, f.block.ID)
 	require.NoError(t, err)
 	versions := map[string]uint{}
@@ -277,9 +293,72 @@ func naPutGrants(t *testing.T, ctx *MahresourcesContext, f *naFixture, grants ..
 	}
 	raw, err := json.Marshal(list)
 	require.NoError(t, err)
-	res, oe := ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: f.block.ID, Grants: raw, ExpectedVersions: versions})
+	return ctx.PutNoteAppGrants(PutNoteAppGrantsInput{BlockID: f.block.ID, Grants: raw, ExpectedVersions: versions, StripPrivateFields: strip})
+}
+
+// Dropping a private field from a grant that stays a collection also drops the
+// marker for that key: the entries keep the value in their meta, and a query
+// grant projecting it would return it. The save is refused until the owner asks
+// for the key to be stripped from the entry notes.
+func runNoteAppRemovingAPrivateFieldProtectsItsEntries(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	form := naForm(home.ID)
+	f := newNAFixture(t, ctx, form)
+	dash := newNAFixture(t, ctx, naQuery("peek", `type = note`, home.ID, []string{"name", "meta.secret", "meta.diet"}))
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2", "diet": "veg"})
+	require.Nil(t, e)
+	peek := func() map[string]any { return rowsOfQuery(t, dash.mustCall("peek", "query", "b", nil))[0] }
+
+	without := form
+	c := *form.Collection
+	c.Fields = nil
+	for _, fl := range form.Collection.Fields {
+		if fl.Name != "secret" {
+			c.Fields = append(c.Fields, fl)
+		}
+	}
+	without.Collection = &c
+
+	_, oe := naPutGrantsFlag(t, ctx, f, false, without)
+	require.NotNil(t, oe)
+	require.Equal(t, "private_entries", oe.Err, oe.Error())
+	require.Contains(t, oe.Message, "secret")
+	require.EqualValues(t, 1, f.entryCount())
+	require.NotContains(t, peek(), "meta.secret", "the refused save changed nothing, the key is still private")
+
+	_, oe = naPutGrantsFlag(t, ctx, f, true, without)
 	require.Nil(t, oe)
-	return res
+	var note models.Note
+	require.NoError(t, ctx.db.Where("owner_id = ?", home.ID).First(&note).Error)
+	require.NotContains(t, string(note.Meta), "hunter2")
+	require.Contains(t, string(note.Meta), "veg")
+	got := peek()
+	require.Equal(t, "veg", got["meta.diet"])
+	require.Nil(t, got["meta.secret"], "after the removal a query finds nothing to return for the key")
+}
+
+// Keeping the field private, or making it public, needs no flag: the first has
+// nothing to strip and the second is a widening the owner re-approves.
+func runNoteAppFieldChangesThatKeepTheMarkerNeedNoFlag(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	home := naGroup(t, ctx, "home", nil)
+	form := naForm(home.ID)
+	f := newNAFixture(t, ctx, form)
+	_, e := f.create("a", map[string]any{"name": "A", "secret": "hunter2"})
+	require.Nil(t, e)
+	public := form
+	c := *form.Collection
+	c.Fields = append([]AppField(nil), form.Collection.Fields...)
+	for i := range c.Fields {
+		if c.Fields[i].Name == "secret" {
+			c.Fields[i].Private = false
+		}
+	}
+	public.Collection = &c
+	res, oe := naPutGrantsFlag(t, ctx, f, false, public)
+	require.Nil(t, oe)
+	require.Equal(t, models.NoteAppGrantPending, res.Grants[0].State, "making a field public is a widening that needs a new approval")
 }
 
 // A value that was searchable ended up in the entry note's generated

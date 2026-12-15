@@ -9954,7 +9954,7 @@ paths:
                 - note-apps
     /v1/note/app/grants:
         put:
-            description: Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Removing a collection grant (or turning it into a query grant) whose entry notes hold private fields gives 409 private_entries, because nothing would mark those keys private any more; send stripPrivateFields true to remove those keys from the entry notes in the same save. Grants accept only name, kind, label and config.
+            description: Replaces the whole grant set. Every existing grant must appear in expectedVersions (name to the version read), or the call gives 409. A change that only narrows keeps an enabled grant enabled; any other change moves it to pending. With dryRun nothing is written and no group is created; the response reports willCreateGroup, takenOffline, summaries and, for query grants, a sample run as the caller. Removing a collection grant, turning it into a query grant, or dropping one of its private fields while its entry notes hold values for it gives 409 private_entries, because nothing would mark those keys private any more; send stripPrivateFields true to remove those keys from the entry notes in the same save. Grants accept only name, kind, label and config.
             operationId: putNoteAppGrants
             requestBody:
                 content:

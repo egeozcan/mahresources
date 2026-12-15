@@ -86,6 +86,13 @@ func TestNoteAppPrivatePG_RemovingAGrantWithNothingPrivateNeedsNoFlag(t *testing
 	runNoteAppRemovingAGrantWithNothingPrivateNeedsNoFlag(t, newNoteAppPGContext)
 }
 
+func TestNoteAppPrivatePG_RemovingAPrivateFieldProtectsItsEntries(t *testing.T) {
+	runNoteAppRemovingAPrivateFieldProtectsItsEntries(t, newNoteAppPGContext)
+}
+func TestNoteAppPrivatePG_FieldChangesThatKeepTheMarkerNeedNoFlag(t *testing.T) {
+	runNoteAppFieldChangesThatKeepTheMarkerNeedNoFlag(t, newNoteAppPGContext)
+}
+
 func TestNoteAppPrivatePG_QueryParamCannotProbeAPrivateKey(t *testing.T) {
 	runNoteAppQueryParamCannotProbeAPrivateKey(t, newNoteAppPGContext)
 }
