@@ -415,3 +415,50 @@ test('a disabled grant shows the "not accepting" message whatever the app does',
   await appFrame(page).evaluate(() => (window as any).mah.create('rsvps', { name: 'Nope' }).catch(() => undefined));
   await expect(page.locator('[data-app-toast-text]')).toHaveText("This app isn't accepting that right now.");
 });
+
+test.describe('the health report', () => {
+  test('is bounded: labels are cut and a flood of distinct errors cannot grow it', async ({ page, appServer }) => {
+    const app = await rsvpApp(appServer);
+    // The frame's own messages carry the document id the host pins to; keep it so the
+    // page can speak as the frame (dispatching an event whose source is the frame).
+    await page.addInitScript(() => {
+      window.addEventListener('message', (e) => {
+        const d = e.data;
+        if (d && d.mahNoteApp === 1 && typeof d.doc === 'string') (window as any).__doc = d.doc;
+        if (d && d.mahNoteApp === 1 && d.kind === 'a11y') (window as any).__a11ySeen = true;
+      });
+    });
+    const reports: any[] = [];
+    await page.route('**/health', async (route) => {
+      reports.push(JSON.parse(route.request().postData() || '{}'));
+      await route.fulfill({ status: 204, body: '' });
+    });
+    await page.goto(app.shareUrl);
+    await expect(page.frameLocator('iframe[title="RSVP"]').getByLabel('Your name')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).__doc)).toBeTruthy();
+    // The frame's own first accessibility report replaces any earlier one: forge after it.
+    await expect.poll(() => page.evaluate(() => (window as any).__a11ySeen)).toBe(true);
+
+    const took = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')!.contentWindow;
+      const base = { mahNoteApp: 1, doc: (window as any).__doc };
+      const t0 = performance.now();
+      for (let i = 0; i < 20000; i++) {
+        window.dispatchEvent(new MessageEvent('message', { source: frame, data: { ...base, kind: 'scriptError', class: 'E'.repeat(5000) + i, line: i, col: 0 } }));
+      }
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame,
+        data: { ...base, kind: 'a11y', findings: [{ rule: 'r'.repeat(5000), count: 1 }] },
+      }));
+      return performance.now() - t0;
+    });
+    // Twenty thousand distinct errors must not cost a quadratic scan each.
+    expect(took).toBeLessThan(3000);
+    await expect.poll(() => reports.length, { timeout: 15000 }).toBeGreaterThan(0);
+    const report = reports[0];
+    expect(report.scriptErrors.length).toBeLessThanOrEqual(10);
+    for (const e of report.scriptErrors) expect(String(e.class).length).toBeLessThanOrEqual(64);
+    expect(report.a11y.length).toBeGreaterThan(0);
+    for (const f of report.a11y) expect(String(f.rule).length).toBeLessThanOrEqual(64);
+  });
+});

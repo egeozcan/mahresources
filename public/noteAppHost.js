@@ -168,7 +168,12 @@
     if (reloadBtn) { reloadBtn.addEventListener('click', rebuild); }
 
     // ---- Health (visitor mode only): fixed codes and counts, never text.
-    var health = { errors: [], a11y: [], refused: {}, timer: null, last: 0 };
+    // The frame's app code can send any text and as many messages as it likes, so what
+    // is kept between reports is bounded: labels are cut, the list stops growing, and
+    // a repeat is found by key rather than by scanning the list.
+    var HEALTH_LABEL_MAX = 64;
+    var HEALTH_ERRORS_MAX = 50;
+    var health = { errors: [], seen: new Set(), a11y: [], refused: {}, timer: null, last: 0 };
     function healthDirty() {
       if (!visitor || health.timer) { return; }
       var wait = Math.max(2000, 10000 - (host.now() - health.last));
@@ -180,7 +185,7 @@
       if (!health.errors.length && !health.a11y.length && !codes.length) { return; }
       var report = { scriptErrors: health.errors.slice(0, 10), a11y: health.a11y.slice(0, 10), refused: {} };
       codes.slice(0, 10).forEach(function (c) { report.refused[c] = health.refused[c]; });
-      health.errors = []; health.refused = {};
+      health.errors = []; health.seen = new Set(); health.refused = {};
       health.last = host.now();
       try {
         window.fetch(healthUrl, {
@@ -191,11 +196,10 @@
     }
     function noteScriptError(d) {
       var line = d.line | 0, col = d.col | 0;
-      var cls = typeof d.class === 'string' ? d.class : 'other';
-      for (var i = 0; i < health.errors.length; i++) {
-        var e = health.errors[i];
-        if (e.class === cls && e.line === line && e.col === col) { return; }
-      }
+      var cls = typeof d.class === 'string' ? d.class.slice(0, HEALTH_LABEL_MAX) : 'other';
+      var key = cls + '\u0000' + line + '\u0000' + col;
+      if (health.seen.has(key) || health.errors.length >= HEALTH_ERRORS_MAX) { return; }
+      health.seen.add(key);
       health.errors.push({ class: cls, line: line, col: col });
       healthDirty();
     }
@@ -203,7 +207,7 @@
       var out = [];
       if (Array.isArray(d.findings)) {
         d.findings.slice(0, 10).forEach(function (f) {
-          if (f && typeof f.rule === 'string') { out.push({ rule: f.rule, count: Math.max(1, f.count | 0) }); }
+          if (f && typeof f.rule === 'string') { out.push({ rule: f.rule.slice(0, HEALTH_LABEL_MAX), count: Math.max(1, f.count | 0) }); }
         });
       }
       health.a11y = out;
