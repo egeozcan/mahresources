@@ -1,10 +1,16 @@
 // Characters that change how code reads without showing: bidi overrides and
 // isolates, zero-width and format characters, the BOM, line and paragraph
-// separators, soft hyphen and C0/C1 controls other than tab. The Approve diff
-// shows each one by its code point so a reviewer cannot be misled by text that
-// displays differently from what runs.
-const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
-const HIDDEN_ALL = new RegExp(HIDDEN.source, 'g');
+// separators, soft hyphen, C0/C1 controls other than tab, characters that draw
+// nothing but are not whitespace (Hangul and braille fillers, the combining
+// grapheme joiner, Mongolian variation selectors, interlinear annotations),
+// variation selectors and the tag block. The Approve diff shows each one by its
+// code point so a reviewer cannot be misled by text that displays differently
+// from what runs. Variation selectors also mark the emoji presentation of an
+// ordinary emoji; in a security diff that noise is acceptable. The u flag makes
+// the astral ranges (tags, the variation selectors supplement) match whole code
+// points rather than surrogate halves.
+const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u180B-\u180F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u2069\u206A-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u;
+const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu');
 
 /** Split text into plain and marked segments: [{text, mark}], a mark reading U+XXXX in angle brackets. */
 export function markInvisible(text) {
@@ -13,7 +19,7 @@ export function markInvisible(text) {
     let last = 0;
     for (const m of text.matchAll(HIDDEN_ALL)) {
         if (m.index > last) out.push({ text: text.slice(last, m.index), mark: false });
-        const hex = m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+        const hex = m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
         out.push({ text: '\u27E8U+' + hex + '\u27E9', mark: true });
         last = m.index + m[0].length;
     }

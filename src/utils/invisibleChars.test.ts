@@ -34,4 +34,46 @@ describe('markInvisible', () => {
         const segs = markInvisible('\u202E\u2066');
         expect(segs.map((s: any) => s.text)).toEqual(['\u27E8U+202E\u27E9', '\u27E8U+2066\u27E9']);
     });
+
+    // Characters that draw nothing yet are not whitespace to a parser or a reader.
+    const ranges: Array<[string, number, number]> = [
+        ['Hangul fillers and halfwidth filler', 0x3164, 0x3164],
+        ['halfwidth Hangul filler', 0xFFA0, 0xFFA0],
+        ['Hangul choseong filler', 0x115F, 0x115F],
+        ['Hangul jungseong filler', 0x1160, 0x1160],
+        ['combining grapheme joiner', 0x034F, 0x034F],
+        ['braille blank', 0x2800, 0x2800],
+        ['Mongolian free variation selectors and vowel separator', 0x180B, 0x180F],
+        ['interlinear annotation', 0xFFF9, 0xFFFB],
+        ['invisible operators and function application', 0x2060, 0x2064],
+        ['deprecated format characters', 0x206A, 0x206F],
+        ['variation selectors', 0xFE00, 0xFE0F],
+        ['tag characters (astral)', 0xE0000, 0xE007F],
+        ['variation selectors supplement (astral)', 0xE0100, 0xE01EF],
+    ];
+    for (const [name, from, to] of ranges) {
+        it('marks ' + name + ' (U+' + from.toString(16).toUpperCase() + '..U+' + to.toString(16).toUpperCase() + ')', () => {
+            for (let cp = from; cp <= to; cp++) {
+                const ch = String.fromCodePoint(cp);
+                const segs = markInvisible('x' + ch + 'y');
+                expect(segs.filter((s: any) => s.mark), 'U+' + cp.toString(16)).toHaveLength(1);
+                expect(segs.map((s: any) => s.text).join('')).not.toContain(ch);
+                const hex = cp.toString(16).toUpperCase().padStart(4, '0');
+                expect(segs.find((s: any) => s.mark).text).toBe('\u27E8U+' + hex + '\u27E9');
+            }
+        });
+    }
+
+    it('marks an astral character once, not as two surrogate halves', () => {
+        const segs = markInvisible('a\u{E0041}b');
+        expect(segs).toEqual([
+            { text: 'a', mark: false },
+            { text: '\u27E8U+E0041\u27E9', mark: true },
+            { text: 'b', mark: false },
+        ]);
+    });
+
+    it('leaves visible astral text and the surrogate pairs of emoji alone', () => {
+        expect(markInvisible('\u{1F600} \u{1D11E}')).toEqual([{ text: '\u{1F600} \u{1D11E}', mark: false }]);
+    });
 });
