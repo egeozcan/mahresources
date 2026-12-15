@@ -145,7 +145,12 @@ func checkQueryText(src string, params []AppQueryParam, path string, errs *AppGr
 	if parsed.Scope != nil {
 		errs.add(path, "a SCOPE clause is not allowed in a grant's query; use scopeGroupId instead")
 	}
-	if parsed.GroupBy != nil {
+	// A summary (aggregates with no GROUP BY key, parsed.IsSummary) also carries a
+	// GroupBy clause, so this refuses grouped queries and summaries alike: a grant
+	// returns entity rows, never aggregated ones.
+	if parsed.IsSummary() {
+		errs.add(path, "aggregates (COUNT(), SUM() and the like) are not supported in a grant's query: a grant returns rows, not a summary")
+	} else if parsed.GroupBy != nil {
 		errs.add(path, "GROUP BY is not supported in a grant's query")
 	}
 	for _, ob := range parsed.OrderBy {

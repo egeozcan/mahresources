@@ -409,6 +409,8 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["params"] = []any{}
 		}, "grants[0].config.mrql", "type"},
 		{"GROUP BY", func(c map[string]any) { c["mrql"] = "type = note GROUP BY created"; c["params"] = []any{} }, "grants[0].config.mrql", "GROUP BY"},
+		// A summary (aggregates with no GROUP BY key) is refused like any aggregated query.
+		{"summary", func(c map[string]any) { c["mrql"] = "type = note COUNT()"; c["params"] = []any{} }, "grants[0].config.mrql", "aggregates"},
 		{"SIMILAR TO", func(c map[string]any) {
 			c["mrql"] = "type = resource AND SIMILAR TO resource(5)"
 			c["params"] = []any{}
