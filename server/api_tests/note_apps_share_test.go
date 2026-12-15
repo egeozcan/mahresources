@@ -140,9 +140,22 @@ func errCode(t *testing.T, w *httptest.ResponseRecorder) string {
 	return body.Error.Code
 }
 
+// visitorEnvSetup, when set, builds the share-enabled test context (the
+// Postgres wrappers set it); nil means SQLite.
+var visitorEnvSetup func(t *testing.T, mutate func(*application_context.MahresourcesConfig)) *TestContext
+
+func shareEnabledConfig(c *application_context.MahresourcesConfig) {
+	c.SharePort = "18399"
+	c.ShareBindAddress = "127.0.0.1"
+}
+
 func newShareAppEnv(t *testing.T) *TestContext {
-	tc := setupShareEnabledTestEnv(t)
-	return tc
+	if visitorEnvSetup != nil {
+		tc := visitorEnvSetup(t, shareEnabledConfig)
+		tc.AppCtx.MarkShareServerListening()
+		return tc
+	}
+	return setupShareEnabledTestEnv(t)
 }
 
 // ---- frame -------------------------------------------------------------------
@@ -411,7 +424,10 @@ func TestShareApp_HealthStoresOnlyFixedCodes(t *testing.T) {
 	assert.Equal(t, 1, c.A11y["other"])
 	assert.Equal(t, 4, c.Refused["rate_limited"])
 	assert.Equal(t, 1, c.Refused["other"])
-	assert.Contains(t, string(row.RecentErrors), `"line":12`)
+	var firstRecent []map[string]any
+	require.NoError(t, json.Unmarshal(row.RecentErrors, &firstRecent))
+	require.NotEmpty(t, firstRecent)
+	assert.EqualValues(t, 12, firstRecent[0]["line"], "Postgres jsonb reformats the text, so compare the value")
 
 	// A second report adds to the counters and does not repeat a recent tuple.
 	a.post(a.path("health"), "application/json", `{"scriptErrors":[{"class":"TypeError","line":12,"col":3}]}`)
