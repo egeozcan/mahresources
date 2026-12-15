@@ -206,6 +206,32 @@ func (ctx *MahresourcesContext) requireBrowserSession(req context.Context) *Note
 	return ownerErr(http.StatusForbidden, "only a browser session may do this", "")
 }
 
+// ErrStrictModeNeedsBrowser is returned when a change that would turn the
+// note-app strict mode off does not come from a cookie browser session.
+var ErrStrictModeNeedsBrowser = errors.New("turning off browser-only approval needs a signed-in browser session: change it on the settings page")
+
+// GuardNoteAppsStrictMode admits a settings change unless it would turn strict
+// mode off (set to anything but 1, or reset) and the caller is not a cookie
+// browser session. Strict mode exists to keep an agent from approving its own
+// app, so a bearer token, an MCP call included, may tighten it and never loosen
+// it. With sign-in off there are no sessions to tell apart and the guard is open.
+func (ctx *MahresourcesContext) GuardNoteAppsStrictMode(req context.Context, values map[string]string, reset []string) error {
+	if !ctx.AuthEnabled() || auth.AuthenticationMechanismFromContext(req) == auth.AuthenticationMechanismCookie {
+		return nil
+	}
+	for _, k := range reset {
+		if k == KeyNoteAppsBrowserApproval {
+			return ErrStrictModeNeedsBrowser
+		}
+	}
+	if v, ok := values[KeyNoteAppsBrowserApproval]; ok {
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err != nil || n != 1 {
+			return ErrStrictModeNeedsBrowser
+		}
+	}
+	return nil
+}
+
 // ---- Views ------------------------------------------------------------------
 
 // NoteAppSummaryLineView is one line of a grant's summary.

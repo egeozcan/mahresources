@@ -306,3 +306,32 @@ func TestNoteAppOwner_DraftHTMLIsNotSentToViewersWhoCannotEdit(t *testing.T) {
 		assert.Contains(t, get(e.bearer, p), "DRAFT-ONLY-MARKER", "editor, "+p)
 	}
 }
+
+// Strict mode is what keeps an agent from approving its own app, so turning it
+// off must take a person at the page: a bearer token (REST, or an MCP call
+// dispatched as one) can only tighten it.
+func TestNoteAppOwner_StrictModeCanOnlyBeLoosenedFromABrowserSession(t *testing.T) {
+	e := newOwnerEnv(t, true)
+	key := application_context.KeyNoteAppsBrowserApproval
+	put := func(a ownerAuth, path, body string) int { return e.req(a, http.MethodPut, path, body).Code }
+	on := func() bool { return e.tc.AppCtx.NoteAppsBrowserApproval() }
+
+	// Tightening is open to any admin.
+	assert.Equal(t, http.StatusOK, put(ownerBearer, "/v1/admin/settings/"+key, `{"value":"1"}`))
+	require.True(t, on())
+
+	// Loosening by bearer is refused on every route that can do it, and changes nothing.
+	assert.Equal(t, http.StatusForbidden, put(ownerBearer, "/v1/admin/settings/"+key, `{"value":"0"}`))
+	assert.Equal(t, http.StatusForbidden, put(ownerBearer, "/v1/admin/settings", fmt.Sprintf(`{"values":{%q:"0"}}`, key)))
+	assert.Equal(t, http.StatusForbidden, e.req(ownerBearer, http.MethodDelete, "/v1/admin/settings/"+key, "").Code)
+	assert.True(t, on(), "a refused change leaves strict mode on")
+	// A batch that sneaks it in beside another key is refused whole.
+	assert.Equal(t, http.StatusForbidden, put(ownerBearer, "/v1/admin/settings", fmt.Sprintf(`{"values":{%q:"0","docs_links_disabled":"1"}}`, key)))
+	assert.True(t, on())
+
+	// A browser session may loosen it.
+	assert.Equal(t, http.StatusOK, put(ownerCookie, "/v1/admin/settings/"+key, `{"value":"0"}`))
+	assert.False(t, on())
+	// Other settings are unaffected by the guard.
+	assert.Equal(t, http.StatusOK, put(ownerBearer, "/v1/admin/settings/docs_links_disabled", `{"value":"1"}`))
+}

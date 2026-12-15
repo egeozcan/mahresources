@@ -239,6 +239,7 @@ type AdminStatsContext interface {
 type SettingsContext interface {
 	ClientIP(r *http.Request) string
 	Settings() *application_context.RuntimeSettings
+	GuardNoteAppsStrictMode(req context.Context, values map[string]string, reset []string) error
 }
 
 // TemplateGenerationContext serves the natural-language category-template

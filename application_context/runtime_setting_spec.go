@@ -316,7 +316,7 @@ func buildSpecs() map[string]SettingSpec {
 		},
 		KeyNoteAppsBrowserApproval: {
 			Key: KeyNoteAppsBrowserApproval, Label: "Note apps: approve in the browser only",
-			Description: "Set to 1 to make enabling a note app's grants, and resuming a paused app, refuse every caller except a signed-in browser session, MCP confirmations included. An agent then ends at an approve link and a person approves on the note page. 0 = a confirmed MCP call may approve too. Needs sign-in to be on: with it off this setting has no effect.",
+			Description: "Set to 1 to make enabling a note app's grants, and resuming a paused app, refuse every caller except a signed-in browser session, MCP confirmations included. An agent then ends at an approve link and a person approves on the note page. 0 = a confirmed MCP call may approve too. Turning it off needs a signed-in browser session; an API token can only turn it on. Needs sign-in to be on: with it off this setting has no effect.",
 			Group:       GroupSharing, Type: SettingTypeInt,
 			MinNumeric: 0, MaxNumeric: 1, AllowZero: true,
 		},
