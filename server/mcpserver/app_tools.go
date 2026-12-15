@@ -74,7 +74,8 @@ func appToolSpecs() []appToolSpec {
 		},
 		{
 			name: "update_app", title: "Edit a note app's draft", opID: "updateNoteAppContent",
-			description: "Change an app's draft: title, html and lang are each optional, and what you omit keeps its value. Visitors keep running the published version until a person approves the new one. " +
+			description: "Change an app's draft: title, html and lang are each optional, and what you omit keeps its value. Pass baseHash (the draftContentHash from get_app or your last update_app) so a draft that changed meanwhile is not overwritten: a stale baseHash is HTTP 409 with the current hash and nothing is saved; without it the last write wins. " +
+				"Visitors keep running the published version until a person approves the new one. " +
 				"The answer has contentHash, lint and render. Lint errors refuse the edit with HTTP 422.",
 			decorate: decorateUpdate,
 		},

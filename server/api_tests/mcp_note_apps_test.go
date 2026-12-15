@@ -395,3 +395,25 @@ func stringsOf(v any) []string {
 	}
 	return out
 }
+
+// update_app takes the draft hash the agent read from get_app. A stale hash is
+// refused with the current one and changes nothing, so two agents (or an agent
+// and a person) cannot silently overwrite each other.
+func TestMCPNoteApps_UpdateAppRefusesAStaleBaseHash(t *testing.T) {
+	ce := newConfirmEnv(t)
+	s := newAppSession(t, ce, clientOpts{answer: accept})
+	app := s.call("create_app", map[string]any{"title": "T", "name": "T app", "html": minimalHTML, "grants": []any{}})
+	read := s.call("get_app", map[string]any{"blockId": app["blockId"]})["draftContentHash"]
+
+	first := s.call("update_app", map[string]any{"blockId": app["blockId"], "html": minimalHTML + "<p>one</p>", "baseHash": read})
+	msg := s.fail("update_app", map[string]any{"blockId": app["blockId"], "html": minimalHTML + "<p>two</p>", "baseHash": read})
+	assert.Contains(t, msg, "stale", msg)
+	assert.Contains(t, msg, first["contentHash"], "the refusal carries the current hash")
+	view := s.call("get_app", map[string]any{"blockId": app["blockId"]})
+	assert.Equal(t, first["contentHash"], view["draftContentHash"])
+	assert.Contains(t, view["html"], "<p>one</p>")
+	assert.NotContains(t, view["html"], "<p>two</p>")
+
+	// With the current hash it applies.
+	s.call("update_app", map[string]any{"blockId": app["blockId"], "html": minimalHTML + "<p>three</p>", "baseHash": first["contentHash"]})
+}

@@ -1077,32 +1077,59 @@ func (ctx *MahresourcesContext) UpdateNoteAppContent(in UpdateNoteAppContentInpu
 	if e != nil {
 		return nil, e
 	}
-	cur, err := noteAppContentFromBlock(block)
+	// The hash check and the write run behind the block lock approve and the
+	// grant save take (a write to the block row first), so two saves that read
+	// the same draft cannot both pass the check, and an approval cannot publish
+	// code this save is replacing.
+	var contentJSON []byte
+	var refusal *NoteAppOwnerError
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		db := tx.unscopedDB()
+		if err := db.Model(&models.NoteBlock{}).Where("id = ?", block.ID).Update("updated_at", time.Now()).Error; err != nil {
+			return err
+		}
+		var locked models.NoteBlock
+		if err := db.Where("id = ?", block.ID).Take(&locked).Error; err != nil {
+			return err
+		}
+		cur, err := noteAppContentFromBlock(&locked)
+		if err != nil {
+			refusal = ownerErr(http.StatusInternalServerError, "the app's stored content is invalid", err.Error())
+			return errNoteAppRefusal
+		}
+		if in.BaseHash != nil && *in.BaseHash != cur.Hash() {
+			refusal = ownerStale("the app's code changed after you opened it, so this save was not applied", "draftContentHash", cur.Hash())
+			return errNoteAppRefusal
+		}
+		noteAppHook("content:checked")
+		next := map[string]string{"title": cur.Title, "html": cur.HTML}
+		if in.Title != nil {
+			next["title"] = *in.Title
+		}
+		if in.HTML != nil {
+			next["html"] = *in.HTML
+		}
+		// lang is kept only when the content already names one or the caller does.
+		var raw map[string]json.RawMessage
+		_ = json.Unmarshal(locked.Content, &raw)
+		if _, has := raw["lang"]; has {
+			next["lang"] = cur.Lang
+		}
+		if in.Lang != nil {
+			next["lang"] = *in.Lang
+		}
+		contentJSON, _ = json.Marshal(next)
+		if _, err := tx.UpdateBlockContent(block.ID, contentJSON); err != nil {
+			refusal = appContentError(err)
+			return errNoteAppRefusal
+		}
+		return nil
+	})
+	if refusal != nil {
+		return nil, refusal
+	}
 	if err != nil {
-		return nil, ownerErr(http.StatusInternalServerError, "the app's stored content is invalid", err.Error())
-	}
-	if in.BaseHash != nil && *in.BaseHash != cur.Hash() {
-		return nil, ownerStale("the app's code changed after you opened it, so this save was not applied", "draftContentHash", cur.Hash())
-	}
-	next := map[string]string{"title": cur.Title, "html": cur.HTML}
-	if in.Title != nil {
-		next["title"] = *in.Title
-	}
-	if in.HTML != nil {
-		next["html"] = *in.HTML
-	}
-	// lang is kept only when the content already names one or the caller does.
-	var raw map[string]json.RawMessage
-	_ = json.Unmarshal(block.Content, &raw)
-	if _, has := raw["lang"]; has {
-		next["lang"] = cur.Lang
-	}
-	if in.Lang != nil {
-		next["lang"] = *in.Lang
-	}
-	contentJSON, _ := json.Marshal(next)
-	if _, err := ctx.UpdateBlockContent(block.ID, contentJSON); err != nil {
-		return nil, appContentError(err)
+		return nil, ownerInternal(err)
 	}
 	parsed, _ := block_types.ParseAppContent(contentJSON)
 	grants, _ := ListNoteAppGrants(ctx.unscopedDB(), block.ID)

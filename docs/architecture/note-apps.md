@@ -108,6 +108,8 @@ The block's `content` is the draft. `note_app_published` holds the copy a person
 
 - `TestShareApp_FrameServesPublishedNotDraftAndFixedPageUntilPublished`, `TestMCPNoteApps_StaleApprovalRecoversAndEditsKeepVisitorsOnOldCode`, `TestNoteAppDispatch_DraftMode`, `TestVisitorMatrix_*` (the "approved for old code" grant state).
 
+The draft save is a compare-and-set too: `UpdateNoteAppContent` writes to the block row first (the lock approve and the grant save take), re-reads the draft, compares `baseHash` and writes in that one transaction, so two saves that read the same draft cannot both apply (`TestNoteAppOwner_ContentBaseHashIsAtomic`, with a Postgres variant). MCP `update_app` takes the same optional `baseHash` (`TestMCPNoteApps_UpdateAppRefusesAStaleBaseHash`).
+
 ### 8. Approvals are pinned to the sharer
 
 With sign-in on, a grant serves only while `ShareCreatedByUserId` equals the grant's `approved_by_user_id`. Rotating as another account, and approving with `share: true` over another account's share, change the sharer; in the same transaction every enabled grant on the note that the new sharer did not approve goes back to `pending` (`ResetNoteAppGrantsNotApprovedBy`, the same reset unsharing does). Without it a later change back to the old sharer would bring the old approvals back without anybody approving. Rotating as the current sharer changes no approval. An approval made with sign-in off stores `NULL` as approver (`noteAppActingUser`), so after sign-in is turned on it never matches a sharer and fails closed. Approving with `share: true` over another account's share re-stamps the sharer in the same transaction as the approval. The Approve dialog sends it for you, and the REST route does only when asked.

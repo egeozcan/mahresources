@@ -3,7 +3,11 @@ package application_context
 import (
 	"context"
 	"errors"
+	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -93,6 +97,62 @@ func runNoteAppOwnerConditionalApproveWrite(t *testing.T, newCtx naNewCtx) {
 	err := ApproveNoteAppGrantRows(ctx.db, f.block.ID, "h1", nil, []NoteAppGrantRef{{ID: row.ID, Version: row.Version}})
 	require.ErrorIs(t, err, ErrNoteAppGrantStale)
 	require.Equal(t, models.NoteAppGrantPending, f.grantRow("rsvp").State)
+}
+
+// Two saves that both read the same draft hash must not both be applied: the
+// check and the write share the block lock. The first save is held between its
+// check and its write until the second has had every chance to reach its own
+// check; behind the lock the second cannot, so it sees the first's change.
+func runNoteAppOwnerContentBaseHashIsAtomic(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	base := noteAppHashOf(t, f.block.Content)
+
+	var arrived atomic.Int32
+	noteAppTestHook = func(p string) {
+		if p != "content:checked" {
+			return
+		}
+		if arrived.Add(1) == 1 {
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for arrived.Load() < 2 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}
+	t.Cleanup(func() { noteAppTestHook = nil })
+
+	var wg sync.WaitGroup
+	errs := make([]*NoteAppOwnerError, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			html := []string{"<p>first</p>", "<p>second</p>"}[i]
+			_, errs[i] = ctx.UpdateNoteAppContent(UpdateNoteAppContentInput{BlockID: f.block.ID, HTML: &html, BaseHash: &base})
+		}()
+	}
+	wg.Wait()
+	noteAppTestHook = nil
+
+	wins, stale := 0, 0
+	for _, e := range errs {
+		switch {
+		case e == nil:
+			wins++
+		case e.Status == http.StatusConflict:
+			stale++
+		default:
+			t.Fatalf("unexpected error: %v", e)
+		}
+	}
+	require.Equal(t, 1, wins, "exactly one save is applied")
+	require.Equal(t, 1, stale, "the other is refused as stale")
+}
+
+func TestNoteAppOwner_ContentBaseHashIsAtomic(t *testing.T) {
+	runNoteAppOwnerContentBaseHashIsAtomic(t, newNoteAppWALContext)
 }
 
 func TestNoteAppOwner_UnshareIsOneTransaction(t *testing.T) {
