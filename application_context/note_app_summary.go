@@ -39,6 +39,67 @@ type AppSummaryLine struct {
 type AppGrantSummary struct {
 	Lines []AppSummaryLine
 	MRQL  string
+	// Brief is the one line a confirmation shows for the grant: what visitors
+	// can do, the target group, the fields, and the agent label last. It is at
+	// most AppSummaryBriefMax characters, and only the label is ever cut.
+	Brief string
+}
+
+// AppSummaryBriefMax is the cap on a summary's Brief, in characters.
+const AppSummaryBriefMax = 200
+
+// composeBrief is lead + sep + the names that fit + ": " + the label. The lead
+// is the system's wording (what visitors can do and the target), the names get
+// the room the lead leaves minus a small reserve for the label, and only the
+// label is cut to fit what remains, so a long label can never push the target
+// or the fields out.
+func composeBrief(lead, sep string, names []string, label string) string {
+	const labelReserve = 24
+	prefix := lead
+	if len(names) > 0 {
+		budget := AppSummaryBriefMax - utf8.RuneCountInString(lead) - utf8.RuneCountInString(sep) - labelReserve
+		prefix += sep + briefNames(names, budget)
+	}
+	room := AppSummaryBriefMax - utf8.RuneCountInString(prefix) - 2
+	if room < 8 {
+		return appTruncateRunes(prefix, AppSummaryBriefMax)
+	}
+	return prefix + ": " + appTruncateRunes(oneLine(label), room)
+}
+
+// briefNames lists the names that fit in budget characters, each clipped to 24,
+// then "+N more" for the rest. A name keeps its suffix (a " (private)" marker).
+func briefNames(names []string, budget int) string {
+	if budget < 14 {
+		budget = 14
+	}
+	var out []string
+	used := 0
+	for i, n := range names {
+		item := n
+		if base, suffix, ok := strings.Cut(n, " (private)"); ok && suffix == "" {
+			item = appTruncateRunes(oneLine(base), 24) + " (private)"
+		} else {
+			item = appTruncateRunes(oneLine(n), 24)
+		}
+		more := fmt.Sprintf("+%d more", len(names)-i)
+		w := utf8.RuneCountInString(item)
+		if i > 0 {
+			w += 2
+		}
+		// Keep room for "+N more" unless this is the last name.
+		reserve := 0
+		if i < len(names)-1 {
+			reserve = utf8.RuneCountInString(more) + 2
+		}
+		if used+w+reserve > budget {
+			out = append(out, more)
+			break
+		}
+		out = append(out, item)
+		used += w
+	}
+	return strings.Join(out, ", ")
 }
 
 // FirstLineMax is the cap on a summary's first line, so 20 grants fit in a
@@ -134,6 +195,16 @@ func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		add(headline + ": " + oneLine(g.Label))
 	}
 
+	fieldNames := make([]string, len(c.Fields))
+	for i, f := range c.Fields {
+		fieldNames[i] = f.Name
+		if f.Private {
+			fieldNames[i] += " (private)"
+		}
+	}
+	brief := composeBrief(fmt.Sprintf("%s in %s", headline, appTruncateRunes(nameOf(names.Groups, c.GroupID, "group"), 40)),
+		"; fields: ", fieldNames, g.Label)
+
 	where := fmt.Sprintf("Entries are saved as notes in %s", nameOf(names.Groups, c.GroupID, "group"))
 	if c.NoteTypeID != 0 {
 		where += " with " + nameOf(names.NoteTypes, c.NoteTypeID, "note type")
@@ -185,7 +256,7 @@ func summarizeCollection(g AppGrant, names AppSummaryNames) AppGrantSummary {
 	}
 	add(fmt.Sprintf("Scopes: listScope: %s, editScope: %s", c.ListScope, c.EditScope))
 	add(fmt.Sprintf("At most %s entries; each stores up to 16 KiB. New entries are refused beyond that", formatThousands(c.MaxEntries)))
-	return AppGrantSummary{Lines: lines}
+	return AppGrantSummary{Lines: lines, Brief: brief}
 }
 
 func describeField(f AppField) string {
@@ -249,6 +320,13 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		add(fmt.Sprintf("Visitors can run a fixed query: %s", oneLine(g.Label)))
 	}
 	add("Visitors read: " + strings.Join(fields, ", "))
+	var brief string
+	if q.Scope == AppScopeEverything {
+		brief = composeBrief("Visitors can run a fixed query over the whole system", "; reads: ", fields, g.Label)
+	} else {
+		brief = composeBrief(fmt.Sprintf("Visitors can run a fixed query in %s and its subgroups",
+			appTruncateRunes(nameOf(names.Groups, q.ScopeGroupID, "group"), 40)), "; reads: ", fields, g.Label)
+	}
 
 	entity := "rows"
 	if parsed, err := mrql.Parse(q.MRQL); err == nil {
@@ -276,7 +354,7 @@ func summarizeQuery(g AppGrant, names AppSummaryNames) AppGrantSummary {
 		add("Also reports the total number of matches")
 	}
 	add("Visitors see whatever matches this query at the time they look.")
-	return AppGrantSummary{Lines: lines, MRQL: q.MRQL}
+	return AppGrantSummary{Lines: lines, MRQL: q.MRQL, Brief: brief}
 }
 
 func describeParam(p AppQueryParam) string {

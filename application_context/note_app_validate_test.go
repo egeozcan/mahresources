@@ -394,6 +394,10 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 		msg  string
 	}{
 		{"mrql missing", func(c map[string]any) { delete(c, "mrql") }, "grants[0].config.mrql", "required"},
+		{"mrql over 4 KiB", func(c map[string]any) {
+			c["mrql"] = "type = note AND name ~ \"" + strings.Repeat("x", AppMaxQueryMRQLBytes) + "\""
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "at most"},
 		{"mrql blank", func(c map[string]any) { c["mrql"] = "  " }, "grants[0].config.mrql", "required"},
 		{"mrql does not parse", func(c map[string]any) { c["mrql"] = "type = note AND (" }, "grants[0].config.mrql", "parse"},
 		{"mrql fails validation", func(c map[string]any) { c["mrql"] = "type = note AND nosuchfield = 1"; c["params"] = []any{} }, "grants[0].config.mrql", "nosuchfield"},

@@ -96,7 +96,7 @@ func (ce *confirmEnv) recordCheck(app *ownerApp, findings string) {
 func TestMCPNoteAppConfirm_EnableMessageOrderAndEffect(t *testing.T) {
 	ce := newConfirmEnv(t)
 	app := ce.app()
-	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["brief"].(string)
 
 	var seen []string
 	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
@@ -161,7 +161,7 @@ func TestMCPNoteAppConfirm_CheckLine(t *testing.T) {
 	}
 }
 
-func TestMCPNoteAppConfirm_TwentyGrantsFitTheFirstThreeKiBAndTheCap(t *testing.T) {
+func TestMCPNoteAppConfirm_TwentyGrantsFitTheFirstFiveKiBAndTheCap(t *testing.T) {
 	ce := newConfirmEnv(t)
 	group := ce.env.tc.CreateDummyGroup("Many")
 	var grants []string
@@ -186,7 +186,7 @@ func TestMCPNoteAppConfirm_TwentyGrantsFitTheFirstThreeKiBAndTheCap(t *testing.T
 	view := ce.viewOf(&ownerApp{blockID: blockID})
 	var firstLines []string
 	for _, g := range view["grants"].([]any) {
-		firstLines = append(firstLines, g.(map[string]any)["summary"].(map[string]any)["firstLine"].(string))
+		firstLines = append(firstLines, g.(map[string]any)["summary"].(map[string]any)["brief"].(string))
 	}
 	require.Len(t, firstLines, 20)
 
@@ -199,11 +199,62 @@ func TestMCPNoteAppConfirm_TwentyGrantsFitTheFirstThreeKiBAndTheCap(t *testing.T
 	require.Len(t, seen, 1)
 	msg := seen[0]
 	assert.LessOrEqual(t, len(msg), 8<<10)
-	head := msg[:min(3<<10, len(msg))]
+	head := msg[:min(5<<10, len(msg))]
 	assert.Contains(t, head, uncheckedLine)
 	for _, fl := range firstLines {
-		assert.LessOrEqual(t, len([]rune(fl)), 120)
+		assert.LessOrEqual(t, len([]rune(fl)), application_context.AppSummaryBriefMax)
 		assert.Contains(t, head, fl)
+	}
+}
+
+// Whatever the size of a grant's MRQL or the number of grants, every grant the
+// person is asked about shows its target group and its fields, or the call is
+// refused before anybody is asked.
+func TestMCPNoteAppConfirm_EveryGrantKeepsItsGroupAndFieldsOrTheCallIsRefused(t *testing.T) {
+	ce := newConfirmEnv(t)
+	bigMRQL := `type = note AND name ~ \"` + strings.Repeat("x", 3900) + `\"`
+	var grants []string
+	var groupNames []string
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf("Scope group %02d", i)
+		groupNames = append(groupNames, name)
+		group := ce.env.tc.CreateDummyGroup(name)
+		mrql := bigMRQL
+		if i > 0 {
+			mrql = "type = note"
+		}
+		grants = append(grants, fmt.Sprintf(`{"name":"q%02d","kind":"query","label":%q,"config":{"mrql":"%s","params":[],"fields":["id","name","created"],"scopeGroupId":%d,"limit":10}}`,
+			i, strings.Repeat("a long label ", 15), mrql, group.ID))
+	}
+	body := fmt.Sprintf(`{"name":"Many","title":"Many","html":%q,"grants":[%s]}`, ownerHTML, strings.Join(grants, ","))
+	w := ce.oe.req(ownerBearer, http.MethodPost, "/v1/note/app", body)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String()[:min(600, w.Body.Len())])
+	m := decodeOwnerJSON(t, w)
+	var refs []any
+	for _, g := range m["grants"].([]any) {
+		gm := g.(map[string]any)
+		refs = append(refs, map[string]any{"id": gm["id"], "version": gm["version"]})
+	}
+
+	var seen []string
+	cs := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: &mcp.ElicitResult{Action: "decline"}, seen: &seen})
+	res := callTool(t, cs, "call_operation", map[string]any{"operationId": "enableNoteAppGrants", "arguments": map[string]any{
+		"blockId": m["blockId"], "contentHash": m["contentHash"], "grants": refs,
+	}})
+	if len(seen) == 0 {
+		// Refused: nobody was asked, and the text points at the browser.
+		require.True(t, res.IsError)
+		assert.Contains(t, resultText(res), "approve them in the browser")
+		return
+	}
+	msg := seen[0]
+	assert.LessOrEqual(t, len(msg), 8<<10)
+	for _, name := range groupNames {
+		assert.Contains(t, msg, name, "a grant lost its target group")
+	}
+	assert.GreaterOrEqual(t, strings.Count(msg, "reads: id, name, created"), 20, "a grant lost its field list")
+	for i := 0; i < 20; i++ {
+		assert.Contains(t, msg, fmt.Sprintf("q%02d:", i), "a grant has no detail block")
 	}
 }
 
@@ -387,7 +438,7 @@ func TestMCPNoteAppConfirm_ResumeAndRotateAndShare(t *testing.T) {
 	// Approve without sharing, then share: the separate share names what goes live.
 	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
 	require.False(t, res.IsError, resultText(res))
-	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["brief"].(string)
 	seen = nil
 	callTool(t, declining, "call_operation", map[string]any{"operationId": "shareNote", "arguments": map[string]any{"noteId": app.noteID}})
 	require.Len(t, seen, 1)
@@ -492,7 +543,7 @@ func TestMCPNoteAppConfirm_EnableWithShareNamesGrantsAlreadyLive(t *testing.T) {
 	accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept, seen: &seen})
 	res := callTool(t, accepting, "call_operation", enableCall(app, nil))
 	require.False(t, res.IsError, resultText(res))
-	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["firstLine"].(string)
+	first := ce.viewOf(app)["grants"].([]any)[0].(map[string]any)["summary"].(map[string]any)["brief"].(string)
 	require.False(t, ce.shared(app.noteID))
 
 	seen = nil

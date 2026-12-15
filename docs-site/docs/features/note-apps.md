@@ -62,7 +62,7 @@ Visitors run one fixed [MRQL](./mrql.md) query and read only the declared fields
 
 | Key | Required | Meaning |
 |-----|----------|---------|
-| `mrql` | yes | The query. It must name one entity with a top-level `type = "resource"`, `"note"` or `"group"` (AND-ed, not under `OR` or `NOT`) |
+| `mrql` | yes | The query. It must name one entity with a top-level `type = "resource"`, `"note"` or `"group"` (AND-ed, not under `OR` or `NOT`). At most 4096 bytes |
 | `params` | no | Up to 10 typed `$params` a visitor may fill in: `string` (with `maxLength`, default 200), `number` (with `min`, `max`) or `enum` (with `options`). Each has a `default`. Every declared param must be used, and every `$name` in the query must be declared |
 | `fields` | yes | 1 to 30 of `id`, `name`, `description`, `created`, `updated`, `tags` (names), `meta.<key>`, and for resource queries `contentType`, `fileSize`, `width`, `height` |
 | `scopeGroupId` | one of the two | The query sees only this group's subtree. The saver must be able to see the group |
@@ -122,7 +122,7 @@ A client that cannot show the confirmation is refused with the text of what it w
 
 ### The confirmation
 
-The confirmation text is built by the server from the stored rows the call pins, never from text the agent supplies. It starts with the accessibility check line, then one line for each grant's plain-language summary (120 characters each), then what the code does with data, the code's short hash and size, how the code differs from the published code as approximate counts of added and removed lines (not the diff text), lint warnings and a link to the note page. The Approve dialog on the note page shows the line diff itself. The message is capped at 8 KiB. It also says when approving with `share` makes the note public, and when it takes over a share from another account.
+The confirmation text is built by the server from the stored rows the call pins, never from text the agent supplies. It starts with the accessibility check line, then one line for each grant (200 characters at most: what visitors can do, the target group and the fields, then the label you gave it), then what the code does with data, the code's short hash and size, how the code differs from the published code as approximate counts of added and removed lines (not the diff text), lint warnings and a link to the note page. The Approve dialog on the note page shows the line diff itself. The message is capped at 8 KiB. Every grant keeps its own detail block, with the query text clipped when there is little room. If the grants and the code summary cannot fit together, the server refuses the call before asking anyone and points to the note page's approve link instead of showing a partial list. It also says when approving with `share` makes the note public, and when it takes over a share from another account.
 
 The confirmation binds `blockId`, `contentHash`, every `{id, version}` and `share`. If the draft or any grant changed after the agent read it, the call fails with HTTP 409 before anyone is asked, and the answer names what moved. The agent reads `get_app` and approves again.
 

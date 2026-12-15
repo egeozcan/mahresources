@@ -35,6 +35,8 @@ func validateQueryConfig(env AppGrantEnv, raw json.RawMessage, path string, errs
 		errs.add(path+".mrql", "is required")
 	} else if strings.TrimSpace(src) == "" {
 		errs.add(path+".mrql", "is required: the query must not be blank")
+	} else if len(src) > AppMaxQueryMRQLBytes {
+		errs.add(path+".mrql", "is %d bytes; at most %d are allowed", len(src), AppMaxQueryMRQLBytes)
 	} else {
 		q.MRQL = src
 		entity = checkQueryText(src, q.Params, path+".mrql", errs)

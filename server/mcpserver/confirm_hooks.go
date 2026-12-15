@@ -63,6 +63,7 @@ const (
 
 type appSummaryJSON struct {
 	FirstLine string `json:"firstLine"`
+	Brief     string `json:"brief"`
 	Lines     []struct {
 		Text string `json:"text"`
 	} `json:"lines"`
@@ -306,7 +307,7 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	} else {
 		head = append(head, fmt.Sprintf("Approving turns on %d %s for anyone who opens the share link:", len(chosen), plural(len(chosen), "grant", "grants")))
 		for _, g := range chosen {
-			head = append(head, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+			head = append(head, "- "+grantLine(g))
 		}
 	}
 
@@ -343,23 +344,108 @@ func enableNoteAppGrantsMessage(_ context.Context, c *caller, _ *Operation, args
 	}
 	head = append(head, "Review the code in full on the note page: "+c.absoluteURL(view.ApproveURL))
 
-	// Last, the details of each grant, as many as fit under the cap.
-	var detail []string
+	// Last, each grant's detail. Every chosen grant gets at least its minimal
+	// block; as many full blocks as fit replace them in order. When even the
+	// minimal blocks cannot fit, nobody is asked, because a question with grants
+	// missing from it is not a confirmation.
+	details := make([]grantDetail, 0, len(chosen))
 	for _, g := range chosen {
-		var b strings.Builder
-		fmt.Fprintf(&b, "%s:", g.Name)
-		lines := g.Summary.Lines
-		for i := 1; i < len(lines); i++ {
-			b.WriteString("\n  " + oneLineText(lines[i].Text))
-		}
-		if g.Summary.MRQL != "" {
-			b.WriteString("\n  Query:\n    " + strings.ReplaceAll(g.Summary.MRQL, "\n", "\n    "))
-		}
-		if b.Len() > len(g.Name)+1 {
-			detail = append(detail, b.String())
+		details = append(details, grantDetailOf(g))
+	}
+	msg, ok := assembleEnableMessage(head, details)
+	if !ok {
+		return "", fmt.Errorf("these %d grants and the app's code are too much to show in one confirmation (limit %d bytes), so the call was refused without asking and nothing was changed. Ask the user to review and approve them in the browser: %s",
+			len(chosen), confirmMessageCap, c.absoluteURL(view.ApproveURL))
+	}
+	return msg, nil
+}
+
+// grantLine is the one line a confirmation shows for a grant: the server's
+// brief (what visitors can do, the target group, the fields, then the agent's
+// label), or the first summary line from a server that predates it.
+func grantLine(g *appGrantJSON) string {
+	if g.Summary.Brief != "" {
+		return oneLineText(g.Summary.Brief)
+	}
+	return clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap)
+}
+
+// minGrantMRQL and minGrantLine bound the minimal detail block of a grant.
+const (
+	minGrantMRQL = 160
+	minGrantLine = 100
+)
+
+// grantDetail is one grant's detail block in two sizes.
+type grantDetail struct{ full, min string }
+
+func grantDetailOf(g *appGrantJSON) grantDetail {
+	var full, min strings.Builder
+	fmt.Fprintf(&full, "%s:", g.Name)
+	fmt.Fprintf(&min, "%s:", clipRunes(oneLineText(g.Name), 60))
+	lines := g.Summary.Lines
+	for i := 1; i < len(lines); i++ {
+		full.WriteString("\n  " + oneLineText(lines[i].Text))
+	}
+	// The brief already names the group, the permissions and the fields, so the
+	// minimal block adds what it does not: a collection's scopes, a query's text.
+	for _, l := range lines {
+		if strings.HasPrefix(l.Text, "Scopes:") {
+			min.WriteString("\n  " + clipRunes(oneLineText(l.Text), minGrantLine))
+			break
 		}
 	}
-	return assembleMessage(head, detail), nil
+	if g.Summary.MRQL != "" {
+		full.WriteString("\n  Query:\n    " + strings.ReplaceAll(g.Summary.MRQL, "\n", "\n    "))
+		min.WriteString("\n  Query: " + clipRunes(oneLineText(g.Summary.MRQL), minGrantMRQL))
+	}
+	return grantDetail{full: full.String(), min: min.String()}
+}
+
+// assembleEnableMessage is assembleMessage for an approval: the head is never
+// cut and every grant keeps a detail block. It reports false when the head and
+// the minimal blocks together exceed confirmMessageCap.
+func assembleEnableMessage(head []string, details []grantDetail) (string, bool) {
+	msg := strings.Join(head, "\n")
+	if len(msg) > confirmMessageCap {
+		return "", false
+	}
+	if len(details) == 0 {
+		return msg, true
+	}
+	const header = "\n\nWhat each grant allows:"
+	const tail = "\n(more detail is on the note page)"
+	used := len(msg) + len(header)
+	for _, d := range details {
+		used += 1 + len(d.min)
+	}
+	if used > confirmMessageCap {
+		return "", false
+	}
+	// Upgrade grants to their full block in order while the budget allows.
+	blocks := make([]string, len(details))
+	cut := false
+	for i, d := range details {
+		blocks[i] = d.min
+		if cut {
+			continue
+		}
+		grow := len(d.full) - len(d.min)
+		if used+grow+len(tail) > confirmMessageCap {
+			cut = true
+			continue
+		}
+		blocks[i] = d.full
+		used += grow
+	}
+	out := msg + header
+	for _, b := range blocks {
+		out += "\n" + b
+	}
+	if cut && len(out)+len(tail) <= confirmMessageCap {
+		out += tail
+	}
+	return out, true
 }
 
 // maxRenderProblemsShown caps the flagged calls the message lists.
@@ -584,7 +670,7 @@ func resumeNoteAppMessage(_ context.Context, c *caller, _ *Operation, args map[s
 	var live []string
 	for _, g := range view.Grants {
 		if g.State == "enabled" && g.ApprovedForPublished {
-			live = append(live, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+			live = append(live, "- "+grantLine(&g))
 		}
 	}
 	var head []string
@@ -660,7 +746,7 @@ func (c *caller) liveGrantLines(noteID string) ([]string, error) {
 			if view.ActingUserID != nil && (g.ApprovedByUserID == nil || *g.ApprovedByUserID != *view.ActingUserID) {
 				continue
 			}
-			live = append(live, "- "+clipRunes(oneLineText(g.Summary.FirstLine), summaryLineCap))
+			live = append(live, "- "+grantLine(&g))
 		}
 	}
 	return live, nil

@@ -64,6 +64,9 @@ const (
 	AppMaxQueryLimit     = 200
 	AppMaxQueryPages     = 50
 	AppMaxQueryFields    = 30
+	// AppMaxQueryMRQLBytes caps a query grant's MRQL, so the text a person
+	// approves, and the confirmation that shows it, stay reviewable.
+	AppMaxQueryMRQLBytes = 4096
 	AppMaxQueryParams    = 10
 	AppMaxParamNameLen   = 40
 	AppMaxEntryMetaBytes = 16 << 10

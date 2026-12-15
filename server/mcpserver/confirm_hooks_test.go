@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -59,5 +60,38 @@ func TestAssembleMessageKeepsWideScopeMarkersForTwentyGrants(t *testing.T) {
 	}
 	if n := strings.Count(msg, "anyone can edit any entry"); n != 20 {
 		t.Fatalf("%d of 20 headlines kept the edit marker", n)
+	}
+}
+
+// Every grant's minimal detail block is always shown, however large the full
+// details are; when even the minimal blocks cannot fit, nothing is assembled.
+func TestAssembleEnableMessageAlwaysShowsEveryGrantsMinimalDetail(t *testing.T) {
+	head := []string{"CHECK", "- brief one", "- brief two"}
+	var details []grantDetail
+	for i := 0; i < 20; i++ {
+		details = append(details, grantDetail{
+			full: fmt.Sprintf("grant%02d:\n  %s", i, strings.Repeat("x", 4000)),
+			min:  fmt.Sprintf("grant%02d: minimal", i),
+		})
+	}
+	msg, ok := assembleEnableMessage(head, details)
+	if !ok {
+		t.Fatal("minimal blocks fit but the message was refused")
+	}
+	if len(msg) > confirmMessageCap {
+		t.Fatalf("message is %d bytes, cap %d", len(msg), confirmMessageCap)
+	}
+	for i := 0; i < 20; i++ {
+		if !strings.Contains(msg, fmt.Sprintf("grant%02d:", i)) {
+			t.Fatalf("grant %d has no detail block", i)
+		}
+	}
+
+	// A head that leaves no room for the minimal blocks is refused, not clipped.
+	if _, ok := assembleEnableMessage([]string{strings.Repeat("h", confirmMessageCap-100)}, details); ok {
+		t.Fatal("a message that cannot show every grant was assembled")
+	}
+	if _, ok := assembleEnableMessage([]string{strings.Repeat("h", confirmMessageCap+1)}, nil); ok {
+		t.Fatal("an oversized head was assembled")
 	}
 }

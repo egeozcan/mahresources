@@ -257,6 +257,7 @@ type NoteAppSummaryLineView struct {
 // confirmation show it.
 type NoteAppSummaryView struct {
 	FirstLine string                   `json:"firstLine"`
+	Brief     string                   `json:"brief"`
 	Lines     []NoteAppSummaryLineView `json:"lines"`
 	MRQL      string                   `json:"mrql,omitempty"`
 	Text      string                   `json:"text"`
@@ -264,7 +265,7 @@ type NoteAppSummaryView struct {
 
 func noteAppSummaryView(g AppGrant, names AppSummaryNames) NoteAppSummaryView {
 	s := SummarizeAppGrant(g, names)
-	v := NoteAppSummaryView{FirstLine: s.FirstLine(), MRQL: s.MRQL, Text: s.Text(), Lines: make([]NoteAppSummaryLineView, 0, len(s.Lines))}
+	v := NoteAppSummaryView{FirstLine: s.FirstLine(), Brief: s.Brief, MRQL: s.MRQL, Text: s.Text(), Lines: make([]NoteAppSummaryLineView, 0, len(s.Lines))}
 	for _, l := range s.Lines {
 		v.Lines = append(v.Lines, NoteAppSummaryLineView{Text: l.Text, Strong: l.Strong})
 	}

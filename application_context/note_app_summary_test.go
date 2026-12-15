@@ -295,3 +295,49 @@ func TestSummarizeAppGrant_HeadlineCarriesTheWideScopeFacts(t *testing.T) {
 	assert.True(t, strings.HasPrefix(first, "Visitors can run a fixed query over the whole system: "), first)
 	assert.True(t, SummarizeAppGrant(q, testSummaryNames).Lines[0].Strong)
 }
+
+// The brief is the one line the MCP confirmation shows for a grant. It names the
+// target group and the fields before the agent-authored label, whatever the
+// label's length, and stays within AppSummaryBriefMax.
+func TestSummarizeAppGrant_BriefNamesTargetAndFieldsBeforeTheLabel(t *testing.T) {
+	g := baseCollection(t)
+	g.Label = strings.Repeat("a very long label ", 40)
+	b := SummarizeAppGrant(g, testSummaryNames).Brief
+	assert.LessOrEqual(t, utf8.RuneCountInString(b), AppSummaryBriefMax)
+	assert.Contains(t, b, "Party 2027")
+	for _, f := range []string{"name", "email (private)", "going"} {
+		assert.Contains(t, b, f)
+	}
+	assert.Less(t, strings.Index(b, "Party 2027"), strings.Index(b, "a very long label"))
+
+	// Many long field names collapse to a count, and the group is still there.
+	for i := 0; i < 20; i++ {
+		g.Collection.Fields = append(g.Collection.Fields, AppField{Name: fmt.Sprintf("extra_field_with_a_long_name_%02d", i), Type: AppFieldString})
+	}
+	b = SummarizeAppGrant(g, testSummaryNames).Brief
+	assert.LessOrEqual(t, utf8.RuneCountInString(b), AppSummaryBriefMax)
+	assert.Contains(t, b, "Party 2027")
+	assert.Regexp(t, `\+\d+ more`, b)
+
+	q := baseQuery(t)
+	q.Label = strings.Repeat("q label ", 80)
+	qb := SummarizeAppGrant(q, testSummaryNames).Brief
+	assert.LessOrEqual(t, utf8.RuneCountInString(qb), AppSummaryBriefMax)
+	assert.Contains(t, qb, "reads")
+	for _, f := range q.Query.Fields[:1] {
+		assert.Contains(t, qb, f)
+	}
+	assert.Contains(t, qb, "group")
+}
+
+func TestSummarizeAppGrant_BriefKeepsWideScopeWording(t *testing.T) {
+	g := baseCollection(t)
+	g.Collection.ListScope, g.Collection.EditScope = AppScopeAll, AppScopeAll
+	g.Collection.Permissions = []string{"list", "create", "update", "delete"}
+	b := SummarizeAppGrant(g, testSummaryNames).Brief
+	assert.Contains(t, b, "everyone sees every entry")
+	assert.Contains(t, b, "anyone can edit any entry")
+	q := baseQuery(t)
+	q.Query.Scope, q.Query.ScopeGroupID = AppScopeEverything, 0
+	assert.Contains(t, SummarizeAppGrant(q, testSummaryNames).Brief, "whole system")
+}
