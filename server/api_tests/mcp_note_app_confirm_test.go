@@ -788,3 +788,33 @@ func TestMCPNoteAppConfirm_ResumeSkipsGrantsApprovedByAnotherAccount(t *testing.
 	assert.Contains(t, seen[0], "Visitors regain the page only", seen[0])
 	assert.Contains(t, seen[0], "stay off", seen[0])
 }
+
+// The activity log says how each approval was made: the person's browser
+// session or an MCP call the person confirmed.
+func TestNoteAppApprovalLogRecordsTheChannel(t *testing.T) {
+	channelOf := func(t *testing.T, tc *TestContext, noteID uint) string {
+		t.Helper()
+		var logs []models.LogEntry
+		require.NoError(t, tc.DB.Where("message = ? AND entity_id = ?", "Approved a note app", noteID).Find(&logs).Error)
+		require.Len(t, logs, 1)
+		var d map[string]any
+		require.NoError(t, json.Unmarshal(logs[0].Details, &d))
+		s, _ := d["approvalChannel"].(string)
+		return s
+	}
+	t.Run("mcp confirmation", func(t *testing.T) {
+		ce := newConfirmEnv(t)
+		app := ce.app()
+		accepting := ce.env.connect(t, clientOpts{bearer: ce.env.bearer, answer: accept})
+		res := callTool(t, accepting, "call_operation", enableCall(app, nil))
+		require.False(t, res.IsError, resultText(res))
+		assert.Equal(t, "mcp-confirmation", channelOf(t, ce.env.tc, app.noteID))
+	})
+	t.Run("browser session", func(t *testing.T) {
+		e := newOwnerEnv(t, true)
+		app := e.createApp(ownerCookie, ownerHTML, true)
+		w := e.req(ownerCookie, http.MethodPost, "/v1/note/app/grant/enable", app.enableBody(""))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, "browser", channelOf(t, e.tc, app.noteID))
+	})
+}

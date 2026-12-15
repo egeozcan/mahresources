@@ -617,6 +617,16 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 	if approver != nil {
 		details["approvedByUserId"] = *approver
 	}
+	// How the approval was made: the person's browser session, an MCP call the
+	// person confirmed, or (sign-in off, where the gate is open) any other request.
+	switch {
+	case auth.AuthenticationMechanismFromContext(reqCtx) == auth.AuthenticationMechanismCookie:
+		details["approvalChannel"] = "browser"
+	case auth.HumanConfirmed(reqCtx):
+		details["approvalChannel"] = "mcp-confirmation"
+	default:
+		details["approvalChannel"] = "api"
+	}
 	ctx.Logger().Info(models.LogActionUpdate, "note", &id, "", "Approved a note app", details)
 	return out, nil
 }
