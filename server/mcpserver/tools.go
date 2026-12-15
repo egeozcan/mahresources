@@ -127,6 +127,12 @@ func (c *caller) runOp(ctx context.Context, req *mcp.CallToolRequest, toolName s
 		return c.execute(c.r, op, args), true
 	}
 
+	// Strict mode refuses a human-gated operation whatever the person answers, so
+	// nobody is asked to confirm something that will be refused.
+	if c.h.humanGated(op.ID) && c.h.opts.BrowserApprovalOnly != nil && c.h.opts.BrowserApprovalOnly() {
+		return toolError(c.browserOnlyRefusal(args)), false
+	}
+
 	if err := refuseUnpinnedSelection(op, args); err != nil {
 		return toolError(err.Error()), false
 	}

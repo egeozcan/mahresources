@@ -330,7 +330,16 @@ func TestMCPNoteAppConfirm_StrictModeRefusesWithTheApproveURL(t *testing.T) {
 	res := callTool(t, cs, "call_operation", enableCall(app, nil))
 	require.True(t, res.IsError, resultText(res))
 	assert.Contains(t, resultText(res), fmt.Sprintf("appApprove=%d", app.blockID))
+	assert.Contains(t, resultText(res), "http", "the approve link is absolute")
+	assert.Empty(t, seen, "strict mode refuses before any elicitation, so the person is never asked to confirm it")
 	assert.Equal(t, models.NoteAppGrantPending, ce.grantState(app.grantID))
+
+	// resumeNoteApp is gated the same way.
+	seen = nil
+	res = callTool(t, cs, "call_operation", map[string]any{"operationId": "resumeNoteApp", "arguments": map[string]any{"blockId": app.blockID}})
+	require.True(t, res.IsError, resultText(res))
+	assert.Contains(t, resultText(res), fmt.Sprintf("appApprove=%d", app.blockID))
+	assert.Empty(t, seen, "resume is refused before any elicitation too")
 }
 
 func TestMCPNoteAppConfirm_TakeoverIsStated(t *testing.T) {

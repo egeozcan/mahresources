@@ -51,6 +51,11 @@ type Options struct {
 	// HumanGated adds operation IDs to the built-in humanGated set. Only tests
 	// set it.
 	HumanGated map[string]bool
+	// BrowserApprovalOnly reports whether the note-app strict mode is in effect:
+	// the human-gated operations then refuse every MCP caller, confirmation
+	// included, so they are refused before anyone is asked. Called per tool
+	// call, because it is a runtime setting. Nil means off.
+	BrowserApprovalOnly func() bool
 }
 
 // Handler serves POST /mcp.

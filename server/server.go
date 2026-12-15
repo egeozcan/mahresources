@@ -115,10 +115,11 @@ func CreateServer(appContext *application_context.MahresourcesContext, fs afero.
 		registry := openapi.NewRegistry()
 		RegisterAPIRoutesWithOpenAPI(registry)
 		mcpHandler, err := mcpserver.New(mcpserver.Options{
-			Dispatch:       chain,
-			Spec:           registry.GenerateSpec(),
-			SigningKey:     appContext.DeferredSigningKey(),
-			MaxRequestBody: appContext.Config.MaxJSONBodySize,
+			Dispatch:            chain,
+			Spec:                registry.GenerateSpec(),
+			SigningKey:          appContext.DeferredSigningKey(),
+			MaxRequestBody:      appContext.Config.MaxJSONBodySize,
+			BrowserApprovalOnly: appContext.NoteAppsBrowserApproval,
 			Share: func() mcpserver.ShareFacts {
 				return mcpserver.ShareFacts{
 					PublicURL: appContext.Settings().SharePublicURL(),

@@ -165,6 +165,21 @@ func (c *caller) noteApp(blockID string) (*appViewJSON, error) {
 	return &v, nil
 }
 
+// browserOnlyRefusal is the answer to a human-gated call while strict mode is
+// on: the note page's address, absolute, and nothing asked or changed.
+func (c *caller) browserOnlyRefusal(args map[string]any) string {
+	const lead = "This server accepts approval only in the browser, so this was refused without asking for a confirmation and nothing was changed."
+	blockID, err := oneID(args["blockId"])
+	if err != nil {
+		return lead
+	}
+	view, err := c.noteApp(blockID)
+	if err != nil || view.ApproveURL == "" {
+		return lead
+	}
+	return lead + " Ask the user to open " + c.absoluteURL(view.ApproveURL)
+}
+
 func uintArg(v any) uint {
 	s, err := scalarString(v)
 	if err != nil {
