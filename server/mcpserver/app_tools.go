@@ -103,7 +103,7 @@ func appToolSpecs() []appToolSpec {
 		},
 		{
 			name: "list_app_entries", title: "List a grant's entries", opID: "listNoteAppEntries",
-			description: "The owner's view of a collection grant's live entries, every field included, newest first, 50 a page.",
+			description: "The owner's view of a collection grant's live entries, newest first, 50 a page. Every field is included, and that includes the private fields visitors typed (emails, notes, anything marked private): they are returned to you, the agent, so handle them as the user's data and do not copy them into app code, summaries or other tools unless the user asks.",
 		},
 		{
 			name: "app_call", title: "Test an app's data bridge", opID: "noteAppCall",

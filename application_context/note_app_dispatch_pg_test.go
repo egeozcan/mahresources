@@ -65,6 +65,9 @@ func TestNoteAppOwnerPG_ConditionalApproveWrite(t *testing.T) {
 	runNoteAppOwnerConditionalApproveWrite(t, newNoteAppPGContext)
 }
 
+func TestNoteAppOwnerPG_BlockCapIsAtomic(t *testing.T) {
+	runNoteAppBlockCapIsAtomic(t, newNoteAppPGContext)
+}
 func TestNoteAppOwnerPG_ContentBaseHashIsAtomic(t *testing.T) {
 	runNoteAppOwnerContentBaseHashIsAtomic(t, newNoteAppPGContext)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/block_types"
@@ -90,6 +91,8 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 		if err := ctx.lintAppBlock(editor.Content, 0); err != nil {
 			return nil, err
 		}
+		// A cheap early refusal. The count that decides is the one inside the
+		// transaction below, behind the note row's lock.
 		var existing int64
 		if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", editor.NoteID, "app").Count(&existing).Error; err != nil {
 			return nil, err
@@ -136,6 +139,24 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 
 	// Use transaction to ensure atomicity of block creation and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if editor.Type == "app" {
+			// Two creates that both counted fewer than the cap must not both
+			// insert: on Postgres a read does not stop the other transaction, so
+			// the note row is locked first and the count is taken behind it.
+			// (SQLite takes its writer lock at BEGIN.)
+			var locked models.Note
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", editor.NoteID).Take(&locked).Error; err != nil {
+				return err
+			}
+			var existing int64
+			if err := tx.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", editor.NoteID, "app").Count(&existing).Error; err != nil {
+				return err
+			}
+			noteAppHook("block:app-counted")
+			if existing >= AppMaxBlocksPerNote {
+				return fmt.Errorf("a note can have at most %d app blocks", AppMaxBlocksPerNote)
+			}
+		}
 		if err := tx.Create(&block).Error; err != nil {
 			return err
 		}

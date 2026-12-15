@@ -13,6 +13,7 @@ import (
 
 	"mahresources/models"
 	"mahresources/models/block_types"
+	"mahresources/models/query_models"
 )
 
 // Owner operations whose atomicity needs an injected failure or interleave, so
@@ -149,6 +150,53 @@ func runNoteAppOwnerContentBaseHashIsAtomic(t *testing.T, newCtx naNewCtx) {
 	}
 	require.Equal(t, 1, wins, "exactly one save is applied")
 	require.Equal(t, 1, stale, "the other is refused as stale")
+}
+
+// Two creates that both see nine app blocks must not both insert. The first is
+// held after its count until the second has had every chance to reach its own;
+// behind the note row's lock it cannot, so exactly one insert wins.
+func runNoteAppBlockCapIsAtomic(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	note, err := createTestNote(ctx, "capped")
+	require.NoError(t, err)
+	for i := 0; i < AppMaxBlocksPerNote-1; i++ {
+		_, err := ctx.CreateBlock(&query_models.NoteBlockEditor{NoteID: note.ID, Type: "app", Content: []byte(`{"title":"T","html":"<p>x</p>"}`)})
+		require.NoError(t, err)
+	}
+
+	var arrived atomic.Int32
+	noteAppTestHook = func(p string) {
+		if p != "block:app-counted" {
+			return
+		}
+		if arrived.Add(1) == 1 {
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for arrived.Load() < 2 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}
+	t.Cleanup(func() { noteAppTestHook = nil })
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = ctx.CreateBlock(&query_models.NoteBlockEditor{NoteID: note.ID, Type: "app", Content: []byte(`{"title":"R","html":"<p>x</p>"}`)})
+		}()
+	}
+	wg.Wait()
+	noteAppTestHook = nil
+
+	var n int64
+	require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", note.ID, "app").Count(&n).Error)
+	require.EqualValues(t, AppMaxBlocksPerNote, n, "the cap holds under concurrent creates")
+}
+
+func TestNoteAppOwner_BlockCapIsAtomic(t *testing.T) {
+	runNoteAppBlockCapIsAtomic(t, newNoteAppWALContext)
 }
 
 func TestNoteAppOwner_ContentBaseHashIsAtomic(t *testing.T) {

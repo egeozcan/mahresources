@@ -9,6 +9,10 @@ A **note app** is a small web page (HTML, CSS and JavaScript) stored in a note a
 
 You write the page, or have an AI agent write it through [MCP](./mcp-server.md). What the page may read or write is not in the page. It is declared separately as **grants**, and a person approves every grant before any visitor can use it.
 
+:::warning Approval needs sign-in to mean anything
+With sign-in off (`-auth` not set), approval is open to any caller of the REST API: a script cannot be told apart from you, so it can call the enable route and approve its own grants. The confirmation still holds for MCP agents and for the browser, but not for a direct API call. Turn sign-in on if anyone or anything other than you can reach the server. See [Sign-in off is a boundary](#sign-in-off-is-a-boundary).
+:::
+
 ## How It Works
 
 - The app runs in a sandboxed frame with no network access: no `fetch`, no external scripts, styles, images or fonts. The frame has its own origin, so it never acts with your session or the visitor's.
@@ -101,7 +105,7 @@ Nothing is visible to visitors before step 3.
 | `propose_app_grants` | mutating | Replace the whole grant set. `expectedVersions` must list every existing grant by name. `dryRun: true` validates without saving |
 | `approve_app_grants` | destructive | Publish the draft and enable named grants, optionally sharing in the same step |
 | `get_app` | read | State, grants with versions and problems, the draft code, hashes, lint, render, the browser check and visitor health reports, `canApproveHere`, `approveUrl` and `nextSteps` |
-| `list_app_entries` | read | The owner's view of a collection grant's entries, private fields included |
+| `list_app_entries` | read | The owner's view of a collection grant's entries. Private fields are included, so the agent receives what visitors typed into them |
 | `app_call` | mutating | Call the bridge as the app would. `mode: "draft"` (default) uses sample data and touches nothing. `mode: "published"` runs the real dispatcher as you: a create inserts a real entry, and `delete` is not available |
 | `pause_app` | mutating | Refuse every visitor data call at once |
 | `resume_app` | destructive | Lift a pause |
