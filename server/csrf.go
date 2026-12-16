@@ -93,11 +93,11 @@ func csrfExempt(r *http.Request) bool {
 // full multipart or JSON body (which would defeat the per-upload size limits applied
 // downstream via http.MaxBytesReader). Resolution order:
 //  1. X-CSRF-Token header — sent by the JS fetch layer for all AJAX requests.
-//  2. csrf_token field of an application/x-www-form-urlencoded body of a POST,
-//     PUT or PATCH (the lowercase type, as ParseForm) — native non-upload forms. The body is buffered and put back unchanged, so a
-//     handler that reads r.Body itself (plugin pages and plugin API routes)
-//     still gets the form; those handlers drop the token before a plugin
-//     sees it.
+//  2. csrf_token field of an urlencoded body (plugin_system.CSRFTokenBodyKind)
+//     of a POST, PUT or PATCH — native non-upload forms. The body is buffered
+//     and put back unchanged, so a handler that reads r.Body itself (plugin
+//     pages and plugin API routes) still gets the form; those handlers drop
+//     the token before a plugin sees it (plugin_system.RedactCredentialBody).
 //  3. csrf_token field in a multipart/form-data body. This requires the frontend
 //     to send it as the first part. We peek at the body stream to read it safely.
 //
@@ -134,7 +134,7 @@ const maxURLEncodedCSRFBody = 10 << 20
 // limit downstream sees the request as it was sent. It also fills r.PostForm and
 // r.Form from that one parse, as master's PostFormValue left them. Handlers
 // that pass the body on to a plugin remove the field themselves
-// (plugin_system.StripCredentialFormFields).
+// (plugin_system.RedactCredentialBody).
 //
 // The body is read through requestBodySpooler.holdInMemory, so it counts
 // against the same memory budget as the bodies the account recheck reads, and

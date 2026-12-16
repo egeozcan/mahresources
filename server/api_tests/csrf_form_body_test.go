@@ -163,9 +163,9 @@ func TestPluginBodyNeverCarriesCSRFToken(t *testing.T) {
 	}
 }
 
-// A mixed-case URL-encoded type is still stripped broadly when the token came
-// as a header: the plugin never sees a stray csrf_token on either mount. A
-// body-only token in such a form is not accepted (master's lowercase prefix).
+// A mixed-case URL-encoded type is a form (plugin_system.CSRFTokenBodyKind,
+// #118): its body token is honoured, and when the token came as a header the
+// plugin still never sees a stray csrf_token on either mount.
 func TestPluginFormMixedCaseContentType(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
@@ -174,8 +174,8 @@ func TestPluginFormMixedCaseContentType(t *testing.T) {
 	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
 		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": mixed},
 			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token+"&keep=x%20y"))
-		if rr.Code != http.StatusForbidden {
-			t.Errorf("POST %s with only a body token: want 403, got %d", path, rr.Code)
+		if rr.Code != http.StatusOK {
+			t.Errorf("POST %s with only a body token: want 200, got %d", path, rr.Code)
 		}
 
 		rr = doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": mixed, "X-CSRF-Token": token},
@@ -320,24 +320,17 @@ func TestPluginAPIBodyLimitAppliesBeforeCSRFRedaction(t *testing.T) {
 	}
 }
 
-// The body-token lookup accepts exactly what master did: a mixed-case form
-// type is not searched for a token, so a body-only token is refused and
-// nothing is created. (The handler would decode such a form from the query.)
-func TestCSRF_MixedCaseFormBodyTokenRefused(t *testing.T) {
+// A mixed-case form type is a form to the CSRF check (#118), as to ParseForm,
+// so a body-only token passes it. What the handler then decodes is its own
+// decoder's business (the API decoder is unchanged from master).
+func TestCSRF_MixedCaseFormBodyTokenIsHonoured(t *testing.T) {
 	tc := setupAuthEnv(t)
 	cookie, token := loginCookieAndCSRF(t, tc)
-	rr := doReq(tc, http.MethodPost, "/v1/tag?name=from-query",
+	rr := doReq(tc, http.MethodPost, "/v1/tag",
 		map[string]string{"Content-Type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8", "Accept": "application/json"},
-		[]*http.Cookie{cookie}, strings.NewReader("csrf_token="+token+"&name=from-body"))
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("want 403, got %d: %s", rr.Code, rr.Body.String())
-	}
-	var n int64
-	if err := tc.DB.Model(&models.Tag{}).Where("name IN ?", []string{"from-query", "from-body"}).Count(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatalf("a refused request created %d tags", n)
+		[]*http.Cookie{cookie}, strings.NewReader("csrf_token="+url.QueryEscape(token)+"&name=from-body"))
+	if rr.Code == http.StatusForbidden {
+		t.Fatalf("the body token was refused: %s", rr.Body.String())
 	}
 }
 
@@ -424,17 +417,17 @@ func TestCSRF_OverLimitFormWithValidTokenIsRefused(t *testing.T) {
 	}
 }
 
-// Multipart acceptance is unchanged: a mixed-case multipart type is not
-// recognised, so a body token in it is refused.
-func TestCSRF_MixedCaseMultipartBodyTokenRefused(t *testing.T) {
+// A mixed-case multipart type is a form to the CSRF check (#118), so its
+// first-part token is honoured.
+func TestCSRF_MixedCaseMultipartBodyTokenIsHonoured(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 	body := "--b\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n" + token + "\r\n--b--\r\n"
 	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
 		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": "Multipart/Form-Data; boundary=b"},
 			[]*http.Cookie{cookie}, strings.NewReader(body))
-		if rr.Code != http.StatusForbidden {
-			t.Errorf("POST %s: want 403, got %d", path, rr.Code)
+		if rr.Code != http.StatusOK {
+			t.Errorf("POST %s: want 200, got %d", path, rr.Code)
 		}
 	}
 }

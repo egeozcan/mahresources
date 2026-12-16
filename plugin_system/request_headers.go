@@ -199,22 +199,22 @@ const (
 // is the one predicate both server/csrf.go (where it reads the token from) and
 // RedactCredentialBody (what it strips before a plugin sees the body) use, so
 // the two cannot disagree. It follows Go's own form parsing: the media type is
-// compared case-insensitively, an urlencoded type with malformed parameters
-// still counts (net/http parses that body), and a multipart type counts only
-// with parameters that parse and name a boundary (the multipart reader needs
-// one). The boundary is returned for CSRFBodyMultipart.
+// compared case-insensitively; an urlencoded type is the text before the first
+// ';', as ParseForm takes it, so one with malformed or duplicated parameters
+// still counts (net/http parses that body, and mime.ParseMediaType refuses a
+// duplicated one); and a multipart type counts only with parameters that parse
+// and name a boundary (the multipart reader needs one). The boundary is
+// returned for CSRFBodyMultipart.
 func CSRFTokenBodyKind(contentType string) (CSRFBodyKind, string) {
+	if base, _, _ := strings.Cut(contentType, ";"); strings.EqualFold(strings.TrimSpace(base), "application/x-www-form-urlencoded") {
+		return CSRFBodyURLEncoded, ""
+	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
 		return CSRFBodyNone, ""
 	}
-	switch mediaType {
-	case "application/x-www-form-urlencoded":
-		return CSRFBodyURLEncoded, ""
-	case "multipart/form-data":
-		if err == nil && params["boundary"] != "" {
-			return CSRFBodyMultipart, params["boundary"]
-		}
+	if mediaType == "multipart/form-data" && err == nil && params["boundary"] != "" {
+		return CSRFBodyMultipart, params["boundary"]
 	}
 	return CSRFBodyNone, ""
 }
@@ -327,54 +327,4 @@ func partIsCredential(text string) (credential, ok bool) {
 		}
 	}
 	return false, true
-}
-
-// StripCredentialFormFields removes every credential-carrying pair (see
-// credentialParams) from a URL-encoded body handed to a plugin. The other
-// pairs, empty fields included, stay byte for byte and in order. The names are
-// matched after percent-decoding and case-folding, as StripCredentialParams
-// does, so "csrf%5Ftoken" and "CSRF_TOKEN" go too. A pair whose name does not
-// decode is kept: a form parser skips it, so it names no credential.
-//
-// The result is built in one buffer no larger than the input, and a body with
-// nothing to remove is returned as it came.
-func StripCredentialFormFields(body string) string {
-	var out strings.Builder
-	removed := false
-	rest := body
-	first := true
-	for {
-		pair, tail, more := strings.Cut(rest, "&")
-		key, _, _ := strings.Cut(pair, "=")
-		drop := false
-		if k, err := url.QueryUnescape(key); err == nil && credentialParams[strings.ToLower(k)] {
-			drop = true
-		}
-		if drop && !removed {
-			removed = true
-			out.Grow(len(body))
-			consumed := len(body) - len(rest)
-			first = consumed == 0
-			if !first {
-				// Keep the pairs before this one, without the "&" that
-				// followed them: kept pairs after it add their own.
-				out.WriteString(body[:consumed-1])
-			}
-		}
-		if removed && !drop {
-			if !first {
-				out.WriteByte('&')
-			}
-			out.WriteString(pair)
-			first = false
-		}
-		if !more {
-			break
-		}
-		rest = tail
-	}
-	if !removed {
-		return body
-	}
-	return out.String()
 }

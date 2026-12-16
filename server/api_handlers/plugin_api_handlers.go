@@ -950,14 +950,9 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": "request body too large"})
 				return
 			}
-			body = string(bodyBytes)
 			// Past the size checks, so the limit applies to the request as
-			// sent. A URL-encoded body never carries the session's CSRF token
-			// to the plugin, however the request authenticated (a multipart
-			// body is passed on as sent, as before #98).
-			if http_utils.IsURLEncodedForm(r.Header.Get("Content-Type")) {
-				body = plugin_system.StripCredentialFormFields(body)
-			}
+			// sent; RedactCredentialBody below drops the credential fields.
+			body = string(bodyBytes)
 		}
 
 		pageCtx := plugin_system.PageContext{

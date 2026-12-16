@@ -33,6 +33,7 @@ func TestCSRFMiddlewareAndRedactorAgreeOnTokenBodies(t *testing.T) {
 		{"application/x-www-form-urlencoded; charset=utf-8", urlencoded},
 		{"Application/X-WWW-Form-URLEncoded", urlencoded},
 		{"application/x-www-form-urlencoded;;", urlencoded},
+		{"application/x-www-form-urlencoded; charset=UTF-8; charset=ISO-8859-1", urlencoded},
 		{"multipart/form-data; boundary=BND", multipartBody("BND")},
 		{"Multipart/Form-Data; boundary=BND", multipartBody("BND")},
 		{"multipart/form-data; boundary=BND; boundary=OTHER", multipartBody("BND")},
