@@ -36,6 +36,11 @@ func RenderTextBlocks(app ListCardContext, request *http.Request, note *models.N
 	c["_appContext"], c["_requestContext"], c["_pluginManager"] = app, shortcodes.WithCSSSeen(request.Context(), seen), app.PluginManager()
 	c["_customCSSSeen"] = seen
 	c["_pluginAccess"] = auth.PluginAccessFor(request.Context(), app.PluginAllowsScopedPrincipals)
+	// A reader who cannot write renders the projected note: a text block's
+	// shortcodes can print another block's content (#164).
+	if n, ok := auth.EntityForRender(request.Context(), note).(*models.Note); ok {
+		note = n
+	}
 	c["note"], c["blocks"] = note, note.Blocks
 	c["authEnabled"] = authEnabled
 	tpl, err := textBlockTemplates.set.FromCache("/partials/renderedTextBlocks.tpl")

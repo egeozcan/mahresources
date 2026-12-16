@@ -78,6 +78,10 @@ func GetDeferredRenderHandler(ctx DeferredRenderContext) func(http.ResponseWrite
 			return
 		}
 
+		// A deferred body renders against the reloaded note, so a reader who
+		// cannot write gets the projection a note page gives it (#164).
+		entity = auth.EntityForRender(request.Context(), entity)
+
 		metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx)
 		if metaCtx == nil {
 			http_utils.HandleError(errors.New("could not build render context for entity"), writer, request, http.StatusInternalServerError)

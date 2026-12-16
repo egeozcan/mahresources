@@ -100,6 +100,8 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 			return
 		}
 
+		entity = auth.EntityForRender(request.Context(), entity)
+
 		metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx)
 		if metaCtx == nil {
 			http_utils.HandleError(errors.New("could not build preview context for entity"), writer, request, http.StatusInternalServerError)

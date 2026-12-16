@@ -1,7 +1,10 @@
 package api_tests
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"mahresources/deferredtoken"
 	"net"
 	"net/http"
 	"strings"
@@ -101,5 +104,66 @@ func TestCalendarSourceIsHiddenFromGuests(t *testing.T) {
 				t.Errorf("the events error text leaks %s: %s", secret, body)
 			}
 		}
+	}
+}
+
+// #164 (R2-3): a shortcode render of a note must not print a calendar block's
+// feed URL for a reader who cannot write. [property path="Blocks.0.Content"]
+// reads the block straight off the loaded note, so every surface that renders
+// shortcodes against a note projects it for a non-writer first. The editor
+// control proves the shortcode does print the source where it is allowed to.
+func TestCalendarSourceIsHiddenFromGuestShortcodeRenders(t *testing.T) {
+	tc := setupAuthEnv(t)
+
+	group := &models.Group{Name: "cal-render-scope"}
+	require.NoError(t, tc.DB.Create(group).Error)
+	note := &models.Note{Name: "cal-render-note", OwnerId: &group.ID}
+	require.NoError(t, tc.DB.Create(note).Error)
+	feed := "https://cal.example.test/private-RENDERSECRET/basic.ics?token=RQSECRET"
+	block := &models.NoteBlock{NoteID: note.ID, Type: "calendar", Position: "a", State: []byte("{}"),
+		Content: []byte(fmt.Sprintf(`{"calendars":[{"id":"c1","name":"RenderCal","color":"#f00","source":{"type":"url","url":%q}}]}`, feed))}
+	require.NoError(t, tc.DB.Create(block).Error)
+	textBlock := &models.NoteBlock{NoteID: note.ID, Type: "text", Position: "b", State: []byte("{}"),
+		Content: []byte(`{"text":"[property path=\"Blocks.0.Content\"]"}`)}
+	require.NoError(t, tc.DB.Create(textBlock).Error)
+
+	bearer := func(username string, role models.Role, scope *uint) string {
+		u, err := tc.AppCtx.CreateUser(&application_context.UserInput{Username: username, Password: "password1", Role: role, ScopeGroupId: scope})
+		require.NoError(t, err)
+		raw, _, err := tc.AppCtx.CreateApiToken(u.ID, "t", nil)
+		require.NoError(t, err)
+		return "Bearer " + raw
+	}
+	guest := bearer("calr-guest", models.RoleGuest, &group.ID)
+	editor := bearer("calr-editor", models.RoleEditor, nil)
+
+	secrets := []string{"RENDERSECRET", "RQSECRET", "cal.example.test"}
+	body := `[property path="Blocks.0.Content"]`
+	type surface struct {
+		name string
+		do   func(auth string) string
+	}
+	surfaces := []surface{
+		{"deferred", func(auth string) string {
+			token := deferredtoken.Seal(tc.AppCtx.DeferredSigningKey(), "note", note.ID, body)
+			payload, _ := json.Marshal(map[string]any{"token": token})
+			rr := doReq(tc, http.MethodPost, "/v1/shortcodes/deferred", map[string]string{"Authorization": auth, "Content-Type": "application/json"}, nil, bytes.NewReader(payload))
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			return rr.Body.String()
+		}},
+		{"renderedTextBlocks", func(auth string) string {
+			rr := doReq(tc, http.MethodGet, fmt.Sprintf("/v1/note/renderedTextBlocks?noteId=%d", note.ID), map[string]string{"Authorization": auth}, nil, nil)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			return rr.Body.String()
+		}},
+	}
+	for _, s := range surfaces {
+		got := s.do(guest)
+		for _, secret := range secrets {
+			if strings.Contains(got, secret) {
+				t.Errorf("%s leaks %s to the guest: %s", s.name, secret, got)
+			}
+		}
+		require.Contains(t, s.do(editor), "RENDERSECRET", "%s: the editor control must still see the source", s.name)
 	}
 }
