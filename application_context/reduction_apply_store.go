@@ -606,7 +606,7 @@ func (ctx *MahresourcesContext) storeApplyOneCluster(r *models.ResourceReduction
 	// ids about to be merged are frozen. What is merged is the snapshot the claim
 	// committed, never the one read above.
 	claimed, gate, err := ctx.storeClaimCluster(run.reductionID, run.batch, key)
-	if errors.Is(err, errAccountChanged) {
+	if errors.Is(err, ErrAccountChanged) {
 		// The caller lost the visibility this batch was started under: nothing was
 		// claimed, nothing may be reported, and every later Cluster would say the same.
 		return clusterApplyOutcome{Omit: true}, true
@@ -651,7 +651,7 @@ func (ctx *MahresourcesContext) storeApplyOneCluster(r *models.ResourceReduction
 		// back (bookkeeping, still allowed for the same batch) and the loop stops.
 		settle.storeReleaseClaim(run.reductionID, run.batch, key, claimed.Row.ClaimID)
 		return clusterApplyOutcome{Omit: true}, true
-	case errors.Is(err, errAccountChanged):
+	case errors.Is(err, ErrAccountChanged):
 		// The account changed under the request: every later Cluster would say the same,
 		// so the loop stops, as it does when the claim itself notices.
 		settle.storeReleaseClaim(run.reductionID, run.batch, key, claimed.Row.ClaimID)

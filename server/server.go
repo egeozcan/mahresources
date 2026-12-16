@@ -82,7 +82,7 @@ func BuildPrimaryRouter(appContext *application_context.MahresourcesContext, fs 
 // dispatcher both use it, and tests that need the real chain around their own
 // routes call it too.
 func BuildRequestChain(appContext *application_context.MahresourcesContext, router http.Handler) http.Handler {
-	return withRouteBodyLimit(withAuthentication(appContext, withCSRFProtection(appContext, withAuthorization(appContext, withJSONBodyLimit(appContext, router)))))
+	return withRouteBodyLimit(withAuthentication(appContext, withCSRFProtection(appContext, withAuthorization(appContext, withJSONBodyLimit(appContext, withAccountRecheckAfterBody(appContext, router))))))
 }
 
 func CreateServer(appContext *application_context.MahresourcesContext, fs afero.Fs, altFs map[string]string) *http.Server {

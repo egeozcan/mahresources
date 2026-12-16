@@ -231,9 +231,11 @@ func guardedFileServer(appCtx *application_context.MahresourcesContext, prefix, 
 // scopedCtx returns the application context bound to the current request's
 // principal, with group-subtree data scoping applied for group-limited
 // principals. For admins, the system (auth-off) super-user, and unscoped users
-// it returns an unrestricted context.
+// it returns an unrestricted context. Its writes re-check the account
+// (BindRequestAccount), so a request parked before its body cannot outlive a
+// disable, delete, demotion or rescope of its account.
 func scopedCtx(appCtx *application_context.MahresourcesContext, r *http.Request) *application_context.MahresourcesContext {
-	return appCtx.WithPrincipal(auth.PrincipalFromContext(r.Context()))
+	return appCtx.WithPrincipal(auth.PrincipalFromContext(r.Context())).BindRequestAccount()
 }
 
 // scopedAPI wraps an API handler factory so the handler runs against a
