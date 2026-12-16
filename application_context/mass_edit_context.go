@@ -257,6 +257,15 @@ func (ctx *MahresourcesContext) lockMassEditInputs(spec massEditSpec, ops []mass
 	sort.Slice(order, func(i, j int) bool { return massEditModelOrder[order[i]] < massEditModelOrder[order[j]] })
 	for _, key := range order {
 		req := byModel[key]
+		// Models holding the edit's targets take FOR UPDATE (a target must
+		// block a concurrent re-parent as well as a delete). Models that are
+		// only far endpoints take FOR KEY SHARE, which blocks a delete but not
+		// the FOR NO KEY UPDATE an ordinary resource/note/group edit holds on
+		// its own row, so a mass edit cannot deadlock against those edits.
+		strength := lockStrengthKeyShare
+		if key == spec.entity {
+			strength = lockStrengthUpdate
+		}
 		// Deduplicate and sort the WHOLE union before chunking: lockIDs sorts
 		// only within a chunk, and unsorted union order would let two requests
 		// lock high- and low-id chunks in opposite orders and deadlock.
@@ -268,7 +277,7 @@ func (ctx *MahresourcesContext) lockMassEditInputs(spec massEditSpec, ops []mass
 		// preserved.
 		var missing []uint
 		for _, chunk := range chunkUints(req.ids, massEditChunkSize) {
-			found, err := lockIDs(ctx.db, req.model, chunk)
+			found, err := lockIDsAs(ctx.db, req.model, chunk, strength)
 			if err != nil {
 				return err
 			}

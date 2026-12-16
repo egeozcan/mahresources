@@ -123,7 +123,7 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 			}
 			groups := BuildAssociationSlice(groupQuery.Groups, GroupFromID)
 
-			if createGroupsErr := tx.Model(&group).Association("RelatedGroups").Append(&groups); createGroupsErr != nil {
+			if createGroupsErr := appendLinks(tx, &group, "RelatedGroups", &groups); createGroupsErr != nil {
 				return createGroupsErr
 			}
 		}
@@ -134,7 +134,7 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 			}
 			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
 
-			if createTagsErr := tx.Model(&group).Association("Tags").Append(&tags); createTagsErr != nil {
+			if createTagsErr := appendLinks(tx, &group, "Tags", &tags); createTagsErr != nil {
 				return createTagsErr
 			}
 		}
@@ -411,7 +411,7 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		if err := tx.Model(group).Association("Tags").Replace(tags); err != nil {
+		if err := tx.Model(group).Omit("Tags.*").Association("Tags").Replace(tags); err != nil {
 			return err
 		}
 
@@ -421,7 +421,7 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			return err
 		}
 		if len(groups) > 0 {
-			if err := tx.Model(group).Association("RelatedGroups").Append(groups); err != nil {
+			if err := appendLinks(tx, group, "RelatedGroups", groups); err != nil {
 				return err
 			}
 		}

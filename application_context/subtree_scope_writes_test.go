@@ -344,3 +344,59 @@ func TestMassEditSubtreeGrowthAfterBindingStaysInBudget(t *testing.T) {
 		t.Fatalf("resource has %d group links, want 10000", n)
 	}
 }
+
+// A deep scoped merge: one loser sits directly above the winner and another
+// more than a hundred ancestors above it. The winner must take the place of
+// the HIGHEST loser; taking the nearer one's parent would close a new
+// ownership cycle once the higher loser's children move onto the winner.
+func TestScopedMergeWithDeepHigherLoserTakesTheHighestLosersPlace(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	own := func(id uint) *uint { v := id; return &v }
+	mk := func(name string, owner *uint) uint {
+		g := &models.Group{Name: name, OwnerId: owner}
+		if err := ctx.db.Create(g).Error; err != nil {
+			t.Fatalf("create group %s: %v", name, err)
+		}
+		return g.ID
+	}
+	p := mk("P", nil)
+	r := mk("R", own(p))
+	high := mk("high", own(r))
+	prev := high
+	var middle []uint
+	for i := 0; i < 120; i++ {
+		prev = mk(fmt.Sprintf("m%d", i), own(prev))
+		middle = append(middle, prev)
+	}
+	low := mk("low", own(prev))
+	winner := mk("winner", own(low))
+	principal := accountPrincipal(t, ctx, "deepmerge", models.RoleUser, own(r))
+
+	if err := ctx.WithPrincipal(principal).MergeGroups(winner, []uint{high, low}); err != nil {
+		t.Fatalf("scoped deep merge: %v", err)
+	}
+
+	ownerOf := func(id uint) *uint {
+		var row struct{ OwnerId *uint }
+		if err := ctx.db.Model(&models.Group{}).Select("owner_id").Where("id = ?", id).Scan(&row).Error; err != nil {
+			t.Fatalf("read owner of %d: %v", id, err)
+		}
+		return row.OwnerId
+	}
+	if got := ownerOf(winner); got == nil || *got != r {
+		t.Fatalf("owner of the winner = %v, want the scope root %d (the highest loser's parent)", got, r)
+	}
+	// Every surviving group still reaches R by walking owners.
+	for _, id := range append([]uint{winner}, middle...) {
+		cur := &id
+		for hops := 0; cur != nil && *cur != r; hops++ {
+			if hops > 500 {
+				t.Fatalf("group %d never reaches the scope root: ownership cycle", id)
+			}
+			cur = ownerOf(*cur)
+		}
+		if cur == nil {
+			t.Fatalf("group %d is detached from the scope root", id)
+		}
+	}
+}

@@ -100,6 +100,12 @@ type Deps struct {
 	// before a replace deletes a note's blocks, so whatever other tables hang off
 	// those blocks (a note app's grants and published code) goes with them.
 	ReleaseBlocks func(tx *gorm.DB, noteID uint) error
+	// LockGroupTree, when set, takes the group-tree mutation lock on tx. The
+	// import runs it first in the transaction that re-parents an existing group
+	// (GUID merge and replace), so a scoped re-parent cannot validate against
+	// the old tree while the import's move is uncommitted. A nil value skips it
+	// (tests with no Postgres tree to serialise).
+	LockGroupTree func(tx *gorm.DB) error
 }
 
 // opCtx binds the immutable Service to one call's Deps. It exists for exactly
@@ -113,12 +119,14 @@ type opCtx struct {
 	relations RelationAuthority
 	// releaseBlocks is Deps.ReleaseBlocks.
 	releaseBlocks func(tx *gorm.DB, noteID uint) error
+	// lockGroupTree is Deps.LockGroupTree.
+	lockGroupTree func(tx *gorm.DB) error
 }
 
 // op builds the per-call binding. Scope must be non-nil; the export planner and
 // the import applier both consult it.
 func (s *Service) op(d Deps) *opCtx {
-	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers, relations: d.Relations, releaseBlocks: d.ReleaseBlocks}
+	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers, relations: d.Relations, releaseBlocks: d.ReleaseBlocks, lockGroupTree: d.LockGroupTree}
 }
 
 // --- Public entry points ---

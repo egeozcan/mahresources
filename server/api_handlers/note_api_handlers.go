@@ -2,8 +2,10 @@ package api_handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mahresources/application_context"
 	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/contracts"
@@ -176,7 +178,11 @@ func GetAddNoteHandler(ctx contracts.NoteWriteReader) func(writer http.ResponseW
 			if queryVars.ID != 0 {
 				redirectTarget = fmt.Sprintf("/note/edit?id=%d", queryVars.ID)
 			}
-			http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
+			status := http.StatusBadRequest
+			if errors.Is(err, application_context.ErrScopedOwnerClear) {
+				status = http.StatusForbidden
+			}
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, status)
 			return
 		}
 

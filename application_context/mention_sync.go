@@ -2,9 +2,11 @@ package application_context
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 
+	"gorm.io/gorm"
 	"mahresources/mentions"
 	"mahresources/models"
 )
@@ -55,48 +57,65 @@ func (ctx *MahresourcesContext) syncMentionsForNote(note *models.Note) {
 	}
 }
 
+// existingMentionIDs locks (FOR KEY SHARE on Postgres) the rows a mention names
+// and returns the ones that exist. A mention of a missing id is skipped, never
+// an error: GORM's Association.Append upserts its target, so appending a bare
+// {ID: n} for a deleted row would recreate it as a blank stub (#124), on
+// SQLite as well as Postgres.
+func existingMentionIDs(tx *gorm.DB, model any, ids []uint) ([]uint, error) {
+	return lockIDsAs(tx, model, ids, lockStrengthKeyShare)
+}
+
+// appendMentions appends the existing targets of one mention type to the
+// carrier's association, in the caller's transaction.
+func appendMentions[T any](tx *gorm.DB, carrier any, assoc string, model any, ids []uint, factory func(uint) T) error {
+	found, err := existingMentionIDs(tx, model, ids)
+	if err != nil || len(found) == 0 {
+		return err
+	}
+	rows := BuildAssociationSlice(found, factory)
+	return appendLinks(tx, carrier, assoc, &rows)
+}
+
 // syncMentionsForGroup parses @-mentions from the group's description
 // and adds any referenced entities as relations (additive only -- never
-// removes manually-added relations).
+// removes manually-added relations). Mentions of ids that no longer exist are
+// skipped.
 func (ctx *MahresourcesContext) syncMentionsForGroup(group *models.Group) {
 	parsed := mentions.Parse(group.Description)
 	grouped := mentions.GroupByType(parsed)
 
-	// Tags: Append (form also manages these)
-	if ids, ok := grouped["tag"]; ok {
-		tags := BuildAssociationSlice(ids, TagFromID)
-		if err := ctx.db.Model(group).Association("Tags").Append(&tags); err != nil {
-			log.Printf("mention sync: failed to add tags to group %d: %v", group.ID, err)
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if ids, ok := grouped["tag"]; ok {
+			if err := appendMentions(tx, group, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
+				return fmt.Errorf("tags: %w", err)
+			}
 		}
-	}
-
-	// RelatedNotes: Append (notes can also be added via the note editor's Groups field)
-	if ids, ok := grouped["note"]; ok {
-		notes := BuildAssociationSlice(ids, NoteFromID)
-		if err := ctx.db.Model(group).Association("RelatedNotes").Append(&notes); err != nil {
-			log.Printf("mention sync: failed to add notes to group %d: %v", group.ID, err)
+		if ids, ok := grouped["note"]; ok {
+			if err := appendMentions(tx, group, "RelatedNotes", &models.Note{}, ids, NoteFromID); err != nil {
+				return fmt.Errorf("notes: %w", err)
+			}
 		}
-	}
-
-	// RelatedResources: Append (resources can also be added via the resource editor's Groups field)
-	if ids, ok := grouped["resource"]; ok {
-		resources := BuildAssociationSlice(ids, ResourceFromID)
-		if err := ctx.db.Model(group).Association("RelatedResources").Append(&resources); err != nil {
-			log.Printf("mention sync: failed to add resources to group %d: %v", group.ID, err)
+		if ids, ok := grouped["resource"]; ok {
+			if err := appendMentions(tx, group, "RelatedResources", &models.Resource{}, ids, ResourceFromID); err != nil {
+				return fmt.Errorf("resources: %w", err)
+			}
 		}
-	}
-
-	// RelatedGroups: Append (form also manages these)
-	if ids, ok := grouped["group"]; ok {
-		groups := BuildAssociationSlice(ids, GroupFromID)
-		if err := ctx.db.Model(group).Association("RelatedGroups").Append(&groups); err != nil {
-			log.Printf("mention sync: failed to add groups to group %d: %v", group.ID, err)
+		if ids, ok := grouped["group"]; ok {
+			if err := appendMentions(tx, group, "RelatedGroups", &models.Group{}, ids, GroupFromID); err != nil {
+				return fmt.Errorf("groups: %w", err)
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("mention sync: failed to add mentions to group %d: %v", group.ID, err)
 	}
 }
 
 // syncMentionsForResource parses @-mentions from the resource's description
-// and adds any referenced entities as relations.
+// and adds any referenced entities as relations. Mentions of ids that no longer
+// exist are skipped.
 func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resource) {
 	parsed := mentions.Parse(resource.Description)
 	if len(parsed) == 0 {
@@ -105,22 +124,25 @@ func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resourc
 
 	grouped := mentions.GroupByType(parsed)
 
-	if ids, ok := grouped["tag"]; ok {
-		tags := BuildAssociationSlice(ids, TagFromID)
-		if err := ctx.db.Model(resource).Association("Tags").Append(&tags); err != nil {
-			log.Printf("mention sync: failed to add tags to resource %d: %v", resource.ID, err)
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if ids, ok := grouped["tag"]; ok {
+			if err := appendMentions(tx, resource, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
+				return fmt.Errorf("tags: %w", err)
+			}
 		}
-	}
-	if ids, ok := grouped["note"]; ok {
-		notes := BuildAssociationSlice(ids, NoteFromID)
-		if err := ctx.db.Model(resource).Association("Notes").Append(&notes); err != nil {
-			log.Printf("mention sync: failed to add notes to resource %d: %v", resource.ID, err)
+		if ids, ok := grouped["note"]; ok {
+			if err := appendMentions(tx, resource, "Notes", &models.Note{}, ids, NoteFromID); err != nil {
+				return fmt.Errorf("notes: %w", err)
+			}
 		}
-	}
-	if ids, ok := grouped["group"]; ok {
-		groups := BuildAssociationSlice(ids, GroupFromID)
-		if err := ctx.db.Model(resource).Association("Groups").Append(&groups); err != nil {
-			log.Printf("mention sync: failed to add groups to resource %d: %v", resource.ID, err)
+		if ids, ok := grouped["group"]; ok {
+			if err := appendMentions(tx, resource, "Groups", &models.Group{}, ids, GroupFromID); err != nil {
+				return fmt.Errorf("groups: %w", err)
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("mention sync: failed to add mentions to resource %d: %v", resource.ID, err)
 	}
 }

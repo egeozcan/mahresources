@@ -70,10 +70,32 @@ func checkScopedOwnerClearOverHTTP(t *testing.T, tc *TestContext) {
 		{"note", "/v1/note", "notes", n.ID, r.ID},
 	} {
 		res := form(tcase.path, url.Values{"ID": {fmt.Sprint(tcase.id)}, "Name": {"oc-x"}, "ownerId": {""}})
-		if res.StatusCode == http.StatusOK {
-			t.Errorf("%s: an empty ownerId was accepted", tcase.what)
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: an empty ownerId answered %d, want exactly 403", tcase.what, res.StatusCode)
 		}
 		wantOwner(tcase.what+" with ownerId=", tcase.table, tcase.id, tcase.want)
+	}
+
+	// An unscoped admin may still clear an owner.
+	adminBearer := unscopedAdminBearer(t, tc)
+	adminForm := func(path string, v url.Values) *http.Response {
+		h := map[string]string{"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded", "Authorization": adminBearer}
+		return doReq(tc, http.MethodPost, path, h, nil, strings.NewReader(v.Encode())).Result()
+	}
+	ag := &models.Group{Name: "oc-admin-group", OwnerId: &rID}
+	tc.DB.Create(ag)
+	an := &models.Note{Name: "oc-admin-note", OwnerId: &rID}
+	tc.DB.Create(an)
+	for _, a := range []struct {
+		path, table string
+		id          uint
+	}{{"/v1/group", "groups", ag.ID}, {"/v1/note", "notes", an.ID}} {
+		if res := adminForm(a.path, url.Values{"ID": {fmt.Sprint(a.id)}, "Name": {"oc-admin"}, "ownerId": {""}}); res.StatusCode != http.StatusOK {
+			t.Errorf("admin clear of %s %d answered %d, want 200", a.table, a.id, res.StatusCode)
+		}
+		if got := ownerOf(a.table, a.id); got != nil {
+			t.Errorf("admin clear of %s %d left owner %d", a.table, a.id, *got)
+		}
 	}
 
 	// The edit page of the scope root posts no owner field, so saving it keeps

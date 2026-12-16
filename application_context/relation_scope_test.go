@@ -492,10 +492,21 @@ func TestUpdateGroup_CategoryChangeSparesAnEdgeReachingOutsideTheSubtree(t *test
 	// insideA is the from-endpoint of both edges, and is inside the subtree.
 	insideA := *inside.FromGroupId
 
+	// The editor carries the group's current owner: an editor without one asks
+	// to clear it, which a group-limited account may not do (#104).
+	var stored models.Group
+	if err := ctx.db.First(&stored, insideA).Error; err != nil {
+		t.Fatalf("load inside-a: %v", err)
+	}
+	var ownerID uint
+	if stored.OwnerId != nil {
+		ownerID = *stored.OwnerId
+	}
+
 	scoped := ctx.WithPrincipal(principal)
 	// Clearing the category invalidates every constrained edge incident to it.
 	if _, err := scoped.UpdateGroup(&query_models.GroupEditor{
-		GroupCreator: query_models.GroupCreator{Name: "inside-a", Meta: "{}"},
+		GroupCreator: query_models.GroupCreator{Name: "inside-a", Meta: "{}", OwnerId: ownerID},
 		ID:           insideA,
 	}); err != nil {
 		t.Fatalf("UpdateGroup by a principal that owns the group: %v", err)

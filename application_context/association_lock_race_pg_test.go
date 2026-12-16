@@ -85,6 +85,17 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 		"AddTagsToNote": {"tags", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
 			return ctx.AddTagsToNote(f.note.ID, []uint{v})
 		}},
+		"AddResourcesToNote": {"resources", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			return ctx.AddResourcesToNote(f.note.ID, []uint{v})
+		}},
+		"EditResource notes": {"notes", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			_, err := ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{Name: "r", OwnerId: f.owner.ID, Notes: []uint{v}}})
+			return err
+		}},
+		"CreateOrUpdateNote resources": {"resources", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			_, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: f.note.ID, NoteCreator: query_models.NoteCreator{Name: "n", OwnerId: f.owner.ID, Resources: []uint{v}}})
+			return err
+		}},
 	}
 
 	for name, c := range cases {
@@ -117,6 +128,20 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 					t.Fatalf("create victim: %v", err)
 				}
 				victim = v.ID
+			case "notes":
+				v := &models.Note{Name: "victim", OwnerId: &ownerID}
+				if err := ctx.db.Create(v).Error; err != nil {
+					t.Fatalf("create victim: %v", err)
+				}
+				victim = v.ID
+			case "resources":
+				v := &models.Resource{Name: "victim", OwnerId: &ownerID}
+				if err := ctx.db.Create(v).Error; err != nil {
+					t.Fatalf("create victim: %v", err)
+				}
+				victim = v.ID
+			default:
+				t.Fatalf("unknown victim table %q", c.table)
 			}
 			writer := ctx
 			if c.scoped {
@@ -140,9 +165,15 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 			deleteDone := make(chan struct{})
 			callback := "test:delete_validated_" + c.table
 			if err := ctx.db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
-				// Only the association's upsert of its target (ON CONFLICT DO
-				// NOTHING), not a create of the edited row itself.
-				if tx.Statement == nil || tx.Statement.Table != c.table {
+				if tx.Statement == nil {
+					return
+				}
+				// The victim's own stub upsert, or (writers that omit the stub
+				// upsert, see appendLinks) the join-table insert that follows
+				// validation. Entity tables other than the victim's never match.
+				switch tx.Statement.Table {
+				case c.table:
+				case "groups", "tags", "notes", "resources":
 					return
 				}
 				if _, upsert := tx.Statement.Clauses["ON CONFLICT"]; !upsert {
@@ -162,7 +193,7 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 						default:
 						}
 						var waiting int
-						if err := watcher.Get(&waiting, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"); err == nil && waiting > 0 {
+						if err := watcher.Get(&waiting, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1", "DELETE FROM "+c.table+" %"); err == nil && waiting > 0 {
 							blocked = true
 							return
 						}
@@ -182,6 +213,9 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 			<-deleteDone
 			if deleteErr != nil {
 				t.Fatalf("the injected delete failed: %v", deleteErr)
+			}
+			if writeErr != nil {
+				t.Fatalf("the writer failed (a writer that locked the victim but never committed proves nothing): %v", writeErr)
 			}
 			if !blocked {
 				t.Errorf("the delete committed while the writer held a validated id: the row was not locked (write err: %v)", writeErr)

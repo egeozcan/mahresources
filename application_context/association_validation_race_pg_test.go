@@ -27,7 +27,7 @@ import (
 // the group as a blank stub carrying nothing but the id, with no foreign key to
 // object because by then the row exists again.
 //
-// ValidateAndLockAssociationIDs takes SELECT ... FOR UPDATE on the rows it
+// ValidateAndLockAssociationIDs takes SELECT ... FOR KEY SHARE on the rows it
 // validated, so the deleter blocks until the upload's transaction ends. Remove
 // that clause and this test resurrects a blank group.
 //

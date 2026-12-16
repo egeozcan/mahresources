@@ -101,3 +101,83 @@ func TestGroupOwnerWritersTakeTheTreeLock(t *testing.T) {
 		t.Errorf("pinned tree-lock writers not found in application_context (renamed? update this list): %v", missing)
 	}
 }
+
+// TestGroupImportOwnerWritersTakeTheTreeLock is the groupio half of the same
+// pin. Group import re-parents an existing group on a GUID merge or replace,
+// and groupio cannot import application_context, so the lock arrives as
+// Deps.LockGroupTree and the facade wires it to lockGroupTreeMutation. Three
+// checks over comment-stripped bodies:
+//   - the facade passes LockGroupTree: ctx.lockGroupTreeMutation;
+//   - updateGroupRow takes the lock in a transaction, and mergeGroup and
+//     replaceGroup write through it and never update the row directly;
+//   - any other groupio function that writes an "owner_id" is exempted with a
+//     reason (a new one fails until it is pinned or exempted).
+func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
+	root := moduleRoot(t)
+
+	facade := stripGoComments(readFileForGate(t, filepath.Join(root, "application_context", "groupio_facade.go")))
+	if !strings.Contains(facade, "LockGroupTree: ctx.lockGroupTreeMutation") {
+		t.Error("groupioDeps must pass LockGroupTree: ctx.lockGroupTreeMutation, or the import re-parents groups without the tree lock")
+	}
+
+	viaHelper := map[string]bool{"mergeGroup": true, "replaceGroup": true}
+	exempt := map[string]string{
+		"mergeResource":   "writes resources.owner_id, not groups.owner_id",
+		"replaceResource": "writes resources.owner_id, not groups.owner_id",
+		"mergeNote":       "writes notes.owner_id, not groups.owner_id",
+		"replaceNote":     "writes notes.owner_id, not groups.owner_id",
+	}
+
+	dir := filepath.Join(root, "groupio")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read groupio: %v", err)
+	}
+	fset := token.NewFileSet()
+	found := map[string]bool{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		file, parseErr := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", path, parseErr)
+		}
+		stripped := stripGoComments(readFileForGate(t, path))
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			fname := fn.Name.Name
+			body := roleGuardSlice(t, fset, stripped, fn)
+			switch {
+			case fname == "updateGroupRow":
+				found[fname] = true
+				if !strings.Contains(body, "lockGroupTree(") || !strings.Contains(body, ".Transaction(") {
+					t.Errorf("updateGroupRow (%s) must take lockGroupTree inside its own transaction before writing the row", name)
+				}
+			case viaHelper[fname]:
+				found[fname] = true
+				if !strings.Contains(body, "updateGroupRow(") || strings.Contains(body, "Model(existing).Updates(") {
+					t.Errorf("%s (%s) re-parents an existing group and must write it through updateGroupRow, never directly", fname, name)
+				}
+			default:
+				if _, ok := exempt[fname]; ok {
+					continue
+				}
+				if strings.Contains(body, `"owner_id"`) {
+					t.Errorf("%s (%s) writes an owner_id but is neither a pinned group-tree writer nor exempted.\n"+
+						"If it changes groups.owner_id, route it through updateGroupRow; otherwise exempt it with a reason.", fname, name)
+				}
+			}
+		}
+	}
+	for _, want := range []string{"updateGroupRow", "mergeGroup", "replaceGroup"} {
+		if !found[want] {
+			t.Errorf("%s not found in groupio (renamed? update this test)", want)
+		}
+	}
+}

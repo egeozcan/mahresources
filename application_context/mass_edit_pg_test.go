@@ -456,13 +456,13 @@ func TestMassEditPGLockRefusesTagDeletedMidFlight(t *testing.T) {
 		// A FOR UPDATE row lock is a tuple/transaction lock, not a relation
 		// lock, so pg_locks alone cannot see it. Look for the mass edit's own
 		// validation statement in pg_stat_activity waiting on a lock — that is
-		// exactly the blocked SELECT ... FOR UPDATE on tags.
+		// exactly the blocked SELECT ... FOR KEY SHARE on tags.
 		var waiting int64
 		if err := readOnly.Get(&waiting, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE wait_event_type = 'Lock'
 			  AND query ILIKE '%FROM "tags"%'
-			  AND query ILIKE '%FOR UPDATE%'`); err != nil {
+			  AND query ILIKE '%FOR KEY SHARE%'`); err != nil {
 			t.Fatalf("poll pg_stat_activity: %v", err)
 		}
 		if waiting > 0 {

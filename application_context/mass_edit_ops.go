@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -458,13 +460,28 @@ func validateMassEditGroupReparent(txCtx *MahresourcesContext, newOwnerID uint, 
 		return fmt.Errorf("a group cannot be its own owner")
 	}
 
+	// Ancestry is a structural fact, not an authorization question: read it
+	// without the scope filter. The allow-list is a snapshot narrowed to the
+	// request start, so a group that entered the subtree afterwards sits
+	// between the new owner and a target yet is absent from it, and a scoped
+	// read would take that gap for the end of the chain. Both endpoints were
+	// authorized by the lock phase. Bounded by a visited set; a chain that
+	// loops or runs too deep fails closed.
+	db := unscopedTx(txCtx.db)
+	visited := make(map[uint]struct{})
 	current := newOwnerID
-	for i := 0; i < 100; i++ { // depth limit to prevent infinite loops
+	for i := 0; i < 10000; i++ {
+		if _, seen := visited[current]; seen {
+			return ErrMassEditOwnershipCycle // a pre-existing loop above the new owner
+		}
+		visited[current] = struct{}{}
 		var ancestor models.Group
-		if err := txCtx.db.Select("id", "owner_id").First(&ancestor, current).Error; err != nil {
-			// The new owner itself was already confirmed above; any further
-			// missing ancestor ends the walk with no cycle.
-			return nil
+		err := db.Select("id", "owner_id").Where("id = ?", current).Take(&ancestor).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // the chain ends at a row that is gone
+		}
+		if err != nil {
+			return fmt.Errorf("checking group ancestry: %w", err)
 		}
 		if ancestor.OwnerId == nil {
 			return nil // reached a root group, no cycle
@@ -474,7 +491,7 @@ func validateMassEditGroupReparent(txCtx *MahresourcesContext, newOwnerID uint, 
 		}
 		current = *ancestor.OwnerId
 	}
-	return nil
+	return fmt.Errorf("checking group ancestry: chain deeper than 10000 groups")
 }
 
 // parseResourceMassEditOps accepts Tags/Groups/Notes/Owner/Meta.

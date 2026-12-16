@@ -166,8 +166,17 @@ for the same reason; master validated nothing there at all.
 
 Placement alone is not enough on Postgres. A `COUNT` inside a READ COMMITTED
 transaction is still check-then-act: the delete commits and is immediately
-visible. `ValidateAndLockAssociationIDs` therefore takes `SELECT ... FOR UPDATE`
-on the rows it validated, so the deleter waits for the transaction to end. The
+visible. `ValidateAndLockAssociationIDs` therefore takes `SELECT ... FOR KEY SHARE`
+on the rows it validated, so the deleter (whose `DELETE` takes `FOR UPDATE`)
+waits for the transaction to end. It is KEY SHARE rather than `FOR UPDATE`
+because the carrier row (the resource, note or group being edited) is held by
+an ordinary `UPDATE`, which takes `FOR NO KEY UPDATE`, and KEY SHARE is
+compatible with that: a resource edit (updates resource R, locks note N) and a
+note edit (updates note N, locks resource R) therefore never wait on each
+other, where `FOR UPDATE` made them a 40P01 deadlock pair
+(`TestEndpointLockDoesNotWaitOnACarrierUpdatePG`). `syncMentionsForGroup` and
+`syncMentionsForResource` take the same lock and skip a mention whose id no
+longer exists, instead of appending a bare stub (`TestMentionSyncSkipsMissingTargets`). The
 clause is Postgres-only — SQLite serializes writers already and rejects the
 syntax, which also means **SQLite cannot exhibit this bug and cannot test it**:
 `TestDeleteRacingAValidatedGroupIsRefusedPG` is a Postgres test, and it

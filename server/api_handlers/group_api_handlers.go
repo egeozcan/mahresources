@@ -186,7 +186,11 @@ func GetAddGroupHandler(ctx contracts.GroupCRUDReader) func(writer http.Response
 			if editor.ID != 0 {
 				redirectTarget = fmt.Sprintf("/group/edit?id=%d", editor.ID)
 			}
-			http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
+			status := http.StatusBadRequest
+			if errors.Is(err, application_context.ErrScopedOwnerClear) {
+				status = http.StatusForbidden
+			}
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, status)
 			return
 		}
 

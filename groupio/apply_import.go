@@ -2603,6 +2603,23 @@ func (s *applyState) unionGroupTags(groupID uint, gp *archive.GroupPayload) erro
 	return nil
 }
 
+// updateGroupRow writes an existing group's update map. A map that carries
+// owner_id re-parents the group, so it runs in its own transaction that takes
+// the group-tree lock before the row is written (Postgres: a concurrent scoped
+// re-parent then waits for the import's move to commit instead of validating
+// against the old tree and overwriting it). internal/arch pins this.
+func (s *applyState) updateGroupRow(existing *models.Group, updates map[string]any) error {
+	if _, reparents := updates["owner_id"]; !reparents || s.ctx.lockGroupTree == nil {
+		return s.ctx.db.Model(existing).Updates(updates).Error
+	}
+	return s.ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.ctx.lockGroupTree(tx); err != nil {
+			return err
+		}
+		return tx.Model(existing).Updates(updates).Error
+	})
+}
+
 // mergeGroup updates an existing group's scalars (incoming wins), deep-merges
 // meta, resolves owner and category, and unions tags.
 func (s *applyState) mergeGroup(existing *models.Group, gp *archive.GroupPayload) error {
@@ -2640,7 +2657,7 @@ func (s *applyState) mergeGroup(existing *models.Group, gp *archive.GroupPayload
 		updates["category_id"] = *catID
 	}
 
-	if err := s.ctx.db.Model(existing).Updates(updates).Error; err != nil {
+	if err := s.updateGroupRow(existing, updates); err != nil {
 		return err
 	}
 
@@ -2684,7 +2701,7 @@ func (s *applyState) replaceGroup(existing *models.Group, gp *archive.GroupPaylo
 		updates["category_id"] = *catID
 	}
 
-	if err := s.ctx.db.Model(existing).Updates(updates).Error; err != nil {
+	if err := s.updateGroupRow(existing, updates); err != nil {
 		return err
 	}
 

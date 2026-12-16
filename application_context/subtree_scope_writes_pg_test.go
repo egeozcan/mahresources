@@ -4,6 +4,7 @@ package application_context
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,6 +51,11 @@ func runAdminOwnerWriteBlocksStaleReparent_Postgres(t *testing.T, adminWrite fun
 
 	written := make(chan struct{})
 	release := make(chan struct{})
+	// Registered before the goroutine starts: a t.Fatal below must not leave
+	// the admin transaction parked on <-release.
+	var releaseOnce sync.Once
+	releaseAdmin := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAdmin)
 	adminDone := make(chan error, 1)
 	go func() {
 		adminDone <- ctx.WithTransaction(func(txc *MahresourcesContext) error {
@@ -57,7 +63,10 @@ func runAdminOwnerWriteBlocksStaleReparent_Postgres(t *testing.T, adminWrite fun
 				return err
 			}
 			close(written)
-			<-release
+			select {
+			case <-release:
+			case <-time.After(60 * time.Second):
+			}
 			return nil
 		})
 	}()
@@ -79,7 +88,7 @@ func runAdminOwnerWriteBlocksStaleReparent_Postgres(t *testing.T, adminWrite fun
 	// Wait until the scoped write is blocked on a lock before the admin
 	// commits: the tree lock with the fix, B's row lock without it.
 	waitForLockWaiter(t, ctx)
-	close(release)
+	releaseAdmin()
 	if err := <-adminDone; err != nil {
 		t.Fatalf("admin write: %v", err)
 	}

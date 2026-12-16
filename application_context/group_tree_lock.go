@@ -13,7 +13,8 @@ import (
 // groupTreeAdvisoryLockKey identifies the process-independent PostgreSQL
 // transaction lock shared by every mutation that can re-parent a group: the
 // ordinary group update, the mass edit's group owner op (set or clear), group
-// merge, and group delete (which re-owns the deleted group's children).
+// merge, group delete (which re-owns the deleted group's children), and group
+// import's GUID merge and replace (groupio.Deps.LockGroupTree).
 // internal/arch/group_tree_lock_test.go pins that list. A
 // cycle is not a property of one row but of the whole ancestor CHAIN between
 // the new owner and the target, and row locks cannot freeze a chain that a

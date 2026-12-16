@@ -177,7 +177,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			groups := BuildAssociationSlice(noteQuery.Groups, GroupFromID)
 
-			if createGroupsErr := tx.Model(&note).Association("Groups").Append(&groups); createGroupsErr != nil {
+			if createGroupsErr := appendLinks(tx, &note, "Groups", &groups); createGroupsErr != nil {
 				return createGroupsErr
 			}
 		}
@@ -188,7 +188,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			resources := BuildAssociationSlice(noteQuery.Resources, ResourceFromID)
 
-			if createResourcesErr := tx.Model(&note).Association("Resources").Append(&resources); createResourcesErr != nil {
+			if createResourcesErr := appendLinks(tx, &note, "Resources", &resources); createResourcesErr != nil {
 				return createResourcesErr
 			}
 		}
@@ -199,7 +199,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			tags := BuildAssociationSlice(noteQuery.Tags, TagFromID)
 
-			if createTagsErr := tx.Model(&note).Association("Tags").Append(&tags); createTagsErr != nil {
+			if createTagsErr := appendLinks(tx, &note, "Tags", &tags); createTagsErr != nil {
 				return createTagsErr
 			}
 		}
@@ -767,7 +767,7 @@ func (ctx *MahresourcesContext) AddTagsToNote(noteId uint, tagIds []uint) error 
 		if err := ValidateAndLockAssociationIDs[models.Tag](tx, tagIds, "tags"); err != nil {
 			return err
 		}
-		return tx.Model(&note).Association("Tags").Append(&tags)
+		return appendLinks(tx, &note, "Tags", &tags)
 	}))
 }
 
@@ -792,7 +792,7 @@ func (ctx *MahresourcesContext) AddGroupsToNote(noteId uint, groupIds []uint) er
 		if err := ValidateAndLockAssociationIDs[models.Group](tx, groupIds, "groups"); err != nil {
 			return err
 		}
-		return tx.Model(&note).Association("Groups").Append(&groups)
+		return appendLinks(tx, &note, "Groups", &groups)
 	})
 }
 
@@ -817,7 +817,7 @@ func (ctx *MahresourcesContext) AddResourcesToNote(noteId uint, resourceIds []ui
 		if err := ValidateAndLockAssociationIDs[models.Resource](tx, resourceIds, "resources"); err != nil {
 			return err
 		}
-		return tx.Model(&note).Association("Resources").Append(&resources)
+		return appendLinks(tx, &note, "Resources", &resources)
 	})
 }
 

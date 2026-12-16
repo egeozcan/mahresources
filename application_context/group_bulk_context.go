@@ -210,8 +210,14 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// instead: that loser's parent, read before any owner changes.
 		var winnerHeir *uint
 		if altCtx.isScopedPrincipal() {
+			// A visited set, not a depth cap: a cap would stop below a higher
+			// loser and pick a heir that the transfer below puts under the
+			// winner, closing a new cycle. The walk ends at the scope root
+			// (rows above it are filtered out) or at an owner it has seen.
+			seen := map[uint]bool{}
 			current := winner.OwnerId
-			for i := 0; i < 100 && current != nil; i++ {
+			for current != nil && !seen[*current] {
+				seen[*current] = true
 				if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
 					winnerHeir = nil
 					if loser.OwnerId != nil {
@@ -247,7 +253,7 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// introduced by the batch ownership transfer above.
 		visited := map[uint]bool{winnerId: true}
 		current := winner.OwnerId
-		for i := 0; i < 100 && current != nil; i++ {
+		for current != nil {
 			if visited[*current] {
 				// Found a cycle. The only owners the merge wrote point at the
 				// winner, so the cycle runs through it and *current is the
