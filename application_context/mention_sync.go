@@ -76,7 +76,7 @@ func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, i
 	step := scopedChunk(tx)
 	for start := 0; start < len(ids); start += step {
 		var chunk []*M
-		if err := tx.Where("id IN ?", ids[start:min(start+step, len(ids))]).Order("id").Find(&chunk).Error; err != nil {
+		if err := tx.Select("id").Where("id IN ?", ids[start:min(start+step, len(ids))]).Order("id").Find(&chunk).Error; err != nil {
 			return nil, err
 		}
 		rows = append(rows, chunk...)
