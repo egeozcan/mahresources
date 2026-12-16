@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"mahresources/auth"
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/block_types"
@@ -62,6 +64,22 @@ func (e blockInvalid) Is(target error) bool { return target == ErrBlockInvalid }
 
 func errBlockInvalid(msg string) error { return blockInvalid{msg} }
 
+// pluginBlockTypeReachable reports whether the acting principal may reach the
+// plugin behind bt, by the same auth.PluginAccessFor rule GET
+// /v1/note/block/types lists with and the batch render refuses with. A built-in
+// type is always reachable, and so is every type for a context with no
+// principal (requireRole's rule: nobody made a claim to check). A closed
+// plugin's type answers as an unknown one, so the write is no existence oracle
+// (#161).
+func (ctx *MahresourcesContext) pluginBlockTypeReachable(bt block_types.BlockType) bool {
+	pbt, ok := bt.(*plugin_system.PluginBlockType)
+	if !ok || ctx.principal == nil {
+		return true
+	}
+	reach := auth.PluginAccessFor(auth.WithPrincipal(context.Background(), ctx.principal), ctx.PluginAllowsScopedPrincipals)
+	return reach(pbt.PluginName)
+}
+
 // CreateBlock creates a new block in a note
 func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor) (*models.NoteBlock, error) {
 	// Validate note exists
@@ -72,7 +90,7 @@ func (ctx *MahresourcesContext) CreateBlock(editor *query_models.NoteBlockEditor
 
 	// Validate block type
 	bt := block_types.GetBlockType(editor.Type)
-	if bt == nil {
+	if bt == nil || !ctx.pluginBlockTypeReachable(bt) {
 		return nil, errBlockInvalid("unknown block type: " + editor.Type)
 	}
 
@@ -246,7 +264,7 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 
 	// Validate content against block type
 	bt := block_types.GetBlockType(block.Type)
-	if bt == nil {
+	if bt == nil || !ctx.pluginBlockTypeReachable(bt) {
 		return nil, errBlockInvalid("unknown block type: " + block.Type)
 	}
 	if err := bt.ValidateContent(content); err != nil {

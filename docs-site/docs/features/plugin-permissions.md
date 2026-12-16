@@ -247,7 +247,9 @@ Two consequences worth knowing:
   exist, and which ones a given account may not use.
 - **A closed plugin is not listed.** It does not appear in the Plugins menu
   (desktop or mobile) or the `/plugins` directory, nor in the shortcode
-  autocomplete, docs or lint results, for a group-limited account. The "Manage Plugins" link is shown to administrators only.
+  autocomplete, docs or lint results, nor in the note editor's "+ Add Block"
+  picker, for a group-limited account. Such an account cannot add or edit a
+  closed plugin's block either; one already in a note shows as unavailable. The "Manage Plugins" link is shown to administrators only.
 - **Actions are covered.** A group-limited account running a plugin action from
   a card or the bulk bar gets `403` unless that plugin is open to it. This is
   the one place the setting *narrows* what such an account could do before, and
