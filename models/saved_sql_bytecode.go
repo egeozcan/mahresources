@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -87,7 +88,8 @@ func isOnlyCommentsAndSemicolons(s string) bool {
 
 // checkSavedSQLBytecode compiles query as EXPLAIN on this connection and
 // refuses it unless every b-tree its bytecode opens is a table, or an index of
-// a table, that IsSavedSQLAllowedTable allows, in the main schema.
+// a table, that IsSavedSQLAllowedTable allows, in the main schema, and nothing
+// reads or compares a credential column (IsCredentialColumn) through one.
 //
 // A table or index read always takes an OpenRead (or ReopenIdx) of its root
 // page, whatever the SQL looked like, so the check holds where the authorizer
@@ -141,6 +143,8 @@ func (c *savedSQLConn) checkSavedSQLBytecode(ctx context.Context, query string) 
 	if len(row) < 7 {
 		return fmt.Errorf("saved SQL driver: EXPLAIN returned %d columns", len(row))
 	}
+	// The b-tree each cursor holds open that has a credential column.
+	credentialCursors := map[int64]savedSQLBTree{}
 	for {
 		if err := rows.Next(row); err != nil {
 			if errors.Is(err, io.EOF) {
@@ -149,7 +153,7 @@ func (c *savedSQLConn) checkSavedSQLBytecode(ctx context.Context, query string) 
 			return err
 		}
 		opcode := explainString(row[1])
-		p2, p3, p5 := explainInt(row[3]), explainInt(row[4]), explainInt(row[6])
+		p1, p2, p3, p5 := explainInt(row[2]), explainInt(row[3]), explainInt(row[4]), explainInt(row[6])
 		switch {
 		case opcode == "OpenRead" || opcode == "ReopenIdx":
 			if p3 != 0 {
@@ -158,13 +162,27 @@ func (c *savedSQLConn) checkSavedSQLBytecode(ctx context.Context, query string) 
 			if p5&opflagP2IsReg != 0 {
 				return fmt.Errorf("not authorized: saved SQL opens a b-tree it does not name (%s)", opcode)
 			}
-			table, ok := roots[p2]
+			tree, ok := roots[p2]
 			if !ok {
 				return fmt.Errorf("not authorized: saved SQL may not read root page %d (the schema catalogue or an unknown b-tree)", p2)
 			}
-			if !IsSavedSQLAllowedTable(table) {
-				return fmt.Errorf("not authorized: saved SQL may not read %s", table)
+			if !IsSavedSQLAllowedTable(tree.table) {
+				return fmt.Errorf("not authorized: saved SQL may not read %s", tree.table)
 			}
+			if len(tree.credential) > 0 {
+				credentialCursors[p1] = tree
+			} else {
+				delete(credentialCursors, p1)
+			}
+		case opcode == "OpenDup":
+			if tree, ok := credentialCursors[p2]; ok {
+				credentialCursors[p1] = tree
+			}
+		case credentialCursors[p1].credential != nil && savedSQLCredentialRead(opcode, p2, explainString(row[5]), credentialCursors[p1]):
+			// The authorizer turns every credential column it is told about
+			// into NULL, so a read left in the bytecode is one it was not
+			// told about: a column a USING or NATURAL join merged.
+			return fmt.Errorf("not authorized: saved SQL may not read a credential column of %s", credentialCursors[p1].table)
 		case opcode == "Transaction" && (explainInt(row[2]) != 0 || p2 != 0):
 			return errors.New("not authorized: saved SQL may only read the main database")
 		case savedSQLRefusedOpcodes[opcode]:
@@ -173,13 +191,55 @@ func (c *savedSQLConn) checkSavedSQLBytecode(ctx context.Context, query string) 
 	}
 }
 
+// savedSQLBTree is a table or index b-tree of the main schema: the table it
+// holds or indexes and, when that table has a credential column
+// (IsCredentialColumn) the b-tree stores, the record positions holding one.
+type savedSQLBTree struct {
+	table      string
+	index      bool
+	credential map[int64]bool
+}
+
+// savedSQLIndexCompares are the opcodes that compare an index cursor's key
+// with a value of the statement's own: a seek, a range bound or a probe.
+var savedSQLIndexCompares = map[string]bool{
+	"SeekGE": true, "SeekGT": true, "SeekLE": true, "SeekLT": true,
+	"IdxGE": true, "IdxGT": true, "IdxLE": true, "IdxLT": true,
+	"Found": true, "NotFound": true, "NoConflict": true, "IfNoHope": true,
+}
+
+// savedSQLCredentialRead reports whether opcode, on a cursor over tree, reads
+// or compares a credential column: a Column at one of its positions, a copy of
+// the whole record, or a key comparison on an index whose compared fields reach
+// one. A comparison's P4 is the number of leading key fields it compares; one
+// that does not give a count (a whole record in P3) is refused.
+func savedSQLCredentialRead(opcode string, p2 int64, p4 string, tree savedSQLBTree) bool {
+	switch {
+	case opcode == "Column":
+		return tree.credential[p2]
+	case opcode == "RowData" || opcode == "RowCell":
+		return true
+	case tree.index && savedSQLIndexCompares[opcode]:
+		fields, err := strconv.ParseInt(p4, 10, 64)
+		if err != nil || fields <= 0 {
+			return true
+		}
+		for pos := range tree.credential {
+			if pos < fields {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // savedSQLRootPages maps every table and index b-tree in the main schema to the
 // table it holds or indexes, by root page. It must run inside the read
 // transaction the caller compiles the EXPLAIN in. The map is cached on the
 // connection under PRAGMA schema_version, which every schema change (a
 // migration, the FTS setup, a dropped and recreated table that takes over a
 // freed page) increments.
-func (c *savedSQLConn) savedSQLRootPages(ctx context.Context) (map[int64]string, error) {
+func (c *savedSQLConn) savedSQLRootPages(ctx context.Context) (map[int64]savedSQLBTree, error) {
 	var version int64
 	err := c.internalQuery(ctx, "PRAGMA schema_version", func(row []driver.Value) {
 		version = explainInt(row[0])
@@ -190,15 +250,68 @@ func (c *savedSQLConn) savedSQLRootPages(ctx context.Context) (map[int64]string,
 	if c.rootPages != nil && c.schemaVersion == version {
 		return c.rootPages, nil
 	}
-	roots := map[int64]string{}
+	roots := map[int64]savedSQLBTree{}
+	type btree struct {
+		root        int64
+		name, table string
+		index       bool
+	}
+	var trees []btree
 	err = c.internalQuery(ctx,
-		"SELECT rootpage, tbl_name FROM main.sqlite_master WHERE type IN ('table', 'index') AND rootpage > 0",
-		func(row []driver.Value) { roots[explainInt(row[0])] = explainString(row[1]) })
+		"SELECT rootpage, name, tbl_name, type FROM main.sqlite_master WHERE type IN ('table', 'index') AND rootpage > 0",
+		func(row []driver.Value) {
+			trees = append(trees, btree{explainInt(row[0]), explainString(row[1]), explainString(row[2]), explainString(row[3]) == "index"})
+		})
 	if err != nil {
 		return nil, err
 	}
+	for _, tree := range trees {
+		entry := savedSQLBTree{table: tree.table, index: tree.index}
+		if len(CredentialColumns()[strings.ToLower(tree.table)]) > 0 {
+			if entry.credential, err = c.savedSQLCredentialPositions(ctx, tree.name, tree.table, tree.index); err != nil {
+				return nil, err
+			}
+		}
+		roots[tree.root] = entry
+	}
 	c.rootPages, c.schemaVersion = roots, version
 	return roots, nil
+}
+
+// savedSQLCredentialPositions returns the record positions of the credential
+// columns of table that the b-tree name stores, or nil when it stores none.
+// For a table that is the position OP_Column reads the column at: its place
+// among the columns stored in the record, so a VIRTUAL generated column
+// (table_xinfo hidden = 2), which is not stored, takes none. For an index it is
+// the column's place in the index key.
+func (c *savedSQLConn) savedSQLCredentialPositions(ctx context.Context, name, table string, index bool) (map[int64]bool, error) {
+	var positions map[int64]bool
+	add := func(pos int64, column string) {
+		if IsCredentialColumn(table, column) {
+			if positions == nil {
+				positions = map[int64]bool{}
+			}
+			positions[pos] = true
+		}
+	}
+	quoted := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	if index {
+		// seqno, cid, name, desc, coll, key
+		err := c.internalQuery(ctx, "PRAGMA main.index_xinfo("+quoted+")", func(row []driver.Value) {
+			add(explainInt(row[0]), explainString(row[2]))
+		})
+		return positions, err
+	}
+	// cid, name, type, notnull, dflt_value, pk, hidden
+	var stored int64
+	err := c.internalQuery(ctx, "PRAGMA main.table_xinfo("+quoted+")", func(row []driver.Value) {
+		if explainInt(row[6]) == 2 {
+			return
+		}
+		add(stored, explainString(row[1]))
+		stored++
+	})
+	return positions, err
 }
 
 // internalExec and internalQuery run the check's own fixed statements with the

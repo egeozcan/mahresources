@@ -33,7 +33,10 @@ import (
 //     with a second one;
 //   - compiles every statement twice, once as EXPLAIN, and refuses it unless
 //     every table or index b-tree its bytecode opens belongs to a table
-//     IsSavedSQLAllowedTable allows (checkSavedSQLBytecode).
+//     IsSavedSQLAllowedTable allows, and it reads or compares no credential
+//     column (IsCredentialColumn) of one (checkSavedSQLBytecode);
+//   - reads a credential column of an allowed table as NULL (the authorizer's
+//     SQLITE_IGNORE), so SELECT * over that table still works.
 //
 // The authorizer cannot be the only gate on which tables are read: SQLite does
 // not report every column read to it. The columns a USING or NATURAL join merges
@@ -113,7 +116,7 @@ type savedSQLConn struct {
 	// schema_version it was read at. Only the goroutine holding the connection
 	// touches these.
 	schemaVersion int64
-	rootPages     map[int64]string
+	rootPages     map[int64]savedSQLBTree
 }
 
 var (
@@ -172,6 +175,10 @@ func (c *savedSQLConn) authorize(action int, arg1, arg2, dbName string) int {
 			if strings.EqualFold(arg1, "schema_version") && arg2 == "" {
 				return sqlite3.SQLITE_OK
 			}
+			// The column layout of a table or index with a credential column.
+			if (strings.EqualFold(arg1, "table_xinfo") || strings.EqualFold(arg1, "index_xinfo")) && arg2 != "" && dbName == "main" {
+				return sqlite3.SQLITE_OK
+			}
 		case sqlite3.SQLITE_READ:
 			if strings.EqualFold(arg1, "sqlite_master") && dbName == "main" {
 				return sqlite3.SQLITE_OK
@@ -194,6 +201,12 @@ func savedSQLAuthorizer(action int, arg1, arg2 string) int {
 	case sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqliteRecursive:
 		return sqlite3.SQLITE_OK
 	case sqlite3.SQLITE_READ:
+		if IsSavedSQLAllowedTable(arg1) && IsCredentialColumn(arg1, arg2) {
+			// A credential column of an allowed table reads as NULL, so
+			// SELECT * keeps working (#153). A read the authorizer is not
+			// told about is refused by checkSavedSQLBytecode.
+			return sqlite3.SQLITE_IGNORE
+		}
 		if IsSavedSQLAllowedTable(arg1) || savedSQLTableFunctions[strings.ToLower(arg1)] {
 			return sqlite3.SQLITE_OK
 		}

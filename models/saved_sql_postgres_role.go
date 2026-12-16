@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
@@ -83,7 +84,8 @@ func listNames(names []string) string {
 //   - has INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER on any table,
 //     view or sequence, or SELECT or USAGE on any sequence;
 //   - can SELECT any column of a table, view or materialized view the allow-list
-//     does not allow.
+//     does not allow;
+//   - can SELECT a credential column (IsCredentialColumn) of an allowed table.
 func VerifyPostgresReadOnlyRole(ctx context.Context, ro *sqlx.DB, mainRole, mainDatabase string) error {
 	var self struct {
 		Role      string `db:"role"`
@@ -191,6 +193,29 @@ func VerifyPostgresReadOnlyRole(ctx context.Context, ro *sqlx.DB, mainRole, main
 	if len(modifiable) > 0 {
 		fail("it can write to %s", listNames(modifiable))
 	}
+
+	// A table saved SQL may read can hold a credential in one column (#153).
+	// The column-level check: has_any_column_privilege above passes a role
+	// that can read only the rest of the table.
+	var credentials []string
+	for table, columns := range CredentialColumns() {
+		for _, column := range columns {
+			var readable bool
+			if err := ro.GetContext(ctx, &readable, `SELECT coalesce(bool_or(has_column_privilege(c.oid, a.attnum, 'SELECT')), false)
+				FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+				JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+				WHERE n.nspname = $1 AND c.relname = $2 AND a.attname = $3`, SavedSQLSchema, table, column); err != nil {
+				return fmt.Errorf("check the DB_READONLY_DSN role's column privileges: %w", err)
+			}
+			if readable {
+				credentials = append(credentials, SavedSQLSchema+"."+table+"."+column)
+			}
+		}
+	}
+	sort.Strings(credentials)
+	for _, column := range credentials {
+		fail("it can SELECT the credential column %s, which saved SQL may not read", column)
+	}
 	if len(readable) > 0 {
 		fail("it can SELECT from %s, which saved SQL may not read", listNames(readable))
 	}
@@ -254,12 +279,39 @@ REVOKE CREATE ON SCHEMA %[3]s FROM %[2]s;
 GRANT USAGE ON SCHEMA %[3]s TO %[2]s;
 
 `, role, quoted, SavedSQLSchema)
+	credentials := CredentialColumns()
 	for _, table := range SavedSQLAllowedTables() {
-		fmt.Fprintf(&b, "GRANT SELECT ON %s.%q TO %s;\n", SavedSQLSchema, table, quoted)
+		if len(credentials[table]) == 0 {
+			fmt.Fprintf(&b, "GRANT SELECT ON %s.%q TO %s;\n", SavedSQLSchema, table, quoted)
+		}
+	}
+	for _, table := range SavedSQLAllowedTables() {
+		columns := credentials[table]
+		if len(columns) == 0 {
+			continue
+		}
+		quotedColumns := make([]string, len(columns))
+		for i, column := range columns {
+			quotedColumns[i] = "'" + column + "'"
+		}
+		// Every column but the credential ones, read from the live schema.
+		fmt.Fprintf(&b, `DO $$
+DECLARE cols text;
+BEGIN
+  SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO cols
+  FROM information_schema.columns
+  WHERE table_schema = '%[1]s' AND table_name = '%[2]s' AND column_name NOT IN (%[3]s);
+  EXECUTE format('GRANT SELECT (%%s) ON %[1]s.%[4]q TO %%I', cols, '%[5]s');
+END
+$$;
+`, SavedSQLSchema, table, strings.Join(quotedColumns, ", "), table, role)
 	}
 	fmt.Fprintf(&b, `
 -- Tables created later get no grant, so they stay unreadable; no ALTER DEFAULT
--- PRIVILEGES is needed.
+-- PRIVILEGES is needed. A table with a credential column (notes.share_token,
+-- the share server's bearer credential) is granted column by column without
+-- it, so SELECT * from it is refused; a column added to it later is unreadable
+-- until this script runs again.
 --
 -- Set the role's password, then point DB_READONLY_DSN at it:
 --   \password %[1]s

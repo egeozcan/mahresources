@@ -247,7 +247,7 @@ func (ctx *MahresourcesContext) GetDatabaseSchema() (map[string][]string, error)
 			if err := rows.Scan(&table, &column); err != nil {
 				return nil, fmt.Errorf("scanning postgres schema row: %w", err)
 			}
-			if models.IsSavedSQLAllowedTable(table) {
+			if models.IsSavedSQLAllowedTable(table) && !models.IsCredentialColumn(table, column) {
 				schema[table] = append(schema[table], column)
 			}
 		}
@@ -272,7 +272,7 @@ func (ctx *MahresourcesContext) GetDatabaseSchema() (map[string][]string, error)
 		if err := rows.Scan(&table, &column); err != nil {
 			return nil, fmt.Errorf("scanning sqlite schema row: %w", err)
 		}
-		if models.IsSavedSQLAllowedTable(table) {
+		if models.IsSavedSQLAllowedTable(table) && !models.IsCredentialColumn(table, column) {
 			schema[table] = append(schema[table], column)
 		}
 	}

@@ -27,6 +27,8 @@ Names must be unique across all Queries.
 
 Queries are read-only whatever `DB_READONLY_DSN` points at, and they read only **content tables**: Resources, Notes, Groups, Tags, Categories, Resource Categories, Note Types, Series, Queries, saved MRQL queries, template partials, versions, previews, hashes and similarities, relations, the tables that join them, and their full-text indexes. Every other table is off limits: accounts, sessions and API tokens, runtime settings, the audit log, per-user settings and saved searches, plugin state, Jobs, downloads, Reductions and template history. A table added in a future version is off limits until it is explicitly put on the list.
 
+One column of a content table is off limits too: `notes.share_token`, the secret in a note's share link. On SQLite it reads as `NULL` (so `SELECT * FROM notes` still works), and a query that reads or compares it some other way, such as through a `USING` or `NATURAL` join, is refused. On PostgreSQL the read-only role cannot `SELECT` it, so a query that names it, `SELECT *` from `notes` included, fails with `permission denied`. The schema listing leaves it out. Use `share_created_at IS NOT NULL` to find shared notes.
+
 - **SQLite:** the connection refuses every write, DDL statement, `ATTACH`, `PRAGMA` (bar the read of `data_version` that full-text `MATCH` queries make internally) and transaction statement, refuses to read any table outside the list (and the `sqlite_master` catalogue), and refuses views. CTEs, subqueries and `json_each`/`json_tree` work.
 - **PostgreSQL:** each query runs as a single statement inside a `READ ONLY` transaction, as the role `DB_READONLY_DSN` connects as. The server checks that role at startup and at most a minute before each run; see [the read-only role](#the-postgresql-read-only-role) below.
 
@@ -375,7 +377,7 @@ psql -U postgres -d mahresources -f readonly-role.sql
 psql -U postgres -d mahresources -c '\password mahres_readonly'
 ```
 
-Run it as a superuser (creating the role and setting `NOSUPERUSER`, `NOBYPASSRLS` and the other role attributes needs one; the `DB_DSN` role normally cannot), after the server has started once so every table exists, then point `DB_READONLY_DSN` at the new role. Running it again is safe and resets the role to exactly these grants. Tables a later version adds get no grant, so they stay unreadable.
+Run it as a superuser (creating the role and setting `NOSUPERUSER`, `NOBYPASSRLS` and the other role attributes needs one; the `DB_DSN` role normally cannot), after the server has started once so every table exists, then point `DB_READONLY_DSN` at the new role. Running it again is safe and resets the role to exactly these grants. Tables a later version adds get no grant, so they stay unreadable. `notes` is granted column by column, without `share_token`; a column a later version adds to `notes` stays unreadable until you run the script again. A role made by an earlier version's script can read `share_token` and fails the check below; run the new script to fix it.
 
 The server checks the role through the read-only connection at startup and again at most a minute before a query runs, so a later `GRANT` is noticed. The check fails, and the log names which part failed, when the role:
 
@@ -385,7 +387,8 @@ The server checks the role through the read-only connection at startup and again
 - connects to a different database than `DB_DSN`;
 - has `CREATE` on any schema (PostgreSQL 14 and older grant it on `public` to every role; revoke it from `PUBLIC` after granting it to the `DB_DSN` role);
 - can write to, reference or trigger on any table, or use any sequence;
-- can `SELECT` any column of a table or view outside the content tables, including through a grant to `PUBLIC`.
+- can `SELECT` any column of a table or view outside the content tables, including through a grant to `PUBLIC`;
+- can `SELECT` `notes.share_token`.
 
 While the check fails:
 

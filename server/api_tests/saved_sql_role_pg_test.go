@@ -106,6 +106,11 @@ var pgSensitiveQueries = []string{
 	"SELECT password_hash FROM (SELECT NULL::text AS password_hash WHERE false) s FULL JOIN users USING (password_hash)",
 	"SELECT settings_json FROM (SELECT NULL::text AS settings_json WHERE false) s FULL JOIN plugin_states USING (settings_json)",
 	"SELECT count(*) AS n FROM (SELECT 'rb_editor'::text AS username) s NATURAL JOIN users",
+	// #153: notes is readable, its share_token (a bearer credential) is not.
+	"SELECT share_token FROM notes",
+	"SELECT * FROM notes",
+	"SELECT id FROM notes WHERE share_token IS NOT NULL",
+	"SELECT share_token FROM (SELECT NULL::text AS share_token WHERE false) s FULL JOIN notes USING (share_token)",
 }
 
 // GitHub #87: the role the generated script creates passes the server's check,
@@ -126,9 +131,12 @@ func TestPG_GeneratedReadOnlyRoleHidesSensitiveTables(t *testing.T) {
 
 	positive := editorSavesQuery(t, tc, editor, "content",
 		"SELECT t.name, count(rt.resource_id) AS n FROM tags t LEFT JOIN resource_tags rt ON rt.tag_id = t.id GROUP BY t.name")
+	notesPositive := editorSavesQuery(t, tc, editor, "notes-content", "SELECT id, name, description, share_created_at FROM notes")
 	for _, bearer := range []string{editor, user} {
-		if code, body := runSavedQuery(tc, bearer, positive); code != http.StatusOK {
-			t.Fatalf("positive control: a content query = %d, want 200: %s", code, body)
+		for _, q := range []string{positive, notesPositive} {
+			if code, body := runSavedQuery(tc, bearer, q); code != http.StatusOK {
+				t.Fatalf("positive control: %s = %d, want 200: %s", q, code, body)
+			}
 		}
 	}
 
@@ -281,6 +289,8 @@ func TestPG_ReadOnlyRoleVerificationFailures(t *testing.T) {
 		{"update on one column", `GRANT UPDATE (name) ON tags TO %[1]q`, "it can write to public.tags"},
 		{"select on users", `GRANT SELECT ON users TO %[1]q`, "it can SELECT from public.users"},
 		{"select on one column of users", `GRANT SELECT (password_hash) ON users TO %[1]q`, "it can SELECT from public.users"},
+		{"select on all of notes", `GRANT SELECT ON notes TO %[1]q`, "it can SELECT the credential column public.notes.share_token"},
+		{"select on share_token", `GRANT SELECT (share_token) ON notes TO %[1]q`, "it can SELECT the credential column public.notes.share_token"},
 		{"select granted to PUBLIC", `GRANT SELECT ON api_tokens TO PUBLIC`, "it can SELECT from public.api_tokens"},
 		{"a sequence", `GRANT USAGE ON SEQUENCE users_id_seq TO %[1]q`, "public.users_id_seq"},
 		{"create on the schema", `GRANT CREATE ON SCHEMA public TO %[1]q`, "it has CREATE on schema public"},

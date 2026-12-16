@@ -2,6 +2,8 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -69,4 +71,56 @@ func TestSavedSQLTablesClassifyEveryMigratedTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertEveryTableClassified(t, tables, true)
+}
+
+// credentialLikeColumn matches column names that suggest a secret.
+var credentialLikeColumn = regexp.MustCompile(`token|secret|passw|api_?key|credential|cookie|session|salt`)
+
+// reviewedNonCredentialColumns are columns of allowed tables whose names match
+// credentialLikeColumn but which hold no secret.
+var reviewedNonCredentialColumns = map[string]bool{}
+
+// #153: a table saved SQL may read can still hold a credential in one column,
+// as notes.share_token does. A credential-looking column added to an allowed
+// table fails here until someone lists it in models/credential_columns.go (and
+// so hides it from saved SQL) or records here that it is no secret.
+func TestSavedSQLAllowedTablesDecideEveryCredentialLikeColumn(t *testing.T) {
+	db, _, err := models.CreateDatabaseConnection(constants.DbTypeSqlite, filepath.Join(t.TempDir(), "schema.db"), "", 0)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	migrateEverything(t, db, "")
+
+	sawShareToken := false
+	for _, table := range models.SavedSQLAllowedTables() {
+		var columns []string
+		if err := db.Raw("SELECT name FROM pragma_table_xinfo(?)", table).Scan(&columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, column := range columns {
+			key := table + "." + strings.ToLower(column)
+			if key == "notes.share_token" {
+				sawShareToken = true
+			}
+			if !credentialLikeColumn.MatchString(strings.ToLower(column)) {
+				continue
+			}
+			if !models.IsCredentialColumn(table, column) && !reviewedNonCredentialColumns[key] {
+				t.Errorf("%s looks like a credential on a table saved SQL may read; list it in models/credential_columns.go or in reviewedNonCredentialColumns", key)
+			}
+		}
+	}
+	if !sawShareToken {
+		t.Fatal("notes.share_token not found; the schema was not migrated")
+	}
+	for table, columns := range models.CredentialColumns() {
+		for _, column := range columns {
+			var n int
+			if err := db.Raw("SELECT count(*) FROM pragma_table_xinfo(?) WHERE name = ?", table, column).Scan(&n).Error; err != nil || n != 1 {
+				t.Errorf("credential column %s.%s is not in the migrated schema (n=%d, err=%v)", table, column, n, err)
+			}
+		}
+	}
 }
