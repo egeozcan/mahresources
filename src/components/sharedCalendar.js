@@ -1,5 +1,7 @@
 // src/components/sharedCalendar.js
 // A read-only calendar component for shared notes that displays events from the share server.
+// View and date live in the page only: the share server refuses calendar state
+// writes (todos are the only block a share token may write, #181).
 
 // Color palette for auto-assigning calendar colors (same as blockCalendar.js)
 const COLOR_PALETTE = [
@@ -36,20 +38,6 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
     loading: false,
     error: null,
     isRefreshing: false,
-
-    // Event modal state
-    showEventModal: false,
-    editingEvent: null,
-    eventForm: {
-      title: '',
-      startDate: '',
-      startTime: '09:00',
-      endDate: '',
-      endTime: '10:00',
-      allDay: false,
-      location: '',
-      description: ''
-    },
 
     // Expanded day popover state (stores date string of expanded day)
     expandedDay: null,
@@ -164,29 +152,11 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
       }
     },
 
-    // Save state to server
-    async saveState() {
-      try {
-        await fetch(`/s/${this.shareToken}/block/${this.blockId}/state`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            view: this.view,
-            currentDate: this.formatDate(this.currentDate),
-            customEvents: this.customEvents
-          })
-        });
-      } catch (err) {
-        console.error('Failed to save calendar state:', err);
-      }
-    },
-
     // Navigation
     prevMonth() {
       const d = new Date(this.currentDate);
       d.setMonth(d.getMonth() - 1);
       this.currentDate = d;
-      this.saveState();
       this.fetchEvents();
     },
 
@@ -194,13 +164,11 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
       const d = new Date(this.currentDate);
       d.setMonth(d.getMonth() + 1);
       this.currentDate = d;
-      this.saveState();
       this.fetchEvents();
     },
 
     setView(v) {
       this.view = v;
-      this.saveState();
       this.fetchEvents();
     },
 
@@ -209,7 +177,6 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
       const eventDate = new Date(event.start);
       this.currentDate = eventDate;
       this.view = 'month';
-      this.saveState();
       // Don't refetch - events from agenda (1 year) are still valid
     },
 
@@ -315,133 +282,12 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
       return this.calendarMeta[calId]?.name || 'Unknown';
     },
 
-    // Custom event management
-    isCustomEvent(event) {
-      return event.calendarId === 'custom';
-    },
-
-    // Open modal to create event for a specific day
-    openEventModalForDay(date) {
-      const dateStr = this.formatDateInput(date);
-      this.editingEvent = null;
-      this.eventForm = {
-        title: '',
-        startDate: dateStr,
-        startTime: '09:00',
-        endDate: dateStr,
-        endTime: '10:00',
-        allDay: false,
-        location: '',
-        description: ''
-      };
-      this.showEventModal = true;
-    },
-
-    // Open modal to edit an existing custom event
-    openEventModalForEdit(event) {
-      if (!this.isCustomEvent(event)) return;
-
-      const start = new Date(event.start);
-      const end = new Date(event.end);
-      this.editingEvent = event;
-      this.eventForm = {
-        title: event.title,
-        startDate: this.formatDateInput(start),
-        startTime: this.formatTimeInput(start),
-        endDate: this.formatDateInput(end),
-        endTime: this.formatTimeInput(end),
-        allDay: event.allDay || false,
-        location: event.location || '',
-        description: event.description || ''
-      };
-      this.showEventModal = true;
-    },
-
-    closeEventModal() {
-      this.showEventModal = false;
-      this.editingEvent = null;
-    },
-
-    // Save event (create or update)
-    async saveEvent() {
-      if (!this.eventForm.title.trim()) return;
-
-      let startDateTime, endDateTime;
-      if (this.eventForm.allDay) {
-        startDateTime = new Date(this.eventForm.startDate + 'T00:00:00');
-        endDateTime = new Date(this.eventForm.endDate + 'T23:59:59');
-      } else {
-        startDateTime = new Date(this.eventForm.startDate + 'T' + this.eventForm.startTime);
-        endDateTime = new Date(this.eventForm.endDate + 'T' + this.eventForm.endTime);
-      }
-
-      // Auto-adjust end so it is never before start (all-day included), matching
-      // blockCalendar.js. Without the all-day clamp an inverted all-day event was
-      // saved and then matched no day on render, appearing to vanish.
-      if (endDateTime <= startDateTime) {
-        if (this.eventForm.allDay) {
-          endDateTime = new Date(this.eventForm.startDate + 'T23:59:59');
-        } else {
-          endDateTime = new Date(startDateTime.getTime() + 60 * 60 * 1000);
-        }
-      }
-
-      const eventData = {
-        id: this.editingEvent?.id || crypto.randomUUID(),
-        title: this.eventForm.title.trim(),
-        start: startDateTime.toISOString(),
-        end: endDateTime.toISOString(),
-        allDay: this.eventForm.allDay,
-        location: this.eventForm.location.trim() || undefined,
-        description: this.eventForm.description.trim() || undefined,
-        calendarId: 'custom'
-      };
-
-      if (this.editingEvent) {
-        // Update existing event
-        const idx = this.customEvents.findIndex(e => e.id === eventData.id);
-        if (idx >= 0) {
-          this.customEvents[idx] = eventData;
-        }
-      } else {
-        // Add new event
-        this.customEvents.push(eventData);
-        // Ensure custom calendar metadata exists
-        if (!this.calendarMeta['custom']) {
-          this.calendarMeta['custom'] = { name: 'My Events', color: '#6366f1' };
-        }
-      }
-
-      await this.saveState();
-      this.closeEventModal();
-      // Refresh events from server to get merged list
-      await this.fetchEvents(true);
-    },
-
-    // Delete a custom event
-    async deleteEvent() {
-      if (!this.editingEvent) return;
-
-      this.customEvents = this.customEvents.filter(e => e.id !== this.editingEvent.id);
-      await this.saveState();
-      this.closeEventModal();
-      // Refresh events from server to get updated list
-      await this.fetchEvents(true);
-    },
-
     // Format date as YYYY-MM-DD for input[type="date"]
     formatDateInput(date) {
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, '0');
       const day = String(date.getDate()).padStart(2, '0');
       return `${year}-${month}-${day}`;
-    },
-
-    // Format time as HH:MM for input[type="time"]
-    formatTimeInput(date) {
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      return `${hours}:${minutes}`;
     }
   };
 }
