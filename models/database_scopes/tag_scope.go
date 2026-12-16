@@ -26,6 +26,7 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 		dbQuery := db
 
 		if !ignoreSort {
+			joinedUsage := map[string]bool{}
 			mostUsedPrefix := "most_used_"
 			for _, sort := range query.SortBy {
 				sort = strings.TrimSpace(sort)
@@ -51,6 +52,16 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 						continue
 					}
 					tableName := fmt.Sprintf("%v_tags", entityName)
+					if vis.Confined && db.Dialector.Name() == "postgres" {
+						alias := "usage_" + entityName
+						if !joinedUsage[alias] {
+							joinedUsage[alias] = true
+							dbQuery = dbQuery.Joins(fmt.Sprintf("LEFT JOIN (%s) %s ON %s.tag_id = tags.id",
+								confinedUsageCounts(vis, entityName), alias, alias), tagCandidates(db, query))
+						}
+						dbQuery = dbQuery.Order(fmt.Sprintf("COALESCE(%s.c, 0) %s", alias, direction))
+						continue
+					}
 					visible := tagUsageVisible(vis, entityName)
 					dbQuery = dbQuery.Order(fmt.Sprintf("(SELECT count(*) FROM %v jt WHERE %s) %s", tableName, and("jt.tag_id = tags.id", visible), direction))
 					continue
@@ -96,9 +107,9 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 // a hash semi-join that rebuilds the visible-resource hash for every candidate
 // tag (seconds for ten tags over a broad subtree). The scalar form leaves both
 // planners to start at the junction's tag_id index and look up only that tag's
-// rows. Postgres still builds the subtree's hash once per candidate tag; past
-// work_mem (a subtree of hundreds of thousands of groups) that hash spills and
-// the sort takes seconds. Such a subtree could not be read at all before #112.
+// rows. On Postgres this form builds the subtree's hash once per candidate
+// tag, which spills past work_mem for a subtree of hundreds of thousands of
+// groups, so a confined caller there counts through confinedUsageCounts.
 func tagUsageVisible(vis Visibility, entity string) string {
 	if entity == "group" {
 		// The unary plus keeps SQLite from using group_id's index for the IN,
@@ -107,4 +118,44 @@ func tagUsageVisible(vis Visibility, entity string) string {
 		return vis.groupVisible("+jt.group_id")
 	}
 	return vis.groupVisible("(SELECT v.owner_id FROM " + entity + "s v WHERE v.id = jt." + entity + "_id)")
+}
+
+// confinedUsageCounts is the Postgres usage count for a confined caller,
+// joined to the tag list: the junction rows of the candidate tags (the
+// statement's one bind, tagCandidates) with each row's owning group, read once
+// and fenced (MATERIALIZED), then counted where that group is visible. A scalar
+// count per tag made Postgres build the subtree's hash once per candidate tag,
+// which spilled past work_mem for a broad subtree: 4.1 s for 50 tags over a
+// 250,001-group subtree with 1M resources, against 0.17 s this way. The fence
+// and the = ANY(ARRAY(...)) keep the plan starting at the junction's tag_id
+// index: without them Postgres misjudges the candidate rows and scans every
+// resource (0.1 s instead of 9 ms for a one-group scope). SQLite keeps the
+// scalar form, whose plan starts at that index (see tagUsageVisible).
+func confinedUsageCounts(vis Visibility, entity string) string {
+	owner := "jt.group_id"
+	if entity != "group" {
+		owner = "(SELECT v.owner_id FROM " + entity + "s v WHERE v.id = jt." + entity + "_id)"
+	}
+	return "WITH usage_rows AS MATERIALIZED (SELECT jt.tag_id, " + owner + " AS owner_id FROM " + entity +
+		"_tags jt WHERE jt.tag_id = ANY(ARRAY(?))) SELECT tag_id, count(*) AS c FROM usage_rows WHERE " +
+		vis.groupVisible("owner_id") + " GROUP BY tag_id"
+}
+
+// tagCandidates selects the ids of the tags the query's own filters admit, so
+// confinedUsageCounts counts only rows of tags the list can return. Filters a
+// caller adds outside TagQuery narrow the list further; counting a superset
+// is still exact for every tag listed.
+func tagCandidates(db *gorm.DB, query *query_models.TagQuery) *gorm.DB {
+	q := db.Session(&gorm.Session{NewDB: true}).Table("tags").Select("tags.id")
+	likeOperator := GetLikeOperator(db)
+	if query.Name != "" {
+		p, esc := LikePattern(query.Name)
+		q = q.Where("tags.name "+likeOperator+" ?"+esc, p)
+	}
+	if query.Description != "" {
+		p, esc := LikePattern(query.Description)
+		q = q.Where("tags.description "+likeOperator+" ?"+esc, p)
+	}
+	q = ApplyDateRange(q, "tags.", query.CreatedBefore, query.CreatedAfter)
+	return ApplyUpdatedDateRange(q, "tags.", query.UpdatedBefore, query.UpdatedAfter)
 }

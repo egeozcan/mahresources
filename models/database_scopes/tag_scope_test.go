@@ -241,3 +241,46 @@ func TestTagQueryMostUsedConfinedAccessPath(t *testing.T) {
 		t.Logf("%s: confined most_used ordering took %v", entity, run(current))
 	}
 }
+
+type postgresNamedDialector struct{ gorm.Dialector }
+
+func (postgresNamedDialector) Name() string { return "postgres" }
+
+// On Postgres a confined usage order is one fenced, grouped count joined to
+// the tag list, restricted to the candidate tags by their own filters, not a
+// scalar count per tag (which rebuilt the subtree's hash per tag: 4.1 s for 50
+// tags over a 250,001-group subtree, against 0.17 s). SQLite keeps the scalar.
+func TestTagQueryMostUsedConfinedPostgresIsOneGroupedCount(t *testing.T) {
+	base, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := gorm.Open(postgresNamedDialector{base.Dialector}, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := &query_models.TagQuery{Name: "probe", SortBy: []string{"most_used_resource", "most_used_group asc"}}
+	vis := Visibility{Confined: true, RootID: 7}
+	sqlFor := func(db *gorm.DB) string {
+		type tagRow struct{ ID uint }
+		stmt := TagQuery(query, false, vis)(db.Session(&gorm.Session{DryRun: true}).Table("tags")).Find(&[]tagRow{}).Statement
+		return db.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	}
+	got := sqlFor(pg)
+	for _, want := range []string{
+		"LEFT JOIN (WITH usage_rows AS MATERIALIZED (SELECT jt.tag_id, (SELECT v.owner_id FROM resources v WHERE v.id = jt.resource_id) AS owner_id FROM resource_tags jt WHERE jt.tag_id = ANY(ARRAY(SELECT tags.id FROM",
+		"LEFT JOIN (WITH usage_rows AS MATERIALIZED (SELECT jt.tag_id, jt.group_id AS owner_id FROM group_tags jt",
+		"COALESCE(usage_resource.c, 0) desc", "COALESCE(usage_group.c, 0) asc",
+		"tags.name ILIKE",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Postgres SQL lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "jt.tag_id = tags.id") {
+		t.Errorf("Postgres SQL still counts per tag:\n%s", got)
+	}
+	if lite := sqlFor(base); !strings.Contains(lite, "(SELECT count(*) FROM resource_tags jt WHERE (jt.tag_id = tags.id") || strings.Contains(lite, "MATERIALIZED") {
+		t.Errorf("SQLite SQL should keep the scalar count:\n%s", lite)
+	}
+}
