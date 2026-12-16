@@ -97,9 +97,9 @@ func (w *reciprocalWorld) edgeCount(t *testing.T, ctx *MahresourcesContext, type
 
 // runEditAgainst runs an edit of the forward type (A to C, which sweeps the edges
 // of both types) and, from inside its first row lock, a competing operation in
-// another goroutine. It returns the edit's error, the competing operation's error
-// and how many attempts the edit's transaction took.
-func runEditAgainst(t *testing.T, ctx *MahresourcesContext, w *reciprocalWorld, competing func() error) (editErr, otherErr error, attempts int64) {
+// another goroutine. It returns how many attempts the edit's transaction took, the
+// edit's error and the competing operation's error.
+func runEditAgainst(t *testing.T, ctx *MahresourcesContext, w *reciprocalWorld, competing func() error) (attempts int64, editErr, otherErr error) {
 	t.Helper()
 	done := make(chan error, 1)
 	arm, fired, probes := holdAfterRowLockOf(t, ctx, "group_relation_types", func() {
@@ -118,7 +118,7 @@ func runEditAgainst(t *testing.T, ctx *MahresourcesContext, w *reciprocalWorld, 
 	case <-time.After(30 * time.Second):
 		t.Fatal("the competing operation never finished")
 	}
-	return editErr, otherErr, probes.Load()
+	return probes.Load(), editErr, otherErr
 }
 
 // R6-23: editing a reciprocal type T's category while R, its back relation, is
@@ -130,7 +130,7 @@ func TestRelationTypeEditAndReciprocalDeleteDoNotDeadlock_Postgres(t *testing.T)
 	ctx := newMassEditPGContext(t)
 	w := newReciprocalWorld(t, ctx)
 
-	editErr, delErr, attempts := runEditAgainst(t, ctx, w, func() error {
+	attempts, editErr, delErr := runEditAgainst(t, ctx, w, func() error {
 		return ctx.DeleteRelationshipType(w.reverse.ID)
 	})
 	if editErr != nil {
@@ -169,7 +169,7 @@ func TestRelationTypeEditAndCategoryDeleteDoNotDeadlock_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	w := newReciprocalWorld(t, ctx)
 
-	editErr, delErr, attempts := runEditAgainst(t, ctx, w, func() error {
+	attempts, editErr, delErr := runEditAgainst(t, ctx, w, func() error {
 		return ctx.DeleteCategory(w.catA.ID)
 	})
 	if editErr != nil {

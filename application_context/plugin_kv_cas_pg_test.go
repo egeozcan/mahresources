@@ -171,3 +171,32 @@ func TestPluginKVCompareAndSetPG_NoLostUpdate(t *testing.T) {
 	ctx := newPostgresKVContext(t)
 	kvIncrementRace(t, ctx, kvCAS(t, ctx), "pg-counter", "n", 6, 20)
 }
+
+// kvReadThenWriteCAS is the implementation the compare-and-set exists to rule
+// out: read with PluginKVGet, compare in Go, then write with the unconditional
+// upsert. It is not a straw man -- it is what a plugin author writes today, and
+// what the operation would collapse back into if the compare left the
+// statement.
+//
+// It is here so a harness can be held against something known to lose writes.
+// Only TestPluginKVWriterRacePG_CatchesReadThenWrite refers to it, so it lives
+// beside that test, under the postgres tag.
+type kvReadThenWriteCAS struct{ ctx *MahresourcesContext }
+
+func (r kvReadThenWriteCAS) PluginKVCompareAndSet(pluginName, key string, expected *string, value string) (bool, error) {
+	current, found, err := r.ctx.PluginKVGet(pluginName, key)
+	if err != nil {
+		return false, err
+	}
+	if expected == nil {
+		if found {
+			return false, nil
+		}
+	} else if !found || current != *expected {
+		return false, nil
+	}
+	if err := r.ctx.PluginKVSet(pluginName, key, value); err != nil {
+		return false, err
+	}
+	return true, nil
+}

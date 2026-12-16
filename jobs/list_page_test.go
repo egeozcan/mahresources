@@ -208,7 +208,9 @@ func testCountByStateHasNoWindowAndSharesTheListingsFilter(t *testing.T, deps De
 // The page has no row to take a Previous cursor from, but the earlier pages still
 // hold matches, so the answer must still lead back rather than strand the reader
 // on an empty page with no navigation.
-func TestAnEmptiedPageStillLeadsBack(t *testing.T) { testAnEmptiedPageStillLeadsBack(t, newTestDeps(t)) }
+func TestAnEmptiedPageStillLeadsBack(t *testing.T) {
+	testAnEmptiedPageStillLeadsBack(t, newTestDeps(t))
+}
 
 func testAnEmptiedPageStillLeadsBack(t *testing.T, deps Deps) {
 	svc := NewService()

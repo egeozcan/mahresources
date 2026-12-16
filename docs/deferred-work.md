@@ -781,8 +781,8 @@ re-raised as ones:
 
 - The `{columns, rows}` change to `POST /v1/query/run` ships with no compatibility shim. That was a
   deliberate decision, taken once and knowingly. The fair sub-point is that the Postgres half of the
-  new cell typing is pinned only by `ws11_query_run_pg_test.go`, which CI does not run — that is a
+  new cell typing is pinned only by `ws11_query_run_pg_test.go`, which CI did not run then — that was a
   real gap, and it is an argument for item 5 (browser/Postgres suites in CI) rather than a defect in
-  the change.
+  the change. The CI `test-postgres` job runs it now.
 - `fieldset { min-inline-size: 0 }` is global and applies to all nine `<fieldset>` templates. Inert
   today; a latent clipping trap for future non-wrapping content, and no Go test sees it.

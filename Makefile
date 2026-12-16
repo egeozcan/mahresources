@@ -5,6 +5,7 @@ BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
 BUILD_TAGS ?= json1 fts5
 GO_TEST_SHARDS ?= 3
+GO_TEST_TIMEOUT ?= 30m
 SERVER_BIN ?= mahresources
 CLI_BIN ?= mr
 
@@ -12,7 +13,7 @@ DEFAULT_BUILD_TAGS := json1 fts5
 
 .PHONY: help bootstrap bootstrap-e2e build build-css build-js build-server cli \
 	install install-server install-cli docs docs-cli docs-lint docs-site docs-serve \
-	docs-fresh test test-go test-go-sharded test-ui test-e2e test-cli-e2e test-cli-doctest \
+	docs-fresh test test-go test-go-sharded test-go-postgres test-ui test-e2e test-cli-e2e test-cli-doctest \
 	test-a11y test-e2e-all lint ci openapi openapi-validate dev clean
 
 help:
@@ -40,13 +41,14 @@ help:
 		'  test               Run the fast local checks (Go tests + frontend unit tests)' \
 		'  test-go            Run Go tests with BUILD_TAGS' \
 		'  test-go-sharded    Run Go tests as GO_TEST_SHARDS concurrent shards (faster on many cores)' \
+		'  test-go-postgres   Run the postgres-tagged Go tests with the CI tag sets (needs Docker)' \
 		'  test-ui            Run frontend unit tests' \
 		'  test-e2e           Run browser e2e tests against an ephemeral server' \
 		'  test-cli-e2e       Run CLI e2e tests against an ephemeral server' \
 		'  test-cli-doctest   Run CLI doctests against an ephemeral server' \
 		'  test-a11y          Run accessibility e2e tests against an ephemeral server' \
 		'  test-e2e-all       Run browser and CLI e2e suites in parallel' \
-		'  lint               Run staticcheck (requires staticcheck in PATH)' \
+		'  lint               Run staticcheck over every tag set and check gofmt (requires staticcheck in PATH)' \
 		'  ci                 Run the main local CI checks' \
 		'  openapi            Generate openapi.yaml from code' \
 		'  openapi-validate   Validate openapi.yaml' \
@@ -59,6 +61,7 @@ help:
 		'  DESTDIR=$(DESTDIR)' \
 		'  BUILD_TAGS=$(BUILD_TAGS)' \
 		'  GO_TEST_SHARDS=$(GO_TEST_SHARDS)' \
+		'  GO_TEST_TIMEOUT=$(GO_TEST_TIMEOUT)' \
 		'  SERVER_BIN=$(SERVER_BIN)' \
 		'  CLI_BIN=$(CLI_BIN)'
 
@@ -167,8 +170,10 @@ test:
 	$(MAKE) test-go; \
 	$(MAKE) test-ui
 
+# -timeout: go test's 10-minute default per package is within reach of
+# application_context and server/api_tests on a loaded machine.
 test-go:
-	go test --tags '$(BUILD_TAGS)' ./...
+	go test --tags '$(BUILD_TAGS)' -timeout '$(GO_TEST_TIMEOUT)' ./...
 
 # The CI shards (scripts/go-test-shard.sh), all at once on this machine, sharing
 # its cores. `go test ./...` is bounded by its slowest package however many cores
@@ -179,12 +184,19 @@ test-go-sharded:
 	[ "$$jobs" -ge 1 ] || jobs=1; \
 	pids=; \
 	for i in $$(seq 1 $(GO_TEST_SHARDS)); do \
-		GO_TEST_TAGS='$(BUILD_TAGS)' GO_TEST_JOBS=$$jobs scripts/go-test-shard.sh $$i $(GO_TEST_SHARDS) & \
+		GO_TEST_TAGS='$(BUILD_TAGS)' GO_TEST_TIMEOUT='$(GO_TEST_TIMEOUT)' GO_TEST_JOBS=$$jobs scripts/go-test-shard.sh $$i $(GO_TEST_SHARDS) & \
 		pids="$$pids $$!"; \
 	done; \
 	status=0; \
 	for p in $$pids; do wait $$p || status=1; done; \
 	exit $$status
+
+# Only the tests the postgres tag adds (the SQLite ones are test-go's), against
+# a testcontainers Postgres per package. The CI postgres job runs the same set,
+# so this uses CI's tag sets (DEFAULT_BUILD_TAGS, plus postgres) and ignores
+# BUILD_TAGS: an override would break the base subtraction or the tag list.
+test-go-postgres:
+	GO_TEST_TIMEOUT='$(GO_TEST_TIMEOUT)' GO_TEST_TAGS='$(DEFAULT_BUILD_TAGS) postgres' GO_TEST_BASE_TAGS='$(DEFAULT_BUILD_TAGS)' scripts/go-test-shard.sh 1 1
 
 test-ui:
 	npm run test:unit
@@ -206,12 +218,13 @@ test-e2e-all:
 
 lint:
 	@if command -v staticcheck >/dev/null 2>&1; then \
-		staticcheck ./...; \
+		printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\ntemplateeval: -tags=json1,fts5,templateeval\n' | staticcheck -matrix ./...; \
 	else \
 		echo "staticcheck is required for 'make lint'."; \
-		echo "Install it with: go install honnef.co/go/tools/cmd/staticcheck@latest"; \
+		echo "Install the version CI pins: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2"; \
 		exit 1; \
 	fi
+	@scripts/check-gofmt.sh
 
 ci:
 	@set -e; \

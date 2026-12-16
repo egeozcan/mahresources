@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"mahresources/cmd/mr/client"
@@ -425,10 +426,31 @@ func TestLegacyJobSubmitAndJobsQueueRemainAvailable(t *testing.T) {
 	}
 }
 
+// postedKeys records the idempotency keys a test server receives. The handler
+// runs on the server's goroutine and the test reads after the CLI call returns;
+// the dropped connection orders the two only on the wire, which the memory model
+// (and the race detector) does not count, so both sides take the lock.
+type postedKeys struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (p *postedKeys) add(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keys = append(p.keys, key)
+}
+
+func (p *postedKeys) snapshot() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.keys...)
+}
+
 // droppingCommandServer answers Job detail and then drops every command POST
 // after reading it, which is a network failure the server may already have acted
 // on: the one case the generated idempotency key exists for.
-func droppingCommandServer(t *testing.T, detail string, postedKeys *[]string) *httptest.Server {
+func droppingCommandServer(t *testing.T, detail string, posted *postedKeys) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -440,7 +462,7 @@ func droppingCommandServer(t *testing.T, detail string, postedKeys *[]string) *h
 			t.Errorf("decode command request: %v", err)
 		}
 		key, _ := body["idempotencyKey"].(string)
-		*postedKeys = append(*postedKeys, key)
+		posted.add(key)
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Errorf("hijack: %v", err)
@@ -462,12 +484,13 @@ func TestJobCommandNamesTheGeneratedIdempotencyKeyWhenTheRequestFails(t *testing
 		{"bulk", []string{"bulk-command", "pin", "job-123"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var postedKeys []string
-			server := droppingCommandServer(t, detail, &postedKeys)
+			var posted postedKeys
+			server := droppingCommandServer(t, detail, &posted)
 			err := runJobCLI(t, server.URL, true, tt.args...)
 			if err == nil {
 				t.Fatal("a dropped command request reported success")
 			}
+			postedKeys := posted.snapshot()
 			if len(postedKeys) != 1 || postedKeys[0] == "" {
 				t.Fatalf("posted idempotency keys = %v, want one generated key", postedKeys)
 			}
@@ -739,7 +762,7 @@ func TestJobControlVerbsKeepALegacyNotFound(t *testing.T) {
 // can send the same key again.
 func TestJobControlFallbackNamesACommandThatCanReplayItsKey(t *testing.T) {
 	const jobID = "01a0e1d9-d508-7c6d-a6f8-abaff30a92a9"
-	var postedKeys []string
+	var posted postedKeys
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/jobs/retry":
@@ -752,7 +775,7 @@ func TestJobControlFallbackNamesACommandThatCanReplayItsKey(t *testing.T) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			key, _ := body["idempotencyKey"].(string)
-			postedKeys = append(postedKeys, key)
+			posted.add(key)
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			_ = conn.Close()
 		}
@@ -760,6 +783,7 @@ func TestJobControlFallbackNamesACommandThatCanReplayItsKey(t *testing.T) {
 	defer server.Close()
 
 	err := runJobCLI(t, server.URL, true, "retry", jobID)
+	postedKeys := posted.snapshot()
 	if err == nil || len(postedKeys) != 1 {
 		t.Fatalf("retry = %v after %d posts, want a failure after one", err, len(postedKeys))
 	}

@@ -4,6 +4,7 @@ package testpgutil
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"math/rand"
 	"net/url"
@@ -22,6 +23,17 @@ import (
 type Container struct {
 	tc       *pgmodule.PostgresContainer
 	AdminDSN string
+}
+
+// ListingOnly reports whether the test binary was started with -test.list, so a
+// TestMain can skip the container: listing only prints test names and never
+// touches the database. Real runs still start it and fail hard if it cannot.
+func ListingOnly() bool {
+	if !flag.Parsed() {
+		flag.Parse()
+	}
+	f := flag.Lookup("test.list")
+	return f != nil && f.Value.String() != ""
 }
 
 // StartContainer starts a Postgres testcontainer. Call once per test package.

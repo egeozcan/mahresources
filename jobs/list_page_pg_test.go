@@ -23,4 +23,6 @@ func TestListBeforeKeepsTheFilterAndVisibilityOnPostgres(t *testing.T) {
 func TestCountByStateHasNoWindowAndSharesTheListingsFilterOnPostgres(t *testing.T) {
 	testCountByStateHasNoWindowAndSharesTheListingsFilter(t, newPGDeps(t))
 }
-func TestAnEmptiedPageStillLeadsBackOnPostgres(t *testing.T) { testAnEmptiedPageStillLeadsBack(t, newPGDeps(t)) }
+func TestAnEmptiedPageStillLeadsBackOnPostgres(t *testing.T) {
+	testAnEmptiedPageStillLeadsBack(t, newPGDeps(t))
+}

@@ -14,6 +14,10 @@ jobs:
   test:
     name: Go tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    # Each test binary also runs under go-test-shard.sh's -timeout (30m). go test
+    # still panics and dumps goroutines when it expires; the limit is just raised
+    # from the 10-minute default a slow package on a loaded runner can pass.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -49,9 +53,49 @@ jobs:
             ~/go/pkg/mod
           key: ${{ steps.go.outputs.key }}
 
+  # The postgres-tagged Go tests (`//go:build postgres ...`), which the job above
+  # never builds. Some protections exist only on Postgres (the group tree
+  # advisory lock, FOR UPDATE check-then-act, the saved-SQL role checks), so
+  # their only regression guard is here. GO_TEST_BASE_TAGS leaves out every test
+  # the SQLite job already runs; each package with Postgres tests starts its own
+  # testcontainers Postgres through the runner's Docker.
+  test-postgres:
+    name: Go tests, Postgres (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Its own cache: the postgres-tagged files add compiled objects the SQLite
+      # job's cache lacks.
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          cache: test-postgres
+
+      - name: Run Postgres tests
+        env:
+          GO_TEST_TAGS: json1 fts5 postgres
+          GO_TEST_BASE_TAGS: json1 fts5
+        run: scripts/go-test-shard.sh ${{ matrix.shard }} 2
+
+      # Every shard compiles every package, so one shard's cache serves both.
+      - name: Save Go cache
+        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.key }}
+
   # Split from the test job so it runs beside the shards instead of after one.
   lint:
-    name: staticcheck
+    name: Lint (staticcheck, gofmt, mr race)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,11 +105,25 @@ jobs:
         with:
           cache: lint
 
+      # Pinned, so the set of checks changes only when this line does.
       - name: Install staticcheck
-        run: go install honnef.co/go/tools/cmd/staticcheck@latest
+        run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 
+      # Matrix mode analyses every build configuration (untagged, SQLite, Postgres
+      # and the opt-in templateeval tests) and merges the results: an identifier is
+      # reported unused only if no configuration uses it, so a symbol used from one
+      # tag's files only is not a false positive, and no tag's files go unanalysed.
       - name: Run staticcheck
-        run: staticcheck ./...
+        run: |
+          printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\ntemplateeval: -tags=json1,fts5,templateeval\n' | staticcheck -matrix ./...
+
+      - name: Check gofmt
+        run: scripts/check-gofmt.sh
+
+      # The mr CLI packages take seconds under the race detector, and their tests
+      # share state with httptest handler goroutines.
+      - name: Race-test the mr CLI
+        run: go test -race ./cmd/mr/...
 
       - name: Save Go cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

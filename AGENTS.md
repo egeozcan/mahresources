@@ -240,17 +240,22 @@ The `test:with-server` scripts automatically find an available port, start an ep
 ### Postgres Tests (requires Docker)
 
 ```bash
-# Run Go tests against Postgres (MRQL + API)
-go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1
+# Run every postgres-tagged Go test, in every package (what the CI Postgres job runs)
+make test-go-postgres
+
+# A name-filtered subset for quick iteration; it skips tagged tests whose names lack Postgres or PG
+go test --tags 'json1 fts5 postgres' ./application_context/... -run 'Postgres|PG' -count=1 -timeout 40m
 
 # Run E2E tests against Postgres
 cd e2e && npm run test:with-server:postgres
 
 # Run all Postgres tests (Go + E2E)
-go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1 && cd e2e && npm run test:with-server:postgres
+make test-go-postgres && cd e2e && npm run test:with-server:postgres
 ```
 
-**Note:** Postgres tests should be run when finishing features or bugfixes, alongside regular SQLite tests. They require Docker to be running.
+**Note:** Postgres tests should be run when finishing features or bugfixes, alongside regular SQLite tests. They require Docker to be running. `make test-go-postgres` runs only the tests that the `postgres` tag adds, in every package; the SQLite tests are `make test-go`'s.
+
+The Postgres run (CI job and `make test-go-postgres`) skips every test whose package and name the SQLite run also lists. A test that keeps its name but behaves differently under the `postgres` tag is therefore never run against Postgres: give a Postgres variant its own name.
 
 **Manual server management** (if you need more control):
 
@@ -399,3 +404,4 @@ Four patterns recur often enough to name. The *Kitchen Sink* restructures half t
 - Use rollup metadata for PM card summaries, never per-card MRQL. The reconciliation must cover missed hooks, mass edits, deletion and block state writes.
 - List action filtering treats unknown dimensions as unknown; a category-filtered resource list must retain content-type-filtered actions. Unfiltered lists still offer all actions for their entity kind.
 - Mirror bundled PM source and assets into `e2e/test-plugins/project-management`; the test guards byte equality.
+- The e2e copies of `ketchup`, `location-history` and `widgets` in `e2e/test-plugins/` are held byte-equal to `plugins/` by Go tests in `plugin_system/` too: change both copies together. The e2e copies of `data-views`, `meta-editors` and `fal-ai` are separate fixtures that nothing compares with the bundled plugins.

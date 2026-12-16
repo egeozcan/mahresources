@@ -18,8 +18,8 @@ var filterDecoder = schema.NewDecoder()
 func init() {
 	filterDecoder.IgnoreUnknownKeys(true)
 	filterDecoder.RegisterConverter(ColumnMeta{}, func(s string) reflect.Value {
-	return reflect.ValueOf(ParseMeta(s))
-})
+		return reflect.ValueOf(ParseMeta(s))
+	})
 }
 
 // DecodeResourceFilter decodes a raw filter query string (with or without a
