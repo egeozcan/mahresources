@@ -788,39 +788,24 @@ local SWEEP_EVERY = 10 * 60
 -- store). The delete hook is a notification the host drops when the plugin is
 -- busy (an import holds it for minutes), so this catches what it missed.
 --
--- "Not found" only means "deleted" to a caller who can read every resource,
--- so this runs only for an administrator with no scope (see maybe_sweep), and
--- forgets on a definite "not found", never on a failed read. An import still
--- writing -- in another server process, which has its own VM -- has a fresh
--- writing marker and is left alone.
+-- "Not found" only means "deleted" to a binding that can read every resource.
+-- The caller's ctx.principal that maybe_sweep checked is a snapshot from before
+-- the request waited for the plugin, and mah.db.get_resource cannot tell a
+-- deleted resource from one outside the live binding's reach (an account
+-- disabled, deleted or moved into a subtree since, or whose user row could not
+-- be read). So each absence is confirmed through
+-- mah.db.resource_exists_unscoped, which re-reads the account and answers only
+-- for an administrator with no scope: false means the row is gone, and an error
+-- means "cannot tell". Only a definite false forgets; an empty library is
+-- therefore swept like any other.
 local function sweep_orphans()
     local forgotten = 0
-    local missing = {}
     for _, key in ipairs(mah.kv.list("imp:")) do
         local id = tonumber(key:match("^imp:(%d+)$"))
         if id then
-            local resource, err = mah.db.get_resource(id)
-            if not resource and not err then
-                missing[#missing + 1] = id
-            end
+            local exists, err = mah.db.resource_exists_unscoped(id)
+            if exists == false and not err and forget(id) then forgotten = forgotten + 1 end
         end
-    end
-    -- "Not found" means "deleted" only while mah.db still sees everything, and
-    -- the caller's ctx.principal is a snapshot from before the request waited
-    -- for the plugin: every mah.db call re-reads the account. One disabled or
-    -- deleted since then, or whose user row could not be read, is bound to see
-    -- nothing, and every resource reads as not found. So the premise is asked
-    -- again through the same channel, after the reads: if no resource at all is
-    -- visible now, nothing is forgotten. (A library with no resources left
-    -- keeps its stale imports until the next sweep that sees one.)
-    if #missing > 0 then
-        local visible, err = mah.db.count_resources({})
-        if err or not visible or visible < 1 then
-            missing = {}
-        end
-    end
-    for _, id in ipairs(missing) do
-        if forget(id) then forgotten = forgotten + 1 end
     end
     -- Every write that can stop part way -- an import, a forget -- leaves its
     -- marker until it finishes, so data without a summary always has one.

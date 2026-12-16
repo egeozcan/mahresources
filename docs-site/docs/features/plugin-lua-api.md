@@ -198,9 +198,11 @@ mah.fs.discard_run(run_id) -> true | nil, error
 Each call re-reads the acting account. A deleted or disabled account gets
 `nil, error` from all five. `discard` and `discard_run` also need a role that may
 write, so an account demoted to guest can still list and read its earlier runs
-but not discard them. With authentication off, every entry point (a schedule
-handler, a page, an action, a hook) acts as the same administrator and sees the
-same runs.
+but not discard them. With authentication off, a call with no acting account (a schedule
+handler, a page, an action, a hook) acts as the current root administrator, the
+oldest enabled administrator, and sees the runs that account owns plus runs
+recorded with no owner. Runs owned by an earlier root administrator keep that
+owner and are not shown.
 
 `runs()` returns only this plugin's runs visible to the acting user:
 
@@ -584,6 +586,17 @@ Return the total number of matching entities as a number, or `nil, error_string`
 local total = mah.db.count_resources({ owner_id = 5, content_type = "image/" })
 local tagged = mah.db.count_notes({ tags = {1} })
 ```
+
+### Resource Existence Check
+
+```lua
+local exists, err = mah.db.resource_exists_unscoped(id)
+if exists == nil then
+    return "cannot tell: " .. err
+end
+```
+
+Returns `true` if a resource row with that id exists, `false` if it does not, or `nil, error_string` if the binding cannot answer. It answers only when the acting account, read again on every call, is an administrator with no scope group (or when no account is acting, as with authentication off). For any other binding, including a disabled or deleted account, an account whose row could not be read, or a user confined to a subtree, it returns the error and never `false`. So `false` always means the row is gone, which `mah.db.get_resource` returning `nil` cannot tell you: a resource outside the caller's reach also reads as `nil` there. Use it before destroying plugin data on the strength of a missing resource.
 
 ### MRQL Query
 
@@ -1768,7 +1781,10 @@ local date for part of every day outside UTC; compare a note's date with
 ### Verifying a webhook signature
 
 The reason `hmac_sha256` and `secure_compare` exist -- a `mah.api` endpoint that
-cannot check a signature has to trust every caller:
+cannot check a signature has to trust every caller. `ctx.body` is the body after
+the host removes the `csrf_token` field (see the table below), so sign a content
+type the host leaves unchanged, such as `application/json`; a signature over an
+urlencoded or multipart form that carries `csrf_token` will not verify:
 
 ```lua
 mah.api("POST", "hook", function(ctx)
@@ -1831,12 +1847,12 @@ The handler receives a single `ctx` table:
 | `ctx.query` | table | URL query parameters |
 | `ctx.params` | table | Always empty for `mah.api` handlers; parse `ctx.body` instead |
 | `ctx.headers` | table | Request headers (lowercase keys) |
-| `ctx.body` | string | Raw request body. `nil` when the request carries no body |
+| `ctx.body` | string | The request body as sent, minus the `csrf_token` field (see below). `nil` when the request carries no body |
 | `ctx.principal` | table | The authenticated caller: `userId`, `username`, `role`, `isAdmin`, `scopeGroupId`, `superUser`. Absent when the request carries no principal |
 | `ctx.json(data)` | function | Set the JSON response body |
 | `ctx.status(code)` | function | Set the HTTP status code (default: 200) |
 
-`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` and `ctx.params` omit `csrf_token` for the same reason, and so do `ctx.path` (the parameter is removed from the URL's query string) and `ctx.body` (removed from an urlencoded body, and its part from a multipart body). Other body types reach the handler unchanged. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
+`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` and `ctx.params` omit `csrf_token` for the same reason, and so do `ctx.path` (the parameter is removed from the URL's query string) and `ctx.body`. In an urlencoded body (or one with no content type) the `csrf_token` pair is removed; in a multipart body the `csrf_token` part is removed, with every other part kept byte for byte. If a multipart body cannot be parsed (no boundary delimiter or close delimiter, or a malformed part header), `ctx.body` is the empty string. Other body types, such as JSON, reach the handler unchanged. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
 
 ### Response Behavior
 

@@ -95,7 +95,7 @@ The `template_*` read tools take an `editing` object naming the carrier being ed
 
 Each tool call runs as an ordinary API request from the signed-in user, through the same authentication, role checks, group scope, plugin permissions and rate limits as the REST API. A guest can read but not write; a user limited to a group sees only that group's subtree. The MCP endpoint itself admits every signed-in role.
 
-Read-only operations stay read-only when they run plugin code. Template and description previews render plugin shortcodes, and during a read-only call (and while a confirmation is being prepared) a plugin may only call its read functions; a shortcode that tries to write fails instead of changing anything.
+Read-only operations stay read-only when they run plugin code. Template previews render plugin shortcodes the account's role can reach, and so do description previews when authentication is off; with authentication on, a description preview runs no plugin shortcode and no `[mrql]` query, as the saved Description would not. During a read-only call (and while a confirmation is being prepared) a plugin may only call its read functions; a shortcode that tries to write fails instead of changing anything.
 
 A few operations are never available over MCP:
 

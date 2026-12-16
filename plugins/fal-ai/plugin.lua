@@ -3418,6 +3418,21 @@ function init()
             local job_id = mah.start_job("Generate: " .. prompt:sub(1, 40), function(jid)
                 mah.job_progress(jid, 10, "Preparing request...")
 
+                -- The job can run well after the page was submitted, and the
+                -- caller may have been moved out of that scope group since.
+                -- mah.db here is bound to the live actor, so a group it can no
+                -- longer see reads as absent: stop before the paid request
+                -- instead of paying and then failing to save.
+                if owner_id then
+                    local owner_group, owner_err = mah.db.get_group(owner_id)
+                    if not owner_group then
+                        mah.job_fail(jid, "Cannot save into group #" .. tostring(owner_id)
+                            .. " any more: " .. tostring(owner_err or "not accessible")
+                            .. ". Nothing was sent to fal.ai.")
+                        return
+                    end
+                end
+
                 local spec = generate_model_by_id(model)
                 local endpoint = spec.endpoint
                 local payload = spec.build({

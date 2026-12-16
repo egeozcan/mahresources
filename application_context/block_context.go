@@ -330,7 +330,7 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 
 	// Validate state against block type
 	bt := block_types.GetBlockType(block.Type)
-	if bt == nil {
+	if bt == nil || !ctx.pluginBlockTypeReachable(bt) {
 		return nil, errors.New("unknown block type: " + block.Type)
 	}
 	if err := bt.ValidateState(state); err != nil {

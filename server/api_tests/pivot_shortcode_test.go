@@ -364,12 +364,12 @@ func TestPivotShortcode_ScopedPrincipalCannotSeeOutside(t *testing.T) {
 	checkPivotScopedPrincipal(t, setupAuthEnv(t))
 }
 
-// The description preview renders through the same executor, as the viewer.
-func TestPivotShortcode_PreviewIsScoped(t *testing.T) {
+// A template slot renders through the same executor, as the viewer.
+func TestPivotShortcode_TemplateIsScoped(t *testing.T) {
 	tc := setupAuthEnv(t)
 	f := buildPivotFixture(t, tc)
 	scoped := scopedUserBearer(t, tc, f.root.ID)
-	out := previewHTML(t, previewDescription(tc, scoped, "group", f.root.ID, `[pivot query="type = note" rows="owner" cols="meta.status" scope="global"]`))
+	out := renderAsTemplate(t, tc, scoped, "group", f.root.ID, `[pivot query="type = note" rows="owner" cols="meta.status" scope="global"]`)
 	if !strings.Contains(out, "Work") || strings.Contains(out, "pv-outside") {
 		t.Errorf("preview as the scoped user: %s", out)
 	}

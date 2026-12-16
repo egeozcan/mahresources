@@ -1,7 +1,10 @@
 package application_context
 
 import (
+	"bytes"
 	"context"
+	"image"
+	stdpng "image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -163,10 +166,13 @@ func TestAuthOffCommandExchangeSeesRootOwnedScheduleRuns(t *testing.T) {
 
 	target := &models.Resource{Name: "target.bin"}
 	require.NoError(t, ctx.db.Create(target).Error)
-	err = ctx.SetCommandResourceThumbnail(context.Background(), access, "sched-run", "out.bin", target.ID)
-	if err != nil {
-		require.NotContains(t, err.Error(), "run not found")
-	}
+	var png bytes.Buffer
+	require.NoError(t, stdpng.Encode(&png, image.NewRGBA(image.Rect(0, 0, 4, 4))))
+	require.NoError(t, os.WriteFile(filepath.Join(settings.root, "plugin_exchange", "worker", "sched-run", "thumb.png"), png.Bytes(), 0o600))
+	require.NoError(t, ctx.SetCommandResourceThumbnail(context.Background(), access, "sched-run", "thumb.png", target.ID))
+	var previews int64
+	require.NoError(t, ctx.db.Model(&models.Preview{}).Where("resource_id = ?", target.ID).Count(&previews).Error)
+	require.Positive(t, previews, "the staged image should be stored as the resource's preview")
 
 	require.NoError(t, ctx.DiscardCommandFile(access, "sched-run", "out.bin"))
 	require.NoError(t, ctx.DiscardCommandRun(access, "sched-run"))

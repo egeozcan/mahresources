@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"mahresources/models"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,6 +49,37 @@ func (f renderAccessFixture) updateBlock(t *testing.T, bearer string, blockID ui
 		"Accept": "application/json", "Content-Type": "application/json", "Authorization": bearer,
 	}, nil, strings.NewReader(`{"content":{}}`))
 	return rr.Code
+}
+
+func (f renderAccessFixture) patchBlockState(t *testing.T, bearer string, blockID uint, state string) int {
+	t.Helper()
+	rr := doReq(f.tc, http.MethodPatch, fmt.Sprintf("/v1/note/block/state?id=%d&noteId=%d", blockID, f.noteID), map[string]string{
+		"Accept": "application/json", "Content-Type": "application/json", "Authorization": bearer,
+	}, nil, strings.NewReader(fmt.Sprintf(`{"state":%s}`, state)))
+	return rr.Code
+}
+
+func (f renderAccessFixture) storedBlockState(t *testing.T, blockID uint) string {
+	t.Helper()
+	var b models.NoteBlock
+	require.NoError(t, f.tc.DB.First(&b, blockID).Error)
+	return string(b.State)
+}
+
+// A scoped writer who cannot reach a plugin must not write the state of its
+// existing block either: the state reaches the closed plugin at render (#161).
+func TestPluginBlockTypes_StateWriteFollowsPluginReach(t *testing.T) {
+	f := buildRenderAccessFixture(t, nil)
+	before := f.storedBlockState(t, f.closedID)
+
+	require.GreaterOrEqual(t, f.patchBlockState(t, f.scoped, f.closedID, `{"injected":"x"}`), 400, "scoped user wrote a closed plugin's block state")
+	require.Equal(t, before, f.storedBlockState(t, f.closedID), "closed block state changed")
+
+	require.Equal(t, http.StatusOK, f.patchBlockState(t, f.scoped, f.openedID, `{"collapsed":true}`))
+	require.JSONEq(t, `{"collapsed":true}`, f.storedBlockState(t, f.openedID))
+
+	require.Equal(t, http.StatusOK, f.patchBlockState(t, f.unscope, f.closedID, `{"ok":true}`))
+	require.JSONEq(t, `{"ok":true}`, f.storedBlockState(t, f.closedID))
 }
 
 // The block-type listing and the create path follow plugin reach, as the batch

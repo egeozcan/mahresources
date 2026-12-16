@@ -1,8 +1,10 @@
 package plugin_system
 
 import (
+	"bufio"
 	"mime"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 )
@@ -149,43 +151,111 @@ func RedactCredentialBody(contentType, body string) string {
 }
 
 // stripCredentialParts removes the parts of a multipart body whose form field
-// name is a credential parameter, keeping every other byte. It splits on the
-// delimiter line ("--" + boundary at the start of a line), so both CRLF and a
-// bare LF line ending are covered.
+// name is a credential parameter, keeping every other byte. It follows the
+// framing and header rules of Go's mime/multipart reader, which is what
+// server/csrf.go reads the token with, so a request that authenticates by a
+// token in a part is redacted whatever way that part is spelled:
+//
+//   - a delimiter is a line of "--" + boundary, then optional spaces or tabs,
+//     then the body's line ending (the first delimiter fixes it as CRLF or LF),
+//     or "--" and the same for the close delimiter. A payload line that only
+//     starts with the boundary is not one;
+//   - a part's headers are read with net/textproto, so folded headers are
+//     unfolded, and the field name is the Content-Disposition name parameter.
+//
+// A body that cannot be framed this way (no delimiter, no close delimiter) or
+// whose part headers do not parse is withheld whole (""), since the structure
+// the middleware saw cannot be reproduced and passing it through could leak.
 func stripCredentialParts(body, boundary string) string {
-	sep := "\n--" + boundary
-	pieces := strings.Split("\n"+body, sep)
-	kept := pieces[:1]
-	for _, piece := range pieces[1:] {
-		if !isCredentialPart(piece) {
-			kept = append(kept, piece)
+	dash := "--" + boundary
+
+	// The first delimiter: a line start (the body start or after a newline).
+	first, nl := -1, ""
+	for pos := 0; pos < len(body); {
+		end := strings.IndexByte(body[pos:], '\n')
+		line := body[pos:]
+		next := len(body)
+		if end >= 0 {
+			line = body[pos : pos+end+1]
+			next = pos + end + 1
 		}
+		if strings.HasPrefix(line, dash) {
+			rest := strings.TrimLeft(line[len(dash):], " \t")
+			if rest == "\r\n" || rest == "\n" {
+				first, nl = pos, rest
+				break
+			}
+			if strings.HasPrefix(rest, "--") {
+				// The close delimiter before any part: nothing to redact.
+				if r := strings.TrimLeft(rest[2:], " \t"); r == "" || r == "\r\n" || r == "\n" {
+					return body
+				}
+			}
+		}
+		pos = next
 	}
-	return strings.TrimPrefix(strings.Join(kept, sep), "\n")
+	if first < 0 {
+		return ""
+	}
+
+	var out strings.Builder
+	out.WriteString(body[:first])
+	start := first // start of the current delimiter line
+	for {
+		// The delimiter line at start, up to and including its line ending.
+		eol := strings.Index(body[start:], nl)
+		partStart := start + eol + len(nl)
+
+		// The next delimiter: nl + dash, then padding and a line ending, or "--".
+		next, closing := -1, false
+		for from := partStart; ; {
+			i := strings.Index(body[from:], nl+dash)
+			if i < 0 {
+				return ""
+			}
+			i += from
+			rest := body[i+len(nl)+len(dash):]
+			trimmed := strings.TrimLeft(rest, " \t")
+			if strings.HasPrefix(trimmed, "--") {
+				if r := strings.TrimLeft(trimmed[2:], " \t"); r == "" || strings.HasPrefix(r, nl) {
+					next, closing = i+len(nl), true
+					break
+				}
+			}
+			if strings.HasPrefix(trimmed, nl) {
+				next = i + len(nl)
+				break
+			}
+			from = i + 1
+		}
+
+		credential, ok := partIsCredential(body[partStart:next])
+		if !ok {
+			return ""
+		}
+		if !credential {
+			out.WriteString(body[start:next])
+		}
+		if closing {
+			out.WriteString(body[next:])
+			return out.String()
+		}
+		start = next
+	}
 }
 
-// isCredentialPart reports whether one multipart piece (what follows a
-// delimiter, up to the next one) is a form field named as a credential. The
-// closing delimiter's piece starts with "--" and is never one.
-func isCredentialPart(piece string) bool {
-	if strings.HasPrefix(piece, "--") {
-		return false
+// partIsCredential reports whether the part whose header block starts text (it
+// runs on through the part's body) is a form field named as a credential, and
+// whether its headers parsed at all.
+func partIsCredential(text string) (credential, ok bool) {
+	hdr, err := textproto.NewReader(bufio.NewReader(strings.NewReader(text))).ReadMIMEHeader()
+	if err != nil {
+		return false, false
 	}
-	headerEnd := strings.Index(piece, "\r\n\r\n")
-	if lf := strings.Index(piece, "\n\n"); headerEnd < 0 || (lf >= 0 && lf < headerEnd) {
-		headerEnd = lf
-	}
-	if headerEnd < 0 {
-		return false
-	}
-	for _, line := range strings.Split(piece[:headerEnd], "\n") {
-		name, value, found := strings.Cut(strings.TrimSpace(line), ":")
-		if !found || !strings.EqualFold(strings.TrimSpace(name), "Content-Disposition") {
-			continue
-		}
-		if _, params, err := mime.ParseMediaType(strings.TrimSpace(value)); err == nil {
-			return credentialParams[strings.ToLower(params["name"])]
+	for _, value := range hdr.Values("Content-Disposition") {
+		if _, params, err := mime.ParseMediaType(value); err == nil && credentialParams[strings.ToLower(params["name"])] {
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }

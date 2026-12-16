@@ -41,12 +41,22 @@ func TestPluginNeverSeesTheCSRFTokenInPathOrBody(t *testing.T) {
 		"Content-Disposition: form-data; name=\"title\"\r\n\r\nkeep-me\r\n" +
 		"--BOUNDARY--\r\n"
 
+	// The field name sits on a folded continuation line. Go's multipart reader,
+	// which the CSRF middleware uses, unfolds it. These tests run with auth off,
+	// so they pin what the plugin receives, not that the request authenticates.
+	foldedBody := "--BOUNDARY\r\n" +
+		"Content-Disposition: form-data;\r\n name=\"csrf_token\"\r\n\r\n" + tok + "\r\n" +
+		"--BOUNDARY\r\n" +
+		"Content-Disposition: form-data; name=\"title\"\r\n\r\nkeep-me\r\n" +
+		"--BOUNDARY--\r\n"
+
 	cases := []struct {
 		name, query, contentType, body, keep string
 		header                               bool
 	}{
 		{name: "query", query: "?a=1&csrf_token=" + tok + "&b=2", contentType: "application/x-www-form-urlencoded", body: "title=keep-me", keep: "a=1&b=2"},
 		{name: "multipart", contentType: "multipart/form-data; boundary=BOUNDARY", body: multipartBody, keep: "keep-me"},
+		{name: "multipart folded header", contentType: "multipart/form-data; boundary=BOUNDARY", body: foldedBody, keep: "keep-me"},
 		{name: "urlencoded with header", contentType: "application/x-www-form-urlencoded", body: "a=1&csrf_token=" + tok + "&title=keep-me", keep: "a=1&title=keep-me", header: true},
 	}
 	for _, c := range cases {

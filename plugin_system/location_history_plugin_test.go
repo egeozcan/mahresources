@@ -27,6 +27,27 @@ type locationQuerier struct {
 	// denyAll answers every read as the deny-all binding of a deleted, disabled
 	// or unreadable account does: nothing is found, and no read fails.
 	denyAll bool
+	// visible, when set, is the only ids the binding can read: a binding scoped
+	// to a subtree that holds just those resources.
+	visible map[uint]bool
+	// actorErr makes the live actor lookup fail, as an unreadable account does.
+	actorErr error
+}
+
+// ProbeResourceExistsUnscoped answers as the adapter does: for a binding that sees
+// everything, and with an error for any other.
+func (q *locationQuerier) ProbeResourceExistsUnscoped(id uint) (bool, error) {
+	if q.actorErr != nil {
+		return false, q.actorErr
+	}
+	if q.denyAll || q.visible != nil {
+		return false, fmt.Errorf("this account cannot see every resource")
+	}
+	if q.failing[id] {
+		return false, fmt.Errorf("database is down")
+	}
+	_, ok := q.files[id]
+	return ok, nil
 }
 
 func (q *locationQuerier) GetResourceData(id uint) (map[string]any, error) {
@@ -36,7 +57,7 @@ func (q *locationQuerier) GetResourceData(id uint) (map[string]any, error) {
 	if q.denyAll {
 		return nil, nil
 	}
-	if _, ok := q.files[id]; !ok {
+	if _, ok := q.files[id]; !ok || (q.visible != nil && !q.visible[id]) {
 		return nil, nil
 	}
 	return map[string]any{"id": float64(id), "name": fmt.Sprintf("export-%d.json", id), "content_type": "application/json"}, nil
@@ -617,6 +638,54 @@ func TestLocationHistorySweepKeepsImportsWhenReadsAreBoundDenyAll(t *testing.T) 
 		if len(f.keys("imp:"+id)) != 1 || len(f.keys("d:"+id+":")) == 0 {
 			t.Errorf("a deny-all sweep forgot import %s: %v", id, f.keys(""))
 		}
+	}
+}
+
+// A binding that sees some resources but not all (the admin was moved into a
+// subtree after the page principal was taken) must not forget what it cannot
+// see, however many resources it can: seeing one does not prove it sees all.
+func TestLocationHistorySweepKeepsImportsOutsideAPartialBinding(t *testing.T) {
+	f := locationPlugin(t, map[uint]string{10: timelineEditsFixture, 11: timelineEditsFixture})
+	f.mustImport(t, 10)
+	f.mustImport(t, 11)
+	f.querier.visible = map[uint]bool{10: true}
+
+	f.page(t, PageContext{Principal: map[string]any{"isAdmin": true, "scopeGroupId": nil}})
+
+	for _, id := range []string{"10", "11"} {
+		if len(f.keys("imp:"+id)) != 1 || len(f.keys("d:"+id+":")) == 0 {
+			t.Errorf("a partially visible sweep forgot import %s: %v", id, f.keys(""))
+		}
+	}
+}
+
+// A failed live actor lookup is "cannot tell", not "deleted".
+func TestLocationHistorySweepKeepsImportsWhenTheActorLookupFails(t *testing.T) {
+	f := locationPlugin(t, map[uint]string{10: timelineEditsFixture})
+	f.mustImport(t, 10)
+	delete(f.querier.files, 10)
+	f.querier.actorErr = fmt.Errorf("could not read the acting user")
+
+	f.page(t, PageContext{Principal: map[string]any{"isAdmin": true, "scopeGroupId": nil}})
+
+	if len(f.keys("imp:10")) != 1 || len(f.keys("d:10:")) == 0 {
+		t.Errorf("a sweep with no live actor forgot the import: %v", f.keys(""))
+	}
+}
+
+// A library with no resources left under an unscoped administrator is swept:
+// every import there is of a deleted resource.
+func TestLocationHistorySweepForgetsEveryImportOfAnEmptyLibrary(t *testing.T) {
+	f := locationPlugin(t, map[uint]string{10: timelineEditsFixture, 11: timelineEditsFixture})
+	f.mustImport(t, 10)
+	f.mustImport(t, 11)
+	delete(f.querier.files, 10)
+	delete(f.querier.files, 11)
+
+	f.page(t, PageContext{Principal: map[string]any{"isAdmin": true, "scopeGroupId": nil}})
+
+	if keys := f.keys(""); len(keys) != 1 || keys[0] != "sweep:last" {
+		t.Errorf("an empty library's imports survived the sweep: %v", keys)
 	}
 }
 

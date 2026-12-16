@@ -105,12 +105,13 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 		ctx.Public["_reqCtxWithCache"] = reqCtx
 	}
 
-	// A group-confined principal must never cause plugin Lua to run: it executes
-	// against the unscoped DB handle. Leaving the renderer nil makes [plugin:*]
-	// render the same "unavailable" comment the share server already produces.
-	// That covers the confined *viewer*; a confined *author* of untrusted text
-	// (UntrustedSource, set below) is covered in shortcodes.processWithDepth,
-	// which runs no plugin and no query for such text whoever views it (#106).
+	// Two separate rules decide whether a [plugin:*] shortcode runs. The viewer's
+	// reach: a plugin the viewer's role cannot reach (auth.PluginAccessFor)
+	// renders the same "unavailable" comment the share server produces. The
+	// source's trust: text an account wrote (UntrustedSource, set below under
+	// -auth) runs no plugin and no query for any viewer, which
+	// shortcodes.processWithDepth enforces (#106). Templates are trusted and
+	// follow only the viewer's reach.
 	var pluginRenderer shortcodes.PluginRenderer
 	var actionPM *plugin_system.PluginManager
 	access := pluginAccessFromContext(ctx, reqCtx)

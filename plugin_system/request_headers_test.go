@@ -159,3 +159,54 @@ func TestRawPathAndBodyWithholdTheCSRFToken(t *testing.T) {
 		t.Errorf("a JSON body was rewritten: %q", got)
 	}
 }
+
+// A multipart header may be folded (RFC 5322 continuation line). Go's
+// multipart reader, which server/csrf.go uses, unfolds it, so the request
+// authenticates with the token in a part whose field name sits on the
+// continuation line (#118 review R118-1).
+func TestFoldedMultipartHeaderStillWithholdsTheCSRFToken(t *testing.T) {
+	const ct = "multipart/form-data; boundary=B"
+	for _, nl := range []string{"\r\n", "\n"} {
+		body := "--B" + nl +
+			"Content-Disposition: form-data;" + nl + " name=\"csrf_token\"" + nl + nl + "SECRETTOK" + nl +
+			"--B" + nl +
+			"Content-Disposition: form-data; name=\"title\"" + nl + nl + "keep" + nl +
+			"--B--" + nl
+		want := "--B" + nl + "Content-Disposition: form-data; name=\"title\"" + nl + nl + "keep" + nl + "--B--" + nl
+		if got := RedactCredentialBody(ct, body); got != want {
+			t.Errorf("folded header, nl=%q: got %q want %q", nl, got, want)
+		}
+	}
+}
+
+// A line that merely starts with the boundary is payload, not a delimiter, and
+// a plugin must see it byte for byte (R118-2).
+func TestMultipartBoundaryPrefixInsideAPartIsPreserved(t *testing.T) {
+	const ct = "multipart/form-data; boundary=BOUNDARY"
+	payload := "line one\r\n--BOUNDARYx\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nnot a header\r\n--BOUNDARY-- trailing\r\nend"
+	body := "--BOUNDARY\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nTOK\r\n" +
+		"--BOUNDARY\r\nContent-Disposition: form-data; name=\"notes\"\r\n\r\n" + payload + "\r\n" +
+		"--BOUNDARY \t\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nv\r\n" +
+		"--BOUNDARY--\r\nepilogue"
+	want := "--BOUNDARY\r\nContent-Disposition: form-data; name=\"notes\"\r\n\r\n" + payload + "\r\n" +
+		"--BOUNDARY \t\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nv\r\n" +
+		"--BOUNDARY--\r\nepilogue"
+	if got := RedactCredentialBody(ct, body); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// A multipart body that cannot be parsed the way the CSRF middleware parses it
+// is withheld whole rather than passed through.
+func TestUnparseableMultipartBodyIsWithheld(t *testing.T) {
+	const ct = "multipart/form-data; boundary=B"
+	for name, body := range map[string]string{
+		"no close delimiter": "--B\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nTOK\r\n",
+		"bad header line":    "--B\r\nnot a header\r\n\r\nx\r\n--B--\r\n",
+		"no delimiter":       "csrf_token=TOK",
+	} {
+		if got := RedactCredentialBody(ct, body); got != "" {
+			t.Errorf("%s: body not withheld: %q", name, got)
+		}
+	}
+}
