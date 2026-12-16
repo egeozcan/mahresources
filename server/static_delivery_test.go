@@ -300,7 +300,7 @@ func TestStaticWrappersKeepTheReadFromFastPath(t *testing.T) {
 
 type statFailFS struct{ closed *bool }
 
-func (s statFailFS) Open(string) (http.File, error) { return statFailFile{s.closed}, nil }
+func (s statFailFS) Open(string) (http.File, error) { return statFailFile(s), nil }
 
 type statFailFile struct{ closed *bool }
 
