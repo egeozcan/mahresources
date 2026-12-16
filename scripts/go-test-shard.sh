@@ -50,23 +50,33 @@ jobs=${GO_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if ! go test -tags "$GO_TEST_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/list"; then
+# -json=false: a GOFLAGS=-json in the environment would turn both listings into
+# JSON events, which the awk below reads as no tests at all.
+if ! go test -json=false -tags "$GO_TEST_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/list"; then
 	cat "$work/list"
 	exit 1
 fi
+# An empty shard is valid, an empty listing never: it means the output was not
+# what the parser below expects, and the shard would pass having run nothing.
+if ! grep -Eq '^(Test|Example|Fuzz)' "$work/list" || ! grep -Eq '^ok[[:space:]]' "$work/list"; then
+	cat "$work/list"
+	echo "shard $index/$total: go test -list printed no tests or no ok package lines" >&2
+	exit 1
+fi
 : > "$work/base"
-if [[ -n ${GO_TEST_BASE_TAGS+x} ]] && ! go test -tags "$GO_TEST_BASE_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/base"; then
+if [[ -n ${GO_TEST_BASE_TAGS+x} ]] && ! go test -json=false -tags "$GO_TEST_BASE_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/base"; then
 	cat "$work/base"
 	exit 1
 fi
 
 # One line per package this shard has tests in: "<count>\t<package>\t<regex>".
 # The base listing (empty without GO_TEST_BASE_TAGS) is read first, and each of
-# its tests is skipped in the main listing.
+# its tests is skipped in the main listing. FILENAME is compared with ARGV[1]
+# rather than a -v assignment, which awk would unescape (a backslash in TMPDIR).
 awk -v shard="$index" -v total="$total" '
 	/^(Test|Example|Fuzz)/ { names[n++] = $1; next }
 	/^ok[ \t]/ {
-		if (FILENAME == base) {
+		if (FILENAME == ARGV[1]) {
 			for (i = 0; i < n; i++) { known[$2 "\t" names[i]] = 1 }
 			n = 0
 			next
@@ -79,7 +89,7 @@ awk -v shard="$index" -v total="$total" '
 		if (count) printf "%d\t%s\t^(%s)$\n", count, $2, re
 		n = 0
 	}
-' base="$work/base" "$work/base" "$work/list" | sort -t "$(printf '\t')" -k1,1nr > "$work/plan"
+' "$work/base" "$work/list" | sort -t "$(printf '\t')" -k1,1nr > "$work/plan"
 
 echo "shard $index/$total: $(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$work/plan") tests in $(wc -l < "$work/plan" | tr -d ' ') packages, $jobs at a time"
 
@@ -95,7 +105,7 @@ split -l 1 -a 4 "$work/plan" "$work/pkg."
 # shellcheck disable=SC2016 # expanded by the inner sh, not here
 if ! printf '%s\0' "$work"/pkg.* | xargs -0 -P "$jobs" -n 1 sh -c '
 	IFS="$(printf "\t")" read -r _ pkg re < "$1"
-	go test -tags "$GO_TEST_TAGS" -count=1 -timeout "$GO_TEST_TIMEOUT" -run "$re" "$pkg" > "$1.out" 2>&1
+	go test -json=false -tags "$GO_TEST_TAGS" -count=1 -timeout "$GO_TEST_TIMEOUT" -run "$re" "$pkg" > "$1.out" 2>&1
 	status=$?
 	cat "$1.out"
 	exit "$status"

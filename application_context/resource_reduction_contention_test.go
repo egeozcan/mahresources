@@ -1,9 +1,12 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -188,4 +191,56 @@ func TestOverwritingAPlanIsNotRefusedByACommitBeforeItsWrite(t *testing.T) {
 	plan, err := ctx.PlanForTest(reduction.ID)
 	require.NoError(t, err)
 	require.Len(t, plan.Clusters, 1)
+}
+
+// TestOverwritingAPlanRetriesATransientLockAtEachWrite pins the two retries around
+// OverwritePlanForTest's writes, which the ordering test above does not: one lock
+// error at a member's insertion (inside the per-Cluster transaction, after its
+// Cluster row) and one at the publication. Each must be retried, so the overwrite
+// lands exactly one complete Cluster and bumps the version exactly once; with a
+// single attempt either error fails the overwrite.
+func TestOverwritingAPlanRetriesATransientLockAtEachWrite(t *testing.T) {
+	ctx := newReductionWALContext(t)
+	for _, name := range []string{"winner", "loser"} {
+		require.NoError(t, ctx.db.Create(&models.Resource{Name: name}).Error)
+	}
+	reduction := &models.ResourceReduction{Name: "transient locks", Status: models.ReductionStatusReady, PlanSchema: 1}
+	require.NoError(t, ctx.db.Create(reduction).Error)
+	initial := loadReductionRow(t, ctx.db, reduction.ID)
+
+	var memberFaults, publicationFaults atomic.Int32
+	failOnce := func(counter *atomic.Int32, tx *gorm.DB) {
+		if counter.Add(1) == 1 {
+			_ = tx.AddError(errors.New("database is locked"))
+		}
+	}
+	memberFault := func(tx *gorm.DB) {
+		if tx.Statement.Table == "reduction_members" && memberFaults.Load() == 0 {
+			failOnce(&memberFaults, tx)
+		}
+	}
+	publicationFault := func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "SET plan_generation") && publicationFaults.Load() == 0 {
+			failOnce(&publicationFaults, tx)
+		}
+	}
+	require.NoError(t, ctx.db.Callback().Create().Before("gorm:create").Register("test:fail_member_insert_once", memberFault))
+	require.NoError(t, ctx.db.Callback().Raw().Before("gorm:raw").Register("test:fail_publication_once", publicationFault))
+	t.Cleanup(func() {
+		_ = ctx.db.Callback().Create().Remove("test:fail_member_insert_once")
+		_ = ctx.db.Callback().Raw().Remove("test:fail_publication_once")
+	})
+
+	require.NoError(t, ctx.OverwritePlanForTest(reduction.ID, initial.Version, models.ResourceReductionPlan{Clusters: []*models.ReductionCluster{{
+		ID: "c1", Tier: "identical", WinnerID: 1, State: models.ReductionClusterOpen,
+		Members: []*models.ReductionMember{{ResourceID: 1, InExtent: true}, {ResourceID: 2, InExtent: true}},
+	}}}))
+	assert.Equal(t, int32(1), memberFaults.Load(), "the member-insertion fault fires once")
+	assert.Equal(t, int32(1), publicationFaults.Load(), "the publication fault fires once")
+
+	plan, err := ctx.PlanForTest(reduction.ID)
+	require.NoError(t, err)
+	require.Len(t, plan.Clusters, 1)
+	require.Len(t, plan.Clusters[0].Members, 2)
+	assert.Equal(t, initial.Version+1, loadReductionRow(t, ctx.db, reduction.ID).Version)
 }

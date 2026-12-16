@@ -41,7 +41,7 @@ help:
 		'  test               Run the fast local checks (Go tests + frontend unit tests)' \
 		'  test-go            Run Go tests with BUILD_TAGS' \
 		'  test-go-sharded    Run Go tests as GO_TEST_SHARDS concurrent shards (faster on many cores)' \
-		'  test-go-postgres   Run the postgres-tagged Go tests (needs Docker)' \
+		'  test-go-postgres   Run the postgres-tagged Go tests with the CI tag sets (needs Docker)' \
 		'  test-ui            Run frontend unit tests' \
 		'  test-e2e           Run browser e2e tests against an ephemeral server' \
 		'  test-cli-e2e       Run CLI e2e tests against an ephemeral server' \
@@ -192,9 +192,11 @@ test-go-sharded:
 	exit $$status
 
 # Only the tests the postgres tag adds (the SQLite ones are test-go's), against
-# a testcontainers Postgres per package. The CI postgres job runs the same set.
+# a testcontainers Postgres per package. The CI postgres job runs the same set,
+# so this uses CI's tag sets (DEFAULT_BUILD_TAGS, plus postgres) and ignores
+# BUILD_TAGS: an override would break the base subtraction or the tag list.
 test-go-postgres:
-	GO_TEST_TIMEOUT='$(GO_TEST_TIMEOUT)' GO_TEST_TAGS='$(BUILD_TAGS) postgres' GO_TEST_BASE_TAGS='$(BUILD_TAGS)' scripts/go-test-shard.sh 1 1
+	GO_TEST_TIMEOUT='$(GO_TEST_TIMEOUT)' GO_TEST_TAGS='$(DEFAULT_BUILD_TAGS) postgres' GO_TEST_BASE_TAGS='$(DEFAULT_BUILD_TAGS)' scripts/go-test-shard.sh 1 1
 
 test-ui:
 	npm run test:unit
