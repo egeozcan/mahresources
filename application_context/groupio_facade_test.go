@@ -871,6 +871,108 @@ func TestImport_RelationEdgesNeedTheEditorRole(t *testing.T) {
 	}
 }
 
+// An imported edge keeps its relation type's category constraints, as
+// AddRelation does: an archive whose relation type is mapped onto an existing
+// type that requires other categories does not get edges the UI would refuse.
+// A side the type leaves unconstrained imports as the archive held it.
+func TestImport_RelationEdgesKeepTheirTypesCategoryConstraints(t *testing.T) {
+	src := createFacadeContext(t, "relation_cats_src")
+	catA := &models.Category{Name: "RelCatA"}
+	mustCreateFacade(t, src, catA)
+	rel := &models.GroupRelationType{Name: "CatRel", FromCategoryId: &catA.ID, ToCategoryId: &catA.ID}
+	mustCreateFacade(t, src, rel)
+	root := &models.Group{Name: "relcat-root", CategoryId: &catA.ID}
+	mustCreateFacade(t, src, root)
+	a := &models.Group{Name: "relcat-a", OwnerId: &root.ID, CategoryId: &catA.ID}
+	b := &models.Group{Name: "relcat-b", OwnerId: &root.ID, CategoryId: &catA.ID}
+	outside := &models.Group{Name: "relcat-outside", CategoryId: &catA.ID}
+	for _, g := range []*models.Group{a, b, outside} {
+		mustCreateFacade(t, src, g)
+	}
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &b.ID, RelationTypeId: &rel.ID, Name: "edge"})
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &outside.ID, RelationTypeId: &rel.ID, Name: "dangling"})
+	var buf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, GroupRelations: true},
+		SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true, GroupRelationTypes: true},
+	}, &buf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		mapOnto   string // "" keeps the archive's own type; else the dst type to map it onto
+		wantEdges int64
+	}{
+		{"own_type", "", 2},
+		{"mapped_onto_other_categories", "other", 0},
+		{"mapped_onto_unconstrained", "free", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := createFacadeContext(t, "relation_cats_dst_"+tc.name)
+			dstCatA := &models.Category{Name: "RelCatA"}
+			catB := &models.Category{Name: "RelCatB"}
+			mustCreateFacade(t, dst, dstCatA)
+			mustCreateFacade(t, dst, catB)
+			other := &models.GroupRelationType{Name: "OtherRel", FromCategoryId: &catB.ID, ToCategoryId: &catB.ID}
+			free := &models.GroupRelationType{Name: "FreeRel"}
+			mustCreateFacade(t, dst, other)
+			mustCreateFacade(t, dst, free)
+			target := &models.Group{Name: "relcat-target", CategoryId: &dstCatA.ID}
+			mustCreateFacade(t, dst, target)
+
+			jobID := "relation-cats-" + tc.name
+			tarPath := filepath.Join("_imports", jobID+".tar")
+			if err := dst.fs.MkdirAll("_imports", 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := afero.WriteFile(dst.fs, tarPath, buf.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := dst.ParseImport(context.Background(), jobID, tarPath)
+			if err != nil {
+				t.Fatalf("ParseImport: %v", err)
+			}
+			decisions := facadeDecisions(plan)
+			if tc.mapOnto != "" {
+				dest := map[string]*models.GroupRelationType{"other": other, "free": free}[tc.mapOnto]
+				if len(plan.Mappings.GroupRelationTypes) != 1 {
+					t.Fatalf("setup: want 1 relation type mapping, got %+v", plan.Mappings.GroupRelationTypes)
+				}
+				key := plan.Mappings.GroupRelationTypes[0].DecisionKey
+				decisions.MappingActions[key] = MappingAction{Include: true, Action: "map", DestinationID: &dest.ID}
+			}
+			for _, dr := range plan.DanglingRefs {
+				if dr.Kind == "group_relation" {
+					decisions.DanglingActions[dr.ID] = DanglingAction{Action: "map", DestinationID: &target.ID}
+				}
+			}
+			result, err := dst.ApplyImport(context.Background(), jobID, importPlanPathFor(jobID), decisions, facadeSink{})
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedGroups != 3 {
+				t.Errorf("created %d groups, want 3: the rest of the archive imports", result.CreatedGroups)
+			}
+			var edges int64
+			dst.db.Model(&models.GroupRelation{}).Count(&edges)
+			if edges != tc.wantEdges {
+				t.Errorf("imported %d edges, want %d", edges, tc.wantEdges)
+			}
+			warned := 0
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "requires its") {
+					warned++
+				}
+			}
+			if wantWarned := 2 - int(tc.wantEdges); warned != wantWarned {
+				t.Errorf("%d warnings name a category mismatch, want %d; warnings = %v", warned, wantWarned, result.Warnings)
+			}
+		})
+	}
+}
+
 // A SectionConfig is payload even when the section config resolver reads it as
 // the defaults: a config that does not unmarshal, unknown keys, or restated
 // defaults all resolve to the defaults, but the raw column is what the edit

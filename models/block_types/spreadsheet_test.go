@@ -285,12 +285,12 @@ func TestSpreadsheetValidateContent_SizeCap(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "1 MiB")
 	})
-	t.Run("a number group export would write longer counts at its longer length", func(t *testing.T) {
+	t.Run("a number a float64 client would write longer counts at its longer length", func(t *testing.T) {
 		meta := `,"meta":{"n":1e10}`
 		c := padded(t, spreadsheetMaxBytes-len(meta), "x")
 		c = c[:len(c)-1] + meta + "}"
 		require.Len(t, c, spreadsheetMaxBytes)
-		// Export decodes it as a float64 and writes 10000000000, seven bytes over (issue #194)
+		// A float64 client (the browser editor) writes it back as 10000000000, seven bytes over
 		err := bt.ValidateContent(json.RawMessage(c))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "1 MiB")

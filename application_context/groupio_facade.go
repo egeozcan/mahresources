@@ -60,8 +60,8 @@ func (g groupioScope) VisibleGroupIDs(ids []uint) map[uint]bool {
 // groupioCarriers adapts MahresourcesContext to groupio.CarrierAuthority. It
 // asks this context's principal. An apply Job's executor binds its actor's
 // stored account when its run starts (importRunBinding), whether it was
-// dispatched or admitted at submission, so it is answered with that actor's
-// role at apply time.
+// dispatched or admitted at submission, so it is answered with the role that
+// actor had when the run started.
 type groupioCarriers struct{ ctx *MahresourcesContext }
 
 func (g groupioCarriers) AuthorTemplateCarrier(carrierType string) error {

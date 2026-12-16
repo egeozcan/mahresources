@@ -67,10 +67,13 @@ func (SpreadsheetBlockType) Type() string {
 // raw bytes is not enough: a client that escaped them sends the six-byte
 // \u003c text, and only decoding the string turns it back into one byte.
 //
-// Group export decodes content through float64 (issue #194), which can write a
-// number longer than it was sent (1e10 becomes 10000000000), so the size is
-// the larger of the two encodings: content that passes here also passes when
-// an archive of it is imported.
+// The size is the larger of two encodings: numbers kept as sent, and numbers
+// decoded through float64, which can write one longer than it was sent (1e10
+// becomes 10000000000). Group export and import keep block numbers exactly
+// (issue #194), so an archive carries the first. The second is what a client
+// holding numbers as float64 writes back (JSON.stringify in the browser
+// editor does), so content that passes here still passes after that client
+// loads and saves it.
 func compactSizeNoHTMLEscape(content []byte) (int, error) {
 	exact, err := encodedSize(content, true)
 	if err != nil {

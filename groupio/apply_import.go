@@ -2206,6 +2206,11 @@ func (s *applyState) applyM2MLinks() error {
 			if s.relationEdgeRefused(rel.TypeName, gp.Name, toGroup.Name) {
 				continue
 			}
+			if refused, err := s.relationEdgeMismatched(destID, toID, grtID); err != nil {
+				return fmt.Errorf("group %s relation to %s: %w", exportID, rel.ToRef, err)
+			} else if refused {
+				continue
+			}
 			gr := models.GroupRelation{
 				FromGroupId:    &destID,
 				ToGroupId:      &toID,
@@ -2399,6 +2404,11 @@ func (s *applyState) applyDanglingDecisions() error {
 			if s.relationEdgeRefused(dr.RelationTypeName, dr.FromName, fmt.Sprintf("#%d", destID)) {
 				continue
 			}
+			if refused, err := s.relationEdgeMismatched(fromID, destID, grtID); err != nil {
+				return fmt.Errorf("dangling %s group_relation %d->%d: %w", dr.ID, fromID, destID, err)
+			} else if refused {
+				continue
+			}
 			gr := models.GroupRelation{
 				FromGroupId:    &fromID,
 				ToGroupId:      &destID,
@@ -2428,6 +2438,55 @@ func (s *applyState) relationEdgeRefused(typeName, fromName, toName string) bool
 		"skipped the %q relation from group %q to group %s: your role may not create relations",
 		typeName, fromName, quoteGroupName(toName)))
 	return true
+}
+
+// relationEdgeMismatched reports whether the edge from -> to breaks its
+// relation type's category constraints, as AddRelation would refuse it (#171).
+// A type mapped onto an existing one can require other categories than the
+// archive's groups have. A side the type leaves unconstrained imports as the
+// archive held it. A refused edge is skipped with a warning.
+func (s *applyState) relationEdgeMismatched(from, to, grtID uint) (bool, error) {
+	var relationType models.GroupRelationType
+	if err := s.ctx.db.Select("id", "name", "from_category_id", "to_category_id").
+		First(&relationType, grtID).Error; err != nil {
+		return false, err
+	}
+	if relationType.FromCategoryId == nil && relationType.ToCategoryId == nil {
+		return false, nil
+	}
+	var fromGroup, toGroup models.Group
+	if err := s.ctx.db.Select("id", "name", "category_id").First(&fromGroup, from).Error; err != nil {
+		return false, err
+	}
+	if err := s.ctx.db.Select("id", "name", "category_id").First(&toGroup, to).Error; err != nil {
+		return false, err
+	}
+	var problems []string
+	for _, side := range []struct {
+		label    string
+		group    models.Group
+		required *uint
+	}{
+		{"From", fromGroup, relationType.FromCategoryId},
+		{"To", toGroup, relationType.ToCategoryId},
+	} {
+		if side.required == nil || (side.group.CategoryId != nil && *side.group.CategoryId == *side.required) {
+			continue
+		}
+		var category models.Category
+		name := fmt.Sprintf("#%d", *side.required)
+		if err := s.ctx.db.Select("id", "name").First(&category, *side.required).Error; err == nil {
+			name = fmt.Sprintf("%q", category.Name)
+		}
+		problems = append(problems, fmt.Sprintf("it requires its %s group to be in category %s", side.label, name))
+	}
+	if len(problems) == 0 {
+		return false, nil
+	}
+	s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+		"skipped the %q relation from group %q to group %q: %s",
+		relationType.Name, fromGroup.Name, toGroup.Name, strings.Join(problems, " and ")))
+	return true, nil
 }
 
 // quoteGroupName quotes a group's name; a "#id" stands for a group the archive
