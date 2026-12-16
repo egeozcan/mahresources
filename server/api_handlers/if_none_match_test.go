@@ -1,0 +1,32 @@
+package api_handlers
+
+import "testing"
+
+func TestIfNoneMatchHits(t *testing.T) {
+	const e = `"v2-h-1-1-3"`
+	cases := []struct {
+		name   string
+		values []string
+		want   bool
+	}{
+		{"star alone", []string{"*"}, true},
+		{"star padded", []string{" * "}, true},
+		{"exact", []string{e}, true},
+		{"list match", []string{`"x", ` + e}, true},
+		{"weak list no space", []string{`W/"a",W/` + e}, true},
+		{"two lines match", []string{`"x"`, e}, true},
+		{"no delimiter after tag", []string{`"a"x`}, false},
+		{"no delimiter before match", []string{`"a"x, ` + e}, false},
+		{"tag then junk", []string{e + `x`}, false},
+		{"star line plus tag line", []string{"*", `"x"`}, false},
+		{"star in list", []string{`"x", *`}, false},
+		{"unterminated", []string{`"v2-h`}, false},
+		{"empty", nil, false},
+		{"opaque comma", []string{`"a,` + e}, false},
+	}
+	for _, c := range cases {
+		if got := ifNoneMatchHits(c.values, e); got != c.want {
+			t.Errorf("%s: ifNoneMatchHits(%q) = %v, want %v", c.name, c.values, got, c.want)
+		}
+	}
+}

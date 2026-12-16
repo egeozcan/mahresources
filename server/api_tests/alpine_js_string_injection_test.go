@@ -395,3 +395,59 @@ func TestAutocompleterKeepsPaddedMinAndMax(t *testing.T) {
 		}
 	}
 }
+
+// R6-10: with no id (or one the context provider dropped as invalid) the static
+// markup and the Alpine bindings must still agree on one id, so aria-describedby
+// points at the rendered error element.
+func TestAutocompleterWithoutIdKeepsStaticAndBoundIdsInStep(t *testing.T) {
+	tc := SetupTestEnv(t)
+	for name, path := range map[string]string{
+		"missing id":  "/partials/autocompleter?profile=single&elName=e",
+		"dropped id":  "/partials/autocompleter?profile=single&elName=e&id=" + url.QueryEscape("a b"),
+		"missing+min": "/partials/autocompleter?profile=single&elName=e&min=1",
+	} {
+		rr := doReq(tc, http.MethodGet, path, nil, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", name, rr.Code)
+		}
+		body := rr.Body.String()
+		errorID, inputID := "", ""
+		z := html.NewTokenizer(strings.NewReader(body))
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+				continue
+			}
+			tok := z.Token()
+			attrs := map[string]string{}
+			for _, a := range tok.Attr {
+				attrs[a.Key] = a.Val
+			}
+			if attrs["role"] == "alert" && strings.HasSuffix(attrs["id"], "-error") {
+				errorID = attrs["id"]
+			}
+			if attrs["role"] == "combobox" {
+				inputID = attrs["id"]
+			}
+		}
+		if errorID == "" || errorID == "-error" || inputID == "" {
+			t.Errorf("%s: error id %q, input id %q: want one non-empty fallback id", name, errorID, inputID)
+			continue
+		}
+		if errorID != inputID+"-error" {
+			t.Errorf("%s: error element id %q does not extend the input id %q", name, errorID, inputID)
+		}
+		found := false
+		for _, e := range alpineExpressions(t, body) {
+			if !strings.HasPrefix(e, ":aria-describedby=") {
+				continue
+			}
+			found = true
+			if !strings.Contains(e, jsonLit(t, inputID)+" + '-error'") {
+				t.Errorf("%s: bound aria-describedby %q does not name %q", name, e, errorID)
+			}
+		}
+		if !found {
+			t.Errorf("%s: no bound aria-describedby", name)
+		}
+	}
+}

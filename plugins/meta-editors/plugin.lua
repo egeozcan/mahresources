@@ -72,7 +72,12 @@ local function num_attr(str, default)
     local hex = rest:match("^0[xX](%x+)$")
     if hex then
         hex = hex:gsub("^0+", "") -- leading zeroes carry no magnitude
-        if #hex > 13 then return default end -- beyond 2^52: not exactly representable
+        -- Exact integers reach 2^53 (0x20000000000000, 14 digits). Longer
+        -- strings are rejected before conversion so tonumber never sees a
+        -- value that could wrap or round; at 14 digits the digit text is
+        -- compared (a float would round 2^53+1 down to 2^53 and pass).
+        if #hex > 14 then return default end
+        if #hex == 14 and hex:lower() > "20000000000000" then return default end
         local h = hex == "" and 0 or tonumber(hex, 16)
         if h == nil then return default end
         if sign == "-" then h = -h end

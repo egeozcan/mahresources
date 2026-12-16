@@ -20,10 +20,11 @@ var partialContextKeys = []string{
 	"standalone", "min", "max", "placeholder", "categoryDecoration",
 }
 
-// The template places these keys inside JS strings in Alpine expressions
-// (issue #163), where HTML autoescape does not protect them. The template
-// escapes them for that context (|escapejs) and for HTML attributes
-// (autoescape), so any value is already safe where it lands. The checks below
+// The template places these keys in Alpine expressions (issue #163), where
+// HTML autoescape does not protect them. The template passes them through the
+// unquoted |json filter, which emits a JavaScript string literal, and HTML
+// attribute autoescape covers the attribute, so any value is already safe
+// where it lands. The checks below
 // are defence in depth, limited to what the values must be as data: entity,
 // usage, min and max are identifiers and integers; id is an HTML id, which is
 // non-empty and holds no ASCII whitespace; elName is a form field name, which

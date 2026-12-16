@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE, exceedsDepth } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -112,10 +112,25 @@ describe('mergeSectionConfig', () => {
     expect(config.tags).toBe(false);
   });
 
-  it('merges a partial section over the current one', () => {
-    const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true } };
-    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), sectionConfigDefaults('group'));
-    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true });
+  it('replaces a supplied section by the defaults plus the supplied keys, not the current values (R6-2)', () => {
+    const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true, ownGroups: false }, tags: true };
+    const changed = mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), sectionConfigDefaults('group'));
+    expect(changed).toBe(true);
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
+    expect(config.tags).toBe(true);
+  });
+
+  it('keeps sections omitted at the top level, and reports no change when the replacement equals the current section (R6-2)', () => {
+    const d = sectionConfigDefaults('group');
+    const config: Record<string, any> = { ...d, relations: { state: 'off', forwardRelations: false, reverseRelations: true } };
+    expect(mergeSectionConfig(config, { tags: false }, d)).toBe(true);
+    expect(config.relations.forwardRelations).toBe(false);
+    expect(mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"default"}}'), d)).toBe(false);
+  });
+
+  it('form init gives the same result for a partial section as the replacement rule (R6-2)', () => {
+    const { config } = sectionConfigForm('{"ownEntities":{"state":"open"}}', 'group');
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
   });
 
   it('does not treat an inherited property as a section', () => {
@@ -302,5 +317,39 @@ describe('mergeSectionConfig reports whether it changed anything (R5-3)', () => 
     const raw = '['.repeat(5000) + '1' + ']'.repeat(5000);
     const config: Record<string, any> = { future: JSON.parse(raw) };
     expect(mergeSectionConfig(config, { future: JSON.parse(raw) }, {})).toBe(false);
+  });
+});
+
+describe('serialized: nesting past the server limit (R6-5)', () => {
+  function deep(levels: number): any {
+    // The result has `levels` levels of objects and arrays (a scalar inside is not one).
+    let v: any = 1;
+    for (let i = 1; i <= levels; i++) v = i % 2 ? { k: v } : [v];
+    return v;
+  }
+
+  it('exceedsDepth counts the value as depth 1, objects and arrays', () => {
+    expect(exceedsDepth(deep(64), 64)).toBe(false);
+    expect(exceedsDepth(deep(65), 64)).toBe(true);
+    expect(exceedsDepth({ a: [1, { b: 2 }] }, 3)).toBe(false);
+    expect(exceedsDepth({ a: [1, { b: 2 }] }, 2)).toBe(true);
+  });
+
+  it('an edited layout of depth 65 is unsendable with a message about nesting, depth 64 is fine', () => {
+    const f = sectionConfigForm('{}', 'group');
+    f.dirty = true;
+    f.config.future = deep(63); // the top-level config is level 1, so this reaches level 64
+    expect(JSON.parse(f.serialized()).future).toBeDefined();
+    expect(f.serializeError()).toBe('');
+    f.config.future = deep(64); // level 65 overall
+    expect(f.serialized()).toBe(UNSERIALIZABLE);
+    expect(f.serializeError()).toMatch(/nested too deeply/);
+  });
+
+  it('an untouched deep stored layout stays quiet', () => {
+    const f = sectionConfigForm('{}', 'group');
+    f.config.future = deep(80);
+    expect(f.serialized()).toBe('');
+    expect(f.serializeError()).toBe('');
   });
 });

@@ -186,7 +186,12 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 		{"-0x0000000000000000002", -2},
 		{"0x0000", 0},
 		{"0x0001ffffffffffff", 0x1ffffffffffff},
-		{"0x20000000000000", 1},
+		{"0x10000000000000", 4503599627370496}, // 2^52
+		{"0x1fffffffffffff", 9007199254740991}, // 2^53 - 1
+		{"0x20000000000000", 9007199254740992}, // 2^53
+		{"0x20000000000001", 1},                // above 2^53
+		{"0xffffffffffffff", 1},                // 14 digits, far above
+		{"0x100000000000000", 1},               // 15 digits
 		{"-0x2", -2},
 		{"+0x2", 2},
 		{"0x", 1},

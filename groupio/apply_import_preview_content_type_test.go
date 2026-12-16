@@ -109,3 +109,34 @@ func TestApplyImport_DropsNonRasterPreviews(t *testing.T) {
 		})
 	}
 }
+
+// A rejected entry and an accepted entry may share a preview_export_id. The
+// shared bytes belong to the accepted entry, so rejecting the other must not
+// free them; bytes referenced by no retained entry are still reclaimed.
+func TestDropNonRasterPreviews_SharedExportIDKeepsBytes(t *testing.T) {
+	s := &applyState{
+		result: &ImportApplyResult{},
+		previewData: map[string][]byte{
+			"shared": []byte("JPEG"),
+			"orphan": []byte("<script>"),
+		},
+	}
+	rp := &archive.ResourcePayload{Name: "r", Previews: []archive.PreviewPayload{
+		{PreviewExportID: "shared", ContentType: "text/html", Width: 1, Height: 1},
+		{PreviewExportID: "shared", ContentType: "image/jpeg", Width: 2, Height: 2},
+		{PreviewExportID: "orphan", ContentType: "image/svg+xml", Width: 3, Height: 3},
+	}}
+	s.dropNonRasterPreviews("r1", rp)
+	if len(rp.Previews) != 1 || rp.Previews[0].Width != 2 {
+		t.Fatalf("retained previews = %+v", rp.Previews)
+	}
+	if string(s.previewData["shared"]) != "JPEG" {
+		t.Fatalf("shared bytes freed while an accepted entry references them")
+	}
+	if _, ok := s.previewData["orphan"]; ok {
+		t.Fatalf("unreferenced rejected bytes were not reclaimed")
+	}
+	if len(s.result.Warnings) != 2 {
+		t.Fatalf("warnings = %v", s.result.Warnings)
+	}
+}

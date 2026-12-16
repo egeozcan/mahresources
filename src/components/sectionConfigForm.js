@@ -49,14 +49,23 @@ export function sectionConfigForm(initialJson, type) {
         // saved as "keep the stored layout". serializeError and blockSubmit stop the
         // submit on the client first. Both are pure reads of this.config.
         serialized() {
+            return this.unsendable() === '' ? (this.dirty ? stringifyConfig(this.config) : '') : UNSERIALIZABLE;
+        },
+        // unsendable is the reason an EDITED layout cannot be saved, '' when it
+        // can (and always '' while untouched, so a form nobody edited stays quiet).
+        unsendable() {
             if (!this.dirty) return '';
-            const json = stringifyConfig(this.config);
-            return json === '' ? UNSERIALIZABLE : json;
+            if (stringifyConfig(this.config) === '') {
+                return 'The section layout is too deeply nested to be saved. Remove the nested extension values or reset the layout, then save again.';
+            }
+            if (exceedsDepth(this.config, MAX_CONFIG_DEPTH)) {
+                return 'The section layout contains data nested too deeply to be saved (more than ' + MAX_CONFIG_DEPTH + ' levels). Remove the nested extension values, then save again.';
+            }
+            return '';
         },
         // serializeError is the visible message, '' when there is nothing wrong.
         serializeError() {
-            if (!this.dirty || stringifyConfig(this.config) !== '') return '';
-            return 'The section layout is too deeply nested to be saved. Remove the nested extension values or reset the layout, then save again.';
+            return this.unsendable();
         },
         // blockSubmit cancels the submit of the form that holds this fieldset
         // while the edited layout cannot be serialized.
@@ -68,6 +77,26 @@ export function sectionConfigForm(initialJson, type) {
             }
         },
     };
+}
+
+// MAX_CONFIG_DEPTH is the deepest nesting of objects and arrays the server
+// accepts, counting the top-level object as 1 (application_context/section_config.go).
+export const MAX_CONFIG_DEPTH = 64;
+
+// exceedsDepth reports whether value nests objects and arrays deeper than max,
+// counting value itself as 1. Iterative, and it stops at the first excess. Only
+// call it on a value that already stringified (so it has no cycles).
+export function exceedsDepth(value, max) {
+    const stack = [[value, 1]];
+    while (stack.length) {
+        const [cur, depth] = stack.pop();
+        if (typeof cur !== 'object' || cur === null) continue;
+        if (depth > max) return true;
+        for (const child of Array.isArray(cur) ? cur : Object.values(cur)) {
+            if (typeof child === 'object' && child !== null) stack.push([child, depth + 1]);
+        }
+    }
+    return false;
 }
 
 // UNSERIALIZABLE is submitted for an edited layout that cannot be stringified.
@@ -121,30 +150,31 @@ export function stripUnsafeKeys(value) {
     return value;
 }
 
-// mergeSectionConfig merges parsed JSON (owned by the caller, sanitized in
-// place) into config in place. A key whose DEFAULT value in `defaults` is a
-// plain object is a built-in section: it stays an object, a plain-object
-// incoming value merges its keys over the current section, and anything else
-// (null, a scalar) keeps the current section, since the server resolves such a
-// value to the defaults and the template reads config.<section>.state. Every
-// other key (booleans, extension keys) is replaced by the sanitized incoming
-// value, null and objects included. Keys absent from parsed keep their value.
-// Returns true when any value actually changed (structural comparison), so a
-// caller can leave the form clean after a no-op fill.
+// mergeSectionConfig applies parsed JSON (owned by the caller, sanitized in
+// place) to config in place. A key whose DEFAULT value in `defaults` is a plain
+// object is a built-in section. When parsed supplies it as a plain object, the
+// section is REPLACED by the carrier's defaults for that section with the
+// supplied keys over them, because the server resolves every omitted key of a
+// supplied section to its default, not to what the target form currently shows.
+// Anything else supplied for a built-in section (null, a scalar) keeps the
+// current section, as the server resolves it to the defaults and the template
+// reads config.<section>.state. Every other key (booleans, extension keys) is
+// replaced by the sanitized incoming value, null and objects included. Keys
+// absent from parsed (sections included) keep their current value. Returns true
+// when any value actually changed (structural comparison), so a caller can leave
+// the form clean after a no-op fill. The form's own initialization starts from
+// the defaults, so the same rule gives the same result there.
 export function mergeSectionConfig(config, parsed, defaults) {
     if (!isPlainObject(parsed)) return false;
     stripUnsafeKeys(parsed);
     let changed = false;
     for (const [k, v] of Object.entries(parsed)) {
-        const isSection = defaults && Object.hasOwn(defaults, k) && isPlainObject(defaults[k])
-            && Object.hasOwn(config, k) && isPlainObject(config[k]);
-        if (isSection) {
-            if (isPlainObject(v)) {
-                for (const [sk, sv] of Object.entries(v)) {
-                    if (!Object.hasOwn(config[k], sk) || !sameValue(config[k][sk], sv)) changed = true;
-                    config[k][sk] = sv;
-                }
-            }
+        if (defaults && Object.hasOwn(defaults, k) && isPlainObject(defaults[k])) {
+            if (!isPlainObject(v)) continue;
+            const replacement = JSON.parse(JSON.stringify(defaults[k]));
+            for (const [sk, sv] of Object.entries(v)) replacement[sk] = sv;
+            if (!Object.hasOwn(config, k) || !sameValue(config[k], replacement)) changed = true;
+            config[k] = replacement;
         } else {
             if (!Object.hasOwn(config, k) || !sameValue(config[k], v)) changed = true;
             config[k] = v;

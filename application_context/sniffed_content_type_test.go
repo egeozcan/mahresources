@@ -133,3 +133,65 @@ func TestAddLocalResourceStoresASanitizedSniffedContentType(t *testing.T) {
 		})
 	}
 }
+
+// An auto-detect rule is written against the raw sniffed type, parameter and
+// all, and compared verbatim. Sanitizing the stored value must not change
+// what the rule sees: the category is applied, the stored type is sanitized.
+func TestAutoDetectRuleMatchesTheRawSniffedType(t *testing.T) {
+	const body = `<html><head><meta charset="iso_8859-1:1987"></head><body>hi</body></html>`
+	const rawType = "text/html; charset=iso_8859-1:1987"
+	const rule = `{"contentTypes":["` + rawType + `"],"priority":10}`
+
+	t.Run("AddResource", func(t *testing.T) {
+		ctx := newThumbnailTestContext(t, "sniffed_raw_rule_add_resource")
+		owner := &models.Group{Name: "owner"}
+		if err := ctx.db.Create(owner).Error; err != nil {
+			t.Fatal(err)
+		}
+		cat := models.ResourceCategory{Name: "Legacy HTML", AutoDetectRules: rule}
+		if err := ctx.db.Create(&cat).Error; err != nil {
+			t.Fatal(err)
+		}
+		added, err := ctx.AddResource(newBytesFile([]byte(body)), "legacy.html", makeCreator(owner.ID, "legacy.html"))
+		if err != nil {
+			t.Fatalf("AddResource: %v", err)
+		}
+		var stored models.Resource
+		if err := ctx.db.First(&stored, added.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.ResourceCategoryId != cat.ID {
+			t.Errorf("category %d, want the rule's category %d", stored.ResourceCategoryId, cat.ID)
+		}
+		if stored.ContentType != models.SanitizeSniffedContentType(rawType) || stored.ContentType == rawType {
+			t.Errorf("stored content type %q, want the sanitized form of %q", stored.ContentType, rawType)
+		}
+	})
+
+	t.Run("AddLocalResource", func(t *testing.T) {
+		ctx := setupLocalResourceDetectContext(t)
+		cat := models.ResourceCategory{Name: "Legacy HTML", AutoDetectRules: rule}
+		if err := ctx.db.Create(&cat).Error; err != nil {
+			t.Fatal(err)
+		}
+		altFs := afero.NewMemMapFs()
+		ctx.altFileSystems["testfs"] = altFs
+		if err := afero.WriteFile(altFs, "/legacy.html", []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ctx.AddLocalResource("legacy.html", &query_models.ResourceFromLocalCreator{
+			ResourceQueryBase: query_models.ResourceQueryBase{Name: "legacy.html"},
+			LocalPath:         "/legacy.html",
+			PathName:          "testfs",
+		})
+		if err != nil {
+			t.Fatalf("AddLocalResource: %v", err)
+		}
+		if res.ResourceCategoryId != cat.ID {
+			t.Errorf("category %d, want the rule's category %d", res.ResourceCategoryId, cat.ID)
+		}
+		if res.ContentType != models.SanitizeSniffedContentType(rawType) || res.ContentType == rawType {
+			t.Errorf("stored content type %q, want the sanitized form of %q", res.ContentType, rawType)
+		}
+	})
+}

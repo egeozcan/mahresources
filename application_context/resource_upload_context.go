@@ -544,7 +544,10 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		return nil, err
 	}
 	// The detector can copy a charset out of the file verbatim (issue #178).
-	contentType := models.SanitizeSniffedContentType(fileMime.String())
+	// The raw string stays private to auto-detect rule matching, where rules
+	// written against it compare verbatim; the stored value is sanitized.
+	rawContentType := fileMime.String()
+	contentType := models.SanitizeSniffedContentType(rawContentType)
 
 	// Seek back to start after DetectReader consumed initial bytes
 	if seeker, ok := file.(io.Seeker); ok {
@@ -634,7 +637,7 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		Category:           resourceQuery.Category,
 		ContentType:        contentType,
 		ContentCategory:    resourceQuery.ContentCategory,
-		ResourceCategoryId: ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, contentType, uint(width), uint(height), int64(len(fileBytes))),
+		ResourceCategoryId: ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, rawContentType, uint(width), uint(height), int64(len(fileBytes))),
 		FileSize:           int64(len(fileBytes)),
 		OwnerId:            uintPtrOrNil(resourceQuery.OwnerId),
 		StorageLocation:    storageLocation,
@@ -1257,7 +1260,10 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		return nil, err
 	}
 	// The detector can copy a charset out of the file verbatim (issue #178).
-	contentType := models.SanitizeSniffedContentType(fileMime.String())
+	// The raw string stays private to auto-detect rule matching, where rules
+	// written against it compare verbatim; the stored value is sanitized.
+	rawContentType := fileMime.String()
+	contentType := models.SanitizeSniffedContentType(rawContentType)
 
 	_, err = tempFile.Seek(0, io.SeekStart)
 	if err != nil {
@@ -1325,7 +1331,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		return nil, err
 	}
 	preFileSize := preFileInfo.Size()
-	resolvedCategoryID := ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, contentType, uint(preWidth), uint(preHeight), preFileSize)
+	resolvedCategoryID := ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, rawContentType, uint(preWidth), uint(preHeight), preFileSize)
 
 	if _, err = tempFile.Seek(0, io.SeekStart); err != nil {
 		return nil, err

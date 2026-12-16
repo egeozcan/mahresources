@@ -97,7 +97,10 @@ export function guardTemplateEditor(Alpine) {
   // Capture phase, ahead of every other submit handler, so a blocked press
   // opens no lint confirmation either.
   document.addEventListener('submit', (event) => {
-    if (event.target !== form) return;
+    // A submit another guard already cancelled (an unsendable section layout,
+    // stopped on the window in the capture phase) is not a save: it neither
+    // asks nor counts as sent.
+    if (event.target !== form || event.defaultPrevented) return;
     const submitter = submitterOf(event);
     if (submitting && !resend) {
       if (inFlight()) {

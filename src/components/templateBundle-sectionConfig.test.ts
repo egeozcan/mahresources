@@ -22,7 +22,7 @@ describe('templateBundle.setSectionConfig', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(config.tags).toBe(false);
     expect(JSON.stringify(config)).not.toContain('__proto__');
-    expect(config.ownEntities).toEqual({ state: 'x' });
+    expect(config.ownEntities).toEqual({ state: 'x', ownNotes: true, ownGroups: true, ownResources: true });
     expect(config.l).toEqual([{}]);
   });
 
@@ -38,10 +38,10 @@ describe('templateBundle.setSectionConfig', () => {
     expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
   });
 
-  it('keeps nested defaults when the bundle carries a partial section', () => {
-    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true } };
+  it('resolves the omitted keys of a supplied section to the defaults, as the server does (R6-2)', () => {
+    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true, ownGroups: false } };
     applyTo(config, '{"ownEntities":{"state":"open"}}');
-    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true });
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
   });
 
   it('keeps ordinary constructor/prototype keys and leaves absent keys alone', () => {

@@ -37,7 +37,8 @@
     {# screen-reader user got no warning before submitting and no aria-invalid #}
     {# afterwards. The marker is derived from min rather than a new parameter so #}
     {# every existing call site that already declares a minimum gets it. #}
-    {% with isRequired=min|default:0 %}
+    {# One fallback id for the static ids and the bound ones: with no id (or one the context provider dropped) both would otherwise disagree. #}
+    {% with id=id|default:"autocompleter" isRequired=min|default:0 %}
     {% if title %}
     <label class="block text-xs font-mono font-medium text-stone-600 mt-2" id="{{ id }}-label" for="{{ id }}">{{ title }}{% if isRequired %} <span class="text-red-700" aria-hidden="true">*</span>{% endif %}</label>
     {% endif %}

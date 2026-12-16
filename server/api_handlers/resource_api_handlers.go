@@ -649,26 +649,6 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// the eligibility gate below; an ineligible row is never "not modified".
 		notModified := ifNoneMatchHits(request.Header.Values("If-None-Match"), e)
 
-		// Metadata-only shortcut: when the condition matches and every stored
-		// preview row of the resource is a servable raster (none carries the
-		// bytes into memory), answer 304 without taking the generation lock or
-		// reading a blob. Anything else takes the full path below.
-		if notModified && previewVersion > 0 {
-			if types, terr := ctx.PreviewContentTypes(request.Context(), query.ID); terr == nil && len(types) > 0 {
-				allRaster := true
-				for _, ct := range types {
-					if !models.IsRasterImageContentType(ct) {
-						allRaster = false
-						break
-					}
-				}
-				if allRaster {
-					writer.WriteHeader(http.StatusNotModified)
-					return
-				}
-			}
-		}
-
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
 		// The app only writes JPEG previews, but group import stored an
@@ -1306,47 +1286,47 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 	}
 }
 
-// ifNoneMatchHits reports whether an If-None-Match header (possibly several
-// header lines) names the entity tag etag. The field value is scanned for
-// complete entity tags (RFC 9110: an optional W/ prefix and a quoted opaque
-// tag, which may itself contain commas and asterisks), so a comma inside a
-// quoted tag never splits it. Tags are compared weakly (the W/ prefix is
-// ignored, as If-None-Match requires), and "*" matches any current
-// representation only as the entire field value.
+// ifNoneMatchHits reports whether an If-None-Match field (possibly split over
+// several header lines) names the entity tag etag. The lines are joined with
+// ", " into one field value. "*" matches only as the entire trimmed value.
+// Otherwise the value must be a well-formed list: each element is an optional
+// W/ prefix and a quoted opaque tag (which may itself contain commas and
+// asterisks), followed by optional whitespace and then a comma or the end of
+// the field. A malformed field matches nothing. Tags compare weakly (the W/
+// prefix is ignored, as If-None-Match requires).
 func ifNoneMatchHits(values []string, etag string) bool {
-	for _, v := range values {
-		if strings.TrimSpace(v) == "*" {
-			return true
+	field := strings.TrimSpace(strings.Join(values, ", "))
+	if field == "*" {
+		return true
+	}
+	hit := false
+	for i := 0; i < len(field); {
+		switch field[i] {
+		case ' ', '\t', ',':
+			i++
+			continue
 		}
-		for i := 0; i < len(v); {
-			switch v[i] {
-			case ' ', '\t', ',':
-				i++
-				continue
-			}
-			j := i
-			if strings.HasPrefix(v[j:], "W/") {
-				j += 2
-			}
-			if j >= len(v) || v[j] != '"' {
-				// Not an entity tag: skip to the next list element.
-				k := strings.IndexByte(v[i:], ',')
-				if k < 0 {
-					break
-				}
-				i += k + 1
-				continue
-			}
-			end := strings.IndexByte(v[j+1:], '"')
-			if end < 0 {
-				break
-			}
-			tag := v[j : j+1+end+1]
-			if tag == etag {
-				return true
-			}
-			i = j + end + 2
+		if strings.HasPrefix(field[i:], "W/") {
+			i += 2
+		}
+		if i >= len(field) || field[i] != '"' {
+			return false
+		}
+		end := strings.IndexByte(field[i+1:], '"')
+		if end < 0 {
+			return false
+		}
+		tag := field[i : i+1+end+1]
+		i += end + 2
+		for i < len(field) && (field[i] == ' ' || field[i] == '\t') {
+			i++
+		}
+		if i < len(field) && field[i] != ',' {
+			return false
+		}
+		if tag == etag {
+			hit = true
 		}
 	}
-	return false
+	return hit
 }

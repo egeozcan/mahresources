@@ -1493,6 +1493,39 @@ func (s *applyState) applyResources() error {
 	return nil
 }
 
+// dropNonRasterPreviews removes every preview entry that is not a raster image
+// from rp, with a warning each, and canonicalises the type of the rest. The
+// buffered bytes of a dropped entry are freed only when no retained entry
+// shares its preview_export_id: entries may share an id, and deleting shared
+// bytes would silently skip the accepted entry.
+func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.ResourcePayload) {
+	previews := rp.Previews[:0]
+	var rejected []string
+	for _, pp := range rp.Previews {
+		if !models.IsRasterImageContentType(pp.ContentType) {
+			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
+			rejected = append(rejected, pp.PreviewExportID)
+			continue
+		}
+		// Store only the canonical allow-listed type, never the raw header.
+		pp.ContentType = models.BaseContentType(pp.ContentType)
+		previews = append(previews, pp)
+	}
+	rp.Previews = previews
+	for _, id := range rejected {
+		retained := false
+		for _, pp := range previews {
+			if pp.PreviewExportID == id {
+				retained = true
+				break
+			}
+		}
+		if !retained {
+			delete(s.previewData, id)
+		}
+	}
+}
+
 // applyOneResource creates a single resource row plus its versions, wires
 // CurrentVersionID, and creates preview rows — all within the caller's tx.
 func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.ResourcePayload, batch *batchAccumulator) error {
@@ -1510,18 +1543,7 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 	}
 	// A preview is served inline as its stored content type, so only a raster
 	// image may be imported (issue #152). The app itself only writes JPEG.
-	previews := rp.Previews[:0]
-	for _, pp := range rp.Previews {
-		if !models.IsRasterImageContentType(pp.ContentType) {
-			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
-			delete(s.previewData, pp.PreviewExportID)
-			continue
-		}
-		// Store only the canonical allow-listed type, never the raw header.
-		pp.ContentType = models.BaseContentType(pp.ContentType)
-		previews = append(previews, pp)
-	}
-	rp.Previews = previews
+	s.dropNonRasterPreviews(exportID, rp)
 	// (a0) GUID collision takes precedence over hash collision
 	if rp.GUID != "" {
 		var existing models.Resource

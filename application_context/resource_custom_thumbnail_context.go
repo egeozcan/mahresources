@@ -173,17 +173,3 @@ func (ctx *MahresourcesContext) LatestPreviewVersion(
 	_ = row.Scan(&maxID)
 	return maxID
 }
-
-// PreviewContentTypes returns the content type of every stored preview row of
-// the resource without reading the (large) data column.
-func (ctx *MahresourcesContext) PreviewContentTypes(
-	httpContext context.Context,
-	resourceID uint,
-) ([]string, error) {
-	var types []string
-	err := ctx.db.WithContext(httpContext).
-		Model(&models.Preview{}).
-		Where("resource_id = ?", resourceID).
-		Pluck("content_type", &types).Error
-	return types, err
-}

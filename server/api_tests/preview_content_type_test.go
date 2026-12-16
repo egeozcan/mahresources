@@ -185,30 +185,31 @@ func TestPreviewIfNoneMatchQuotedTagIsOpaque(t *testing.T) {
 	}
 }
 
-// The 304 shortcut reads only metadata, so it must still refuse when any
-// stored preview row of the resource is not a servable raster.
-func TestPreview304ShortcutRespectsIneligibleSiblingRows(t *testing.T) {
+// A 304 needs an eligible row for this very request. A resource with only a
+// 100x100 row has no 50x50 preview (and cannot generate one), so a 50x50
+// request is a placeholder redirect whatever If-None-Match says.
+func TestPreview304NeedsEligibleRowForThisRequest(t *testing.T) {
 	tc := SetupTestEnv(t)
 	res := &models.Resource{Name: "pvsib", Hash: "pvsibhash", ContentType: "application/x-foo"}
 	if err := tc.DB.Create(res).Error; err != nil {
 		t.Fatal(err)
 	}
 	good := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
-	bad := &models.Preview{ResourceId: &res.ID, Width: 50, Height: 50, ContentType: "text/html", Data: []byte("<b>")}
-	for _, p := range []*models.Preview{good, bad} {
-		if err := tc.DB.Create(p).Error; err != nil {
-			t.Fatal(err)
-		}
+	if err := tc.DB.Create(good).Error; err != nil {
+		t.Fatal(err)
 	}
-	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
-	cur := `"v2-pvsibhash-100-100-` + strconv.Itoa(int(bad.ID)) + `"`
-	// The shortcut declines, the full path still serves the raster row.
+	id := strconv.Itoa(int(res.ID))
+	url := "/v1/resource/preview?id=" + id + "&width=100&height=100"
+	cur := `"v2-pvsibhash-100-100-` + strconv.Itoa(int(good.ID)) + `"`
 	if rr := previewGet(tc, url, cur); rr.Code != http.StatusNotModified {
-		t.Errorf("served raster row with matching ETag: %d, want 304 via the full path", rr.Code)
+		t.Errorf("stored raster row with matching ETag: %d, want 304", rr.Code)
 	}
-	badURL := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=50&height=50"
-	badTag := `"v2-pvsibhash-50-50-` + strconv.Itoa(int(bad.ID)) + `"`
-	if rr := previewGet(tc, badURL, badTag); rr.Code != http.StatusTemporaryRedirect {
-		t.Errorf("ineligible row with matching ETag: %d, want 307", rr.Code)
+	missing := "/v1/resource/preview?id=" + id + "&width=50&height=50"
+	exact := `"v2-pvsibhash-50-50-` + strconv.Itoa(int(good.ID)) + `"`
+	for _, inm := range []string{"*", exact} {
+		rr := previewGet(tc, missing, inm)
+		if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
+			t.Errorf("missing size, If-None-Match %s: %d %q, want 307 placeholder", inm, rr.Code, rr.Header().Get("Location"))
+		}
 	}
 }
