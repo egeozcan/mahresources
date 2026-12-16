@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"mahresources/auth"
 	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
@@ -516,4 +517,49 @@ func runNoteAppGrantStateWriteBackIsConditionalOnItsVersion(t *testing.T, newCtx
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, models.NoteAppGrantEnabled, f.grantRow("rsvp").State)
+}
+
+// #156: an Approve+Share that cannot take the share over (the approver has no
+// user id to record) returns the existing token only to a principal
+// ShareTokenFor would disclose it to. A group-limited principal without a user
+// id is refused, nothing is approved, and the response carries no token.
+func runNoteAppOwnerApproveShareWithholdsTheTokenWhenNoTakeoverIsPossible(t *testing.T, newCtx naNewCtx) {
+	ctx := newCtx(t)
+	ctx.Config.AuthEnabled = true
+	group := naGroup(t, ctx, "g", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	f.setState("rsvp", models.NoteAppGrantPending)
+	sharer := accountPrincipal(t, ctx, "ap-sharer", models.RoleAdmin, nil)
+	require.NoError(t, ctx.db.Model(&models.Note{}).Where("id = ?", f.note.ID).Updates(map[string]any{
+		"owner_id": group.ID, "share_created_by_user_id": sharer.UserID}).Error)
+	var before models.Note
+	require.NoError(t, ctx.db.First(&before, f.note.ID).Error)
+	require.NotNil(t, before.ShareToken)
+
+	row := f.grantRow("rsvp")
+	in := ApproveNoteAppInput{BlockID: f.block.ID, ContentHash: noteAppHashOf(t, f.block.Content), Share: true,
+		Grants: []NoteAppGrantRef{{ID: row.ID, Version: row.Version}}}
+	reqCtx := auth.WithAuthenticationMechanism(context.Background(), auth.AuthenticationMechanismCookie)
+
+	limited := &auth.Principal{Role: models.RoleUser, ScopeGroupID: &group.ID}
+	res, e := ctx.WithPrincipal(limited).ApproveNoteApp(reqCtx, in)
+	require.NotNil(t, e)
+	require.Nil(t, res, "no token or share URL reaches a refused approver")
+	assert.Equal(t, http.StatusForbidden, e.Status)
+	assert.NotContains(t, fmt.Sprint(e.Err, e.Message, e.Extra), *before.ShareToken)
+
+	var after models.Note
+	require.NoError(t, ctx.db.First(&after, f.note.ID).Error)
+	require.NotNil(t, after.ShareCreatedByUserId)
+	assert.Equal(t, sharer.UserID, *after.ShareCreatedByUserId, "the sharer is untouched")
+	assert.Equal(t, models.NoteAppGrantPending, f.grantRow("rsvp").State, "the refusal rolled the approval back")
+
+	// An unscoped principal with no user id (the system context) may be handed it.
+	res, e = ctx.WithPrincipal(auth.SystemPrincipal()).ApproveNoteApp(reqCtx, in)
+	require.Nil(t, e)
+	assert.Equal(t, *before.ShareToken, res.ShareToken)
+}
+
+func TestNoteAppOwner_ApproveShareWithholdsTheTokenWhenNoTakeoverIsPossible(t *testing.T) {
+	runNoteAppOwnerApproveShareWithholdsTheTokenWhenNoTakeoverIsPossible(t, newNoteAppWALContext)
 }

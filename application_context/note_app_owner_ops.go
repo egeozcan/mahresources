@@ -650,8 +650,23 @@ func (ctx *MahresourcesContext) ApproveNoteApp(reqCtx context.Context, in Approv
 				}
 				token = t
 			} else {
-				token = *note.ShareToken
-				if tx.AuthEnabled() && approver != nil && (note.ShareCreatedByUserId == nil || *note.ShareCreatedByUserId != *approver) {
+				takeOver := tx.AuthEnabled() && approver != nil && (note.ShareCreatedByUserId == nil || *note.ShareCreatedByUserId != *approver)
+				if !takeOver {
+					// The share keeps resolving as its recorded sharer, so the
+					// token is that account's reach: hand it back only to a
+					// principal ShareTokenFor would disclose it to (#156). This
+					// stops a group-limited principal with no user id, for whom
+					// no takeover can be recorded, from reading it.
+					tp := tx.ShareTokenFor(&note)
+					if tp == nil {
+						refusal = ownerErr(http.StatusForbidden, ErrShareTokenWithheld.Error(), "")
+						return errNoteAppRefusal
+					}
+					token = *tp
+				} else {
+					// The approver takes the share over in this transaction, so
+					// the token resolves under the approver's own scope (#156).
+					token = *note.ShareToken
 					if err := db.Model(&models.Note{}).Where("id = ?", block.NoteID).Update("share_created_by_user_id", *approver).Error; err != nil {
 						return err
 					}
