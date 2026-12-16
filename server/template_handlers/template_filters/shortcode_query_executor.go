@@ -378,11 +378,10 @@ func convertResultItemsWithData(reqCtx context.Context, result *application_cont
 			item.CustomCSS = shortcodes.JoinCSS(g.Category.TemplateCSSParts()...)
 			item.CategoryID = g.Category.ID
 		}
-		if g.OwnerId != nil && *g.OwnerId > 0 {
-			item.ParentGroupID = *g.OwnerId
-		}
+		// Parent and root come from the scoped render data, not the row's raw
+		// owner field, which holds a confined viewer's hidden parent.
 		if scope, ok := data.Scopes[g.ID]; ok {
-			item.RootGroupID = scope.RootGroupID
+			item.ParentGroupID, item.RootGroupID = scope.ParentGroupID, scope.RootGroupID
 			applyResultPresentation(&item, scope)
 		}
 		items = append(items, item)

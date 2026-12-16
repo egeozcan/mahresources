@@ -10,3 +10,7 @@ const postgresMaxParameters = 65535
 func TestScopeReadsPastTheBindCeiling_Postgres(t *testing.T) {
 	runScopeReadsPastTheBindCeiling(t, newMassEditPGContext(t), postgresMaxParameters+500)
 }
+
+func TestGlobalSearchTreatsGrammarAsText_Postgres(t *testing.T) {
+	runGlobalSearchTreatsGrammarAsText(t, newMassEditPGContext(t))
+}

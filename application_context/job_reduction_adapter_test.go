@@ -488,3 +488,117 @@ func TestAClusteringRunWhoseOwnerIsDisabledFailsInsteadOfRunningWider(t *testing
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// dispatchOwnersComputeForTest claims and dispatches a clustering run whose owner is
+// also its actor, so the dispatch binds the owner's account before the compute starts.
+// The hook runs once the compute holds its claim, the window in which a queued run's
+// account can change after the binding was made.
+func dispatchOwnersComputeForTest(t *testing.T, ctx *MahresourcesContext, reduction *models.ResourceReduction, ownerID uint, afterClaim func()) string {
+	t.Helper()
+	input, err := json.Marshal(reductionComputeJobInput{ReductionID: reduction.ID, Version: reduction.Version})
+	if err != nil {
+		t.Fatalf("encode the input: %v", err)
+	}
+	actor := ownerID
+	accepted := acceptJobFor(t, ctx, jobs.Acceptance{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		State: jobs.StateQueued, Origin: "api", OwnerUserID: &actor, ActorUserID: &actor,
+		Replay: jobs.ReplayInput{Input: input},
+	})
+	execution, claimed, err := ctx.JobService().Claim(context.Background(), ctx.jobDeps(), jobs.ClaimRequest{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		JobID: accepted.ID, Claimant: "test-runtime",
+	})
+	if err != nil || !claimed {
+		t.Fatalf("claim the job: claimed=%v err=%v", claimed, err)
+	}
+	reductionComputeAfterClaimHook = afterClaim
+	t.Cleanup(func() { reductionComputeAfterClaimHook = nil })
+	adapter := &reductionComputeAdapter{ctx: ctx, kind: JobKindReductionCompute}
+	if err := adapter.Dispatch(context.Background(), execution); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	return accepted.ID
+}
+
+// TestAQueuedOwnersRunReadsTheOwnersAccountWhenItStartsNotWhenItWasBound covers a
+// run whose actor is its owner. The dispatch binds that account, and the generic
+// worker may wait for capacity after that, so the owner can be narrowed in between.
+// The compute must resolve the account again at its start rather than trust the
+// handle bound earlier.
+func TestAQueuedOwnersRunReadsTheOwnersAccountWhenItStartsNotWhenItWasBound(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, theirs := scopedReviewerForTest(t, ctx, "narrowed-owner")
+	older := hashedResourceForTest(t, ctx, "older.txt", "shared-hash", mine)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+	reduction := &models.ResourceReduction{
+		Name: "narrowed", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	jobID := dispatchOwnersComputeForTest(t, ctx, reduction, reviewer.ID, func() {
+		if err := ctx.db.Model(&models.User{}).Where("id = ?", reviewer.ID).Update("scope_group_id", theirs).Error; err != nil {
+			t.Errorf("narrow the owner: %v", err)
+		}
+	})
+	finished := waitForSnapshot(t, ctx, jobID, "the clustering run to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("the run ended %s (%+v)", finished.State, finished.Failure)
+	}
+	plan, err := ctx.PlanForTest(reduction.ID)
+	if err != nil {
+		t.Fatalf("read the plan the run stored: %v", err)
+	}
+	if plan.Coverage.ExtentSize != 0 || len(plan.Clusters) != 0 {
+		t.Fatalf("the run stored an Extent of %d and %d clusters (resources %d and %d) from the owner's old scope, want none under the narrowed scope",
+			plan.Coverage.ExtentSize, len(plan.Clusters), older.ID, mineX.ID)
+	}
+}
+
+// TestAQueuedOwnersRunFailsWhenTheOwnerIsDisabledBeforeItStarts is the same window
+// with the owner disabled instead of narrowed.
+func TestAQueuedOwnersRunFailsWhenTheOwnerIsDisabledBeforeItStarts(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, _ := scopedReviewerForTest(t, ctx, "disabled-late-owner")
+	hashedResourceForTest(t, ctx, "older.txt", "shared-hash", mine)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+	reduction := &models.ResourceReduction{
+		Name: "disabled-late", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	jobID := dispatchOwnersComputeForTest(t, ctx, reduction, reviewer.ID, func() {
+		if err := ctx.db.Model(&models.User{}).Where("id = ?", reviewer.ID).Update("disabled", true).Error; err != nil {
+			t.Errorf("disable the owner: %v", err)
+		}
+	})
+	finished := waitForSnapshot(t, ctx, jobID, "the clustering run to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if finished.State != jobs.StateFailed {
+		t.Fatalf("the run ended %s, want failed", finished.State)
+	}
+	var row models.ResourceReduction
+	if err := ctx.db.First(&row, reduction.ID).Error; err != nil {
+		t.Fatalf("read the Reduction: %v", err)
+	}
+	if !strings.Contains(row.ComputeError, "disabled") {
+		t.Fatalf("the recorded error %q does not say the owner is disabled", row.ComputeError)
+	}
+}

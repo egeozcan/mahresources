@@ -85,12 +85,13 @@ func scopeIDsSubquery(db *gorm.DB) string {
 // entities joined to the junction rows that name the carrier, in the order the
 // far entities were made.
 //
-// db is the unscoped handle: the scope callback would bind one parameter per
-// allowed group, past either driver's limit for a large subtree. Instead the
-// far end is confined here against the snapshot bound as one JSON parameter,
-// before LIMIT, so hidden rows never displace visible ones. A carrier confined
-// by owner (a resource or note) is checked in the same statement; a group
-// carrier was checked against the snapshot before any statement ran.
+// db is the unscoped handle, so the scope callback does not also bind the
+// allow-list here. The far end is confined here against the snapshot bound as
+// one JSON parameter at any subtree size (the callback itself binds it inline
+// up to maxInlinedScopeIDs ids), before LIMIT, so hidden rows never displace
+// visible ones. A carrier confined by owner (a resource or note) is checked in
+// the same statement; a group carrier was checked against the snapshot before
+// any statement ran.
 func relationLinkQuery(db *gorm.DB, req shortcodes.RelationsRequest, link relationLink, target relationLinkTarget, limit int, scope *scopeFilter) *gorm.DB {
 	cols := target.table + ".id, " + target.table + ".name, c.name AS category_name"
 	if req.Details {

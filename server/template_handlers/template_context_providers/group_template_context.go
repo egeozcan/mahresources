@@ -360,7 +360,7 @@ func groupContextProviderImpl(context contracts.GroupReader) func(request *http.
 			return addErrContext(err, baseContext)
 		}
 
-		group, err := context.GetGroupForRead(query.ID)
+		group, err := context.GetGroup(query.ID)
 
 		if err != nil {
 			return addErrContext(err, baseContext)

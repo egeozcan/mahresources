@@ -153,14 +153,15 @@ func (a *reductionComputeAdapter) Dispatch(ctx context.Context, execution jobs.E
 		return fmt.Errorf("%w: reduction v%d input", jobs.ErrReplayCodecUnregistered, execution.KindVersion)
 	}
 
-	// One binding for both halves: the refusal below and the clustering itself are
-	// resolved against the same principal. A submission path runs on a
+	// One binding for the dispatch's checks (the refusal below and the Job's own
+	// bookkeeping), resolved against the recorded actor. When the claim carries an
+	// owner, the clustering does not take its principal from it:
+	// runReductionComputeOwned rebinds to the Reduction's owner when the compute
+	// starts, so the actor only decides who may dispatch. A submission path runs on a
 	// request-scoped context and inherits the requester's subtree; a capacity-queued
 	// run, a Retry and a redispatched Job after a restart reach this adapter with a
 	// Job whose only remaining principal is the recorded actor, and the process's
-	// singleton context is unscoped. The Extent is resolved through the handle's own
-	// scope filter, so an unbound dispatch clustered — and could destroy — Resources
-	// outside the acting principal's subtree.
+	// singleton context is unscoped.
 	bound, err := a.forExecution(execution)
 	if err != nil {
 		return a.ctx.answerDispatchCheck(execution, err)
@@ -230,15 +231,15 @@ func (a *reductionComputeAdapter) Dispatch(ctx context.Context, execution jobs.E
 }
 
 // forExecution returns this adapter bound to the principal one execution acts as,
-// so that what is *authorized* and what is *executed* are one view of the subtree.
+// so that what the dispatch *authorizes* is read through the actor's view of the
+// subtree.
 //
-// The binding is the whole confinement story for a redispatched run. The Extent is
-// resolved against the database handle's scope filter (`resolveReductionExtent`'
-// own comment says so), and the handle a dispatch reaches for is the process's
-// singleton unless something binds it. A capacity-queued run, a Retry and a
-// redispatched Job all reach here with no request behind them, so the recorded actor
-// is the only principal left — and resolving it once, here, is what makes the check
-// and the run answer the same question. A read that failed binds nothing and is
+// When the claim carries an owner, the clustering's own reads are not governed by
+// this binding: runReductionComputeOwned rebinds to the Reduction owner's account at
+// compute start (boundToReductionOwner). This binding is the handle for the dispatch
+// checks, and the one a run with no owner to check clusters on. A capacity-queued
+// run, a Retry and a redispatched Job reach here with no request behind them, so the
+// recorded actor is the only principal left. A read that failed binds nothing and is
 // returned (dispatchBinding).
 func (a *reductionComputeAdapter) forExecution(execution jobs.Execution) (*reductionComputeAdapter, error) {
 	if a.ctx == nil || execution.Access.UserID == 0 {
@@ -784,15 +785,15 @@ var ErrReductionOwnerUnavailable = errors.New("the account that owns this Resour
 // members lie outside a confined owner's subtree. Extent ids the owner named but may
 // not see resolve to nothing under the owner's binding for the same reason.
 //
-// It does nothing when the claim carries no owner to check (checkOwner false), when
-// the row has no owner id, or when this handle is already bound to that account. An
-// owner who is disabled or deleted since the claim fails closed with
-// ErrReductionOwnerUnavailable instead of running on the caller's wider handle.
+// It does nothing when the claim carries no owner to check (checkOwner false) or the
+// row has no owner id. Otherwise it always reads the owner's account afresh, even
+// when the handle is already bound to that same account: a queued run is bound at
+// dispatch and may wait for capacity before it starts, and the account can be
+// disabled or have its scope changed in between. An owner who is disabled or deleted
+// since the claim fails closed with ErrReductionOwnerUnavailable instead of running
+// on the caller's wider handle.
 func (ctx *MahresourcesContext) boundToReductionOwner(owner *uint, checkOwner bool) (*MahresourcesContext, error) {
 	if !checkOwner || owner == nil || *owner == 0 {
-		return ctx, nil
-	}
-	if principal := ctx.Principal(); principal != nil && principal.UserID == *owner {
 		return ctx, nil
 	}
 	var user models.User

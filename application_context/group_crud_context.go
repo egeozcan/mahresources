@@ -272,8 +272,17 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			current.OwnerId = nil
 			return tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error
 		}
+		// A group-limited principal can neither see nor move its scope root's
+		// placement: the root's owner is outside the subtree, GetGroup presents
+		// it as null, and a partial update therefore carries no OwnerId. Its
+		// stored owner is kept whatever the request says, and not echoed.
+		ownerHidden := func() bool {
+			sf := scopeFromContext(tx.Statement.Context)
+			return sf != nil && current.OwnerId != nil && !sf.containsGroup(*current.OwnerId)
+		}
 		sameOwner := func() bool {
-			return (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
+			return ownerHidden() ||
+				(current.OwnerId == nil && groupQuery.OwnerId == 0) ||
 				(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
 		}
 		if err := readState(); err != nil {
@@ -300,7 +309,7 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			ownerUnchanged = sameOwner()
 		}
 		if ownerUnchanged {
-			if current.OwnerId != nil {
+			if current.OwnerId != nil && !ownerHidden() {
 				owner := *current.OwnerId
 				group.OwnerId = &owner
 				// The response carries the id-only owner it always did; the
@@ -563,7 +572,6 @@ func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_m
 		Preload("Owner.Owner").
 		Preload("Owner.Owner.Category").
 		Find(&groups).Error
-	ctx.maskHiddenOwners(groups)
 
 	return groups, err
 }

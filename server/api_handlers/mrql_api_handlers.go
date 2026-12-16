@@ -204,11 +204,11 @@ func resolveAPIScopeFields(data *application_context.MRQLRenderData, entityType 
 	sentinel := mrql.UnresolvedScopeSentinel
 	if entityType == "group" {
 		scopeID, parentID, rootID = entityID, sentinel, sentinel
-		if ownerID != nil && *ownerID > 0 {
-			parentID = *ownerID
-		}
+		// The parent comes from the scoped render data, never from the row's own
+		// owner field: for a confined viewer the scope root's parent stays
+		// unresolved there, while the raw field holds the hidden id.
 		if scope, ok := data.Scopes[entityID]; ok {
-			rootID = scope.RootGroupID
+			parentID, rootID = scope.ParentGroupID, scope.RootGroupID
 		}
 		return
 	}

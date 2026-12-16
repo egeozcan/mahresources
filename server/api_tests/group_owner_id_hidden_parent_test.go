@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 
 	"mahresources/application_context"
 	"mahresources/models"
+	"mahresources/models/query_models"
 )
 
 // A scope root's row used to serialise its hidden parent's id through OwnerId,
@@ -163,12 +166,10 @@ func runGroupOwnerIdHiddenParent(t *testing.T, tc *TestContext) {
 	rr := doReq(tc, http.MethodPost, "/v1/group",
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Authorization": user},
 		nil, strings.NewReader(url.Values{"ID": {jsonNum(f.mine)}, "Name": {"Mine2"}}.Encode()))
-	// Whether the update succeeds is not this test's concern (today the scoped
-	// user's re-validation of the unchanged hidden owner refuses it with a 400);
-	// what matters is that the owner is neither cleared nor changed.
-	t.Logf("partial update status %d: %s", rr.Code, rr.Body.String())
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var stored models.Group
 	require.NoError(t, tc.DB.First(&stored, f.mine).Error)
+	assert.Equal(t, "Mine2", stored.Name)
 	require.NotNil(t, stored.OwnerId, "partial update cleared the scope root's owner")
 	assert.Equal(t, f.parent, *stored.OwnerId)
 }
@@ -180,4 +181,142 @@ func jsonNum(id uint) string {
 
 func TestGroupOwnerIdHiddenParentOverHTTP(t *testing.T) {
 	runGroupOwnerIdHiddenParent(t, setupAuthEnv(t))
+}
+
+func TestGroupOwnerIdHiddenParentNestedOverHTTP(t *testing.T) {
+	runGroupOwnerIdHiddenParentNested(t, setupAuthEnv(t))
+}
+
+// runGroupOwnerIdHiddenParentNested covers the routes that reach the scope root
+// as a nested association or through its own handler, with ids far from every
+// other number in a response so a substring match means something.
+func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
+	t.Helper()
+	ctx := tc.AppCtx
+	for i := 0; i < 57; i++ {
+		_, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "filler " + strconv.Itoa(i)})
+		require.NoError(t, err)
+	}
+	mine, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NMine"})
+	require.NoError(t, err)
+	kid1, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NKid1", OwnerId: mine.ID})
+	require.NoError(t, err)
+	parent, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NHidden parent"})
+	require.NoError(t, err)
+	kid2, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NKid2", OwnerId: mine.ID})
+	require.NoError(t, err)
+	kid3, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NKid3", OwnerId: kid2.ID})
+	require.NoError(t, err)
+	// parent.ID sits between the visible owners (mine < parent < kid2), so a
+	// sort that leaks the root's raw owner_id puts the root mid-list.
+	require.Less(t, mine.ID, parent.ID)
+	require.Less(t, parent.ID, kid2.ID)
+	require.NoError(t, tc.DB.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", parent.ID, mine.ID).Error)
+	note := &models.Note{Name: "n-in-mine", OwnerId: &mine.ID}
+	require.NoError(t, tc.DB.Create(note).Error)
+	res := &models.Resource{Name: "r-in-mine", OwnerId: &mine.ID}
+	require.NoError(t, tc.DB.Create(res).Error)
+
+	leak := regexp.MustCompile(`(?i)"[a-z_]*owner_?id"\s*:\s*` + strconv.Itoa(int(parent.ID)) + `\b`)
+
+	bearerFor := func(name string, role models.Role) string {
+		u, err := ctx.CreateUser(&application_context.UserInput{
+			Username: name, Password: "password1", Role: role, ScopeGroupId: &mine.ID,
+		})
+		require.NoError(t, err)
+		raw, _, err := ctx.CreateApiToken(u.ID, "t", nil)
+		require.NoError(t, err)
+		return "Bearer " + raw
+	}
+	principals := map[string]string{
+		"scoped guest": bearerFor("nested-guest", models.RoleGuest),
+		"scoped user":  bearerFor("nested-user", models.RoleUser),
+	}
+	adminBearer := unscopedAdminBearer(t, tc)
+	get := func(bearer, path string) string {
+		rr := doReq(tc, http.MethodGet, path,
+			map[string]string{"Accept": "application/json", "Authorization": bearer}, nil, nil)
+		require.Equal(t, http.StatusOK, rr.Code, "%s: %s", path, rr.Body.String())
+		return rr.Body.String()
+	}
+	q := func(id uint) string { return strconv.Itoa(int(id)) }
+
+	paths := map[string]string{
+		"/v1/groups":              "/v1/groups",
+		"/v1/group (kid)":         "/v1/group?id=" + q(kid1.ID),
+		"/v1/group (root)":        "/v1/group?id=" + q(mine.ID),
+		"/v1/group/parents":       "/v1/group/parents?id=" + q(kid1.ID),
+		"/v1/note":                "/v1/note?id=" + q(note.ID),
+		"/v1/resource":            "/v1/resource?id=" + q(res.ID),
+		"/group/tree.json":        "/group/tree.json?root=" + q(mine.ID),
+		"/v1/group/tree/children": "/v1/group/tree/children",
+		"picker browse":           "/v1/entity-picker?entity=group",
+		"picker resolve":          "/v1/entity-picker/resolve?entity=group&id=" + q(mine.ID) + "&id=" + q(kid1.ID),
+		"/v1/groups sort":         "/v1/groups?SortBy=owner_id",
+		"/v1/groups sort desc":    "/v1/groups?SortBy=owner_id%20desc",
+	}
+	for who, bearer := range principals {
+		for name, path := range paths {
+			body := get(bearer, path)
+			assert.False(t, leak.MatchString(body), "%s %s leaks the hidden parent id %d: %s", who, name, parent.ID, body)
+		}
+		if who == "scoped user" {
+			body := get(bearer, "/group/edit.json?id="+q(mine.ID))
+			assert.False(t, leak.MatchString(body), "%s /group/edit.json leaks the hidden parent", who)
+		}
+		// A visible owner is still reported.
+		var kid struct{ OwnerId *uint }
+		require.NoError(t, json.Unmarshal([]byte(get(bearer, paths["/v1/group (kid)"])), &kid))
+		require.NotNil(t, kid.OwnerId, who)
+		assert.Equal(t, mine.ID, *kid.OwnerId, who)
+
+		// The scope root sorts as ownerless: first or last, never between the
+		// visible owners it would fall among by its hidden parent's id.
+		for _, dir := range []string{"", "%20desc"} {
+			var rows []struct {
+				ID uint
+			}
+			require.NoError(t, json.Unmarshal([]byte(get(bearer, "/v1/groups?SortBy=owner_id"+dir)), &rows))
+			pos := -1
+			for i, r := range rows {
+				if r.ID == mine.ID {
+					pos = i
+				}
+			}
+			require.GreaterOrEqual(t, pos, 0, who)
+			assert.True(t, pos == 0 || pos == len(rows)-1, "%s sort%s: scope root at %d of %d", who, dir, pos, len(rows))
+		}
+	}
+	_ = kid3.ID
+
+	// Control: an admin still sees the real parent on the same surfaces.
+	assert.True(t, leak.MatchString(get(adminBearer, "/v1/group?id="+q(mine.ID))), "admin sees the real parent")
+	assert.True(t, leak.MatchString(get(adminBearer, "/v1/note?id="+q(note.ID))), "admin note owner carries the parent")
+
+	// A partial rename of the scope root by the scoped user succeeds and keeps
+	// its placement, on both a form and a JSON body.
+	user := principals["scoped user"]
+	rr := doReq(tc, http.MethodPost, "/v1/group",
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Authorization": user},
+		nil, strings.NewReader(url.Values{"ID": {q(mine.ID)}, "Name": {"NMine renamed"}}.Encode()))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.False(t, leak.MatchString(rr.Body.String()), "rename response leaks the parent")
+	// An explicit OwnerId=0 or any other value cannot move the root either.
+	for _, owner := range []string{"0", q(kid1.ID)} {
+		rr = doReq(tc, http.MethodPost, "/v1/group",
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Authorization": user},
+			nil, strings.NewReader(url.Values{"ID": {q(mine.ID)}, "Name": {"NMine again"}, "OwnerId": {owner}}.Encode()))
+		require.Equal(t, http.StatusOK, rr.Code, "OwnerId=%s: %s", owner, rr.Body.String())
+	}
+	var stored models.Group
+	require.NoError(t, tc.DB.First(&stored, mine.ID).Error)
+	assert.Equal(t, "NMine again", stored.Name)
+	require.NotNil(t, stored.OwnerId)
+	assert.Equal(t, parent.ID, *stored.OwnerId)
+
+	// A visible child keeps its owner.
+	var kidRow models.Group
+	require.NoError(t, tc.DB.First(&kidRow, kid1.ID).Error)
+	require.NotNil(t, kidRow.OwnerId)
+	assert.Equal(t, mine.ID, *kidRow.OwnerId)
 }

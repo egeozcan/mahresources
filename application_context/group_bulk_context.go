@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -624,6 +625,21 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 
 	if err := ctx.db.Preload(clause.Associations).First(&original, id).Error; err != nil {
 		return nil, err
+	}
+
+	// A scoped read presents a hidden owner as null (scope_group_projection.go),
+	// and the copy is written back, so take the stored owner. A raw read skips
+	// the query callbacks.
+	if scopeFromContext(ctx.db.Statement.Context) != nil {
+		var stored sql.NullInt64
+		if err := ctx.db.Raw("SELECT owner_id FROM groups WHERE id = ?", id).Row().Scan(&stored); err != nil {
+			return nil, err
+		}
+		original.OwnerId = nil
+		if stored.Valid {
+			owner := uint(stored.Int64)
+			original.OwnerId = &owner
+		}
 	}
 
 	// Copy slices to avoid shared references with the original

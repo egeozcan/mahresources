@@ -2,6 +2,7 @@ package api_tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -29,25 +30,32 @@ func runTagUsageOrderStopsAtTheSubtree(t *testing.T, tc *TestContext) {
 	root := &models.Group{Name: "root"}
 	create(root)
 
-	hidden := &models.Tag{Name: "probe-hidden", CreatedAt: time.Now().Add(-time.Hour)}
-	create(hidden)
-	visible := &models.Tag{Name: "probe-visible", CreatedAt: time.Now()}
-	create(visible)
+	// Creation order, newest first: probe-new, probe-old, probe-zero. Inside the
+	// guest's subtree probe-old is used 3 times, probe-new once and probe-zero
+	// never, so the scoped usage order (old, new, zero) differs from
+	// created_at desc and from its reverse. Outside usage (probe-new 4 times,
+	// probe-zero twice) would flip it if counted.
+	zero := &models.Tag{Name: "probe-zero", CreatedAt: time.Now().Add(-2 * time.Hour)}
+	create(zero)
+	old := &models.Tag{Name: "probe-old", CreatedAt: time.Now().Add(-time.Hour)}
+	create(old)
+	newer := &models.Tag{Name: "probe-new", CreatedAt: time.Now()}
+	create(newer)
 
-	for _, name := range []string{"o1", "o2", "o3"} {
-		create(&models.Resource{Name: name, OwnerId: &outside.ID, Hash: "tu-out" + name, Location: "tu-out" + name,
-			Tags: []*models.Tag{hidden}})
+	n := 0
+	use := func(owner *models.Group, tag *models.Tag, times int) {
+		for i := 0; i < times; i++ {
+			n++
+			id := fmt.Sprintf("tu%d", n)
+			create(&models.Resource{Name: "r" + id, OwnerId: &owner.ID, Hash: id, Location: id, Tags: []*models.Tag{tag}})
+			create(&models.Note{Name: "n" + id, OwnerId: &owner.ID, Tags: []*models.Tag{tag}})
+			create(&models.Group{Name: "g" + id, OwnerId: &owner.ID, Tags: []*models.Tag{tag}})
+		}
 	}
-	create(&models.Resource{Name: "in", OwnerId: &root.ID, Hash: "tu-in", Location: "tu-in", Tags: []*models.Tag{visible}})
-	create(&models.Note{Name: "out-note", OwnerId: &outside.ID, Tags: []*models.Tag{hidden}})
-	create(&models.Note{Name: "in-note", OwnerId: &root.ID, Tags: []*models.Tag{visible}})
-	create(&models.Group{Name: "out-group", OwnerId: &outside.ID, Tags: []*models.Tag{hidden}})
-	create(&models.Group{Name: "in-group", OwnerId: &root.ID, Tags: []*models.Tag{visible}})
-	// The guest's subtree holds one use of probe-visible per entity and none of
-	// probe-hidden; the library holds more of probe-hidden for each.
-	create(&models.Resource{Name: "o4", OwnerId: &outside.ID, Hash: "tu-out4", Location: "tu-out4", Tags: []*models.Tag{hidden}})
-	create(&models.Note{Name: "out-note2", OwnerId: &outside.ID, Tags: []*models.Tag{hidden}})
-	create(&models.Group{Name: "out-group2", OwnerId: &outside.ID, Tags: []*models.Tag{hidden}})
+	use(root, old, 3)
+	use(root, newer, 1)
+	use(outside, newer, 4)
+	use(outside, zero, 2)
 
 	guest, err := tc.AppCtx.CreateUser(&application_context.UserInput{
 		Username: "tu-guest", Password: "password1", Role: models.RoleGuest, ScopeGroupId: &root.ID,
@@ -72,17 +80,19 @@ func runTagUsageOrderStopsAtTheSubtree(t *testing.T, tc *TestContext) {
 
 	for _, base := range []string{"/v1/tags", "/v1/tags/suggest"} {
 		for _, entity := range []string{"resource", "note", "group"} {
-			sortBy := url.QueryEscape("most_used_" + entity)
-			path := base + "?name=probe-&SortBy=" + sortBy
-			assert.Equal(t, []string{"probe-visible", "probe-hidden"}, order(guestBearer, path), "guest %s", path)
-			assert.Equal(t, []string{"probe-hidden", "probe-visible"}, order(adminBearer, path), "admin %s", path)
+			desc := base + "?name=probe-&SortBy=" + url.QueryEscape("most_used_"+entity)
 			asc := base + "?name=probe-&SortBy=" + url.QueryEscape("most_used_"+entity+" asc")
-			assert.Equal(t, []string{"probe-visible", "probe-hidden"}, order(adminBearer, asc), "admin %s", asc)
+			assert.Equal(t, []string{"probe-old", "probe-new", "probe-zero"}, order(guestBearer, desc), "guest %s", desc)
+			assert.Equal(t, []string{"probe-zero", "probe-new", "probe-old"}, order(guestBearer, asc), "guest %s", asc)
+			assert.Equal(t, []string{"probe-new", "probe-old", "probe-zero"}, order(adminBearer, desc), "admin %s", desc)
+			assert.Equal(t, []string{"probe-zero", "probe-old", "probe-new"}, order(adminBearer, asc), "admin %s", asc)
 		}
 	}
 
-	// Deny-all: a guest with no scope group counts nothing, so the tie falls to
-	// the created_at default rather than to hidden usage.
+	// Deny-all (a scoped principal with no scope group) cannot be built here:
+	// the API requires a scope group for guests and users
+	// (ErrScopeGroupRequired). The builder test TestTagQueryMostUsedCountsOnlyVisibleRows
+	// covers it with Visibility{Confined: true}.
 }
 
 func TestTagUsageOrderStopsAtTheSubtree(t *testing.T) {

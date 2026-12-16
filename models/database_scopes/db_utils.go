@@ -560,6 +560,14 @@ func ApplyPrefixedMetaQuery(db, originalDB *gorm.DB, entries []query_models.Colu
 // tablePrefix should be "tablename." for joined queries, or empty string for simple queries.
 // defaultSort is applied as the final tiebreaker sort (e.g., "created_at desc").
 func ApplySortColumns(db *gorm.DB, sortBy []string, tablePrefix, defaultSort string) *gorm.DB {
+	return applySortColumns(db, sortBy, tablePrefix, defaultSort, nil)
+}
+
+// applySortColumns is ApplySortColumns with an optional rewrite of a plain
+// column's ORDER BY expression: rewrite receives the unprefixed column and
+// returns the full expression to use (the direction is appended after it) and
+// true, or false to keep the prefixed column.
+func applySortColumns(db *gorm.DB, sortBy []string, tablePrefix, defaultSort string, rewrite func(col string) (string, bool)) *gorm.DB {
 	isSQLite := db.Config.Dialector.Name() == "sqlite"
 
 	for _, sort := range sortBy {
@@ -581,6 +589,11 @@ func ApplySortColumns(db *gorm.DB, sortBy []string, tablePrefix, defaultSort str
 			// Regular column: add table prefix
 			parts := strings.SplitN(sort, " ", 2)
 			prefixedSort := tablePrefix + parts[0]
+			if rewrite != nil {
+				if expr, ok := rewrite(parts[0]); ok {
+					prefixedSort = expr
+				}
+			}
 			if len(parts) > 1 {
 				prefixedSort += " " + parts[1]
 			}

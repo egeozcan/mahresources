@@ -551,6 +551,8 @@ func registerScopeCallbacks(ctx *MahresourcesContext) {
 	db := ctx.db
 	q := db.Callback().Query()
 	_ = q.Before("gorm:query").Register("mahresources:scope_query", scopeReadCallback)
+	// After the preloads, so every association the statement loaded is covered.
+	_ = q.After("gorm:preload").Register("mahresources:scope_group_projection", scopeGroupProjectionCallback)
 
 	u := db.Callback().Update()
 	_ = u.Before("gorm:update").Register("mahresources:scope_update", scopeReadCallback)

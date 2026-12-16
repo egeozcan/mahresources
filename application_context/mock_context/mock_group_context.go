@@ -71,10 +71,6 @@ func (MockGroupContext) GetGroup(id uint) (*models.Group, error) {
 	}, nil
 }
 
-func (r MockGroupContext) GetGroupForRead(id uint) (*models.Group, error) {
-	return r.GetGroup(id)
-}
-
 func (r MockGroupContext) FindParentsOfGroup(id uint) ([]models.Group, error) {
 	return []models.Group{}, nil
 }

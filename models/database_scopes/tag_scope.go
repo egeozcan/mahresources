@@ -51,12 +51,7 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 						continue
 					}
 					tableName := fmt.Sprintf("%v_tags", entityName)
-					var visible string
-					if entityName == "group" {
-						visible = vis.groupVisible("jt.group_id")
-					} else {
-						visible = vis.ownedRowVisible("jt."+entityName+"_id", entityName+"s")
-					}
+					visible := tagUsageVisible(vis, entityName)
 					dbQuery = dbQuery.Order(fmt.Sprintf("(SELECT count(*) FROM %v jt WHERE %s) %s", tableName, and("jt.tag_id = tags.id", visible), direction))
 					continue
 				}
@@ -88,4 +83,27 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 
 		return dbQuery
 	}
+}
+
+// tagUsageVisible is the predicate a junction row (alias jt) of the given
+// entity must meet to be counted for a confined caller, or "" when unconfined.
+//
+// A resource or note is checked through a correlated EXISTS keyed on its
+// primary key, not through "jt.resource_id IN (SELECT id ... WHERE owner_id IN
+// (subtree))". The IN form lets SQLite drive each per-tag count from the
+// visible resource ids and probe the junction once per candidate tag, which on
+// a large library costs minutes; the EXISTS form leaves the planner to start at
+// the junction's tag_id index and test only that tag's rows.
+func tagUsageVisible(vis Visibility, entity string) string {
+	if entity == "group" {
+		// The unary plus keeps SQLite from using group_id's index for the IN,
+		// which would drive the count from the subtree. It is a no-op on
+		// Postgres, where the planner already starts from the tag_id index.
+		return vis.groupVisible("+jt.group_id")
+	}
+	owner := vis.groupVisible("v.owner_id")
+	if owner == "" || owner == "1 = 0" {
+		return owner
+	}
+	return "EXISTS (SELECT 1 FROM " + entity + "s v WHERE v.id = jt." + entity + "_id AND " + owner + ")"
 }

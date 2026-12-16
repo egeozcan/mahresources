@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -122,6 +123,17 @@ func runMRQLRenderScopesStopAtTheScopeRoot(t *testing.T, ctx *MahresourcesContex
 	if err := db.Create(child).Error; err != nil {
 		t.Fatal(err)
 	}
+	// A chain deeper than the unscoped walk's 50-hop bound still belongs to
+	// the subtree.
+	deep := child
+	for i := 0; i < 60; i++ {
+		next := &models.Group{Name: fmt.Sprintf("deep-%d", i), OwnerId: &deep.ID}
+		if err := db.Create(next).Error; err != nil {
+			t.Fatal(err)
+		}
+		deep = next
+	}
+	deepParentID := *deep.OwnerId
 	sentinel := mrql.UnresolvedScopeSentinel
 	hidden := map[string]bool{top.Name: true, parent.Name: true, secret.Name: true}
 	leaks := func(s MRQLRenderScope) bool {
@@ -145,6 +157,20 @@ func runMRQLRenderScopesStopAtTheScopeRoot(t *testing.T, ctx *MahresourcesContex
 		if got.ParentGroupName != "" || got.ParentCategoryName != "" || got.ParentGroupID != sentinel ||
 			got.RootGroupID != scopeRoot.ID || got.RootGroupName != scopeRoot.Name {
 			t.Errorf("%s: scope root presentation = %#v", name, got)
+		}
+		deepData, err := scoped.LoadMRQLRenderData(WithMRQLRenderDataCache(context.Background()), nil, nil, nil, []uint{deep.ID})
+		if err != nil {
+			t.Fatalf("%s deep: %v", name, err)
+		}
+		if got := deepData.Scopes[deep.ID]; got.ParentGroupID != deepParentID || got.ParentGroupName != "deep-58" ||
+			got.RootGroupID != scopeRoot.ID || got.RootGroupName != scopeRoot.Name {
+			t.Errorf("%s: a group 61 levels below the scope root = %#v", name, got)
+		}
+		if r := scoped.ResolveRootScopeID(deep.ID); r != scopeRoot.ID {
+			t.Errorf("%s: ResolveRootScopeID(deep) = %d, want the scope root", name, r)
+		}
+		if p := scoped.ResolveParentScopeID(deep.ID); p != deepParentID {
+			t.Errorf("%s: ResolveParentScopeID(deep) = %d, want %d", name, p, deepParentID)
 		}
 		got = data.Scopes[child.ID]
 		if got.ParentGroupID != scopeRoot.ID || got.ParentGroupName != scopeRoot.Name || got.RootGroupID != scopeRoot.ID || got.RootGroupName != scopeRoot.Name {

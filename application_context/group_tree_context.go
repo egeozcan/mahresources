@@ -28,6 +28,7 @@ func (ctx *MahresourcesContext) GetGroupTreeRoots(limit int) ([]query_models.Gro
 			LEFT JOIN categories c ON c.id = g.category_id
 			WHERE g.id = ?
 		`, scopeID).Scan(&results).Error
+		ctx.hideTreeRootOwner(results)
 		return results, err
 	}
 
@@ -77,6 +78,7 @@ func (ctx *MahresourcesContext) GetGroupTreeChildren(parentID uint, limit int) (
 	if err != nil {
 		return nil, err
 	}
+	ctx.hideTreeRootOwner(results)
 
 	return results, nil
 }
@@ -164,6 +166,24 @@ func (ctx *MahresourcesContext) GetGroupTreeDown(rootID uint, maxLevels int, chi
 	}
 
 	results = filtered
+	for i := range results {
+		ctx.hideTreeRootOwnerID(results[i].ID, &results[i].OwnerID)
+	}
 
 	return results, nil
+}
+
+// hideTreeRootOwnerID clears a tree row's owner_id when the row is the scope
+// root of a group-limited principal. These rows come from raw SQL, which the
+// scope projection callback never sees.
+func (ctx *MahresourcesContext) hideTreeRootOwnerID(id uint, owner **uint) {
+	if root, forced, _ := ctx.principalForcedScope(); forced && id == root {
+		*owner = nil
+	}
+}
+
+func (ctx *MahresourcesContext) hideTreeRootOwner(nodes []query_models.GroupTreeNode) {
+	for i := range nodes {
+		ctx.hideTreeRootOwnerID(nodes[i].ID, &nodes[i].OwnerID)
+	}
 }

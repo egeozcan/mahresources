@@ -297,7 +297,7 @@ func (a *pluginDBAdapter) GetResourceData(id uint) (map[string]any, error) {
 }
 
 func (a *pluginDBAdapter) GetGroupData(id uint) (map[string]any, error) {
-	group, err := a.ctx.GetGroupForRead(id)
+	group, err := a.ctx.GetGroup(id)
 	if err != nil {
 		return nil, skipNotFound(err)
 	}

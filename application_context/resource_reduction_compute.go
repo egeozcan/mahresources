@@ -330,8 +330,11 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 	}
 	// The plan is the owner's, whoever pressed Recompute or Retry: the Extent, the
 	// Winner candidates and every duplicate lookup are resolved through the handle's
-	// scope, and an administrator's handle is unscoped. Only the clustering reads run
-	// bound; the lease, the failure record and the landing stay on this handle.
+	// scope, and an administrator's handle is unscoped. The owner's account is read afresh
+	// here, even when this handle is already bound to it, and the stream, including the landing it ends with, runs through
+	// the bound receiver (streamReductionPlanOwned), so it reads and writes under the
+	// owner's scope. Only the lease admission above, the lease renewal ticker and the
+	// failure record stay on this handle.
 	clustering, bindErr := ctx.boundToReductionOwner(claimOwner, checkOwner)
 	if bindErr != nil {
 		return ctx.failReductionCompute(reductionID, jobID, generation, bindErr)

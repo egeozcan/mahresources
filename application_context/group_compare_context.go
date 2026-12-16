@@ -103,7 +103,6 @@ func (ctx *MahresourcesContext) getGroupForCompare(id uint) (*models.Group, erro
 
 	if err == nil {
 		ctx.confineGroupEdges(&group)
-		ctx.MaskHiddenOwner(&group)
 	}
 	return &group, err
 }

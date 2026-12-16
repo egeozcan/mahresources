@@ -194,6 +194,72 @@ func runScopeReadsPastTheBindCeiling(t *testing.T, ctx *MahresourcesContext, chi
 		t.Fatalf("GlobalSearch = %+v, want the inside note only", found.Results)
 	}
 
+	// The same search through FTS, whose MATCH statement carries the subtree
+	// predicate beside the allow-list parameter. Operator-looking and dotted
+	// terms must reach it as plain words.
+	// The sqlite context does not migrate queries, which FTS setup indexes.
+	if err := ctx.db.AutoMigrate(&models.Query{}); err != nil {
+		t.Fatalf("migrate queries: %v", err)
+	}
+	if err := ctx.InitFTS(); err != nil {
+		t.Fatalf("InitFTS: %v", err)
+	}
+	if !ctx.ftsAvailable() {
+		t.Fatal("FTS is not available after InitFTS")
+	}
+	for _, term := range []string{"largescope", "largescopeinsidenote", "largescope AND largescopeinsidenote", "largescope.inside"} {
+		ftsFound, err := s.GlobalSearch(&query_models.GlobalSearchQuery{Query: term, Types: []string{"note"}})
+		if err != nil {
+			t.Fatalf("FTS GlobalSearch(%q): %v", term, err)
+		}
+		for _, hit := range ftsFound.Results {
+			if hit.ID == f.outNote.ID {
+				t.Fatalf("FTS GlobalSearch(%q) returned the outside note", term)
+			}
+		}
+		if term == "largescope" && (ftsFound.Total != 1 || ftsFound.Results[0].ID != f.inNote.ID) {
+			t.Fatalf("FTS GlobalSearch = %+v, want the inside note only", ftsFound.Results)
+		}
+	}
+
+	// Updates and deletes run through the same scope callbacks: past the bind
+	// ceiling they must still reach an inside row and still miss an outside one.
+	edited, err := s.CreateOrUpdateNote(&query_models.NoteEditor{
+		ID:          f.inNote.ID,
+		NoteCreator: query_models.NoteCreator{Name: "largescopeeditednote", OwnerId: f.root.ID},
+	})
+	if err != nil {
+		t.Fatalf("update of the inside note: %v", err)
+	}
+	var storedNote models.Note
+	if err := ctx.db.First(&storedNote, f.inNote.ID).Error; err != nil || storedNote.Name != "largescopeeditednote" || edited.ID != f.inNote.ID {
+		t.Fatalf("the inside note was not renamed: %+v, %v", storedNote, err)
+	}
+	if _, err := s.CreateOrUpdateNote(&query_models.NoteEditor{
+		ID:          f.outNote.ID,
+		NoteCreator: query_models.NoteCreator{Name: "largescopehijacked", OwnerId: f.root.ID},
+	}); err == nil {
+		t.Fatal("update of the outside note succeeded")
+	}
+	var storedOutside models.Note
+	if err := ctx.db.First(&storedOutside, f.outNote.ID).Error; err != nil || storedOutside.Name != "largescopeoutsidenote" || storedOutside.OwnerId == nil || *storedOutside.OwnerId != f.outside.ID {
+		t.Fatalf("the outside note changed: %+v, %v", storedOutside, err)
+	}
+
+	if err := s.DeleteNote(f.outNote.ID); err == nil {
+		t.Fatal("delete of the outside note succeeded")
+	}
+	var survivors int64
+	if err := ctx.db.Model(&models.Note{}).Where("id = ?", f.outNote.ID).Count(&survivors).Error; err != nil || survivors != 1 {
+		t.Fatalf("the outside note did not survive the refused delete: count %d, %v", survivors, err)
+	}
+	if err := s.DeleteNote(f.inNote.ID); err != nil {
+		t.Fatalf("delete of the inside note: %v", err)
+	}
+	if err := ctx.db.Model(&models.Note{}).Where("id = ?", f.inNote.ID).Count(&survivors).Error; err != nil || survivors != 0 {
+		t.Fatalf("the inside note survived its delete: count %d, %v", survivors, err)
+	}
+
 	created, err := s.CreateGroup(&query_models.GroupCreator{Name: "large-scope-new", OwnerId: f.root.ID})
 	if err != nil {
 		t.Fatalf("CreateGroup under the root: %v", err)
@@ -229,4 +295,88 @@ func TestGlobalSearchReportsAFailedTypeQuery(t *testing.T) {
 	if err == nil {
 		t.Fatalf("GlobalSearch = %+v, nil error; want the failed note query's error", res)
 	}
+}
+
+// The FTS path propagates a genuine database failure too: with the index gone
+// the MATCH statement errors, and that is not reported as "no results".
+func TestGlobalSearchReportsAFailedFTSQuery(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, "")
+	if err := ctx.db.AutoMigrate(&models.Query{}); err != nil {
+		t.Fatalf("migrate queries: %v", err)
+	}
+	if err := ctx.db.Create(&models.Note{Name: "ftserrnote"}).Error; err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	if err := ctx.InitFTS(); err != nil {
+		t.Fatalf("InitFTS: %v", err)
+	}
+	q := &query_models.GlobalSearchQuery{Query: "ftserr", Types: []string{"note"}}
+	if res, err := ctx.GlobalSearch(q); err != nil || res.Total != 1 {
+		t.Fatalf("GlobalSearch before the failure = %+v, %v; want the note", res, err)
+	}
+	ctx.ClearSearchCache()
+	if err := ctx.db.Exec("DROP TABLE notes_fts").Error; err != nil {
+		t.Fatalf("drop notes_fts: %v", err)
+	}
+	if res, err := ctx.GlobalSearch(q); err == nil {
+		t.Fatalf("GlobalSearch = %+v, nil error; want the failed FTS query's error", res)
+	}
+}
+
+// Ordinary searches that look like FTS grammar must succeed and find the
+// obvious row: filenames with dots, operator words, quotes, parentheses,
+// asterisks, colons and hyphens. Runs on whichever engine the context uses.
+func runGlobalSearchTreatsGrammarAsText(t *testing.T, ctx *MahresourcesContext) {
+	t.Helper()
+	if err := ctx.db.AutoMigrate(&models.Query{}); err != nil {
+		t.Fatalf("migrate queries: %v", err)
+	}
+	cases := []struct{ name, query string }{
+		{"Roll.txt", "Roll.txt"},
+		{"Roll.txt", "=Roll.txt"},
+		{"Rock and Roll or not near band", "Rock AND Roll"},
+		{"Rock and Roll or not near band", "rock OR roll"},
+		{"Rock and Roll or not near band", "NOT roll"},
+		{"Rock and Roll or not near band", "NEAR roll"},
+		{"Quoted \"phrase\" note", "\"phrase\""},
+		{"Quoted \"phrase\" note", "Quoted \"phrase"},
+		{"Paren (group) note", "(group)"},
+		{"Paren (group) note", "Paren (group"},
+		{"Wild star note", "sta*"},
+		{"Wild star note", "wild * star"},
+		{"Colon key: value note", "key: value"},
+		{"Colon key: value note", "Colon:"},
+		{"Hyphen-word note", "Hyphen-word"},
+		{"Hyphen-word note", "-Hyphen"},
+	}
+	seen := map[string]bool{}
+	for _, c := range cases {
+		if !seen[c.name] {
+			seen[c.name] = true
+			if err := ctx.db.Create(&models.Note{Name: c.name}).Error; err != nil {
+				t.Fatalf("create note %q: %v", c.name, err)
+			}
+		}
+	}
+	if err := ctx.InitFTS(); err != nil {
+		t.Fatalf("InitFTS: %v", err)
+	}
+	for _, c := range cases {
+		res, err := ctx.GlobalSearch(&query_models.GlobalSearchQuery{Query: c.query, Types: []string{"note"}})
+		if err != nil {
+			t.Errorf("GlobalSearch(%q): %v", c.query, err)
+			continue
+		}
+		found := false
+		for _, hit := range res.Results {
+			found = found || hit.Name == c.name
+		}
+		if !found {
+			t.Errorf("GlobalSearch(%q) = %d hits, none named %q", c.query, len(res.Results), c.name)
+		}
+	}
+}
+
+func TestGlobalSearchTreatsGrammarAsText(t *testing.T) {
+	runGlobalSearchTreatsGrammarAsText(t, createTestContextWithPlugins(t, ""))
 }

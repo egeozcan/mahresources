@@ -2204,12 +2204,23 @@ func (ctx *MahresourcesContext) ResolveParentScopeID(groupID uint) uint {
 	if groupID == 0 {
 		return mrql.UnresolvedScopeSentinel
 	}
-	if scopeRoot, forced, deny := ctx.principalForcedScope(); deny ||
-		(forced && (groupID == scopeRoot || ctx.ResolveRootScopeID(groupID) != scopeRoot)) {
+	scopeRoot, forced, deny := ctx.principalForcedScope()
+	if deny {
 		return mrql.UnresolvedScopeSentinel
 	}
 	var ownerID *uint
-	err := ctx.db.Table("groups").Select("owner_id").Where("id = ?", groupID).Scan(&ownerID).Error
+	var err error
+	if forced {
+		// One statement, so the owner returned is the one its subtree check
+		// saw: a re-parent committing between a check and a second read could
+		// otherwise hand back a group outside the subtree.
+		err = ctx.db.Raw(mrql.SubtreeCTEDefinition+`
+			SELECT g.owner_id FROM groups g
+			WHERE g.id = ? AND g.id <> ? AND g.owner_id IN (SELECT id FROM scope_tree)`,
+			scopeRoot, groupID, scopeRoot).Scan(&ownerID).Error
+	} else {
+		err = ctx.db.Table("groups").Select("owner_id").Where("id = ?", groupID).Scan(&ownerID).Error
+	}
 	if err != nil || ownerID == nil || *ownerID == 0 {
 		return mrql.UnresolvedScopeSentinel
 	}
@@ -2218,9 +2229,9 @@ func (ctx *MahresourcesContext) ResolveParentScopeID(groupID uint) uint {
 
 // ResolveRootScopeID walks the ownership chain from the given group ID to find
 // the root group. Returns mrql.UnresolvedScopeSentinel if the group doesn't exist.
-// For a group-limited principal the walk stops at its scope root, and a group
-// whose chain never reaches the scope root is outside the subtree and
-// unresolved (#122).
+// For a group-limited principal the root of every group in its subtree is its
+// scope root, at any depth, and a group outside the subtree is unresolved
+// (#122).
 func (ctx *MahresourcesContext) ResolveRootScopeID(groupID uint) uint {
 	if groupID == 0 {
 		return mrql.UnresolvedScopeSentinel
@@ -2229,23 +2240,22 @@ func (ctx *MahresourcesContext) ResolveRootScopeID(groupID uint) uint {
 	if deny {
 		return mrql.UnresolvedScopeSentinel
 	}
-	root := func(id uint) uint {
-		if forced && id != scopeRoot {
+	if forced {
+		var found []uint
+		err := ctx.db.Raw(mrql.SubtreeCTEDefinition+` SELECT id FROM scope_tree WHERE id = ?`, scopeRoot, groupID).Scan(&found).Error
+		if err != nil || len(found) == 0 {
 			return mrql.UnresolvedScopeSentinel
 		}
-		return id
+		return scopeRoot
 	}
 	current := groupID
 	for i := 0; i < 50; i++ {
-		if forced && current == scopeRoot {
-			return current
-		}
 		var ownerID *uint
 		err := ctx.db.Table("groups").Select("owner_id").Where("id = ?", current).Scan(&ownerID).Error
 		if err != nil || ownerID == nil || *ownerID == 0 {
-			return root(current)
+			return current
 		}
 		current = *ownerID
 	}
-	return root(current)
+	return current
 }
