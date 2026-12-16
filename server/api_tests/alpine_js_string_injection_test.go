@@ -370,6 +370,49 @@ func TestSectionConfigHiddenInputStartsEmpty(t *testing.T) {
 	t.Errorf("no SectionConfig input on /category/new")
 }
 
+// R7-7: the vitest event-order test installs its own listener, so it cannot
+// notice the fieldset losing its window-capture submit guard. Assert the
+// rendered attribute and the discard button for every carrier.
+func TestSectionConfigFieldsetKeepsSubmitGuardAndDiscard(t *testing.T) {
+	tc := SetupTestEnv(t)
+	for _, path := range []string{"/category/new", "/resourceCategory/new", "/noteType/new"} {
+		code, body := tc.getHTML(t, path)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, code)
+		}
+		z := html.NewTokenizer(strings.NewReader(body))
+		found, discard := false, false
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+				continue
+			}
+			tok := z.Token()
+			attrs := map[string]string{}
+			for _, a := range tok.Attr {
+				attrs[a.Key] = a.Val
+			}
+			if tok.Data == "fieldset" && strings.HasPrefix(attrs["x-data"], "sectionConfigForm(") {
+				found = true
+				if got := attrs["@submit.window.capture"]; got != "blockSubmit($event, $el)" {
+					t.Errorf("%s: @submit.window.capture = %q, want blockSubmit($event, $el)", path, got)
+				}
+			}
+			if tok.Data == "button" && attrs["@click"] == "discardLayoutChanges()" {
+				discard = true
+				if attrs["type"] != "button" {
+					t.Errorf("%s: discard button type = %q, want button", path, attrs["type"])
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no sectionConfigForm fieldset", path)
+		}
+		if !discard {
+			t.Errorf("%s: no discard layout button", path)
+		}
+	}
+}
+
 // The client parsed min and max with parseInt, which accepts surrounding
 // whitespace. A padded value must still make the field required and cap the
 // selection, and the template gets the trimmed number.

@@ -1494,17 +1494,17 @@ func (s *applyState) applyResources() error {
 }
 
 // dropNonRasterPreviews removes every preview entry that is not a raster image
-// from rp, with a warning each, and canonicalises the type of the rest. The
-// buffered bytes of a dropped entry are freed only when no retained entry
-// shares its preview_export_id: entries may share an id, and deleting shared
-// bytes would silently skip the accepted entry.
+// from rp, with a warning each, and canonicalises the type of the rest. It
+// never touches previewData: that map is archive-wide and entries of different
+// resources may share a preview_export_id, so freeing the bytes of a dropped
+// entry could silently starve an accepted reference processed later. The
+// dropped entry leaves rp.Previews, so its bytes are never persisted, and the
+// map is released when the import ends.
 func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.ResourcePayload) {
 	previews := rp.Previews[:0]
-	var rejected []string
 	for _, pp := range rp.Previews {
 		if !models.IsRasterImageContentType(pp.ContentType) {
 			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
-			rejected = append(rejected, pp.PreviewExportID)
 			continue
 		}
 		// Store only the canonical allow-listed type, never the raw header.
@@ -1512,18 +1512,6 @@ func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.Resource
 		previews = append(previews, pp)
 	}
 	rp.Previews = previews
-	for _, id := range rejected {
-		retained := false
-		for _, pp := range previews {
-			if pp.PreviewExportID == id {
-				retained = true
-				break
-			}
-		}
-		if !retained {
-			delete(s.previewData, id)
-		}
-	}
 }
 
 // applyOneResource creates a single resource row plus its versions, wires

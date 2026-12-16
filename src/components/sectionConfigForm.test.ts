@@ -105,11 +105,68 @@ describe('stripUnsafeKeys', () => {
 });
 
 describe('mergeSectionConfig', () => {
-  it('keeps a section object when the incoming value is null or not an object', () => {
-    const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true }, tags: true };
-    mergeSectionConfig(config, JSON.parse('{"ownEntities":null,"tags":false}'), sectionConfigDefaults('group'));
-    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
+  it('resolves a supplied null or non-object section to its defaults, as Go does (R7-3)', () => {
+    const d = sectionConfigDefaults('group');
+    const config: Record<string, any> = { ...JSON.parse(JSON.stringify(d)), ownEntities: { state: 'off', ownNotes: false, ownGroups: true, ownResources: true }, relatedEntities: { state: 'off', relatedGroups: false, relatedResources: true, relatedNotes: true } };
+    const changed = mergeSectionConfig(config, JSON.parse('{"ownEntities":null,"relatedEntities":false,"tags":false}'), d);
+    expect(changed).toBe(true);
+    expect(config.ownEntities).toEqual(d.ownEntities);
+    expect(config.relatedEntities).toEqual(d.relatedEntities);
     expect(config.tags).toBe(false);
+    // An omitted section keeps the target's value.
+    const keep: Record<string, any> = { ...JSON.parse(JSON.stringify(d)), relations: { state: 'off', forwardRelations: false, reverseRelations: true } };
+    mergeSectionConfig(keep, JSON.parse('{"ownEntities":null}'), d);
+    expect(keep.relations.state).toBe('off');
+  });
+
+  it('matches recognized keys case-insensitively and lets a later duplicate win (R7-4)', () => {
+    const d = sectionConfigDefaults('group');
+    const config = JSON.parse(JSON.stringify(d));
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"OwnNotes":false,"future":1},"TAGS":false}'), d);
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: false, ownGroups: true, ownResources: true, future: 1 });
+    expect(config.tags).toBe(false);
+    expect(Object.hasOwn(config, 'TAGS')).toBe(false);
+    const c2 = JSON.parse(JSON.stringify(d));
+    // Two spellings of one section merge, and a later spelling wins per key.
+    mergeSectionConfig(c2, JSON.parse('{"ownEntities":{"ownNotes":false,"ownGroups":false},"OWNENTITIES":{"OWNGROUPS":true}}'), d);
+    expect(c2.ownEntities).toEqual({ state: 'default', ownNotes: false, ownGroups: true, ownResources: true });
+    // Go folds the long s and the Kelvin sign to s and k.
+    const c3 = JSON.parse(JSON.stringify(d));
+    mergeSectionConfig(c3, JSON.parse('{"tag\u017f":false,"relatedEntities":{"relatedNotes":false}}'), d);
+    expect(c3.tags).toBe(false);
+  });
+
+  it('a null or wrong-typed sub-key or switch resolves to its default (R7-3, documented per-key choice)', () => {
+    const d = sectionConfigDefaults('group');
+    const config = JSON.parse(JSON.stringify(d));
+    config.tags = false;
+    mergeSectionConfig(config, JSON.parse('{"tags":null,"metaJson":"no","ownEntities":{"ownNotes":null,"ownGroups":0,"state":"","ownResources":false}}'), d);
+    expect(config.tags).toBe(true);
+    expect(config.metaJson).toBe(true);
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true, ownGroups: true, ownResources: false });
+  });
+
+  it('form init canonicalizes the stored spellings too (R7-4)', () => {
+    const { config } = sectionConfigForm('{"ownEntities":{"OwnNotes":false},"Tags":false,"ownEntities2":1}', 'group');
+    expect(config.ownEntities.ownNotes).toBe(false);
+    expect(Object.hasOwn(config.ownEntities, 'OwnNotes')).toBe(false);
+    expect(config.tags).toBe(false);
+    expect(config.ownEntities2).toBe(1);
+  });
+
+  it('discardLayoutChanges restores the loaded layout and clears dirty (R7-6)', () => {
+    const f = sectionConfigForm('{"tags":false}', 'group');
+    f.dirty = true;
+    f.config.tags = true;
+    f.config.future = { a: 1 };
+    f.config.future.self = f.config.future; // unserializable
+    expect(f.serializeError()).not.toBe('');
+    f.discardLayoutChanges();
+    expect(f.dirty).toBe(false);
+    expect(f.config.tags).toBe(false);
+    expect(Object.hasOwn(f.config, 'future')).toBe(false);
+    expect(f.serializeError()).toBe('');
+    expect(f.serialized()).toBe('');
   });
 
   it('replaces a supplied section by the defaults plus the supplied keys, not the current values (R6-2)', () => {
@@ -158,12 +215,15 @@ describe('extension keys are replaced, built-in sections keep their shape', () =
     expect(config.ownEntities.state).toBe('default');
   });
 
-  it('only keys whose default is a plain object are shape-preserving', () => {
+  it('known switches resolve null and wrong types to the default; extension keys are kept', () => {
     const defaults = sectionConfigDefaults('note');
     const config: Record<string, any> = JSON.parse(JSON.stringify(defaults));
-    mergeSectionConfig(config, JSON.parse('{"content":{"x":1},"tags":null}'), defaults);
-    expect(config.content).toEqual({ x: 1 });
-    expect(config.tags).toBeNull();
+    config.tags = false;
+    mergeSectionConfig(config, JSON.parse('{"content":{"x":1},"tags":null,"future":null}'), defaults);
+    // Go cannot read an object for a switch or a null: both resolve to the default.
+    expect(config.content).toBe(true);
+    expect(config.tags).toBe(true);
+    expect(config.future).toBeNull();
   });
 
   it('does not mutate the defaults it is given', () => {

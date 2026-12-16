@@ -32,10 +32,20 @@ describe('templateBundle.setSectionConfig', () => {
     templateBundle({ carrier: 'category' }).setSectionConfig(json);
   }
 
-  it('keeps a section object when the bundle carries null for it', () => {
-    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true } };
+  it('resolves a null section to its defaults on a non-default target, keeping omitted sections (R7-3)', () => {
+    const config: Record<string, unknown> = {
+      ownEntities: { state: 'off', ownNotes: false, ownGroups: true, ownResources: true },
+      relations: { state: 'off', forwardRelations: true, reverseRelations: true },
+    };
     applyTo(config, '{"ownEntities":null}');
-    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true, ownGroups: true, ownResources: true });
+    expect((config.relations as Record<string, unknown>).state).toBe('off');
+  });
+
+  it('a differently cased field is applied as the canonical key, as the server reads it (R7-4)', () => {
+    const config: Record<string, unknown> = {};
+    applyTo(config, '{"ownEntities":{"OwnNotes":false}}');
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: false, ownGroups: true, ownResources: true });
   });
 
   it('resolves the omitted keys of a supplied section to the defaults, as the server does (R6-2)', () => {
@@ -75,12 +85,12 @@ describe('templateBundle.setSectionConfig', () => {
     expect(config.list).toEqual({ a: 1 });
   });
 
-  it('still preserves built-in section shape on the same populated draft', () => {
+  it('keeps built-in section shape on the same populated draft', () => {
     const config = populated();
     applyTo(config, '{"ownEntities":{"state":"open"},"future":null}');
     expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
     applyTo(config, '{"ownEntities":null}');
-    expect((config.ownEntities as Record<string, unknown>).state).toBe('open');
+    expect((config.ownEntities as Record<string, unknown>).state).toBe('default');
   });
 });
 

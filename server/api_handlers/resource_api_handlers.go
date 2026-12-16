@@ -635,20 +635,6 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			return
 		}
 
-		// Include the latest preview row ID so custom-thumbnail uploads or
-		// regenerate (clear-thumbnails) actions invalidate any client cache.
-		previewVersion := ctx.LatestPreviewVersion(request.Context(), query.ID)
-		// The "v2" token versions the format: a pre-fix ETag (issue #152) may
-		// belong to a client's cached HTML/SVG body, so it must never match.
-		e := fmt.Sprintf(`"v2-%v-%d-%d-%d"`, resource.Hash, query.Width, query.Height, previewVersion)
-
-		writer.Header().Set("Etag", e)
-		writer.Header().Set("Cache-Control", "max-age=2592000")
-
-		// A matching condition earns a 304 only once the stored row passes
-		// the eligibility gate below; an ineligible row is never "not modified".
-		notModified := ifNoneMatchHits(request.Header.Values("If-None-Match"), e)
-
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
 		// The app only writes JPEG previews, but group import stored an
@@ -663,14 +649,23 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			if err != nil {
 				fmt.Printf("\n[ERROR]: %v\n", err)
 			}
-			// A fallback is not the preview the ETag names.
-			writer.Header().Del("Etag")
+			// A fallback is not a preview, so it carries no ETag.
 			writer.Header().Set("Cache-Control", "no-cache")
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
 			return
 		}
 
-		if notModified {
+		// The ETag names the row this response actually serves (its preview
+		// ID changes on every custom upload, clear, or regeneration), so a
+		// replacement between lookup and load can never be revalidated as the
+		// old row. The "v2" token versions the format: a pre-fix ETag
+		// (issue #152) may belong to a client's cached HTML/SVG body, so it
+		// must never match.
+		e := fmt.Sprintf(`"v2-%v-%d-%d-%d"`, resource.Hash, query.Width, query.Height, thumbnail.ID)
+		writer.Header().Set("Etag", e)
+		writer.Header().Set("Cache-Control", "max-age=2592000")
+
+		if ifNoneMatchHits(request.Header.Values("If-None-Match"), e) {
 			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -1288,14 +1283,15 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 
 // ifNoneMatchHits reports whether an If-None-Match field (possibly split over
 // several header lines) names the entity tag etag. The lines are joined with
-// ", " into one field value. "*" matches only as the entire trimmed value.
+// ", " into one field value. "*" matches only as the entire value, trimmed of
+// SP and HTAB only (other Unicode or control whitespace is not OWS).
 // Otherwise the value must be a well-formed list: each element is an optional
 // W/ prefix and a quoted opaque tag (which may itself contain commas and
 // asterisks), followed by optional whitespace and then a comma or the end of
 // the field. A malformed field matches nothing. Tags compare weakly (the W/
 // prefix is ignored, as If-None-Match requires).
 func ifNoneMatchHits(values []string, etag string) bool {
-	field := strings.TrimSpace(strings.Join(values, ", "))
+	field := strings.Trim(strings.Join(values, ", "), " \t")
 	if field == "*" {
 		return true
 	}
@@ -1312,12 +1308,20 @@ func ifNoneMatchHits(values []string, etag string) bool {
 		if i >= len(field) || field[i] != '"' {
 			return false
 		}
-		end := strings.IndexByte(field[i+1:], '"')
-		if end < 0 {
+		// The opaque tag is etagc*: %x21 / %x23-7E / obs-text. A space, tab,
+		// control byte, DEL or a nested quote makes the whole field malformed.
+		j := i + 1
+		for j < len(field) && field[j] != '"' {
+			if c := field[j]; c != 0x21 && (c < 0x23 || c == 0x7F) {
+				return false
+			}
+			j++
+		}
+		if j >= len(field) {
 			return false
 		}
-		tag := field[i : i+1+end+1]
-		i += end + 2
+		tag := field[i : j+1]
+		i = j + 1
 		for i < len(field) && (field[i] == ' ' || field[i] == '\t') {
 			i++
 		}

@@ -23,6 +23,19 @@ func TestIfNoneMatchHits(t *testing.T) {
 		{"unterminated", []string{`"v2-h`}, false},
 		{"empty", nil, false},
 		{"opaque comma", []string{`"a,` + e}, false},
+		{"space inside tag", []string{`"a b", ` + e}, false},
+		{"tab inside tag", []string{"\"a\tb\", " + e}, false},
+		{"space inside tag on separate line", []string{e, `"a b"`}, false},
+		{"tab inside tag on separate line", []string{e, "\"a\tb\""}, false},
+		{"control byte inside tag on separate line", []string{e, "\"a\x01b\""}, false},
+		{"DEL inside tag on separate line", []string{e, "\"a\x7fb\""}, false},
+		{"nested quote", []string{e, `"a"b"`}, false},
+		{"obs-text in tag is fine", []string{"\"a\xe9b\", " + e}, true},
+		{"star with tab padding", []string{"\t*\t"}, true},
+		{"star with vertical tab", []string{"\v*"}, false},
+		{"star with form feed", []string{"*\f"}, false},
+		{"star with NBSP", []string{"\u00a0*"}, false},
+		{"star with newline", []string{"*\n"}, false},
 	}
 	for _, c := range cases {
 		if got := ifNoneMatchHits(c.values, e); got != c.want {

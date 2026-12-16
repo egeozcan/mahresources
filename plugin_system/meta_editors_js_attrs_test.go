@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -218,7 +219,17 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 			got, err := strconv.ParseFloat(m[1], 64)
 			require.NoError(t, err)
 			assert.False(t, math.IsInf(got, 0) || math.IsNaN(got))
-			assert.InDelta(t, c.want, got, math.Abs(c.want)*1e-9)
+			if c.want == math.Trunc(c.want) && math.Abs(c.want) <= 1<<53 {
+				// Integral expectations are exact. ParseFloat would round a
+				// token such as 9007199254740993 onto 2^53 and hide an
+				// off-by-one, so an integer token is compared as text.
+				assert.Equal(t, c.want, got)
+				if n, ok := new(big.Int).SetString(m[1], 10); ok {
+					assert.Equal(t, strconv.FormatInt(int64(c.want), 10), n.String(), "step token %q is not exactly %v", m[1], c.want)
+				}
+			} else {
+				assert.InDelta(t, c.want, got, math.Abs(c.want)*1e-9)
+			}
 		})
 	}
 }

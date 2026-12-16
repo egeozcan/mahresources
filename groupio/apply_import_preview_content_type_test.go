@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,33 +112,81 @@ func TestApplyImport_DropsNonRasterPreviews(t *testing.T) {
 	}
 }
 
-// A rejected entry and an accepted entry may share a preview_export_id. The
-// shared bytes belong to the accepted entry, so rejecting the other must not
-// free them; bytes referenced by no retained entry are still reclaimed.
-func TestDropNonRasterPreviews_SharedExportIDKeepsBytes(t *testing.T) {
-	s := &applyState{
-		result: &ImportApplyResult{},
-		previewData: map[string][]byte{
-			"shared": []byte("JPEG"),
-			"orphan": []byte("<script>"),
-		},
+// previewData is archive-wide and entries of different resources may share a
+// preview_export_id. Dropping a non-raster reference must not free the bytes a
+// raster reference to the same id still needs, whichever resource is applied
+// first; the raster reference must persist those exact bytes.
+func TestApplyOneResource_SharedPreviewExportIDSurvivesNonRasterDrop(t *testing.T) {
+	var jpegBuf bytes.Buffer
+	if err := jpeg.Encode(&jpegBuf, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
 	}
-	rp := &archive.ResourcePayload{Name: "r", Previews: []archive.PreviewPayload{
-		{PreviewExportID: "shared", ContentType: "text/html", Width: 1, Height: 1},
-		{PreviewExportID: "shared", ContentType: "image/jpeg", Width: 2, Height: 2},
-		{PreviewExportID: "orphan", ContentType: "image/svg+xml", Width: 3, Height: 3},
-	}}
-	s.dropNonRasterPreviews("r1", rp)
-	if len(rp.Previews) != 1 || rp.Previews[0].Width != 2 {
-		t.Fatalf("retained previews = %+v", rp.Previews)
-	}
-	if string(s.previewData["shared"]) != "JPEG" {
-		t.Fatalf("shared bytes freed while an accepted entry references them")
-	}
-	if _, ok := s.previewData["orphan"]; ok {
-		t.Fatalf("unreferenced rejected bytes were not reclaimed")
-	}
-	if len(s.result.Warnings) != 2 {
-		t.Fatalf("warnings = %v", s.result.Warnings)
+	jpegBytes := jpegBuf.Bytes()
+
+	for _, order := range []string{"non-raster first", "raster first"} {
+		t.Run(order, func(t *testing.T) {
+			dsn := fmt.Sprintf("file:preview_ct_shared_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), time.Now().UnixNano())
+			db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if sqlDB, err := db.DB(); err == nil {
+					sqlDB.Close()
+				}
+			})
+			migrateTestSchema(t, db)
+			ctx := newTestCtx(t, db, afero.NewMemMapFs(), nil)
+
+			s := &applyState{
+				ctx:                ctx,
+				decisions:          &ImportDecisions{},
+				idMap:              map[string]uint{},
+				skippedM2M:         map[string]bool{},
+				createdResourceIDs: map[string]bool{},
+				blobPaths:          map[string]string{},
+				previewData:        map[string][]byte{"shared": jpegBytes},
+				result:             &ImportApplyResult{},
+			}
+			bad := &archive.ResourcePayload{Name: "bad", Previews: []archive.PreviewPayload{
+				{PreviewExportID: "shared", ContentType: "text/html", Width: 1, Height: 1},
+			}}
+			good := &archive.ResourcePayload{Name: "good", Previews: []archive.PreviewPayload{
+				{PreviewExportID: "shared", ContentType: "image/jpeg; x=\"<b>\"", Width: 2, Height: 2},
+			}}
+			type item struct {
+				id string
+				rp *archive.ResourcePayload
+			}
+			items := []item{{"r-bad", bad}, {"r-good", good}}
+			if order == "raster first" {
+				items = []item{items[1], items[0]}
+			}
+			for _, it := range items {
+				if err := db.Transaction(func(tx *gorm.DB) error {
+					return s.applyOneResource(tx, it.id, it.rp, &batchAccumulator{})
+				}); err != nil {
+					t.Fatalf("apply %s: %v", it.id, err)
+				}
+			}
+
+			var previews []models.Preview
+			if err := db.Where("resource_id = ?", s.idMap["r-good"]).Find(&previews).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(previews) != 1 || !bytes.Equal(previews[0].Data, jpegBytes) || previews[0].ContentType != "image/jpeg" {
+				t.Fatalf("raster reference persisted %d previews %+v, want exactly the shared JPEG bytes", len(previews), previews)
+			}
+			var badCount int64
+			if err := db.Model(&models.Preview{}).Where("resource_id = ?", s.idMap["r-bad"]).Count(&badCount).Error; err != nil {
+				t.Fatal(err)
+			}
+			if badCount != 0 {
+				t.Fatalf("the non-raster reference persisted %d previews", badCount)
+			}
+			if len(s.result.Warnings) != 1 || !strings.Contains(s.result.Warnings[0], "text/html") {
+				t.Fatalf("warnings = %v, want one for the dropped text/html preview", s.result.Warnings)
+			}
+		})
 	}
 }

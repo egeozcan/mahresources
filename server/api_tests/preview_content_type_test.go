@@ -1,9 +1,14 @@
 package api_tests
 
 import (
+	"bytes"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mahresources/models"
@@ -16,6 +21,7 @@ import (
 // placeholder.
 func TestPreviewServesOnlyRasterImageRows(t *testing.T) {
 	tc := SetupTestEnv(t)
+	jpegBytes, pngBytes := tinyImages(t)
 	cases := []struct {
 		resourceType, previewType string
 		served                    bool
@@ -33,8 +39,14 @@ func TestPreviewServesOnlyRasterImageRows(t *testing.T) {
 		if err := tc.DB.Create(res).Error; err != nil {
 			t.Fatal(err)
 		}
-		row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: c.previewType,
-			Data: []byte("<script>alert(document.domain)</script>")}
+		data := []byte("<script>alert(document.domain)</script>")
+		if c.served {
+			data = jpegBytes
+			if strings.HasPrefix(c.previewType, "image/png") {
+				data = pngBytes
+			}
+		}
+		row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: c.previewType, Data: data}
 		if err := tc.DB.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -44,6 +56,9 @@ func TestPreviewServesOnlyRasterImageRows(t *testing.T) {
 		if c.served {
 			if rr.Code != http.StatusOK || got != models.BaseContentType(c.previewType) {
 				t.Errorf("%s preview: %d %q, want 200 %q", c.previewType, rr.Code, got, models.BaseContentType(c.previewType))
+			}
+			if !bytes.Equal(rr.Body.Bytes(), data) {
+				t.Errorf("%s preview body is %d bytes, want the stored %d image bytes", c.previewType, rr.Body.Len(), len(data))
 			}
 			continue
 		}
@@ -56,6 +71,20 @@ func TestPreviewServesOnlyRasterImageRows(t *testing.T) {
 			t.Errorf("%s preview: %d %q, want the placeholder redirect", c.previewType, rr.Code, rr.Header().Get("Location"))
 		}
 	}
+}
+
+// tinyImages returns a real, decodable JPEG and PNG.
+func tinyImages(t *testing.T) (jpegBytes, pngBytes []byte) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	var j, p bytes.Buffer
+	if err := jpeg.Encode(&j, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(&p, img); err != nil {
+		t.Fatal(err)
+	}
+	return j.Bytes(), p.Bytes()
 }
 
 func previewGet(tc *TestContext, url, ifNoneMatch string) *httptest.ResponseRecorder {
@@ -211,5 +240,45 @@ func TestPreview304NeedsEligibleRowForThisRequest(t *testing.T) {
 		if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
 			t.Errorf("missing size, If-None-Match %s: %d %q, want 307 placeholder", inm, rr.Code, rr.Header().Get("Location"))
 		}
+	}
+}
+
+// A cold request generates the preview. Its ETag must name the row it served,
+// so revalidating with that ETag immediately earns a 304 (not a stale tag from
+// before the row existed), and the body matches the stored row.
+func TestPreviewColdRequestETagRevalidates(t *testing.T) {
+	tc := SetupTestEnv(t)
+	jpegBytes, _ := tinyImages(t)
+	res := &models.Resource{Name: "pvcold", Hash: "pvcoldhash", ContentType: "application/x-foo"}
+	if err := tc.DB.Create(res).Error; err != nil {
+		t.Fatal(err)
+	}
+	row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: jpegBytes}
+	if err := tc.DB.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+	first := previewGet(tc, url, "")
+	etag := first.Header().Get("Etag")
+	if first.Code != http.StatusOK || !bytes.Equal(first.Body.Bytes(), jpegBytes) {
+		t.Fatalf("cold request: %d, %d body bytes", first.Code, first.Body.Len())
+	}
+	if want := `"v2-pvcoldhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
+		t.Fatalf("ETag %q, want %q", etag, want)
+	}
+	if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
+		t.Errorf("immediate revalidation with %s: %d, want 304", etag, rr.Code)
+	}
+	// Replacing the row changes the served row's ID, so the old tag misses.
+	if err := tc.DB.Delete(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	repl := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: jpegBytes}
+	if err := tc.DB.Create(repl).Error; err != nil {
+		t.Fatal(err)
+	}
+	rr := previewGet(tc, url, etag)
+	if rr.Code != http.StatusOK || rr.Header().Get("Etag") == etag {
+		t.Errorf("after replacement: %d ETag %q, want 200 with a new ETag", rr.Code, rr.Header().Get("Etag"))
 	}
 }

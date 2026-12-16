@@ -7,6 +7,7 @@
 
     <input type="hidden" name="SectionConfig" :value="serialized()">
     <p class="text-sm text-red-700 mb-2" role="alert" x-show="serializeError() !== ''" x-text="serializeError()"></p>
+    <p class="mb-2" x-show="dirty"><button type="button" class="text-sm underline text-amber-800" @click="discardLayoutChanges()">Discard layout changes</button></p>
 
     {# Laid out like the detail page it controls (header, main column, sidebar, in page order), with the list card beside it. Keep the order in step with displayGroup.tpl, displayResource.tpl, displayNote.tpl and the card partials. #}
     <p class="text-sm text-stone-600 mb-2">

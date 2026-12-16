@@ -23,15 +23,20 @@ export function sectionConfigDefaults(type) {
     return JSON.parse(JSON.stringify(type === 'group' ? groupDefaults : type === 'note' ? noteDefaults : resourceDefaults));
 }
 
-export function sectionConfigForm(initialJson, type) {
-    const defaults = sectionConfigDefaults(type);
+// buildInitialConfig is the layout the form shows for the stored JSON: the
+// carrier defaults with the stored value canonicalized and merged over them.
+function buildInitialConfig(initialJson, defaults) {
     let parsed = {};
     try { parsed = initialJson ? JSON.parse(initialJson) : {}; } catch { parsed = {}; }
     if (!isPlainObject(parsed)) parsed = {};
-    // Deep merge: defaults first, then parsed overrides. "__proto__" is dropped
-    // at every depth (the server rejects it too); other keys are kept as data.
     const config = JSON.parse(JSON.stringify(defaults));
     mergeSectionConfig(config, parsed, defaults);
+    return config;
+}
+
+export function sectionConfigForm(initialJson, type) {
+    const defaults = sectionConfigDefaults(type);
+    const config = buildInitialConfig(initialJson, defaults);
     return {
         config,
         type,
@@ -66,6 +71,14 @@ export function sectionConfigForm(initialJson, type) {
         // serializeError is the visible message, '' when there is nothing wrong.
         serializeError() {
             return this.unsendable();
+        },
+        // discardLayoutChanges restores the layout to what the form loaded with
+        // (rebuilt from the stored JSON, so it works even when the edited config
+        // cannot be cloned or stringified) and goes clean again: the hidden input
+        // submits nothing and the stored column is kept. Touches no other field.
+        discardLayoutChanges() {
+            this.config = buildInitialConfig(initialJson, defaults);
+            this.dirty = false;
         },
         // blockSubmit cancels the submit of the form that holds this fieldset
         // while the edited layout cannot be serialized.
@@ -150,16 +163,86 @@ export function stripUnsafeKeys(value) {
     return value;
 }
 
+// foldKey is the case folding encoding/json uses to match an object key to a
+// struct field (simple Unicode folding, so the long s and the Kelvin sign match
+// "s" and "k"). Per code point, so a character whose upper case is several
+// characters (the sharp s) stays itself, as in Go.
+function foldKey(k) {
+    let out = '';
+    for (const c of k) {
+        const u = c.toUpperCase();
+        out += [...u].length === 1 ? u.toLowerCase() : c;
+    }
+    return out;
+}
+
+// canonicalKey returns the spelling in `known` (an object whose own keys are the
+// recognized names) that Go's decoder would route `key` to: the exact name when
+// present, else the first case-insensitive match. undefined for an extension key.
+function canonicalKey(known, key) {
+    if (Object.hasOwn(known, key)) return key;
+    const f = foldKey(key);
+    for (const name of Object.keys(known)) if (foldKey(name) === f) return name;
+    return undefined;
+}
+
+// sameKind reports whether v has the type Go's raw struct field would accept:
+// the kind of the default (boolean switch or string state).
+function sameKind(def, v) {
+    return typeof v === typeof def;
+}
+
+// canonicalizeSectionConfig turns supplied JSON (already sanitized) into what Go
+// (models/section_config.go Resolve*SectionConfig) resolves it to, as a partial
+// object: recognized names in their canonical spelling, extension keys untouched.
+//
+// Go unmarshals into pointer fields, so: keys match case-insensitively and are
+// applied in order (a later duplicate wins; two spellings of one section merge
+// their sub-keys, as decoding into an already-allocated pointer does); null
+// resets a field to its default, and a null section to all-default.
+//
+// A value of the wrong type (a number for a switch, false for a section, a
+// non-string state) makes Go's json.Unmarshal fail, and the resolver then falls
+// back to the ENTIRE default layout. This form does not mirror that all-or-nothing
+// fallback: it treats a wrong-typed value as null (that one key or section takes
+// its default) and keeps every valid choice, which loses nothing the author
+// meant and repairs the bad key the first time the layout is saved. An empty
+// state string is the default state, as in Go's stateDefault.
+function canonicalizeSectionConfig(parsed, defaults) {
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+        const name = defaults ? canonicalKey(defaults, k) : undefined;
+        if (name === undefined) { out[k] = v; continue; }
+        const def = defaults[name];
+        if (isPlainObject(def)) {
+            if (isPlainObject(v)) {
+                if (!isPlainObject(out[name])) out[name] = {};
+                for (const [sk, sv] of Object.entries(v)) {
+                    const sname = canonicalKey(def, sk);
+                    if (sname === undefined) { out[name][sk] = sv; continue; }
+                    if (sv === null || !sameKind(def[sname], sv) || sv === '') delete out[name][sname];
+                    else out[name][sname] = sv;
+                }
+            } else {
+                out[name] = {};
+            }
+        } else if (v === null || !sameKind(def, v)) {
+            out[name] = def;
+        } else {
+            out[name] = v;
+        }
+    }
+    return out;
+}
+
 // mergeSectionConfig applies parsed JSON (owned by the caller, sanitized in
-// place) to config in place. A key whose DEFAULT value in `defaults` is a plain
-// object is a built-in section. When parsed supplies it as a plain object, the
-// section is REPLACED by the carrier's defaults for that section with the
-// supplied keys over them, because the server resolves every omitted key of a
-// supplied section to its default, not to what the target form currently shows.
-// Anything else supplied for a built-in section (null, a scalar) keeps the
-// current section, as the server resolves it to the defaults and the template
-// reads config.<section>.state. Every other key (booleans, extension keys) is
-// replaced by the sanitized incoming value, null and objects included. Keys
+// place) to config in place, after canonicalizeSectionConfig has resolved it the
+// way the server does. A key whose DEFAULT value in `defaults` is a plain object
+// is a built-in section: a supplied section (null and a wrong type included, as
+// {}) is REPLACED by the carrier's defaults for that section with the supplied
+// keys over them, because the server resolves every omitted key of a supplied
+// section to its default, not to what the target form currently shows. Every
+// other key (booleans, extension keys) is replaced by the incoming value. Keys
 // absent from parsed (sections included) keep their current value. Returns true
 // when any value actually changed (structural comparison), so a caller can leave
 // the form clean after a no-op fill. The form's own initialization starts from
@@ -167,18 +250,16 @@ export function stripUnsafeKeys(value) {
 export function mergeSectionConfig(config, parsed, defaults) {
     if (!isPlainObject(parsed)) return false;
     stripUnsafeKeys(parsed);
+    const canon = canonicalizeSectionConfig(parsed, defaults);
     let changed = false;
-    for (const [k, v] of Object.entries(parsed)) {
+    for (const [k, v] of Object.entries(canon)) {
+        let next = v;
         if (defaults && Object.hasOwn(defaults, k) && isPlainObject(defaults[k])) {
-            if (!isPlainObject(v)) continue;
-            const replacement = JSON.parse(JSON.stringify(defaults[k]));
-            for (const [sk, sv] of Object.entries(v)) replacement[sk] = sv;
-            if (!Object.hasOwn(config, k) || !sameValue(config[k], replacement)) changed = true;
-            config[k] = replacement;
-        } else {
-            if (!Object.hasOwn(config, k) || !sameValue(config[k], v)) changed = true;
-            config[k] = v;
+            next = JSON.parse(JSON.stringify(defaults[k]));
+            for (const [sk, sv] of Object.entries(v)) next[sk] = sv;
         }
+        if (!Object.hasOwn(config, k) || !sameValue(config[k], next)) changed = true;
+        config[k] = next;
     }
     return changed;
 }
