@@ -2,6 +2,7 @@ package plugin_system
 
 import (
 	"bufio"
+	"errors"
 	"mime"
 	"net/http"
 	"net/textproto"
@@ -159,18 +160,63 @@ func RedactedRequestURL(u *url.URL) string {
 // from the header first, so a body that also carries it reaches the handler
 // unread, and src/csrf.js prepends the field to every native multipart form.
 // Any other body is returned unchanged.
+//
+// Which bodies count is decided by CSRFTokenBodyKind, the predicate the CSRF
+// middleware reads the token by. A multipart body whose Content-Type that
+// predicate cannot use (no boundary, or parameters that do not parse) is
+// withheld whole rather than passed on unread, since it may repeat a token the
+// header carried. Any other type (JSON, text) is never rewritten: the
+// middleware reads no token from it.
 func RedactCredentialBody(contentType, body string) string {
 	if body == "" {
 		return body
 	}
-	mediaType, params, err := mime.ParseMediaType(contentType)
+	kind, boundary := CSRFTokenBodyKind(contentType)
 	switch {
-	case contentType == "" || (err == nil && mediaType == "application/x-www-form-urlencoded"):
+	case kind == CSRFBodyURLEncoded || contentType == "":
 		return stripCredentialPairs(body)
-	case err == nil && mediaType == "multipart/form-data" && params["boundary"] != "":
-		return stripCredentialParts(body, params["boundary"])
+	case kind == CSRFBodyMultipart:
+		return stripCredentialParts(body, boundary)
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/"):
+		return ""
 	}
 	return body
+}
+
+// CSRFBodyKind says where in a request body the CSRF token can be carried.
+type CSRFBodyKind int
+
+const (
+	// CSRFBodyNone: the body carries no token the middleware reads.
+	CSRFBodyNone CSRFBodyKind = iota
+	// CSRFBodyURLEncoded: a csrf_token field of an urlencoded form.
+	CSRFBodyURLEncoded
+	// CSRFBodyMultipart: a csrf_token part of a multipart form.
+	CSRFBodyMultipart
+)
+
+// CSRFTokenBodyKind classifies a request's Content-Type for the CSRF token. It
+// is the one predicate both server/csrf.go (where it reads the token from) and
+// RedactCredentialBody (what it strips before a plugin sees the body) use, so
+// the two cannot disagree. It follows Go's own form parsing: the media type is
+// compared case-insensitively, an urlencoded type with malformed parameters
+// still counts (net/http parses that body), and a multipart type counts only
+// with parameters that parse and name a boundary (the multipart reader needs
+// one). The boundary is returned for CSRFBodyMultipart.
+func CSRFTokenBodyKind(contentType string) (CSRFBodyKind, string) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return CSRFBodyNone, ""
+	}
+	switch mediaType {
+	case "application/x-www-form-urlencoded":
+		return CSRFBodyURLEncoded, ""
+	case "multipart/form-data":
+		if err == nil && params["boundary"] != "" {
+			return CSRFBodyMultipart, params["boundary"]
+		}
+	}
+	return CSRFBodyNone, ""
 }
 
 // stripCredentialParts removes the parts of a multipart body whose form field
