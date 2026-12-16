@@ -51,3 +51,44 @@ func TestPublicAssetFileServerServesIndexButNoListing(t *testing.T) {
 		t.Errorf("GET /public/bare/a.txt: want 200, got %d", rr.Code)
 	}
 }
+
+// If index.html disappears between the wrapper's check and http.FileServer's
+// own open, the directory still is not listed.
+func TestPublicAssetFileServerIndexRaceDoesNotList(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "site")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"index.html", "secret.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fsys := &indexOpenCounter{FileSystem: http.Dir(root)}
+	h := http.StripPrefix("/public/", http.FileServer(noDirectoryFS{fsys}))
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/public/site/", nil))
+	if strings.Contains(rr.Body.String(), "secret.txt") {
+		t.Fatalf("directory listed after the index vanished: %d %q", rr.Code, rr.Body.String())
+	}
+	if rr.Code == http.StatusOK {
+		t.Fatalf("want an error status, got 200 %q", rr.Body.String())
+	}
+}
+
+// indexOpenCounter lets the first index.html open succeed and fails later ones.
+type indexOpenCounter struct {
+	http.FileSystem
+	indexOpens int
+}
+
+func (c *indexOpenCounter) Open(name string) (http.File, error) {
+	if filepath.Base(name) == "index.html" {
+		c.indexOpens++
+		if c.indexOpens > 1 {
+			return nil, os.ErrNotExist
+		}
+	}
+	return c.FileSystem.Open(name)
+}

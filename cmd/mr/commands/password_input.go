@@ -27,10 +27,10 @@ type passwordInput struct {
 // withPrompt is set, --prompt-password. They are mutually exclusive.
 func addPasswordFlags(cmd *cobra.Command, p *passwordInput, usage string, withPrompt bool) {
 	cmd.Flags().StringVar(&p.value, "password", "", usage+". Visible in shell history and the process list; prefer --password-stdin or the prompt")
-	cmd.Flags().BoolVar(&p.stdin, "password-stdin", false, "Read the password from the first line of standard input")
+	cmd.Flags().BoolVar(&p.stdin, "password-stdin", false, "Read the password from the first line of standard input. Required on platforms without a no-echo terminal prompt (Windows); there it must be piped, not typed")
 	names := []string{"password", "password-stdin"}
 	if withPrompt {
-		cmd.Flags().BoolVar(&p.prompt, "prompt-password", false, "Prompt for the password on the terminal, without echo")
+		cmd.Flags().BoolVar(&p.prompt, "prompt-password", false, "Prompt for the password on the terminal, without echo (Linux, macOS and BSD only)")
 		names = append(names, "prompt-password")
 	}
 	cmd.MarkFlagsMutuallyExclusive(names...)
@@ -76,30 +76,22 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 	return pws[0], nil
 }
 
-// cleanPasswordLine drops the bytes of a terminal line that are not password
-// text: complete escape sequences (CSI "ESC [ ... final", SS3 "ESC O x", as
-// sent by arrow and function keys), a lone ESC and other control bytes.
-func cleanPasswordLine(raw []byte) []byte {
-	out := make([]byte, 0, len(raw))
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		switch {
-		case c == 0x1b:
-			if i+1 < len(raw) && raw[i+1] == '[' {
-				i += 2
-				for i < len(raw) && raw[i] >= 0x20 && raw[i] <= 0x3f {
-					i++
-				}
-				// raw[i] is the final byte (0x40-0x7e), consumed by the loop's i++.
-			} else if i+1 < len(raw) && raw[i+1] == 'O' {
-				i += 2
-			}
-		case c < 0x20 || c == 0x7f:
-		default:
-			out = append(out, c)
+// errPasswordControlBytes rejects a terminal line carrying bytes that are not
+// password text. They are never dropped or rewritten: the password submitted
+// must be exactly the one typed, or none.
+var errPasswordControlBytes = errors.New("password contains control characters or escape sequences; use --password-stdin")
+
+// checkPasswordLine returns raw unchanged (tabs and every other printable or
+// non-ASCII byte are kept) or errPasswordControlBytes when it contains ESC
+// (arrow and function keys arrive as ESC sequences), another C0 control byte
+// other than tab, or DEL.
+func checkPasswordLine(raw []byte) ([]byte, error) {
+	for _, c := range raw {
+		if (c < 0x20 && c != '\t') || c == 0x7f {
+			return nil, errPasswordControlBytes
 		}
 	}
-	return out
+	return raw, nil
 }
 
 // readPasswordLine reads the first line of r, without its line ending. A line

@@ -454,3 +454,14 @@ func IsURLEncodedForm(contentType string) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
 	return err == nil && mt == "application/x-www-form-urlencoded"
 }
+
+// MayBeURLEncodedForm is the broader test for redaction: it also matches a
+// form type whose optional parameters do not parse, so a credential field is
+// never handed on merely because a charset parameter is malformed.
+func MayBeURLEncodedForm(contentType string) bool {
+	if IsURLEncodedForm(contentType) {
+		return true
+	}
+	mt, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mt), "application/x-www-form-urlencoded")
+}

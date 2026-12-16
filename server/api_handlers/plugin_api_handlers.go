@@ -954,7 +954,7 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 			// Past the size checks, so the limit applies to the request as
 			// sent. The plugin never sees the session's CSRF token, however
 			// the request authenticated.
-			if http_utils.IsURLEncodedForm(r.Header.Get("Content-Type")) {
+			if http_utils.MayBeURLEncodedForm(r.Header.Get("Content-Type")) {
 				body = plugin_system.StripCredentialFormFields(body)
 			}
 		}

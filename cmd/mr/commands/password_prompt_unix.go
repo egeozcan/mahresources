@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || freebsd || netbsd || openbsd || dragonfly
 
 package commands
 
@@ -29,8 +29,8 @@ import (
 // the same restore path (exit 130) as soon as the state is saved.
 //
 // Canonical mode does not interpret escape sequences: an arrow key arrives as
-// ESC [ D. cleanPasswordLine removes such sequences so they cannot change the
-// submitted password.
+// ESC [ D. checkPasswordLine rejects such a line instead of rewriting it, so
+// the submitted password is always exactly the bytes typed.
 func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string, error) {
 	fd := int(f.Fd())
 	stderr := cmd.ErrOrStderr()
@@ -77,7 +77,10 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 		if rerr != nil {
 			return nil, fmt.Errorf("read password: %w", rerr)
 		}
-		pw := cleanPasswordLine(raw)
+		pw, cerr := checkPasswordLine(raw)
+		if cerr != nil {
+			return nil, cerr
+		}
 		if len(pw) == 0 {
 			return nil, errors.New("empty password")
 		}

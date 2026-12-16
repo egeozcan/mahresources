@@ -40,8 +40,8 @@ mr user update 4 --disabled --prompt-password
 |------|------|---------|-------------|
 | `--username` | string | `` | New username |
 | `--password` | string | `` | New password (omit every password flag to keep the current one; setting one revokes the account's sessions and tokens). Visible in shell history and the process list; prefer --password-stdin or the prompt |
-| `--password-stdin` | bool | `false` | Read the password from the first line of standard input |
-| `--prompt-password` | bool | `false` | Prompt for the password on the terminal, without echo |
+| `--password-stdin` | bool | `false` | Read the password from the first line of standard input. Required on platforms without a no-echo terminal prompt (Windows); there it must be piped, not typed |
+| `--prompt-password` | bool | `false` | Prompt for the password on the terminal, without echo (Linux, macOS and BSD only) |
 | `--role` | string | `` | New role: admin, editor, user, or guest |
 | `--display-name` | string | `` | New display name |
 | `--scope-group` | uint | `0` | New scope group id (use 0 to clear) |

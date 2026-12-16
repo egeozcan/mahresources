@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || freebsd || netbsd || openbsd || dragonfly
 
 package commands
 

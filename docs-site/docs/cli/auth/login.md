@@ -41,7 +41,7 @@ mr auth login --username alice --password-stdin < ~/.config/mr-password
 |------|------|---------|-------------|
 | `--username` | string | `` | Account username |
 | `--password` | string | `` | Account password. Visible in shell history and the process list; prefer --password-stdin or the prompt |
-| `--password-stdin` | bool | `false` | Read the password from the first line of standard input |
+| `--password-stdin` | bool | `false` | Read the password from the first line of standard input. Required on platforms without a no-echo terminal prompt (Windows); there it must be piped, not typed |
 | `--name` | string | `mr cli` | Label for the minted API token |
 ### Inherited global flags
 

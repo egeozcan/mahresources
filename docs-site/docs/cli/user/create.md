@@ -35,7 +35,7 @@ mr user create --username bob --role guest --scope-group 7 --password-stdin < bo
 |------|------|---------|-------------|
 | `--username` | string | `` | Username (required, unique) **(required)** |
 | `--password` | string | `` | Password (prompted for when omitted). Visible in shell history and the process list; prefer --password-stdin or the prompt |
-| `--password-stdin` | bool | `false` | Read the password from the first line of standard input |
+| `--password-stdin` | bool | `false` | Read the password from the first line of standard input. Required on platforms without a no-echo terminal prompt (Windows); there it must be piped, not typed |
 | `--role` | string | `` | Role: admin, editor, user, or guest (required) **(required)** |
 | `--display-name` | string | `` | Optional display name |
 | `--scope-group` | uint | `0` | Scope group id (required for guest, optional for user) |

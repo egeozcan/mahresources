@@ -196,6 +196,32 @@ func TestPluginFormMixedCaseContentType(t *testing.T) {
 	}
 }
 
+// A form type whose optional parameter does not parse yields no body token
+// (403), and with a header token the plugin still never sees a csrf_token pair.
+func TestPluginFormMalformedParameterStillRedacted(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	const malformed = "application/x-www-form-urlencoded; charset"
+
+	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": malformed},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("POST %s with only a body token: want 403, got %d", path, rr.Code)
+		}
+
+		rr = doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": malformed, "X-CSRF-Token": token},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token=stray&keep=1"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("POST %s with a header token: want 200, got %d: %s", path, rr.Code, rr.Body.String())
+		}
+		out := strings.ReplaceAll(rr.Body.String(), `\u0026`, "&")
+		if strings.Contains(out, "stray") {
+			t.Errorf("POST %s: plugin saw the credential field: %s", path, out)
+		}
+	}
+}
+
 // A type that only starts with the URL-encoded type is not a form: the body is
 // not searched for a token (403 without a header token) and reaches the plugin
 // unchanged when a header token is used.

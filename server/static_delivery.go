@@ -3,6 +3,7 @@ package server
 import (
 	"compress/gzip"
 	"io"
+	"io/fs"
 	"mahresources/storedfile"
 	"net/http"
 	"os"
@@ -397,12 +398,28 @@ func (n noDirectoryFS) Open(name string) (http.File, error) {
 		f.Close()
 		return nil, err
 	}
-	if info.IsDir() && !n.hasIndex(name) {
+	if !info.IsDir() {
+		return f, nil
+	}
+	if !n.hasIndex(name) {
 		f.Close()
 		return nil, os.ErrNotExist
 	}
-	return f, nil
+	// http.FileServer opens index.html again to serve it; if that second open
+	// fails (the file was replaced in between) it falls back to a listing, so
+	// the directory handle refuses to enumerate.
+	return unlistableDir{f}, nil
 }
+
+// unlistableDir is a directory whose entries cannot be read, so
+// http.FileServer can serve its index.html but never list it.
+type unlistableDir struct{ http.File }
+
+func (unlistableDir) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrPermission }
+
+// ReadDir hides the embedded file's fs.ReadDirFile method, which
+// http.FileServer prefers to Readdir.
+func (unlistableDir) ReadDir(int) ([]fs.DirEntry, error) { return nil, os.ErrPermission }
 
 // hasIndex reports whether directory name holds a regular index.html file,
 // which http.FileServer serves in place of a listing.

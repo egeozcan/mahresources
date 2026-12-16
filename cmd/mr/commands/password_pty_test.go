@@ -42,8 +42,73 @@ func TestPasswordPTYHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+// testPTY owns the pty pair and the child. A goroutine pumps the master into
+// chunks, so every wait is a select with a timer. master.Fd() (used to query
+// termios) puts the file in blocking mode and disables deadlines, so a read
+// with a deadline cannot be relied on to return.
 type testPTY struct {
 	master, slave *os.File
+	cmd           *exec.Cmd
+	chunks        chan []byte
+}
+
+const ptyTimeout = 10 * time.Second
+
+func (p *testPTY) pump() {
+	defer close(p.chunks)
+	for {
+		buf := make([]byte, 256)
+		n, err := p.master.Read(buf)
+		if n > 0 {
+			p.chunks <- buf[:n]
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// next returns the next chunk of master output, or false after d (or when the
+// master is closed).
+func (p *testPTY) next(d time.Duration) ([]byte, bool) {
+	select {
+	case b, ok := <-p.chunks:
+		return b, ok
+	case <-time.After(d):
+		return nil, false
+	}
+}
+
+// fail kills and reaps the child, then fails the test; it never blocks on a
+// child that stopped answering.
+func (p *testPTY) fail(t *testing.T, format string, args ...any) {
+	t.Helper()
+	_ = p.cmd.Process.Kill()
+	go func() {
+		for range p.chunks { // keep draining so the exiting session leader is released
+		}
+	}()
+	reaped := make(chan struct{})
+	go func() { _ = p.cmd.Wait(); close(reaped) }()
+	select {
+	case <-reaped:
+	case <-time.After(ptyTimeout):
+	}
+	t.Fatalf(format, args...)
+}
+
+// wait reaps the child within ptyTimeout and returns its exit error.
+func (p *testPTY) wait(t *testing.T) error {
+	t.Helper()
+	waited := make(chan error, 1)
+	go func() { waited <- p.cmd.Wait() }()
+	select {
+	case err := <-waited:
+		return err
+	case <-time.After(ptyTimeout):
+		p.fail(t, "child did not exit")
+		return nil
+	}
 }
 
 func echoOn(t *testing.T, term *os.File) bool {
@@ -61,7 +126,7 @@ func startPTYHelper(t *testing.T, mode string) (*exec.Cmd, *testPTY) {
 	if err != nil {
 		t.Skipf("no pty available: %v", err)
 	}
-	t.Cleanup(func() { master.Close(); slave.Close() })
+	t.Cleanup(func() { slave.Close(); master.Close() })
 	c := exec.Command(os.Args[0], "-test.run=^TestPasswordPTYHelper$")
 	c.Env = append(os.Environ(), ptyHelperEnv+"="+mode)
 	c.Stdin, c.Stdout, c.Stderr = slave, slave, slave
@@ -69,28 +134,33 @@ func startPTYHelper(t *testing.T, mode string) (*exec.Cmd, *testPTY) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	return c, &testPTY{master, slave}
+	p := &testPTY{master: master, slave: slave, cmd: c, chunks: make(chan []byte, 64)}
+	go p.pump()
+	return c, p
 }
 
-// readUntil accumulates master output until marker appears or the deadline.
+// readUntil accumulates master output until marker appears; on timeout it
+// kills the child and fails.
 func (p *testPTY) readUntil(t *testing.T, acc *bytes.Buffer, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	buf := make([]byte, 256)
+	deadline := time.Now().Add(ptyTimeout)
 	for !strings.Contains(acc.String(), marker) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %q; got %q", marker, acc.String())
+		left := time.Until(deadline)
+		if left <= 0 {
+			p.fail(t, "timed out waiting for %q; got %q", marker, acc.String())
 		}
-		_ = p.master.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-		n, _ := p.master.Read(buf)
-		acc.Write(buf[:n])
+		if b, ok := p.next(left); ok {
+			acc.Write(b)
+		} else if time.Now().Before(deadline) {
+			p.fail(t, "terminal closed while waiting for %q; got %q", marker, acc.String())
+		}
 	}
 }
 
 func TestPasswordPromptNeverEchoes(t *testing.T) {
 	for _, mode := range []string{"single", "confirm"} {
 		t.Run(mode, func(t *testing.T) {
-			c, p := startPTYHelper(t, mode)
+			_, p := startPTYHelper(t, mode)
 			var out bytes.Buffer
 			prompts := []string{"Password: "}
 			if mode == "confirm" {
@@ -108,7 +178,7 @@ func TestPasswordPromptNeverEchoes(t *testing.T) {
 				}
 			}
 			p.readUntil(t, &out, fmt.Sprintf("LEN:%d", len(secret)))
-			if err := c.Wait(); err != nil {
+			if err := p.wait(t); err != nil {
 				t.Fatalf("helper: %v (%q)", err, out.String())
 			}
 			if strings.Contains(out.String(), "hunter2") {
@@ -122,7 +192,7 @@ func TestPasswordPromptNeverEchoes(t *testing.T) {
 }
 
 func TestPasswordPromptCtrlCRestoresEcho(t *testing.T) {
-	c, p := startPTYHelper(t, "single")
+	_, p := startPTYHelper(t, "single")
 	var out bytes.Buffer
 	p.readUntil(t, &out, "Password: ")
 	if echoOn(t, p.master) {
@@ -134,15 +204,7 @@ func TestPasswordPromptCtrlCRestoresEcho(t *testing.T) {
 	// The interrupt path ends its line; consuming it lets the child's exit
 	// drain the terminal (macOS holds an exiting session leader until then).
 	p.readUntil(t, &out, "Password: \r\n")
-	waited := make(chan error, 1)
-	go func() { waited <- c.Wait() }()
-	var err error
-	select {
-	case err = <-waited:
-	case <-time.After(10 * time.Second):
-		_ = c.Process.Kill()
-		p.readUntil(t, &out, "\x00never")
-	}
+	err := p.wait(t)
 	ee, ok := err.(*exec.ExitError)
 	if !ok || ee.ExitCode() != 130 {
 		t.Fatalf("exit = %v, want status 130", err)
@@ -156,24 +218,23 @@ func TestPasswordPromptCtrlCRestoresEcho(t *testing.T) {
 // between the first answer and the second label, and input typed ahead of the
 // confirmation prompt must not be echoed.
 func TestPasswordPromptEchoStaysOffBetweenEntries(t *testing.T) {
-	c, p := startPTYHelper(t, "confirm")
+	_, p := startPTYHelper(t, "confirm")
 	var out bytes.Buffer
 	p.readUntil(t, &out, "Password: ")
 	if _, err := p.master.WriteString("firstsecret\r"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	buf := make([]byte, 256)
+	deadline := time.Now().Add(ptyTimeout)
 	for !strings.Contains(out.String(), "Repeat password: ") {
 		if echoOn(t, p.master) {
 			t.Fatalf("echo was on between the two prompts; output %q", out.String())
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out; got %q", out.String())
+			p.fail(t, "timed out; got %q", out.String())
 		}
-		_ = p.master.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
-		n, _ := p.master.Read(buf)
-		out.Write(buf[:n])
+		if b, ok := p.next(5 * time.Millisecond); ok {
+			out.Write(b)
+		}
 	}
 	if echoOn(t, p.master) {
 		t.Fatal("echo was on when the confirmation label appeared")
@@ -182,7 +243,7 @@ func TestPasswordPromptEchoStaysOffBetweenEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.readUntil(t, &out, "ERR:")
-	if err := c.Wait(); err == nil {
+	if err := p.wait(t); err == nil {
 		t.Fatal("mismatched confirmation should fail")
 	}
 	if strings.Contains(out.String(), "secret") {
@@ -193,27 +254,68 @@ func TestPasswordPromptEchoStaysOffBetweenEntries(t *testing.T) {
 	}
 }
 
-// R4-8: escape sequences from arrow keys are not password text; the helper
-// reports the exact bytes resolve() returned.
-func TestPasswordPromptStripsEscapeSequences(t *testing.T) {
+// R5-3: the submitted password is exactly the typed bytes, tabs included. A
+// line with escape sequences (arrow keys) is rejected, never rewritten. The
+// helper reports the exact bytes resolve() returned.
+func TestPasswordPromptKeepsExactBytes(t *testing.T) {
 	cases := []struct{ name, in, wantHex string }{
-		{"left arrow", "ab\x1b[Dc\r", "616263"},
-		{"up and home", "\x1b[Aab\x1b[1;5Hc\r", "616263"},
-		{"ss3 arrow", "a\x1bOBb\r", "6162"},
+		{"tab inside", "ab\tc\r", "61620963"},
+		{"leading and trailing tab", "\tab\t\r", "09616209"},
 		{"backspace by kernel", "abx\x7fc\r", "616263"},
 		{"plain", "pa ss\r", "7061207373"},
+		{"utf8", "p\xc3\xa4ss\r", "70c3a47373"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, p := startPTYHelper(t, "single")
+			_, p := startPTYHelper(t, "single")
 			var out bytes.Buffer
 			p.readUntil(t, &out, "Password: ")
 			if _, err := p.master.WriteString(tc.in); err != nil {
 				t.Fatal(err)
 			}
 			p.readUntil(t, &out, "HEX:"+tc.wantHex+"\r")
-			if err := c.Wait(); err != nil {
+			if err := p.wait(t); err != nil {
 				t.Fatalf("helper: %v (%q)", err, out.String())
+			}
+		})
+	}
+}
+
+func TestPasswordPromptTabPasswordConfirms(t *testing.T) {
+	_, p := startPTYHelper(t, "confirm")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("a\tb\ra\tb\r"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "LEN:3 HEX:610962\r")
+	if err := p.wait(t); err != nil {
+		t.Fatalf("helper: %v (%q)", err, out.String())
+	}
+}
+
+func TestPasswordPromptRejectsControlSequences(t *testing.T) {
+	cases := []struct{ name, in string }{
+		{"left arrow", "ab\x1b[Dc\r"},
+		{"up and home", "\x1b[Aab\x1b[1;5Hc\r"},
+		{"ss3 arrow", "a\x1bOBb\r"},
+		{"lone escape", "a\x1bb\r"},
+		{"other control byte", "a\x01b\r"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p := startPTYHelper(t, "single")
+			var out bytes.Buffer
+			p.readUntil(t, &out, "Password: ")
+			if _, err := p.master.WriteString(tc.in); err != nil {
+				t.Fatal(err)
+			}
+			p.readUntil(t, &out, "ERR:password contains control characters or escape sequences")
+			if err := p.wait(t); err == nil {
+				t.Fatal("helper should exit non-zero")
+			}
+			if strings.Contains(out.String(), "HEX:") {
+				t.Fatalf("a password was returned: %q", out.String())
 			}
 		})
 	}
@@ -233,15 +335,7 @@ func TestPasswordPromptSignalRestoresEcho(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.readUntil(t, &out, "Password: \r\n")
-			waited := make(chan error, 1)
-			go func() { waited <- c.Wait() }()
-			var err error
-			select {
-			case err = <-waited:
-			case <-time.After(10 * time.Second):
-				_ = c.Process.Kill()
-				t.Fatal("helper did not exit after the signal")
-			}
+			err := p.wait(t)
 			ee, ok := err.(*exec.ExitError)
 			if !ok || ee.ExitCode() != 130 {
 				t.Fatalf("exit = %v, want status 130", err)
@@ -256,14 +350,14 @@ func TestPasswordPromptSignalRestoresEcho(t *testing.T) {
 // Input typed ahead of the confirmation label sits in the queue while the
 // first answer is processed; none of it may reach the transcript.
 func TestPasswordPromptTypedAheadIsNotEchoed(t *testing.T) {
-	c, p := startPTYHelper(t, "confirm")
+	_, p := startPTYHelper(t, "confirm")
 	var out bytes.Buffer
 	p.readUntil(t, &out, "Password: ")
 	if _, err := p.master.WriteString("samesecret\rsamesecret\r"); err != nil {
 		t.Fatal(err)
 	}
 	p.readUntil(t, &out, "LEN:10")
-	if err := c.Wait(); err != nil {
+	if err := p.wait(t); err != nil {
 		t.Fatalf("helper: %v (%q)", err, out.String())
 	}
 	if strings.Contains(out.String(), "secret") {
