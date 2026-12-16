@@ -134,7 +134,7 @@ You normally do not need to think about CSRF. It is handled for you. It matters 
 
 ## Audit trail
 
-With `-auth` on, the [activity log](./activity-log.md#who-acted) names the account behind each entry, and records sign-ins, refused sign-ins, sign-outs, account and API token administration, plugin administration and runtime setting changes. Filter it by account with `/logs?username=NAME` or [`mr logs list --username`](../cli/logs/list.md).
+With `-auth` on, the [activity log](./activity-log.md#who-acted) names the account behind each entry written for an authenticated request, and records sign-ins, refused sign-ins, sign-outs, account and API token administration, plugin administration and runtime setting changes. Filter it by account with `/logs?username=NAME` or [`mr logs list --username`](../cli/logs/list.md).
 
 ## Login rate-limiting
 

@@ -51,15 +51,20 @@ Most create, update, and delete operations are recorded, and request-driven writ
 
 ## Who acted
 
-With `-auth` on, an entry written while serving an authenticated request carries the account's `userId` and `username`. Work done for an account outside a request, such as a plugin writing on behalf of the account that ran it, names that account. Entries name no account when authentication is off, for startup and maintenance work, and for writes that run on the system's own identity. The IP address is the connecting peer unless `-trust-proxy-headers` is set (see [Authentication](./authentication.md#login-rate-limiting)), so a client cannot change the recorded address, or the recorded account, by sending `X-Forwarded-For`.
+An entry carries `userId` and `username` when an account acted:
+
+- With `-auth` on, an entry written while serving an authenticated request names that account. Work done for an account outside a request, such as a plugin writing on behalf of the account that ran it, names that account too.
+- A sign-in names the account that signed in, and a sign-out names the owner of the session it ended. Both hold with `-auth` off as well, because the sign-in and sign-out routes stay available.
+
+Every other entry names no account: entries written with authentication off, startup and maintenance work, and writes that run on the system's own identity. The IP address is the connecting peer unless `-trust-proxy-headers` is set (see [Authentication](./authentication.md#login-rate-limiting)), so a client cannot change the recorded address, or the recorded account, by sending `X-Forwarded-For`.
 
 Account and administration events are recorded as well:
 
 | Event | `action` | `entityType` | Notes |
 |-------|----------|--------------|-------|
 | Sign-in | `login` | `user` | `entityId` and the actor are the account that signed in |
-| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed, cut to 255 characters. No account is named and the password is never recorded. Repeats are folded into one row, see below |
-| Sign-out | `logout` | `user` | Through `POST /logout` or `POST /v1/auth/logout` |
+| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed, with invalid UTF-8 and control characters (such as newlines and terminal escapes) replaced by U+FFFD. No account is named and the password is never recorded. Repeats are folded into one row, see below |
+| Sign-out | `logout` | `user` | Through `POST /logout` or `POST /v1/auth/logout`, written only when the request's session cookie named a session that was revoked. A request authenticated by an API token alone ends no session and writes no entry |
 | Account created or deleted | `create`, `delete` | `user` | `details` holds the username, display name, role, scope group and disabled flag |
 | Account updated | `update` | `user` | `details.changes` lists each changed field as `{"from": ..., "to": ...}`; `details.passwordChanged` is `true` when the password was replaced. The password and its hash are never recorded |
 | Password reset or changed | `update` | `user` | An administrator's reset and a user changing their own password |
@@ -76,6 +81,7 @@ Unauthenticated traffic cannot grow the log without bound, whatever `-login-max-
 - The first refusal of a client IP and username pair writes a row at once. Further refusals of the same pair within the next minute write nothing; they are counted.
 - The first refusal of that pair after the minute writes a row whose `details` hold `suppressedSinceLastEntry`, the number of refusals folded in since the pair's previous row. The message says the same, for example `Rejected login (49 more for this username and address folded in)`.
 - All pairs together write at most 60 rows per minute. Refusals over that cap, and refusals of new pairs while 10000 pairs are already tracked, are counted, and the next row written reports them in `details.suppressedOtherAttempts`.
+- The minutes are fixed windows, not a rolling minute. A pair's window starts at its written row. The window for the 60-row cap starts at the first refusal after the previous window ended, so up to 120 rows can fall within a rolling minute that spans two windows.
 - The counters live in the server's memory, so a restart starts them afresh. The sign-in response and the login rate limiter are not affected.
 
 ## Viewing Logs

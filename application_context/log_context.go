@@ -81,10 +81,6 @@ func (l *Logger) logActor() *LogActor {
 	return &LogActor{UserID: p.UserID, Username: p.Username}
 }
 
-// logWriteTimeout bounds one log insert that no longer follows its request's
-// cancellation.
-const logWriteTimeout = 5 * time.Second
-
 // Logger returns a Logger instance for the current context.
 // If a request context has been set via SetRequestContext, it will be used.
 func (ctx *MahresourcesContext) Logger() *Logger {
@@ -142,18 +138,16 @@ func (l *Logger) log(level, action, entityType string, entityID *uint, entityNam
 	}
 
 	// The entry describes a write that already committed, so the request's
-	// account binding (which refuses writes once the account changed) is lifted.
-	// Likewise the request's cancellation: a client that disconnects after the
-	// commit must not cost the write its audit row. A bounded wait keeps a stuck
-	// database from holding the handler.
+	// cancellation is dropped: a client that disconnects after the commit must
+	// not cost the write its audit row. No timeout is added: the insert may run
+	// inside a live Postgres transaction (MergeResources' audit row), where a
+	// deadline expiring mid-statement aborts the whole transaction.
 	db := l.ctx.db
 	base := context.Background()
 	if db.Statement != nil && db.Statement.Context != nil {
 		base = db.Statement.Context
 	}
-	logCtx, cancel := context.WithTimeout(context.WithoutCancel(withoutAccountBinding(base)), logWriteTimeout)
-	defer cancel()
-	db = db.WithContext(logCtx)
+	db = db.WithContext(context.WithoutCancel(base))
 
 	if actor := l.logActor(); actor != nil {
 		id := actor.UserID

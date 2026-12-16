@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"mahresources/auth"
 	"mahresources/constants"
 
 	"gorm.io/gorm"
@@ -37,7 +38,7 @@ func (ctx *MahresourcesContext) lockUserManagementMutation(tx *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", userManagementAdvisoryLockKey).Error; err != nil {
 			return err
 		}
-		return recheckBoundAccount(tx)
+		return ctx.recheckRequestAccount(tx)
 	}
 	err := tx.Exec(sqliteUserManagementLockStatement).Error
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such table") {
@@ -48,9 +49,9 @@ func (ctx *MahresourcesContext) lockUserManagementMutation(tx *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	// The write callback approved (and cached) the actor before this statement
-	// held the lock; judge the actor again now that nothing can change under it.
-	return recheckBoundAccount(tx)
+	// The route's account recheck ran before this statement held the lock; judge
+	// the actor again now that nothing can change under it.
+	return ctx.recheckRequestAccount(tx)
 }
 
 // lockUserManagementMutationBounded is lockUserManagementMutation for request
@@ -76,4 +77,30 @@ func (ctx *MahresourcesContext) lockUserManagementMutationBounded(tx *gorm.DB, w
 		}
 	}
 	return ctx.lockUserManagementMutation(tx)
+}
+
+// recheckRequestAccount re-reads the requesting account on tx, the
+// transaction's own connection (a second connection would wait on SQLite's
+// writer lock, and tests pin one), and refuses with ErrAccountChanged unless it
+// still exists, is enabled and has the role and scope group the request was
+// authorized with. It applies only to a handle bound to an HTTP request
+// (WithRequest puts the authenticated principal on the context and the
+// server's recheck middleware installs auth.WithAccountRecheck on it), so
+// background work and tests that build a context directly are untouched.
+//
+// It runs once, right after the lock is taken: a revocation that committed
+// while this transaction waited for the lock must refuse the change. It is not
+// a hook on the transaction's later statements, so an administrator who
+// disables their own account does not roll back the credential cleanup that
+// follows.
+func (ctx *MahresourcesContext) recheckRequestAccount(tx *gorm.DB) error {
+	if tx == nil || tx.Statement == nil || tx.Statement.Context == nil {
+		return nil
+	}
+	c := tx.Statement.Context
+	p := auth.PrincipalFromContext(c)
+	if p == nil || p.SuperUser || p.UserID == 0 || !auth.HasAccountRecheck(c) {
+		return nil
+	}
+	return accountMatches(tx.Session(&gorm.Session{NewDB: true}), p.UserID, p.Role, p.ScopeGroupID)
 }

@@ -1460,17 +1460,12 @@ func (ctx *MahresourcesContext) WithRequest(r *http.Request) any {
 		if p.UserID != 0 {
 			parent = context.WithValue(parent, actingUserCtxKey{}, p.UserID)
 		}
-		if b := accountBindingFromContext(ctx.db.Statement.Context); b != nil {
-			parent = context.WithValue(parent, accountBindingCtxKey{}, b)
-		} else {
-			parent = withAccountBinding(parent, p)
-		}
 		ctxCopy.db = ctx.db.WithContext(parent)
 		return &ctxCopy
 	}
 	ctxCopy.principal = p
 	_ = applyPrincipalScope(&ctxCopy, ctx, p, r.Context())
-	return ctxCopy.BindRequestAccount()
+	return &ctxCopy
 }
 
 // WithParentContext returns a shallow copy whose db handle is rebased onto

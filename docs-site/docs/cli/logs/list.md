@@ -13,8 +13,9 @@ flags combine with AND. `--level` accepts `info`, `warning`, or
 `--entity-type` and `--entity-id` scope results to a single entity
 kind or row, while `--message` does a substring match.
 `--user-id` and `--username` keep the entries an account made (the
-username must match exactly). With authentication off, entries name
-no account, so these filters match nothing. Date filters
+username must match exactly). With authentication off, only sign-in
+and sign-out entries name an account, so these filters match only
+those. Date filters
 (`--created-before`, `--created-after`) expect RFC3339 strings such
 as `2026-04-15T00:00:00Z`.
 

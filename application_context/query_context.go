@@ -289,8 +289,14 @@ func (ctx *MahresourcesContext) DeleteQuery(queryId uint) error {
 	queryName := query.Name
 
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Select(clause.Associations).Delete(&query).Error; err != nil {
-			return err
+		res := tx.Select(clause.Associations).Delete(&query)
+		if res.Error != nil {
+			return res.Error
+		}
+		// A concurrent delete that won after the read above leaves nothing to
+		// delete: report not found rather than log a second deletion.
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		// BH-020: scrub dangling queryId references from table note_blocks
 		return ScrubQueryFromBlocks(tx, queryId)

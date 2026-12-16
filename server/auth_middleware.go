@@ -122,7 +122,7 @@ func acceptAccountRole(user *models.User) bool {
 		return true
 	}
 	if user != nil {
-		log.Printf("auth: refusing account %d (%q): stored role %q is not a known role", user.ID, user.Username, user.Role)
+		log.Printf("auth: refusing account %d (%q): stored role %q or a zero scope group is not a valid account", user.ID, user.Username, user.Role)
 	}
 	return false
 }

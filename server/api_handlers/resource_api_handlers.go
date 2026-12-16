@@ -210,7 +210,15 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 			limit = maxUploadSize()
 		}
 		if err := tryFillStructValuesFromRequestWithLimit(&remoteCreator, writer, request, limit); err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			// The body streams, so the account may have changed while it arrived.
+			if !writeAccountError(writer, request, err) {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			}
+			return
+		}
+		// The last read may have landed inside the recheck interval; settle the
+		// account once more before anything is stored.
+		if !accountStillValid(writer, request) {
 			return
 		}
 
@@ -277,6 +285,13 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 		}
 
 		if len(uploadErrors) > 0 {
+			// An account change outranks the per-file outcome: the whole request
+			// is refused, not reported as a failed save.
+			for _, err := range uploadErrors {
+				if writeAccountError(writer, request, err) {
+					return
+				}
+			}
 			var details []uploadErrorDetail
 			var messages []string
 			allConflict := true

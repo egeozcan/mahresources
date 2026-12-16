@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"mahresources/application_context"
 	"mahresources/auth"
@@ -34,14 +35,28 @@ func startSession(appCtx *application_context.MahresourcesContext, w http.Respon
 	return user, nil
 }
 
+// cleanAttemptedUsername makes an unauthenticated caller's username safe to
+// store and show: invalid UTF-8 and every control character (C0, DEL, C1;
+// newlines and terminal escapes included) become U+FFFD, so the text cannot
+// forge fields or drive a terminal in the CLI's audit view, and any database
+// stores it.
+func cleanAttemptedUsername(username string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '\uFFFD'
+		}
+		return r
+	}, strings.ToValidUTF8(username, "\uFFFD"))
+}
+
 // logLoginRejected records a refused credential. The attempted username is
-// recorded as typed (cleaned so any database stores it), with no account
+// recorded as typed, cleaned by cleanAttemptedUsername, with no account
 // attributed: nobody was authenticated.
 //
 // Writing is bounded independently of login throttling: audit decides which
 // refusals become rows (see rejectedLoginAudit).
 func logLoginRejected(appCtx *application_context.MahresourcesContext, audit *rejectedLoginAudit, r *http.Request, username string) {
-	name := strings.ReplaceAll(strings.ToValidUTF8(username, "\uFFFD"), "\x00", "")
+	name := cleanAttemptedUsername(username)
 	d := audit.decide(clientIP(r, appCtx.TrustProxyHeaders()), name)
 	if !d.Write {
 		return

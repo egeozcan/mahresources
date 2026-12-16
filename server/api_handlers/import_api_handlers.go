@@ -126,6 +126,9 @@ func GetImportParseHandler(ctx GroupImporter, maxSize func() int64) func(http.Re
 
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			var maxErr *http.MaxBytesError
+			if writeAccountError(w, r, err) {
+				return
+			}
 			if errors.As(err, &maxErr) {
 				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			} else {

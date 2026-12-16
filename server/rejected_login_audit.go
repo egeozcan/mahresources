@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -20,8 +21,6 @@ const (
 	// rejectedLoginMaxKeys bounds the pairs tracked at once; refusals from a new
 	// pair while the table is full are counted globally.
 	rejectedLoginMaxKeys = 10000
-	// rejectedLoginKeyNameLimit caps the attacker-controlled username in a key.
-	rejectedLoginKeyNameLimit = 255
 )
 
 // RejectedLoginClock is the time source of every rejectedLoginAudit made after
@@ -39,6 +38,11 @@ type rejectedLoginKeyState struct {
 // that window are counted, and the next row written for the pair reports the
 // count. A global cap per window and a bounded key table keep the total bounded
 // however many distinct pairs an attacker invents.
+//
+// Windows are fixed, not rolling: a pair's window starts at its written row, and
+// the global window starts at the first refusal after the previous one ended.
+// Up to twice the global cap can therefore land within one rolling minute that
+// straddles two global windows.
 type rejectedLoginAudit struct {
 	mu   sync.Mutex
 	now  func() time.Time
@@ -68,10 +72,11 @@ type rejectedLoginDecision struct {
 }
 
 func (a *rejectedLoginAudit) decide(ip, username string) rejectedLoginDecision {
-	if len(username) > rejectedLoginKeyNameLimit {
-		username = username[:rejectedLoginKeyNameLimit]
-	}
-	key := ip + "\x00" + username
+	// The attacker-controlled username enters the key as a fixed-size hash of
+	// the whole value: a key's size stays bounded, and two usernames that share
+	// a long prefix stay two pairs.
+	sum := sha256.Sum256([]byte(username))
+	key := ip + "\x00" + string(sum[:])
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()

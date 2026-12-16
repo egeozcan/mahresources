@@ -80,12 +80,14 @@ func TestInvalidRoleAccountIsNotAuthenticated(t *testing.T) {
 	}
 }
 
-// A user whose scope group id is 0 matches no group, so it sees nothing: the
-// ORM lists already deny it, and MRQL must agree instead of reading 0 as "not
-// confined" (#142).
+// A user whose scope group id is 0 is refused at authentication, and sees
+// nothing on any read path: MRQL must not read 0 as "not confined" (#142).
 func TestScopeGroupZeroDeniesMRQL(t *testing.T) {
 	f := newInvalidAccountFixture(t, models.RoleUser)
 	rawUserUpdate(t, f.tc, "UPDATE users SET scope_group_id = 0 WHERE id = ?", f.user.ID)
+
+	rr0 := doReq(f.tc, http.MethodGet, "/v1/auth/me", f.headers, nil, nil)
+	require.Equal(t, http.StatusUnauthorized, rr0.Code, rr0.Body.String())
 
 	for _, path := range []string{"/v1/notes", "/v1/resources", "/v1/groups", "/v1/search?q=secret"} {
 		rr := doReq(f.tc, http.MethodGet, path, f.headers, nil, nil)

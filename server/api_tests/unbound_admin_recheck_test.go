@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/plugin_system"
+	"mahresources/server"
 	"mahresources/server/api_handlers"
 )
 
@@ -38,39 +40,50 @@ func scopedAccessFlag(t *testing.T, tc *TestContext, name string) bool {
 // The plugin admin handlers write through the unbound context, so only the
 // middleware and the handler's own recheck stand between a parked multipart
 // request and the mutation. The query string names the plugin and the setting,
-// so a handler that ignores a failed form parse would still act on it.
+// so a handler that ignores a failed form parse would still act on it. A route
+// that is not an upload has its whole body read first and the account judged
+// once after, so the pause before the rest of the body, shorter or longer than
+// the streaming interval, changes nothing: the demoted admin is answered 403.
 func TestParkedPluginScopedAccessIsRefusedAfterDemotion(t *testing.T) {
-	shortenRecheckInterval(t)
-	tc := setupScheduleEnv(t, "recheckplug")
-	unpinConnections(t, tc)
-	parkedID, parked := adminBearerWithID(t, tc, "parked-admin")
-	_, other := adminBearerWithID(t, tc, "other-admin")
-	require.False(t, scopedAccessFlag(t, tc, "recheckplug"))
+	for name, pause := range map[string]time.Duration{
+		"short pause": 0,
+		"long pause":  server.AccountRecheckInterval + 200*time.Millisecond,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc := setupScheduleEnv(t, "recheckplug")
+			unpinConnections(t, tc)
+			parkedID, parked := adminBearerWithID(t, tc, "parked-admin")
+			_, other := adminBearerWithID(t, tc, "other-admin")
+			require.False(t, scopedAccessFlag(t, tc, "recheckplug"))
 
-	body, ct := multipartFields(t, map[string]string{"allowed": "true"})
-	send := parkRequestAs(t, tc, http.MethodPost, parked, "/v1/plugin/scopedAccess?name=recheckplug&allowed=true", ct, body[:20])
-	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
-	rec := send(body[20:])
+			body, ct := multipartFields(t, map[string]string{"allowed": "true"})
+			send := parkRequestAs(t, tc, http.MethodPost, parked, "/v1/plugin/scopedAccess?name=recheckplug&allowed=true", ct, body[:20])
+			time.Sleep(pause)
+			adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
+			rec := send(body[20:])
 
-	require.GreaterOrEqual(t, rec.Code, 400, "parked scopedAccess: %s", rec.Body.String())
-	require.False(t, scopedAccessFlag(t, tc, "recheckplug"), "the parked request changed plugin access")
+			require.Equal(t, http.StatusForbidden, rec.Code, "parked scopedAccess: %s", rec.Body.String())
+			require.False(t, scopedAccessFlag(t, tc, "recheckplug"), "the parked request changed plugin access")
+		})
+	}
 }
 
-// A body that arrives inside the first recheck interval is not caught by the
-// reader; the handler's own recheck, after parsing, is.
-func TestFastPluginScopedAccessAfterRevocationIsRefused(t *testing.T) {
+// The same for a disabled account (401) and for the plugin disable route, which
+// is not an upload either.
+func TestParkedPluginDisableIsRefusedAfterTheAccountIsDisabled(t *testing.T) {
 	tc := setupScheduleEnv(t, "recheckplug")
 	unpinConnections(t, tc)
 	parkedID, parked := adminBearerWithID(t, tc, "parked-admin")
 	_, other := adminBearerWithID(t, tc, "other-admin")
+	enabledBefore := tc.AppCtx.PluginManager().IsEnabled("recheckplug")
 
-	body, ct := multipartFields(t, map[string]string{"allowed": "true"})
-	send := parkRequestAs(t, tc, http.MethodPost, parked, "/v1/plugin/scopedAccess?name=recheckplug", ct, body[:20])
-	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
+	body, ct := multipartFields(t, map[string]string{"note": "x"})
+	send := parkRequestAs(t, tc, http.MethodPost, parked, "/v1/plugin/disable?name=recheckplug", ct, body[:20])
+	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"disabled":true}`, parkedID))
 	rec := send(body[20:])
 
-	require.GreaterOrEqual(t, rec.Code, 400, "scopedAccess: %s", rec.Body.String())
-	require.False(t, scopedAccessFlag(t, tc, "recheckplug"))
+	require.Equal(t, http.StatusUnauthorized, rec.Code, "parked disable: %s", rec.Body.String())
+	require.Equal(t, enabledBefore, tc.AppCtx.PluginManager().IsEnabled("recheckplug"), "the parked request changed the plugin's state")
 }
 
 // A reset whose body is not an absent one must not fall through to the reset.
@@ -107,7 +120,7 @@ func TestRefusedImportParseStagesNothingAndSubmitsNoJob(t *testing.T) {
 	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
 	rec := send(raw[20:])
 
-	require.GreaterOrEqual(t, rec.Code, 400, "import parse: %s", rec.Body.String())
+	require.Equal(t, http.StatusForbidden, rec.Code, "import parse: %s", rec.Body.String())
 	require.Equal(t, filesBefore, listFiles(t, tc.AppCtx.GetDefaultFs()), "a refused parse staged an archive")
 	var jobsAfter int64
 	require.NoError(t, tc.DB.Model(&models.Job{}).Count(&jobsAfter).Error)

@@ -32,3 +32,27 @@ func TestPrincipalForcedScopeZeroIsDeny(t *testing.T) {
 		}
 	}
 }
+
+// A restored or hand-edited database can hold a real group with id 0. A
+// principal carrying a zero scope must still see nothing through the ORM
+// filter: the subtree is never resolved from that row (#142, review R3-3).
+func TestZeroScopeSeesNothingEvenWithAGroupZeroRow(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	if err := ctx.db.Exec("INSERT INTO groups (id, name, created_at, updated_at) VALUES (0, 'group zero', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").Error; err != nil {
+		t.Fatalf("insert group 0: %v", err)
+	}
+	if err := ctx.db.Exec("INSERT INTO groups (name, owner_id, created_at, updated_at) VALUES ('child of zero', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").Error; err != nil {
+		t.Fatalf("insert child: %v", err)
+	}
+	zero := uint(0)
+	for _, role := range []models.Role{models.RoleUser, models.RoleGuest} {
+		scoped := ctx.WithPrincipal(&auth.Principal{UserID: 9, Role: role, ScopeGroupID: &zero})
+		var n int64
+		if err := scoped.db.Model(&models.Group{}).Count(&n).Error; err != nil {
+			t.Fatalf("%s: count: %v", role, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s with scope 0 sees %d groups, want 0", role, n)
+		}
+	}
+}

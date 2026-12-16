@@ -107,7 +107,13 @@ func GetUploadVersionHandler(ctx contracts.VersionWriter, maxUploadSize func() i
 		}
 
 		if err := r.ParseMultipartForm(100 << 20); err != nil {
-			http_utils.HandleError(err, w, r, http.StatusBadRequest)
+			// The body streams, so the account may have changed while it arrived.
+			if !writeAccountError(w, r, err) {
+				http_utils.HandleError(err, w, r, http.StatusBadRequest)
+			}
+			return
+		}
+		if !accountStillValid(w, r) {
 			return
 		}
 

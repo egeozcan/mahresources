@@ -86,7 +86,7 @@ func relationScopeFixture(t *testing.T, ctx *MahresourcesContext) (principal *au
 	inside = newRelation("inside-edge", insideA, insideB)
 	mixed = newRelation("mixed-edge", insideA, outsideB)
 
-	scoped := accountPrincipal(t, ctx, "confined-rel", models.RoleEditor, &scopeGroup.ID)
+	scoped := accountPrincipal(t, ctx, "confined-rel", models.RoleUser, &scopeGroup.ID)
 	return scoped, outside, inside, mixed
 }
 

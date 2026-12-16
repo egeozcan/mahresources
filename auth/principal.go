@@ -55,9 +55,14 @@ func FromUser(u *models.User) *Principal {
 }
 
 // ValidAccountRole reports whether a stored account holds one of the known
-// roles, so it may authenticate at all.
+// roles and no zero scope group, so it may authenticate at all. A zero scope
+// names no group an account can be confined to; every layer reads it as
+// deny-all, and authentication refuses it outright.
 func ValidAccountRole(u *models.User) bool {
-	return u != nil && u.Role.IsValid()
+	if u == nil || !u.Role.IsValid() {
+		return false
+	}
+	return u.ScopeGroupId == nil || *u.ScopeGroupId != 0 || !u.Role.AllowsScopeGroup()
 }
 
 // IsAdmin reports whether the principal has unrestricted access.

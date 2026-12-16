@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"mahresources/auth"
 	"mahresources/models"
@@ -127,9 +125,10 @@ func (ctx *MahresourcesContext) principalForcedScope() (scopeID uint, forced boo
 	}
 	if p.IsScoped() {
 		if *p.ScopeGroupID == 0 {
-			// No group has id 0. The ORM filter already resolves an empty subtree
-			// for it; MRQL reads a zero scope as "not confined", so it is denied
-			// here rather than forced.
+			// A zero scope is deny-all. applyPrincipalScope never resolves a
+			// subtree from it (a restored database can hold a group with id 0),
+			// and MRQL reads a zero scope as "not confined", so it is denied here
+			// rather than forced.
 			return 0, false, true
 		}
 		return *p.ScopeGroupID, true, false
@@ -203,26 +202,6 @@ func (ctx *MahresourcesContext) WithMRQLPrincipal(parent context.Context, p *aut
 	if p != nil && p.UserID != 0 {
 		parent = context.WithValue(parent, actingUserCtxKey{}, p.UserID)
 	}
-	if auth.PrincipalFromContext(parent) == p {
-		parent = withAccountBinding(parent, p)
-	}
-	cp.db = ctx.db.WithContext(parent)
-	return &cp
-}
-
-// BindRequestAccount returns a copy whose handle re-checks the bound
-// principal's account before every write (revalidateAccountCallback). It is for
-// handles serving the HTTP request that authenticated that principal; handles
-// for background work keep the principal they were built with.
-func (ctx *MahresourcesContext) BindRequestAccount() *MahresourcesContext {
-	if ctx.db == nil || ctx.db.Statement == nil || accountBindingFromContext(ctx.db.Statement.Context) != nil {
-		return ctx
-	}
-	parent := withAccountBinding(ctx.db.Statement.Context, ctx.principal)
-	if parent == ctx.db.Statement.Context {
-		return ctx
-	}
-	cp := *ctx
 	cp.db = ctx.db.WithContext(parent)
 	return &cp
 }
@@ -258,7 +237,10 @@ func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p 
 	var lookupErr error
 	if mustScope {
 		var allowed []uint
-		if p.IsScoped() {
+		// A zero scope names no group the principal may hold: never resolve a
+		// subtree from it, even when a restored database has a row with id 0.
+		// allowed stays empty, which is deny-all.
+		if p.IsScoped() && *p.ScopeGroupID != 0 {
 			lookup := *base
 			lookup.db = base.db.WithContext(parent)
 			if ids, err := lookup.collectSubtreeGroupIDs(*p.ScopeGroupID); err == nil {
@@ -403,107 +385,6 @@ func accountMatches(db *gorm.DB, userID uint, role models.Role, scope *uint) err
 	if stored.Disabled || stored.Role != role || !sameScope {
 		return ErrAccountChanged
 	}
-	return nil
-}
-
-// accountBindingCtxKey carries the account a request's db handle was bound
-// for, so every write on that handle can ask whether the account still holds.
-type accountBindingCtxKey struct{}
-
-// accountBinding is the role, scope group and enabled state a principal was
-// built with, and when the account was last re-read and found unchanged.
-type accountBinding struct {
-	userID    uint
-	role      models.Role
-	scope     *uint
-	checkedAt atomic.Int64 // unix nanoseconds of the last successful re-read; 0 = never
-}
-
-// accountRecheckInterval bounds how often one bound request re-reads its
-// account. The first write always re-reads, so a request parked before its body
-// arrives is judged by the account as it is when it writes; a long-running
-// write (an import, a mass edit) re-reads at most this often.
-const accountRecheckInterval = time.Second
-
-// withAccountBinding records p's account on parent so revalidateAccountCallback
-// can re-check it. A principal with no account (UserID 0) and the no-auth
-// super-user have nothing to re-read. Only handles serving the request that
-// authenticated p carry a binding (WithRequest, BindRequestAccount, and
-// WithMRQLPrincipal under that request's context): background work runs as an
-// actor re-resolved for it, and keeps that principal.
-func withAccountBinding(parent context.Context, p *auth.Principal) context.Context {
-	if p == nil || p.UserID == 0 || p.SuperUser {
-		return parent
-	}
-	return context.WithValue(parent, accountBindingCtxKey{}, &accountBinding{
-		userID: p.UserID, role: p.Role, scope: p.ScopeGroupID,
-	})
-}
-
-// withoutAccountBinding returns parent with any account binding removed, for a
-// write that records something already committed (an audit entry) and so must
-// not be refused because the account changed in the meantime, for example an
-// administrator demoting their own account.
-func withoutAccountBinding(parent context.Context) context.Context {
-	if accountBindingFromContext(parent) == nil {
-		return parent
-	}
-	return context.WithValue(parent, accountBindingCtxKey{}, (*accountBinding)(nil))
-}
-
-func accountBindingFromContext(ctx context.Context) *accountBinding {
-	if ctx == nil {
-		return nil
-	}
-	b, _ := ctx.Value(accountBindingCtxKey{}).(*accountBinding)
-	return b
-}
-
-// revalidateAccountCallback refuses a write on a request-bound handle whose
-// account was disabled, deleted, demoted or rescoped after the request was
-// authorized. The principal, and the route's role gate, are decided when the
-// request starts, before its body is read, and the server allows the body up to
-// its ReadTimeout to arrive: without this a revoked admin's parked
-// POST /v1/users still created an account. The re-read runs on the statement's
-// own connection, so inside a transaction it is the transaction's read (a
-// second connection would wait on SQLite's writer lock). Handles with no
-// binding (background work, the singleton, auth off) are untouched.
-func revalidateAccountCallback(db *gorm.DB) {
-	if db.Error != nil || db.Statement == nil {
-		return
-	}
-	b := accountBindingFromContext(db.Statement.Context)
-	if b == nil {
-		return
-	}
-	now := time.Now().UnixNano()
-	if last := b.checkedAt.Load(); last != 0 && now-last < int64(accountRecheckInterval) {
-		return
-	}
-	if err := accountMatches(db.Session(&gorm.Session{NewDB: true}), b.userID, b.role, b.scope); err != nil {
-		_ = db.AddError(err)
-		return
-	}
-	b.checkedAt.Store(now)
-}
-
-// recheckBoundAccount re-reads the request's account on tx, ignoring the
-// callback's one-second cache, and refuses with ErrAccountChanged unless it
-// still holds. Handles with no binding pass. It exists for the point after the
-// user-management lock is acquired: an approval cached before waiting for the
-// lock predates whatever revocation committed while waiting.
-func recheckBoundAccount(tx *gorm.DB) error {
-	if tx == nil || tx.Statement == nil {
-		return nil
-	}
-	b := accountBindingFromContext(tx.Statement.Context)
-	if b == nil {
-		return nil
-	}
-	if err := accountMatches(tx.Session(&gorm.Session{NewDB: true}), b.userID, b.role, b.scope); err != nil {
-		return err
-	}
-	b.checkedAt.Store(time.Now().UnixNano())
 	return nil
 }
 
@@ -677,12 +558,7 @@ func registerScopeCallbacks(ctx *MahresourcesContext) {
 	_ = d.Before("gorm:delete").Register("mahresources:scope_delete", scopeReadCallback)
 	_ = d.Before("gorm:delete").Register("mahresources:global_cascade_delete", globalCascadeDeleteCallback)
 
-	_ = u.Before("gorm:update").Register("mahresources:revalidate_account_update", revalidateAccountCallback)
-	_ = d.Before("gorm:delete").Register("mahresources:revalidate_account_delete", revalidateAccountCallback)
-	_ = db.Callback().Raw().Before("gorm:raw").Register("mahresources:revalidate_account_raw", revalidateAccountCallback)
-
 	c := db.Callback().Create()
-	_ = c.Before("gorm:create").Register("mahresources:revalidate_account_create", revalidateAccountCallback)
 	_ = c.Before("gorm:create").Register("mahresources:scope_create", scopeCreateCallback)
 	_ = c.Before("gorm:create").Register("mahresources:stamp_created_by", ctx.stampCreatedByCallback)
 }

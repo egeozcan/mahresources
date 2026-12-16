@@ -7,21 +7,15 @@ import (
 	"testing"
 
 	"mahresources/models"
-	"mahresources/models/query_models"
 )
 
-// An approval the write callback cached before the request waited for the
-// user-management lock must not carry past a revocation that committed in the
-// meantime: the account is judged again once the lock is held (R1-3).
-func TestCachedActorApprovalDoesNotSurviveTheUserManagementLock(t *testing.T) {
+// A revocation that committed before the request took the user-management lock
+// refuses the change: the account is judged again once the lock is held (R1-3).
+func TestRevocationBeforeTheUserManagementLockRefusesTheChange(t *testing.T) {
 	base := createTestContextWithPlugins(t, t.TempDir())
 	p := accountPrincipal(t, base, "revoked-admin", models.RoleAdmin, nil)
-	bound := base.WithPrincipal(p).BindRequestAccount()
+	bound := requestHandle(t, base, p)
 
-	// A first write caches the approval (within the one-second window).
-	if _, err := bound.CreateTag(&query_models.TagCreator{Name: "warm-the-cache"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := base.db.Exec("UPDATE users SET disabled = ? WHERE id = ?", true, p.UserID).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +67,7 @@ func TestLogEntrySurvivesCancelledRequest(t *testing.T) {
 	p := accountPrincipal(t, base, "log-actor", models.RoleAdmin, nil)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cp := *base.WithPrincipal(p)
-	cp.db = base.db.WithContext(withAccountBinding(cancelled, p))
+	cp.db = base.db.WithContext(cancelled)
 	bound := &cp
 	cancel()
 	bound.Logger().Info(models.LogActionUpdate, "user", nil, "cancelled-entry", "m", nil)

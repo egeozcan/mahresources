@@ -22,16 +22,28 @@ import (
 // parkPostAs without the POST.
 func parkRequestAs(t *testing.T, tc *TestContext, method, bearer, path, contentType, first string) func(rest string) *httptest.ResponseRecorder {
 	t.Helper()
+	return parkRequestOn(t, tc.Router, method, path, map[string]string{
+		"Content-Type": contentType, "Accept": "application/json", "Authorization": bearer,
+	}, nil, first)
+}
+
+// parkRequestOn parks a request to handler after its first bytes. The request
+// is dispatched at once; the returned func sends the rest of the body.
+func parkRequestOn(t *testing.T, handler http.Handler, method, path string, headers map[string]string, cookies []*http.Cookie, first string) func(rest string) *httptest.ResponseRecorder {
+	t.Helper()
 	pr, pw := io.Pipe()
 	req := httptest.NewRequest(method, path, pr)
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", bearer)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		tc.Router.ServeHTTP(rec, req)
+		handler.ServeHTTP(rec, req)
 		// A handler that refuses the body stops reading it; a blocked writer
 		// must not wait on a reader that is gone.
 		_ = pr.Close()
@@ -99,7 +111,7 @@ func TestParkedSettingWithTextPlainBodyIsRefusedAfterDemotion(t *testing.T) {
 	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
 	rec := send(`"1048576"}`)
 
-	require.GreaterOrEqual(t, rec.Code, 400, "parked setting: %s", rec.Body.String())
+	require.Equal(t, http.StatusForbidden, rec.Code, "parked setting: %s", rec.Body.String())
 	require.Equal(t, before, tc.AppCtx.Settings().MaxUploadSize())
 }
 
@@ -117,7 +129,7 @@ func TestParkedImportIsRefusedAfterDemotion(t *testing.T) {
 	adminPost(t, tc, other, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user"}`, parkedID))
 	rec := send(raw[20:])
 
-	require.GreaterOrEqual(t, rec.Code, 400, "parked import: %s", rec.Body.String())
+	require.Equal(t, http.StatusForbidden, rec.Code, "parked import: %s", rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "jobId")
 }
 

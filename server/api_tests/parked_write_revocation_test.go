@@ -17,15 +17,18 @@ type accountChange struct {
 	name string
 	path string
 	body func(id uint, scope uint) string
+	// status is what the parked request is refused with: 403 while the account
+	// still authenticates (role or scope changed), 401 once it no longer does.
+	status int
 }
 
 var revokingChanges = []accountChange{
-	{"demoted to user", "/v1/user", func(id, _ uint) string { return fmt.Sprintf(`{"id":%d,"role":"user"}`, id) }},
+	{"demoted to user", "/v1/user", func(id, _ uint) string { return fmt.Sprintf(`{"id":%d,"role":"user"}`, id) }, http.StatusForbidden},
 	{"demoted to scoped guest", "/v1/user", func(id, scope uint) string {
 		return fmt.Sprintf(`{"id":%d,"role":"guest","scopeGroupId":%d}`, id, scope)
-	}},
-	{"disabled", "/v1/user", func(id, _ uint) string { return fmt.Sprintf(`{"id":%d,"disabled":true}`, id) }},
-	{"deleted", "/v1/user/delete?id=%d", nil},
+	}, http.StatusForbidden},
+	{"disabled", "/v1/user", func(id, _ uint) string { return fmt.Sprintf(`{"id":%d,"disabled":true}`, id) }, http.StatusUnauthorized},
+	{"deleted", "/v1/user/delete?id=%d", nil, http.StatusUnauthorized},
 }
 
 func applyAccountChange(t *testing.T, tc *TestContext, admin string, c accountChange, id, scope uint) {
@@ -59,7 +62,7 @@ func TestParkedCreateUserIsRefusedAfterRevocation(t *testing.T) {
 			applyAccountChange(t, tc, other, change, parkedID, scope.ID)
 			rec := send(`"username":"backdoor","password":"password1","role":"admin"}`)
 
-			require.GreaterOrEqual(t, rec.Code, 400, "parked create: %s", rec.Body.String())
+			require.Equal(t, change.status, rec.Code, "parked create: %s", rec.Body.String())
 			require.Equal(t, int64(0), countRows(t, tc, &models.User{}, "username = ?", "backdoor"))
 		})
 	}
@@ -84,7 +87,7 @@ func TestParkedTagCreateIsRefusedAfterRevocation(t *testing.T) {
 			applyAccountChange(t, tc, admin, change, editorID, scope.ID)
 			rec := send(`"Name":"parked-tag"}`)
 
-			require.GreaterOrEqual(t, rec.Code, 400, "parked tag: %s", rec.Body.String())
+			require.Equal(t, change.status, rec.Code, "parked tag: %s", rec.Body.String())
 			require.Equal(t, int64(0), countRows(t, tc, &models.Tag{}, "name = ?", "parked-tag"))
 		})
 	}
@@ -109,19 +112,16 @@ func TestParkedWritesSurviveAnUnrelatedAccountChange(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
-// A multipart upload streams past the pre-read, so its writes are re-checked on
-// the request's handle instead (#162).
+// An upload streams to its handler, so the account is re-read as its bytes
+// arrive and once more after the body was parsed (#162). Both the short
+// interval, where the late read itself is refused, and the default one, where
+// the handler's own recheck after parsing refuses, answer 401 and store nothing.
 func TestParkedUploadIsRefusedAfterTheAccountIsDisabled(t *testing.T) {
-	// With the re-check interval shortened the late body read itself is refused
-	// and nothing reaches storage. At its default the bytes are accepted and the
-	// write callback refuses the insert after the content-addressed file was
-	// stored; that file is left unreferenced, as after any failed insert, because
-	// unlinking it is not safe against another instance about to reuse the blob.
 	t.Run("body read refused", func(t *testing.T) {
 		shortenRecheckInterval(t)
 		parkedUploadIsRefused(t, true)
 	})
-	t.Run("insert refused", func(t *testing.T) { parkedUploadIsRefused(t, false) })
+	t.Run("recheck after parsing refused", func(t *testing.T) { parkedUploadIsRefused(t, false) })
 }
 
 func parkedUploadIsRefused(t *testing.T, storageUntouched bool) {
@@ -146,7 +146,7 @@ func parkedUploadIsRefused(t *testing.T, storageUntouched bool) {
 	adminPost(t, tc, admin, "/v1/user", fmt.Sprintf(`{"id":%d,"disabled":true}`, userID))
 	rec := send(raw[10:])
 
-	require.GreaterOrEqual(t, rec.Code, 400, "parked upload: %s", rec.Body.String())
+	require.Equal(t, http.StatusUnauthorized, rec.Code, "parked upload: %s", rec.Body.String())
 	require.Equal(t, int64(0), countRows(t, tc, &models.Resource{}, "name = ?", "parked-upload"))
 	if storageUntouched {
 		require.Equal(t, filesBefore, listFiles(t, tc.Fs), "a refused upload left bytes in storage")

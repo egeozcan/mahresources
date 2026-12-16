@@ -149,15 +149,18 @@ func TestSingleDeleteMalformedBodyIsRefused(t *testing.T) {
 	group := tc.CreateDummyGroup("malformed-owner")
 	require.NoError(t, tc.DB.Exec("INSERT INTO group_tags (group_id, tag_id) VALUES (?, ?)", group.ID, tag.ID).Error)
 
-	send := func(path string) int {
-		req, _ := http.NewRequest(http.MethodPost, path, strings.NewReader("{not json"))
+	send := func(path, body string) int {
+		req, _ := http.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rr := httptest.NewRecorder()
 		tc.Router.ServeHTTP(rr, req)
 		return rr.Code
 	}
-	require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/tag/delete?id=%d", tag.ID)))
-	require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/query/delete?id=%d", query.ID)))
+	// Not JSON at all, a valid object followed by garbage, and two JSON values.
+	for _, body := range []string{"{not json", "{} garbage", "{} {}"} {
+		require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/tag/delete?id=%d", tag.ID), body), body)
+		require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/query/delete?id=%d", query.ID), body), body)
+	}
 
 	var n int64
 	require.NoError(t, tc.DB.Model(&models.Tag{}).Where("id = ?", tag.ID).Count(&n).Error)

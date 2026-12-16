@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,5 +79,41 @@ func TestRejectedLoginAuditBoundsKeyTable(t *testing.T) {
 	d := a.decide("1.1.1.1", "new")
 	if !d.Write || d.SuppressedElsewhere != 1 || len(a.keys) != 1 {
 		t.Fatalf("after expiry: %+v keys=%d", d, len(a.keys))
+	}
+}
+
+// Two long usernames that share their first 255 bytes are still distinct
+// pairs: the key covers the whole username (review R3-16).
+func TestRejectedLoginAuditKeysTheWholeUsername(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	a := newTestRejectedLoginAudit(&now)
+	prefix := strings.Repeat("é", 200) // 400 bytes
+	if !a.decide("1.2.3.4", prefix+"a").Write {
+		t.Fatal("first username must be written")
+	}
+	if !a.decide("1.2.3.4", prefix+"b").Write {
+		t.Fatal("a username that differs only past the old 255-byte cut must have its own row")
+	}
+}
+
+// The attempted username comes from an unauthenticated caller and is shown in
+// the CLI and UI: control characters (newlines, terminal escapes, NUL) must not
+// reach storage (review R3-13).
+func TestCleanAttemptedUsernameReplacesControlCharacters(t *testing.T) {
+	cases := map[string]string{
+		"bob":                "bob",
+		"bo\nb":              "bo�b",
+		"\x1b[31mred":        "�[31mred",
+		"a\x00b":             "a�b",
+		"tab\there\r":        "tab�here�",
+		"del\x7f":            "del�",
+		"c1\u0085x":          "c1�x",
+		string([]byte{0xff}): "�",
+		"ünïcødé":            "ünïcødé",
+	}
+	for in, want := range cases {
+		if got := cleanAttemptedUsername(in); got != want {
+			t.Errorf("cleanAttemptedUsername(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

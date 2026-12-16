@@ -30,3 +30,11 @@ func RecheckAccount(ctx context.Context) error {
 	}
 	return nil
 }
+
+// HasAccountRecheck reports whether ctx belongs to an HTTP request that went
+// through the server's account recheck, that is, one whose principal was
+// authorized against the account as it was when the request started.
+func HasAccountRecheck(ctx context.Context) bool {
+	fn, ok := ctx.Value(accountRecheckKey{}).(func() error)
+	return ok && fn != nil
+}
