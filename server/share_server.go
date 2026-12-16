@@ -32,6 +32,10 @@ type templateBlock struct {
 	Content   map[string]interface{}
 	State     map[string]interface{}
 	QueryData map[string]interface{} // For query-based tables: contains "columns" and "rows"
+	// QueryUnavailable is set when a query-based table's saved SQL was refused or
+	// failed, so the page says so instead of rendering what looks like an empty
+	// result. A query that ran and returned no rows leaves it false.
+	QueryUnavailable bool
 	// ContentJSON is the stored content as it is, for blocks the browser renders from
 	// it (a spreadsheet's workbook, ADR 0013). The template escapes it into an attribute.
 	ContentJSON string
@@ -799,6 +803,7 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 					tb.QueryData = queryData
 				} else {
 					log.Printf("Error fetching table query data: %v", err)
+					tb.QueryUnavailable = true
 				}
 			}
 			tableSources[block.ID] = sharedTableSource{raw: block.Content, query: refs.QueryID != nil, queryData: tb.QueryData}

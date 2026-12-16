@@ -50,7 +50,9 @@
     </div>
 {% elif block.Type == "table" %}
     {# Check for query-based table data first, then fall back to static content #}
-    {% if block.QueryData && block.QueryData.columns|length > 0 %}
+    {% if block.QueryUnavailable %}
+    <p class="text-sm text-stone-500" data-share-table-unavailable>This table is unavailable right now.</p>
+    {% elif block.QueryData && block.QueryData.columns|length > 0 %}
     <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-stone-200">
             <thead class="bg-stone-50">

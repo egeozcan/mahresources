@@ -358,6 +358,72 @@ func TestPG_ReadOnlyRoleVerificationFailures(t *testing.T) {
 	}
 }
 
+// A migration that adds a column to a table granted column by column leaves the
+// role unable to SELECT *; the check says so, and re-running the script fixes it.
+func TestPG_ReadOnlyRoleMissingNewColumnIsReported(t *testing.T) {
+	var testDSN string
+	tc := setupPostgresTestEnvWith(t, nil, func(dsn string) string { testDSN = dsn; return dsn })
+	sqlDB, _ := tc.DB.DB()
+	var mainRole, mainDatabase string
+	if err := sqlDB.QueryRow("SELECT current_user, current_database()").Scan(&mainRole, &mainDatabase); err != nil {
+		t.Fatal(err)
+	}
+	owner := openAsTestOwner(t, testDSN)
+	role := pgRoleName("stale")
+	createScriptRole(t, owner, role)
+
+	verify := func() error {
+		ro, err := models.CreateReadOnlyDatabaseConnection("postgres", dsnAs(t, testDSN, role))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.Close()
+		return models.VerifyPostgresReadOnlyRole(context.Background(), ro, mainRole, mainDatabase)
+	}
+	if err := verify(); err != nil {
+		t.Fatalf("fresh role failed: %v", err)
+	}
+	if _, err := owner.Exec(`ALTER TABLE notes ADD COLUMN extra_col text`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(`ALTER TABLE notes DROP COLUMN IF EXISTS extra_col`) })
+
+	err := verify()
+	hint := fmt.Sprintf("re-run `mahresources -print-readonly-role-sql=%s` and apply its output", role)
+	if err == nil || !models.IsReadOnlyRoleCheckFailure(err) ||
+		!strings.Contains(err.Error(), "notes.extra_col") || !strings.Contains(err.Error(), hint) {
+		t.Fatalf("err = %v, want a role check failure naming notes.extra_col and %q", err, hint)
+	}
+	if strings.Contains(err.Error(), "notes.share_token") {
+		t.Errorf("the credential column is reported as missing: %v", err)
+	}
+
+	createScriptRole(t, owner, role)
+	if err := verify(); err != nil {
+		t.Fatalf("after re-running the script: %v", err)
+	}
+}
+
+// The 503 body and the /queries banner carry the fix hint.
+func TestPG_ReadOnlyRoleRefusalCarriesFixHint(t *testing.T) {
+	tc, role := setupPostgresAuthEnvAsRole(t, func(owner *sqlx.DB, role string) {
+		createScriptRole(t, owner, role)
+		if _, err := owner.Exec(fmt.Sprintf(`GRANT SELECT ON users TO %q`, role)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	hint := fmt.Sprintf("re-run `mahresources -print-readonly-role-sql=%s` and apply its output", role)
+	editor := roleBearer(t, tc, models.RoleEditor)
+	name := editorSavesQuery(t, tc, editor, "content", "SELECT count(*) AS n FROM tags")
+	code, body := runSavedQuery(tc, editor, name)
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, hint) {
+		t.Errorf("run = %d, want 503 containing %q: %s", code, hint, body)
+	}
+	if problem := tc.AppCtx.ReadOnlyDBProblem(); !strings.Contains(problem, hint) {
+		t.Errorf("ReadOnlyDBProblem = %q, want it to contain %q", problem, hint)
+	}
+}
+
 // With -auth off every request is the administrator's, so a role that can read
 // more only warns; saved SQL keeps running as before.
 func TestPG_ReadOnlyRoleFailureWithAuthOffOnlyWarns(t *testing.T) {
@@ -438,6 +504,14 @@ func TestPG_ShareTableBlockRefusesUnverifiedRoleWithAuthOff(t *testing.T) {
 	}
 	if strings.Contains(rr.Body.String(), "victim body") {
 		t.Error("the share page ran the query on an unverified handle")
+	}
+	if !strings.Contains(rr.Body.String(), "This table is unavailable right now.") {
+		t.Error("the refused table block did not render the unavailable placeholder")
+	}
+	for _, leak := range []string{role, "SELECT * FROM notes", "saved SQL is not run"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Errorf("the placeholder page leaked %q", leak)
+		}
 	}
 
 	// Recovery: the administrator reapplies the generated script to the same

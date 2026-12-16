@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // SavedSQLSchema is the PostgreSQL schema the server's tables live in, and the
@@ -50,8 +51,18 @@ func (e *ReadOnlyRoleCheckError) Error() string {
 	if role == "" {
 		role = "(unknown)"
 	}
-	return fmt.Sprintf("the DB_READONLY_DSN role %s is not restricted to the saved-SQL tables: %s",
-		role, strings.Join(e.Failures, "; "))
+	return fmt.Sprintf("the DB_READONLY_DSN role %s is not restricted to the saved-SQL tables: %s; %s",
+		role, strings.Join(e.Failures, "; "), e.fixHint())
+}
+
+// fixHint tells the operator how to repair the role: the generated script puts
+// it back to exactly the grants the check accepts.
+func (e *ReadOnlyRoleCheckError) fixHint() string {
+	role := e.Role
+	if role == "" || !postgresRoleName.MatchString(role) {
+		role = "<role>"
+	}
+	return fmt.Sprintf("re-run `mahresources -print-readonly-role-sql=%s` and apply its output", role)
 }
 
 // maxListed caps how many tables or roles one failure names.
@@ -85,7 +96,9 @@ func listNames(names []string) string {
 //     view or sequence, or SELECT or USAGE on any sequence;
 //   - can SELECT any column of a table, view or materialized view the allow-list
 //     does not allow;
-//   - can SELECT a credential column (IsCredentialColumn) of an allowed table.
+//   - can SELECT a credential column (IsCredentialColumn) of an allowed table;
+//   - cannot SELECT some other column of an allowed table (a column a later
+//     migration added after the role's column grants were made).
 func VerifyPostgresReadOnlyRole(ctx context.Context, ro *sqlx.DB, mainRole, mainDatabase string) error {
 	var self struct {
 		Role      string `db:"role"`
@@ -220,10 +233,41 @@ func VerifyPostgresReadOnlyRole(ctx context.Context, ro *sqlx.DB, mainRole, main
 		fail("it can SELECT from %s, which saved SQL may not read", listNames(readable))
 	}
 
+	// The reverse: a column added to an allowed table after the role was
+	// created (a migration) is not covered by a column-by-column grant, so
+	// SELECT * on that table is refused. Credential columns are meant to be
+	// unreadable and are skipped.
+	var missing []string
+	if err := ro.SelectContext(ctx, &missing, `SELECT c.relname || '.' || a.attname
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relname = ANY($2)
+		AND NOT (c.relname || '.' || a.attname) = ANY($3)
+		AND NOT has_column_privilege(c.oid, a.attnum, 'SELECT')
+		ORDER BY c.relname, a.attname`, SavedSQLSchema, pq.Array(SavedSQLAllowedTables()), pq.Array(credentialColumnNames())); err != nil {
+		return fmt.Errorf("check the DB_READONLY_DSN role can read every allowed column: %w", err)
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		fail("it cannot SELECT %s, which saved SQL may read (a column added since its grants were made)", listNames(missing))
+	}
+
 	if len(result.Failures) > 0 {
 		return result
 	}
 	return nil
+}
+
+// credentialColumnNames lists every credential column as "table.column".
+func credentialColumnNames() []string {
+	var out []string
+	for table, columns := range CredentialColumns() {
+		for _, column := range columns {
+			out = append(out, table+"."+column)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func isDangerousPredefinedRole(role string) bool {
