@@ -54,6 +54,16 @@ local function json_value(val)
     return "null"
 end
 
+--- A numeric shortcode attribute as a number, or the default when it is not
+--- one. The result goes into Alpine expressions as JavaScript source, so the
+--- attribute text itself never may: html_escape cannot help where no quote has
+--- to be broken out of (issue #169).
+local function num_attr(str, default)
+    local n = tonumber(str)
+    if n == nil or n ~= n or n == math.huge or n == -math.huge then return default end
+    return n
+end
+
 --- Generate a short random ID for unique element references.
 local function make_id()
     local chars = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -84,10 +94,11 @@ local function build_save_fn(ctx)
     return string.format(
         'async save(v) { '
         .. 'this.saving = true; '
-        .. 'try { await window.__metaEditorsSave(\'%s\', %d, \'%s\', v); this.val = v; this.saved = true; setTimeout(() => this.saved = false, 1500); } '
+        .. 'try { await window.__metaEditorsSave(%s, %d, %s, v); this.val = v; this.saved = true; setTimeout(() => this.saved = false, 1500); } '
         .. 'catch(e) { console.error(e); } '
         .. 'this.saving = false; }',
-        html_escape(ctx.entity_type), ctx.entity_id, html_escape(ctx.attrs.path)
+        -- JS string literals; the caller HTML-escapes the whole x-data once.
+        json_value(ctx.entity_type), ctx.entity_id, json_value(ctx.attrs.path)
     )
 end
 
@@ -149,9 +160,9 @@ local function render_slider(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local min = ctx.attrs.min or "0"
-    local max = ctx.attrs.max or "100"
-    local step = ctx.attrs.step or "1"
+    local min = num_attr(ctx.attrs.min, 0)
+    local max = num_attr(ctx.attrs.max, 100)
+    local step = num_attr(ctx.attrs.step, 1)
     local label = ctx.attrs.label
 
     local xdata = build_xdata(ctx, tonumber(val) or 0)
@@ -164,9 +175,9 @@ local function render_slider(ctx)
     parts[#parts + 1] = '<span x-text="val" class="font-mono font-bold w-8 text-right shrink-0"></span>'
     parts[#parts + 1] = string.format(
         '<input type="range" :min="%s" :max="%s" :step="%s" x-model.number="val" @change="save(val)" class="flex-1 min-w-0 accent-amber-700">',
-        html_escape(min), html_escape(max), html_escape(step)
+        json_value(min), json_value(max), json_value(step)
     )
-    parts[#parts + 1] = string.format('<span class="text-stone-400 text-xs">/ %s</span>', html_escape(max))
+    parts[#parts + 1] = string.format('<span class="text-stone-400 text-xs">/ %s</span>', json_value(max))
     parts[#parts + 1] = save_indicators()
     parts[#parts + 1] = '</div>'
     return table.concat(parts, "\n")
@@ -182,14 +193,14 @@ local function render_stepper(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local min = ctx.attrs.min or "0"
-    local max = ctx.attrs.max or "100"
-    local step = ctx.attrs.step or "1"
+    local min = num_attr(ctx.attrs.min, 0)
+    local max = num_attr(ctx.attrs.max, 100)
+    local step = num_attr(ctx.attrs.step, 1)
 
     local xdata = string.format(
         '{ val: %s, saving: false, saved: false, min: %s, max: %s, step: %s, %s }',
         json_value(tonumber(val) or 0),
-        html_escape(min), html_escape(max), html_escape(step),
+        json_value(min), json_value(max), json_value(step),
         build_save_fn(ctx)
     )
 
@@ -218,11 +229,11 @@ local function render_star_rating(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local max = ctx.attrs.max or "5"
+    local max = num_attr(ctx.attrs.max, 5)
 
     local xdata = string.format(
         '{ val: %s, saving: false, saved: false, hover: 0, max: %s, %s }',
-        json_value(tonumber(val) or 0), html_escape(max),
+        json_value(tonumber(val) or 0), json_value(max),
         build_save_fn(ctx)
     )
 
@@ -415,7 +426,7 @@ local function render_tags_input(ctx)
     parts[#parts + 1] = '</template>'
     parts[#parts + 1] = '</div>'
     parts[#parts + 1] = string.format(
-        '<input type="text" x-model="input" @keydown.enter.prevent="add()" :placeholder="\'%s\'" '
+        '<input type="text" x-model="input" @keydown.enter.prevent="add()" placeholder="%s" '
         .. 'class="px-2 py-1 border border-stone-300 rounded text-sm w-40 focus:outline-hidden focus:ring-1 focus:ring-amber-500">',
         html_escape(placeholder)
     )
