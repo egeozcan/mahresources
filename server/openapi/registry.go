@@ -31,7 +31,9 @@ func NewRegistry() *Registry {
 		generator: NewSchemaGenerator(),
 		Title:     "mahresources",
 		Version:   "1.0",
-		ServerURL: "/v1",
+		// Every path key already carries its /v1 prefix, so the server URL is
+		// the root; "/v1" here would resolve every operation to /v1/v1/...
+		ServerURL: "/",
 	}
 }
 
@@ -89,7 +91,13 @@ func (r *Registry) GenerateSpec() *openapi3.T {
 			Extensions: make(map[string]interface{}),
 		},
 		Components: &openapi3.Components{
-			Schemas: make(openapi3.Schemas),
+			Schemas:         make(openapi3.Schemas),
+			SecuritySchemes: securitySchemes(),
+			Responses:       sharedAuthResponses(),
+		},
+		Security: openapi3.SecurityRequirements{
+			{bearerAuthScheme: []string{}},
+			{cookieAuthScheme: []string{}},
 		},
 	}
 
@@ -320,6 +328,21 @@ func (r *Registry) generateOperation(route RouteInfo) *openapi3.Operation {
 		}
 		op.Responses.Set(statusCodeToString(code), &openapi3.ResponseRef{Value: response})
 	}
+	for code, headers := range route.ErrorResponseHeaders {
+		ref := op.Responses.Value(statusCodeToString(code))
+		if ref == nil || ref.Value == nil {
+			continue
+		}
+		if ref.Value.Headers == nil {
+			ref.Value.Headers = openapi3.Headers{}
+		}
+		for name, description := range headers {
+			ref.Value.Headers[name] = &openapi3.HeaderRef{Value: &openapi3.Header{Parameter: openapi3.Parameter{
+				Description: description,
+				Schema:      openapi3.NewSchemaRef("", openapi3.NewStringSchema()),
+			}}}
+		}
+	}
 	if route.LegacyJobCompatibility {
 		// Compatibility handlers can fail before they reach their route body
 		// (authentication, visibility and stale-command checks included). Keep
@@ -343,7 +366,67 @@ func (r *Registry) generateOperation(route RouteInfo) *openapi3.Operation {
 		}
 	}
 
+	if route.Public {
+		op.Security = &openapi3.SecurityRequirements{}
+	} else {
+		// With -auth every non-public route can answer 401 (no or a bad
+		// credential) and 403 (a role below the route's, a confined principal on
+		// a plugin path, or a cookie request without its CSRF token) before its
+		// handler runs. A route that documents its own wins.
+		for code, name := range map[int]string{http.StatusUnauthorized: unauthorizedResponse, http.StatusForbidden: forbiddenResponse} {
+			key := statusCodeToString(code)
+			if op.Responses.Value(key) == nil {
+				op.Responses.Set(key, &openapi3.ResponseRef{Ref: "#/components/responses/" + name})
+			}
+		}
+	}
 	return op
+}
+
+const (
+	bearerAuthScheme     = "bearerAuth"
+	cookieAuthScheme     = "cookieAuth"
+	unauthorizedResponse = "Unauthorized"
+	forbiddenResponse    = "Forbidden"
+	// sessionCookieName is the default session cookie name (-session-cookie-name).
+	sessionCookieName = "mr_session"
+)
+
+// securitySchemes describes the two credentials the server accepts when
+// authentication is on.
+func securitySchemes() openapi3.SecuritySchemes {
+	optIn := " Authentication is opt-in (-auth); with it off every request runs as an administrator and no credential is needed."
+	return openapi3.SecuritySchemes{
+		bearerAuthScheme: &openapi3.SecuritySchemeRef{Value: &openapi3.SecurityScheme{
+			Type:        "http",
+			Scheme:      "bearer",
+			Description: "A per-user API token (Authorization: Bearer <token>), minted at POST /v1/account/tokens or by mr auth login. Bearer requests need no CSRF token." + optIn,
+		}},
+		cookieAuthScheme: &openapi3.SecuritySchemeRef{Value: &openapi3.SecurityScheme{
+			Type:        "apiKey",
+			In:          "cookie",
+			Name:        sessionCookieName,
+			Description: "The browser session cookie set by POST /v1/auth/login (its name is configurable with -session-cookie-name). A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken." + optIn,
+		}},
+	}
+}
+
+// sharedAuthResponses are the 401 and 403 every non-public operation can
+// answer, referenced rather than repeated on each.
+func sharedAuthResponses() openapi3.ResponseBodies {
+	errorBody := func(description string) *openapi3.ResponseRef {
+		schema := openapi3.NewObjectSchema().WithProperty("error", openapi3.NewStringSchema())
+		return &openapi3.ResponseRef{Value: &openapi3.Response{
+			Description: strPtr(description),
+			Content: openapi3.Content{
+				string(ContentTypeJSON): &openapi3.MediaType{Schema: openapi3.NewSchemaRef("", schema)},
+			},
+		}}
+	}
+	return openapi3.ResponseBodies{
+		unauthorizedResponse: errorBody("Authentication required: no credential, or one that is invalid, expired, or belongs to a disabled or deleted account (only with -auth)."),
+		forbiddenResponse:    errorBody("The account's role does not allow this operation, its group scope excludes the target, its account changed while the request was in flight, or a cookie-authenticated state-changing request sent no valid X-CSRF-Token (only with -auth)."),
+	}
 }
 
 func addLegacyJobResponseHeaders(response *openapi3.Response) {

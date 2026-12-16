@@ -1,4 +1,23 @@
 components:
+    responses:
+        Forbidden:
+            content:
+                application/json:
+                    schema:
+                        properties:
+                            error:
+                                type: string
+                        type: object
+            description: The account's role does not allow this operation, its group scope excludes the target, its account changed while the request was in flight, or a cookie-authenticated state-changing request sent no valid X-CSRF-Token (only with -auth).
+        Unauthorized:
+            content:
+                application/json:
+                    schema:
+                        properties:
+                            error:
+                                type: string
+                        type: object
+            description: 'Authentication required: no credential, or one that is invalid, expired, or belongs to a disabled or deleted account (only with -auth).'
     schemas:
         AIGenerationCallProfilePartial:
             properties:
@@ -80,6 +99,28 @@ components:
                 - name
                 - prefix
                 - disabled
+            type: object
+        AuthMeResponse:
+            properties:
+                authEnabled:
+                    type: boolean
+                canWrite:
+                    type: boolean
+                csrfToken:
+                    type: string
+                isAdmin:
+                    type: boolean
+                role:
+                    type: string
+                scopeGroupId:
+                    nullable: true
+                    type: integer
+                superUser:
+                    type: boolean
+                userId:
+                    type: integer
+                username:
+                    type: string
             type: object
         BasicEntityQuery:
             properties:
@@ -3642,6 +3683,38 @@ components:
             required:
                 - id
             type: object
+        User:
+            properties:
+                CreatedAt:
+                    format: date-time
+                    readOnly: true
+                    type: string
+                ID:
+                    readOnly: true
+                    type: integer
+                UpdatedAt:
+                    format: date-time
+                    readOnly: true
+                    type: string
+                disabled:
+                    type: boolean
+                displayName:
+                    type: string
+                guid:
+                    nullable: true
+                    type: string
+                lastLoginAt:
+                    format: date-time
+                    nullable: true
+                    type: string
+                role:
+                    type: string
+                scopeGroupId:
+                    nullable: true
+                    type: integer
+                username:
+                    type: string
+            type: object
         UserManagementResponse:
             properties:
                 ID:
@@ -3738,6 +3811,16 @@ components:
                 tool:
                     type: string
             type: object
+    securitySchemes:
+        bearerAuth:
+            description: 'A per-user API token (Authorization: Bearer <token>), minted at POST /v1/account/tokens or by mr auth login. Bearer requests need no CSRF token. Authentication is opt-in (-auth); with it off every request runs as an administrator and no credential is needed.'
+            scheme: bearer
+            type: http
+        cookieAuth:
+            description: The browser session cookie set by POST /v1/auth/login (its name is configurable with -session-cookie-name). A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken. Authentication is opt-in (-auth); with it off every request runs as an administrator and no credential is needed.
+            in: cookie
+            name: mr_session
+            type: apiKey
 info:
     title: mahresources
     version: "1.0"
@@ -3910,6 +3993,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List the authenticated user's UI settings
             tags:
                 - account
@@ -3929,6 +4016,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete one of the authenticated user's UI settings
             tags:
                 - account
@@ -3957,6 +4048,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Set one of the authenticated user's UI settings
             tags:
                 - account
@@ -4046,6 +4141,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get data statistics
             tags:
                 - admin
@@ -4057,6 +4156,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get expensive data statistics
             tags:
                 - admin
@@ -4071,6 +4174,8 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/JobMigrationReadiness'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Administrator role required
             summary: Inspect Job migration readiness
@@ -4085,6 +4190,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get server statistics
             tags:
                 - admin
@@ -4101,6 +4210,10 @@ paths:
                                     $ref: '#/components/schemas/SettingViewPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List runtime-editable settings
             tags:
                 - admin
@@ -4124,6 +4237,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid settings request or value
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Administrator role or valid CSRF token required
                 "404":
@@ -4153,6 +4268,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid settings request or value
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Administrator role or valid CSRF token required
                 "404":
@@ -4194,6 +4311,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid settings request or value
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Administrator role or valid CSRF token required
                 "404":
@@ -4214,6 +4333,8 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/AIGenerationProfiles'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Administrator role required
             summary: Inspect effective AI generation profiles
@@ -4230,6 +4351,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/MetadataIndexStatus'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Inspect metadata index builds
             tags:
                 - admin
@@ -4252,6 +4377,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Revoke share tokens for a list of note IDs
             tags:
                 - notes
@@ -4265,6 +4394,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Recompute image similarity pairs
             tags:
                 - admin
@@ -4277,12 +4410,16 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Retry failed image hashes
             tags:
                 - admin
     /v1/auth/login:
         post:
-            description: Exchanges a username/password for a session cookie. Only meaningful when auth is enabled.
+            description: Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. Attempts are rate limited per client and per username.
             operationId: login
             requestBody:
                 content:
@@ -4306,30 +4443,64 @@ paths:
             responses:
                 "200":
                     content:
-                        application/json: {}
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/User'
                     description: Successful response
+                "401":
+                    description: Invalid username or password
+                "413":
+                    description: Request body too large
+                "429":
+                    description: Too many login attempts; try again later
+                "500":
+                    description: Login could not be completed
+                "503":
+                    description: Login temporarily unavailable; retry after the Retry-After delay
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying.
+                            schema:
+                                type: string
+            security: []
             summary: Authenticate and start a session
             tags:
                 - auth
     /v1/auth/logout:
         post:
+            description: Revokes the session cookie's session. A cookie-authenticated call must send X-CSRF-Token.
             operationId: logout
             responses:
                 "200":
                     content:
-                        application/json: {}
+                        application/json:
+                            schema:
+                                additionalProperties:
+                                    type: boolean
+                                type: object
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    description: A cookie-authenticated request without a valid X-CSRF-Token
             summary: End the current session
             tags:
                 - auth
     /v1/auth/me:
         get:
+            description: For a cookie session, csrfToken is the token to send as X-CSRF-Token on state-changing requests.
             operationId: currentUser
             responses:
                 "200":
                     content:
-                        application/json: {}
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AuthMeResponse'
                     description: Successful response
+                "401":
+                    description: Not authenticated
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Return the authenticated principal and its capabilities
             tags:
                 - auth
@@ -4384,6 +4555,10 @@ paths:
                                     $ref: '#/components/schemas/CategoryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List categories
             tags:
                 - categories
@@ -4446,6 +4621,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get category creation/update timeline
             tags:
                 - categories
@@ -4469,6 +4648,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Category'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a category
             tags:
                 - categories
@@ -4484,6 +4667,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a category
             tags:
                 - categories
@@ -4512,6 +4699,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -4544,6 +4735,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -4752,6 +4947,8 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Generation runs are not available to group-limited accounts, or the account's access changed during the run
                 "429":
@@ -4774,6 +4971,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: No such live generation run for this account
             summary: Make a live generation run's next Turn its final one
@@ -4809,6 +5010,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -4858,6 +5063,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Preview a custom template slot
             tags:
                 - shortcodes
@@ -4882,6 +5091,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -4920,6 +5131,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -4967,6 +5180,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -5014,6 +5229,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -5064,6 +5281,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -5101,6 +5320,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Get the template-authoring reference a generation run is given
@@ -5135,6 +5356,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Run one template-authoring tool (lint, preview, reads)
@@ -6470,6 +6693,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/EntityPickerResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Browse up to 50 eligible entities with rendered identifying content
             tags:
                 - search
@@ -6500,6 +6727,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/EntityPickerResolveResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Revalidate up to 50 selected identities against current scope and constraints
             tags:
                 - search
@@ -6517,6 +6748,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Download a completed group export tar
             tags:
                 - exports
@@ -6536,6 +6771,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Group'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific group
             tags:
                 - groups
@@ -6557,6 +6796,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Group'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a group
             tags:
                 - groups
@@ -6579,6 +6822,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Group'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Clone a group
             tags:
                 - groups
@@ -6594,6 +6841,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a group
             tags:
                 - groups
@@ -6622,6 +6873,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -6656,6 +6911,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a group's meta JSON at a given path
             tags:
                 - groups
@@ -6684,6 +6943,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -6709,6 +6972,10 @@ paths:
                                     $ref: '#/components/schemas/GroupPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get parents of a group
             tags:
                 - groups
@@ -6742,6 +7009,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -6772,6 +7043,10 @@ paths:
                                     $ref: '#/components/schemas/GroupTreeNodePartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get tree children of a group (or root groups if no parentId)
             tags:
                 - groups
@@ -6926,6 +7201,10 @@ paths:
                                     $ref: '#/components/schemas/GroupPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List groups
             tags:
                 - groups
@@ -6944,6 +7223,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add/merge meta to groups
             tags:
                 - groups
@@ -6962,6 +7245,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add tags to groups
             tags:
                 - groups
@@ -6980,6 +7267,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk delete groups
             tags:
                 - groups
@@ -6998,6 +7289,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Enqueue a group export job
             tags:
                 - exports
@@ -7018,6 +7313,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ExportEstimate'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Estimate the size and shape of a proposed group export
             tags:
                 - exports
@@ -7040,6 +7339,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Upload an import tar and start parsing
             tags:
                 - imports
@@ -7062,6 +7365,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/MassEditResult'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Mass edit groups in one transaction
             tags:
                 - groups
@@ -7080,6 +7387,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Merge groups
             tags:
                 - groups
@@ -7091,6 +7402,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all unique meta keys used in groups
             tags:
                 - groups
@@ -7109,6 +7424,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk remove tags from groups
             tags:
                 - groups
@@ -7271,6 +7590,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get group creation/update timeline
             tags:
                 - groups
@@ -7289,6 +7612,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Cancel and clean up an import
             tags:
                 - imports
@@ -7308,6 +7635,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Apply an import with user decisions
             tags:
                 - imports
@@ -7327,6 +7658,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get the parsed import plan
             tags:
                 - imports
@@ -7351,6 +7686,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get the import apply result
             tags:
                 - imports
@@ -7514,6 +7853,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "500":
@@ -7540,6 +7883,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "500":
@@ -7588,6 +7935,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "409":
@@ -7635,6 +7986,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "500":
@@ -7674,6 +8029,10 @@ paths:
                     description: Output resolves to an authorized entity or external link
                 "400":
                     description: Invalid output key
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job or output not found
                 "410":
@@ -8207,6 +8566,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "500":
@@ -9231,6 +9594,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter or request
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Job not found or not visible
                 "500":
@@ -9375,6 +9742,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid filter, date range, or format
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Insufficient permissions
             summary: Queue a filtered long-range Job summary export
@@ -9396,6 +9765,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/LogEntry'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific log entry
             tags:
                 - logs
@@ -9459,6 +9832,10 @@ paths:
                                     $ref: '#/components/schemas/LogEntryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List log entries
             tags:
                 - logs
@@ -9494,6 +9871,10 @@ paths:
                                     $ref: '#/components/schemas/LogEntryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get history of a specific entity
             tags:
                 - logs
@@ -9562,6 +9943,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Execute an MRQL query
             tags:
                 - mrql
@@ -9579,6 +9964,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get MRQL autocomplete suggestions
             tags:
                 - mrql
@@ -9616,6 +10005,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Explain the effective SQL and optimizer plans for MRQL
             tags:
                 - mrql
@@ -9649,6 +10042,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Export MRQL query results as CSV or JSON (GET)
             tags:
                 - mrql
@@ -9684,6 +10081,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Export MRQL query results as CSV or JSON
             tags:
                 - mrql
@@ -9702,6 +10103,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Generate an MRQL draft from natural language
             tags:
                 - mrql
@@ -9735,6 +10140,10 @@ paths:
                                     $ref: '#/components/schemas/SavedMRQLQueryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List or fetch saved MRQL queries
             tags:
                 - mrql
@@ -9752,6 +10161,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SavedMRQLQuery'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a saved MRQL query
             tags:
                 - mrql
@@ -9770,6 +10183,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SavedMRQLQuery'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update a saved MRQL query
             tags:
                 - mrql
@@ -9787,6 +10204,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a saved MRQL query
             tags:
                 - mrql
@@ -9831,6 +10252,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Execute a saved MRQL query by id or name
             tags:
                 - mrql
@@ -9849,6 +10274,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Validate MRQL syntax
             tags:
                 - mrql
@@ -9875,6 +10304,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Note'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific note
             tags:
                 - notes
@@ -9896,6 +10329,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Note'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a note
             tags:
                 - notes
@@ -9920,6 +10357,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Read a note app
             tags:
                 - note-apps
@@ -9937,6 +10378,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a note app
             tags:
                 - note-apps
@@ -9955,6 +10400,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Call a note app's data bridge as the caller
             tags:
                 - note-apps
@@ -9973,6 +10422,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Record a draft's accessibility check
             tags:
                 - note-apps
@@ -9991,6 +10444,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a note app's draft
             tags:
                 - note-apps
@@ -10031,6 +10488,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List a grant's entries
             tags:
                 - note-apps
@@ -10055,6 +10516,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: The sandboxed app document for the owner's preview
             tags:
                 - note-apps
@@ -10073,6 +10538,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Disable grants of a note app
             tags:
                 - note-apps
@@ -10091,6 +10560,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: 'Approve a note app: publish the draft and enable grants'
             tags:
                 - note-apps
@@ -10109,6 +10582,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Propose the grants of a note app
             tags:
                 - note-apps
@@ -10127,6 +10604,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Pause a note app
             tags:
                 - note-apps
@@ -10145,6 +10626,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Resume a paused note app
             tags:
                 - note-apps
@@ -10166,6 +10651,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a block
             tags:
                 - blocks
@@ -10184,6 +10673,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteBlock'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific block
             tags:
                 - blocks
@@ -10202,6 +10695,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteBlock'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a new block
             tags:
                 - blocks
@@ -10226,6 +10723,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteBlock'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update a block's content
             tags:
                 - blocks
@@ -10255,6 +10756,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get events for a calendar block
             tags:
                 - blocks
@@ -10276,6 +10781,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a block (POST alternative)
             tags:
                 - blocks
@@ -10301,6 +10810,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteBlock'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update a block's state
             tags:
                 - blocks
@@ -10318,6 +10831,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get query data for a table block
             tags:
                 - blocks
@@ -10329,6 +10846,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all available block types
             tags:
                 - blocks
@@ -10350,6 +10871,10 @@ paths:
                                     $ref: '#/components/schemas/NoteBlockPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all blocks for a note
             tags:
                 - blocks
@@ -10365,6 +10890,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Rebalance block positions for a note
             tags:
                 - blocks
@@ -10380,6 +10909,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Reorder blocks within a note
             tags:
                 - blocks
@@ -10395,6 +10928,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a note
             tags:
                 - notes
@@ -10423,6 +10960,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10457,6 +10998,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a note's meta JSON at a given path
             tags:
                 - notes
@@ -10485,6 +11030,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10511,6 +11060,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteType'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a new note type
             tags:
                 - notes
@@ -10526,6 +11079,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a note type
             tags:
                 - notes
@@ -10548,6 +11105,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/NoteType'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a note type
             tags:
                 - notes
@@ -10578,6 +11139,10 @@ paths:
                                     $ref: '#/components/schemas/NoteTypePartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all note types
             tags:
                 - notes
@@ -10611,6 +11176,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10643,6 +11212,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10664,6 +11237,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Remove public sharing for a note
             tags:
                 - notes
@@ -10680,6 +11257,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Share a note via public link
             tags:
                 - notes
@@ -10698,6 +11279,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Replace a note's share link
             tags:
                 - note-apps
@@ -10726,6 +11311,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10758,6 +11347,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -10966,6 +11559,8 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Generation runs are not available to group-limited accounts, or the account's access changed during the run
                 "429":
@@ -10988,6 +11583,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: No such live generation run for this account
             summary: Make a live generation run's next Turn its final one
@@ -11023,6 +11622,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -11072,6 +11675,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Preview a custom template slot
             tags:
                 - shortcodes
@@ -11096,6 +11703,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -11134,6 +11743,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -11181,6 +11792,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -11228,6 +11841,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -11278,6 +11893,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -11315,6 +11932,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Get the template-authoring reference a generation run is given
@@ -11349,6 +11968,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Run one template-authoring tool (lint, preview, reads)
@@ -11483,6 +12104,10 @@ paths:
                                     $ref: '#/components/schemas/NotePartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List notes
             tags:
                 - notes
@@ -11501,6 +12126,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add groups to notes
             tags:
                 - notes
@@ -11519,6 +12148,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add/merge meta to notes
             tags:
                 - notes
@@ -11537,6 +12170,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add tags to notes
             tags:
                 - notes
@@ -11555,6 +12192,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk delete notes
             tags:
                 - notes
@@ -11577,6 +12218,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/MassEditResult'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Mass edit notes in one transaction
             tags:
                 - notes
@@ -11588,6 +12233,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all unique meta keys used in notes
             tags:
                 - notes
@@ -11606,6 +12255,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk remove tags from notes
             tags:
                 - notes
@@ -11745,6 +12398,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get note creation/update timeline
             tags:
                 - notes
@@ -11757,6 +12414,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get available plugin actions
             tags:
                 - plugins
@@ -11775,6 +12436,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Check git-installed plugins for newer versions
             tags:
                 - plugins
@@ -11794,6 +12459,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get durable plugin command run detail
             tags:
                 - plugins
@@ -11813,6 +12482,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Cancel a queued or running plugin command
             tags:
                 - plugins
@@ -11831,6 +12504,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List durable plugin command runs
             tags:
                 - plugins
@@ -11849,6 +12526,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Disable a plugin
             tags:
                 - plugins
@@ -11860,6 +12541,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List plugin display types available for x-display
             tags:
                 - plugins
@@ -11893,6 +12578,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Enable a plugin
             tags:
                 - plugins
@@ -11922,6 +12611,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Install a plugin from a git repository
             tags:
                 - plugins
@@ -11940,6 +12633,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Purge all data for a plugin
             tags:
                 - plugins
@@ -11965,6 +12662,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Run a plugin schedule now
             tags:
                 - plugins
@@ -11984,6 +12685,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List a plugin's deferred downloads
             tags:
                 - plugins
@@ -12003,6 +12708,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Cancel a pending deferred plugin download
             tags:
                 - plugins
@@ -12022,6 +12731,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List a plugin's recurring schedules
             tags:
                 - plugins
@@ -12046,6 +12759,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Allow or refuse group-limited users access to a plugin
             tags:
                 - plugins
@@ -12064,6 +12781,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update plugin settings
             tags:
                 - plugins
@@ -12088,6 +12809,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Uninstall a disabled git-installed plugin
             tags:
                 - plugins
@@ -12127,6 +12852,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Apply the available update of a git-installed plugin
             tags:
                 - plugins
@@ -12160,6 +12889,10 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Render a plugin block
             tags:
                 - plugins
@@ -12182,6 +12915,10 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Render a plugin display fragment
             tags:
                 - plugins
@@ -12194,6 +12931,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Render plugin blocks for one note
             tags:
                 - plugins
@@ -12206,6 +12947,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get plugin management information
             tags:
                 - plugins
@@ -12260,6 +13005,10 @@ paths:
                                     $ref: '#/components/schemas/QueryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List queries
             tags:
                 - queries
@@ -12322,6 +13071,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get query creation/update timeline
             tags:
                 - queries
@@ -12342,6 +13095,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Query'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific query
             tags:
                 - queries
@@ -12363,6 +13120,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Query'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a query
             tags:
                 - queries
@@ -12378,6 +13139,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a query
             tags:
                 - queries
@@ -12406,6 +13171,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -12438,6 +13207,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -12475,6 +13248,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -12503,6 +13280,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SQLResultSet'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Run a saved query
             tags:
                 - queries
@@ -12515,6 +13296,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get database table and column names
             tags:
                 - queries
@@ -12661,6 +13446,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Apply a Resource Reduction's checked Clusters
             tags:
                 - reductions
@@ -12682,6 +13471,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Record a review decision about one Cluster
             tags:
                 - reductions
@@ -12703,6 +13496,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Check or uncheck many Clusters of a Resource Reduction at once
             tags:
                 - reductions
@@ -12724,6 +13521,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Compute a Resource Reduction's Clusters
             tags:
                 - reductions
@@ -12745,6 +13546,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a Resource Reduction
             tags:
                 - reductions
@@ -12766,6 +13571,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Change a Resource Reduction's settings
             tags:
                 - reductions
@@ -12806,6 +13615,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List more members of a Resource Reduction Cluster
             tags:
                 - reductions
@@ -12840,6 +13653,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List Resource Reductions
             tags:
                 - reductions
@@ -12862,6 +13679,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/GroupRelation'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or edit a group relation instance
             tags:
                 - relations
@@ -12877,6 +13698,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a group relation instance
             tags:
                 - relations
@@ -12905,6 +13730,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -12937,6 +13766,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -12974,6 +13807,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13000,6 +13837,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/GroupRelationType'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a new relation type
             tags:
                 - relations
@@ -13015,6 +13856,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a relation type
             tags:
                 - relations
@@ -13037,6 +13882,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/GroupRelationType'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit an existing relation type
             tags:
                 - relations
@@ -13065,6 +13914,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13097,6 +13950,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13134,6 +13991,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13184,6 +14045,10 @@ paths:
                                     $ref: '#/components/schemas/GroupRelationTypePartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List relation types
             tags:
                 - relations
@@ -13203,6 +14068,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific resource
             tags:
                 - resources
@@ -13228,6 +14097,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a resource (upload file or from URL)
             tags:
                 - resources
@@ -13243,6 +14116,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a resource
             tags:
                 - resources
@@ -13265,6 +14142,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a resource
             tags:
                 - resources
@@ -13293,6 +14174,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13327,6 +14212,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a resource's meta JSON at a given path
             tags:
                 - resources
@@ -13355,6 +14244,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13382,6 +14275,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Add a resource from a local server path
             tags:
                 - resources
@@ -13397,6 +14294,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Clear stored thumbnails so the next request regenerates them from source
             tags:
                 - resources
@@ -13419,6 +14320,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a preview image for a resource
             tags:
                 - resources
@@ -13443,6 +14348,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Replace a resource's thumbnail with a user-uploaded image
             tags:
                 - resources
@@ -13458,6 +14367,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Clear stored thumbnails (POST alias of DELETE /v1/resource/preview)
             tags:
                 - resources
@@ -13491,6 +14404,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13513,6 +14430,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Recalculate dimensions for resources (bulk)
             tags:
                 - resources
@@ -13541,6 +14462,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Add a resource from a remote URL
             tags:
                 - resources
@@ -13556,6 +14481,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Remove a resource from its series
             tags:
                 - series
@@ -13575,6 +14504,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/SuggestedTagsResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get context-aware tag suggestions for a resource
             tags:
                 - resources
@@ -13599,6 +14532,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a version
             tags:
                 - versions
@@ -13617,6 +14554,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ResourceVersion'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific version
             tags:
                 - versions
@@ -13641,6 +14582,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a version (POST alternative)
             tags:
                 - versions
@@ -13661,6 +14606,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Download a version's file
             tags:
                 - versions
@@ -13684,6 +14633,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Resource'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Fork a version into a new resource
             tags:
                 - versions
@@ -13718,6 +14671,10 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a version's JPEG thumbnail (not persisted)
             tags:
                 - versions
@@ -13740,6 +14697,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ResourceVersion'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Restore a previous version
             tags:
                 - versions
@@ -13761,6 +14722,10 @@ paths:
                                     $ref: '#/components/schemas/ResourceVersionPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List versions for a resource
             tags:
                 - versions
@@ -13790,6 +14755,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ResourceVersion'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Upload a new version of a resource
             tags:
                 - versions
@@ -13810,6 +14779,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Clean up old versions for a resource
             tags:
                 - versions
@@ -13840,6 +14813,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Compare two versions of a resource
             tags:
                 - versions
@@ -13854,6 +14831,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: View a resource's content
             tags:
                 - resources
@@ -13884,6 +14865,10 @@ paths:
                                     $ref: '#/components/schemas/ResourceCategoryPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List resource categories
             tags:
                 - resourceCategories
@@ -13906,6 +14891,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/ResourceCategory'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a resource category
             tags:
                 - resourceCategories
@@ -13921,6 +14910,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a resource category
             tags:
                 - resourceCategories
@@ -13949,6 +14942,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -13981,6 +14978,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -14189,6 +15190,8 @@ paths:
                             schema:
                                 type: string
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Generation runs are not available to group-limited accounts, or the account's access changed during the run
                 "429":
@@ -14211,6 +15214,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: No such live generation run for this account
             summary: Make a live generation run's next Turn its final one
@@ -14246,6 +15253,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -14295,6 +15306,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Preview a custom template slot
             tags:
                 - shortcodes
@@ -14319,6 +15334,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -14357,6 +15374,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -14404,6 +15423,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -14451,6 +15472,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -14501,6 +15524,8 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     content:
                         application/json:
@@ -14538,6 +15563,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Get the template-authoring reference a generation run is given
@@ -14572,6 +15599,8 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
                 "403":
                     description: Not available to group-limited accounts
             summary: Run one template-authoring tool (lint, preview, reads)
@@ -14752,6 +15781,10 @@ paths:
                                     $ref: '#/components/schemas/ResourcePartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List resources
             tags:
                 - resources
@@ -14770,6 +15803,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add groups to resources
             tags:
                 - resources
@@ -14788,6 +15825,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add/merge meta to resources
             tags:
                 - resources
@@ -14806,6 +15847,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk add tags to resources
             tags:
                 - resources
@@ -14830,6 +15875,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid crop rectangle
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Resource not found
                 "409":
@@ -14856,6 +15905,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk delete resources
             tags:
                 - resources
@@ -14882,6 +15935,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Missing id or time, the frame is not a PNG or JPEG image, or the resource is not a video
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Resource not found
                 "409":
@@ -14910,6 +15967,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/MassEditResult'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Mass edit resources in one transaction
             tags:
                 - resources
@@ -14928,6 +15989,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Merge resources
             tags:
                 - resources
@@ -14939,6 +16004,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get all unique meta keys used in resources
             tags:
                 - resources
@@ -14957,6 +16026,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk remove tags from resources
             tags:
                 - resources
@@ -14975,6 +16048,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk replace tags of resources
             tags:
                 - resources
@@ -14993,6 +16070,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Rotate a resource image
             tags:
                 - resources
@@ -15011,6 +16092,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Set dimensions for a resource
             tags:
                 - resources
@@ -15197,6 +16282,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get resource creation/update timeline
             tags:
                 - resources
@@ -15216,6 +16305,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Trim a video resource to a time range and save the result as a new version
             tags:
                 - resources
@@ -15236,6 +16329,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk clean up old versions
             tags:
                 - versions
@@ -15271,6 +16368,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/GlobalSearchResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Global search across all entities
             tags:
                 - search
@@ -15290,6 +16391,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Series'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get a specific series
             tags:
                 - series
@@ -15311,6 +16416,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Series'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update a series
             tags:
                 - series
@@ -15333,6 +16442,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Series'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create a new series
             tags:
                 - series
@@ -15348,6 +16461,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a series
             tags:
                 - series
@@ -15372,6 +16489,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Edit a series name inline
             tags:
                 - series
@@ -15418,6 +16539,10 @@ paths:
                                     $ref: '#/components/schemas/SeriesPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List series
             tags:
                 - series
@@ -15460,6 +16585,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Render a deferred [lazy]/[details] block, an [autorefresh] block or a [reload] region
             tags:
                 - shortcodes
@@ -15482,6 +16611,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List shortcode documentation
             tags:
                 - shortcodes
@@ -15503,6 +16636,10 @@ paths:
                     content:
                         application/json: {}
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Lint shortcode markup
             tags:
                 - shortcodes
@@ -15525,6 +16662,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Tag'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a tag
             tags:
                 - tags
@@ -15540,6 +16681,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a tag
             tags:
                 - tags
@@ -15568,6 +16713,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -15600,6 +16749,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -15637,6 +16790,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -15699,6 +16856,10 @@ paths:
                                     $ref: '#/components/schemas/TagPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List tags
             tags:
                 - tags
@@ -15717,6 +16878,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Bulk delete tags
             tags:
                 - tags
@@ -15735,6 +16900,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Merge tags
             tags:
                 - tags
@@ -15787,6 +16956,10 @@ paths:
                                     $ref: '#/components/schemas/TagPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Tag typeahead (lean list without the total-count header)
             tags:
                 - tags
@@ -15853,6 +17026,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TimelineResponse'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Get tag creation/update timeline
             tags:
                 - tags
@@ -15876,6 +17053,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TemplatePartial'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Create or update a template partial (admin only)
             tags:
                 - templatePartials
@@ -15891,6 +17072,10 @@ paths:
             responses:
                 "200":
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Delete a template partial (admin only)
             tags:
                 - templatePartials
@@ -15913,6 +17098,10 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/TemplatePartial'
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: Update a template partial (admin only; form alias)
             tags:
                 - templatePartials
@@ -15941,6 +17130,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -15978,6 +17171,10 @@ paths:
                     description: Successful response
                 "400":
                     description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
                 "404":
                     description: Not found
                 "500":
@@ -16012,6 +17209,10 @@ paths:
                                     $ref: '#/components/schemas/TemplatePartialPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List template partials
             tags:
                 - templatePartials
@@ -16027,6 +17228,10 @@ paths:
                                     $ref: '#/components/schemas/PresetPartial'
                                 type: array
                     description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
             summary: List starter template presets (static bundles)
             tags:
                 - templatePartials
@@ -16163,9 +17368,12 @@ paths:
             summary: Create a user account (admin)
             tags:
                 - users
+security:
+    - bearerAuth: []
+    - cookieAuth: []
 servers:
     - description: API Version 1
-      url: /v1
+      url: /
 tags:
     - description: Operations related to account
       name: account
