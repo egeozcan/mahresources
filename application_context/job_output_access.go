@@ -126,6 +126,15 @@ func (ctx *MahresourcesContext) offeredJobOutputs(service *jobs.Service, items [
 	return offered, shown, nil
 }
 
+// jobOutputOpenable reports whether an output may be opened at now: it is
+// recorded available and its own deadline, if it has one, has not passed. A
+// sweep records the expiry later; every route that serves an output answers by
+// this rule so none of them serves past the deadline it shows (#127).
+func jobOutputOpenable(output jobs.Output, now time.Time) bool {
+	return output.Availability == jobs.OutputAvailable &&
+		(output.ExpiresAt == nil || output.ExpiresAt.After(now.UTC()))
+}
+
 // OpenJobOutput reauthorizes the canonical Job and its output on every open.
 // Job visibility, current write capability, the output's own availability, and
 // Kind-specific policy are separate checks; a bookmark to an old output cannot
@@ -155,7 +164,7 @@ func (ctx *MahresourcesContext) openJobOutput(requestCtx context.Context, jobID,
 	if err := ctx.authorizeJobOutput(requestCtx, service, request); err != nil {
 		return contracts.JobOutputContent{}, err
 	}
-	if output.Availability != jobs.OutputAvailable || (output.ExpiresAt != nil && !output.ExpiresAt.After(time.Now().UTC())) {
+	if !jobOutputOpenable(output, time.Now()) {
 		return contracts.JobOutputContent{}, ErrJobOutputUnavailable
 	}
 	// The same projection the listing applies, so opening an output by its URL

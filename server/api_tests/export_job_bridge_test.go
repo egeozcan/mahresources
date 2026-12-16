@@ -489,3 +489,45 @@ func TestAGroupExportArchiveDownloadsUnderAFileNameWithItsExtension(t *testing.T
 		t.Fatalf("the archive downloads as %q, want exported-archive-<time>-<job>.tar or .tar.gz", name)
 	}
 }
+
+// Issue #127. Both routes that serve an export's archive refuse it once the
+// artifact's own deadline has passed, before any sweep has marked it expired or
+// removed its bytes: the legacy download route used to read only the stored
+// availability and kept streaming the tar.
+func TestAnExportArchivePastItsDeadlineIsGoneOnBothRoutes(t *testing.T) {
+	tc := SetupTestEnv(t)
+	installJobControlPlane(t, tc)
+	groupID := createGroupForExport(t, tc, "export-bridge-deadline")
+
+	legacyID, canonicalID := submitGroupExport(t, tc, []uint{groupID})
+	snap := waitForCanonicalState(t, tc, canonicalID, "the export to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if snap.State != jobs.StateSucceeded {
+		t.Fatalf("the export ended %s/%s", snap.State, snap.Failure)
+	}
+	if res := tc.MakeRequest(http.MethodGet, "/v1/exports/"+legacyID+"/download", nil); res.Code != http.StatusOK {
+		t.Fatalf("setup: the legacy download answered %d before the deadline: %s", res.Code, res.Body.String())
+	}
+
+	// The deadline passes; no sweep runs, so the stored availability stays
+	// available and the file stays on disk.
+	if err := tc.DB.Exec("UPDATE job_outputs SET expires_at = ? WHERE job_id = ?",
+		time.Now().Add(-time.Minute).UTC(), canonicalID).Error; err != nil {
+		t.Fatalf("age the artifact: %v", err)
+	}
+
+	if res := tc.MakeRequest(http.MethodGet, "/v1/jobs/"+canonicalID+"/outputs?key=artifact", nil); res.Code != http.StatusGone {
+		t.Errorf("the canonical output route answered %d, want 410", res.Code)
+	}
+	if res := tc.MakeRequest(http.MethodGet, "/v1/exports/"+legacyID+"/download", nil); res.Code != http.StatusGone {
+		t.Errorf("the legacy download route answered %d, want 410", res.Code)
+	}
+	archive, durable, err := tc.AppCtx.ExportArchiveFor(legacyID)
+	if err != nil || !durable {
+		t.Fatalf("ExportArchiveFor: durable=%v err=%v", durable, err)
+	}
+	if archive.Available() {
+		t.Errorf("ExportArchiveFor reports the archive available past its deadline: %+v", archive)
+	}
+}
