@@ -1,8 +1,10 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"sort"
 
 	"gorm.io/gorm"
@@ -69,7 +71,10 @@ func trimStringBytes(value string, limit int) string {
 }
 
 // ValidateAssociationIDs checks that all given IDs exist in the database for the model type T.
-// This prevents phantom entity creation via GORM's many-to-many Association().Append/Replace.
+// It locks nothing, so a delete can commit after it. A writer that goes on to link
+// the ids must do so through appendLinks: GORM's plain Append and Replace upsert
+// the target, and on Postgres a row deleted in between is recreated as a blank
+// stub (#124).
 func ValidateAssociationIDs[T any](db *gorm.DB, ids []uint, entityName string) error {
 	if len(ids) == 0 {
 		return nil
@@ -170,6 +175,52 @@ func lockIDs(db *gorm.DB, model any, ids []uint) ([]uint, error) {
 	}
 	return found, nil
 }
+
+// appendLinks writes the carrier's many2many join rows for rows WITHOUT
+// upserting the rows themselves. GORM's plain Association.Append first runs
+// INSERT ... ON CONFLICT DO NOTHING on each target, so on Postgres a row deleted
+// after the writer validated it was recreated as a blank stub carrying only its
+// id, attributed to the caller and outside every subtree (#124). With the
+// target upsert omitted, a delete that wins the race can at most leave a join
+// row whose far row is gone (a preload fetches far rows by id and skips it),
+// and nothing comes back to life.
+//
+// GORM's many2many Append also saves the carrier's WHOLE association slice, not
+// only rows, so a carrier preloaded before a concurrent unlink would re-insert
+// that link (a scoped edit keeps unseen links in the slice; clearLinks deletes
+// only the visible ones). The write therefore goes through a copy of the
+// carrier that holds only its primary key, and the rows it appended are then
+// added to the caller's slice, as Append would have.
+//
+// The app's own migrations create no join-table foreign keys (Postgres migrates
+// with DisableForeignKeyConstraintWhenMigrating), but a database can carry
+// them. There a target deleted after it was validated fails the join insert,
+// and that is reported as ErrLinkTargetGone rather than as a server fault.
+func appendLinks(tx *gorm.DB, carrier any, assoc string, rows any) error {
+	src := reflect.ValueOf(carrier)
+	if src.Kind() != reflect.Pointer || src.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("appendLinks: carrier must be a pointer to a struct, got %T", carrier)
+	}
+	idOnly := reflect.New(src.Elem().Type())
+	idField := idOnly.Elem().FieldByName("ID")
+	if !idField.IsValid() {
+		return fmt.Errorf("appendLinks: %T has no ID field", carrier)
+	}
+	idField.Set(src.Elem().FieldByName("ID"))
+	if err := tx.Model(idOnly.Interface()).Omit(assoc + ".*").Association(assoc).Append(rows); err != nil {
+		if isForeignKeyError(err) {
+			return fmt.Errorf("%w: %v", ErrLinkTargetGone, err)
+		}
+		return err
+	}
+	dst := src.Elem().FieldByName(assoc)
+	dst.Set(reflect.AppendSlice(dst, idOnly.Elem().FieldByName(assoc)))
+	return nil
+}
+
+// ErrLinkTargetGone reports a link to an entity that was deleted after the
+// request validated it (see appendLinks).
+var ErrLinkTargetGone = errors.New("a linked entity no longer exists")
 
 // BuildAssociationSlice converts a slice of IDs to a slice of model structs.
 // The factory function creates a model instance from an ID.

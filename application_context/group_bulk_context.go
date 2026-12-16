@@ -202,6 +202,49 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			return err
 		}
 
+		// A winner below one of the losers ends up in an ownership cycle once
+		// the losers' children move onto it, and the cycle is broken below by
+		// detaching the winner. For a group-limited caller that would put the
+		// winner, and everything just moved onto it, in nobody's subtree
+		// (#104). The winner takes the place of the highest loser above it
+		// instead: that loser's parent, read before any owner changes.
+		var winnerHeir *uint
+		if altCtx.isScopedPrincipal() {
+			// A visited set, not a depth cap: a cap would stop below a higher
+			// loser and pick a heir that the transfer below puts under the
+			// winner, closing a new cycle. The walk ends at the scope root
+			// (rows above it are filtered out) or at an owner it has seen.
+			//
+			// An ancestry that already loops (it reaches the winner again, or an
+			// owner twice) cannot be repaired by choosing a heir: the heir can be
+			// the winner itself, and the cycle break would then write
+			// winner.owner_id = winner. Refuse it before anything is transferred.
+			seen := map[uint]bool{}
+			current := winner.OwnerId
+			for current != nil {
+				if *current == winnerId || seen[*current] {
+					return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
+				}
+				seen[*current] = true
+				if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
+					winnerHeir = nil
+					if loser.OwnerId != nil {
+						parent := *loser.OwnerId
+						winnerHeir = &parent
+					}
+				}
+				var g models.Group
+				if err := altCtx.db.Select("id", "owner_id").First(&g, *current).Error; err != nil {
+					break // above the scope root, or gone
+				}
+				current = g.OwnerId
+			}
+		}
+
+		if winnerHeir != nil && *winnerHeir == winnerId {
+			return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
+		}
+
 		// Batch SQL transfers — ownership updates
 		if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
 			return err
@@ -222,10 +265,27 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// introduced by the batch ownership transfer above.
 		visited := map[uint]bool{winnerId: true}
 		current := winner.OwnerId
-		for i := 0; i < 100 && current != nil; i++ {
+		for current != nil {
 			if visited[*current] {
-				// Found a cycle — break it by NULLing this group's owner_id
-				if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
+				if *current != winnerId {
+					// A loop above the winner that does not pass through it
+					// predates the merge (the merge only wrote owners that
+					// point at the winner). It is not this merge's to repair,
+					// and detaching *current would re-parent a group nobody
+					// selected.
+					break
+				}
+				// The merge closed a cycle through the winner. An unscoped
+				// merge breaks it by detaching the winner; a scoped one moves
+				// the winner to winnerHeir.
+				if altCtx.isScopedPrincipal() {
+					if winnerHeir == nil {
+						return ErrScopedOwnerClear
+					}
+					if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", *winnerHeir, *current).Error; err != nil {
+						return err
+					}
+				} else if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
 					return err
 				}
 				break
@@ -484,7 +544,11 @@ func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) 
 		if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
 			return err
 		}
-		// As in DeleteGroup: judge every target against the current subtree.
+		// As in DeleteGroup: the tree lock, then every target judged against
+		// the current subtree.
+		if err := altCtx.lockGroupTreeMutation(altCtx.db); err != nil {
+			return err
+		}
 		rescoped, err := altCtx.rescopeTx(altCtx.db)
 		if err != nil {
 			return err
@@ -578,7 +642,10 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 		CategoryId:       original.CategoryId,
 	}
 
-	if err := ctx.db.Save(result).Error; err != nil {
+	// Omit the association targets: Save would otherwise upsert every preloaded
+	// tag, note, resource and group, recreating one deleted since the preload
+	// as a blank stub on Postgres (#124). Only the join rows are written.
+	if err := ctx.db.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Save(result).Error; err != nil {
 		return nil, err
 	}
 

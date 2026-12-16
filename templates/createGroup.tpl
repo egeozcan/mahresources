@@ -53,7 +53,11 @@
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
                         <div class="flex gap-2">
                             <div class="flex-1">
+                                {% if ownerHidden %}
+                                <p class="text-sm text-stone-600" data-testid="owner-outside-access">The owner is outside the groups you can access. Saving keeps it.</p>
+                                {% else %}
                                 {% include "/partials/form/autocompleter.tpl" with profile='single' entity='group' categoryDecoration=true elName='ownerId' title='Owner' selectedItems=owner max=1 id=getNextId("autocompleter") %}
+                                {% endif %}
                             </div>
                         </div>
                     </div>

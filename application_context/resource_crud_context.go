@@ -455,7 +455,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				}
 			}
 			groups := BuildAssociationSlice(resourceQuery.Groups, GroupFromID)
-			if err := tx.Model(&resource).Association("Groups").Append(&groups); err != nil {
+			if err := appendLinks(tx, &resource, "Groups", &groups); err != nil {
 				return err
 			}
 		}
@@ -471,7 +471,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				}
 			}
 			notes := BuildAssociationSlice(resourceQuery.Notes, NoteFromID)
-			if err := tx.Model(&resource).Association("Notes").Append(&notes); err != nil {
+			if err := appendLinks(tx, &resource, "Notes", &notes); err != nil {
 				return err
 			}
 		}
@@ -485,7 +485,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				}
 			}
 			tags := BuildAssociationSlice(resourceQuery.Tags, TagFromID)
-			if err := tx.Model(&resource).Association("Tags").Append(&tags); err != nil {
+			if err := appendLinks(tx, &resource, "Tags", &tags); err != nil {
 				return err
 			}
 		}
@@ -547,7 +547,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 					return errors.New("owner group not found")
 				}
 			} else if altCtx.isScopedPrincipal() {
-				return errors.New("owner group not found")
+				return ErrScopedOwnerClear
 			}
 
 			resource.OwnerId = uintPtrOrNil(resourceQuery.OwnerId)
@@ -592,8 +592,10 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// owner_id FK column is written regardless, and upserting the stub group
 		// {ID} would fire the scope create-callback (the stub has a nil owner),
 		// which rejects the edit for a group-limited principal even when the new
-		// owner is inside its subtree.
-		if err := tx.Omit("Owner", "Series").Save(&resource).Error; err != nil {
+		// owner is inside its subtree. Groups, Notes and Tags were written above
+		// through appendLinks and are omitted whole: Save would otherwise upsert
+		// their rows (#124) and re-insert their join rows.
+		if err := tx.Omit("Owner", "Series", "Groups", "Notes", "Tags").Save(&resource).Error; err != nil {
 			return err
 		}
 

@@ -91,7 +91,7 @@ func (g groupioRelations) AuthorRelationEdge() error {
 // transaction and outside the subtree. See groupio's package comment.
 func (ctx *MahresourcesContext) groupioDeps() groupio.Deps {
 	return groupio.Deps{DB: ctx.db, Scope: groupioScope{ctx: ctx}, Carriers: groupioCarriers{ctx: ctx},
-		Relations: groupioRelations{ctx: ctx}, ReleaseBlocks: ctx.deleteNoteAppBlockRows}
+		Relations: groupioRelations{ctx: ctx}, ReleaseBlocks: ctx.deleteNoteAppBlockRows, LockGroupTree: ctx.lockGroupTreeMutation}
 }
 
 // EstimateExport walks the requested scope and returns counts without

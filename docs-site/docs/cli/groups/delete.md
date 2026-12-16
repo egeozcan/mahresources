@@ -9,7 +9,8 @@ sidebar_label: delete
 Bulk-delete Groups. Destructive: removes each selected Group row and
 its direct join-table entries (tag links, m2m relations). Owned
 children, resources, and notes are orphaned (their `OwnerId` becomes
-null). Targets are selected via `--ids` (CSV of unsigned ints).
+null). For a group-limited account they move to the deleted Group's
+parent instead, so they stay inside its subtree. Targets are selected via `--ids` (CSV of unsigned ints).
 
 The current CLI has no dry-run; pipe `groups list --json | jq` first
 if you need to preview targets, or use `groups merge` to consolidate

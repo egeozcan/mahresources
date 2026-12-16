@@ -158,14 +158,24 @@ func statusCodeForError(err error, fallback int) int {
 	// Mass-edit refusals, typed before the substring scan for the same reason
 	// as every block above. ErrMassEditSetChanged and ErrMassEditOwnershipCycle
 	// are 409: the request is well formed and what refuses is the state of the
-	// world. ErrMassEditOwnerClearScoped is an authorization answer (403) whose
+	// world, as is ErrScopedDeleteCycle (the stored hierarchy loops through
+	// the group a group-limited account deletes) and ErrLinkTargetGone (a linked
+	// entity was deleted after the request validated it). ErrMassEditOwnerClearScoped is an authorization answer (403) whose
 	// wording contains no generic pattern. ErrMassEditTooLarge is 400 — it asks
 	// for more than policy allows — and its message names the cap.
 	if errors.Is(err, application_context.ErrMassEditSetChanged) ||
-		errors.Is(err, application_context.ErrMassEditOwnershipCycle) {
+		errors.Is(err, application_context.ErrMassEditOwnershipCycle) ||
+		errors.Is(err, application_context.ErrScopedDeleteCycle) ||
+		errors.Is(err, application_context.ErrLinkTargetGone) {
 		return http.StatusConflict
 	}
-	if errors.Is(err, application_context.ErrMassEditOwnerClearScoped) {
+	// An interactive group owner change that gave up waiting for the tree lock
+	// a long delete or merge holds: nothing was written, so retry later.
+	if errors.Is(err, application_context.ErrGroupTreeBusy) {
+		return http.StatusServiceUnavailable
+	}
+	if errors.Is(err, application_context.ErrMassEditOwnerClearScoped) ||
+		errors.Is(err, application_context.ErrScopedOwnerClear) {
 		return http.StatusForbidden
 	}
 	if errors.Is(err, application_context.ErrMassEditTooLarge) ||

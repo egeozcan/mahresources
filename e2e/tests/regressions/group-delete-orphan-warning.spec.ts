@@ -59,6 +59,8 @@ test.describe('BH-014: group delete orphan-warning dialog', () => {
     expect(msg).toMatch(/2\s*child group/i);
     expect(msg).toMatch(/1\s*note/i);
     expect(msg).toMatch(/orphan|top level/i);
+    expect(msg).toContain('move to top level');
+    expect(msg).not.toContain('nearest parent group');
   });
 
   test('leaf-only selection shows a simple confirm without orphan language', async ({ page, groupPage, apiClient }) => {

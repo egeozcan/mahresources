@@ -116,7 +116,7 @@ Mahresources is a CRUD application for personal information management written i
 
 **Scope is a query callback, so the query method matters.** `Find`, `Pluck` and `Count` run the callback that appends the subtree predicate. `Scan` does not, so a `Scan` hands a group-limited principal rows outside its subtree.
 
-**Postgres check-then-act needs a row lock.** A read inside a READ COMMITTED transaction does not stop a concurrent delete, so a validation that a later write depends on takes `SELECT ... FOR UPDATE` (`ValidateAndLockAssociationIDs`). SQLite serializes writers and cannot reproduce these races, so they need a Postgres test.
+**Postgres check-then-act needs a row lock.** A read inside a READ COMMITTED transaction does not stop a concurrent delete, so a validation that a later write depends on takes `SELECT ... FOR UPDATE` (`ValidateAndLockAssociationIDs`), or the write must not be able to recreate the row (link writers go through `appendLinks`, which never upserts the far row). SQLite serializes writers and cannot reproduce these races, so they need a Postgres test.
 
 ### Entity Relationships
 

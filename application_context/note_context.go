@@ -56,6 +56,13 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		ownerId = &noteQuery.OwnerId
 	}
 
+	// A note a group-limited caller can see always has an owner inside its
+	// subtree, so no owner on an update means clearing it, which would put
+	// the note in nobody's subtree (#104).
+	if noteQuery.ID != 0 && ownerId == nil && ctx.isScopedPrincipal() {
+		return nil, ErrScopedOwnerClear
+	}
+
 	// Determine hook event based on whether an ID was supplied.
 	// Note: ID != 0 is treated as an update, but if the caller passes a
 	// non-existent ID the DB lookup will fail later — the hook event may
@@ -170,7 +177,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			groups := BuildAssociationSlice(noteQuery.Groups, GroupFromID)
 
-			if createGroupsErr := tx.Model(&note).Association("Groups").Append(&groups); createGroupsErr != nil {
+			if createGroupsErr := appendLinks(tx, &note, "Groups", &groups); createGroupsErr != nil {
 				return createGroupsErr
 			}
 		}
@@ -181,7 +188,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			resources := BuildAssociationSlice(noteQuery.Resources, ResourceFromID)
 
-			if createResourcesErr := tx.Model(&note).Association("Resources").Append(&resources); createResourcesErr != nil {
+			if createResourcesErr := appendLinks(tx, &note, "Resources", &resources); createResourcesErr != nil {
 				return createResourcesErr
 			}
 		}
@@ -192,7 +199,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 			tags := BuildAssociationSlice(noteQuery.Tags, TagFromID)
 
-			if createTagsErr := tx.Model(&note).Association("Tags").Append(&tags); createTagsErr != nil {
+			if createTagsErr := appendLinks(tx, &note, "Tags", &tags); createTagsErr != nil {
 				return createTagsErr
 			}
 		}
@@ -752,12 +759,18 @@ func (ctx *MahresourcesContext) AddTagsToNote(noteId uint, tagIds []uint) error 
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Tag](ctx.db, tagIds, "tags"); err != nil {
-		return err
-	}
+	// One transaction; a nested call savepoints inside the caller's. The
+	// validation locks nothing: appendLinks writes the join rows only, so a
+	// delete that commits in between cannot resurrect a tag (#124). Only the
+	// upload path locks its validated endpoints (ValidateAndLockAssociationIDs).
 	note := models.Note{ID: noteId}
 	tags := BuildAssociationSlice(tagIds, TagFromID)
-	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Model(&note).Association("Tags").Append(&tags))
+	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAssociationIDs[models.Tag](tx, tagIds, "tags"); err != nil {
+			return err
+		}
+		return appendLinks(tx, &note, "Tags", &tags)
+	}))
 }
 
 // RemoveTagsFromNote removes tags from a note by ID.
@@ -775,12 +788,14 @@ func (ctx *MahresourcesContext) AddGroupsToNote(noteId uint, groupIds []uint) er
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Group](ctx.db, groupIds, "groups"); err != nil {
-		return err
-	}
 	note := models.Note{ID: noteId}
 	groups := BuildAssociationSlice(groupIds, GroupFromID)
-	return ctx.db.Model(&note).Association("Groups").Append(&groups)
+	return ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAssociationIDs[models.Group](tx, groupIds, "groups"); err != nil {
+			return err
+		}
+		return appendLinks(tx, &note, "Groups", &groups)
+	})
 }
 
 // RemoveGroupsFromNote removes groups from a note by ID.
@@ -798,12 +813,14 @@ func (ctx *MahresourcesContext) AddResourcesToNote(noteId uint, resourceIds []ui
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Resource](ctx.db, resourceIds, "resources"); err != nil {
-		return err
-	}
 	note := models.Note{ID: noteId}
 	resources := BuildAssociationSlice(resourceIds, ResourceFromID)
-	return ctx.db.Model(&note).Association("Resources").Append(&resources)
+	return ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAssociationIDs[models.Resource](tx, resourceIds, "resources"); err != nil {
+			return err
+		}
+		return appendLinks(tx, &note, "Resources", &resources)
+	})
 }
 
 // RemoveResourcesFromNote removes resources from a note by ID.

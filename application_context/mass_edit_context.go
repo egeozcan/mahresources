@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -109,6 +110,37 @@ func (ctx *MahresourcesContext) massEditBindBudget(allowListBound bool, extraBin
 		budget = 0
 	}
 	return budget
+}
+
+// narrowToBoundAllowList returns fresh with its re-derived allow-list cut down
+// to the ids the request-bound snapshot on bound also holds (#185).
+//
+// The parse-time bind budgets (massEditBindBudget) subtract the snapshot's
+// length, and the apply statements bind the transaction's list. A subtree that
+// grew between binding and the transaction would let a statement the budget
+// admitted exceed the engine's ceiling, so the confirmed submit died with a
+// driver error after its DryRun passed. The intersection is never longer than
+// the snapshot, and it is still judged against the current tree, so a row an
+// admin moved out stays refused; a group added to the subtree after the request
+// was bound is simply not in this edit's view, as it was not when the request
+// was parsed.
+func narrowToBoundAllowList(bound, fresh *gorm.DB) *gorm.DB {
+	snapshot := scopeFromContext(bound.Statement.Context)
+	current := scopeFromContext(fresh.Statement.Context)
+	if snapshot == nil || current == nil {
+		return fresh
+	}
+	inSnapshot := make(map[uint]struct{}, len(snapshot.allowed))
+	for _, id := range snapshot.allowed {
+		inSnapshot[id] = struct{}{}
+	}
+	narrowed := make([]uint, 0, min(len(snapshot.allowed), len(current.allowed)))
+	for _, id := range current.allowed {
+		if _, ok := inSnapshot[id]; ok {
+			narrowed = append(narrowed, id)
+		}
+	}
+	return fresh.WithContext(context.WithValue(fresh.Statement.Context, scopeCtxKey{}, &scopeFilter{allowed: narrowed}))
 }
 
 // massEditBetweenCountAndPluck, when non-nil, runs between the filter's Count
@@ -391,15 +423,17 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 	}
 
 	err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		// A group re-parent participates in the tree-mutation protocol BEFORE
+		// A group re-parent (an owner set or clear; a clear is a re-parent to
+		// the root, #113) participates in the tree-mutation protocol BEFORE
 		// any row lock is taken: the cycle check reads an ancestor chain that
 		// a concurrent UpdateGroup could be extending, and the advisory lock
 		// (shared with UpdateGroup's re-parent branch) serialises them. First
 		// operation in the transaction — an advisory lock taken after row
 		// locks could invert against a transaction holding it and waiting for
-		// those rows.
-		if spec.entity == "group" && q.OwnerOp == "set" {
-			if err := txCtx.lockGroupTreeMutation(txCtx.db); err != nil {
+		// those rows. The wait is bounded (ErrGroupTreeBusy): a group delete
+		// or merge holds the lock for its whole transaction.
+		if spec.entity == "group" && q.OwnerOp != "" {
+			if err := txCtx.lockGroupTreeMutationBounded(txCtx.db); err != nil {
 				return err
 			}
 		}
@@ -409,12 +443,13 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 		// transaction, after the tree lock, so the lock-and-verify phase below
 		// refuses a row that has left the subtree (with its not-found error)
 		// rather than re-owning it back in. The account is re-read for every
-		// principal (see rescopeTx).
+		// principal (see rescopeTx). The fresh list is narrowed to the
+		// snapshot so the parse-time bind budgets still hold.
 		rescoped, rescopeErr := txCtx.rescopeTx(txCtx.db)
 		if rescopeErr != nil {
 			return rescopeErr
 		}
-		txCtx.db = rescoped
+		txCtx.db = narrowToBoundAllowList(txCtx.db, rescoped)
 
 		// Phase 1 — lock and verify every row the edit depends on. Requirements
 		// are UNIONED BY MODEL and taken in one fixed model order, ids ascending

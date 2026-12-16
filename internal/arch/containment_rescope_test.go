@@ -138,19 +138,24 @@ func isContextMethod(fn *ast.FuncDecl) bool {
 	return ok && id.Name == "MahresourcesContext"
 }
 
-// TestUpdateGroupTakesTheTreeLockFirstAndUnconditionally pins part of the #113
+// TestUpdateGroupTakesTheTreeLockForEveryOwnerChange pins part of the #113
 // fix that no SQLite test can see, because lockGroupTreeMutation is a no-op
-// there and CI runs no Postgres tests. UpdateGroup clears the owner when
-// OwnerId is 0, and that is a re-parent to the root. If the lock is taken only
-// when OwnerId != 0 (the upstream shape), a stale scoped re-parent on Postgres
-// can queue on the row behind an admin's uncommitted owner clear, still match
-// its constant allow-list once the clear commits, and put the group back
-// under the scoped user's subtree. The lock must therefore be the first
-// statement of UpdateGroup's transaction, outside any branch.
+// there. UpdateGroup clears the owner when OwnerId is 0, and that is a
+// re-parent to the root. If the lock were taken only when OwnerId != 0, a
+// stale scoped re-parent on Postgres could queue on the row behind an admin's
+// uncommitted owner clear, still match its allow-list once the clear commits,
+// and put the group back under the scoped user's subtree.
+//
+// A save that keeps the owner writes no owner column and takes no lock, so a
+// rename does not queue behind a minutes-long delete or merge. Every owner
+// change (set or clear) must take the lock in the `if !ownerUnchanged { ... }`
+// branch, as its first statement, and then read the state again
+// (`readState()`: the allow-list and the stored owner) under the lock, so the
+// scoped re-parent above sees the group already outside its subtree.
 // TestUpdateGroup_OwnerClearTakesTheTreeLock_Postgres and
 // TestUpdateGroup_ScopedReparentQueuedBehindAdminOwnerClear_Postgres in
 // application_context check the behaviour.
-func TestUpdateGroupTakesTheTreeLockFirstAndUnconditionally(t *testing.T) {
+func TestUpdateGroupTakesTheTreeLockForEveryOwnerChange(t *testing.T) {
 	path := filepath.Join(moduleRoot(t), "application_context", "group_crud_context.go")
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
@@ -186,16 +191,50 @@ func TestUpdateGroupTakesTheTreeLockFirstAndUnconditionally(t *testing.T) {
 		t.Fatalf("UpdateGroup opens %d transactions with a function literal, want 1 (restructured? update this test)", len(txBodies))
 	}
 
-	body := txBodies[0]
-	if len(body.List) == 0 || !isTreeLockStmt(body.List[0]) {
-		t.Fatal("UpdateGroup's transaction does not start with an unconditional " +
-			"`if err := ctx.lockGroupTreeMutation(tx); err != nil { ... }`.\n" +
-			"An owner clear (OwnerId 0) is a re-parent to the root and must take the tree lock " +
-			"before any group row is read, or a parked scoped re-parent can undo it on Postgres (#113).")
+	for _, stmt := range txBodies[0].List {
+		ifStmt, ok := stmt.(*ast.IfStmt)
+		if !ok {
+			continue
+		}
+		not, ok := ifStmt.Cond.(*ast.UnaryExpr)
+		if !ok || not.Op != token.NOT {
+			continue
+		}
+		if id, ok := not.X.(*ast.Ident); !ok || id.Name != "ownerUnchanged" {
+			continue
+		}
+		list := ifStmt.Body.List
+		if len(list) < 2 || !isTreeLockStmt(list[0]) || !callsFunc(list[1], "readState") {
+			t.Fatal("UpdateGroup's `if !ownerUnchanged { ... }` branch must start with the tree lock " +
+				"(`if err := ctx.lockGroupTreeMutationBounded(...); err != nil { ... }`) followed by `readState()`.\n" +
+				"An owner change (a clear included) is a re-parent and must judge the tree under the lock (#113).")
+		}
+		return
 	}
+	t.Fatal("UpdateGroup's transaction has no top-level `if !ownerUnchanged { ... }` branch taking the tree lock (#113)")
 }
 
-// isTreeLockStmt reports whether stmt is `if err := <x>.lockGroupTreeMutation(...); ...`.
+// callsFunc reports whether stmt is `if err := name(); ...` or a bare `name()`.
+func callsFunc(stmt ast.Stmt, name string) bool {
+	var expr ast.Expr
+	switch s := stmt.(type) {
+	case *ast.IfStmt:
+		if assign, ok := s.Init.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
+			expr = assign.Rhs[0]
+		}
+	case *ast.ExprStmt:
+		expr = s.X
+	}
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+// isTreeLockStmt reports whether stmt is `if err := <x>.lockGroupTreeMutation(...); ...`
+// or its bounded form.
 func isTreeLockStmt(stmt ast.Stmt) bool {
 	ifStmt, ok := stmt.(*ast.IfStmt)
 	if !ok {
@@ -210,7 +249,7 @@ func isTreeLockStmt(stmt ast.Stmt) bool {
 		return false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "lockGroupTreeMutation"
+	return ok && (sel.Sel.Name == "lockGroupTreeMutation" || sel.Sel.Name == "lockGroupTreeMutationBounded")
 }
 
 func containsAll(s string, subs []string) bool {

@@ -26,6 +26,7 @@ var (
 	noteResourcesLink  = joinLink{"resource_notes", "note_id", "resource_id", "resources", &models.Resource{}, resourceEntities}
 	resourceGroupsLink = joinLink{"groups_related_resources", "resource_id", "group_id", "groups", &models.Group{}, groupEntities}
 	resourceNotesLink  = joinLink{"resource_notes", "resource_id", "note_id", "notes", &models.Note{}, noteEntities}
+	groupRelatedLink   = joinLink{"group_related_groups", "group_id", "related_group_id", "groups", &models.Group{}, groupEntities}
 )
 
 // linkChunk bounds the link IDs one statement binds.
@@ -59,7 +60,10 @@ func scopedChunk(tx *gorm.DB) int {
 //
 // Only rows are deleted, never re-inserted, so a link that someone else
 // deletes while this update runs stays deleted. Visibility is decided on tx,
-// which carries the scope the update itself runs under. The rows go through
+// which carries the scope the update itself runs under, narrowed to the
+// allow-list the request was bound with (ctx.db): the caller's list was read
+// with that snapshot, so a far row an admin moved into the subtree after
+// binding was never shown to the caller, and its link is kept (#105). The rows go through
 // Association.Delete, which also drops them from owner's preloaded slice, so
 // a later Save cannot write them back.
 func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string, link joinLink, ownerID uint) error {
@@ -77,8 +81,11 @@ func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string,
 
 	// Work in chunks: one entity can have tens of thousands of links, and
 	// SQLite refuses a statement with more than 32766 bound variables.
+	// The scoped query sees only what the caller may see, now and when the
+	// request was bound. Built once; chunks are sized for its allow-list.
+	seen := narrowToBoundAllowList(ctx.db, tx)
 	removable := make([]uint, 0, len(ids))
-	step := scopedChunk(tx)
+	step := scopedChunk(seen)
 	for start := 0; start < len(ids); start += step {
 		chunk := ids[start:min(start+step, len(ids))]
 
@@ -87,9 +94,8 @@ func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string,
 		if err := tx.Raw("SELECT id FROM "+link.farTable+" WHERE id IN ?", chunk).Scan(&existing).Error; err != nil {
 			return err
 		}
-		// The scoped query sees only what the caller may see.
 		var visible []uint
-		if err := tx.Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
+		if err := seen.Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
 			return err
 		}
 		exists := make(map[uint]bool, len(existing))

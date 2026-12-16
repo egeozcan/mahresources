@@ -967,13 +967,12 @@ func (ctx *MahresourcesContext) mergeIntoExistingResource(existingResource *mode
 //
 // The id validation stays INSIDE the transaction, and contention is handled by
 // retrying the whole thing rather than by making the first statement a write.
-// Hoisting those SELECTs out was tried and is wrong: `Association.Append`
-// upserts its target, so handed a group id whose row was deleted between the
-// check and the append, GORM recreates it as a blank stub and then inserts the
-// join. Validating outside the transaction does not merely fail to protect —
-// it manufactures a phantom group, and the foreign key cannot catch it because
-// by then the row exists again. Reading and writing under one transaction is
-// the guarantee; losing the writer lock is the retry's problem.
+// The links go in through appendLinks, which writes join rows only and never
+// upserts the far row, so a group deleted between a check and the append cannot
+// be recreated as a stub. The lock (lockUploadAssociations, SELECT ... FOR
+// UPDATE on Postgres) is kept for a different reason: it holds each validated
+// endpoint alive until commit, so a concurrent delete waits and no join row is
+// left pointing at a removed row. Losing the writer lock is the retry's problem.
 func (ctx *MahresourcesContext) mergeSameOwnerAssociations(existingResource *models.Resource, resourceQuery *query_models.ResourceCreator) (*models.Resource, error) {
 	// Nothing to append means nothing to write, so no transaction is opened.
 	if len(resourceQuery.Groups) == 0 && len(resourceQuery.Tags) == 0 && len(resourceQuery.Notes) == 0 {
@@ -996,9 +995,15 @@ func (ctx *MahresourcesContext) mergeSameOwnerAssociations(existingResource *mod
 			return lockErr
 		}
 
+		// Appended against an ID-only carrier, never existingResource: that row
+		// was preloaded before this transaction, and appending to a populated
+		// carrier makes GORM write its whole association slice back, which
+		// would re-insert the join row of a previously linked group (or note,
+		// or tag) deleted since the preload. Only the validated ids go in.
+		carrier := &models.Resource{ID: existingResource.ID}
 		if len(resourceQuery.Groups) > 0 {
 			groups := BuildAssociationSlice(resourceQuery.Groups, GroupFromID)
-			if appendErr := tx.Model(existingResource).Association("Groups").Append(&groups); appendErr != nil {
+			if appendErr := appendLinks(tx, carrier, "Groups", &groups); appendErr != nil {
 				tx.Rollback()
 				return appendErr
 			}
@@ -1006,7 +1011,7 @@ func (ctx *MahresourcesContext) mergeSameOwnerAssociations(existingResource *mod
 
 		if len(resourceQuery.Tags) > 0 {
 			tags := BuildAssociationSlice(resourceQuery.Tags, TagFromID)
-			if appendErr := tx.Model(existingResource).Association("Tags").Append(&tags); appendErr != nil {
+			if appendErr := appendLinks(tx, carrier, "Tags", &tags); appendErr != nil {
 				tx.Rollback()
 				return appendErr
 			}
@@ -1014,7 +1019,7 @@ func (ctx *MahresourcesContext) mergeSameOwnerAssociations(existingResource *mod
 
 		if len(resourceQuery.Notes) > 0 {
 			notes := BuildAssociationSlice(resourceQuery.Notes, NoteFromID)
-			if appendErr := tx.Model(existingResource).Association("Notes").Append(&notes); appendErr != nil {
+			if appendErr := appendLinks(tx, carrier, "Notes", &notes); appendErr != nil {
 				tx.Rollback()
 				return appendErr
 			}
@@ -1060,7 +1065,7 @@ func (ctx *MahresourcesContext) attachOwnerToExistingResource(existingResource *
 		// so a retried attempt would return an object listing the owner twice
 		// even though the row is written once.
 		target := &models.Resource{ID: existingResource.ID}
-		if attachToGroupErr := tx.Model(target).Association("Groups").Append(groups); attachToGroupErr != nil {
+		if attachToGroupErr := appendLinks(tx, target, "Groups", groups); attachToGroupErr != nil {
 			tx.Rollback()
 			return attachToGroupErr
 		}

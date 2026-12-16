@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -12,6 +13,13 @@ import (
 	"mahresources/models/types"
 	"mahresources/mrql"
 )
+
+// ErrScopedOwnerClear refuses a write that would leave a group or note with no
+// owner when the caller is group-limited. An owner-less row is in nobody's
+// subtree, so the row (and, for a group, everything under it) would leave the
+// caller's own view and that of every account scoped above it, and only an
+// unscoped account could bring it back. An authorization answer (403).
+var ErrScopedOwnerClear = errors.New("a group-limited account cannot remove an owner")
 
 func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreator) (*models.Group, error) {
 	groupQuery.Name = strings.TrimSpace(groupQuery.Name)
@@ -108,25 +116,25 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 			return errors.New("a group cannot be its own owner")
 		}
 
-		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
-				return err
-			}
-			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
-
-			if createTagsErr := tx.Model(&group).Association("Tags").Append(&tags); createTagsErr != nil {
-				return createTagsErr
-			}
-		}
-
 		if len(groupQuery.Groups) > 0 {
 			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 			groups := BuildAssociationSlice(groupQuery.Groups, GroupFromID)
 
-			if createGroupsErr := tx.Model(&group).Association("RelatedGroups").Append(&groups); createGroupsErr != nil {
+			if createGroupsErr := appendLinks(tx, &group, "RelatedGroups", &groups); createGroupsErr != nil {
 				return createGroupsErr
+			}
+		}
+
+		if len(groupQuery.Tags) > 0 {
+			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+				return err
+			}
+			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
+
+			if createTagsErr := appendLinks(tx, &group, "Tags", &tags); createTagsErr != nil {
+				return createTagsErr
 			}
 		}
 
@@ -233,62 +241,110 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 	// See CreateGroup: db.Transaction so this path savepoint-nests inside a
 	// transaction the caller already opened.
 	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Serialise re-parents against every other re-parent (the mass edit's
-		// owner op included): the cycle walk below reads an ancestor CHAIN that
-		// a concurrent re-parent could extend between the walk and the write,
-		// and row locks cannot freeze a chain. Clearing the owner is a re-parent
-		// to the root, so it takes the lock too. First operation in the
-		// transaction, before any group row is read or locked — see
-		// group_tree_lock.go.
-		if err := ctx.lockGroupTreeMutation(tx); err != nil {
-			return err
-		}
 		// The check before the hook read the request's allow-list, a snapshot
 		// that can predate an admin moving this group out of the subtree. Ask
-		// the current tree, after the lock, and run everything below against
-		// it. The explicit refusal matters: on a stale target the UPDATE would
-		// merely match no row, while the id-keyed tag and relation writes
-		// after it would still run. The account itself is re-read for every
-		// principal: one bound while unscoped and confined since must not
-		// write unconfined.
-		var err error
-		if tx, err = ctx.rescopeTx(tx); err != nil {
-			return err
-		}
-		if ctx.isScopedPrincipal() {
-			var n int64
-			if err := tx.Model(&models.Group{}).Where("id = ?", groupQuery.ID).Limit(1).Count(&n).Error; err != nil {
+		// the current tree and run everything below against it. The explicit
+		// refusal matters: on a stale target the UPDATE would merely match no
+		// row, while the id-keyed tag and relation writes after it would still
+		// run. The account itself is re-read for every principal: one bound
+		// while unscoped and confined since must not write unconfined.
+		//
+		// The stored owner is read without the scope filter: the scope root's
+		// parent is outside the subtree, so a scoped read of it fails, and a
+		// save that leaves the owner as it is must not need to see it (#104).
+		// An unchanged owner is neither validated nor written.
+		base := tx
+		var current struct{ OwnerId *uint }
+		readState := func() error {
+			var err error
+			if tx, err = ctx.rescopeTx(base); err != nil {
 				return err
 			}
-			if n == 0 {
-				return gorm.ErrRecordNotFound
+			if ctx.isScopedPrincipal() {
+				var n int64
+				if err := tx.Model(&models.Group{}).Where("id = ?", groupQuery.ID).Limit(1).Count(&n).Error; err != nil {
+					return err
+				}
+				if n == 0 {
+					return gorm.ErrRecordNotFound
+				}
 			}
+			current.OwnerId = nil
+			return tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error
 		}
-		if groupQuery.OwnerId != 0 {
+		sameOwner := func() bool {
+			return (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
+				(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
+		}
+		if err := readState(); err != nil {
+			return err
+		}
+		ownerUnchanged := sameOwner()
+		if !ownerUnchanged {
+			// A re-parent (clearing the owner is one, to the root) serialises
+			// against every other re-parent: the cycle walk below reads an
+			// ancestor CHAIN that a concurrent re-parent could extend between
+			// the walk and the write, and row locks cannot freeze a chain. The
+			// reads above took no row lock, so the advisory lock still comes
+			// before any row lock (see group_tree_lock.go). A save that keeps
+			// the owner writes no owner column and takes no tree lock, so a
+			// rename never queues behind a long delete or merge, and the wait
+			// for a move is bounded (ErrGroupTreeBusy). The state is read again
+			// under the lock: the tree may have changed while this waited.
+			if err := ctx.lockGroupTreeMutationBounded(base); err != nil {
+				return err
+			}
+			if err := readState(); err != nil {
+				return err
+			}
+			ownerUnchanged = sameOwner()
+		}
+		if ownerUnchanged {
+			if current.OwnerId != nil {
+				owner := *current.OwnerId
+				group.OwnerId = &owner
+				// The response carries the id-only owner it always did; the
+				// owner columns are not written (see columns below).
+				group.Owner = &models.Group{ID: owner}
+			}
+		} else if groupQuery.OwnerId != 0 {
 			if groupQuery.OwnerId == groupQuery.ID {
 				return errors.New("a group cannot be its own owner")
 			}
-			// Verify the proposed owner exists, then walk up its ancestry to detect cycles.
-			currentAncestor := groupQuery.OwnerId
-			for i := 0; i < 100; i++ { // depth limit to prevent infinite loops
-				var ancestor models.Group
-				if err := tx.Select("id", "owner_id").First(&ancestor, currentAncestor).Error; err != nil {
-					if i == 0 {
-						// First iteration: the proposed owner itself doesn't exist
-						return errors.New("owner group not found")
-					}
-					break // further ancestor not found, no cycle
-				}
-				if ancestor.OwnerId == nil {
-					break // reached a root group, no cycle
-				}
-				if *ancestor.OwnerId == groupQuery.ID {
+			// The proposed owner must be visible to the caller (tx carries its
+			// scope). Its ancestry is a structural fact, so the cycle walk reads
+			// it unscoped and bounded by a visited set, failing closed on a
+			// read error or a loop, as the mass edit's walk does: a depth cap
+			// that passes silently let a chain deeper than the cap close a cycle.
+			var proposed models.Group
+			if err := tx.Select("id", "owner_id").First(&proposed, groupQuery.OwnerId).Error; err != nil {
+				return errors.New("owner group not found")
+			}
+			walk := unscopedTx(tx)
+			seen := map[uint]bool{proposed.ID: true}
+			next := proposed.OwnerId
+			for next != nil {
+				if *next == groupQuery.ID {
 					return errors.New("setting this owner would create an ownership cycle")
 				}
-				currentAncestor = *ancestor.OwnerId
+				if seen[*next] {
+					return errors.New("the proposed owner's ancestry already loops")
+				}
+				seen[*next] = true
+				var ancestor models.Group
+				err := walk.Select("id", "owner_id").Where("id = ?", *next).Take(&ancestor).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					break // the chain ends at a row that is gone
+				}
+				if err != nil {
+					return fmt.Errorf("checking group ancestry: %w", err)
+				}
+				next = ancestor.OwnerId
 			}
 			group.OwnerId = &groupQuery.OwnerId
 			group.Owner = &models.Group{ID: groupQuery.OwnerId}
+		} else if ctx.isScopedPrincipal() {
+			return ErrScopedOwnerClear
 		} else if err := tx.Model(group).Association("Owner").Clear(); err != nil {
 			return err
 		}
@@ -300,7 +356,11 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		if err := tx.Model(group).Select("Name", "Description", "Meta", "URL", "OwnerId", "Owner", "CategoryId").Updates(group).Error; err != nil {
+		columns := []string{"Name", "Description", "Meta", "URL", "CategoryId"}
+		if !ownerUnchanged {
+			columns = append(columns, "OwnerId", "Owner")
+		}
+		if err := tx.Model(group).Select(columns).Updates(group).Error; err != nil {
 			if isForeignKeyError(err) {
 				return errors.New("referenced category or owner does not exist")
 			}
@@ -366,24 +426,34 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
-				return err
-			}
-		}
-
+		// The ids are checked without a lock, and the writes below go through
+		// appendLinks and an Omit on the tag Replace, which write join rows
+		// only: a row deleted after the check is never recreated (#124).
 		if len(groupQuery.Groups) > 0 {
 			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 		}
 
-		if err := tx.Model(group).Association("Tags").Replace(tags); err != nil {
+		if len(groupQuery.Tags) > 0 {
+			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+				return err
+			}
+		}
+
+		if err := tx.Model(group).Omit("Tags.*").Association("Tags").Replace(tags); err != nil {
 			return err
 		}
 
-		if err := tx.Model(group).Association("RelatedGroups").Replace(groups); err != nil {
+		// The list comes from the caller's scoped view, so related groups it
+		// cannot see keep their links (see clearLinks).
+		if err := ctx.clearLinks(tx, group, "RelatedGroups", groupRelatedLink, group.ID); err != nil {
 			return err
+		}
+		if len(groups) > 0 {
+			if err := appendLinks(tx, group, "RelatedGroups", groups); err != nil {
+				return err
+			}
 		}
 
 		return nil
@@ -594,13 +664,29 @@ func (ctx *MahresourcesContext) deleteGroupInTransaction(groupID uint) (groupDel
 		return groupDeleteEffect{}, err
 	}
 
-	if err := ctx.db.Model(&models.Group{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	// The deleted group's children and content lose their owner. For a
+	// group-limited caller that would put them in nobody's subtree, out of the
+	// caller's reach for good (#104), so they go to the deleted group's parent
+	// instead. That parent is inside the subtree: the caller can see the group,
+	// and its own scope group cannot be deleted (rejectGroupDeletionIfUserScope).
+	var heir *uint
+	if ctx.isScopedPrincipal() {
+		if group.OwnerId == nil {
+			return groupDeleteEffect{}, ErrScopedOwnerClear
+		}
+		parent := *group.OwnerId
+		if err := refuseHeirInsideDeletedSubtree(unscopedTx(ctx.db), groupID, parent); err != nil {
+			return groupDeleteEffect{}, err
+		}
+		heir = &parent
+	}
+	if err := ctx.db.Model(&models.Group{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
-	if err := ctx.db.Model(&models.Note{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	if err := ctx.db.Model(&models.Note{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
-	if err := ctx.db.Model(&models.Resource{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	if err := ctx.db.Model(&models.Resource{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
 	if err := ctx.db.Exec("DELETE FROM group_related_groups WHERE related_group_id = ?", groupID).Error; err != nil {
@@ -617,6 +703,33 @@ func (ctx *MahresourcesContext) deleteGroupInTransaction(groupID uint) (groupDel
 	return groupDeleteEffect{ID: groupID, Name: group.Name, TaxonomyID: hookID(group.CategoryId), OwnerID: hookID(group.OwnerId)}, nil
 }
 
+// ErrScopedDeleteCycle refuses a group-limited delete whose heir sits at or
+// below the deleted group: re-owning the deleted group's children to that heir
+// would make the heir its own owner or keep an ownership cycle alive.
+var ErrScopedDeleteCycle = errors.New("the group's parent is part of an ownership cycle through this group, so it cannot be deleted by a group-limited account")
+
+// refuseHeirInsideDeletedSubtree fails when the heir's ownership chain (read
+// unscoped, under the tree lock) reaches the deleted group. Only a legacy
+// cycle can make that so: the heir is the deleted group's own parent. One
+// recursive query walks the chain; UNION drops a row it has already produced,
+// so a chain that loops elsewhere ends instead of recursing forever.
+func refuseHeirInsideDeletedSubtree(walk *gorm.DB, deleted, heir uint) error {
+	var reaches bool
+	err := walk.Raw(`WITH RECURSIVE chain(id, owner_id) AS (
+		SELECT id, owner_id FROM groups WHERE id = ?
+		UNION
+		SELECT g.id, g.owner_id FROM groups g JOIN chain c ON g.id = c.owner_id
+	)
+	SELECT EXISTS (SELECT 1 FROM chain WHERE owner_id = ?)`, heir, deleted).Scan(&reaches).Error
+	if err != nil {
+		return fmt.Errorf("checking group ancestry: %w", err)
+	}
+	if reaches {
+		return ErrScopedDeleteCycle
+	}
+	return nil
+}
+
 func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 	if err := ctx.prepareGroupDelete(groupID); err != nil {
 		return err
@@ -624,6 +737,13 @@ func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 	var event groupDeleteEffect
 	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
 		if err := txCtx.lockUserManagementMutation(txCtx.db); err != nil {
+			return err
+		}
+		// Re-owning the children is a re-parent, so it joins the tree-mutation
+		// protocol after the user-management lock (see group_tree_lock.go);
+		// otherwise a stale scoped re-parent queued on a child's row overwrites
+		// the delete's change on Postgres (#113).
+		if err := txCtx.lockGroupTreeMutation(txCtx.db); err != nil {
 			return err
 		}
 		// A delete re-owns the group's children and content to the root, so the
@@ -649,7 +769,7 @@ func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 // whose far endpoint the caller cannot see.
 //
 // nearGroupID is the endpoint the caller is acting on; the other column is the
-// far one. For an unscoped principal visibleGroupIDs reports every id visible,
+// far one. tx must be the caller's rescoped transaction (see rescopeTx). For an unscoped principal visibleGroupIDs reports every id visible,
 // so every selected edge is deleted and behaviour is unchanged.
 //
 // Selecting first and deleting by id, rather than appending a subtree predicate
@@ -673,7 +793,17 @@ func (ctx *MahresourcesContext) deleteRelationsSparingUnseen(tx *gorm.DB, nearGr
 			endpoints = append(endpoints, *edge.ToGroupId)
 		}
 	}
-	visible := ctx.visibleGroupIDs(endpoints)
+	// Visibility is read from tx, which UpdateGroup has rescoped to the tree
+	// as it is now. ctx.db still carries the allow-list bound when the request
+	// started, which can predate an admin moving the far endpoint out of the
+	// subtree (#159).
+	// Visible now (tx) and when the request was bound (ctx.db): an edge to a
+	// group that left the subtree is not the caller's to delete, and neither
+	// is one to a group that joined it after binding, which the caller never
+	// saw (#159).
+	onTx := *ctx
+	onTx.db = narrowToBoundAllowList(ctx.db, tx)
+	visible := onTx.visibleGroupIDs(endpoints)
 
 	deletable := make([]uint, 0, len(edges))
 	for _, edge := range edges {

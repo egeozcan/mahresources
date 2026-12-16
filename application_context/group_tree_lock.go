@@ -12,7 +12,10 @@ import (
 
 // groupTreeAdvisoryLockKey identifies the process-independent PostgreSQL
 // transaction lock shared by every mutation that can re-parent a group: the
-// ordinary group update's cycle walk and the mass edit's group owner op. A
+// ordinary group update, the mass edit's group owner op (set or clear), group
+// merge, group delete (which re-owns the deleted group's children), and group
+// import's GUID merge and replace (groupio.Deps.LockGroupTree).
+// internal/arch/group_tree_lock_test.go pins that list. A
 // cycle is not a property of one row but of the whole ancestor CHAIN between
 // the new owner and the target, and row locks cannot freeze a chain that a
 // concurrent re-parent is extending while the walk is still reading it. One
@@ -28,8 +31,8 @@ const groupTreeAdvisoryLockKey int64 = 0x6d61687267727473 // "mahrgrts"
 // is read or locked — an advisory lock taken after row locks could invert
 // against another transaction holding the advisory lock and waiting for those
 // rows. The GLOBAL advisory order is: the user-management lock first when a
-// transaction needs it (MergeGroups does; UpdateGroup and the mass edit do
-// not), then the tree lock, then model rows. Transactions that never take the
+// transaction needs it (MergeGroups and the group deletes do; UpdateGroup and
+// the mass edit do not), then the tree lock, then model rows. Transactions that never take the
 // user-management lock (UpdateGroup, the mass edit) take the tree lock as
 // their first operation.
 //
@@ -82,26 +85,66 @@ func (ctx *MahresourcesContext) lockAheadOfNestedGroupMutations(tx *gorm.DB) err
 	if ctx.Config.DbType != constants.DbTypePosgres {
 		return nil
 	}
+	err := withBoundedLockWait(tx, pluginTransactionLockWait, func() error {
+		if err := ctx.lockUserManagementMutation(tx); err != nil {
+			return err
+		}
+		return ctx.lockGroupTreeMutation(tx)
+	})
+	if isLockContentionError(err) {
+		return fmt.Errorf("%w (waited %v)", ErrPluginTransactionBusy, pluginTransactionLockWait)
+	}
+	return err
+}
+
+// withBoundedLockWait runs take, a sequence of Postgres lock requests, with
+// lock_timeout set to wait for this transaction only (set_config(..., true),
+// the SET LOCAL form), and puts the previous value back once take has
+// returned, so the transaction's later statements keep the session's own lock
+// wait. A request that gave up fails with lock_timeout's error
+// (isLockContentionError).
+func withBoundedLockWait(tx *gorm.DB, wait time.Duration, take func() error) error {
 	var previous string
 	if err := tx.Raw("SELECT current_setting('lock_timeout')").Scan(&previous).Error; err != nil {
 		return err
 	}
-	milliseconds := pluginTransactionLockWait.Milliseconds()
+	milliseconds := wait.Milliseconds()
 	if milliseconds < 1 {
 		milliseconds = 1
 	}
 	if err := tx.Exec("SELECT set_config('lock_timeout', ?, true)", fmt.Sprintf("%dms", milliseconds)).Error; err != nil {
 		return err
 	}
-	err := ctx.lockUserManagementMutation(tx)
-	if err == nil {
-		err = ctx.lockGroupTreeMutation(tx)
-	}
-	if err != nil {
-		if isLockContentionError(err) {
-			return fmt.Errorf("%w (waited %v)", ErrPluginTransactionBusy, pluginTransactionLockWait)
-		}
+	if err := take(); err != nil {
 		return err
 	}
 	return tx.Exec("SELECT set_config('lock_timeout', ?, true)", previous).Error
+}
+
+// groupTreeLockWait bounds how long an interactive group owner change (an
+// UpdateGroup that moves the group, the mass edit's group owner op) waits for
+// the tree lock. A group delete or merge holds that lock for its whole
+// transaction, which can run for minutes; the request answers
+// ErrGroupTreeBusy instead of hanging. A variable so tests can shorten it.
+var groupTreeLockWait = 5 * time.Second
+
+// ErrGroupTreeBusy is returned when an interactive owner change gave up
+// waiting for the tree lock. Nothing was written, so the caller may retry.
+var ErrGroupTreeBusy = errors.New("another group move, merge or delete is in progress; try again")
+
+// lockGroupTreeMutationBounded is lockGroupTreeMutation with the wait bounded
+// by groupTreeLockWait. As in lockAheadOfNestedGroupMutations, the bound is
+// set with set_config(..., true) and the previous value is put back once the
+// lock is held, so the rest of the transaction keeps the session's lock wait.
+// Nested inside a plugin transaction, which took the lock up front, the
+// request returns at once.
+func (ctx *MahresourcesContext) lockGroupTreeMutationBounded(tx *gorm.DB) error {
+	if ctx.Config.DbType != constants.DbTypePosgres {
+		return nil
+	}
+	err := withBoundedLockWait(tx, groupTreeLockWait, func() error { return ctx.lockGroupTreeMutation(tx) })
+	if isLockContentionError(err) {
+		return fmt.Errorf("%w (waited %v)", ErrGroupTreeBusy, groupTreeLockWait)
+	}
+	return err
 }
