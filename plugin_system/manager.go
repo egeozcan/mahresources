@@ -290,10 +290,10 @@ type PluginManager struct {
 	loading map[string]chan struct{} // pluginName -> closed when the load ends
 
 	// Discovery-phase data: what is on disk, loaded or not.
-	discovered     []DiscoveredPlugin
+	discovered []DiscoveredPlugin
 	// discoveredMu guards discovered. The set was fixed at construction until
 	// plugins could be installed, updated and removed from git at run time.
-	discoveredMu sync.RWMutex
+	discoveredMu   sync.RWMutex
 	pluginSettings map[string]map[string]any // pluginName -> key -> value
 	enabling       sync.Map                  // pluginName -> struct{}, prevents concurrent EnablePlugin
 

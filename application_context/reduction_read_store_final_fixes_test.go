@@ -138,7 +138,7 @@ func TestStoreReadOnlyKeepsSmallerDoesNotScanSQLite(t *testing.T) {
 // ---- 7: the list sorts on the full name, not the bounded projection ----------------
 
 func testStoreListSortsOnTheFullName(t *testing.T, ctx *MahresourcesContext) {
-	prefix := strings.Repeat("€", 400) // 1,200 bytes, under a 1,000 character column
+	prefix := strings.Repeat("€", 400)  // 1,200 bytes, under a 1,000 character column
 	first := newReductionRow(t, ctx.db) // older: the tie-break (newest first) would put it second
 	second := newReductionRow(t, ctx.db)
 	require.NoError(t, ctx.db.Model(&models.ResourceReduction{}).Where("id = ?", first.ID).Update("name", prefix+"b").Error)

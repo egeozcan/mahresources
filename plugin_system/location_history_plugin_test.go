@@ -968,7 +968,9 @@ func TestLocationHistoryForgetMarkers(t *testing.T) {
 func TestLocationHistoryWritesOfOneResourceDoNotOverlap(t *testing.T) {
 	f := locationPlugin(t, map[uint]string{10: timelineEditsFixture})
 	f.mustImport(t, 10)
-	data := func() string { return strings.Join(append(f.keys("d:"), append(f.keys("idx:"), f.keys("imp:")...)...), ",") }
+	data := func() string {
+		return strings.Join(append(f.keys("d:"), append(f.keys("idx:"), f.keys("imp:")...)...), ",")
+	}
 	before := data()
 	now := fmt.Sprint(time.Now().Unix())
 	if err := f.kv.KVSet("location-history", "w:10", now); err != nil {
