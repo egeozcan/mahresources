@@ -1134,7 +1134,7 @@ func (ctx *MahresourcesContext) ExportArchiveFor(legacyID string) (ExportArchive
 	if pathErr != nil {
 		archive.Path = ""
 	}
-	if artifact.Availability != jobs.OutputAvailable || archive.Path == "" {
+	if archive.Availability != jobs.OutputAvailable || archive.Path == "" {
 		return archive, true, nil
 	}
 	if _, err := ctx.GetDefaultFs().Stat(archive.Path); err != nil {

@@ -2203,7 +2203,7 @@ func (s *applyState) applyM2MLinks() error {
 			if grtID == 0 {
 				continue // relation type not resolved
 			}
-			if s.relationEdgeRefused(destID, toID, grtID, rel.TypeName, gp.Name, toGroup.Name) {
+			if s.relationEdgeRefused(rel.TypeName, gp.Name, toGroup.Name) {
 				continue
 			}
 			gr := models.GroupRelation{
@@ -2396,7 +2396,7 @@ func (s *applyState) applyDanglingDecisions() error {
 					fmt.Sprintf("dangling ref %s: could not resolve group relation type, skipping", dr.ID))
 				continue
 			}
-			if s.relationEdgeRefused(fromID, destID, grtID, dr.RelationTypeName, dr.FromName, fmt.Sprintf("#%d", destID)) {
+			if s.relationEdgeRefused(dr.RelationTypeName, dr.FromName, fmt.Sprintf("#%d", destID)) {
 				continue
 			}
 			gr := models.GroupRelation{
@@ -2413,10 +2413,10 @@ func (s *applyState) applyDanglingDecisions() error {
 }
 
 // relationEdgeRefused reports whether the acting principal may not create the
-// relation edge from -> to of type grtID: creating one is editor-only, as
+// relation edge of typeName from fromName to toName: creating one is editor-only, as
 // AddRelation is (#171). A refused edge is skipped, always with a warning, so
 // the rest of the archive still imports.
-func (s *applyState) relationEdgeRefused(from, to, grtID uint, typeName, fromName, toName string) bool {
+func (s *applyState) relationEdgeRefused(typeName, fromName, toName string) bool {
 	if s.ctx.relations == nil {
 		return false
 	}

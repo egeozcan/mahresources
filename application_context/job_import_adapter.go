@@ -1447,8 +1447,12 @@ func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput
 // the account again here and acts as what it reads. A refused run blocks its Job
 // with the reason Dispatch records, before it reads the plan or touches a row.
 // An apply's run function hands its untouched plan back to the review path when
-// this refuses or fails, so the review stays usable once authority is restored. A failed read fails the run rather than running it as the
-// submission's principal.
+// this refuses or fails, so the review stays usable once authority is restored.
+//
+// A failed account read fails the run rather than running it as the
+// submission's principal. Unlike Dispatch, which requeues on a failed read, the
+// run has already been admitted here, so the Job ends failed and the user
+// retries it (an apply's plan is back in place for that).
 //
 // actorID is the Job's stored actor (the Job's ActorUserID, which Dispatch reads
 // as execution.Access.UserID), never the request principal's ID: an auth-off

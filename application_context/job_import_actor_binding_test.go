@@ -355,8 +355,10 @@ func TestAnOwnedImportApplyWaitingOnTheQueueRestoresItsPlanWhenItsActorIsDeleted
 	decided := waitForSnapshot(t, ctx, apply.CanonicalJobID, "the apply to be decided", func(s jobs.Snapshot) bool {
 		return s.State.Terminal() || s.State == jobs.StateBlocked
 	})
-	if decided.State == jobs.StateSucceeded {
-		t.Fatalf("an apply whose actor was deleted succeeded")
+	if decided.State != jobs.StateFailed {
+		// A deleted actor's account read fails, and a failed read fails the run
+		// (importRunBinding) rather than running it as the submission's principal.
+		t.Fatalf("an apply whose actor was deleted ended %q, want %q", decided.State, jobs.StateFailed)
 	}
 	var imported int64
 	ctx.db.Model(&models.Group{}).Where("name = ?", "Imported").Count(&imported)
