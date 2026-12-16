@@ -82,6 +82,9 @@ func (tc *translateContext) percentDenominator(q *Query, agg AggregateFunc) (*go
 	if agg.Field == nil {
 		return db.Select("COUNT(*)"), nil
 	}
+	if err := fresh.checkKnownField(agg.Field); err != nil {
+		return nil, err
+	}
 	expr, _ := fresh.numericArg(agg.Field)
 	return db.Select("SUM(" + expr + ")"), nil
 }
@@ -117,7 +120,9 @@ func (tc *translateContext) numericArg(f *FieldExpr) (string, bool) {
 	if fd, ok := LookupField(tc.entityType, name); ok {
 		return tc.qualifiedColumn(fd.Column), true
 	}
-	return tc.tableName + "." + name, true
+	// aggregateSQL, percentDenominator and statKeyExpr reject unknown fields
+	// before calling this (checkKnownField); never fall back to the raw name.
+	return "NULL", true
 }
 
 // numericMetaExpr is the numeric meta rule for the entity's own meta column:
@@ -143,16 +148,19 @@ const maxExactBins = "9007199254740992"
 // entity row rather than a column or a join: BIN(field, width) and
 // <relation>.count. Such keys are routed before any relation lookup, so
 // children.count is never mistaken for a traversal through children.
-func (tc *translateContext) statKeyExpr(f *FieldExpr) (string, bool) {
+func (tc *translateContext) statKeyExpr(f *FieldExpr) (string, bool, error) {
 	if f.Bin != nil {
-		return tc.binExpr(f), true
+		if err := tc.checkKnownField(f); err != nil {
+			return "", false, err
+		}
+		return tc.binExpr(f), true, nil
 	}
 	if isCountPseudo(f) {
 		if expr, ok := tc.relationCountExpr(f.Parts[0].Value); ok {
-			return "(" + expr + ")", true
+			return "(" + expr + ")", true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // binExpr is the lower bound of the bin a value falls in, floor(x / w) * w.
@@ -214,6 +222,11 @@ func (tc *translateContext) aggregateSQL(q *Query, agg AggregateFunc) (string, [
 				Message: fmt.Sprintf("%s over %s is not supported; aggregates take a field of the entity, a meta key or a <relation>.count", agg.Name, agg.Field.Name()),
 				Pos:     agg.Field.Pos(),
 			}
+		}
+	}
+	if agg.Field != nil {
+		if err := tc.checkKnownField(agg.Field); err != nil {
+			return "", nil, "", err
 		}
 	}
 	pg := tc.isPostgres()
@@ -346,7 +359,18 @@ func (tc *translateContext) countFieldSQL(f *FieldExpr) string {
 		}
 		return fmt.Sprintf("COUNT(CASE WHEN json_type(%s.meta, '%s') NOT IN ('null') THEN 1 END)", tc.tableName, sqliteMetaPath(segments))
 	}
+	if tc.isSharedField(name) {
+		return "COUNT(" + tc.sharedCountOperand() + ")"
+	}
 	return "COUNT(" + tc.resolveAggregateColumn(name, false) + ")"
+}
+
+// sharedCountOperand is the COUNT argument for the note-only `shared` field:
+// 1 for a shared note and NULL for an unshared one, so COUNT(shared) counts
+// shared notes exactly as COUNT(share_token) did, without reading the token.
+// Counting the 1/0 presence value itself would count every note.
+func (tc *translateContext) sharedCountOperand() string {
+	return "CASE WHEN " + tc.shareTokenPresence(true) + " THEN 1 END"
 }
 
 func sqliteMetaPath(segments []string) string { return "$." + strings.Join(segments, ".") }
@@ -358,6 +382,10 @@ func sqliteMetaPath(segments []string) string { return "$." + strings.Join(segme
 // The number operand has the numeric meta rule's magnitude guard.
 func (tc *translateContext) countDistinctSQL(f *FieldExpr) string {
 	name := f.Name()
+	if tc.isSharedField(name) {
+		// Presence only: 1 when any note in the group is shared, else 0.
+		return "COUNT(DISTINCT " + tc.sharedCountOperand() + ")"
+	}
 	if !strings.HasPrefix(name, "meta.") {
 		return "COUNT(DISTINCT " + tc.resolveAggregateColumn(name, false) + ")"
 	}

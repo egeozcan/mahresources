@@ -417,13 +417,21 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 		return "", err
 	}
 
-	// If already shared, return existing token
+	// If already shared, return the existing token, but only to a principal
+	// that may be handed it (#156): the share server resolves the note as the
+	// recorded sharer, so a group-limited caller who is not that sharer would
+	// otherwise get a token that reaches past its own scope.
 	if note.ShareToken != nil {
+		if ctx.ShareTokenFor(&note) == nil {
+			return "", ErrShareTokenWithheld
+		}
 		return *note.ShareToken, nil
 	}
 
 	// Issue #89: a group-limited caller may not publish a note whose blocks
-	// reference what that caller cannot see, whoever wrote those blocks.
+	// reference what that caller cannot see, whoever wrote those blocks. The
+	// share server then resolves the note as this caller (ShareReaderFor), so
+	// the block references are the whole of what the link can reach.
 	if ctx.isScopedPrincipal() {
 		var blocks []models.NoteBlock
 		if err := ctx.db.Where("note_id = ?", noteId).Find(&blocks).Error; err != nil {
@@ -453,6 +461,30 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 
 	ctx.Logger().Info(models.LogActionUpdate, "note", &noteId, note.Name, "Created share token", nil)
 	return token, nil
+}
+
+// ErrShareTokenWithheld refuses a group-limited principal the token of a note
+// that another account shared (#156). POST /v1/note/share answers it with 403.
+var ErrShareTokenWithheld = errors.New("this note is shared by another account; its link is not available to a group-limited account")
+
+// ShareTokenFor returns note's existing share token if this context's principal
+// may be handed it, or nil. The caller still requires write capability (#107).
+// The share server resolves the note as the account that shared it
+// (ShareReaderFor), so the token is that account's reach (#156): it is disclosed
+// to a principal that is not group-limited, and to the recorded sharer
+// (note.ShareCreatedByUserId). A group-limited principal that is not the sharer
+// gets nil, and so does one asking about a share with no recorded sharer.
+func (ctx *MahresourcesContext) ShareTokenFor(note *models.Note) *string {
+	if note == nil || note.ShareToken == nil {
+		return nil
+	}
+	if !ctx.principal.IsGroupLimited() {
+		return note.ShareToken
+	}
+	if sharer := sharerID(ctx.principal); sharer != nil && note.ShareCreatedByUserId != nil && *note.ShareCreatedByUserId == *sharer {
+		return note.ShareToken
+	}
+	return nil
 }
 
 // noteAppResetHook lets a test fail the unshare after the share fields are

@@ -81,6 +81,7 @@ func GetPreviewDescriptionHandler(ctx TemplatePreviewContext, entityType string,
 		// what is inside them first.
 		html := template_filters.RenderDescriptionMarkup(shortcodes.StripTemplateComments(req.Text), authEnabled)
 		if entity != nil && descriptionEntityLoader(ctx, entityType) != nil {
+			entity = auth.EntityForRender(request.Context(), entity)
 			if metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx); metaCtx != nil {
 				reqCtx, cancel := buildMRQLAPIRenderContext(request.Context(), ctx, false)
 				defer cancel()

@@ -84,9 +84,9 @@ func (c *savedSQLRoleCheck) store(started time.Time, err error, authEnabled bool
 		case c.err == nil:
 			log.Printf("Saved SQL: the DB_READONLY_DSN role is restricted to the saved-SQL tables")
 		case authEnabled:
-			log.Printf("WARNING: saved SQL queries are disabled: %v. Run `mahresources -print-readonly-role-sql=<role>` for the SQL that creates a correctly restricted role.", c.err)
+			log.Printf("WARNING: saved SQL queries are disabled: %v", c.err)
 		default:
-			log.Printf("WARNING: saved SQL queries can read more than content tables: %v. They stay enabled because -auth is off; run `mahresources -print-readonly-role-sql=<role>` for the SQL that creates a correctly restricted role.", c.err)
+			log.Printf("WARNING: saved SQL queries can read more than content tables: %v. They stay enabled because -auth is off.", c.err)
 		}
 	}
 	return c.err

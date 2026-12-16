@@ -62,19 +62,20 @@ func GetNoteHandler(ctx contracts.NoteReader) func(writer http.ResponseWriter, r
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)
-		// An app block's content is its draft code: only editors read it.
+		// App drafts and calendar sources are for editors (WithoutEditorContent).
 		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
-			note = models.NoteWithoutAppDrafts(note)
+			note = models.NoteWithoutEditorContent(note)
 		}
 		// The share token never serializes from models.Note (#107). This is its
 		// one read disclosure, to principals that may share the note anyway: the
-		// capability POST /v1/note/share demands. The embedded field shadowing
+		// capability POST /v1/note/share demands, and a group-limited one gets an
+		// existing token only as its recorded sharer (ShareTokenFor, #156). The embedded field shadowing
 		// relies on models.Note having no MarshalJSON of its own.
 		if auth.PrincipalFromContext(request.Context()).CanWrite() {
 			_ = json.NewEncoder(writer).Encode(struct {
 				*models.Note
 				ShareToken *string `json:"shareToken,omitempty"`
-			}{note, note.ShareToken})
+			}{note, ctx.ShareTokenFor(note)})
 			return
 		}
 		_ = json.NewEncoder(writer).Encode(note)

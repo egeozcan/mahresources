@@ -74,6 +74,29 @@ func TestShareBlockState_RejectsNonTodoBlocks(t *testing.T) {
 		rr.Code, rr.Body.String())
 }
 
+// #181: the shared calendar used to POST its view state on every navigation.
+// The client no longer does; the server keeps refusing it, so nobody "fixes"
+// the 403 by letting anonymous visitors overwrite the owner's calendar state.
+func TestShareBlockState_RejectsCalendarBlocks(t *testing.T) {
+	tc := setupShareEnabledTestEnv(t)
+	shareRouter := setupShareServer(t, tc)
+	note := tc.CreateDummyNote("calendar-state-note")
+	token := shareNote(t, tc, note.ID)
+	calendar := createBlock(t, tc, note.ID, "calendar", "a", []byte(`{"calendars":[]}`))
+	require.NoError(t, tc.DB.Model(calendar).Update("state", []byte(`{"view":"month"}`)).Error)
+
+	body := []byte(`{"view":"agenda","currentDate":"2026-12-01","customEvents":[]}`)
+	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("/s/%s/block/%d/state", token, calendar.ID), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	shareRouter.ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+
+	var stored models.NoteBlock
+	require.NoError(t, tc.DB.First(&stored, calendar.ID).Error)
+	assert.JSONEq(t, `{"view":"month"}`, string(stored.State))
+}
+
 // TestShareBlockState_AllowsTodoBlocks verifies that todos blocks
 // are still writable via the share token after the allowlist is added.
 func TestShareBlockState_AllowsTodoBlocks(t *testing.T) {

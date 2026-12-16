@@ -632,10 +632,16 @@ func registerUserAccountRoutes(r *openapi.Registry) {
 
 func registerNoteShareRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
-		Method:               http.MethodPost,
-		Path:                 "/v1/note/share",
-		OperationID:          "shareNote",
-		Summary:              "Share a note via public link",
+		Method:      http.MethodPost,
+		Path:        "/v1/note/share",
+		OperationID: "shareNote",
+		Summary:     "Share a note via public link",
+		Description: `Returns {shareToken, shareUrl}, minting a token if the note is not shared. For a
+note that is already shared the existing token is returned, except to a
+group-limited user who is not the account that shared it (or any group-limited
+user when the share has no recorded sharer): that caller gets 403. A
+group-limited user minting a new share is refused with 403 when a block of the
+note references something outside its group.`,
 		Tags:                 []string{"notes"},
 		IDQueryParam:         "noteId",
 		IDRequired:           true,
@@ -1115,10 +1121,13 @@ func registerNoteRoutes(r *openapi.Registry) {
 		Summary:     "Get a specific note",
 		Description: `hasShare is true when the note is shared. The response also carries the
 note's shareToken (omitted when it is not shared), but only for a principal that
-may share the note: admin, editor or user, or any request with auth disabled. A
-guest gets hasShare alone. No other note payload (lists, MRQL, notes nested in
-groups, resources, tags and note types) carries the token; POST /v1/note/share
-returns it too.`,
+may share the note (admin, editor or user, or any request with auth disabled)
+and that is not group-limited, or is the account that shared the note. A guest
+gets hasShare alone, and so does a group-limited user who is not the sharer,
+whatever the note's blocks hold, including a note whose share has no recorded
+sharer. No other note payload (lists, MRQL, notes nested in groups, resources,
+tags and note types) carries the token; POST /v1/note/share returns it under the
+same rule.`,
 		Tags:                 []string{"notes"},
 		IDQueryParam:         "id",
 		IDRequired:           true,

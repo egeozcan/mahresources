@@ -376,6 +376,7 @@ export function blockApp(blockSource, cfg) {
             if (!v) return '';
             if (v.paused) return 'Paused: visitors can view the app but every data request is refused.';
             if (!v.shared) return 'Not shared: only people who can edit this note can use it.';
+            if (!this.shareLink) return 'Shared by another account; the link is not shown to you.';
             return 'Shared publicly at';
         },
 
@@ -1003,7 +1004,7 @@ export function blockApp(blockSource, cfg) {
             const r = await send('POST', '/v1/note/share?noteId=' + this.view.noteId);
             this.busy = false;
             if (!r.ok) { this.say(describeError(r), true); return; }
-            this.announceShare(r.data.shareToken);
+            this.announceShare(r.data.shareToken, true);
             await this.reload();
             this.say('Shared. Only grants you have approved are live.');
             this.focusPanelAction('stop-sharing');
@@ -1020,7 +1021,7 @@ export function blockApp(blockSource, cfg) {
             const r = await send('POST', '/v1/note/share/rotate', { noteId: this.view.noteId });
             this.busy = false;
             if (!r.ok) { this.say(describeError(r), true); return; }
-            this.announceShare(r.data.shareToken);
+            this.announceShare(r.data.shareToken, true);
             await this.reload();
             this.say('The link was replaced. The old one no longer works.');
             // The Rotate button survives the reload; focus returns to it from the dialog or the page.
@@ -1036,7 +1037,7 @@ export function blockApp(blockSource, cfg) {
             const r = await send('DELETE', '/v1/note/share?noteId=' + this.view.noteId);
             this.busy = false;
             if (!r.ok) { this.say(describeError(r), true); return; }
-            this.announceShare('');
+            this.announceShare('', false);
             await this.reload();
             this.say('Sharing stopped. Every grant is pending again.');
             this.focusPanelAction('share');
@@ -1075,8 +1076,12 @@ export function blockApp(blockSource, cfg) {
             setTimeout(() => attempt(frames), 0);
         },
 
-        announceShare(token) {
-            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token, from: 'panel', blockId: this.blockId } }));
+        /**
+         * shared says whether the note is shared after the change. It does not come from the
+         * token, which a scoped principal is not given, so the sidebar badge can still follow.
+         */
+        announceShare(token, shared = !!token) {
+            window.dispatchEvent(new CustomEvent('note-share-changed', { detail: { token, shared, from: 'panel', blockId: this.blockId } }));
         },
 
         /**
@@ -1536,7 +1541,7 @@ export function blockApp(blockSource, cfg) {
             const r = await send('POST', '/v1/note/app/grant/enable', body);
             a.busy = false;
             if (r.ok) {
-                if (r.data.shareToken) this.announceShare(r.data.shareToken);
+                if (r.data.shareToken) this.announceShare(r.data.shareToken, true);
                 // The Approve button this dialog was opened from is about to be hidden
                 // (its grant is enabled now). The view already says so when focus
                 // returns, but the button's x-show has not run yet, so the button still

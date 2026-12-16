@@ -70,7 +70,7 @@ func GetShareNoteHandler(ctx contracts.NoteSharer) func(writer http.ResponseWrit
 				http_utils.HandleError(err, writer, request, http.StatusNotFound)
 				return
 			}
-			if errors.Is(err, application_context.ErrBlockReferenceOutOfScope) {
+			if errors.Is(err, application_context.ErrBlockReferenceOutOfScope) || errors.Is(err, application_context.ErrShareTokenWithheld) {
 				http_utils.HandleError(err, writer, request, http.StatusForbidden)
 				return
 			}

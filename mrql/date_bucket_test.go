@@ -74,7 +74,7 @@ func TestDateBucketExprsSQLite(t *testing.T) {
 		{"updated.month", `strftime('%Y-%m', resources.updated_at)`},
 	}
 	for _, c := range cases {
-		sel, grp := tc.groupByFieldExprs(c.field)
+		sel, grp, _ := tc.groupByFieldExprs(c.field, 0)
 		if sel != c.want || grp != c.want {
 			t.Errorf("%s: expected %q, got select=%q group=%q", c.field, c.want, sel, grp)
 		}
@@ -101,7 +101,7 @@ func TestDateBucketExprsPostgres(t *testing.T) {
 		{"updated.year", `to_char(notes.updated_at AT TIME ZONE 'UTC', 'YYYY')`},
 	}
 	for _, c := range cases {
-		sel, grp := tc.groupByFieldExprs(c.field)
+		sel, grp, _ := tc.groupByFieldExprs(c.field, 0)
 		if sel != c.want || grp != c.want {
 			t.Errorf("%s: expected %q, got select=%q group=%q", c.field, c.want, sel, grp)
 		}

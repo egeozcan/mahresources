@@ -32,6 +32,10 @@ type templateBlock struct {
 	Content   map[string]interface{}
 	State     map[string]interface{}
 	QueryData map[string]interface{} // For query-based tables: contains "columns" and "rows"
+	// QueryUnavailable is set when a query-based table's saved SQL was refused or
+	// failed, so the page says so instead of rendering what looks like an empty
+	// result. A query that ran and returned no rows leaves it false.
+	QueryUnavailable bool
 	// ContentJSON is the stored content as it is, for blocks the browser renders from
 	// it (a spreadsheet's workbook, ADR 0013). The template escapes it into an attribute.
 	ContentJSON string
@@ -669,6 +673,30 @@ func sharedCalendarContent(raw []byte) map[string]interface{} {
 	return map[string]interface{}{"calendars": out}
 }
 
+// sharedTemplateNote is the note a share page's templates render against: a
+// shallow copy whose calendar blocks carry sharedCalendarContent, the same
+// projection the page's own calendar block publishes. [property] walks any
+// field of the note, so against the stored note Blocks.N.Content printed the
+// private feed URLs that projection drops (#160).
+func sharedTemplateNote(note *models.Note) *models.Note {
+	copied := *note
+	copied.Blocks = make([]*models.NoteBlock, len(note.Blocks))
+	for i, block := range note.Blocks {
+		if block == nil || block.Type != "calendar" {
+			copied.Blocks[i] = block
+			continue
+		}
+		projected := *block
+		raw, err := json.Marshal(sharedCalendarContent(block.Content))
+		if err != nil {
+			raw = []byte(`{"calendars":[]}`)
+		}
+		projected.Content = raw
+		copied.Blocks[i] = &projected
+	}
+	return &copied
+}
+
 func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note, shareToken string) {
 	template := pongo2.Must(s.templateSet.FromFile("/shared/displayNote.tpl"))
 
@@ -775,6 +803,7 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 					tb.QueryData = queryData
 				} else {
 					log.Printf("Error fetching table query data: %v", err)
+					tb.QueryUnavailable = true
 				}
 			}
 			tableSources[block.ID] = sharedTableSource{raw: block.Content, query: refs.QueryID != nil, queryData: tb.QueryData}
@@ -828,7 +857,8 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 	}
 
 	// Opt-in NoteType templating for the public share page (Phase 6 item 2).
-	shareCustomHeader, shareCustomCSS := s.processShareTemplates(note)
+	// It reads the blocks the page publishes, not the stored ones (#160).
+	shareCustomHeader, shareCustomCSS := s.processShareTemplates(sharedTemplateNote(note))
 
 	ctx := pongo2.Context{
 		"note":            note,
@@ -868,7 +898,17 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 // reader is the sharer-bound context (ShareReaderFor), so a scoped or deny-all
 // sharer meets RunReadOnlyQuery's group-limited deny (issue #89). Rows are read
 // inside RunReadOnlyQuery's callback, i.e. within its read-only transaction.
+//
+// The share server is anonymous whatever -auth says, so unlike the logged-in
+// table endpoint it never runs saved SQL on a read-only handle that is not
+// verified: on PostgreSQL, a DB_READONLY_DSN role that can still SELECT
+// notes.share_token (or any table saved SQL may not read) would publish it to
+// every visitor (#153). The block renders without its query data, as for any
+// other query failure.
 func fetchTableQueryData(reader *application_context.MahresourcesContext, queryId uint, params map[string]any) (map[string]interface{}, error) {
+	if problem := reader.ReadOnlyDBProblem(); problem != "" {
+		return nil, fmt.Errorf("saved SQL is not run for the share page: %s", problem)
+	}
 	var data map[string]interface{}
 	err := reader.RunReadOnlyQuery(queryId, params, func(rows *sqlx.Rows) error {
 		var readErr error

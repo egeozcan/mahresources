@@ -1,6 +1,6 @@
-{# A note app block on the note page. with block (Alpine) canShare shareBaseUrl shareUrlConfigured. #}
+{# A note app block on the note page. with block (Alpine) canWrite shareBaseUrl shareUrlConfigured. #}
 {# Alpine expressions here avoid double braces: pongo2 would read them. Logic lives in src/components/blocks/blockApp.js. #}
-{% if canShare %}
+{% if canWrite %}
 <div x-data="blockApp(() => block, {
         canEdit: true,
         shareBaseUrl: '{{ shareBaseUrl|default:''|escapejs }}',
@@ -191,7 +191,7 @@
 
                     <p data-testid="app-status" class="font-medium">
                         <span x-text="statusHeading"></span>
-                        <template x-if="view.shared && !view.paused">
+                        <template x-if="view.shared && !view.paused && shareLink">
                             <span><a :href="shareLink" class="text-amber-800 underline break-all" x-text="shareLink"></a>
                                 (<button type="button" @click="copyLink()" class="text-amber-800 underline focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Copy</button>).</span>
                         </template>

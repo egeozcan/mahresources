@@ -1056,19 +1056,16 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	fieldName := expr.Field.Name()
 
 	// `shared` is a note-only derived boolean backed by share_token presence.
-	if fieldName == "shared" && tc.entityType == EntityNote {
+	if tc.isSharedField(fieldName) {
 		lit, ok := expr.Value.(*BooleanLiteral)
-		if !ok || (expr.Operator.Type != TokenEq && expr.Operator.Type != TokenNeq) {
-			return nil, &TranslateError{Message: "shared only supports = or != with true or false", Pos: expr.Pos()}
+		if !ok || !sharedComparisonAllowed(expr.Operator, expr.Value) {
+			return nil, &TranslateError{Message: sharedOperatorMessage, Pos: expr.Pos()}
 		}
 		isShared := lit.Value
 		if expr.Operator.Type == TokenNeq {
 			isShared = !isShared
 		}
-		if isShared {
-			return db.Where(tc.qualifiedColumn("share_token") + " IS NOT NULL"), nil
-		}
-		return db.Where(tc.qualifiedColumn("share_token") + " IS NULL"), nil
+		return db.Where(tc.shareTokenPresence(isShared)), nil
 	}
 
 	// Regex match (~* / !~*) is PostgreSQL-only. SQLite has no native regex, so
@@ -1570,6 +1567,11 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 		}
 	}
 
+	// #167: IN compared the raw share token, an oracle for guessed tokens.
+	if tc.isSharedField(fieldName) {
+		return nil, &TranslateError{Message: sharedOperatorMessage, Pos: expr.Pos()}
+	}
+
 	values := make([]interface{}, len(expr.Values))
 	for i, v := range expr.Values {
 		resolved, err := tc.resolveValue(v, fd)
@@ -1695,6 +1697,11 @@ func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB
 			Message: fmt.Sprintf("unknown field %q for entity type %s", fieldName, tc.entityType),
 			Pos:     expr.Pos(),
 		}
+	}
+
+	// IS NULL, IS EMPTY and their negations all test presence for `shared`.
+	if tc.isSharedField(fieldName) {
+		return db.Where(tc.shareTokenPresence(expr.Negated)), nil
 	}
 
 	if expr.IsNull {
@@ -1961,8 +1968,34 @@ func (tc *translateContext) likeOperator() string {
 }
 
 // qualifiedColumn returns the fully qualified column name (table.column).
+//
+// The note's share_token column is the one exception: it is a bearer
+// credential (#107, #167), so every generic path that turns a field into SQL
+// (comparisons, IN, aggregates, keys, ORDER BY) gets the presence expression
+// instead, 1 when the note is shared and 0 otherwise. Only shareTokenPresence
+// names the raw column.
 func (tc *translateContext) qualifiedColumn(column string) string {
+	if column == shareTokenColumn && tc.entityType == EntityNote {
+		return "(CASE WHEN " + tc.tableName + "." + shareTokenColumn + " IS NOT NULL THEN 1 ELSE 0 END)"
+	}
 	return tc.tableName + "." + column
+}
+
+// shareTokenColumn backs the note-only `shared` field.
+const shareTokenColumn = "share_token"
+
+// isSharedField reports whether fieldName is the note-only `shared` field.
+func (tc *translateContext) isSharedField(fieldName string) bool {
+	return fieldName == "shared" && tc.entityType == EntityNote
+}
+
+// shareTokenPresence is the WHERE condition "the note is shared" (or, with
+// shared false, "is not shared").
+func (tc *translateContext) shareTokenPresence(shared bool) string {
+	if shared {
+		return tc.tableName + "." + shareTokenColumn + " IS NOT NULL"
+	}
+	return tc.tableName + "." + shareTokenColumn + " IS NULL"
 }
 
 // relationCountExpr returns the correlated COUNT(*) subquery for a countable
@@ -2040,8 +2073,9 @@ func (tc *translateContext) resolveOrderByColumn(f *FieldExpr) (string, error) {
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		// Fallback: use the field name as-is (validation should have caught this)
-		return tc.tableName + "." + fieldName, nil
+		// Never pass an unknown name through as a column: a name the validator
+		// would have rejected may still be a real column (share_token, #167).
+		return "", unknownFieldError(fieldName, f.Pos())
 	}
 
 	return tc.qualifiedColumn(fd.Column), nil
@@ -2323,7 +2357,11 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	for _, f := range q.GroupBy.Fields {
 		// BIN and .count keys group by select-list ordinal: PostgreSQL refuses
 		// to group by a correlated subquery it would have to repeat.
-		if expr, ok := tc.statKeyExpr(f); ok {
+		expr, ok, err := tc.statKeyExpr(f)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			selectCols = append(selectCols, expr+` AS "`+GroupKeyAlias(f)+`"`)
 			groupCols = append(groupCols, strconv.Itoa(len(selectCols)))
 			groupRaw = append(groupRaw, true)
@@ -2341,7 +2379,10 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 			}
 			groupCols = append(groupCols, rel.groupExpr)
 		} else {
-			selectExpr, groupExpr := tc.groupByFieldExprs(fieldName)
+			selectExpr, groupExpr, err := tc.groupByFieldExprs(fieldName, f.Pos())
+			if err != nil {
+				return nil, err
+			}
 			selectCols = append(selectCols, selectExpr+` AS "`+fieldName+`"`)
 			groupCols = append(groupCols, groupExpr)
 		}
@@ -2400,9 +2441,14 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	nullsLast := statisticsNullsLastKeys(q)
 	for _, ob := range q.OrderBy {
 		obName := ob.Field.Name()
-		if resolved, ok := aliasMap[obName]; ok {
-			obName = resolved
+		resolved, ok := aliasMap[obName]
+		if !ok {
+			// ORDER BY here names an output column. A quoted name that is not
+			// one would resolve (SQLite) to a column of the table, ordering
+			// by data the query never selected, e.g. share_token (#167).
+			return nil, unknownFieldError(obName, ob.Field.Pos())
 		}
+		obName = resolved
 		direction := "ASC"
 		if !ob.Ascending {
 			direction = "DESC"
@@ -2523,30 +2569,31 @@ func (tc *translateContext) buildGroupByAliasMap(q *Query) map[string]string {
 }
 
 // groupByFieldExprs returns the SELECT expression and GROUP BY expression for a field.
-func (tc *translateContext) groupByFieldExprs(fieldName string) (string, string) {
+func (tc *translateContext) groupByFieldExprs(fieldName string, pos int) (string, string, error) {
 	// Meta fields
 	if strings.HasPrefix(fieldName, "meta.") {
 		segments := metaSubpathSegments(fieldName)
 		expr := tc.metaJsonExpr(segments)
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	// Date bucket pseudo-fields: created.month, updated.week, etc.
 	if expr, ok := tc.dateBucketFieldExpr(fieldName); ok {
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	if expr, ok := tc.sharedPresenceExpr(fieldName); ok {
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		return tc.tableName + "." + fieldName, tc.tableName + "." + fieldName
+		// Never pass an unknown name through as a column (share_token, #167).
+		return "", "", unknownFieldError(fieldName, pos)
 	}
 
 	col := tc.qualifiedColumn(fd.Column)
-	return col, col
+	return col, col, nil
 }
 
 // sharedPresenceExpr returns the expression that stands in for the note-only
@@ -2556,10 +2603,10 @@ func (tc *translateContext) groupByFieldExprs(fieldName string) (string, string)
 // raw column must never be selected. 1 when the note is shared, 0 otherwise,
 // on both dialects; the presence test matches translateComparisonExpr's.
 func (tc *translateContext) sharedPresenceExpr(fieldName string) (string, bool) {
-	if fieldName != "shared" || tc.entityType != EntityNote {
+	if !tc.isSharedField(fieldName) {
 		return "", false
 	}
-	return "(CASE WHEN " + tc.qualifiedColumn("share_token") + " IS NOT NULL THEN 1 ELSE 0 END)", true
+	return tc.qualifiedColumn(shareTokenColumn), true
 }
 
 // dateBucketFieldExpr returns the bucket expression for a dotted field name
@@ -2843,7 +2890,40 @@ func (tc *translateContext) resolveAggregateColumn(fieldName string, numericCast
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		return tc.tableName + "." + fieldName
+		// aggregateSQL rejects unknown fields before getting here
+		// (checkKnownField); never fall back to the raw name as a column.
+		return "NULL"
 	}
 	return tc.qualifiedColumn(fd.Column)
+}
+
+// unknownFieldError is the translator's refusal of a field name that is not an
+// MRQL field of the entity. The validator rejects these first; the translator
+// repeats the refusal so a caller that skips Validate cannot reach a database
+// column (share_token, #167) that the field table deliberately hides.
+func unknownFieldError(name string, pos int) error {
+	return &TranslateError{Message: fmt.Sprintf("unknown field %q", name), Pos: pos}
+}
+
+// checkKnownField returns an unknownFieldError unless f names something the
+// translator can express: a meta key, a <relation>.count, a date bucket, or a
+// field of the entity.
+func (tc *translateContext) checkKnownField(f *FieldExpr) error {
+	name := f.Name()
+	if strings.HasPrefix(name, "meta.") {
+		return nil
+	}
+	if isCountPseudo(f) {
+		if _, ok := tc.relationCountExpr(f.Parts[0].Value); ok {
+			return nil
+		}
+		return unknownFieldError(name, f.Pos())
+	}
+	if _, ok := tc.dateBucketFieldExpr(name); ok {
+		return nil
+	}
+	if _, ok := LookupField(tc.entityType, name); ok {
+		return nil
+	}
+	return unknownFieldError(name, f.Pos())
 }

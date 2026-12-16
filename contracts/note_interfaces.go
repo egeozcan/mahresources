@@ -10,6 +10,9 @@ import (
 type NoteReader interface {
 	GetNotes(offset, maxResults int, query *query_models.NoteQuery) ([]models.Note, error)
 	GetNote(id uint) (*models.Note, error)
+	// ShareTokenFor is the note's share token if the bound principal's scope
+	// lets it hold one, or nil (#156). Write capability is the caller's check.
+	ShareTokenFor(note *models.Note) *string
 }
 
 type NoteWriter interface {

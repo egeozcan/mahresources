@@ -288,6 +288,13 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 			return addErrContext(err, tplContext)
 		}
 
+		// A reader who cannot edit still reaches this form (GET is capRead), and
+		// its JSON variant serializes the note: calendar sources and app drafts
+		// are for editors (WithoutEditorContent).
+		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+			note = models.NoteWithoutEditorContent(note)
+		}
+
 		tplContext["note"] = note
 		tplContext["pageTitle"] = "Edit Note"
 		tplContext["tags"] = &note.Tags
@@ -354,12 +361,21 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 		// demands). Anyone else gets a copy without it, used for both note and
 		// mainEntity so a note type's custom template cannot print it either;
 		// HasShare (set by AfterFind) still drives the Shared badge.
-		canShare := auth.PrincipalFromContext(request.Context()).CanWrite()
+		// #156: a group-limited writer is handed an existing token only if it
+		// shared the note itself (ShareTokenFor), and otherwise gets the same
+		// badge-only share panel. It is still a writer: canWrite, not canShare,
+		// decides the note app editor, which needs the link for nothing but the
+		// copy control.
+		canWrite := auth.PrincipalFromContext(request.Context()).CanWrite()
+		canShare := canWrite && (note.ShareToken == nil || context.ShareTokenFor(note) != nil)
 		if !canShare {
 			stripped := *note
 			stripped.ShareToken = nil
-			// An app block's content is its draft code, which only editors read.
-			note = models.NoteWithoutAppDrafts(&stripped)
+			note = &stripped
+		}
+		if !canWrite {
+			// App drafts and calendar sources are for editors (WithoutEditorContent).
+			note = models.NoteWithoutEditorContent(note)
 		}
 
 		var sectionConfig models.NoteSectionConfig
@@ -393,6 +409,7 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 			"shareBaseUrl":       shareBaseUrl,
 			"shareUrlConfigured": shareUrlConfigured,
 			"canShare":           canShare,
+			"canWrite":           canWrite,
 		}.Update(baseContext)
 	}
 }

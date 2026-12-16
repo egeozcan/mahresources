@@ -408,7 +408,7 @@ curl -X POST "http://localhost:8181/v1/note/share?noteId=123"
 }
 ```
 
-The token is 32 characters. If the note is already shared, the existing token is returned.
+The token is 32 characters. If the note is already shared, the existing token is returned, with one exception. A group-limited user who is not the account that shared the note gets `403 Forbidden` instead, and the same holds for a share with no recorded sharer, because the share server resolves the note as its sharer and the token would reach past the caller's group. A group-limited user can still mint a new share, subject to its block-reference check.
 
 ## Unshare a Note
 
@@ -502,6 +502,8 @@ Built-in block types:
 | `app` | A sandboxed web page with owner-approved data grants ([Note Apps](../features/note-apps.md)) |
 
 Plugins can register additional block types with the prefix `plugin:<plugin-name>:<type>`.
+
+A caller that cannot edit notes (a guest) gets two block types with less content, on `GET /v1/note`, `/note.json`, `GET /v1/note/blocks`, `GET /v1/note/block`, the note page, `/note/edit`, the note hover card and shortcode renders (deferred sections, rendered text blocks): an `app` block keeps only `title` and `lang`, and a `calendar` block keeps only each calendar's `id`, `name` and `color`. A calendar's `source` (a feed URL, which can carry a password, or a resource ID) is for editors. Saved SQL is a separate path: an account that may run saved SQL (one that is not group-limited) can still read `note_blocks.content`, which holds calendar sources, until a follow-up closes it. A calendar that cannot be loaded reports a fixed message that names no part of its source. A feed that cannot be reached (a transport error, a redirect whose target fails to parse, a response body that cannot be read) reports `calendar feed unreachable`. A feed URL that does not parse as an http(s) URL is rejected before any request is built and reports `calendar URL must use http or https`, not `calendar feed unreachable`. A refused address reports `calendar feed refused by the egress policy`. A resource-backed feed that is missing or unreadable reports `calendar file not found`. A non-200 response reports `unexpected status code: N`, and a URL whose scheme is not http(s) reports `calendar URL must use http or https`. The calendar events endpoint prefixes each of these messages with `failed to fetch: `. A feed that was fetched but does not parse as iCalendar reports `calendar feed is invalid`, without that prefix and without the parser's error text. A calendar whose source type is unknown reports `unknown source type`. The share server's calendar events endpoint replaces every one with `calendar unavailable`. The server log and the audit entry for a refused fetch carry a reason and, where they name the feed, only its scheme and host. The reason is one of `transport error`, `timeout`, `redirect refused`, `egress refused`, `file not found`, `HTTP status N` or `bad URL`. A feed that was fetched but does not parse is logged as `malformed feed`, with the calendar ID and no parser text. The audit entry for a refused fetch also names the address the host resolved to. The feed URL and the underlying error text are not logged.
 
 ### Spreadsheet content
 

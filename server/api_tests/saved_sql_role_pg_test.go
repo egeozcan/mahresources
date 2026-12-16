@@ -4,9 +4,11 @@ package api_tests
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -106,6 +108,11 @@ var pgSensitiveQueries = []string{
 	"SELECT password_hash FROM (SELECT NULL::text AS password_hash WHERE false) s FULL JOIN users USING (password_hash)",
 	"SELECT settings_json FROM (SELECT NULL::text AS settings_json WHERE false) s FULL JOIN plugin_states USING (settings_json)",
 	"SELECT count(*) AS n FROM (SELECT 'rb_editor'::text AS username) s NATURAL JOIN users",
+	// #153: notes is readable, its share_token (a bearer credential) is not.
+	"SELECT share_token FROM notes",
+	"SELECT * FROM notes",
+	"SELECT id FROM notes WHERE share_token IS NOT NULL",
+	"SELECT share_token FROM (SELECT NULL::text AS share_token WHERE false) s FULL JOIN notes USING (share_token)",
 }
 
 // GitHub #87: the role the generated script creates passes the server's check,
@@ -126,9 +133,12 @@ func TestPG_GeneratedReadOnlyRoleHidesSensitiveTables(t *testing.T) {
 
 	positive := editorSavesQuery(t, tc, editor, "content",
 		"SELECT t.name, count(rt.resource_id) AS n FROM tags t LEFT JOIN resource_tags rt ON rt.tag_id = t.id GROUP BY t.name")
+	notesPositive := editorSavesQuery(t, tc, editor, "notes-content", "SELECT id, name, description, share_created_at FROM notes")
 	for _, bearer := range []string{editor, user} {
-		if code, body := runSavedQuery(tc, bearer, positive); code != http.StatusOK {
-			t.Fatalf("positive control: a content query = %d, want 200: %s", code, body)
+		for _, q := range []string{positive, notesPositive} {
+			if code, body := runSavedQuery(tc, bearer, q); code != http.StatusOK {
+				t.Fatalf("positive control: %s = %d, want 200: %s", q, code, body)
+			}
 		}
 	}
 
@@ -155,6 +165,18 @@ func TestPG_GeneratedReadOnlyRoleHidesSensitiveTables(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), `"resources"`) || strings.Contains(rr.Body.String(), "password_hash") {
 		t.Fatalf("schema should list resources and not users: %s", rr.Body.String())
+	}
+	// #153: the notes columns are listed, minus the credential one.
+	var schema map[string][]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &schema); err != nil {
+		t.Fatalf("decode schema: %v: %s", err, rr.Body.String())
+	}
+	noteCols := map[string]bool{}
+	for _, c := range schema["notes"] {
+		noteCols[c] = true
+	}
+	if !noteCols["share_created_at"] || noteCols["share_token"] {
+		t.Fatalf("schema notes columns = %v, want share_created_at and no share_token: %s", noteCols, rr.Body.String())
 	}
 }
 
@@ -281,6 +303,8 @@ func TestPG_ReadOnlyRoleVerificationFailures(t *testing.T) {
 		{"update on one column", `GRANT UPDATE (name) ON tags TO %[1]q`, "it can write to public.tags"},
 		{"select on users", `GRANT SELECT ON users TO %[1]q`, "it can SELECT from public.users"},
 		{"select on one column of users", `GRANT SELECT (password_hash) ON users TO %[1]q`, "it can SELECT from public.users"},
+		{"select on all of notes", `GRANT SELECT ON notes TO %[1]q`, "it can SELECT the credential column public.notes.share_token"},
+		{"select on share_token", `GRANT SELECT (share_token) ON notes TO %[1]q`, "it can SELECT the credential column public.notes.share_token"},
 		{"select granted to PUBLIC", `GRANT SELECT ON api_tokens TO PUBLIC`, "it can SELECT from public.api_tokens"},
 		{"a sequence", `GRANT USAGE ON SEQUENCE users_id_seq TO %[1]q`, "public.users_id_seq"},
 		{"create on the schema", `GRANT CREATE ON SCHEMA public TO %[1]q`, "it has CREATE on schema public"},
@@ -334,6 +358,72 @@ func TestPG_ReadOnlyRoleVerificationFailures(t *testing.T) {
 	}
 }
 
+// A migration that adds a column to a table granted column by column leaves the
+// role unable to SELECT *; the check says so, and re-running the script fixes it.
+func TestPG_ReadOnlyRoleMissingNewColumnIsReported(t *testing.T) {
+	var testDSN string
+	tc := setupPostgresTestEnvWith(t, nil, func(dsn string) string { testDSN = dsn; return dsn })
+	sqlDB, _ := tc.DB.DB()
+	var mainRole, mainDatabase string
+	if err := sqlDB.QueryRow("SELECT current_user, current_database()").Scan(&mainRole, &mainDatabase); err != nil {
+		t.Fatal(err)
+	}
+	owner := openAsTestOwner(t, testDSN)
+	role := pgRoleName("stale")
+	createScriptRole(t, owner, role)
+
+	verify := func() error {
+		ro, err := models.CreateReadOnlyDatabaseConnection("postgres", dsnAs(t, testDSN, role))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ro.Close()
+		return models.VerifyPostgresReadOnlyRole(context.Background(), ro, mainRole, mainDatabase)
+	}
+	if err := verify(); err != nil {
+		t.Fatalf("fresh role failed: %v", err)
+	}
+	if _, err := owner.Exec(`ALTER TABLE notes ADD COLUMN extra_col text`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(`ALTER TABLE notes DROP COLUMN IF EXISTS extra_col`) })
+
+	err := verify()
+	hint := fmt.Sprintf("re-run `mahresources -print-readonly-role-sql=%s` and apply its output", role)
+	if err == nil || !models.IsReadOnlyRoleCheckFailure(err) ||
+		!strings.Contains(err.Error(), "notes.extra_col") || !strings.Contains(err.Error(), hint) {
+		t.Fatalf("err = %v, want a role check failure naming notes.extra_col and %q", err, hint)
+	}
+	if strings.Contains(err.Error(), "notes.share_token") {
+		t.Errorf("the credential column is reported as missing: %v", err)
+	}
+
+	createScriptRole(t, owner, role)
+	if err := verify(); err != nil {
+		t.Fatalf("after re-running the script: %v", err)
+	}
+}
+
+// The 503 body and the /queries banner carry the fix hint.
+func TestPG_ReadOnlyRoleRefusalCarriesFixHint(t *testing.T) {
+	tc, role := setupPostgresAuthEnvAsRole(t, func(owner *sqlx.DB, role string) {
+		createScriptRole(t, owner, role)
+		if _, err := owner.Exec(fmt.Sprintf(`GRANT SELECT ON users TO %q`, role)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	hint := fmt.Sprintf("re-run `mahresources -print-readonly-role-sql=%s` and apply its output", role)
+	editor := roleBearer(t, tc, models.RoleEditor)
+	name := editorSavesQuery(t, tc, editor, "content", "SELECT count(*) AS n FROM tags")
+	code, body := runSavedQuery(tc, editor, name)
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, hint) {
+		t.Errorf("run = %d, want 503 containing %q: %s", code, hint, body)
+	}
+	if problem := tc.AppCtx.ReadOnlyDBProblem(); !strings.Contains(problem, hint) {
+		t.Errorf("ReadOnlyDBProblem = %q, want it to contain %q", problem, hint)
+	}
+}
+
 // With -auth off every request is the administrator's, so a role that can read
 // more only warns; saved SQL keeps running as before.
 func TestPG_ReadOnlyRoleFailureWithAuthOffOnlyWarns(t *testing.T) {
@@ -352,5 +442,118 @@ func TestPG_ReadOnlyRoleFailureWithAuthOffOnlyWarns(t *testing.T) {
 	q := createSavedQuery(t, tc, "content", "SELECT count(*) AS n FROM tags")
 	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", q.ID), map[string]any{}); resp.Code != http.StatusOK {
 		t.Fatalf("run with auth off = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+}
+
+// #153 upgrade case: a DB_READONLY_DSN role made before share_token became a
+// credential can SELECT it. With -auth off saved SQL stays enabled for the
+// logged-in UI, but the anonymous share server must not run a table block's
+// query on a handle that is not verified, or the page publishes other notes'
+// share tokens.
+func TestPG_ShareTableBlockRefusesUnverifiedRoleWithAuthOff(t *testing.T) {
+	role := pgRoleName("ro")
+	var ownerDSN string
+	tc := setupPostgresTestEnvWith(t,
+		func(c *application_context.MahresourcesConfig) {
+			c.SharePort = "18399"
+			c.ShareBindAddress = "127.0.0.1"
+		},
+		func(testDSN string) string {
+			ownerDSN = testDSN
+			owner := openAsTestOwner(t, testDSN)
+			createScriptRole(t, owner, role)
+			if _, err := owner.Exec(fmt.Sprintf(`GRANT SELECT ON notes TO %q`, role)); err != nil {
+				t.Fatal(err)
+			}
+			return dsnAs(t, testDSN, role)
+		})
+	tc.AppCtx.MarkShareServerListening()
+	if tc.AppCtx.Config.AuthEnabled {
+		t.Fatal("this test is about -auth off")
+	}
+	if tc.AppCtx.ReadOnlyDBProblem() == "" {
+		t.Fatal("a role that can SELECT notes.share_token passed the check")
+	}
+
+	victim := &models.Note{Name: "victim", Description: "victim body"}
+	if err := tc.DB.Create(victim).Error; err != nil {
+		t.Fatal(err)
+	}
+	victimToken := shareNote(t, tc, victim.ID)
+
+	query := createSavedQuery(t, tc, "all-notes", "SELECT * FROM notes")
+	// The logged-in UI keeps working with auth off: the admin can read it all.
+	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", query.ID), map[string]any{}); resp.Code != http.StatusOK {
+		t.Fatalf("admin run with auth off = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+
+	public := &models.Note{Name: "public"}
+	if err := tc.DB.Create(public).Error; err != nil {
+		t.Fatal(err)
+	}
+	createBlock(t, tc, public.ID, "table", "a", []byte(fmt.Sprintf(`{"queryId":%d,"queryParams":{}}`, query.ID)))
+	publicToken := shareNote(t, tc, public.ID)
+
+	rr := httptest.NewRecorder()
+	setupShareServer(t, tc).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/s/"+publicToken, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("share page = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), victimToken) {
+		t.Fatal("the share page published another note's share token")
+	}
+	if strings.Contains(rr.Body.String(), "victim body") {
+		t.Error("the share page ran the query on an unverified handle")
+	}
+	if !strings.Contains(rr.Body.String(), "This table is unavailable right now.") {
+		t.Error("the refused table block did not render the unavailable placeholder")
+	}
+	for _, leak := range []string{role, "SELECT * FROM notes", "saved SQL is not run"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Errorf("the placeholder page leaked %q", leak)
+		}
+	}
+
+	// Recovery: the administrator reapplies the generated script to the same
+	// legacy role and the server refreshes its verdict. The role then passes,
+	// a public table block selecting permitted note columns renders again, and
+	// the credential column stays unreadable.
+	script, err := models.PostgresReadOnlyRoleSQL(role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAsTestOwner(t, ownerDSN).Exec(script); err != nil {
+		t.Fatalf("reapply the generated role script: %v\n%s", err, script)
+	}
+	if err := tc.AppCtx.CheckSavedSQLRole(); err != nil {
+		t.Fatalf("the repaired role still fails the check: %v", err)
+	}
+	if problem := tc.AppCtx.ReadOnlyDBProblem(); problem != "" {
+		t.Fatalf("the repaired role still reports a problem: %s", problem)
+	}
+
+	permitted := createSavedQuery(t, tc, "permitted-note-columns", "SELECT id, name, description FROM notes")
+	recovered := &models.Note{Name: "recovered"}
+	if err := tc.DB.Create(recovered).Error; err != nil {
+		t.Fatal(err)
+	}
+	createBlock(t, tc, recovered.ID, "table", "a", []byte(fmt.Sprintf(`{"queryId":%d,"queryParams":{}}`, permitted.ID)))
+	recoveredToken := shareNote(t, tc, recovered.ID)
+
+	rr = httptest.NewRecorder()
+	setupShareServer(t, tc).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/s/"+recoveredToken, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("share page after repair = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "victim body") {
+		t.Error("the share page did not render the permitted columns after the role was repaired")
+	}
+	if strings.Contains(rr.Body.String(), victimToken) {
+		t.Error("the repaired role's page published another note's share token")
+	}
+
+	credential := createSavedQuery(t, tc, "credential", "SELECT share_token FROM notes")
+	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", credential.ID), map[string]any{}); resp.Code == http.StatusOK {
+		t.Errorf("SELECT share_token ran after the repair: %s", resp.Body.String())
 	}
 }

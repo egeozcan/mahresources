@@ -38,9 +38,9 @@ func GetBlocksHandler(ctx contracts.BlockReader) func(http.ResponseWriter, *http
 			return
 		}
 
-		// An app block's content is its draft code: only editors read it.
+		// App drafts and calendar sources are for editors (WithoutEditorContent).
 		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
-			blocks = models.BlocksWithoutAppDrafts(blocks)
+			blocks = models.BlocksWithoutEditorContent(blocks)
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)
@@ -63,7 +63,7 @@ func GetBlockHandler(ctx contracts.BlockReader) func(http.ResponseWriter, *http.
 		}
 
 		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
-			stripped := block.WithoutAppDraft()
+			stripped := block.WithoutEditorContent()
 			block = &stripped
 		}
 

@@ -24,11 +24,11 @@
         <label class="flex items-center gap-2 cursor-pointer">
             <input
                 type="checkbox"
-                :checked="isChecked('{{ item.id }}')"
-                @change="toggleItem('{{ item.id }}')"
+                :checked="isChecked({{ item.id|json }})"
+                @change="toggleItem({{ item.id|json }})"
                 class="w-4 h-4 text-amber-700 rounded border-stone-300 focus:ring-amber-600"
             >
-            <span :class="{ 'line-through text-stone-400': isChecked('{{ item.id }}') }">
+            <span :class="{ 'line-through text-stone-400': isChecked({{ item.id|json }}) }">
                 {{ item.label }}
             </span>
         </label>
@@ -50,7 +50,9 @@
     </div>
 {% elif block.Type == "table" %}
     {# Check for query-based table data first, then fall back to static content #}
-    {% if block.QueryData && block.QueryData.columns|length > 0 %}
+    {% if block.QueryUnavailable %}
+    <p class="text-sm text-stone-500" data-share-table-unavailable>This table is unavailable right now.</p>
+    {% elif block.QueryData && block.QueryData.columns|length > 0 %}
     <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-stone-200">
             <thead class="bg-stone-50">

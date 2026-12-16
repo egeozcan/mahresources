@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
 )
@@ -51,8 +52,14 @@ func GetLikeOperator(db *gorm.DB) string {
 }
 
 // ValidateSortColumn checks if a sort string is safe for use in ORDER BY clauses.
+// A credential column (models.IsCredentialColumnName) is refused: ordering by
+// it would let a lister compare share tokens it cannot read (#165).
 func ValidateSortColumn(sort string) bool {
-	return sort != "" && SortColumnMatcher.MatchString(sort)
+	match := SortColumnMatcher.FindStringSubmatch(sort)
+	if sort == "" || match == nil {
+		return false
+	}
+	return !models.IsCredentialColumnName(match[1])
 }
 
 // convertMetaSortForSQLite converts meta->>'key' to json_extract(meta, '$.key') for SQLite.

@@ -473,6 +473,13 @@ func validateNode(node Node, entityType EntityType) error {
 		if err := validateFieldExpr(n.Field, entityType); err != nil {
 			return err
 		}
+		if isSharedFieldExpr(n.Field, entityType) && !sharedComparisonAllowed(n.Operator, n.Value) {
+			return &ValidationError{
+				Message: sharedOperatorMessage,
+				Pos:     n.Field.Pos(),
+				Length:  len(sharedFieldName),
+			}
+		}
 		// Count pseudo-fields: only comparison operators against a non-negative integer.
 		if isCountField(n.Field, entityType) {
 			switch n.Operator.Type {
@@ -592,6 +599,15 @@ func validateNode(node Node, entityType EntityType) error {
 		// Count pseudo-fields do not support IN.
 		if isCountField(n.Field, entityType) {
 			return countOperatorError(n.Field)
+		}
+		// #167: IN would compare the raw share token. The translator refuses it
+		// at execution; refuse it here so validate and saved-query creation agree.
+		if isSharedFieldExpr(n.Field, entityType) {
+			return &ValidationError{
+				Message: sharedOperatorMessage,
+				Pos:     n.Field.Pos(),
+				Length:  len("shared"),
+			}
 		}
 		// Reject traversal IN (multi-part chains like parent.name, owner.tags, etc.)
 		if len(n.Field.Parts) >= 2 {

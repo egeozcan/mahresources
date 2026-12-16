@@ -772,7 +772,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	renderCtx = shortcodes.WithRelationLister(renderCtx, nil)
 	if e.cfg.Principal != nil {
 		renderCtx = auth.WithPrincipal(renderCtx, e.cfg.Principal)
-		renderCtx = shortcodes.WithCredentialFieldsVisible(renderCtx, e.cfg.Principal.CanWrite())
+		renderCtx = shortcodes.WithCredentialFieldsVisible(renderCtx, e.cfg.Principal.MayRenderCredentialFields())
 	}
 	renderCtx = shortcodes.WithRenderBudget(renderCtx, shortcodes.RenderBudget{
 		OutputBytes: templateRunRenderOutputBytes, ParsedSourceBytes: templateRunRenderParsedBytes,
