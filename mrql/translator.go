@@ -2073,8 +2073,9 @@ func (tc *translateContext) resolveOrderByColumn(f *FieldExpr) (string, error) {
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		// Fallback: use the field name as-is (validation should have caught this)
-		return tc.tableName + "." + fieldName, nil
+		// Never pass an unknown name through as a column: a name the validator
+		// would have rejected may still be a real column (share_token, #167).
+		return "", unknownFieldError(fieldName, f.Pos())
 	}
 
 	return tc.qualifiedColumn(fd.Column), nil
@@ -2356,7 +2357,11 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	for _, f := range q.GroupBy.Fields {
 		// BIN and .count keys group by select-list ordinal: PostgreSQL refuses
 		// to group by a correlated subquery it would have to repeat.
-		if expr, ok := tc.statKeyExpr(f); ok {
+		expr, ok, err := tc.statKeyExpr(f)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			selectCols = append(selectCols, expr+` AS "`+GroupKeyAlias(f)+`"`)
 			groupCols = append(groupCols, strconv.Itoa(len(selectCols)))
 			groupRaw = append(groupRaw, true)
@@ -2374,7 +2379,10 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 			}
 			groupCols = append(groupCols, rel.groupExpr)
 		} else {
-			selectExpr, groupExpr := tc.groupByFieldExprs(fieldName)
+			selectExpr, groupExpr, err := tc.groupByFieldExprs(fieldName, f.Pos())
+			if err != nil {
+				return nil, err
+			}
 			selectCols = append(selectCols, selectExpr+` AS "`+fieldName+`"`)
 			groupCols = append(groupCols, groupExpr)
 		}
@@ -2433,9 +2441,14 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 	nullsLast := statisticsNullsLastKeys(q)
 	for _, ob := range q.OrderBy {
 		obName := ob.Field.Name()
-		if resolved, ok := aliasMap[obName]; ok {
-			obName = resolved
+		resolved, ok := aliasMap[obName]
+		if !ok {
+			// ORDER BY here names an output column. A quoted name that is not
+			// one would resolve (SQLite) to a column of the table, ordering
+			// by data the query never selected, e.g. share_token (#167).
+			return nil, unknownFieldError(obName, ob.Field.Pos())
 		}
+		obName = resolved
 		direction := "ASC"
 		if !ob.Ascending {
 			direction = "DESC"
@@ -2556,30 +2569,31 @@ func (tc *translateContext) buildGroupByAliasMap(q *Query) map[string]string {
 }
 
 // groupByFieldExprs returns the SELECT expression and GROUP BY expression for a field.
-func (tc *translateContext) groupByFieldExprs(fieldName string) (string, string) {
+func (tc *translateContext) groupByFieldExprs(fieldName string, pos int) (string, string, error) {
 	// Meta fields
 	if strings.HasPrefix(fieldName, "meta.") {
 		segments := metaSubpathSegments(fieldName)
 		expr := tc.metaJsonExpr(segments)
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	// Date bucket pseudo-fields: created.month, updated.week, etc.
 	if expr, ok := tc.dateBucketFieldExpr(fieldName); ok {
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	if expr, ok := tc.sharedPresenceExpr(fieldName); ok {
-		return expr, expr
+		return expr, expr, nil
 	}
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		return tc.tableName + "." + fieldName, tc.tableName + "." + fieldName
+		// Never pass an unknown name through as a column (share_token, #167).
+		return "", "", unknownFieldError(fieldName, pos)
 	}
 
 	col := tc.qualifiedColumn(fd.Column)
-	return col, col
+	return col, col, nil
 }
 
 // sharedPresenceExpr returns the expression that stands in for the note-only
@@ -2876,7 +2890,40 @@ func (tc *translateContext) resolveAggregateColumn(fieldName string, numericCast
 
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
-		return tc.tableName + "." + fieldName
+		// aggregateSQL rejects unknown fields before getting here
+		// (checkKnownField); never fall back to the raw name as a column.
+		return "NULL"
 	}
 	return tc.qualifiedColumn(fd.Column)
+}
+
+// unknownFieldError is the translator's refusal of a field name that is not an
+// MRQL field of the entity. The validator rejects these first; the translator
+// repeats the refusal so a caller that skips Validate cannot reach a database
+// column (share_token, #167) that the field table deliberately hides.
+func unknownFieldError(name string, pos int) error {
+	return &TranslateError{Message: fmt.Sprintf("unknown field %q", name), Pos: pos}
+}
+
+// checkKnownField returns an unknownFieldError unless f names something the
+// translator can express: a meta key, a <relation>.count, a date bucket, or a
+// field of the entity.
+func (tc *translateContext) checkKnownField(f *FieldExpr) error {
+	name := f.Name()
+	if strings.HasPrefix(name, "meta.") {
+		return nil
+	}
+	if isCountPseudo(f) {
+		if _, ok := tc.relationCountExpr(f.Parts[0].Value); ok {
+			return nil
+		}
+		return unknownFieldError(name, f.Pos())
+	}
+	if _, ok := tc.dateBucketFieldExpr(name); ok {
+		return nil
+	}
+	if _, ok := LookupField(tc.entityType, name); ok {
+		return nil
+	}
+	return unknownFieldError(name, f.Pos())
 }

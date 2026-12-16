@@ -77,7 +77,11 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 	var groupRaw []bool // a select-list ordinal, for BIN and .count keys
 	for _, f := range q.GroupBy.Fields {
 		fieldName := f.Name()
-		if expr, ok := tc.statKeyExpr(f); ok {
+		expr, ok, err := tc.statKeyExpr(f)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			selectCols = append(selectCols, expr+` AS "`+GroupKeyAlias(f)+`"`)
 			groupCols = append(groupCols, strconv.Itoa(len(selectCols)))
 			groupRaw = append(groupRaw, true)
@@ -93,7 +97,10 @@ func BuildGroupByKeys(q *Query, db *gorm.DB, opts TranslateOptions) (*gorm.DB, e
 			}
 			groupCols = append(groupCols, rel.groupExpr)
 		} else {
-			selectExpr, groupExpr := tc.groupByFieldExprs(fieldName)
+			selectExpr, groupExpr, err := tc.groupByFieldExprs(fieldName, f.Pos())
+			if err != nil {
+				return nil, err
+			}
 			selectCols = append(selectCols, selectExpr+` AS "`+fieldName+`"`)
 			groupCols = append(groupCols, groupExpr)
 		}
@@ -170,7 +177,11 @@ func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts Tran
 		fieldName := f.Name()
 		var expr string
 		var val any
-		if statExpr, ok := tc.statKeyExpr(f); ok {
+		statExpr, ok, err := tc.statKeyExpr(f)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			// The key was discovered under its output alias.
 			expr = statExpr
 			val = key[GroupKeyAlias(f)]
@@ -184,7 +195,11 @@ func TranslateGroupByBucket(q *Query, db *gorm.DB, key map[string]any, opts Tran
 				val = key[fieldName]
 			}
 		} else {
-			_, expr = tc.groupByFieldExprs(fieldName)
+			var err error
+			_, expr, err = tc.groupByFieldExprs(fieldName, f.Pos())
+			if err != nil {
+				return nil, err
+			}
 			val = key[fieldName]
 		}
 

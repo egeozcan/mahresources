@@ -95,7 +95,7 @@ func runBinRealSweep(t *testing.T, db *gorm.DB, values []string, widths []string
 	for _, width := range widths {
 		q := shapesQuery(t, `type = resource GROUP BY BIN(meta.v, `+width+`) COUNT()`)
 		tc := newTranslateContext(db, EntityResource, q, TranslateOptions{})
-		expr, _ := tc.statKeyExpr(q.GroupBy.Fields[0])
+		expr, _, _ := tc.statKeyExpr(q.GroupBy.Fields[0])
 		var got []struct {
 			ID uint
 			B  *float64
