@@ -31,7 +31,13 @@ func TestAParsedImportLinksToItsReviewWhileItsFilesRemain(t *testing.T) {
 		t.Fatalf("the parse ended %s (%+v)", parse.State, parse.Failure)
 	}
 
-	admin := ctx.WithPrincipal(&auth.Principal{UserID: 1, Role: models.RoleAdmin})
+	// A stored account: the apply's executor reads its account again when it
+	// starts (#172), and a principal with no row behind it is an account deleted.
+	adminUser, err := ctx.CreateUser(&UserInput{Username: "review-link-admin", Password: "correct-horse-battery", Role: models.RoleAdmin})
+	if err != nil {
+		t.Fatalf("create the admin: %v", err)
+	}
+	admin := ctx.WithPrincipal(auth.FromUser(adminUser))
 	offered := func() (jobs.Output, bool) {
 		t.Helper()
 		outputs, err := admin.GetOpenableJobOutputs(parse.ID)
