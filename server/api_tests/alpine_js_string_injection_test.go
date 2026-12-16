@@ -306,6 +306,70 @@ func sectionConfigFormArg(t *testing.T, body string) string {
 	return ""
 }
 
+// sectionConfigFormResolvedArg decodes the third sectionConfigForm argument,
+// the layout the server resolved from the stored JSON.
+func sectionConfigFormResolvedArg(t *testing.T, body string) map[string]any {
+	t.Helper()
+	for _, e := range alpineExpressions(t, body) {
+		rest, ok := strings.CutPrefix(e, "x-data=sectionConfigForm(")
+		if !ok {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var raw, typ string
+		if err := dec.Decode(&raw); err != nil {
+			t.Fatal(err)
+		}
+		// skip the ", 'type', " between the arguments
+		rem := rest[dec.InputOffset():]
+		i := strings.Index(rem, "',")
+		if i < 0 {
+			t.Fatalf("no third argument in %q", e)
+		}
+		_ = typ
+		var resolved map[string]any
+		if err := json.NewDecoder(strings.NewReader(rem[i+2:])).Decode(&resolved); err != nil {
+			t.Fatalf("third argument does not decode: %v\n%s", err, e)
+		}
+		return resolved
+	}
+	t.Fatalf("no sectionConfigForm x-data in the page")
+	return nil
+}
+
+// R8-1: a repeated member is applied in order by Go and collapsed by JSON.parse,
+// so the form is initialised from the server-resolved layout.
+func TestSectionConfigFormReceivesTheResolvedLayout(t *testing.T) {
+	tc := SetupTestEnv(t)
+	raw := `{"tags":false,"TAGS":true,"tags":false}`
+	cat := models.Category{Name: "sc-resolved-cat", SectionConfig: []byte(raw)}
+	rc := models.ResourceCategory{Name: "sc-resolved-rc", SectionConfig: []byte(raw)}
+	nt := models.NoteType{Name: "sc-resolved-nt", SectionConfig: []byte(raw)}
+	for _, row := range []any{&cat, &rc, &nt} {
+		if err := tc.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages := map[string]string{
+		"category":         "/category/edit?id=" + strconv.FormatUint(uint64(cat.ID), 10),
+		"resourceCategory": "/resourceCategory/edit?id=" + strconv.FormatUint(uint64(rc.ID), 10),
+		"noteType":         "/noteType/edit?id=" + strconv.FormatUint(uint64(nt.ID), 10),
+	}
+	for name, path := range pages {
+		code, body := tc.getHTML(t, path)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d", name, code)
+		}
+		resolved := sectionConfigFormResolvedArg(t, body)
+		if resolved["tags"] != false {
+			t.Errorf("%s: resolved tags = %v, want false (Go applies the repeats in order)", name, resolved["tags"])
+		}
+		if resolved["timestamps"] != true {
+			t.Errorf("%s: resolved timestamps = %v, want the default true", name, resolved["timestamps"])
+		}
+	}
+}
+
 // R4-1: pongo2's escapejs rewrites a backslash followed by n into a real
 // newline, so a stored extension value holding the two characters \n reached
 // the browser as a line break inside the JSON string, JSON.parse failed and the

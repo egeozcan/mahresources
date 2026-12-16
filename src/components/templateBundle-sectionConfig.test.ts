@@ -143,3 +143,34 @@ describe('templateBundle.setSectionConfig dirty flag (R5-3)', () => {
     expect(data.config.tags).toBe(false);
   });
 });
+
+describe('templateBundle.setSectionConfig: repeated members (R8-1)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  function run(config: Record<string, unknown>, json: string) {
+    const data = { config, type: 'group', dirty: false };
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    vi.stubGlobal('window', { Alpine: { $data: () => data } });
+    const msg = templateBundle({ carrier: 'category' }).setSectionConfig(json);
+    return { msg, data };
+  }
+  it('refuses a repeated switch and leaves the form untouched', () => {
+    const config: Record<string, unknown> = { tags: true };
+    const { msg, data } = run(config, '{"tags":false,"TAGS":true,"tags":false}');
+    expect(msg).toContain('tags');
+    expect(config.tags).toBe(true);
+    expect(data.dirty).toBe(false);
+  });
+  it('refuses a repeated section', () => {
+    const config: Record<string, unknown> = {};
+    const { msg } = run(config, '{"ownEntities":{"ownNotes":false},"ownentities":{"ownGroups":false}}');
+    expect(msg).toContain('ownEntities');
+    expect(config).toEqual({});
+  });
+  it('applies a clean layout and returns no message', () => {
+    const config: Record<string, unknown> = { tags: true };
+    const { msg, data } = run(config, '{"tags":false}');
+    expect(msg).toBe('');
+    expect(config.tags).toBe(false);
+    expect(data.dirty).toBe(true);
+  });
+});

@@ -142,11 +142,6 @@ func validateCarrierFields(carrierType string, snap models.TemplateSnapshot) err
 	return nil
 }
 
-func mustString(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
 func carrierName(carrier any) string {
 	return reflect.ValueOf(carrier).Elem().FieldByName("Name").String()
 }

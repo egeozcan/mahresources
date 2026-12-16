@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE, exceedsDepth } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE, exceedsDepth, findDuplicateBuiltinMember } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -413,3 +413,68 @@ describe('serialized: nesting past the server limit (R6-5)', () => {
     expect(f.serializeError()).toBe('');
   });
 });
+
+describe('sectionConfigForm: duplicate members and Go folding (R8)', () => {
+  it('a repeated switch takes the server-resolved value, not the last JSON.parse value (R8-1)', () => {
+    const raw = '{"tags":false,"TAGS":true,"tags":false}';
+    const resolved = { ...sectionConfigDefaults('group'), tags: false };
+    const f = sectionConfigForm(raw, 'group', resolved);
+    expect(f.config.tags).toBe(false);
+    f.dirty = true;
+    expect(JSON.parse(f.serialized()).tags).toBe(false);
+    f.config.tags = true;
+    f.discardLayoutChanges();
+    expect(f.config.tags).toBe(false);
+  });
+
+  it('a repeated section takes the resolved sub-fields and keeps extension data (R8-1)', () => {
+    const raw = '{"ownEntities":{"ownNotes":false,"future":1},"OWNENTITIES":{"ownGroups":false}}';
+    const defaults = sectionConfigDefaults('group') as Record<string, any>;
+    const resolved = { ...defaults, ownEntities: { state: 'default', ownNotes: false, ownGroups: false, ownResources: true } };
+    const f = sectionConfigForm(raw, 'group', resolved);
+    expect(f.config.ownEntities).toEqual({ state: 'default', ownNotes: false, ownGroups: false, ownResources: true, future: 1 });
+  });
+
+  it('keeps extension keys from the raw JSON when a resolved layout is given', () => {
+    const f = sectionConfigForm('{"future":{"a":1}}', 'group', sectionConfigDefaults('group'));
+    expect(f.config.future).toEqual({ a: 1 });
+  });
+
+  it('versıons (dotless i) is an extension key and leaves Versions alone (R8-2)', () => {
+    const f = sectionConfigForm('{"versıons":false}', 'resource');
+    expect(f.config.versions).toBe(true);
+    expect(f.config['versıons']).toBe(false);
+    expect(JSON.parse(stringifyForTest(f.config))['versıons']).toBe(false);
+  });
+
+  it('the long s and the Kelvin sign still fold like Go', () => {
+    const f = sectionConfigForm('{"verſions":false,"Key":1}', 'resource');
+    expect(f.config.versions).toBe(false);
+    expect(f.config['Key']).toBe(1);
+    const g = sectionConfigForm('{"tagſ":false}', 'group');
+    expect(g.config.tags).toBe(false);
+    const h = sectionConfigForm('{"Ke":1}', 'group');
+    expect(h.config['Ke']).toBe(1);
+  });
+});
+
+describe('findDuplicateBuiltinMember', () => {
+  const d = sectionConfigDefaults('group');
+  it('finds a repeated switch under any spelling', () => {
+    expect(findDuplicateBuiltinMember('{"tags":false,"TAGS":true}', d)).toBe('tags');
+    expect(findDuplicateBuiltinMember('{"tags":false,"tags":true}', d)).toBe('tags');
+  });
+  it('finds a repeated section and a repeated sub-field', () => {
+    expect(findDuplicateBuiltinMember('{"ownEntities":{},"OWNENTITIES":{}}', d)).toBe('ownEntities');
+    expect(findDuplicateBuiltinMember('{"ownEntities":{"ownNotes":true,"OWNNOTES":false}}', d)).toBe('ownEntities.ownNotes');
+  });
+  it('ignores extension repeats, strings holding braces and clean input', () => {
+    expect(findDuplicateBuiltinMember('{"x":1,"x":2,"s":"{\\"tags\\":1,\\"tags\\":2}","l":[{"tags":1,"tags":2}],"tags":false}', d)).toBe('');
+    expect(findDuplicateBuiltinMember('{"ownEntities":{"ownNotes":true},"relations":{"state":"x"}}', d)).toBe('');
+  });
+  it('handles escaped key names', () => {
+    expect(findDuplicateBuiltinMember('{"t\\u0061gs":false,"tags":true}', d)).toBe('tags');
+  });
+});
+
+function stringifyForTest(v: unknown) { return JSON.stringify(v); }

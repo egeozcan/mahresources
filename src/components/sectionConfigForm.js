@@ -25,18 +25,39 @@ export function sectionConfigDefaults(type) {
 
 // buildInitialConfig is the layout the form shows for the stored JSON: the
 // carrier defaults with the stored value canonicalized and merged over them.
-function buildInitialConfig(initialJson, defaults) {
+//
+// `resolved` (optional) is the layout the server resolved from the same stored
+// JSON (models.Resolve*SectionConfig marshalled). When present it is the
+// authority for every built-in switch and every built-in section field, because
+// JSON.parse collapses duplicate members before their order can be honored and
+// Go applies them in order. The raw JSON still supplies the extension data:
+// top-level keys that fold to no built-in name, and unknown keys inside a
+// built-in section.
+function buildInitialConfig(initialJson, defaults, resolved) {
     let parsed = {};
     try { parsed = initialJson ? JSON.parse(initialJson) : {}; } catch { parsed = {}; }
     if (!isPlainObject(parsed)) parsed = {};
     const config = JSON.parse(JSON.stringify(defaults));
     mergeSectionConfig(config, parsed, defaults);
+    if (isPlainObject(resolved)) {
+        for (const name of Object.keys(defaults)) {
+            if (!Object.hasOwn(resolved, name)) continue;
+            const r = resolved[name];
+            if (isPlainObject(defaults[name])) {
+                if (!isPlainObject(r)) continue;
+                const base = isPlainObject(config[name]) ? config[name] : {};
+                config[name] = { ...base, ...JSON.parse(JSON.stringify(r)) };
+            } else if (typeof r === typeof defaults[name]) {
+                config[name] = r;
+            }
+        }
+    }
     return config;
 }
 
-export function sectionConfigForm(initialJson, type) {
+export function sectionConfigForm(initialJson, type, resolved) {
     const defaults = sectionConfigDefaults(type);
-    const config = buildInitialConfig(initialJson, defaults);
+    const config = buildInitialConfig(initialJson, defaults, resolved);
     return {
         config,
         type,
@@ -77,7 +98,7 @@ export function sectionConfigForm(initialJson, type) {
         // cannot be cloned or stringified) and goes clean again: the hidden input
         // submits nothing and the stored column is kept. Touches no other field.
         discardLayoutChanges() {
-            this.config = buildInitialConfig(initialJson, defaults);
+            this.config = buildInitialConfig(initialJson, defaults, resolved);
             this.dirty = false;
         },
         // blockSubmit cancels the submit of the form that holds this fieldset
@@ -164,14 +185,17 @@ export function stripUnsafeKeys(value) {
 }
 
 // foldKey is the case folding encoding/json uses to match an object key to a
-// struct field (simple Unicode folding, so the long s and the Kelvin sign match
-// "s" and "k"). Per code point, so a character whose upper case is several
-// characters (the sharp s) stays itself, as in Go.
+// struct field, restricted to what can match the ASCII field names: ASCII case,
+// the long s (U+017F, folds with s) and the Kelvin sign (U+212A, folds with k).
+// Every other character, a dotless i included, stays itself, so such a key is
+// an extension key exactly as in Go.
 function foldKey(k) {
     let out = '';
     for (const c of k) {
-        const u = c.toUpperCase();
-        out += [...u].length === 1 ? u.toLowerCase() : c;
+        if (c === '\u017f') out += 's';
+        else if (c === '\u212a') out += 'k';
+        else if (c >= 'A' && c <= 'Z') out += c.toLowerCase();
+        else out += c;
     }
     return out;
 }
@@ -286,4 +310,62 @@ function sameValue(a, b) {
         }
     }
     return true;
+}
+
+// findDuplicateBuiltinMember scans valid JSON text for object members that Go
+// would apply in order but JSON.parse would collapse: two members of the top
+// level object that fold to the same built-in name, or two members of one
+// built-in section object that fold to the same built-in field. Returns a
+// description of the first one ('' when none). Iterative and string-aware.
+export function findDuplicateBuiltinMember(text, defaults) {
+    const stack = [];
+    const n = text.length;
+    let i = 0;
+    while (i < n) {
+        const c = text[i];
+        if (c === '"') {
+            let j = i + 1;
+            while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+            const top = stack[stack.length - 1];
+            if (top && top.obj && top.expectKey) {
+                let key;
+                try { key = JSON.parse(text.slice(i, j + 1)); } catch { key = text.slice(i + 1, j); }
+                top.expectKey = false;
+                top.key = key;
+                const known = top.known;
+                if (known) {
+                    const name = canonicalKey(known, key);
+                    if (name !== undefined) {
+                        if (top.seen.has(name)) return top.label ? top.label + '.' + name : name;
+                        top.seen.add(name);
+                        top.name = name;
+                    } else {
+                        top.name = undefined;
+                    }
+                }
+            }
+            i = j + 1;
+            continue;
+        }
+        if (c === '{' || c === '[') {
+            const parent = stack[stack.length - 1];
+            const frame = { obj: c === '{', expectKey: c === '{', seen: new Set() };
+            if (c === '{') {
+                if (stack.length === 0) {
+                    frame.known = defaults;
+                } else if (stack.length === 1 && parent.obj && parent.name !== undefined && isPlainObject(defaults[parent.name])) {
+                    frame.known = defaults[parent.name];
+                    frame.label = parent.name;
+                }
+            }
+            stack.push(frame);
+        } else if (c === '}' || c === ']') {
+            stack.pop();
+        } else if (c === ',') {
+            const top = stack[stack.length - 1];
+            if (top && top.obj) top.expectKey = true;
+        }
+        i++;
+    }
+    return '';
 }

@@ -151,25 +151,3 @@ func (ctx *MahresourcesContext) ClearThumbnails(
 	}
 	return nil
 }
-
-// LatestPreviewVersion returns a monotonically-increasing token that changes
-// whenever the resource's thumbnail set is mutated (set, cleared, or filled
-// on demand). Callers use this in cache headers (ETag) so clients invalidate
-// their cached thumbnails after a SetCustomThumbnail or ClearThumbnails.
-//
-// Implementation: max(id) over previews for the resource. New inserts
-// monotonically increase the value; deletions drop it back to 0, which is
-// also distinguishable from any prior populated state.
-func (ctx *MahresourcesContext) LatestPreviewVersion(
-	httpContext context.Context,
-	resourceID uint,
-) uint {
-	var maxID uint
-	row := ctx.db.WithContext(httpContext).
-		Model(&models.Preview{}).
-		Where("resource_id = ?", resourceID).
-		Select("COALESCE(MAX(id), 0)").
-		Row()
-	_ = row.Scan(&maxID)
-	return maxID
-}

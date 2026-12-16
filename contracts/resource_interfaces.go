@@ -124,7 +124,6 @@ type ResourceMetaReader interface {
 type ResourceThumbnailLoader interface {
 	ResourceReader
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
-	LatestPreviewVersion(ctx context.Context, resourceId uint) uint
 }
 
 // ResourceThumbnailWriter handles custom-thumbnail uploads and reset.

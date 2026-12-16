@@ -11,7 +11,7 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
-import { mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson } from './sectionConfigForm.js';
+import { mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, findDuplicateBuiltinMember } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
@@ -338,19 +338,27 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
 
     // setSectionConfig updates the sectionConfigForm Alpine component's reactive
     // config so its checkboxes and the hidden SectionConfig input update. Shapes
-    // differ per carrier, so this is only called for same-carrier fills.
+    // differ per carrier, so this is only called for same-carrier fills. Returns
+    // a message when the layout was refused (a repeated built-in member), else ''.
     setSectionConfig(jsonStr) {
-      if (!jsonStr) return;
+      if (!jsonStr) return '';
       const el = document.querySelector('[x-data^="sectionConfigForm"]');
-      if (!el || !window.Alpine) return;
+      if (!el || !window.Alpine) return '';
       let parsed;
       try {
         parsed = JSON.parse(jsonStr);
       } catch {
-        return;
+        return '';
       }
       const data = window.Alpine.$data(el);
       if (data && data.config) {
+        // JSON.parse collapses a repeated member before its order can be honored,
+        // while Go applies repeats in order. Refuse such a layout visibly rather
+        // than fill the form with a reading the server would not give it.
+        const dup = findDuplicateBuiltinMember(jsonStr, sectionConfigDefaults(data.type));
+        if (dup) {
+          return `The section layout was not applied: "${dup}" appears more than once, so its value depends on member order. Remove the repeated member and apply again.`;
+        }
         // Same shape-aware merge as the form load: keys absent from the source
         // keep their current value and a section stays an object.
         const changed = mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type));
@@ -359,6 +367,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         // stored legacy value is not rewritten with the normalized one.
         if (changed) data.dirty = true;
       }
+      return '';
     },
 
     // ---- Bundle assembly / application -------------------------------------
@@ -501,8 +510,10 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
 
       const sameCarrier = !bundle.carrier || bundle.carrier === this.carrier;
       if (sameCarrier) {
-        this.setSectionConfig(bundle.sectionConfig || '');
-        this.notify(sentence || 'Filled the form from the selected template. Review, then save.', 'info');
+        const layoutProblem = this.setSectionConfig(bundle.sectionConfig || '');
+        const filled = sentence || 'Filled the form from the selected template. Review, then save.';
+        if (layoutProblem) this.notify(`${filled} ${layoutProblem}`, 'warn');
+        else this.notify(filled, 'info');
       } else {
         const skipped = 'Section config was skipped (shapes differ per carrier).';
         this.notify(

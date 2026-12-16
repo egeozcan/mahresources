@@ -5,13 +5,17 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"mahresources/models"
+	"mahresources/models/query_models"
 )
 
 // Issue #152: GET /v1/resource/preview wrote the stored preview row's content
@@ -245,25 +249,43 @@ func TestPreview304NeedsEligibleRowForThisRequest(t *testing.T) {
 
 // A cold request generates the preview. Its ETag must name the row it served,
 // so revalidating with that ETag immediately earns a 304 (not a stale tag from
-// before the row existed), and the body matches the stored row.
+// before the row existed), and the body matches the stored row. The resource
+// is a real uploaded image and the requested rendition does not exist until
+// the first GET creates it.
 func TestPreviewColdRequestETagRevalidates(t *testing.T) {
 	tc := SetupTestEnv(t)
-	jpegBytes, _ := tinyImages(t)
-	res := &models.Resource{Name: "pvcold", Hash: "pvcoldhash", ContentType: "application/x-foo"}
-	if err := tc.DB.Create(res).Error; err != nil {
+	var src bytes.Buffer
+	if err := png.Encode(&src, image.NewRGBA(image.Rect(0, 0, 400, 300))); err != nil {
 		t.Fatal(err)
 	}
-	row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: jpegBytes}
-	if err := tc.DB.Create(row).Error; err != nil {
+	res, err := tc.AppCtx.AddResource(io.NopCloser(bytes.NewReader(src.Bytes())), "cold.png", &query_models.ResourceCreator{
+		ResourceQueryBase: query_models.ResourceQueryBase{Name: "pvcold"},
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	rendition := func() *gorm.DB {
+		return tc.DB.Model(&models.Preview{}).Where("resource_id = ? AND width = ? AND height = ?", res.ID, 100, 100)
+	}
+	var n int64
+	if err := rendition().Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("requested rendition exists before the first GET: count %d err %v", n, err)
 	}
 	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
 	first := previewGet(tc, url, "")
 	etag := first.Header().Get("Etag")
-	if first.Code != http.StatusOK || !bytes.Equal(first.Body.Bytes(), jpegBytes) {
-		t.Fatalf("cold request: %d, %d body bytes", first.Code, first.Body.Len())
+	if first.Code != http.StatusOK {
+		t.Fatalf("cold request: %d", first.Code)
 	}
-	if want := `"v2-pvcoldhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
+	row := &models.Preview{}
+	if err := rendition().First(row).Error; err != nil {
+		t.Fatalf("first GET did not create the rendition: %v", err)
+	}
+	jpegBytes := row.Data
+	if !bytes.Equal(first.Body.Bytes(), jpegBytes) {
+		t.Fatalf("body (%d bytes) differs from the created row (%d bytes)", first.Body.Len(), len(jpegBytes))
+	}
+	if want := `"v2-` + res.Hash + `-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
 		t.Fatalf("ETag %q, want %q", etag, want)
 	}
 	if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
