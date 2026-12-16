@@ -58,7 +58,7 @@ mr log entity --entity-type=resource --entity-id=7 --json | jq -r '.logs[].actio
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, requestPath, createdAt (lowercase keys)
+Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, details, requestPath, ipAddress, userId and username (the acting account; omitted when no account acted), createdAt (lowercase keys)
 
 ## Exit Codes
 

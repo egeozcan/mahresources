@@ -108,6 +108,7 @@ func (ctx *MahresourcesContext) CreateUser(input *UserInput) (*models.User, erro
 	}
 	// Best-effort re-warm: a new admin may become (or shift) the root actor.
 	ctx.refreshRootAdmin()
+	ctx.auditUserCreated(user)
 	return user, nil
 }
 
@@ -199,12 +200,23 @@ func (ctx *MahresourcesContext) RootAdmin() (*models.User, error) {
 // first write — the Job preference fence — takes the writer lock, so writers
 // serialize on it.
 func (ctx *MahresourcesContext) DeleteUser(id uint) error {
+	// The audit snapshot is read under the mutation lock, so it is the row this
+	// delete removes and not one a concurrent update has since changed.
+	var before *models.User
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		before = nil
 		if lockErr := ctx.lockUserManagementMutation(tx); lockErr != nil {
 			return lockErr
 		}
 		if lockErr := lockEnabledAdmins(ctx, tx); lockErr != nil {
 			return lockErr
+		}
+		var snapshot []models.User
+		if rErr := tx.Where("id = ?", id).Limit(1).Find(&snapshot).Error; rErr != nil {
+			return rErr
+		}
+		if len(snapshot) == 1 {
+			before = &snapshot[0]
 		}
 
 		// Job preferences are viewer-keyed, and dropping them is load-bearing
@@ -274,6 +286,7 @@ func (ctx *MahresourcesContext) DeleteUser(id uint) error {
 	}
 	// Re-warm after the commit so the resolver sees the post-delete state.
 	ctx.refreshRootAdmin()
+	ctx.auditUserDeleted(id, before)
 	return nil
 }
 

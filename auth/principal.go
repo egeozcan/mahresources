@@ -22,17 +22,47 @@ func SystemPrincipal() *Principal {
 	return &Principal{SuperUser: true, Role: models.RoleAdmin}
 }
 
-// FromUser builds a request principal from a stored user account.
+// FromUser builds a principal from a stored user account.
+//
+// The row is not trusted to hold a known role: the write paths validate it, but a
+// restore or a direct SQL edit can store anything the column accepts. A role
+// outside models.ValidRoles is built as a guest with no scope group, which every
+// layer reads as deny-all (RequiresScope with nothing to resolve), never as a
+// reader of everything. The request middleware refuses such an account outright
+// (ValidAccountRole); this covers the other callers (plugin actors, Job command
+// actors, note-app sharers, replayed deletes).
+//
+// A scope group is kept only for the roles that can be group-limited (user,
+// guest). Admins and editors are never confined, so one stored on their row is
+// ignored rather than turned into a confinement.
 func FromUser(u *models.User) *Principal {
 	if u == nil {
 		return nil
 	}
-	return &Principal{
+	p := &Principal{
 		UserID:       u.ID,
 		Username:     u.Username,
 		Role:         u.Role,
 		ScopeGroupID: u.ScopeGroupId,
 	}
+	if !u.Role.IsValid() {
+		p.Role = models.RoleGuest
+		p.ScopeGroupID = nil
+	} else if !u.Role.AllowsScopeGroup() {
+		p.ScopeGroupID = nil
+	}
+	return p
+}
+
+// ValidAccountRole reports whether a stored account holds one of the known
+// roles and no zero scope group, so it may authenticate at all. A zero scope
+// names no group an account can be confined to; every layer reads it as
+// deny-all, and authentication refuses it outright.
+func ValidAccountRole(u *models.User) bool {
+	if u == nil || !u.Role.IsValid() {
+		return false
+	}
+	return u.ScopeGroupId == nil || *u.ScopeGroupId != 0 || !u.Role.AllowsScopeGroup()
 }
 
 // IsAdmin reports whether the principal has unrestricted access.

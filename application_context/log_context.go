@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"mahresources/auth"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
@@ -25,6 +27,58 @@ type Logger struct {
 	ctx *MahresourcesContext
 	// HTTP request context (optional, for capturing request details)
 	request *http.Request
+	// actor overrides the acting account (WithActor), for an event whose
+	// account is not the request's principal: a login.
+	actor *LogActor
+	// noActor attributes entries to nobody (WithoutActor), whatever principal
+	// the request carries: a rejected login authenticated no one.
+	noActor bool
+}
+
+// LogActor is the account a log entry is attributed to.
+type LogActor struct {
+	UserID   uint
+	Username string
+}
+
+// WithActor returns a Logger that attributes its entries to the given account
+// instead of the bound or request principal.
+func (l *Logger) WithActor(userID uint, username string) *Logger {
+	cp := *l
+	cp.actor = &LogActor{UserID: userID, Username: username}
+	cp.noActor = false
+	return &cp
+}
+
+// WithoutActor returns a Logger that attributes its entries to no account even
+// when the request already carries a principal (the public login route is
+// reachable with a stale cookie or token).
+func (l *Logger) WithoutActor() *Logger {
+	cp := *l
+	cp.actor = nil
+	cp.noActor = true
+	return &cp
+}
+
+// logActor is the account an entry is attributed to: an explicit WithActor,
+// else the context's bound principal, else the request's. The system
+// principal, the auth-off super-user and a principal with no account attribute
+// to nobody.
+func (l *Logger) logActor() *LogActor {
+	if l.noActor {
+		return nil
+	}
+	if l.actor != nil {
+		return l.actor
+	}
+	p := l.ctx.principal
+	if p == nil && l.request != nil {
+		p = auth.PrincipalFromContext(l.request.Context())
+	}
+	if p == nil || p.SuperUser || p.UserID == 0 {
+		return nil
+	}
+	return &LogActor{UserID: p.UserID, Username: p.Username}
 }
 
 // Logger returns a Logger instance for the current context.
@@ -83,8 +137,35 @@ func (l *Logger) log(level, action, entityType string, entityID *uint, entityNam
 		entry.IPAddress = l.ctx.ClientIP(l.request)
 	}
 
+	// The entry describes a write that already committed, so the request's
+	// cancellation is dropped: a client that disconnects after the commit must
+	// not cost the write its audit row. No timeout is added: the insert may run
+	// inside a live Postgres transaction (MergeResources' audit row), where a
+	// deadline expiring mid-statement aborts the whole transaction.
+	db := l.ctx.db
+	base := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		base = db.Statement.Context
+	}
+	db = db.WithContext(context.WithoutCancel(base))
+
+	if actor := l.logActor(); actor != nil {
+		id := actor.UserID
+		entry.UserID = &id
+		username := actor.Username
+		if username == "" {
+			// Principals built from an id alone (plugin and background actors)
+			// carry no username; the entry still names the account.
+			var u models.User
+			if db.Select("username").Where("id = ?", id).Limit(1).Find(&u).Error == nil {
+				username = u.Username
+			}
+		}
+		entry.Username = username
+	}
+
 	// Save to database (fire-and-forget, errors logged to stdout)
-	if err := l.ctx.db.Create(&entry).Error; err != nil {
+	if err := db.Create(&entry).Error; err != nil {
 		fmt.Printf("Logger: failed to write log entry: %v\n", err)
 	}
 }
@@ -275,4 +356,15 @@ func rightmostForwardedFor(lines []string) string {
 // Config (bare test contexts) means trust off.
 func (ctx *MahresourcesContext) ClientIP(r *http.Request) string {
 	return ClientIP(r, ctx.Config != nil && ctx.Config.TrustProxyHeaders)
+}
+
+// AuditActor is who made request r, for settings-change audit entries: the
+// client address and the request's account, if it has one.
+func (ctx *MahresourcesContext) AuditActor(r *http.Request) AuditActor {
+	a := AuditActor{IP: ctx.ClientIP(r)}
+	if p := auth.PrincipalFromContext(r.Context()); p != nil && !p.SuperUser && p.UserID != 0 {
+		a.UserID = p.UserID
+		a.Username = p.Username
+	}
+	return a
 }

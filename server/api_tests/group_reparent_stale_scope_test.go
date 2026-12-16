@@ -2,12 +2,10 @@ package api_tests
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"mahresources/models"
 )
@@ -23,50 +21,13 @@ func parkGroupPost(t *testing.T, tc *TestContext, bearer string) func(rest strin
 // parkPost is parkGroupPost for any JSON POST route.
 func parkPost(t *testing.T, tc *TestContext, bearer, path string) func(rest string) *httptest.ResponseRecorder {
 	t.Helper()
-	pr, pw := io.Pipe()
-	req := httptest.NewRequest(http.MethodPost, path, pr)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", bearer)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		tc.Router.ServeHTTP(rec, req)
-	}()
+	return parkPostAs(t, tc, bearer, path, "application/json", "{")
+}
 
-	write := func(chunk string) {
-		t.Helper()
-		wrote := make(chan error, 1)
-		go func() {
-			_, err := pw.Write([]byte(chunk))
-			wrote <- err
-		}()
-		select {
-		case err := <-wrote:
-			if err != nil {
-				t.Fatalf("write parked body: %v", err)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("the handler never read the parked body")
-		}
-	}
-
-	// An unbuffered pipe write returns only once the handler has read it, so
-	// after this the handler has bound its scope and is waiting on the body.
-	write("{")
-
-	return func(rest string) *httptest.ResponseRecorder {
-		t.Helper()
-		write(rest)
-		_ = pw.Close()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			t.Fatal("the parked request never completed")
-		}
-		return rec
-	}
+// parkPostAs parks a POST of contentType after its first bytes.
+func parkPostAs(t *testing.T, tc *TestContext, bearer, path, contentType, first string) func(rest string) *httptest.ResponseRecorder {
+	t.Helper()
+	return parkRequestAs(t, tc, http.MethodPost, bearer, path, contentType, first)
 }
 
 // staleReparentFixture is groups S (root) with A and B under it, a user scoped
@@ -141,11 +102,13 @@ func TestScopedReparent_ParkedRequestCannotUndoAnAdminMove(t *testing.T) {
 	adminPost(t, tc, f.admin, "/v1/group", fmt.Sprintf(`{"ID":%d,"Name":"stale-B","OwnerId":%d}`, f.b.ID, out.ID))
 	rec := send(fmt.Sprintf(`"ID":%d,"Name":"stale-B","OwnerId":%d}`, f.b.ID, f.a.ID))
 
-	// UpdateGroup's refusal reaches the client through HandleFormError, whose
-	// JSON answer is a fixed 400 (the handler's existing mapping for every
-	// UpdateGroup error).
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("parked re-parent: status %d (%s), want 400", rec.Code, rec.Body.String())
+	// The JSON body is read before the handler binds the caller's subtree
+	// (withAccountRecheckAfterBody), so the write is judged against the tree
+	// after the admin's move and B is not found. rescopeTx, which re-derives the
+	// subtree on the write's own transaction, is pinned below the HTTP layer
+	// (application_context/group_reparent_scope_test.go).
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("parked re-parent: status %d (%s), want 404", rec.Code, rec.Body.String())
 	}
 	assertOwner(t, tc, f.b.ID, out.ID, "the parked request undid the admin's move")
 	if code := scopedGetGroupStatus(tc, f.scoped, f.b.ID); code != http.StatusNotFound {
@@ -160,14 +123,15 @@ func TestScopedReparent_ParkedRequestCannotUndoAnAdminMove(t *testing.T) {
 func TestScopedReparent_ParkedRequestCannotOutliveAnAccountChange(t *testing.T) {
 	cases := map[string]struct {
 		change  func(f staleReparentFixture) string
+		parked  int // the parked request, refused once its body has arrived
 		freshGB int // the account's fresh GET of B afterwards
 	}{
 		"scope narrowed": {func(f staleReparentFixture) string {
 			return fmt.Sprintf(`{"id":%d,"role":"user","scopeGroupId":%d}`, f.scopedUserID, f.a.ID)
-		}, http.StatusNotFound},
+		}, http.StatusForbidden, http.StatusNotFound},
 		"account disabled": {func(f staleReparentFixture) string {
 			return fmt.Sprintf(`{"id":%d,"disabled":true}`, f.scopedUserID)
-		}, http.StatusUnauthorized},
+		}, http.StatusUnauthorized, http.StatusUnauthorized},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -178,8 +142,8 @@ func TestScopedReparent_ParkedRequestCannotOutliveAnAccountChange(t *testing.T) 
 			adminPost(t, tc, f.admin, "/v1/user", c.change(f))
 			rec := send(fmt.Sprintf(`"ID":%d,"Name":"stale-B","OwnerId":%d}`, f.b.ID, f.a.ID))
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("parked re-parent: status %d (%s), want 400", rec.Code, rec.Body.String())
+			if rec.Code != c.parked {
+				t.Fatalf("parked re-parent: status %d (%s), want %d", rec.Code, rec.Body.String(), c.parked)
 			}
 			assertOwner(t, tc, f.b.ID, f.s.ID, "the parked request outlived the account change")
 			if code := scopedGetGroupStatus(tc, f.scoped, f.b.ID); code != c.freshGB {
@@ -208,8 +172,10 @@ func TestScopedReparent_ParkedUnscopedRequestCannotOutliveConfinement(t *testing
 			adminPost(t, tc, f.admin, "/v1/user", fmt.Sprintf(`{"id":%d,"role":"user","scopeGroupId":%d}`, u.ID, f.a.ID))
 			rec := send(fmt.Sprintf(`"ID":%d,"Name":"stale-X","OwnerId":%d}`, x.ID, f.a.ID))
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("parked re-parent: status %d (%s), want 400", rec.Code, rec.Body.String())
+			// The account changed between authorization and the body, so the
+			// request is refused once the body has arrived.
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("parked re-parent: status %d (%s), want 403", rec.Code, rec.Body.String())
 			}
 			var got models.Group
 			if err := tc.DB.First(&got, x.ID).Error; err != nil {

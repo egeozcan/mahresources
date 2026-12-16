@@ -115,7 +115,8 @@ func (ctx *MahresourcesContext) Principal() *auth.Principal {
 // principalForcedScope reports the scope that must be forced onto raw-SQL
 // subsystems (MRQL, search) that bypass the GORM callbacks. forced is true when
 // the principal is a group-limited user/guest with a resolvable subtree; deny is
-// true when the principal must be scoped but has no scope group (fail-closed).
+// true when the principal must be scoped but has no scope group, or its scope
+// group id is 0 (fail-closed).
 // Admins, the system principal, and unscoped users return (0, false, false).
 func (ctx *MahresourcesContext) principalForcedScope() (scopeID uint, forced bool, deny bool) {
 	p := ctx.principal
@@ -123,6 +124,13 @@ func (ctx *MahresourcesContext) principalForcedScope() (scopeID uint, forced boo
 		return 0, false, false
 	}
 	if p.IsScoped() {
+		if *p.ScopeGroupID == 0 {
+			// A zero scope is deny-all. applyPrincipalScope never resolves a
+			// subtree from it (a restored database can hold a group with id 0),
+			// and MRQL reads a zero scope as "not confined", so it is denied here
+			// rather than forced.
+			return 0, false, true
+		}
 		return *p.ScopeGroupID, true, false
 	}
 	if p.RequiresScope() {
@@ -229,7 +237,10 @@ func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p 
 	var lookupErr error
 	if mustScope {
 		var allowed []uint
-		if p.IsScoped() {
+		// A zero scope names no group the principal may hold: never resolve a
+		// subtree from it, even when a restored database has a row with id 0.
+		// allowed stays empty, which is deny-all.
+		if p.IsScoped() && *p.ScopeGroupID != 0 {
 			lookup := *base
 			lookup.db = base.db.WithContext(parent)
 			if ids, err := lookup.collectSubtreeGroupIDs(*p.ScopeGroupID); err == nil {
@@ -317,11 +328,12 @@ func (ctx *MahresourcesContext) rescopeTx(tx *gorm.DB) (*gorm.DB, error) {
 	return tx.WithContext(context.WithValue(tx.Statement.Context, scopeCtxKey{}, &scopeFilter{allowed: allowed})), nil
 }
 
-// errAccountChanged refuses a containment write whose account no longer holds
-// the role, scope group or enabled state its request was bound with. It wraps
-// gorm.ErrRecordNotFound: the subtree the write was judged against is gone,
-// which is the answer deny-all would give.
-var errAccountChanged = fmt.Errorf("the account changed during this request: %w", gorm.ErrRecordNotFound)
+// ErrAccountChanged refuses a write whose account no longer holds the role,
+// scope group or enabled state its request was bound with (or no longer
+// exists). It wraps gorm.ErrRecordNotFound: the subtree the write was judged
+// against is gone, which is the answer deny-all would give. The HTTP layer
+// answers it 403.
+var ErrAccountChanged = fmt.Errorf("the account changed during this request: %w", gorm.ErrRecordNotFound)
 
 // accountStillBound re-reads the principal's account on tx and refuses unless
 // it still exists, is enabled, and has the role and scope group the principal
@@ -343,22 +355,35 @@ func (ctx *MahresourcesContext) accountStillBound(tx *gorm.DB) error {
 	if p == nil || p.UserID == 0 || p.SuperUser {
 		return nil
 	}
+	return accountMatches(tx, p.UserID, p.Role, p.ScopeGroupID)
+}
+
+// accountMatches re-reads account userID on db and refuses with
+// ErrAccountChanged unless it still exists, is enabled, and has role and scope
+// (no scope group on both sides counts as the same).
+func accountMatches(db *gorm.DB, userID uint, role models.Role, scope *uint) error {
 	var rows []struct {
 		Role         models.Role
 		ScopeGroupId *uint
 		Disabled     bool
 	}
-	if err := tx.Raw("SELECT role, scope_group_id, disabled FROM users WHERE id = ?", p.UserID).Scan(&rows).Error; err != nil {
+	if err := db.Raw("SELECT role, scope_group_id, disabled FROM users WHERE id = ?", userID).Scan(&rows).Error; err != nil {
 		return err
 	}
 	if len(rows) != 1 {
-		return errAccountChanged
+		return ErrAccountChanged
 	}
 	stored := rows[0]
-	sameScope := (stored.ScopeGroupId == nil) == (p.ScopeGroupID == nil) &&
-		(stored.ScopeGroupId == nil || *stored.ScopeGroupId == *p.ScopeGroupID)
-	if stored.Disabled || stored.Role != p.Role || !sameScope {
-		return errAccountChanged
+	// Compare the scope the account carries as a principal (auth.FromUser keeps
+	// one only for roles that can be group-limited), so an admin or editor row
+	// with a stray scope group is not refused as changed.
+	if !stored.Role.AllowsScopeGroup() {
+		stored.ScopeGroupId = nil
+	}
+	sameScope := (stored.ScopeGroupId == nil) == (scope == nil) &&
+		(stored.ScopeGroupId == nil || *stored.ScopeGroupId == *scope)
+	if stored.Disabled || stored.Role != role || !sameScope {
+		return ErrAccountChanged
 	}
 	return nil
 }

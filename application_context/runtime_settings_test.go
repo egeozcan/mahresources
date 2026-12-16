@@ -420,7 +420,7 @@ func TestRuntimeSettings_DocsOverrides(t *testing.T) {
 // gormAuditor is a test-only Auditor that persists entries to the test DB.
 type gormAuditor struct{ db *gorm.DB }
 
-func (g *gormAuditor) Audit(action, entityType, entityName, message string, _ map[string]any, ipAddress string) {
+func (g *gormAuditor) Audit(action, entityType, entityName, message string, _ map[string]any, actor AuditActor) {
 	g.db.Create(&models.LogEntry{
 		CreatedAt:  time.Now(),
 		Level:      models.LogLevelInfo,
@@ -428,7 +428,7 @@ func (g *gormAuditor) Audit(action, entityType, entityName, message string, _ ma
 		EntityType: entityType,
 		EntityName: entityName,
 		Message:    message,
-		IPAddress:  ipAddress,
+		IPAddress:  actor.IP,
 	})
 }
 

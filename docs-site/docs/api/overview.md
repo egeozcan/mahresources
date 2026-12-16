@@ -213,7 +213,16 @@ go run ./cmd/openapi-gen/validate.go openapi.yaml
 
 If validation succeeds, the command prints "Valid OpenAPI 3.0 spec" and exits with code 0. On failure, it prints the validation error and exits with code 1.
 
-The generated spec works with Swagger UI, Postman, or code generators.
+The generated spec works with Swagger UI, Postman, or code generators. Its server URL is `/` because every path already starts with `/v1/`; point a client at the server's root (for example `http://localhost:8181`).
+
+The spec also describes authentication for servers run with `-auth`:
+
+- `components.securitySchemes` defines `bearerAuth` (`Authorization: Bearer <token>`) and `cookieAuth` (the `mr_session` session cookie). The document-level `security` accepts either one.
+- `POST /v1/auth/login` overrides that with an empty `security` list, since it is how a client gets a credential. It documents 200 (the account), 401, 413, 429, 500 and 503, the last with a `Retry-After` header.
+- `GET /v1/auth/me` returns `AuthMeResponse`, whose `csrfToken` a cookie-authenticated client sends as `X-CSRF-Token` on every state-changing request. Bearer requests need no CSRF token.
+- Every other operation declares the shared `Unauthorized` (401) and `Forbidden` (403) responses unless it documents its own.
+
+With authentication off no credential is needed, and the schemes can be ignored.
 
 :::note
 The generated spec currently focuses on the core documented API surface. Some newer aliases or convenience endpoints may exist in the server before they are added to the generated spec.

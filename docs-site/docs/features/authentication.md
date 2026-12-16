@@ -132,6 +132,20 @@ The session cookie is set `SameSite=Lax`, which by itself blocks cross-site stat
 
 You normally do not need to think about CSRF. It is handled for you. It matters only if you are scripting state-changing requests with a session cookie instead of a Bearer token.
 
+## Audit trail
+
+With `-auth` on, the [activity log](./activity-log.md#who-acted) names the account behind each entry written for an authenticated request, and records sign-ins, refused sign-ins, sign-outs, account and API token administration, plugin administration and runtime setting changes. Filter it by account with `/logs?username=NAME` or [`mr logs list --username`](../cli/logs/list.md).
+
+## Requests that change something
+
+With `-auth` on, a request from a signed-in account that carries a body is checked again once the body has arrived, so a request whose body was delayed cannot act for an account that was disabled, deleted or given another role or group in the meantime. Such a request is answered `401` when its credential no longer signs in, `403` when the account's role or group changed, and `503` with `Retry-After` when the account could not be read (for example a locked database); retry it.
+
+To check the account first, the server reads the whole body before handling the request. Uploads of resources, resource versions, group import archives and captured video frames are streamed instead and checked as they arrive. For every other request:
+
+- A body is held in memory up to 8 MiB, and all bodies held at once use at most 64 MiB of memory. Beyond that a body is written to a temporary file in the operating system's temporary directory (`TMPDIR` on Linux and macOS), which is removed when the request ends.
+- All such temporary files together use at most 1 GiB. A request that would pass that is answered `503` with `Retry-After`.
+- A body larger than its route's limit is answered `413`. A route without its own limit accepts up to 64 MiB; plugin API endpoints accept 1 MiB.
+
 ## Login rate-limiting
 
 To slow down password guessing, you can throttle failed logins:

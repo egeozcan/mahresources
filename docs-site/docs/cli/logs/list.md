@@ -9,9 +9,13 @@ sidebar_label: list
 List log entries across the whole system, optionally filtered. Filter
 flags combine with AND. `--level` accepts `info`, `warning`, or
 `error`; `--action` accepts `create`, `update`, `delete`, `system`,
-`reset`, `plugin`, or `progress`.
+`reset`, `plugin`, `progress`, `login`, `logout`, or `error`.
 `--entity-type` and `--entity-id` scope results to a single entity
-kind or row, while `--message` does a substring match. Date filters
+kind or row, while `--message` does a substring match.
+`--user-id` and `--username` keep the entries an account made (the
+username must match exactly). With authentication off, only sign-in
+and sign-out entries name an account, so these filters match only
+those. Date filters
 (`--created-before`, `--created-after`) expect RFC3339 strings such
 as `2026-04-15T00:00:00Z`.
 
@@ -41,6 +45,12 @@ mr logs list
 mr logs list --action delete --json | jq -r '.logs[] | "\(.entityType) \(.entityId) \(.message)"'
 ```
 
+**What one account did**
+
+```bash
+mr logs list --username alice --json | jq -r '.logs[] | "\(.createdAt) \(.action) \(.entityType) \(.message)"'
+```
+
 **Filter by entity type and a date window**
 
 ```bash
@@ -53,9 +63,11 @@ mr logs list --entity-type group --created-after 2026-01-01T00:00:00Z --json
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--level` | string | `` | Filter by level (info/warning/error) |
-| `--action` | string | `` | Filter by action (create/update/delete/system) |
+| `--action` | string | `` | Filter by action (create/update/delete/reset/system/progress/plugin/login/logout/error) |
 | `--entity-type` | string | `` | Filter by entity type |
 | `--entity-id` | uint | `0` | Filter by entity ID |
+| `--user-id` | uint | `0` | Filter by the acting account's ID |
+| `--username` | string | `` | Filter by the acting account's username (exact match) |
 | `--message` | string | `` | Filter by message |
 | `--created-before` | string | `` | Filter by created before (RFC3339) |
 | `--created-after` | string | `` | Filter by created after (RFC3339) |
@@ -70,7 +82,7 @@ mr logs list --entity-type group --created-after 2026-01-01T00:00:00Z --json
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, requestPath, createdAt (lowercase keys)
+Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, details, requestPath, ipAddress, userId and username (the acting account; omitted when no account acted), createdAt (lowercase keys)
 
 ## Exit Codes
 

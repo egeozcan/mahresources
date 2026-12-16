@@ -2,7 +2,9 @@ package api_handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"mahresources/application_context"
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
@@ -66,7 +68,11 @@ func GetAddTagHandler(ctx contracts.TagsWriter) func(writer http.ResponseWriter,
 		}
 
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			status := http.StatusBadRequest
+			if errors.Is(err, application_context.ErrAccountChanged) {
+				status = http.StatusForbidden
+			}
+			http_utils.HandleError(err, writer, request, status)
 			return
 		}
 
@@ -79,25 +85,26 @@ func GetAddTagHandler(ctx contracts.TagsWriter) func(writer http.ResponseWriter,
 	}
 }
 
+// GetRemoveTagHandler serves POST /v1/tag/delete. It deletes through DeleteTag,
+// like the bulk delete and merge, so the before_tag_delete veto, the activity-log
+// entry, after_tag_delete and the search-cache invalidation all run. The id comes
+// from the form ("id"/"ID") or the URL ("Id"/"id"), and the JSON answer is
+// {"id": N}, matching the other single deletes.
 func GetRemoveTagHandler(ctx contracts.TagDeleter) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.TagDeleter)
 
-		var query query_models.EntityIdQuery
-
-		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
+		id, err := getEntityIDStrict(request)
+		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 			return
 		}
-
-		if query.ID == 0 {
-			http_utils.HandleError(fmt.Errorf("missing or invalid tag ID"), writer, request, http.StatusBadRequest)
+		if id == 0 {
+			http_utils.HandleError(fmt.Errorf("tag id is required"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteTag(query.ID)
-		if err != nil {
+		if err := effectiveCtx.DeleteTag(id); err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
 		}
@@ -107,7 +114,7 @@ func GetRemoveTagHandler(ctx contracts.TagDeleter) func(writer http.ResponseWrit
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)
-		_ = json.NewEncoder(writer).Encode(&models.Tag{ID: query.ID})
+		_ = json.NewEncoder(writer).Encode(map[string]uint{"id": id})
 	}
 }
 

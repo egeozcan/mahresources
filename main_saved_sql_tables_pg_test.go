@@ -29,5 +29,5 @@ func TestSavedSQLTablesClassifyEveryMigratedTablePostgres(t *testing.T) {
 		models.SavedSQLSchema).Scan(&tables).Error; err != nil {
 		t.Fatal(err)
 	}
-	assertEveryTableClassified(t, tables)
+	assertEveryTableClassified(t, tables, false)
 }

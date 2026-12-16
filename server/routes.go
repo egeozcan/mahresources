@@ -694,6 +694,8 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// the JSON API, and failed current-password checks on POST
 	// /v1/account/password (no-op when -login-max-attempts is 0).
 	loginLimiter := newLoginRateLimiter(appContext.LoginRateLimit(), appContext.LoginRateWindow())
+	// Bounds the audit rows refused sign-ins write, whatever the limiter allows.
+	rejectedLogins := newRejectedLoginAudit()
 	// Public (browsers probe it before login) and served as a static file, so an
 	// anonymous request never falls through to the app-shell 404 page.
 	router.Methods(http.MethodGet, http.MethodHead).Path("/favicon.ico").HandlerFunc(
@@ -702,14 +704,14 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 		})
 	router.Methods(http.MethodGet).Path("/login").HandlerFunc(
 		template_handlers.RenderTemplate("login.tpl", template_context_providers.LoginContextProvider(appContext)))
-	router.Methods(http.MethodPost).Path("/login").HandlerFunc(LoginSubmitHandler(appContext, loginLimiter))
+	router.Methods(http.MethodPost).Path("/login").HandlerFunc(LoginSubmitHandler(appContext, loginLimiter, rejectedLogins))
 	// Signing out is a POST with the session's CSRF token. A GET only renders the
 	// form: SameSite=Lax sends the cookie on a cross-site top-level GET, so a GET
 	// that ended the session would let any page sign a person out with a link.
 	router.Methods(http.MethodGet).Path("/logout").HandlerFunc(
 		template_handlers.RenderTemplate("logout.tpl", template_context_providers.LogoutContextProvider(appContext)))
 	router.Methods(http.MethodPost).Path("/logout").HandlerFunc(LogoutHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/auth/login").HandlerFunc(APILoginHandler(appContext, loginLimiter))
+	router.Methods(http.MethodPost).Path("/v1/auth/login").HandlerFunc(APILoginHandler(appContext, loginLimiter, rejectedLogins))
 	router.Methods(http.MethodPost).Path("/v1/auth/logout").HandlerFunc(APILogoutHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/auth/me").HandlerFunc(APIMeHandler(appContext))
 
@@ -921,7 +923,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// is intentionally unscoped, like the rest of the tag routes.
 	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(api_handlers.GetTagsHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag").HandlerFunc(api_handlers.CreateTagHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(tagFactory.DeleteHandler())
+	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(api_handlers.GetRemoveTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Tag](basicTagWriter, "tag"))
 	router.Methods(http.MethodPost).Path("/v1/tag/editDescription").HandlerFunc(api_handlers.GetEditEntityDescriptionHandler[models.Tag](basicTagWriter, "tag"))
 	router.Methods(http.MethodPost).Path("/v1/tag/previewDescription").HandlerFunc(scopedPreviewDescription[models.Tag](appContext, "tag"))
@@ -982,7 +984,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodGet).Path("/v1/queries").HandlerFunc(queryFactory.ListHandler())
 	router.Methods(http.MethodGet).Path("/v1/query").HandlerFunc(queryFactory.GetHandler())
 	router.Methods(http.MethodPost).Path("/v1/query").HandlerFunc(api_handlers.CreateQueryHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/query/delete").HandlerFunc(queryFactory.DeleteHandler())
+	router.Methods(http.MethodPost).Path("/v1/query/delete").HandlerFunc(api_handlers.GetRemoveQueryHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/query/schema").HandlerFunc(scopedAPI(appContext, api_handlers.GetDatabaseSchemaHandler))
 	router.Methods(http.MethodPost).Path("/v1/query/run").HandlerFunc(scopedAPI(appContext, api_handlers.GetRunQueryHandler))
 	router.Methods(http.MethodPost).Path("/v1/query/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Query](basicQueryWriter, "query"))

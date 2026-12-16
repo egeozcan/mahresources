@@ -87,6 +87,15 @@ type RouteInfo struct {
 	// Whether this endpoint supports pagination (adds page parameter)
 	Paginated bool
 
+	// Public marks a route reachable without a credential (the login). Its
+	// operation overrides the document's security with an empty list and gets
+	// no shared 401/403 responses.
+	Public bool
+
+	// ErrorResponseHeaders documents response headers on an error status, such
+	// as Retry-After on a 503.
+	ErrorResponseHeaders map[int]map[string]string
+
 	// LegacyJobCompatibility marks a retained pre-Job-Center route. Generated
 	// operations are deprecated and document the retirement headers returned by
 	// every response.

@@ -67,7 +67,7 @@ func testOpsAccountNarrowedMidRequest(t *testing.T, ctx *MahresourcesContext) {
 	require.NoError(t, ctx.db.Exec("UPDATE users SET scope_group_id = ? WHERE id = ?", other.ID, account.UserID).Error)
 
 	_, _, err = p.storeClaimCluster(r.ID, "b1", "claim")
-	require.ErrorIs(t, err, errAccountChanged)
+	require.ErrorIs(t, err, ErrAccountChanged)
 	require.Equal(t, models.ReductionClusterOpen, rowOf(t, ctx, "claim").State, "nothing was claimed")
 
 	require.Equal(t, staleHidden, p.storeRecordStale(r.ID, "b1", "stale", rowOf(t, ctx, "stale").Fingerprint, staleReasonHashChanged, nil))
@@ -80,17 +80,17 @@ func testOpsAccountNarrowedMidRequest(t *testing.T, ctx *MahresourcesContext) {
 	require.Empty(t, dm.ClaimID)
 
 	_, _, err = p.storeReconcileClaims(r.ID, batchClaimFence(r.ID, "b1"))
-	require.ErrorIs(t, err, errAccountChanged)
+	require.ErrorIs(t, err, ErrAccountChanged)
 	require.Equal(t, models.ReductionClusterApplied, rowOf(t, ctx, "strand").State, "no claim was reconciled")
 
 	require.NoError(t, ctx.db.Exec("UPDATE resource_reductions SET apply_lease_until = 0 WHERE id = ?", r.ID).Error)
 	fresh := loadReductionRow(t, ctx.db, r.ID)
 	_, err = p.storeSettleClaims(fresh, &query_models.ReductionApply{ID: r.ID, Version: fresh.Version, SettleOnly: true})
-	require.ErrorIs(t, err, errAccountChanged)
+	require.ErrorIs(t, err, ErrAccountChanged)
 	require.Equal(t, models.ReductionClusterApplied, rowOf(t, ctx, "strand").State)
 
 	_, err = p.storeClaimApplyBatch(fresh, applyRequest(fresh))
-	require.ErrorIs(t, err, errAccountChanged)
+	require.ErrorIs(t, err, ErrAccountChanged)
 	assertDerivedColumnsConsistent(t, ctx.db, r.ID)
 }
 

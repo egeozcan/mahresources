@@ -68,7 +68,15 @@ type persistedEntry struct {
 // existing Logger (LogFromRequest). The interface keeps RuntimeSettings
 // testable in isolation.
 type Auditor interface {
-	Audit(action, entityType, entityName, message string, details map[string]any, ipAddress string)
+	Audit(action, entityType, entityName, message string, details map[string]any, actor AuditActor)
+}
+
+// AuditActor is who changed a setting: the client address and, with
+// authentication on, the account (UserID 0 when there is none).
+type AuditActor struct {
+	IP       string
+	UserID   uint
+	Username string
 }
 
 // RuntimeSettings holds a DB-backed cache of runtime-editable overrides.
@@ -145,19 +153,35 @@ func (s *RuntimeSettings) Load() error {
 }
 
 // Set saves one override with the same validation and atomicity as a batch.
+// actor is the client address; SetAs also names the account.
 func (s *RuntimeSettings) Set(key, rawValue, reason, actor string) error {
-	return s.Apply(map[string]string{key: rawValue}, nil, reason, actor)
+	return s.SetAs(key, rawValue, reason, AuditActor{IP: actor})
+}
+
+// SetAs is Set attributed to actor.
+func (s *RuntimeSettings) SetAs(key, rawValue, reason string, actor AuditActor) error {
+	return s.ApplyAs(map[string]string{key: rawValue}, nil, reason, actor)
 }
 
 // Reset removes the DB row and cache entry for the key.
 func (s *RuntimeSettings) Reset(key, reason, actor string) error {
-	return s.Apply(nil, []string{key}, reason, actor)
+	return s.ResetAs(key, reason, AuditActor{IP: actor})
 }
 
-// Apply validates the whole mutation before writing, commits its rows in one
+// ResetAs is Reset attributed to actor.
+func (s *RuntimeSettings) ResetAs(key, reason string, actor AuditActor) error {
+	return s.ApplyAs(nil, []string{key}, reason, actor)
+}
+
+// Apply is ApplyAs with only the client address known.
+func (s *RuntimeSettings) Apply(values map[string]string, reset []string, reason, actor string) error {
+	return s.ApplyAs(values, reset, reason, AuditActor{IP: actor})
+}
+
+// ApplyAs validates the whole mutation before writing, commits its rows in one
 // transaction, then publishes them together. Set, Reset and snapshot share the
 // same lock so a reader cannot combine different revisions of a profile.
-func (s *RuntimeSettings) Apply(values map[string]string, reset []string, reason, actor string) error {
+func (s *RuntimeSettings) ApplyAs(values map[string]string, reset []string, reason string, actor AuditActor) error {
 	if len(values)+len(reset) == 0 {
 		return errors.New("no settings to update")
 	}
@@ -775,7 +799,7 @@ func NewContextAuditor(ctx *MahresourcesContext) Auditor {
 
 type contextAuditor struct{ ctx *MahresourcesContext }
 
-func (a *contextAuditor) Audit(action, entityType, entityName, message string, details map[string]any, ipAddress string) {
+func (a *contextAuditor) Audit(action, entityType, entityName, message string, details map[string]any, actor AuditActor) {
 	var detailsJSON types.JSON
 	if details != nil {
 		if b, err := json.Marshal(details); err == nil {
@@ -795,7 +819,12 @@ func (a *contextAuditor) Audit(action, entityType, entityName, message string, d
 		// handler already normalizes via ClientIP but a mistaken caller
 		// passing a raw RemoteAddr (host:port) or IPv6-with-port string must
 		// not break the audit write on Postgres.
-		IPAddress: truncateString(ipAddress, 45),
+		IPAddress: truncateString(actor.IP, 45),
+	}
+	if actor.UserID != 0 {
+		id := actor.UserID
+		entry.UserID = &id
+		entry.Username = actor.Username
 	}
 	// Logging failures never propagate — mirrors the existing Logger behavior.
 	if err := a.ctx.db.Create(&entry).Error; err != nil {

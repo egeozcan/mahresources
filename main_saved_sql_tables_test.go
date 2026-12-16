@@ -15,8 +15,10 @@ import (
 // migration, the durable job core and, on SQLite, the full-text indexes.
 func migrateEverything(t *testing.T, db *gorm.DB, dsn string) {
 	t.Helper()
-	if err := migrateModels(db); err != nil {
-		t.Fatalf("migrateModels: %v", err)
+	// The startup wrapper, so tables it adds (the SQLite sequence journal) are
+	// classified too.
+	if err := migrateModelsPreservingSequences(db); err != nil {
+		t.Fatalf("migrateModelsPreservingSequences: %v", err)
 	}
 	if err := migrateJobCore(db, dsn); err != nil {
 		t.Fatalf("migrateJobCore: %v", err)
@@ -30,7 +32,7 @@ func migrateEverything(t *testing.T, db *gorm.DB, dsn string) {
 
 // assertEveryTableClassified fails for a migrated table the saved-SQL table
 // list does not decide, and for an entry in that list naming no table.
-func assertEveryTableClassified(t *testing.T, tables []string) {
+func assertEveryTableClassified(t *testing.T, tables []string, sqlite bool) {
 	t.Helper()
 	if len(tables) < 20 {
 		t.Fatalf("only %d tables found (%v); the schema was not migrated", len(tables), tables)
@@ -43,7 +45,7 @@ func assertEveryTableClassified(t *testing.T, tables []string) {
 		}
 	}
 	for table := range models.SavedSQLTableClassifications() {
-		if !present[table] {
+		if !present[table] && (sqlite || table != models.SequenceJournalTable) {
 			t.Errorf("savedSQLTables names %s, which the migration does not create", table)
 		}
 	}
@@ -66,5 +68,5 @@ func TestSavedSQLTablesClassifyEveryMigratedTable(t *testing.T) {
 		AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`).Scan(&tables).Error; err != nil {
 		t.Fatal(err)
 	}
-	assertEveryTableClassified(t, tables)
+	assertEveryTableClassified(t, tables, true)
 }

@@ -365,7 +365,11 @@ func TestGetRelationTypeCounts_ScopedPrincipalGetsNoCountsAndNoQuery(t *testing.
 	if err := ctx.db.Create(scope).Error; err != nil {
 		t.Fatal(err)
 	}
-	principal := accountPrincipal(t, ctx, "typecount-scoped", models.RoleEditor, &scope.ID)
+	principal := accountPrincipal(t, ctx, "typecount-scoped", models.RoleUser, &scope.ID)
+	// No stored editor account is ever confined (auth.FromUser drops the scope),
+	// so the account is a confined user, and the principal gets an editor's
+	// capabilities: the scope guard, not the role gate, must be what refuses.
+	principal.Role = models.RoleEditor
 	c := countStatements(t, ctx.db)
 	counts, ok, err := ctx.WithPrincipal(principal).GetRelationTypeCounts([]uint{w.worksAt.ID})
 	if err != nil || ok || len(counts) != 0 {

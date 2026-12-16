@@ -14,6 +14,7 @@ import (
 	"mahresources/server/http_utils"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -148,6 +149,9 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 
 func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -161,6 +165,9 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			ConfirmCommands:     isTruthyFormValue(r.FormValue("confirm_commands")),
 			CommandsFingerprint: strings.TrimSpace(r.FormValue("commands_fingerprint")),
 			GrantsFingerprint:   strings.TrimSpace(r.FormValue("grants_fingerprint")),
+		}
+		if !accountStillValid(w, r) {
+			return
 		}
 		if err := ctx.SetPluginEnabledWithOptions(name, true, opts); err != nil {
 			var confirmation *plugin_system.CommandConfirmationError
@@ -194,6 +201,8 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			return
 		}
 
+		auditPluginChange(ctx, r, name, "Enabled plugin", map[string]any{"enabled": true})
+
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
 		}
@@ -212,6 +221,9 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 // operator makes that call plugin by plugin.
 func GetPluginScopedAccessHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -226,10 +238,18 @@ func GetPluginScopedAccessHandler(ctx PluginAPIContext) func(http.ResponseWriter
 		// it was" would make the box impossible to clear.
 		allowed := isTruthyFormValue(r.FormValue("allowed"))
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.SetPluginScopedAccess(name, allowed); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
 		}
+		message := "Denied group-limited accounts access to plugin"
+		if allowed {
+			message = "Allowed group-limited accounts access to plugin"
+		}
+		auditPluginChange(ctx, r, name, message, map[string]any{"allowScopedPrincipals": allowed})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -442,6 +462,9 @@ func isTruthyFormValue(v string) bool {
 
 func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -451,10 +474,22 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.SetPluginEnabled(name, false); err != nil {
+			// The disable itself can complete while a later step (revoking the
+			// plugin's queued command work) fails. That outcome is carried by the
+			// error, not inferred from the plugin's current state: a refusal (an
+			// enable still in flight, a dependent plugin) changed nothing and is
+			// not audited as a disable.
+			if errors.Is(err, application_context.ErrPluginDisabledCleanupIncomplete) {
+				auditPluginChange(ctx, r, name, "Disabled plugin", map[string]any{"enabled": false, "error": err.Error()})
+			}
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
 		}
+		auditPluginChange(ctx, r, name, "Disabled plugin", map[string]any{"enabled": false})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -468,6 +503,9 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 // GetPluginPurgeDataHandler deletes all KV data for a disabled plugin.
 func GetPluginPurgeDataHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(fmt.Errorf("missing plugin name"), w, r, http.StatusBadRequest)
@@ -480,6 +518,9 @@ func GetPluginPurgeDataHandler(ctx PluginAPIContext) func(http.ResponseWriter, *
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.PluginKVPurge(name); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusInternalServerError)
 			return
@@ -497,6 +538,9 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
 		if name == "" {
+			if !parseRequestForm(w, r) {
+				return
+			}
 			name = strings.TrimSpace(r.FormValue("name"))
 		}
 		if name == "" {
@@ -514,6 +558,9 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		validationErrors, err := ctx.SavePluginSettings(name, values)
 		if err != nil {
 			http_utils.HandleError(err, w, r, http.StatusInternalServerError)
@@ -525,6 +572,13 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 			_ = json.NewEncoder(w).Encode(map[string]any{"errors": validationErrors})
 			return
 		}
+		// Setting values can be secrets, so the entry names the submitted keys only.
+		keys := make([]string, 0, len(values))
+		for k := range values {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		auditPluginChange(ctx, r, name, "Saved plugin settings", map[string]any{"settingKeys": keys})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -922,5 +976,21 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 		if resp.Body != nil {
 			_ = json.NewEncoder(w).Encode(resp.Body)
 		}
+	}
+}
+
+// requestAuditLogger is a context that can write an audit entry attributed to a
+// request: its client address and its account.
+type requestAuditLogger interface {
+	LogFromRequest(r *http.Request) *application_context.Logger
+}
+
+// auditPluginChange records an administrator's change to a plugin. It is
+// written here rather than in the context method so the plugin operation keeps
+// its own database handle, which a request-bound one would cancel when the
+// client goes away.
+func auditPluginChange(ctx any, r *http.Request, name, message string, details map[string]any) {
+	if l, ok := ctx.(requestAuditLogger); ok {
+		l.LogFromRequest(r).Info(models.LogActionUpdate, "plugin", nil, name, message, details)
 	}
 }

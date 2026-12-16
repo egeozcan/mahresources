@@ -44,6 +44,9 @@ func GetSetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 		key := mux.Vars(r)["key"]
 		var req setSettingRequest
 		if err := decodeSettingsRequest(w, r, &req); err != nil || req.Value == nil {
+			if err != nil && writeAccountError(w, r, err) {
+				return
+			}
 			http_utils.HandleError(errors.New("a string setting value is required"), w, r, http.StatusBadRequest)
 			return
 		}
@@ -51,8 +54,10 @@ func GetSetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		actor := ctx.ClientIP(r)
-		if err := ctx.Settings().Set(key, *req.Value, req.Reason, actor); err != nil {
+		if !accountStillValid(w, r) {
+			return
+		}
+		if err := ctx.Settings().SetAs(key, *req.Value, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}
@@ -64,6 +69,9 @@ func GetUpdateSettingsHandler(ctx SettingsContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req updateSettingsRequest
 		if err := decodeSettingsRequest(w, r, &req); err != nil {
+			if writeAccountError(w, r, err) {
+				return
+			}
 			http_utils.HandleError(errors.New("invalid settings request"), w, r, http.StatusBadRequest)
 			return
 		}
@@ -79,7 +87,10 @@ func GetUpdateSettingsHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		if err := ctx.Settings().Apply(values, req.Reset, req.Reason, ctx.ClientIP(r)); err != nil {
+		if !accountStillValid(w, r) {
+			return
+		}
+		if err := ctx.Settings().ApplyAs(values, req.Reset, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}
@@ -104,13 +115,22 @@ func GetResetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key := mux.Vars(r)["key"]
 		var req resetSettingRequest
-		_ = json.NewDecoder(r.Body).Decode(&req) // empty body is fine
+		// An absent body is fine (the reason is optional); a malformed or
+		// interrupted one is not, and must not fall through to the reset.
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			if !writeAccountError(w, r, err) {
+				http_utils.HandleError(errors.New("invalid reset request"), w, r, http.StatusBadRequest)
+			}
+			return
+		}
 		if err := ctx.GuardNoteAppsStrictMode(r.Context(), nil, []string{key}); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		actor := ctx.ClientIP(r)
-		if err := ctx.Settings().Reset(key, req.Reason, actor); err != nil {
+		if !accountStillValid(w, r) {
+			return
+		}
+		if err := ctx.Settings().ResetAs(key, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}

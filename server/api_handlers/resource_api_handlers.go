@@ -210,7 +210,15 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 			limit = maxUploadSize()
 		}
 		if err := tryFillStructValuesFromRequestWithLimit(&remoteCreator, writer, request, limit); err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			// The body streams, so the account may have changed while it arrived.
+			if !writeAccountError(writer, request, err) {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			}
+			return
+		}
+		// The last read may have landed inside the recheck interval; settle the
+		// account once more before anything is stored.
+		if !accountStillValid(writer, request) {
 			return
 		}
 
@@ -277,6 +285,13 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 		}
 
 		if len(uploadErrors) > 0 {
+			// An account change outranks the per-file outcome: the whole request
+			// is refused, not reported as a failed save.
+			for _, err := range uploadErrors {
+				if writeAccountError(writer, request, err) {
+					return
+				}
+			}
 			var details []uploadErrorDetail
 			var messages []string
 			allConflict := true
@@ -1082,7 +1097,14 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 			request.Body = http.MaxBytesReader(writer, request.Body, limit)
 		}
 		if err := request.ParseMultipartForm(32 << 20); err != nil {
-			http_utils.HandleError(fmt.Errorf("failed to parse multipart form: %w", err), writer, request, http.StatusBadRequest)
+			if !writeAccountError(writer, request, err) {
+				http_utils.HandleError(fmt.Errorf("failed to parse multipart form: %w", err), writer, request, http.StatusBadRequest)
+			}
+			return
+		}
+		// The body streamed (streamingRecheckRoutes); re-check the account once
+		// it is all in, before anything is written.
+		if !accountStillValid(writer, request) {
 			return
 		}
 

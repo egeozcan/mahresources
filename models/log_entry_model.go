@@ -19,6 +19,13 @@ type LogEntry struct {
 	RequestPath string     `gorm:"size:500" json:"requestPath,omitempty"`
 	UserAgent   string     `gorm:"size:500" json:"userAgent,omitempty"`
 	IPAddress   string     `gorm:"size:45" json:"ipAddress,omitempty"`
+	// UserID and Username name the account that acted: the request's account, or
+	// the account background work runs as. Both stay empty for the system
+	// principal and with authentication off. The username is copied so the entry
+	// still names the account after it is deleted (which leaves UserID naming no
+	// row).
+	UserID   *uint  `gorm:"index:idx_log_user_id" json:"userId,omitempty"`
+	Username string `gorm:"size:128;index:idx_log_username" json:"username,omitempty"`
 }
 
 // Log levels
@@ -37,4 +44,6 @@ const (
 	LogActionProgress = "progress"
 	LogActionPlugin   = "plugin"
 	LogActionReset    = "reset"
+	LogActionLogin    = "login"
+	LogActionLogout   = "logout"
 )

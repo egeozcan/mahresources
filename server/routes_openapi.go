@@ -328,17 +328,49 @@ var authLoginRequestType = reflect.TypeOf(struct {
 	Password string `json:"password"`
 }{})
 
+// LogoutResponse is the body of POST /v1/auth/logout.
+type LogoutResponse struct {
+	OK bool `json:"ok"`
+}
+
+// AuthMeResponse is the body of GET /v1/auth/me (APIMeHandler).
+type AuthMeResponse struct {
+	AuthEnabled  bool        `json:"authEnabled"`
+	UserID       uint        `json:"userId"`
+	Username     string      `json:"username"`
+	Role         models.Role `json:"role"`
+	ScopeGroupID *uint       `json:"scopeGroupId"`
+	IsAdmin      bool        `json:"isAdmin"`
+	CanWrite     bool        `json:"canWrite"`
+	SuperUser    bool        `json:"superUser"`
+	// CSRFToken is the session's token for cookie-authenticated clients to send
+	// as X-CSRF-Token on state-changing requests; empty for Bearer requests.
+	CSRFToken string `json:"csrfToken"`
+}
+
 func registerAuthRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
 		Method:               http.MethodPost,
 		Path:                 "/v1/auth/login",
 		OperationID:          "login",
 		Summary:              "Authenticate and start a session",
-		Description:          "Exchanges a username/password for a session cookie. Only meaningful when auth is enabled.",
+		Description:          "Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. When -login-max-attempts is set, refused attempts are rate limited per client and per username (429).",
 		Tags:                 []string{"auth"},
+		Public:               true,
 		RequestType:          authLoginRequestType,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
+		ResponseType:         reflect.TypeOf(models.User{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+		ErrorResponses: map[int]string{
+			http.StatusUnauthorized:          "Invalid username or password",
+			http.StatusRequestEntityTooLarge: "Request body too large",
+			http.StatusTooManyRequests:       "Too many login attempts; try again later",
+			http.StatusInternalServerError:   "Login could not be completed",
+			http.StatusServiceUnavailable:    "Login temporarily unavailable; retry after the Retry-After delay",
+		},
+		ErrorResponseHeaders: map[int]map[string]string{
+			http.StatusServiceUnavailable: {"Retry-After": "Seconds to wait before retrying."},
+		},
 	})
 
 	r.Register(openapi.RouteInfo{
@@ -346,8 +378,13 @@ func registerAuthRoutes(r *openapi.Registry) {
 		Path:                 "/v1/auth/logout",
 		OperationID:          "logout",
 		Summary:              "End the current session",
+		Description:          "Revokes the session cookie's session. A cookie-authenticated call must send X-CSRF-Token.",
 		Tags:                 []string{"auth"},
+		ResponseType:         reflect.TypeOf(LogoutResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+		ErrorResponses: map[int]string{
+			http.StatusForbidden: "A cookie-authenticated request without a valid X-CSRF-Token",
+		},
 	})
 
 	r.Register(openapi.RouteInfo{
@@ -355,8 +392,13 @@ func registerAuthRoutes(r *openapi.Registry) {
 		Path:                 "/v1/auth/me",
 		OperationID:          "currentUser",
 		Summary:              "Return the authenticated principal and its capabilities",
+		Description:          "For a cookie session, csrfToken is the token to send as X-CSRF-Token on state-changing requests.",
 		Tags:                 []string{"auth"},
+		ResponseType:         reflect.TypeOf(AuthMeResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+		ErrorResponses: map[int]string{
+			http.StatusUnauthorized: "Not authenticated",
+		},
 	})
 }
 
@@ -3019,7 +3061,7 @@ func registerLogRoutes(r *openapi.Registry) {
 		Description:          "Get all log entries, paginated, with optional filters.",
 		Tags:                 []string{"logs"},
 		QueryType:            logQueryType,
-		ResponseType:         reflect.SliceOf(logEntryType),
+		ResponseType:         reflect.TypeOf(api_handlers.LogEntriesResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		Paginated:            true,
 	})
@@ -3043,7 +3085,7 @@ func registerLogRoutes(r *openapi.Registry) {
 		Summary:              "Get history of a specific entity",
 		Description:          "Get all log entries for a specific entity type and ID.",
 		Tags:                 []string{"logs"},
-		ResponseType:         reflect.SliceOf(logEntryType),
+		ResponseType:         reflect.TypeOf(api_handlers.LogEntriesResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		Paginated:            true,
 		ExtraQueryParams: []openapi.QueryParam{

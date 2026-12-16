@@ -350,15 +350,18 @@ func GetRemoveQueryHandler(ctx contracts.QueryDeleter) func(writer http.Response
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.QueryDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(errors.New("query id is needed"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteQuery(id)
-		if err != nil {
+		if err := effectiveCtx.DeleteQuery(id); err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
 		}

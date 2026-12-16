@@ -320,7 +320,7 @@ func (a *reductionComputeAdapter) start(ctx context.Context, execution jobs.Exec
 		return nil, errReductionStartCancelled
 	}
 	if err := a.ctx.accountStillBound(a.ctx.db); err != nil {
-		if errors.Is(err, errAccountChanged) {
+		if errors.Is(err, ErrAccountChanged) {
 			return nil, &reductionStartRefusal{reason: "account-changed"}
 		}
 		return nil, err

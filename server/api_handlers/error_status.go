@@ -43,7 +43,8 @@ func statusCodeForError(err error, fallback int) int {
 	if errors.Is(err, application_context.ErrRoleCapability) ||
 		errors.Is(err, application_context.ErrGlobalCascadeScoped) ||
 		errors.Is(err, application_context.ErrSavedSQLScoped) ||
-		errors.Is(err, application_context.ErrPrivateStoragePath) {
+		errors.Is(err, application_context.ErrPrivateStoragePath) ||
+		errors.Is(err, application_context.ErrAccountChanged) {
 		return http.StatusForbidden
 	}
 

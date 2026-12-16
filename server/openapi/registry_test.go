@@ -44,8 +44,9 @@ func TestNewRegistry(t *testing.T) {
 	if r.Version != "1.0" {
 		t.Errorf("expected version '1.0', got %s", r.Version)
 	}
-	if r.ServerURL != "/v1" {
-		t.Errorf("expected serverURL '/v1', got %s", r.ServerURL)
+	// Path keys carry /v1 themselves, so the server URL is the root (#132).
+	if r.ServerURL != "/" {
+		t.Errorf("expected serverURL '/', got %s", r.ServerURL)
 	}
 }
 

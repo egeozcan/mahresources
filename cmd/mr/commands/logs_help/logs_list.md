@@ -1,5 +1,5 @@
 ---
-outputShape: Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, requestPath, createdAt (lowercase keys)
+outputShape: Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, details, requestPath, ipAddress, userId and username (the acting account; omitted when no account acted), createdAt (lowercase keys)
 exitCodes: 0 on success; 1 on any error
 relatedCmds: log get, log entity, admin
 ---
@@ -9,9 +9,13 @@ relatedCmds: log get, log entity, admin
 List log entries across the whole system, optionally filtered. Filter
 flags combine with AND. `--level` accepts `info`, `warning`, or
 `error`; `--action` accepts `create`, `update`, `delete`, `system`,
-`reset`, `plugin`, or `progress`.
+`reset`, `plugin`, `progress`, `login`, `logout`, or `error`.
 `--entity-type` and `--entity-id` scope results to a single entity
-kind or row, while `--message` does a substring match. Date filters
+kind or row, while `--message` does a substring match.
+`--user-id` and `--username` keep the entries an account made (the
+username must match exactly). With authentication off, only sign-in
+and sign-out entries name an account, so these filters match only
+those. Date filters
 (`--created-before`, `--created-after`) expect RFC3339 strings such
 as `2026-04-15T00:00:00Z`.
 
@@ -28,6 +32,9 @@ filters.
 
   # Filter to deletions only, JSON + jq
   mr logs list --action delete --json | jq -r '.logs[] | "\(.entityType) \(.entityId) \(.message)"'
+
+  # What one account did, newest first
+  mr logs list --username alice --json | jq -r '.logs[] | "\(.createdAt) \(.action) \(.entityType) \(.message)"'
 
   # Filter by entity type and a date window
   mr logs list --entity-type group --created-after 2026-01-01T00:00:00Z --json

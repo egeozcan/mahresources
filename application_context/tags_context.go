@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
@@ -240,8 +241,14 @@ func (ctx *MahresourcesContext) deleteTagInTransaction(tagID uint) (tagDeleteEff
 	if err := ctx.db.First(&tag, tagID).Error; err != nil {
 		return tagDeleteEffect{}, err
 	}
-	if err := ctx.db.Select(clause.Associations).Delete(&tag).Error; err != nil {
-		return tagDeleteEffect{}, err
+	res := ctx.db.Select(clause.Associations).Delete(&tag)
+	if res.Error != nil {
+		return tagDeleteEffect{}, res.Error
+	}
+	// A concurrent delete that won between the read and this delete leaves
+	// nothing to delete: report not found, so its effects are not emitted twice.
+	if res.RowsAffected == 0 {
+		return tagDeleteEffect{}, gorm.ErrRecordNotFound
 	}
 	return tagDeleteEffect{ID: tagID, Name: tag.Name}, nil
 }

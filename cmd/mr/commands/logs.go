@@ -29,6 +29,9 @@ type logEntryResponse struct {
 	Message     string          `json:"message"`
 	Details     json.RawMessage `json:"details"`
 	RequestPath string          `json:"requestPath"`
+	IPAddress   string          `json:"ipAddress"`
+	UserID      *uint           `json:"userId"`
+	Username    string          `json:"username"`
 	CreatedAt   time.Time       `json:"createdAt"`
 }
 
@@ -83,6 +86,10 @@ func newLogGetCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			if entry.EntityID != nil {
 				entityID = strconv.FormatUint(uint64(*entry.EntityID), 10)
 			}
+			userID := ""
+			if entry.UserID != nil {
+				userID = strconv.FormatUint(uint64(*entry.UserID), 10)
+			}
 
 			output.PrintSingle(*opts, []output.KeyValue{
 				{Key: "ID", Value: strconv.FormatUint(uint64(entry.ID), 10)},
@@ -94,6 +101,9 @@ func newLogGetCmd(c *client.Client, opts *output.Options) *cobra.Command {
 				{Key: "Message", Value: entry.Message},
 				{Key: "Details", Value: string(entry.Details)},
 				{Key: "RequestPath", Value: entry.RequestPath},
+				{Key: "IPAddress", Value: entry.IPAddress},
+				{Key: "UserID", Value: userID},
+				{Key: "Username", Value: entry.Username},
 				{Key: "Created", Value: entry.CreatedAt.Format(time.RFC3339)},
 			}, raw)
 			return nil
@@ -158,8 +168,8 @@ func NewLogsCmd(c *client.Client, opts *output.Options, page *int) *cobra.Comman
 
 func newLogsListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Command {
 	help := helptext.Load(logsHelpFS, "logs_help/logs_list.md")
-	var level, action, entityType, message, createdBefore, createdAfter string
-	var entityID uint
+	var level, action, entityType, message, createdBefore, createdAfter, username string
+	var entityID, userID uint
 
 	cmd := &cobra.Command{
 		Use:         "list",
@@ -181,6 +191,12 @@ func newLogsListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Co
 			}
 			if cmd.Flags().Changed("entity-id") {
 				q.Set("entityId", strconv.FormatUint(uint64(entityID), 10))
+			}
+			if cmd.Flags().Changed("user-id") {
+				q.Set("userId", strconv.FormatUint(uint64(userID), 10))
+			}
+			if username != "" {
+				q.Set("username", username)
 			}
 			if message != "" {
 				q.Set("message", message)
@@ -208,9 +224,11 @@ func newLogsListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Co
 	}
 
 	cmd.Flags().StringVar(&level, "level", "", "Filter by level (info/warning/error)")
-	cmd.Flags().StringVar(&action, "action", "", "Filter by action (create/update/delete/system)")
+	cmd.Flags().StringVar(&action, "action", "", "Filter by action (create/update/delete/reset/system/progress/plugin/login/logout/error)")
 	cmd.Flags().StringVar(&entityType, "entity-type", "", "Filter by entity type")
 	cmd.Flags().UintVar(&entityID, "entity-id", 0, "Filter by entity ID")
+	cmd.Flags().UintVar(&userID, "user-id", 0, "Filter by the acting account's ID")
+	cmd.Flags().StringVar(&username, "username", "", "Filter by the acting account's username (exact match)")
 	cmd.Flags().StringVar(&message, "message", "", "Filter by message")
 	cmd.Flags().StringVar(&createdBefore, "created-before", "", "Filter by created before (RFC3339)")
 	cmd.Flags().StringVar(&createdAfter, "created-after", "", "Filter by created after (RFC3339)")
@@ -219,7 +237,7 @@ func newLogsListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Co
 }
 
 func printLogEntries(opts output.Options, entries []logEntryResponse, raw json.RawMessage) {
-	columns := []string{"ID", "LEVEL", "ACTION", "ENTITY_TYPE", "ENTITY_ID", "MESSAGE", "CREATED"}
+	columns := []string{"ID", "LEVEL", "ACTION", "ENTITY_TYPE", "ENTITY_ID", "USER", "MESSAGE", "CREATED"}
 	var rows [][]string
 	for _, e := range entries {
 		eid := ""
@@ -232,6 +250,7 @@ func printLogEntries(opts output.Options, entries []logEntryResponse, raw json.R
 			e.Action,
 			e.EntityType,
 			eid,
+			e.Username,
 			output.Truncate(e.Message, 50),
 			e.CreatedAt.Format(time.RFC3339),
 		})

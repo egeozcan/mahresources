@@ -257,7 +257,7 @@ func (ctx *MahresourcesContext) storeDemote(reductionID uint, batch, key, claimI
 			}
 			hidden := false
 			if err := ctx.accountStillBound(tx); err != nil {
-				if !errors.Is(err, errAccountChanged) {
+				if !errors.Is(err, ErrAccountChanged) {
 					return err
 				}
 				hidden = true
@@ -498,7 +498,7 @@ func (ctx *MahresourcesContext) storeRecordStale(reductionID uint, batch, key, f
 		return outcome
 	case errors.Is(err, ErrReductionLeaseLost), errors.Is(err, ErrReductionNotFound):
 		return staleSuperseded
-	case errors.Is(err, errAccountChanged):
+	case errors.Is(err, ErrAccountChanged):
 		// The caller no longer holds the visibility this was judged under.
 		return staleHidden
 	}
