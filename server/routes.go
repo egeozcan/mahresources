@@ -905,9 +905,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/series/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Series](basicSeriesWriter, "series"))
 	router.Methods(http.MethodPost).Path("/v1/resource/removeSeries").HandlerFunc(api_handlers.GetRemoveResourceFromSeriesHandler(appContext))
 
-	// Tag routes using factory
-	tagReader, tagWriter := appContext.TagCRUD()
-	tagFactory := api_handlers.NewCRUDHandlerFactory("tag", "tags", tagReader, tagWriter)
+	// Tag routes
 	// Tags are global labels, but the most_used_<entity> ordering counts rows, so
 	// both reads run on a principal-bound context and a group-limited caller's
 	// order counts only what it can see. They confine through the scope root
