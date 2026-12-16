@@ -348,8 +348,7 @@ func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cac
 	}
 	// inside memoises each walked node: true below or at the scope root.
 	inside := map[uint]bool{scopeRoot: true}
-	var resolve func(id uint) bool
-	resolve = func(id uint) bool {
+	resolve := func(id uint) bool {
 		var path []uint
 		onPath := map[uint]bool{}
 		cur := id
