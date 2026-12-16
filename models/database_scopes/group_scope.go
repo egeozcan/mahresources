@@ -137,6 +137,10 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 			dbQuery = dbQuery.Where("groups.category_id = (?)", relationSubquery)
 		}
 
+		if query.ExactName != "" {
+			dbQuery = dbQuery.Where("LOWER(groups.name) = LOWER(?)", query.ExactName)
+		}
+
 		if query.Name != "" {
 			var operator = likeOperator
 			name, likeEsc := LikePattern(query.Name)

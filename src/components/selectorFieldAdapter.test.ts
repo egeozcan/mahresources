@@ -745,8 +745,8 @@ describe('selector rendering adapter and registry integration', () => {
 
         await expect(handle.resolveExactLabels(['beta', 'gamma'], { silent: true }))
             .resolves.toBe(true);
-        expect(fetchMock).toHaveBeenNthCalledWith(1, '/v1/tags?Name=beta');
-        expect(fetchMock).toHaveBeenNthCalledWith(2, '/v1/tags?Name=gamma');
+        expect(fetchMock).toHaveBeenNthCalledWith(1, '/v1/tags?ExactName=beta');
+        expect(fetchMock).toHaveBeenNthCalledWith(2, '/v1/tags?ExactName=gamma');
         expect(selector.selectedResults).toEqual([
             { ID: 2, Name: 'Beta' },
             { ID: 3, Name: 'GAMMA' },

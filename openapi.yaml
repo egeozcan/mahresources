@@ -709,6 +709,8 @@ components:
                     type: string
                 Description:
                     type: string
+                ExactName:
+                    type: string
                 Groups:
                     items:
                         type: integer
@@ -1930,6 +1932,8 @@ components:
                     type: string
                 EndDateBefore:
                     type: string
+                ExactName:
+                    type: string
                 Groups:
                     items:
                         type: integer
@@ -2918,6 +2922,8 @@ components:
                     type: string
                 Description:
                     type: string
+                ExactName:
+                    type: string
                 Groups:
                     items:
                         type: integer
@@ -3365,6 +3371,8 @@ components:
                 CreatedBefore:
                     type: string
                 Description:
+                    type: string
+                ExactName:
                     type: string
                 Name:
                     type: string
@@ -6776,6 +6784,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
                   name: SearchParentsForName
                   schema:
                     type: boolean
@@ -7107,6 +7119,10 @@ paths:
             parameters:
                 - in: query
                   name: Name
+                  schema:
+                    type: string
+                - in: query
+                  name: ExactName
                   schema:
                     type: string
                 - in: query
@@ -11348,6 +11364,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
                   name: Description
                   schema:
                     type: string
@@ -11596,6 +11616,10 @@ paths:
             parameters:
                 - in: query
                   name: Name
+                  schema:
+                    type: string
+                - in: query
+                  name: ExactName
                   schema:
                     type: string
                 - in: query
@@ -14562,6 +14586,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
                   name: Description
                   schema:
                     type: string
@@ -14993,6 +15021,10 @@ paths:
             parameters:
                 - in: query
                   name: Name
+                  schema:
+                    type: string
+                - in: query
+                  name: ExactName
                   schema:
                     type: string
                 - in: query
@@ -15621,6 +15653,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
                   name: Description
                   schema:
                     type: string
@@ -15711,6 +15747,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
                   name: Description
                   schema:
                     type: string
@@ -15757,6 +15797,10 @@ paths:
             parameters:
                 - in: query
                   name: Name
+                  schema:
+                    type: string
+                - in: query
+                  name: ExactName
                   schema:
                     type: string
                 - in: query

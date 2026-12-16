@@ -20,6 +20,7 @@ GET /v1/groups
 |-----------|------|-------------|
 | `page` | integer | Page number (default: 1) |
 | `Name` | string | Filter by name (partial match) |
+| `ExactName` | string | Filter by whole name, case-insensitively |
 | `Description` | string | Filter by description (partial match) |
 | `Tags` | integer[] | Filter by tag IDs |
 | `Groups` | integer[] | Filter by related Groups or parent (checks both `group_related_groups` and `owner_id`). Multiple values are combined with AND: only groups linked to (or owned by) every listed group are returned |
