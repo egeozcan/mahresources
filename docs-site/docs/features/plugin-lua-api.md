@@ -1397,12 +1397,13 @@ local job_id = mah.start_job("Import data", function(jid)
 end)
 ```
 
-The job appears in the job system and is tracked via SSE events. Three limits apply:
+The job appears in the job system and is tracked via SSE events. These limits apply:
 
 - The callback runs under a 5 minute deadline, after which it is stopped and its job fails with the class `timeout`. The same bound applies to a `mah.schedule` run. If the plugin is disabled or the server shuts down while the callback runs, it is stopped at its next step and its job ends `interrupted`; see [When the server stops](./plugin-actions.md#when-the-server-stops).
 - A job that has not started can be cancelled from the Jobs panel or the Job Center, and its callback then never runs. A running `mah.start_job` job cannot be cancelled.
 - The job waits `queued` until its turn comes: in each server process a plugin runs one of its async actions, `mah.start_job` jobs and schedule runs at a time, its actions and jobs start in the order they were submitted, and the job also needs one of the process's 3 plugin job slots and room in the deployment's job budget (`-max-job-concurrency`). A job whose plugin is disabled before its turn comes never runs, and ends as cancelled. A job started from inside an action or another job of the same plugin therefore starts after that handler returns. A full budget never makes the call raise: it returns the job id at once, and the callback runs when a slot frees.
 - The call raises `plugin has been disabled` instead of returning a job id when the plugin was disabled between the call and the registration.
+- The job is recorded for the acting account, so it needs a role that may write. Called while a guest is viewing a page, shortcode or slot, or from a callback whose account was since deleted or disabled, the call raises `could not start the job: ...` and records nothing. With authentication off, and from `init`, there is no such check.
 
 ## mah.schedule -- Recurring Work
 

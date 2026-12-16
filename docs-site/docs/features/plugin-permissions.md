@@ -254,7 +254,10 @@ Two consequences worth knowing:
   it is deliberate: an action is the most direct way to make a plugin's Lua run.
   A **guest** is refused whatever this setting says, because running an action is
   a write and a guest is read-only. Opening a plugin to guests gives them its
-  pages, shortcodes and slots, never its actions.
+  pages, shortcodes and slots, never its actions. The same holds for background
+  work those surfaces start: `mah.start_job` called while a guest (or a deleted or
+  disabled account) is acting raises `could not start the job: ...` and records
+  no Job.
   The buttons follow the same rule, so an action that would be refused is not
   drawn: the detail sidebar, the card menu and the bulk bar each list only the
   actions that account could run, and `GET /v1/plugin/actions` answers the same
