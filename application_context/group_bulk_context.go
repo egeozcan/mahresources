@@ -133,9 +133,10 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// IN () matches nothing). subtreeIDs are group IDs; notes/resources are
 		// confined via their owner_id (the same column the read scope uses).
 		subtreeIDs, scopedMerge, _ := altCtx.subtreeScopeIDs()
-		// inSubtree confines col to subtreeIDs with one bound argument, however
-		// large the subtree (#112).
-		inSubtree := func(col string) (string, any) { return idSetCondition(altCtx.db, col, subtreeIDs) }
+		// inSubtree confines col to subtreeIDs: inline (one parameter per id)
+		// while a statement using it twice stays within the inline budget, one
+		// JSON parameter past that, so a subtree of any size fits (#112).
+		inSubtree := func(col string) (string, any) { return idSetCondition(altCtx.db, col, subtreeIDs, 2) }
 
 		// Batch SQL transfers — tags (tags are global, never owner-scoped)
 		if err := altCtx.db.Exec("INSERT INTO group_tags (group_id, tag_id) SELECT ?, tag_id FROM group_tags WHERE group_id IN ? ON CONFLICT DO NOTHING", winnerId, loserIds).Error; err != nil {

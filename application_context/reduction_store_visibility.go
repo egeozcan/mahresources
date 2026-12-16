@@ -57,7 +57,7 @@ const subtreeIDs = "(SELECT id FROM scope_tree)"
 // unconfined one, never for one with no scope Group, and for a confined one when it
 // is in the subtree. The subtree is the one-bind CTE, which reads the live tree;
 // the scoped GORM read would instead test the request's materialised allow-list
-// (inline binds up to maxInlinedScopeIDs, one JSON parameter past that).
+// (inline binds up to maxInlinedScopeIDs, one JSON parameter past it).
 func (s *reductionStore) groupInScope(id uint) (bool, error) {
 	switch s.scope.mode {
 	case scopeDeny:

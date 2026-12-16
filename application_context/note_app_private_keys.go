@@ -191,15 +191,10 @@ func (ctx *MahresourcesContext) noteAppCollectionPrivateKeys(grantIDs []uint) (m
 func (ctx *MahresourcesContext) noteAppScopedEntryPrivateKeys(scopeGroupID uint, everything bool) (map[string]bool, error) {
 	q := ctx.unscopedDB().Model(&models.AppEntry{}).Joins("JOIN notes ON notes.id = app_entries.note_id")
 	if !everything {
-		ids, err := ctx.collectSubtreeGroupIDs(scopeGroupID)
-		if err != nil {
-			return nil, err
-		}
-		if len(ids) == 0 {
-			return map[string]bool{}, nil
-		}
-		cond, arg := idSetCondition(q, "notes.owner_id", ids)
-		q = q.Where(cond, arg)
+		// The same uncapped subtree CTE the visitor's MRQL query confines
+		// with: a materialised list stops at collectSubtreeGroupIDs' cap, and
+		// a private entry past it would go unchecked while the query reads it.
+		q = q.Where("notes.owner_id IN ("+mrql.SubtreeCTE+")", scopeGroupID)
 	}
 	var grantIDs []uint
 	if err := q.Distinct().Pluck("app_entries.grant_id", &grantIDs).Error; err != nil {

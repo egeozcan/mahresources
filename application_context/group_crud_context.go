@@ -511,7 +511,7 @@ func (ctx *MahresourcesContext) GetGroup(id uint) (*models.Group, error) {
 			case deny:
 				return tx.Where("1 = 0")
 			case scoped:
-				cond, arg := idSetCondition(tx, farCol, ids)
+				cond, arg := idSetCondition(tx, farCol, ids, 1)
 				return tx.Where(cond, arg)
 			default:
 				return tx

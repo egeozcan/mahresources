@@ -57,8 +57,8 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	var ownerArg, groupArg any
 	if scoped {
 		var ownerCond, groupCond string
-		ownerCond, ownerArg = idSetCondition(ctx.db, "owner_id", scopeIDs)
-		groupCond, groupArg = idSetCondition(ctx.db, "id", scopeIDs)
+		ownerCond, ownerArg = idSetCondition(ctx.db, "owner_id", scopeIDs, 6)
+		groupCond, groupArg = idSetCondition(ctx.db, "id", scopeIDs, 6)
 		resWhere, resAnd = "WHERE "+ownerCond, "AND "+ownerCond
 		noteWhere, noteAnd = "WHERE "+ownerCond, "AND "+ownerCond
 		grpWhere, grpAnd = "WHERE "+groupCond, "AND "+groupCond

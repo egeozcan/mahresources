@@ -322,7 +322,7 @@ func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cac
 		RootCategoryName   string `gorm:"column:root_category_name"`
 	}
 	db := ctx.db.WithContext(reqCtx)
-	inIDs, idsArg := idSetCondition(db, "g.id", ids)
+	inIDs, idsArg := idSetCondition(db, "g.id", ids, 1)
 	var rows []scopedRow
 	err := db.Raw(`WITH RECURSIVE scope_up(start_id, id, owner_id) AS (
 			SELECT g.id, g.id, g.owner_id FROM groups g WHERE `+inIDs+`

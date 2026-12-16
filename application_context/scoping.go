@@ -44,10 +44,6 @@ type scopeFilter struct {
 	membership      map[uint]struct{}
 	allowedJSONOnce sync.Once
 	allowedJSON     string
-
-	// broadMu guards broad, the per-table answer of probeBroadOwnerSet.
-	broadMu sync.Mutex
-	broad   map[string]bool
 }
 
 func (sf *scopeFilter) containsGroup(id uint) bool {
@@ -639,78 +635,55 @@ func scopeReadCallback(db *gorm.DB) {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	qualified := fmt.Sprintf("%s.%s", db.Statement.Quote(table), col)
-	cond, arg := sf.condition(db, qualified)
-	if col == "owner_id" && sf.probeBroadOwnerSet(db, table) {
-		// See probeBroadOwnerSet: the unary plus keeps SQLite from driving
-		// the statement through the owner index.
-		cond = "+" + cond
-	}
+	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col))
 	db.Where(cond, arg)
 }
 
-// broadOwnerProbeRows is how many visible rows make an owner set broad.
-const broadOwnerProbeRows = 2000
+// Inline id budgets: how many ids one statement may bind as one parameter each,
+// across every use of the set in that statement. They leave half of SQLite's
+// 32766 and Postgres's 65535 parameter ceilings to the statement's other
+// parameters. Up to the budget the set stays inline, so the engines keep the
+// plans they choose for an id list they can count (a JSON list hides its size
+// from SQLite's planner, which then drives a broad page through the owner index
+// and sorts every visible row). Past it the set is bound as a single JSON array
+// parameter, so a subtree of any size costs one bind instead of failing (#112).
+const (
+	sqliteInlineIDBudget   = 16000
+	postgresInlineIDBudget = 32000
+)
 
-// probeBroadOwnerSet reports whether a JSON-bound allow-list reaches many rows
-// of table, on SQLite only. SQLite cannot estimate how many ids a json_each
-// list holds, so it drives every such statement through the owner index and,
-// for a page ordered by another column, sorts every visible row: with a subtree
-// owning most of the library that cost hundreds of milliseconds where the
-// inline list it replaces (#112) scanned the sort index and stopped after a
-// page. An inline list lets SQLite choose by the list's size; this restores
-// that choice with one bounded count per table and request (at most
-// broadOwnerProbeRows index entries). A broad set is then filtered rather than
-// used to drive, and a sparse one keeps the owner-index plan.
-func (sf *scopeFilter) probeBroadOwnerSet(db *gorm.DB, table string) bool {
-	if len(sf.allowed) <= maxInlinedScopeIDs || db.Dialector.Name() != "sqlite" {
-		return false
+// maxInlinedScopeIDs is how many ids a statement that binds the set uses times
+// may bind inline on db's engine.
+func maxInlinedScopeIDs(db *gorm.DB, uses int) int {
+	if uses < 1 {
+		uses = 1
 	}
-	sf.broadMu.Lock()
-	defer sf.broadMu.Unlock()
-	if broad, ok := sf.broad[table]; ok {
-		return broad
+	budget := sqliteInlineIDBudget
+	if db.Dialector.Name() == "postgres" {
+		budget = postgresInlineIDBudget
 	}
-	var n int64
-	quoted := db.Statement.Quote(table)
-	err := db.Session(&gorm.Session{NewDB: true}).Raw(
-		"SELECT COUNT(*) FROM (SELECT 1 FROM "+quoted+" WHERE "+quoted+".owner_id IN ("+scopeIDsSubquery(db)+") LIMIT ?)",
-		sf.relationScopeJSON(), broadOwnerProbeRows).Row().Scan(&n)
-	if err != nil {
-		// No answer is not an answer to keep: the statement still runs, on
-		// the owner-index plan, and the next one probes again.
-		return false
-	}
-	if sf.broad == nil {
-		sf.broad = map[string]bool{}
-	}
-	sf.broad[table] = n >= broadOwnerProbeRows
-	return sf.broad[table]
+	return budget / uses
 }
 
-// maxInlinedScopeIDs bounds how many group ids a scoped statement binds as one
-// parameter each. Past it the set is bound as a single JSON array parameter, so
-// a subtree of any size costs one bind instead of running into SQLite's 32766
-// or Postgres's 65535 parameter ceiling (#112). Small sets stay inline to keep
-// the plans the engines already choose for them.
-const maxInlinedScopeIDs = 1000
-
 // idSetCondition returns "col IN ..." confining col to ids, and the single
-// argument it binds. An empty ids matches nothing; callers that mean deny-all
-// usually say "1 = 0" before reaching here.
-func idSetCondition(db *gorm.DB, col string, ids []uint) (string, any) {
-	if len(ids) <= maxInlinedScopeIDs {
+// argument it binds. uses is how many times the statement binds the same set
+// (each call's result counts once): the inline/JSON choice divides the budget
+// by it. An empty ids matches nothing; callers that mean deny-all usually say
+// "1 = 0" before reaching here.
+func idSetCondition(db *gorm.DB, col string, ids []uint, uses int) (string, any) {
+	if len(ids) <= maxInlinedScopeIDs(db, uses) {
 		return col + " IN ?", ids
 	}
 	encoded, _ := json.Marshal(ids) // []uint always encodes
 	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
 }
 
-// condition is idSetCondition over the allow-list snapshot, reusing its JSON
-// encoding across the statements of one request.
+// condition is idSetCondition over the allow-list snapshot for a statement
+// that binds it once, reusing its JSON encoding across the statements of one
+// request.
 func (sf *scopeFilter) condition(db *gorm.DB, col string) (string, any) {
-	if len(sf.allowed) <= maxInlinedScopeIDs {
-		return idSetCondition(db, col, sf.allowed)
+	if len(sf.allowed) <= maxInlinedScopeIDs(db, 1) {
+		return col + " IN ?", sf.allowed
 	}
 	return col + " IN (" + scopeIDsSubquery(db) + ")", sf.relationScopeJSON()
 }
@@ -813,7 +786,7 @@ func scopeCreateCallback(db *gorm.DB) {
 //
 // One indexed lookup per referenced row, deliberately not batched into a single
 // IN query over the whole append: the scope callback already binds up to
-// maxInlinedScopeIDs ids on this read, so batching would add the append's length
+// maxInlinedScopeIDs(db, 1) ids on this read, so batching would add the append's length
 // to that, and a large append is exactly where SQLite's SQLITE_MAX_VARIABLE_NUMBER
 // and Postgres's 65535-parameter ceiling bite. The lookups are local to the caller's
 // open transaction and bounded by the association list the caller submitted.

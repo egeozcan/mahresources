@@ -88,7 +88,7 @@ func scopeIDsSubquery(db *gorm.DB) string {
 // db is the unscoped handle, so the scope callback does not also bind the
 // allow-list here. The far end is confined here against the snapshot bound as
 // one JSON parameter at any subtree size (the callback itself binds it inline
-// up to maxInlinedScopeIDs ids), before LIMIT, so hidden rows never displace
+// up to maxInlinedScopeIDs(db, 1) ids), before LIMIT, so hidden rows never displace
 // visible ones. A carrier confined by owner (a resource or note) is checked in
 // the same statement; a group carrier was checked against the snapshot before
 // any statement ran.
