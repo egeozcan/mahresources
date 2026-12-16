@@ -33,7 +33,38 @@ func TestPasswordPTYHelper(t *testing.T) {
 	addPasswordFlags(cmd, &p, "pw", true)
 	cmd.SetIn(os.Stdin)
 	cmd.SetErr(os.Stderr)
-	pw, err := p.resolve(cmd, mode == "confirm")
+	if mode == "stdin-confirm" {
+		// The real flag path, with confirmation otherwise enabled.
+		if err := cmd.Flags().Set("password-stdin", "true"); err != nil {
+			fmt.Printf("ERR:%v\r\n", err)
+			os.Exit(1)
+		}
+	}
+	if mode == "flush-probe" {
+		// R6-1: after the abort restore, make any surviving partial line
+		// readable (non-canonical, VMIN 0) and report how many bytes remain.
+		passwordAfterAbortRestore = func(fd int) {
+			tio, err := unix.IoctlGetTermios(fd, ioctlGetTermios)
+			if err == nil {
+				tio.Lflag &^= unix.ICANON
+				tio.Cc[unix.VMIN], tio.Cc[unix.VTIME] = 0, 0
+				_ = unix.IoctlSetTermios(fd, termSetReq, tio)
+			}
+			n, _ := unix.IoctlGetInt(fd, ioctlInQueue)
+			fmt.Printf("QUEUED:%d\r\n", n)
+		}
+	}
+	if mode == "late-signal" {
+		// R6-3: deliver SIGTERM after the last read, once the watcher is
+		// joined, and wait until it is queued for the final check.
+		passwordBeforeFinalCheck = func(sigs <-chan os.Signal) {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			for i := 0; i < 400 && len(sigs) == 0; i++ {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}
+	pw, err := p.resolve(cmd, mode == "confirm" || mode == "flush-probe" || mode == "stdin-confirm")
 	if err != nil {
 		fmt.Printf("ERR:%v\r\n", err)
 		os.Exit(1)
@@ -50,6 +81,8 @@ type testPTY struct {
 	master, slave *os.File
 	cmd           *exec.Cmd
 	chunks        chan []byte
+	waited        chan struct{} // closed once the single Cmd.Wait returns
+	waitErr       error         // valid after waited is closed
 }
 
 const ptyTimeout = 10 * time.Second
@@ -79,6 +112,16 @@ func (p *testPTY) next(d time.Duration) ([]byte, bool) {
 	}
 }
 
+// reaped waits for the child's single Cmd.Wait, up to d.
+func (p *testPTY) reaped(d time.Duration) bool {
+	select {
+	case <-p.waited:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
 // fail kills and reaps the child, then fails the test; it never blocks on a
 // child that stopped answering.
 func (p *testPTY) fail(t *testing.T, format string, args ...any) {
@@ -88,27 +131,17 @@ func (p *testPTY) fail(t *testing.T, format string, args ...any) {
 		for range p.chunks { // keep draining so the exiting session leader is released
 		}
 	}()
-	reaped := make(chan struct{})
-	go func() { _ = p.cmd.Wait(); close(reaped) }()
-	select {
-	case <-reaped:
-	case <-time.After(ptyTimeout):
-	}
+	p.reaped(ptyTimeout)
 	t.Fatalf(format, args...)
 }
 
 // wait reaps the child within ptyTimeout and returns its exit error.
 func (p *testPTY) wait(t *testing.T) error {
 	t.Helper()
-	waited := make(chan error, 1)
-	go func() { waited <- p.cmd.Wait() }()
-	select {
-	case err := <-waited:
-		return err
-	case <-time.After(ptyTimeout):
+	if !p.reaped(ptyTimeout) {
 		p.fail(t, "child did not exit")
-		return nil
 	}
+	return p.waitErr
 }
 
 func echoOn(t *testing.T, term *os.File) bool {
@@ -134,8 +167,9 @@ func startPTYHelper(t *testing.T, mode string) (*exec.Cmd, *testPTY) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	p := &testPTY{master: master, slave: slave, cmd: c, chunks: make(chan []byte, 64)}
+	p := &testPTY{master: master, slave: slave, cmd: c, chunks: make(chan []byte, 64), waited: make(chan struct{})}
 	go p.pump()
+	go func() { p.waitErr = c.Wait(); close(p.waited) }()
 	return c, p
 }
 
@@ -321,9 +355,10 @@ func TestPasswordPromptRejectsControlSequences(t *testing.T) {
 	}
 }
 
-// R4-7: SIGINT and SIGTERM while prompting restore echo and exit 130.
+// R4-7, R6-2: every terminating signal while prompting restores echo and the
+// suspend character, and exits 130.
 func TestPasswordPromptSignalRestoresEcho(t *testing.T) {
-	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
 			c, p := startPTYHelper(t, "confirm")
 			var out bytes.Buffer
@@ -343,7 +378,135 @@ func TestPasswordPromptSignalRestoresEcho(t *testing.T) {
 			if !echoOn(t, p.master) {
 				t.Fatal("signal left the terminal with echo off")
 			}
+			if got := termios(t, p.master).Cc[unix.VSUSP]; got == termVDisable {
+				t.Fatal("signal left the suspend character unbound")
+			}
 		})
+	}
+}
+
+func termios(t *testing.T, term *os.File) *unix.Termios {
+	t.Helper()
+	tio, err := unix.IoctlGetTermios(int(term.Fd()), ioctlGetTermios)
+	if err != nil {
+		t.Fatalf("tcgetattr: %v", err)
+	}
+	return tio
+}
+
+// R6-2: Ctrl-\ (SIGQUIT from the terminal) restores the terminal.
+func TestPasswordPromptCtrlBackslashRestoresEcho(t *testing.T) {
+	_, p := startPTYHelper(t, "single")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.Write([]byte("abc\x1c")); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "Password: \r\n")
+	ee, ok := p.wait(t).(*exec.ExitError)
+	if !ok || ee.ExitCode() != 130 {
+		t.Fatalf("exit = %v, want status 130", ee)
+	}
+	if !echoOn(t, p.master) {
+		t.Fatal("Ctrl-\\ left the terminal with echo off")
+	}
+}
+
+// R6-2: Ctrl-Z cannot stop the prompt: the suspend character is unbound, so
+// the byte reaches the line and the line is rejected; it is bound again after.
+func TestPasswordPromptCtrlZCannotSuspend(t *testing.T) {
+	_, p := startPTYHelper(t, "single")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if got := termios(t, p.master).Cc[unix.VSUSP]; got != termVDisable {
+		t.Fatalf("VSUSP = %#x while prompting, want unbound", got)
+	}
+	if _, err := p.master.WriteString("ab\x1ac\r"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "ERR:password contains control characters")
+	if err := p.wait(t); err == nil {
+		t.Fatal("helper should exit non-zero")
+	}
+	if got := termios(t, p.master).Cc[unix.VSUSP]; got == termVDisable {
+		t.Fatal("suspend character not restored")
+	}
+}
+
+// R6-1: aborting must discard what was typed but not submitted, or the next
+// reader of the terminal (the parent shell) would read and echo it.
+func TestPasswordPromptAbortFlushesTypedInput(t *testing.T) {
+	c, p := startPTYHelper(t, "flush-probe")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("first\rpending-secret"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "Repeat password: ")
+	time.Sleep(100 * time.Millisecond) // let the line discipline queue the partial line
+	if err := c.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "QUEUED:")
+	p.readUntil(t, &out, "\r\n")
+	if ee, ok := p.wait(t).(*exec.ExitError); !ok || ee.ExitCode() != 130 {
+		t.Fatalf("want exit 130, got %v", ee)
+	}
+	if !strings.Contains(out.String(), "QUEUED:0\r") {
+		t.Fatalf("typed input survived the abort: %q", out.String())
+	}
+}
+
+// R6-3: a signal delivered after the last read, before the password is
+// returned, wins over the completed read.
+func TestPasswordPromptSignalAfterLastReadWins(t *testing.T) {
+	_, p := startPTYHelper(t, "late-signal")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("hunter2\r"); err != nil {
+		t.Fatal(err)
+	}
+	ee, ok := p.wait(t).(*exec.ExitError)
+	if !ok || ee.ExitCode() != 130 {
+		t.Fatalf("exit = %v, want status 130 (output %q)", ee, out.String())
+	}
+	for b, ok := p.next(50 * time.Millisecond); ok; b, ok = p.next(50 * time.Millisecond) {
+		out.Write(b)
+	}
+	if strings.Contains(out.String(), "LEN:") {
+		t.Fatalf("a password was returned despite the signal: %q", out.String())
+	}
+	if !echoOn(t, p.master) {
+		t.Fatal("echo not restored")
+	}
+}
+
+// R6-11: --password-stdin on a terminal reads through the no-echo prompt once,
+// without confirmation, and submits exactly the typed bytes.
+func TestPasswordPromptStdinFlagOnTerminal(t *testing.T) {
+	_, p := startPTYHelper(t, "stdin-confirm")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if echoOn(t, p.master) {
+		t.Fatal("echo on while prompting")
+	}
+	if _, err := p.master.WriteString("sT\tdin-secret\r"); err != nil {
+		t.Fatal(err)
+	}
+	const wantHex = "7354096469" + "6e2d736563726574" // sT<TAB>din-secret
+	p.readUntil(t, &out, "LEN:13 HEX:"+wantHex+"\r")
+	if err := p.wait(t); err != nil {
+		t.Fatalf("helper: %v (%q)", err, out.String())
+	}
+	got := out.String()
+	if strings.Contains(got, "Repeat") || strings.Count(got, "Password: ") != 1 {
+		t.Fatalf("want exactly one prompt: %q", got)
+	}
+	if strings.Contains(got, "din-secret") {
+		t.Fatalf("password was echoed: %q", got)
+	}
+	if !echoOn(t, p.master) {
+		t.Fatal("echo not restored")
 	}
 }
 

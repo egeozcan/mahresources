@@ -118,7 +118,8 @@ const maxURLEncodedCSRFBody = 10 << 20
 
 // takeURLEncodedCSRFToken reads the csrf_token field of an urlencoded body and
 // puts the same bytes back as r.Body, with r.ContentLength untouched, so every
-// limit downstream sees the request as it was sent. A body over
+// limit downstream sees the request as it was sent. It also fills r.PostForm and
+// r.Form from that one parse, as master's PostFormValue left them. A body over
 // maxURLEncodedCSRFBody, or one that fails to read, yields no token. Handlers
 // that pass the body on to a plugin remove the field themselves
 // (plugin_system.StripCredentialFormFields).
@@ -139,6 +140,14 @@ func takeURLEncodedCSRFToken(r *http.Request) string {
 	// form yields an empty map and so no token. Pairs the parser skips
 	// (a ';', a bad escape) are skipped here too.
 	form, _ := url.ParseQuery(string(body))
+	// Leave the request as master's PostFormValue did: PostForm holds the parsed
+	// body and ParseForm (which skips a body once PostForm is set) merges it
+	// with the query into Form. Handlers that call ParseForm or read
+	// r.Form/r.PostForm directly (the thumbnail-clear alias reads Form without
+	// parsing) get those values and do not parse the body a second time; the
+	// restored r.Body still carries the exact bytes for readers of the raw body.
+	r.PostForm = form
+	_ = r.ParseForm()
 	return form.Get("csrf_token")
 }
 

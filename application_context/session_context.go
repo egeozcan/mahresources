@@ -49,6 +49,10 @@ const ExpiredSessionSweepInterval = time.Hour
 // the connection's busy_timeout, which is longer but never infinite.
 const loginLockWait = 2 * time.Second
 
+// sessionNow is the clock that stamps and ranks sessions. A variable so tests
+// can observe where in a login the stamp is taken and simulate a slow lock wait.
+var sessionNow = time.Now
+
 // CreateSession mints a new login session for an already-identified user and
 // returns the raw token (to be placed in the cookie) plus the stored session
 // record. It performs no credential check and takes no lock, so login handlers
@@ -56,10 +60,11 @@ const loginLockWait = 2 * time.Second
 // AuthenticateUser leaves a window in which a concurrent password reset, disable
 // or delete commits between the two and the session outlives it.
 func (ctx *MahresourcesContext) CreateSession(userID uint, ttl time.Duration, userAgent, ip string) (string, *models.Session, error) {
-	raw, session, err := newSession(userID, ttl, userAgent, ip)
+	raw, session, err := newSession(userID, userAgent, ip)
 	if err != nil {
 		return "", nil, err
 	}
+	stampSession(session, ttl)
 	if err := ctx.db.Create(session).Error; err != nil {
 		return "", nil, err
 	}
@@ -93,7 +98,7 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		return nil, "", nil, err
 	}
 
-	raw, session, err := newSession(verified.ID, ttl, userAgent, ip)
+	raw, session, err := newSession(verified.ID, userAgent, ip)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -128,10 +133,20 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		if !auth.ValidAccountRole(&user) {
 			return ErrInvalidCredentials
 		}
+		// Stamped only now that the lock is held: a wait for it that outlasts a
+		// short ttl must not hand back a session that is already dead (R6-9).
+		stampSession(session, ttl)
 		if err := tx.Create(session).Error; err != nil {
 			return err
 		}
-		return evictSessionsOverCap(tx, user.ID, session.ID)
+		// A replacement that has already expired (a ttl no longer than the time
+		// since the stamp) must not push a live session out of its slot: roll
+		// back, and let the caller retry.
+		now := sessionNow().UTC()
+		if !session.ExpiresAt.After(now) {
+			return ErrLoginUnavailable
+		}
+		return evictSessionsOverCap(tx, user.ID, session.ID, now)
 	})
 	if err != nil {
 		if isLockContentionError(err) {
@@ -142,7 +157,8 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 	return &user, raw, session, nil
 }
 
-func newSession(userID uint, ttl time.Duration, userAgent, ip string) (string, *models.Session, error) {
+// newSession builds a session without timestamps; stampSession sets them.
+func newSession(userID uint, userAgent, ip string) (string, *models.Session, error) {
 	raw, err := auth.GenerateToken()
 	if err != nil {
 		return "", nil, err
@@ -151,20 +167,23 @@ func newSession(userID uint, ttl time.Duration, userAgent, ip string) (string, *
 	if err != nil {
 		return "", nil, err
 	}
-	// UTC, always: SQLite stores a time as text with the writer's offset, so
-	// only a constant offset makes text order equal instant order (see
-	// normalizeSessionTimestamps).
-	now := time.Now().UTC()
 	return raw, &models.Session{
-		CreatedAt:  now,
-		UserId:     userID,
-		TokenHash:  auth.HashToken(raw),
-		CsrfToken:  csrf,
-		ExpiresAt:  now.Add(ttl),
-		LastSeenAt: now,
-		UserAgent:  userAgent,
-		IP:         ip,
+		UserId:    userID,
+		TokenHash: auth.HashToken(raw),
+		CsrfToken: csrf,
+		UserAgent: userAgent,
+		IP:        ip,
 	}, nil
+}
+
+// stampSession sets the session's instants from one clock read. UTC, always:
+// SQLite stores a time as text with the writer's offset, so only a constant
+// offset makes text order equal instant order (see normalizeSessionTimestamps).
+func stampSession(s *models.Session, ttl time.Duration) {
+	now := sessionNow().UTC()
+	s.CreatedAt = now
+	s.ExpiresAt = now.Add(ttl)
+	s.LastSeenAt = now
 }
 
 // ValidateSession resolves a raw cookie token to its user. It rejects expired
@@ -247,12 +266,12 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 // Only unexpired rows compete for the kept slots: an expired row is dead
 // whatever its last_seen_at, so it must not displace a live session (a shortened
 // TTL leaves a newer row expired while an older one is still valid).
-func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint) error {
+func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint, now time.Time) error {
 	// Per-user, so the set is small and an expression on the columns costs no
 	// index. instantExpr compares instants, not stored text, because rows
 	// written before timestamps were normalised to UTC carry other offsets.
 	keep := tx.Model(&models.Session{}).Select("id").
-		Where("user_id = ? AND id <> ? AND "+instantExpr(tx, "expires_at")+" > "+instantExpr(tx, "?"), userID, keepID, time.Now().UTC()).
+		Where("user_id = ? AND id <> ? AND "+instantExpr(tx, "expires_at")+" > "+instantExpr(tx, "?"), userID, keepID, now).
 		Order(recencyOrder(tx, "DESC", true)).
 		Limit(maxSessionsPerUser - 1)
 	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
@@ -272,18 +291,20 @@ func instantExpr(db *gorm.DB, operand string) string {
 }
 
 // recencyOrder orders sessions by last_seen_at, newest first when dir is DESC.
-// julianday() is exact only to the millisecond, so on SQLite the raw text
-// breaks ties within a millisecond: every row the app writes (and every row
-// normalizeSessionTimestamps rewrites) ends in "+00:00", and for equal-offset
-// text a shorter fraction sorts before a longer one that extends it because
-// '+' sorts below every digit, so text order is instant order. withID adds the
-// id as the final tie-breaker. The expires_at > now filters are left on
-// julianday: a row within a millisecond of now is either outcome of a clock
-// read taken a moment apart, so no exactness is owed there.
+// On SQLite it sorts the stored text itself. Every row the app writes ends in
+// "+00:00", and StartExpiredSessionSweep rewrites legacy rows the same way
+// before the server serves (R6-8), so text order is instant order at full
+// precision: for equal-offset text a shorter fraction sorts before a longer one
+// that extends it because '+' sorts below every digit. (julianday() would be
+// exact only to the millisecond, and a mixed-offset tie within one would fall
+// back to raw text that disagrees with the instants.) withID adds the id as the
+// final tie-breaker. The expires_at > now filters stay on julianday: a row
+// within a millisecond of now is either outcome of a clock read taken a moment
+// apart, so no exactness is owed there.
 func recencyOrder(db *gorm.DB, dir string, withID bool) string {
 	o := "last_seen_at " + dir
 	if db.Dialector.Name() == "sqlite" {
-		o = instantExpr(db, "last_seen_at") + " " + dir + ", last_seen_at " + dir
+		o = "CAST(last_seen_at AS TEXT) " + dir
 	}
 	if withID {
 		o += ", id " + dir
@@ -374,6 +395,14 @@ func normalizeSessionTimestamps(c context.Context, db *gorm.DB) error {
 // else removes a session whose cookie the browser discarded at expiry.
 func (ctx *MahresourcesContext) StartExpiredSessionSweep(stop context.Context, interval time.Duration) <-chan struct{} {
 	done := make(chan struct{})
+	// Normalise legacy timestamps before returning, so the caller can start
+	// serving with the per-user cap's text ordering already exact (R6-8). A
+	// failure is logged and retried by the first sweep.
+	if ctx.Config.DbType != constants.DbTypePosgres {
+		if err := normalizeSessionTimestampsOnce(stop, ctx.db); err != nil {
+			log.Printf("Warning: session timestamp normalisation: %v", err)
+		}
+	}
 	go func() {
 		defer close(done)
 		sweep := func() {

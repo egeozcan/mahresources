@@ -12,6 +12,9 @@ import (
 
 const ioctlGetTermios = unix.TCGETS
 
+// ioctlInQueue is FIONREAD: bytes readable from the terminal.
+const ioctlInQueue = unix.TIOCINQ
+
 func ptySysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 }

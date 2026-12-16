@@ -123,6 +123,11 @@ func TestAuthenticateAndCreateSessionCapRanksByInstantAcrossOffsets(t *testing.T
 	// least recently seen, so it goes on recency, not expiry.
 	expiredByInstant := seedSessionText(t, ctx, u.ID, 4, now.Add(-time.Minute), now.Add(-time.Second), east, utc)
 
+	// The server normalises legacy rows before it serves (R6-8).
+	if err := normalizeSessionTimestampsOnce(context.Background(), ctx.db); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, _, _, err := ctx.AuthenticateAndCreateSession("offsets", "password1", time.Hour, "", ""); err != nil {
 		t.Fatalf("login: %v", err)
 	}

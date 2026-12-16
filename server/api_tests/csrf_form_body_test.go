@@ -3,6 +3,7 @@ package api_tests
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,45 +326,64 @@ func TestCSRF_DeleteBodyTokenRefused(t *testing.T) {
 	}
 }
 
+// pinFormFieldLimit fixes net/url's field-count limit at 10000 fields, whatever
+// GODEBUG the test process started with. net/url re-reads GODEBUG when the
+// environment changes (its own tests set it with t.Setenv), and a custom limit
+// of N admits N-1 fields, so 10001 admits exactly 10000.
+func pinFormFieldLimit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GODEBUG", "urlmaxqueryparams=10001")
+	pairs := func(n int) string { return strings.TrimPrefix(strings.Repeat("&a=1", n), "&") }
+	if _, err := url.ParseQuery(pairs(10000)); err != nil {
+		t.Fatalf("pinned limit must admit 10000 fields: %v", err)
+	}
+	if _, err := url.ParseQuery(pairs(10001)); err == nil {
+		t.Fatalf("pinned limit must refuse 10001 fields")
+	}
+}
+
 // The plugin page's params come from the form as sent: a form one field over
 // Go's limit gets no params on the header-token path even though dropping its
 // csrf_token pair would bring it under; one at the limit is parsed.
 func TestPluginPageParamsFieldLimitBoundary(t *testing.T) {
+	pinFormFieldLimit(t)
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 	pad := func(n int) string { return strings.Repeat("&a=1", n) }
-	run := func(headers map[string]string, body string) string {
+	run := func(headers map[string]string, body string) (int, string) {
 		h := map[string]string{"Content-Type": urlEncoded}
 		for k, v := range headers {
 			h[k] = v
 		}
 		rr := doReq(tc, http.MethodPost, "/plugins/formecho/echo", h, []*http.Cookie{cookie}, strings.NewReader(body))
-		if rr.Code != http.StatusOK {
-			return "code=" + http.StatusText(rr.Code)
-		}
-		return rr.Body.String()
+		return rr.Code, rr.Body.String()
 	}
 	hdr := map[string]string{"X-CSRF-Token": token}
-	// 10001 pairs including csrf_token: over the limit as sent.
-	if out := run(hdr, "forget=42&csrf_token=x"+pad(9999)); strings.Contains(out, "forget=42|") {
-		t.Errorf("header path, 10001 fields: params must be empty, got a parsed form")
+	// 10001 pairs including csrf_token: over the limit as sent. The page renders
+	// with no params.
+	code, out := run(hdr, "forget=42&csrf_token=x"+pad(9999))
+	if code != http.StatusOK || !strings.Contains(out, "forget=nil|") || !strings.Contains(out, "token=nil|") {
+		t.Errorf("header path, 10001 fields: want 200 with empty params, got %d: %s", code, out)
 	}
 	// 10000 pairs including csrf_token: at the limit.
-	if out := run(hdr, "forget=42&csrf_token=x"+pad(9998)); !strings.Contains(out, "forget=42|") {
-		t.Errorf("header path, 10000 fields: params must be parsed")
+	code, out = run(hdr, "forget=42&csrf_token=x"+pad(9998))
+	if code != http.StatusOK || !strings.Contains(out, "forget=42|") {
+		t.Errorf("header path, 10000 fields: want 200 with parsed params, got %d: %s", code, out)
 	}
 	// Body-token path: 10000 passes, 10001 is refused by CSRF.
-	if out := run(nil, "forget=42&csrf_token="+token+pad(9998)); !strings.Contains(out, "forget=42|") {
-		t.Errorf("body path, 10000 fields: params must be parsed")
+	code, out = run(nil, "forget=42&csrf_token="+token+pad(9998))
+	if code != http.StatusOK || !strings.Contains(out, "forget=42|") {
+		t.Errorf("body path, 10000 fields: want 200 with parsed params, got %d: %s", code, out)
 	}
-	if out := run(nil, "forget=42&csrf_token="+token+pad(9999)); !strings.HasPrefix(out, "code=") {
-		t.Errorf("body path, 10001 fields: want refusal")
+	if code, out = run(nil, "forget=42&csrf_token="+token+pad(9999)); code != http.StatusForbidden {
+		t.Errorf("body path, 10001 fields: want 403, got %d: %s", code, out)
 	}
 }
 
 // A form with more fields than the standard parser accepts is refused by the
 // parser, so a valid token inside it does not get the request dispatched.
 func TestCSRF_OverLimitFormWithValidTokenIsRefused(t *testing.T) {
+	pinFormFieldLimit(t)
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 	body := "csrf_token=" + token + strings.Repeat("&a=1", 10001)

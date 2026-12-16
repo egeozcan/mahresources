@@ -24,9 +24,14 @@ import (
 // Only ECHO is cleared. The terminal stays in canonical mode, so the kernel
 // keeps doing the line editing (Backspace, Ctrl-U, Ctrl-W, Ctrl-D, CR to LF)
 // and ISIG stays on, so Ctrl-C raises SIGINT instead of arriving as a byte.
-// SIGINT and SIGTERM are registered BEFORE the terminal is touched; a signal
-// that lands while the state is being changed is buffered and handled through
-// the same restore path (exit 130) as soon as the state is saved.
+// SIGINT, SIGTERM, SIGQUIT (Ctrl-\) and SIGHUP are registered BEFORE the
+// terminal is touched, and the suspend characters are unbound while echo is
+// off, so no key can stop or kill the process with the terminal still quiet.
+// A signal that lands during the prompt, or after the last read but before
+// the password is returned, is buffered and handled through the abort path:
+// unread input is flushed (so a half-typed password cannot reach the next
+// reader), the terminal is restored, and the process exits 130. A delivered
+// signal always wins over a completed read.
 //
 // Canonical mode does not interpret escape sequences: an arrow key arrives as
 // ESC [ D. checkPasswordLine rejects such a line instead of rewriting it, so
@@ -36,12 +41,8 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 	stderr := cmd.ErrOrStderr()
 
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	done := make(chan struct{})
-	defer func() {
-		signal.Stop(sigs)
-		close(done)
-	}()
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
+	defer signal.Stop(sigs)
 
 	saved, err := unix.IoctlGetTermios(fd, termGetReq)
 	if err != nil {
@@ -49,25 +50,51 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 	}
 	var once sync.Once
 	restore := func() { once.Do(func() { _ = unix.IoctlSetTermios(fd, termSetReq, saved) }) }
+	// abort discards unread input while restoring: a plain set keeps the
+	// canonical queue, and the parent shell would read what was typed.
+	abort := func() {
+		once.Do(func() { _ = unix.IoctlSetTermios(fd, termSetFlushReq, saved) })
+		if passwordAfterAbortRestore != nil {
+			passwordAfterAbortRestore(fd)
+		}
+		fmt.Fprintln(stderr)
+		os.Exit(130)
+	}
 	defer restore()
 
 	quiet := *saved
 	quiet.Lflag &^= unix.ECHO
 	quiet.Lflag |= unix.ICANON | unix.ISIG
 	quiet.Iflag |= unix.ICRNL
+	unbindSuspend(&quiet)
 	if err := unix.IoctlSetTermios(fd, termSetReq, &quiet); err != nil {
 		return nil, fmt.Errorf("read password: disable terminal echo: %w", err)
 	}
 
+	done := make(chan struct{})
+	joined := make(chan struct{})
 	go func() {
+		defer close(joined)
 		select {
 		case <-sigs:
-			restore()
-			fmt.Fprintln(stderr)
-			os.Exit(130)
+			abort()
 		case <-done:
 		}
 	}()
+	// finish joins the watcher, then gives any signal already delivered
+	// precedence over the result.
+	finish := func() {
+		close(done)
+		<-joined
+		if passwordBeforeFinalCheck != nil {
+			passwordBeforeFinalCheck(sigs)
+		}
+		select {
+		case <-sigs:
+			abort()
+		default:
+		}
+	}
 
 	out := make([]string, 0, len(labels))
 	for _, label := range labels {
@@ -75,19 +102,32 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 		raw, rerr := readTerminalLine(f)
 		fmt.Fprintln(stderr)
 		if rerr != nil {
+			finish()
 			return nil, fmt.Errorf("read password: %w", rerr)
 		}
 		pw, cerr := checkPasswordLine(raw)
 		if cerr != nil {
+			finish()
 			return nil, cerr
 		}
 		if len(pw) == 0 {
+			finish()
 			return nil, errors.New("empty password")
 		}
 		out = append(out, string(pw))
 	}
+	finish()
 	return out, nil
 }
+
+// passwordBeforeFinalCheck is a test seam: it runs after the watcher has been
+// joined and before the final signal check, so a test can deliver a signal in
+// exactly that interval.
+var passwordBeforeFinalCheck func(sigs <-chan os.Signal)
+
+// passwordAfterAbortRestore is a test seam: it runs on the abort path right
+// after the terminal is restored, so a test can inspect what input survived.
+var passwordAfterAbortRestore func(fd int)
 
 // readTerminalLine reads one canonical-mode line. The kernel hands back at
 // most one line per read, so a single bounded read is the whole line; a read
