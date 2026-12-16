@@ -43,6 +43,13 @@ if ! [[ $index =~ ^[1-9][0-9]*$ && $total =~ ^[1-9][0-9]*$ ]] || (( index > tota
 	exit 2
 fi
 
+# This script picks the tests itself. An inherited -list or -skip would make a
+# nonempty shard pass without running anything, so refuse the selectors outright.
+if [[ ${GOFLAGS:-} =~ (^|[[:space:]])--?(test\.)?(list|skip|run|bench)([=[:space:]]|$) ]]; then
+	echo "GOFLAGS selects tests ($GOFLAGS); this script chooses the tests itself, unset it or drop -list/-skip/-run/-bench" >&2
+	exit 2
+fi
+
 export GO_TEST_TAGS=${GO_TEST_TAGS:-json1 fts5}
 export GO_TEST_TIMEOUT=${GO_TEST_TIMEOUT:-30m}
 jobs=${GO_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
@@ -72,8 +79,9 @@ fi
 # One line per package this shard has tests in: "<count>\t<package>\t<regex>".
 # The base listing (empty without GO_TEST_BASE_TAGS) is read first, and each of
 # its tests is skipped in the main listing. FILENAME is compared with ARGV[1]
-# rather than a -v assignment, which awk would unescape (a backslash in TMPDIR).
-awk -v shard="$index" -v total="$total" '
+# rather than a -v assignment, which awk would unescape (a backslash in TMPDIR);
+# the selected-count path goes through ENVIRON for the same reason.
+SELECTED_FILE="$work/selected" awk -v shard="$index" -v total="$total" '
 	/^(Test|Example|Fuzz)/ { names[n++] = $1; next }
 	/^ok[ \t]/ {
 		if (FILENAME == ARGV[1]) {
@@ -89,7 +97,15 @@ awk -v shard="$index" -v total="$total" '
 		if (count) printf "%d\t%s\t^(%s)$\n", count, $2, re
 		n = 0
 	}
+	END { print deal + 0 > ENVIRON["SELECTED_FILE"] }
 ' "$work/base" "$work/list" | sort -t "$(printf '\t')" -k1,1nr > "$work/plan"
+
+# Every shard sees the same total, so all fail together. An empty selection means
+# a mistyped tag (or a base that covers everything), which would pass 0 tests.
+if [[ $(cat "$work/selected") -eq 0 ]]; then
+	echo "shard $index/$total: no tests selected across all shards; check GO_TEST_TAGS='$GO_TEST_TAGS' and GO_TEST_BASE_TAGS='${GO_TEST_BASE_TAGS-<unset>}'" >&2
+	exit 1
+fi
 
 echo "shard $index/$total: $(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$work/plan") tests in $(wc -l < "$work/plan" | tr -d ' ') packages, $jobs at a time"
 
