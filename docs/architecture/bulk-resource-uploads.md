@@ -156,22 +156,24 @@ lock and so never leaves a row without its file or a file without a row. Holding
 the lock across the hooks instead would run arbitrary plugin code inside the dedup
 critical section and deadlock the hooks above. `resource_upload_scope_test.go` and its `_pg` twin pin all of this.
 
-**The collision branches validate their association ids *inside* their
-transaction**, and handle contention by retrying (`withUploadTxRetry`) rather
-than by becoming write-first. Hoisting those reads out was tried and is wrong:
-`Association.Append` upserts its target, so a group deleted between the check and
-the append is **recreated as a blank stub** — and no foreign key objects, because
-by then the row exists again. The different-owner branch validates the owner id
-for the same reason; master validated nothing there at all.
+**The upload path is the one writer that keeps locked validation.** Its
+collision branches validate their association ids *inside* their transaction,
+and handle contention by retrying (`withUploadTxRetry`) rather than by becoming
+write-first. The different-owner branch validates the owner id the same way;
+master validated nothing there at all.
 
-Placement alone is not enough on Postgres. A `COUNT` inside a READ COMMITTED
-transaction is still check-then-act: the delete commits and is immediately
-visible. `ValidateAndLockAssociationIDs` therefore takes `SELECT ... FOR UPDATE`
-on the rows it validated, so the deleter waits for the transaction to end. The
-clause is Postgres-only — SQLite serializes writers already and rejects the
-syntax, which also means **SQLite cannot exhibit this bug and cannot test it**:
-`TestDeleteRacingAValidatedGroupIsRefusedPG` is a Postgres test, and it
-resurrects a blank group the moment the lock clause is removed.
+A `COUNT` inside a READ COMMITTED transaction is check-then-act on Postgres: the
+delete commits and is immediately visible. `ValidateAndLockAssociationIDs`
+therefore takes `SELECT ... FOR UPDATE` on the rows it validated, so a deleter
+waits for the transaction to end and the endpoint cannot vanish while the upload
+is still deciding what to link. The clause is Postgres-only. SQLite serializes
+writers already and rejects the syntax, which also means **SQLite cannot test
+it**: `TestDeleteRacingAValidatedGroupIsRefusedPG` is a Postgres test, and it
+requires that the competing delete is still blocked on the row lock while the
+upload is open, so it fails when the lock clause is removed from `lockIDs`.
+Because the collision writer links through `appendLinks`, nothing is resurrected
+without the lock; the lock is what keeps the validated endpoint alive for the
+rest of the transaction, and only this test guards it.
 
 The other association writers (`EditResource`, `CreateOrUpdateNote`,
 `CreateGroup`, `UpdateGroup`, `AddTagsToNote`, `AddGroupsToNote`,
@@ -180,7 +182,8 @@ The other association writers (`EditResource`, `CreateOrUpdateNote`,
 only the join rows through `appendLinks`, which is `Association.Append` with the
 target omitted (`Omit("<Assoc>.*")`); `UpdateGroup`'s tag `Replace` omits its
 targets the same way, and `EditResource`'s final `Save` omits `Groups`, `Notes`
-and `Tags`. A delete that commits between the check and the write can then at
+and `Tags`, and `DuplicateGroup`'s `Save` omits its tags, notes, resources and
+related groups. A delete that commits between the check and the write can then at
 most leave a join row whose far row is gone (Postgres has no join-table foreign
 keys); a preload fetches the far rows by id and so skips it. The deleted row
 stays deleted

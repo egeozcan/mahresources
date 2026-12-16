@@ -181,3 +181,34 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 		}
 	}
 }
+
+// TestGroupTreeLockTakesUserManagementLockFirst pins the global advisory order
+// (user-management, then tree, then rows) at its single source: no transaction
+// may hold the tree lock without the user-management lock, or a plugin
+// transaction running UpdateGroup then DeleteGroup deadlocks (40P01) against a
+// standalone delete. lockGroupTreeMutation must call lockUserManagementMutation
+// before it executes the tree advisory lock.
+func TestGroupTreeLockTakesUserManagementLockFirst(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(moduleRoot(t), "application_context", "group_tree_lock.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "group_tree_lock.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "lockGroupTreeMutation" {
+			continue
+		}
+		body := string(src[fn.Body.Pos()-1 : fn.Body.End()-1])
+		um := strings.Index(body, "lockUserManagementMutation(")
+		tree := strings.Index(body, "pg_advisory_xact_lock(")
+		if um < 0 || tree < 0 || um > tree {
+			t.Fatal("lockGroupTreeMutation must take lockUserManagementMutation before the tree advisory lock")
+		}
+		return
+	}
+	t.Fatal("lockGroupTreeMutation not found")
+}

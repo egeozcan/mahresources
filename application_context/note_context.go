@@ -759,8 +759,10 @@ func (ctx *MahresourcesContext) AddTagsToNote(noteId uint, tagIds []uint) error 
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	// One transaction, so the validated tags stay locked until the append
-	// lands (#124); a nested call savepoints inside the caller's.
+	// One transaction; a nested call savepoints inside the caller's. The
+	// validation locks nothing: appendLinks writes the join rows only, so a
+	// delete that commits in between cannot resurrect a tag (#124). Only the
+	// upload path locks its validated endpoints (ValidateAndLockAssociationIDs).
 	note := models.Note{ID: noteId}
 	tags := BuildAssociationSlice(tagIds, TagFromID)
 	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Transaction(func(tx *gorm.DB) error {

@@ -132,8 +132,12 @@ func TestDeleteRacingAValidatedGroupIsRefusedPG(t *testing.T) {
 	if uploadErr != nil && !errors.As(uploadErr, &exists) {
 		t.Fatalf("the duplicate upload should have reached the association append, got: %v", uploadErr)
 	}
-	if !deleteBlocked && deleteErr != nil {
-		t.Fatalf("the injected delete neither blocked nor succeeded: %v", deleteErr)
+	// The retained endpoint lock is what this test guards: a competing delete
+	// must wait on the validated row until the upload commits. Join-only
+	// writes no longer resurrect the row, so without this assertion removing
+	// the FOR UPDATE leaves the test green.
+	if !deleteBlocked {
+		t.Fatalf("a competing delete of the validated group completed while the upload was still open (err %v): the endpoint row lock is gone", deleteErr)
 	}
 
 	var revived models.Group

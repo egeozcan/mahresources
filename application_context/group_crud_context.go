@@ -406,9 +406,9 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		// Locked, groups before tags, so a concurrent delete cannot commit
-		// between the check and the association write that would recreate
-		// the row as a blank stub (#124).
+		// The ids are checked without a lock, and the writes below go through
+		// appendLinks and an Omit on the tag Replace, which write join rows
+		// only: a row deleted after the check is never recreated (#124).
 		if len(groupQuery.Groups) > 0 {
 			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/flosch/pongo2/v8"
 	"mahresources/application_context"
+	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
@@ -330,11 +331,13 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 				tplContext["owner"] = []*models.Group{ownerEntity}
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return addErrContext(err, tplContext)
-			} else {
+			} else if auth.PrincipalFromContext(request.Context()).IsGroupLimited() {
 				// The owner is outside the caller's subtree (a group-limited
 				// account editing its scope group). An empty picker would post
 				// ownerId= and ask to detach the group (#104), so the form
 				// leaves the field out and the save keeps the owner.
+				// An unscoped caller keeps the (empty) picker: a dangling
+				// owner_id is theirs to clear or replace.
 				tplContext["ownerHidden"] = true
 			}
 		}

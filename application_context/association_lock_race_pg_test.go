@@ -86,6 +86,18 @@ func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 		"AddResourcesToNote": {"resources", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
 			return ctx.AddResourcesToNote(f.note.ID, []uint{v})
 		}},
+		"DuplicateGroup tags": {"tags", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			return duplicateGroupLinkedTo(f.group.ID, ctx, "group_tags", "tag_id", v)
+		}},
+		"DuplicateGroup related groups": {"groups", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			return duplicateGroupLinkedTo(f.group.ID, ctx, "group_related_groups", "related_group_id", v)
+		}},
+		"DuplicateGroup related notes": {"notes", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			return duplicateGroupLinkedTo(f.group.ID, ctx, "groups_related_notes", "note_id", v)
+		}},
+		"DuplicateGroup related resources": {"resources", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
+			return duplicateGroupLinkedTo(f.group.ID, ctx, "groups_related_resources", "resource_id", v)
+		}},
 		"EditResource notes": {"notes", false, func(f *fixture, ctx *MahresourcesContext, v uint) error {
 			_, err := ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{Name: "r", OwnerId: f.owner.ID, Notes: []uint{v}}})
 			return err
@@ -153,7 +165,7 @@ func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 			t.Cleanup(func() { deleter.Close() })
 
 			var once sync.Once
-			var fired bool
+			var fired, deleteTimedOut bool
 			var deleteErr error
 			deleteDone := make(chan struct{})
 			callback := "test:delete_validated_" + c.table
@@ -181,6 +193,9 @@ func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 					select {
 					case <-deleteDone:
 					case <-time.After(10 * time.Second):
+						// The delete did not commit before the writer went on, so
+						// the interleaving this case needs never happened.
+						deleteTimedOut = true
 					}
 				})
 			}); err != nil {
@@ -194,6 +209,9 @@ func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 				t.Fatalf("the delete was never injected (write err: %v), so nothing was raced", writeErr)
 			}
 			<-deleteDone
+			if deleteTimedOut {
+				t.Fatalf("the injected delete did not commit before the write continued (write err: %v), so the race was not forced", writeErr)
+			}
 			if deleteErr != nil {
 				t.Fatalf("the injected delete failed: %v", deleteErr)
 			}
@@ -209,4 +227,15 @@ func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 			}
 		})
 	}
+}
+
+// duplicateGroupLinkedTo links f.group to the victim straight in SQL (no GORM
+// create callback, so the injected delete does not fire early), then clones it.
+// The clone's preload sees the victim; the delete lands before its write.
+func duplicateGroupLinkedTo(groupID uint, ctx *MahresourcesContext, table, col string, victim uint) error {
+	if err := ctx.db.Exec("INSERT INTO "+table+" (group_id, "+col+") VALUES (?, ?)", groupID, victim).Error; err != nil {
+		return err
+	}
+	_, err := ctx.DuplicateGroup(groupID)
+	return err
 }

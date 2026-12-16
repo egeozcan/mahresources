@@ -214,9 +214,17 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			// loser and pick a heir that the transfer below puts under the
 			// winner, closing a new cycle. The walk ends at the scope root
 			// (rows above it are filtered out) or at an owner it has seen.
+			//
+			// An ancestry that already loops (it reaches the winner again, or an
+			// owner twice) cannot be repaired by choosing a heir: the heir can be
+			// the winner itself, and the cycle break would then write
+			// winner.owner_id = winner. Refuse it before anything is transferred.
 			seen := map[uint]bool{}
 			current := winner.OwnerId
-			for current != nil && !seen[*current] {
+			for current != nil {
+				if *current == winnerId || seen[*current] {
+					return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
+				}
 				seen[*current] = true
 				if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
 					winnerHeir = nil
@@ -231,6 +239,10 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 				}
 				current = g.OwnerId
 			}
+		}
+
+		if winnerHeir != nil && *winnerHeir == winnerId {
+			return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
 		}
 
 		// Batch SQL transfers — ownership updates
@@ -623,7 +635,10 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 		CategoryId:       original.CategoryId,
 	}
 
-	if err := ctx.db.Save(result).Error; err != nil {
+	// Omit the association targets: Save would otherwise upsert every preloaded
+	// tag, note, resource and group, recreating one deleted since the preload
+	// as a blank stub on Postgres (#124). Only the join rows are written.
+	if err := ctx.db.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Save(result).Error; err != nil {
 		return nil, err
 	}
 
