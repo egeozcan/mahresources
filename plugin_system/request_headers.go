@@ -1,7 +1,9 @@
 package plugin_system
 
 import (
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -84,4 +86,106 @@ func StripCredentialParams(values map[string]any) map[string]any {
 		}
 	}
 	return values
+}
+
+// isCredentialPair reports whether one raw "name=value" pair of a query string
+// or urlencoded body names a credential parameter.
+func isCredentialPair(pair string) bool {
+	name, _, _ := strings.Cut(pair, "=")
+	if unescaped, err := url.QueryUnescape(name); err == nil {
+		name = unescaped
+	}
+	return credentialParams[strings.ToLower(name)]
+}
+
+// stripCredentialPairs drops the credential pairs from a raw query string or
+// urlencoded body, keeping every other pair byte for byte and in order.
+func stripCredentialPairs(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	pairs := strings.Split(raw, "&")
+	kept := pairs[:0]
+	for _, pair := range pairs {
+		if !isCredentialPair(pair) {
+			kept = append(kept, pair)
+		}
+	}
+	return strings.Join(kept, "&")
+}
+
+// RedactedRequestURL is the request URL a plugin receives as ctx.path: the
+// URL as the client sent it, minus credential query parameters. ctx.query has
+// them stripped (StripCredentialParams), and a plugin given the raw URL beside
+// it would read them back from there.
+func RedactedRequestURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	redacted := *u
+	redacted.RawQuery = stripCredentialPairs(u.RawQuery)
+	return redacted.String()
+}
+
+// RedactCredentialBody is the request body a plugin receives as ctx.body,
+// minus credential form fields: a csrf_token pair of an urlencoded body (or of
+// a body with no content type, which the page handler parses the same way),
+// and a csrf_token part of a multipart body. server/csrf.go reads the token
+// from the header first, so a body that also carries it reaches the handler
+// unread, and src/csrf.js prepends the field to every native multipart form.
+// Any other body is returned unchanged.
+func RedactCredentialBody(contentType, body string) string {
+	if body == "" {
+		return body
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	switch {
+	case contentType == "" || (err == nil && mediaType == "application/x-www-form-urlencoded"):
+		return stripCredentialPairs(body)
+	case err == nil && mediaType == "multipart/form-data" && params["boundary"] != "":
+		return stripCredentialParts(body, params["boundary"])
+	}
+	return body
+}
+
+// stripCredentialParts removes the parts of a multipart body whose form field
+// name is a credential parameter, keeping every other byte. It splits on the
+// delimiter line ("--" + boundary at the start of a line), so both CRLF and a
+// bare LF line ending are covered.
+func stripCredentialParts(body, boundary string) string {
+	sep := "\n--" + boundary
+	pieces := strings.Split("\n"+body, sep)
+	kept := pieces[:1]
+	for _, piece := range pieces[1:] {
+		if !isCredentialPart(piece) {
+			kept = append(kept, piece)
+		}
+	}
+	return strings.TrimPrefix(strings.Join(kept, sep), "\n")
+}
+
+// isCredentialPart reports whether one multipart piece (what follows a
+// delimiter, up to the next one) is a form field named as a credential. The
+// closing delimiter's piece starts with "--" and is never one.
+func isCredentialPart(piece string) bool {
+	if strings.HasPrefix(piece, "--") {
+		return false
+	}
+	headerEnd := strings.Index(piece, "\r\n\r\n")
+	if lf := strings.Index(piece, "\n\n"); headerEnd < 0 || (lf >= 0 && lf < headerEnd) {
+		headerEnd = lf
+	}
+	if headerEnd < 0 {
+		return false
+	}
+	for _, line := range strings.Split(piece[:headerEnd], "\n") {
+		name, value, found := strings.Cut(strings.TrimSpace(line), ":")
+		if !found || !strings.EqualFold(strings.TrimSpace(name), "Content-Disposition") {
+			continue
+		}
+		if _, params, err := mime.ParseMediaType(strings.TrimSpace(value)); err == nil {
+			return credentialParams[strings.ToLower(params["name"])]
+		}
+	}
+	return false
 }

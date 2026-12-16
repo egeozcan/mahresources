@@ -954,12 +954,12 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 		}
 
 		pageCtx := plugin_system.PageContext{
-			Path:      r.URL.String(),
+			Path:      plugin_system.RedactedRequestURL(r.URL),
 			Method:    r.Method,
 			Query:     plugin_system.StripCredentialParams(queryMap),
 			Params:    make(map[string]any),
 			Headers:   headerMap,
-			Body:      body,
+			Body:      plugin_system.RedactCredentialBody(r.Header.Get("Content-Type"), body),
 			Principal: auth.DescribeContext(r.Context()),
 		}
 

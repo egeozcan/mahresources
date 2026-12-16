@@ -226,12 +226,12 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 		}
 
 		pageCtx := plugin_system.PageContext{
-			Path:      request.URL.String(),
+			Path:      plugin_system.RedactedRequestURL(request.URL),
 			Method:    request.Method,
 			Query:     plugin_system.StripCredentialParams(queryMap),
 			Params:    plugin_system.StripCredentialParams(paramsMap),
 			Headers:   headerMap,
-			Body:      body,
+			Body:      plugin_system.RedactCredentialBody(request.Header.Get("Content-Type"), body),
 			Principal: auth.DescribeContext(request.Context()),
 		}
 

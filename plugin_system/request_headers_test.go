@@ -2,6 +2,7 @@ package plugin_system
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -78,11 +79,12 @@ func TestRedactionCoversThisAppsCredentialSurface(t *testing.T) {
 
 // TestTheCSRFTokenIsWithheldInEverySpellingItIsAccepted.
 //
-// server/csrf.go accepts the token three ways: the X-CSRF-Token header, a
-// csrf_token query parameter (native multipart upload forms cannot set a
-// header), and a csrf_token urlencoded form field. Withholding only the header
-// leaves the stated invariant — a plugin never sees the caller's credentials —
-// false for the other two, while the query string is handed over in full.
+// server/csrf.go accepts the token as the X-CSRF-Token header, a csrf_token
+// urlencoded form field, or the first part of a multipart body; a stale client
+// may still send it in the query string. Withholding only the header leaves the
+// stated invariant — a plugin never sees the caller's credentials — false for
+// the others. The raw URL and body (ctx.path, ctx.body) are covered by
+// TestRawPathAndBodyWithholdTheCSRFToken.
 func TestTheCSRFTokenIsWithheldInEverySpellingItIsAccepted(t *testing.T) {
 	query := map[string]any{
 		"csrf_token": "tok-do-not-leak",
@@ -133,5 +135,27 @@ func TestAPluginNeverSeesAnEntitysShareToken(t *testing.T) {
 		if v, present := got[withheld]; present {
 			t.Errorf("%s reached the plugin: %v", withheld, v)
 		}
+	}
+}
+
+func TestRawPathAndBodyWithholdTheCSRFToken(t *testing.T) {
+	u, _ := url.Parse("/plugins/p/form?a=1&CSRF%5Ftoken=tok&b=%20x#frag")
+	if got := RedactedRequestURL(u); got != "/plugins/p/form?a=1&b=%20x#frag" {
+		t.Errorf("RedactedRequestURL = %q", got)
+	}
+	for ct, body := range map[string]string{
+		"application/x-www-form-urlencoded; charset=utf-8": "csrf_token=tok&a=1",
+		"": "a=1&csrf_token=tok",
+	} {
+		if got := RedactCredentialBody(ct, body); got != "a=1" {
+			t.Errorf("RedactCredentialBody(%q, %q) = %q", ct, body, got)
+		}
+	}
+	lf := "--B\nContent-Disposition: form-data; name=\"title\"\n\nkeep\n--B\ncontent-disposition: form-data; name=\"CSRF_TOKEN\"\n\ntok\n--B--\n"
+	if got := RedactCredentialBody("multipart/form-data; boundary=B", lf); got != "--B\nContent-Disposition: form-data; name=\"title\"\n\nkeep\n--B--\n" {
+		t.Errorf("multipart with LF endings = %q", got)
+	}
+	if got := RedactCredentialBody("application/json", `{"csrf_token":"tok"}`); got != `{"csrf_token":"tok"}` {
+		t.Errorf("a JSON body was rewritten: %q", got)
 	}
 }

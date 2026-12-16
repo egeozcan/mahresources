@@ -1831,7 +1831,7 @@ The handler receives a single `ctx` table:
 | `ctx.json(data)` | function | Set the JSON response body |
 | `ctx.status(code)` | function | Set the HTTP status code (default: 200) |
 
-`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` omits `csrf_token` for the same reason. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
+`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` and `ctx.params` omit `csrf_token` for the same reason, and so do `ctx.path` (the parameter is removed from the URL's query string) and `ctx.body` (removed from an urlencoded body, and its part from a multipart body). Other body types reach the handler unchanged. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
 
 ### Response Behavior
 
