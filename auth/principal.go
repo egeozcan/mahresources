@@ -22,17 +22,36 @@ func SystemPrincipal() *Principal {
 	return &Principal{SuperUser: true, Role: models.RoleAdmin}
 }
 
-// FromUser builds a request principal from a stored user account.
+// FromUser builds a principal from a stored user account.
+//
+// The row is not trusted to hold a known role: the write paths validate it, but a
+// restore or a direct SQL edit can store anything the column accepts. A role
+// outside models.ValidRoles is built as a guest with no scope group, which every
+// layer reads as deny-all (RequiresScope with nothing to resolve), never as a
+// reader of everything. The request middleware refuses such an account outright
+// (ValidAccountRole); this covers the other callers (plugin actors, Job command
+// actors, note-app sharers, replayed deletes).
 func FromUser(u *models.User) *Principal {
 	if u == nil {
 		return nil
 	}
-	return &Principal{
+	p := &Principal{
 		UserID:       u.ID,
 		Username:     u.Username,
 		Role:         u.Role,
 		ScopeGroupID: u.ScopeGroupId,
 	}
+	if !u.Role.IsValid() {
+		p.Role = models.RoleGuest
+		p.ScopeGroupID = nil
+	}
+	return p
+}
+
+// ValidAccountRole reports whether a stored account holds one of the known
+// roles, so it may authenticate at all.
+func ValidAccountRole(u *models.User) bool {
+	return u != nil && u.Role.IsValid()
 }
 
 // IsAdmin reports whether the principal has unrestricted access.

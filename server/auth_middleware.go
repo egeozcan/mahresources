@@ -11,6 +11,7 @@ import (
 
 	"mahresources/application_context"
 	"mahresources/auth"
+	"mahresources/models"
 	"mahresources/server/http_utils"
 	"mahresources/shortcodes"
 )
@@ -92,6 +93,9 @@ func resolvePrincipal(appCtx *application_context.MahresourcesContext, r *http.R
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 		if user, _, err := appCtx.ValidateApiToken(raw); err == nil {
+			if !acceptAccountRole(user) {
+				return nil, "", ""
+			}
 			return auth.FromUser(user), "", auth.AuthenticationMechanismBearer
 		}
 		// An explicit but invalid bearer token is a failed auth attempt; do not
@@ -100,10 +104,27 @@ func resolvePrincipal(appCtx *application_context.MahresourcesContext, r *http.R
 	}
 	if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
 		if user, session, err := appCtx.ValidateSession(c.Value); err == nil {
+			if !acceptAccountRole(user) {
+				return nil, "", ""
+			}
 			return auth.FromUser(user), session.CsrfToken, auth.AuthenticationMechanismCookie
 		}
 	}
 	return nil, "", ""
+}
+
+// acceptAccountRole refuses an account whose stored role is not a known one.
+// No write path stores such a role; a restore or a direct SQL edit can, and the
+// account is then treated as unauthenticated rather than as a reader of
+// whatever a role-less principal happens to reach.
+func acceptAccountRole(user *models.User) bool {
+	if auth.ValidAccountRole(user) {
+		return true
+	}
+	if user != nil {
+		log.Printf("auth: refusing account %d (%q): stored role %q is not a known role", user.ID, user.Username, user.Role)
+	}
+	return false
 }
 
 // isPublicPath lists the paths reachable without authentication so a logged-out

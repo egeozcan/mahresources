@@ -115,7 +115,8 @@ func (ctx *MahresourcesContext) Principal() *auth.Principal {
 // principalForcedScope reports the scope that must be forced onto raw-SQL
 // subsystems (MRQL, search) that bypass the GORM callbacks. forced is true when
 // the principal is a group-limited user/guest with a resolvable subtree; deny is
-// true when the principal must be scoped but has no scope group (fail-closed).
+// true when the principal must be scoped but has no scope group, or its scope
+// group id is 0 (fail-closed).
 // Admins, the system principal, and unscoped users return (0, false, false).
 func (ctx *MahresourcesContext) principalForcedScope() (scopeID uint, forced bool, deny bool) {
 	p := ctx.principal
@@ -123,6 +124,12 @@ func (ctx *MahresourcesContext) principalForcedScope() (scopeID uint, forced boo
 		return 0, false, false
 	}
 	if p.IsScoped() {
+		if *p.ScopeGroupID == 0 {
+			// No group has id 0. The ORM filter already resolves an empty subtree
+			// for it; MRQL reads a zero scope as "not confined", so it is denied
+			// here rather than forced.
+			return 0, false, true
+		}
 		return *p.ScopeGroupID, true, false
 	}
 	if p.RequiresScope() {

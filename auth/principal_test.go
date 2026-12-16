@@ -84,3 +84,23 @@ func TestFromUser(t *testing.T) {
 		t.Error("FromUser(nil) should be nil")
 	}
 }
+
+// A stored role outside the known set must not build a principal that reads
+// everything: FromUser makes it a guest with no scope group, which is deny-all.
+func TestFromUserInvalidRoleIsDenyAll(t *testing.T) {
+	scope := uint(7)
+	for _, role := range []models.Role{"", "Guest", "viewer", "ADMIN"} {
+		p := FromUser(&models.User{ID: 3, Role: role, ScopeGroupId: &scope})
+		if p.IsAdmin() || p.CanWrite() || p.IsScoped() || !p.RequiresScope() || !p.IsGroupLimited() {
+			t.Fatalf("role %q: principal %+v is not deny-all", role, p)
+		}
+		if ValidAccountRole(&models.User{Role: role}) {
+			t.Fatalf("role %q accepted as a valid account role", role)
+		}
+	}
+	for _, role := range models.ValidRoles {
+		if p := FromUser(&models.User{Role: role}); p.Role != role {
+			t.Fatalf("valid role %q rewritten to %q", role, p.Role)
+		}
+	}
+}
