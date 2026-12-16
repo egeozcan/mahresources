@@ -1025,10 +1025,10 @@
                         </div>
                     </template>
 
-                    {# Plugin block (unavailable - plugin disabled) #}
+                    {# Plugin block (unavailable - plugin disabled, or not opened to this account) #}
                     <template x-if="block.type.startsWith('plugin:') && !blockTypes.find(bt => bt.type === block.type)">
                         <div class="p-4 bg-stone-50 border border-stone-200 rounded text-stone-500 text-sm">
-                            This block requires the "<span x-text="block.type.split(':')[1]"></span>" plugin which is not currently enabled.
+                            This block requires the "<span x-text="block.type.split(':')[1]"></span>" plugin, which is not available.
                         </div>
                     </template>
                 </div>

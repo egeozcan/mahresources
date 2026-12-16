@@ -88,6 +88,11 @@ A value replaces one complete argv element; it is never split, quoted or parsed
 by Mahresources. Every placeholder must be supplied and nonempty, and the
 host-filled `exchange_dir` key cannot be overridden.
 
+The acting account needs a role that may write. With authentication on, a call
+made while a guest is viewing a page, shortcode or slot, or from a completion
+callback whose account was since deleted or disabled, returns `nil, error` and
+records no run. With authentication off, and from `init`, there is no such check.
+
 The fourth argument is an optional options table whose only key is `inputs`: a
 string-to-string table of declared input file names to contents. The callback
 stays the third argument, so supplying files without one reads
@@ -190,6 +195,15 @@ mah.fs.discard_run(run_id) -> true | nil, error
 }
 ```
 
+Each call re-reads the acting account. A deleted or disabled account gets
+`nil, error` from all five. `discard` and `discard_run` also need a role that may
+write, so an account demoted to guest can still list and read its earlier runs
+but not discard them. With authentication off, a call with no acting account (a schedule
+handler, a page, an action, a hook) acts as the current root administrator, the
+oldest enabled administrator, and sees the runs that account owns plus runs
+recorded with no owner. Runs owned by an earlier root administrator keep that
+owner and are not shown.
+
 `runs()` returns only this plugin's runs visible to the acting user:
 
 ```lua
@@ -235,8 +249,10 @@ mah.fs.create_resource(run_id, name, fields [, on_import])
 (numeric ID array), `meta` (table), `series_id` and `series_slug`. When both
 series fields are present, a positive `series_id` wins. It does not accept an owner or a
 path.
-The import is attributed to the user who submitted it and that user's current
-role and subtree scope are checked again when a worker starts. If that user was
+The import is attributed to the user who submitted it. That account is read
+again when the call is made: a guest, or a deleted or disabled account, gets
+`nil, error` and no import is recorded. Its current role and subtree scope are
+checked again when a worker starts. If that user was
 deleted, access and pending work fail closed. A run deliberately submitted with
 no actor is distinct: the current caller supplies and is checked as the import
 actor.
@@ -572,6 +588,17 @@ Return the total number of matching entities as a number, or `nil, error_string`
 local total = mah.db.count_resources({ owner_id = 5, content_type = "image/" })
 local tagged = mah.db.count_notes({ tags = {1} })
 ```
+
+### Resource Existence Check
+
+```lua
+local exists, err = mah.db.resource_exists_unscoped(id)
+if exists == nil then
+    return "cannot tell: " .. err
+end
+```
+
+Returns `true` if a resource row with that id exists, `false` if it does not, or `nil, error_string` if the binding cannot answer. It answers only when the acting account, read again on every call, is an administrator with no scope group (or when no account is acting, as with authentication off). For any other binding, including a disabled or deleted account, an account whose row could not be read, or a user confined to a subtree, it returns the error and never `false`. So `false` always means the row is gone, which `mah.db.get_resource` returning `nil` cannot tell you: a resource outside the caller's reach also reads as `nil` there. Use it before destroying plugin data on the strength of a missing resource.
 
 ### MRQL Query
 
@@ -1095,6 +1122,18 @@ Start jobs after the transaction returns.
 Keep the callback short for the same reason: it holds the database write lock
 for as long as it runs, and on SQLite every other writer in the process fails
 once its `busy_timeout` expires.
+On PostgreSQL the transaction also takes the locks that group updates, merges,
+deletes and account changes take, as its first statements, so a group update
+inside it cannot deadlock against a concurrent merge. Those operations wait
+for your transaction to finish. Your transaction waits up to 5 seconds for any
+of them already running; if they are still running then, `mah.db.transaction`
+returns `nil` and an error starting `plugin transaction not started: a group
+or account change is in progress`, your callback does not run, and nothing is
+written, so you can try again later. The limit applies only to these locks, not
+to the statements inside your callback. Sign-ins, API token creation and
+user edits take the same account lock: a sign-in waits at most 2 seconds for
+it and then fails with an error the user can retry, so keep transactions
+short, especially in a hook that runs on every save.
 
 **Nesting is a savepoint.** Calling `mah.db.transaction` while one is already
 open marks a savepoint on it rather than opening a second transaction: your
@@ -1397,12 +1436,13 @@ local job_id = mah.start_job("Import data", function(jid)
 end)
 ```
 
-The job appears in the job system and is tracked via SSE events. Three limits apply:
+The job appears in the job system and is tracked via SSE events. These limits apply:
 
 - The callback runs under a 5 minute deadline, after which it is stopped and its job fails with the class `timeout`. The same bound applies to a `mah.schedule` run. If the plugin is disabled or the server shuts down while the callback runs, it is stopped at its next step and its job ends `interrupted`; see [When the server stops](./plugin-actions.md#when-the-server-stops).
 - A job that has not started can be cancelled from the Jobs panel or the Job Center, and its callback then never runs. A running `mah.start_job` job cannot be cancelled.
 - The job waits `queued` until its turn comes: in each server process a plugin runs one of its async actions, `mah.start_job` jobs and schedule runs at a time, its actions and jobs start in the order they were submitted, and the job also needs one of the process's 3 plugin job slots and room in the deployment's job budget (`-max-job-concurrency`). A job whose plugin is disabled before its turn comes never runs, and ends as cancelled. A job started from inside an action or another job of the same plugin therefore starts after that handler returns. A full budget never makes the call raise: it returns the job id at once, and the callback runs when a slot frees.
 - The call raises `plugin has been disabled` instead of returning a job id when the plugin was disabled between the call and the registration.
+- The job is recorded for the acting account, so it needs a role that may write. Called while a guest is viewing a page, shortcode or slot, or from a callback whose account was since deleted or disabled, the call raises `could not start the job: ...` and records nothing. With authentication off, and from `init`, there is no such check.
 
 ## mah.schedule -- Recurring Work
 
@@ -1750,7 +1790,10 @@ local date for part of every day outside UTC; compare a note's date with
 ### Verifying a webhook signature
 
 The reason `hmac_sha256` and `secure_compare` exist -- a `mah.api` endpoint that
-cannot check a signature has to trust every caller:
+cannot check a signature has to trust every caller. `ctx.body` is the body after
+the host removes the `csrf_token` field (see the table below), so sign a content
+type the host leaves unchanged, such as `application/json`; a signature over an
+urlencoded or multipart form that carries `csrf_token` will not verify:
 
 ```lua
 mah.api("POST", "hook", function(ctx)
@@ -1813,12 +1856,12 @@ The handler receives a single `ctx` table:
 | `ctx.query` | table | URL query parameters |
 | `ctx.params` | table | Always empty for `mah.api` handlers; parse `ctx.body` instead |
 | `ctx.headers` | table | Request headers (lowercase keys) |
-| `ctx.body` | string | Raw request body. `nil` when the request carries no body |
+| `ctx.body` | string | The request body as sent, minus the `csrf_token` field (see below). `nil` when the request carries no body |
 | `ctx.principal` | table | The authenticated caller: `userId`, `username`, `role`, `isAdmin`, `scopeGroupId`, `superUser`. Absent when the request carries no principal |
 | `ctx.json(data)` | function | Set the JSON response body |
 | `ctx.status(code)` | function | Set the HTTP status code (default: 200) |
 
-`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` omits `csrf_token` for the same reason. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
+`ctx.headers` omits `authorization`, `proxy-authorization`, `cookie` and `x-csrf-token`, so a plugin never sees the caller's credential, and a header sent more than once arrives as an array of strings rather than one string. `ctx.query` and `ctx.params` omit `csrf_token` for the same reason, and so do `ctx.path` (the parameter is removed from the URL's query string) and `ctx.body`. In an urlencoded body (or one with no content type) the `csrf_token` pair is removed; in a multipart body the `csrf_token` part is removed, with every other part kept byte for byte. If a multipart body cannot be parsed (no boundary delimiter or close delimiter, or a malformed part header), `ctx.body` is the empty string. Other body types, such as JSON, reach the handler unchanged. An endpoint that needs to authenticate its own callers should use a header name of its own or a signature over the body, and `ctx.principal` is what tells it who the application already authenticated.
 
 ### Response Behavior
 

@@ -52,7 +52,9 @@ func (ctx *MahresourcesContext) requireEditorRole(op string) error {
 //
 // Every pluginDBAdapter writer and RunInTransaction carry it, so a guest or the
 // deny-all principal gets a read-only mah.db
-// (TestPluginDBAdapterWritersCarryAWriteRoleGuard pins that).
+// (TestPluginDBAdapterWritersCarryAWriteRoleGuard pins that). So does
+// mah.start_job's durable Job (pluginActionHostJobs.StartClosureJob), the same
+// Job kind as a registered action.
 //
 // It is on the operations a plugin surface reaches directly rather than on
 // every write in the tree: the ones below server/ that only a request can

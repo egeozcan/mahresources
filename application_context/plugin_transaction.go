@@ -102,9 +102,17 @@ func (a *pluginDBAdapter) RunInTransaction(inv *plugin_system.Invocation, body f
 	if err := bound.requireWriteRole("open a plugin transaction"); err != nil {
 		return err
 	}
+	return a.runBoundTransaction(bound, inv, func(txInv *plugin_system.Invocation, _ *pluginDBAdapter) error { return body(txInv) })
+}
 
+// runBoundTransaction opens the transaction for a context that has already
+// been bound to the invocation's principal and passed the write-role guard.
+func (a *pluginDBAdapter) runBoundTransaction(bound *MahresourcesContext, inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
 	var queue *deferredPluginHooks
 	if err := bound.WithTransaction(func(txCtx *MahresourcesContext) error {
+		if err := txCtx.lockAheadOfNestedGroupMutations(txCtx.db); err != nil {
+			return err
+		}
 		queue = &deferredPluginHooks{}
 		txCtx.deferredHooks = queue
 
@@ -112,7 +120,7 @@ func (a *pluginDBAdapter) RunInTransaction(inv *plugin_system.Invocation, body f
 		txInv := inv.BoundToTransaction(txAdapter)
 		txCtx.pluginInvocation = txInv
 
-		if err := body(txInv); err != nil {
+		if err := body(txInv, txAdapter); err != nil {
 			return err
 		}
 		return txCtx.transactionCanStillCommit()

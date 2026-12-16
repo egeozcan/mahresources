@@ -12,6 +12,7 @@ import (
 
 	"mahresources/application_context"
 	"mahresources/auth"
+	"mahresources/plugin_system"
 )
 
 // withCSRFProtection enforces a synchronizer-token check on state-changing,
@@ -83,12 +84,12 @@ func csrfTokenFromRequest(r *http.Request) string {
 		return v
 	}
 
-	ct := r.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+	// The same classification the plugin body redactor uses, so a body this
+	// reads a token from is a body the redactor strips it from (#118).
+	switch kind, _ := plugin_system.CSRFTokenBodyKind(r.Header.Get("Content-Type")); kind {
+	case plugin_system.CSRFBodyURLEncoded:
 		return r.PostFormValue("csrf_token")
-	}
-
-	if strings.HasPrefix(ct, "multipart/form-data") {
+	case plugin_system.CSRFBodyMultipart:
 		return peekMultipartCSRFToken(r)
 	}
 	return ""

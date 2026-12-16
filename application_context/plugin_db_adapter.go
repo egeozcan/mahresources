@@ -193,6 +193,28 @@ func skipNotFound(err error) error {
 	return err
 }
 
+// ProbeResourceExistsUnscoped reports whether a resource row exists, for a binding
+// that can see every resource and for no other. A plugin's own "not found" from
+// GetResourceData cannot tell a deleted resource from one outside the bound
+// principal's reach, so a plugin that destroys its own data on "not found"
+// asks this instead. A scoped or non-admin principal, and the deny-all identity
+// of a deleted, disabled or unreadable account, get an error: never false.
+func (a *pluginDBAdapter) ProbeResourceExistsUnscoped(id uint) (bool, error) {
+	// A nil principal is the unbound singleton or an actor-less worker path
+	// (authentication off): the same unscoped state requireRole treats as
+	// permitted. Principal() would turn it into the system principal. An
+	// administrator is never scoped by the account store; IsScoped is checked
+	// anyway, as the page-side check does.
+	if p := a.ctx.principal; p != nil && (!p.IsAdmin() || p.IsScoped()) {
+		return false, errors.New("resource_exists_unscoped needs an administrator with no scope; this account cannot see every resource")
+	}
+	var n int64
+	if err := a.ctx.db.Model(&models.Resource{}).Where("id = ?", id).Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (a *pluginDBAdapter) GetNoteData(id uint) (map[string]any, error) {
 	note, err := a.ctx.GetNote(id)
 	if err != nil {

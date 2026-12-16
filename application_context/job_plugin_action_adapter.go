@@ -2078,6 +2078,18 @@ func (h *pluginActionHostJobs) StartClosureJob(request plugin_system.ClosureJobR
 		// is the behaviour every bare manager has always had.
 		return nil, nil
 	}
+	// The same write-role floor a registered action has (pluginActionRefusal):
+	// mah.start_job reaches here from a page, shortcode or slot a guest may be
+	// reading, and from a callback whose account has since been deleted or
+	// disabled, which resolves to the deny-all identity. Neither may leave a
+	// durable Job and background work behind. The zero actor (auth off, init,
+	// a schedule with no owner) is a caller nobody made a role claim about.
+	if request.ActorUserID != 0 {
+		bound := h.ctx.WithPrincipal(h.ctx.principalForPluginActor(request.ActorUserID))
+		if err := bound.requireWriteRole("start a plugin job"); err != nil {
+			return nil, err
+		}
+	}
 	label := request.Label
 	if pm := h.ctx.PluginManager(); pm != nil {
 		// Redacted where plugin_system took it, and again here, because the title

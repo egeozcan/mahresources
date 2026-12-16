@@ -55,6 +55,17 @@ type EntityQuerier interface {
 	AddResourceVersionFromURL(reqCtx context.Context, resourceID uint, url string, comment string) (map[string]any, error)
 }
 
+// UnscopedResourceChecker is the optional EntityQuerier half behind
+// mah.db.resource_exists_unscoped. It answers whether a resource row exists, and
+// only for a binding that can see every resource: the live acting account is an
+// administrator with no scope group (or there is no acting account, as with
+// authentication off). For any other binding, a deny-all one included, it
+// returns an error rather than false, so a caller can tell "deleted" from "not
+// visible to me".
+type UnscopedResourceChecker interface {
+	ProbeResourceExistsUnscoped(id uint) (bool, error)
+}
+
 // EntityWriter provides write access to entities for plugins.
 // Note: Update methods replace ALL fields; omitted fields revert to zero values.
 // This includes associations — updating a note without specifying tags will clear its tags.
@@ -734,6 +745,30 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	registerCounter("count_notes", func(db EntityQuerier, f map[string]any) (int64, error) { return db.CountNotes(f) })
 	registerCounter("count_resources", func(db EntityQuerier, f map[string]any) (int64, error) { return db.CountResources(f) })
 	registerCounter("count_groups", func(db EntityQuerier, f map[string]any) (int64, error) { return db.CountGroups(f) })
+
+	// mah.db.resource_exists_unscoped(id) -> boolean | (nil, error)
+	//
+	// Unlike get_resource, "false" here means the row is gone, never "not
+	// visible": the host answers only when the live binding (the account is read
+	// again on every call, not taken from ctx.principal) is an unscoped
+	// administrator, and returns an error otherwise.
+	setRead("resource_exists_unscoped", func(L *lua.LState) int {
+		db := pm.querierFor(L)
+		checker, ok := db.(UnscopedResourceChecker)
+		if !ok {
+			L.Push(lua.LNil)
+			L.Push(lua.LString("resource_exists_unscoped is not available"))
+			return 2
+		}
+		exists, err := checker.ProbeResourceExistsUnscoped(checkEntityID(L, 1))
+		if err != nil {
+			L.Push(lua.LNil)
+			L.Push(lua.LString(err.Error()))
+			return 2
+		}
+		L.Push(lua.LBool(exists))
+		return 1
+	})
 
 	// mah.db.get_resource_data(id) -> (base64_string, mime_type) or (nil, nil, error)
 	//

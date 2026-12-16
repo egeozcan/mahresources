@@ -37,6 +37,27 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		}
 	}
 
+	// A non-admin is refused a merge of any group that is someone's scope. Check
+	// it before dispatching hooks so a refused merge usually fires none; the same
+	// check is repeated under the lock below, which is the one that decides.
+	if !ctx.Principal().IsAdmin() {
+		for _, id := range loserIds {
+			if err := rejectGroupDeletionIfUserScope(ctx.db, id); err != nil {
+				return err
+			}
+		}
+	}
+
+	// before_group_delete runs BEFORE the transaction, as in DeleteGroup. The
+	// transaction holds the user-management and tree advisory locks for its whole
+	// length, and a hook that opens its own mah.db.transaction (a separate
+	// connection) takes the same locks first thing and would wait on its caller.
+	for _, id := range loserIds {
+		if err := ctx.prepareGroupDelete(id); err != nil {
+			return err
+		}
+	}
+
 	var deleteEffects []groupDeleteEffect
 	err := ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
 		if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
@@ -86,7 +107,8 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// so only an admin or the system may cause that move; anyone else gets
 		// the refusal a delete of that group already gives. Checked here, under
 		// the user-management lock and the loser row locks, and before any
-		// transfer or before_group_delete hook runs.
+		// transfer runs (the before_group_delete hooks already ran, outside the
+		// locks; this check repeats the pre-dispatch one against current state).
 		if !altCtx.Principal().IsAdmin() {
 			for _, id := range loserIds {
 				if err := rejectGroupDeletionIfUserScope(altCtx.db, id); err != nil {
@@ -286,9 +308,6 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			if err := transferUserScopeReferences(altCtx.db, loser.ID, winner.ID); err != nil {
 				return err
 			}
-			if err := altCtx.prepareGroupDelete(loser.ID); err != nil {
-				return err
-			}
 			effect, err := altCtx.deleteGroupInTransaction(loser.ID)
 			if err != nil {
 				return err
@@ -453,6 +472,13 @@ func (ctx *MahresourcesContext) BulkAddMetaToGroups(query *query_models.BulkEdit
 func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) error {
 	groupIDs := deduplicateUints(query.ID)
 	sort.Slice(groupIDs, func(i, j int) bool { return groupIDs[i] < groupIDs[j] })
+	// Hooks first, outside the transaction and its advisory locks (see
+	// MergeGroups and DeleteGroup).
+	for _, id := range groupIDs {
+		if err := ctx.prepareGroupDelete(id); err != nil {
+			return err
+		}
+	}
 	var deleteEffects []groupDeleteEffect
 	err := ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
 		if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
@@ -465,9 +491,6 @@ func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) 
 		}
 		altCtx.db = rescoped
 		for _, id := range groupIDs {
-			if err := altCtx.prepareGroupDelete(id); err != nil {
-				return err
-			}
 			effect, err := altCtx.deleteGroupInTransaction(id)
 			if err != nil {
 				return err

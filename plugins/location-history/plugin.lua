@@ -31,7 +31,7 @@ plugin = {
     api_version = 1,
     name = "location-history",
     label = "Location History",
-    version = "1.1.1",
+    version = "1.1.2",
     description = "Import a Google location export (Takeout Timeline JSON) and ask where you were at a given time, or how often you were near a place.",
     capabilities = { "db:read", "kv", "actions", "pages", "api", "hooks" },
     settings = {
@@ -788,20 +788,23 @@ local SWEEP_EVERY = 10 * 60
 -- store). The delete hook is a notification the host drops when the plugin is
 -- busy (an import holds it for minutes), so this catches what it missed.
 --
--- "Not found" only means "deleted" to a caller who can read every resource,
--- so this runs only for an administrator with no scope (see maybe_sweep), and
--- forgets on a definite "not found", never on a failed read. An import still
--- writing -- in another server process, which has its own VM -- has a fresh
--- writing marker and is left alone.
+-- "Not found" only means "deleted" to a binding that can read every resource.
+-- The caller's ctx.principal that maybe_sweep checked is a snapshot from before
+-- the request waited for the plugin, and mah.db.get_resource cannot tell a
+-- deleted resource from one outside the live binding's reach (an account
+-- disabled, deleted or moved into a subtree since, or whose user row could not
+-- be read). So each absence is confirmed through
+-- mah.db.resource_exists_unscoped, which re-reads the account and answers only
+-- for an administrator with no scope: false means the row is gone, and an error
+-- means "cannot tell". Only a definite false forgets; an empty library is
+-- therefore swept like any other.
 local function sweep_orphans()
     local forgotten = 0
     for _, key in ipairs(mah.kv.list("imp:")) do
         local id = tonumber(key:match("^imp:(%d+)$"))
         if id then
-            local resource, err = mah.db.get_resource(id)
-            if not resource and not err and forget(id) then
-                forgotten = forgotten + 1
-            end
+            local exists, err = mah.db.resource_exists_unscoped(id)
+            if exists == false and not err and forget(id) then forgotten = forgotten + 1 end
         end
     end
     -- Every write that can stop part way -- an import, a forget -- leaves its

@@ -247,14 +247,19 @@ Two consequences worth knowing:
   exist, and which ones a given account may not use.
 - **A closed plugin is not listed.** It does not appear in the Plugins menu
   (desktop or mobile) or the `/plugins` directory, nor in the shortcode
-  autocomplete, docs or lint results, for a group-limited account. The "Manage Plugins" link is shown to administrators only.
+  autocomplete, docs or lint results, nor in the note editor's "+ Add Block"
+  picker, for a group-limited account. Such an account cannot add or edit a
+  closed plugin's block either; one already in a note shows as unavailable. The "Manage Plugins" link is shown to administrators only.
 - **Actions are covered.** A group-limited account running a plugin action from
   a card or the bulk bar gets `403` unless that plugin is open to it. This is
   the one place the setting *narrows* what such an account could do before, and
   it is deliberate: an action is the most direct way to make a plugin's Lua run.
   A **guest** is refused whatever this setting says, because running an action is
   a write and a guest is read-only. Opening a plugin to guests gives them its
-  pages, shortcodes and slots, never its actions.
+  pages, shortcodes and slots, never its actions. The same holds for background
+  work those surfaces start: `mah.start_job` called while a guest (or a deleted or
+  disabled account) is acting raises `could not start the job: ...` and records
+  no Job.
   The buttons follow the same rule, so an action that would be refused is not
   drawn: the detail sidebar, the card menu and the bulk bar each list only the
   actions that account could run, and `GET /v1/plugin/actions` answers the same
@@ -310,7 +315,7 @@ Plugin egress does **not** use `HTTP_PROXY`/`HTTPS_PROXY`. Through a proxy the d
 
 ### What this does not cover
 
-A plugin never receives its caller's credentials. The `Authorization` header, session cookie, `X-CSRF-Token` and `Proxy-Authorization` are withheld from `mah.api` handlers and plugin pages; so is `csrf_token` as a query parameter or form field, since this application accepts the token as a header or a form field and a client may still send it in the URL. Without that, a plugin could call this server's own API as its caller and have the *application* fetch a URL of the plugin's choosing.
+A plugin never receives its caller's credentials. The `Authorization` header, session cookie, `X-CSRF-Token` and `Proxy-Authorization` are withheld from `mah.api` handlers and plugin pages; so is `csrf_token` as a query parameter or form field, since this application accepts the token as a header or a form field and a client may still send it in the URL. It is removed from the raw URL (`ctx.path`) and the raw body (`ctx.body`) as well as from the parsed `ctx.query` and `ctx.params`. In `ctx.body` that means the `csrf_token` pair of an urlencoded body or the `csrf_token` part of a multipart body; a multipart body that cannot be parsed is withheld entirely, and other body types are unchanged. Without that, a plugin could call this server's own API as its caller and have the *application* fetch a URL of the plugin's choosing.
 
 Credential-bearing entity fields are withheld too. The entity handed to a shortcode is built by walking every exported field, so a credential added to a model would be exposed by default; `ShareToken`, `TokenHash`, `CsrfToken` and `PasswordHash` are withheld by name. A note's share token is a bearer credential granting anonymous read of that note, and `render` -- the least privileged capability that sees an entity at all -- would otherwise be handed one.
 

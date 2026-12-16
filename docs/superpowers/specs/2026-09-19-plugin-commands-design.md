@@ -839,7 +839,12 @@ and recovery — an enqueue that vanishes on restart is not acceptable:
      created with `actorless_at_submission = true` is accessible to any
      principal acting for the plugin. When deletion nulls an ordinary run's
      actor, that flag remains false and Lua access fails closed; it does not
-     turn the row into an intentionally actor-less schedule run.
+     turn the row into an intentionally actor-less run. A schedule handler
+     acts as the schedule's stored owner, so its runs are owned runs, not
+     actor-less ones. With auth off that owner is the root admin, and the
+     host maps an actor-less exchange call (page, action, hook) to the root
+     admin as well, so every entry point of the plugin sees the same runs
+     (issue #139).
   2. **Finished state**: the run must be terminal; file operations against
      a running or queued run are refused. Recovery never makes a recorded
      live-but-unverifiable group terminal. The no-pgid crash shape is flagged
@@ -1025,6 +1030,17 @@ options: name, description, tags, groups, meta).
   cannot start or be re-driven through that run. The invariant and its reason
   are documented beside the other fail-closed models in
   `application_context/user_admin_guard.go`.
+- Acting-account checks (issue #138). `mah.commands.run` with a non-zero actor
+  re-reads the account and requires a writing role (`requireWriteRole("run a
+  plugin command")` in `SubmitPluginCommand`), so a guest on a read surface,
+  and a callback whose account was disabled or deleted, cannot start a process.
+  The exchange calls re-read a non-zero actor too: a deleted, disabled or
+  unreadable account is refused every `mah.fs` call; `discard` and
+  `discard_run` also require a writing role, while `runs/list/read` do not, so
+  a user demoted to guest can still read output it produced earlier. A run
+  that was already queued when its account was disabled is not re-checked at
+  claim: it runs, and its completion callback can neither submit again nor
+  reach the exchange.
 
 ## 8. Testing
 

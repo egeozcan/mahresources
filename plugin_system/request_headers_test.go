@@ -2,6 +2,8 @@ package plugin_system
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -78,11 +80,12 @@ func TestRedactionCoversThisAppsCredentialSurface(t *testing.T) {
 
 // TestTheCSRFTokenIsWithheldInEverySpellingItIsAccepted.
 //
-// server/csrf.go accepts the token three ways: the X-CSRF-Token header, a
-// csrf_token query parameter (native multipart upload forms cannot set a
-// header), and a csrf_token urlencoded form field. Withholding only the header
-// leaves the stated invariant — a plugin never sees the caller's credentials —
-// false for the other two, while the query string is handed over in full.
+// server/csrf.go accepts the token as the X-CSRF-Token header, a csrf_token
+// urlencoded form field, or the first part of a multipart body; a stale client
+// may still send it in the query string. Withholding only the header leaves the
+// stated invariant — a plugin never sees the caller's credentials — false for
+// the others. The raw URL and body (ctx.path, ctx.body) are covered by
+// TestRawPathAndBodyWithholdTheCSRFToken.
 func TestTheCSRFTokenIsWithheldInEverySpellingItIsAccepted(t *testing.T) {
 	query := map[string]any{
 		"csrf_token": "tok-do-not-leak",
@@ -133,5 +136,92 @@ func TestAPluginNeverSeesAnEntitysShareToken(t *testing.T) {
 		if v, present := got[withheld]; present {
 			t.Errorf("%s reached the plugin: %v", withheld, v)
 		}
+	}
+}
+
+func TestRawPathAndBodyWithholdTheCSRFToken(t *testing.T) {
+	u, _ := url.Parse("/plugins/p/form?a=1&CSRF%5Ftoken=tok&b=%20x#frag")
+	if got := RedactedRequestURL(u); got != "/plugins/p/form?a=1&b=%20x#frag" {
+		t.Errorf("RedactedRequestURL = %q", got)
+	}
+	for ct, body := range map[string]string{
+		"application/x-www-form-urlencoded; charset=utf-8": "csrf_token=tok&a=1",
+		"": "a=1&csrf_token=tok",
+	} {
+		if got := RedactCredentialBody(ct, body); got != "a=1" {
+			t.Errorf("RedactCredentialBody(%q, %q) = %q", ct, body, got)
+		}
+	}
+	lf := "--B\nContent-Disposition: form-data; name=\"title\"\n\nkeep\n--B\ncontent-disposition: form-data; name=\"CSRF_TOKEN\"\n\ntok\n--B--\n"
+	if got := RedactCredentialBody("multipart/form-data; boundary=B", lf); got != "--B\nContent-Disposition: form-data; name=\"title\"\n\nkeep\n--B--\n" {
+		t.Errorf("multipart with LF endings = %q", got)
+	}
+	if got := RedactCredentialBody("application/json", `{"csrf_token":"tok"}`); got != `{"csrf_token":"tok"}` {
+		t.Errorf("a JSON body was rewritten: %q", got)
+	}
+}
+
+// A multipart header may be folded (RFC 5322 continuation line). Go's
+// multipart reader, which server/csrf.go uses, unfolds it, so the request
+// authenticates with the token in a part whose field name sits on the
+// continuation line (#118 review R118-1).
+func TestFoldedMultipartHeaderStillWithholdsTheCSRFToken(t *testing.T) {
+	const ct = "multipart/form-data; boundary=B"
+	for _, nl := range []string{"\r\n", "\n"} {
+		body := "--B" + nl +
+			"Content-Disposition: form-data;" + nl + " name=\"csrf_token\"" + nl + nl + "SECRETTOK" + nl +
+			"--B" + nl +
+			"Content-Disposition: form-data; name=\"title\"" + nl + nl + "keep" + nl +
+			"--B--" + nl
+		want := "--B" + nl + "Content-Disposition: form-data; name=\"title\"" + nl + nl + "keep" + nl + "--B--" + nl
+		if got := RedactCredentialBody(ct, body); got != want {
+			t.Errorf("folded header, nl=%q: got %q want %q", nl, got, want)
+		}
+	}
+}
+
+// A line that merely starts with the boundary is payload, not a delimiter, and
+// a plugin must see it byte for byte (R118-2).
+func TestMultipartBoundaryPrefixInsideAPartIsPreserved(t *testing.T) {
+	const ct = "multipart/form-data; boundary=BOUNDARY"
+	payload := "line one\r\n--BOUNDARYx\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nnot a header\r\n--BOUNDARY-- trailing\r\nend"
+	body := "--BOUNDARY\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nTOK\r\n" +
+		"--BOUNDARY\r\nContent-Disposition: form-data; name=\"notes\"\r\n\r\n" + payload + "\r\n" +
+		"--BOUNDARY \t\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nv\r\n" +
+		"--BOUNDARY--\r\nepilogue"
+	want := "--BOUNDARY\r\nContent-Disposition: form-data; name=\"notes\"\r\n\r\n" + payload + "\r\n" +
+		"--BOUNDARY \t\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nv\r\n" +
+		"--BOUNDARY--\r\nepilogue"
+	if got := RedactCredentialBody(ct, body); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// A multipart body that cannot be parsed the way the CSRF middleware parses it
+// is withheld whole rather than passed through.
+func TestUnparseableMultipartBodyIsWithheld(t *testing.T) {
+	const ct = "multipart/form-data; boundary=B"
+	for name, body := range map[string]string{
+		"no close delimiter": "--B\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nTOK\r\n",
+		"bad header line":    "--B\r\nnot a header\r\n\r\nx\r\n--B--\r\n",
+		"no delimiter":       "csrf_token=TOK",
+	} {
+		if got := RedactCredentialBody(ct, body); got != "" {
+			t.Errorf("%s: body not withheld: %q", name, got)
+		}
+	}
+}
+
+// A Referer repeats the previous page's query string, so a csrf_token a stale
+// client put in a URL is stripped from it too; the rest of the URL is kept.
+func TestSafeRequestHeadersStripTheCSRFTokenFromReferer(t *testing.T) {
+	header := http.Header{}
+	header.Set("Referer", "https://mah.example/plugins/p/page?a=1&csrf_token=SECRET&b=2")
+	got, _ := SafeRequestHeaders(header)["referer"].(string)
+	if strings.Contains(got, "SECRET") || strings.Contains(got, "csrf_token") {
+		t.Fatalf("referer still carries the token: %q", got)
+	}
+	if got != "https://mah.example/plugins/p/page?a=1&b=2" {
+		t.Fatalf("referer changed beyond the token: %q", got)
 	}
 }

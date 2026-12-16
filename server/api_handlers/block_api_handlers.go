@@ -273,6 +273,14 @@ func ReorderBlocksHandler(ctx contracts.BlockWriter) func(http.ResponseWriter, *
 	}
 }
 
+// BlockTypesContext is what the block-type listing needs: the note's filter
+// subject, and the per-plugin toggle that decides plugin reach for a
+// group-limited caller.
+type BlockTypesContext interface {
+	contracts.BlockTypeFilterResolver
+	PluginAllowsScopedPrincipals(pluginName string) bool
+}
+
 // BlockTypeInfo represents the API response for a block type
 type BlockTypeInfo struct {
 	Type           string          `json:"type"`
@@ -306,8 +314,21 @@ type BlockTypeInfo struct {
 // it — a filter on what can be added must not become a filter on what can be
 // seen. Without noteId the flag is absent and every entry is listed, which is
 // what every other caller gets today.
-func GetBlockTypesHandler(ctx contracts.BlockTypeFilterResolver) func(http.ResponseWriter, *http.Request) {
+//
+// Plugin reach is the exception, and it does remove entries: a plugin block type
+// is listed only when auth.PluginAccessFor lets the caller reach its plugin,
+// the predicate the batch render and the shortcode docs use. A group-limited
+// account is refused the render of a closed plugin's block anyway ("plugin
+// block not found"), so listing the type would only tell it which plugins are
+// installed, and offer it a block it could add but never see (#161).
+// CreateBlock and UpdateBlockContent refuse the same types.
+func GetBlockTypesHandler(ctx BlockTypesContext) func(http.ResponseWriter, *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
+		var allowsScoped func(string) bool
+		if ctx != nil {
+			allowsScoped = ctx.PluginAllowsScopedPrincipals
+		}
+		reach := auth.PluginAccessFor(request.Context(), allowsScoped)
 		var noteTypeID, ownerCategoryID *uint
 		filterToNote := false
 		if noteID := uint(http_utils.GetIntQueryParameter(request, "noteId", 0)); noteID > 0 && ctx != nil {
@@ -338,6 +359,9 @@ func GetBlockTypesHandler(ctx contracts.BlockTypeFilterResolver) func(http.Respo
 			}
 
 			if pbt, ok := bt.(*plugin_system.PluginBlockType); ok {
+				if !reach(pbt.PluginName) {
+					continue
+				}
 				if filterToNote {
 					allowed := pbt.Filters.Allows(noteTypeID, ownerCategoryID)
 					info.Allowed = &allowed
