@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"errors"
 	"testing"
 
 	"gorm.io/gorm/clause"
@@ -67,5 +68,31 @@ func TestAppendLinksDoesNotReplayThePreloadedSlice(t *testing.T) {
 	}
 	if !have[b.ID] {
 		t.Fatalf("the carrier's slice lacks the appended group: %+v", carrier.Groups)
+	}
+}
+
+// refuseHeirInsideDeletedSubtree's recursive query must end on a chain that
+// loops without reaching the deleted group, and must find it on one that does.
+func TestRefuseHeirInsideDeletedSubtreeEndsOnALoop(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	p := &models.Group{Name: "heir-loop-P"}
+	q := &models.Group{Name: "heir-loop-Q"}
+	other := &models.Group{Name: "heir-loop-other"}
+	for _, g := range []*models.Group{p, q, other} {
+		if err := ctx.db.Create(g).Error; err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+	}
+	if err := ctx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", q.ID, p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", p.ID, q.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseHeirInsideDeletedSubtree(ctx.db, other.ID, p.ID); err != nil {
+		t.Fatalf("a loop that does not reach the deleted group: %v, want nil", err)
+	}
+	if err := refuseHeirInsideDeletedSubtree(ctx.db, q.ID, p.ID); !errors.Is(err, ErrScopedDeleteCycle) {
+		t.Fatalf("a chain that reaches the deleted group: %v, want ErrScopedDeleteCycle", err)
 	}
 }
