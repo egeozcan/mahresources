@@ -1812,6 +1812,13 @@ mah.api("POST", "hook", function(ctx)
 end)
 ```
 
+`ctx.body` is the request body as sent, except that a URL-encoded body
+(`application/x-www-form-urlencoded`) has its `csrf_token` pairs removed, on
+Bearer and auth-off requests too. An HMAC over such a body that contains a
+`csrf_token` field will not match what the sender signed, so this recipe works
+unchanged for JSON and other bodies but not for form-encoded webhooks that carry
+that field.
+
 Compare digests with `secure_compare`, not `==`: string equality returns as soon
 as it finds a differing byte, which leaks the expected value through timing.
 

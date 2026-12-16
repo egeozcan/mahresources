@@ -162,47 +162,112 @@ func TestPluginBodyNeverCarriesCSRFToken(t *testing.T) {
 	}
 }
 
+// A URL-encoded media type is recognised by parsing it, not by a case-sensitive
+// prefix: a mixed-case type with parameters is a form on both plugin mounts, so
+// a body token is accepted and the plugin never sees it.
+func TestPluginFormMixedCaseContentType(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	const mixed = "Application/X-WWW-Form-Urlencoded; charset=UTF-8"
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+		body    string
+	}{
+		{"form field token", nil, "forget=42&csrf_token=" + token + "&keep=x%20y"},
+		{"header token and field", map[string]string{"X-CSRF-Token": token}, "forget=42&csrf_token=stray&keep=x%20y"},
+	}
+	for _, c := range cases {
+		for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+			h := map[string]string{"Content-Type": mixed}
+			for k, v := range c.headers {
+				h[k] = v
+			}
+			rr := doReq(tc, http.MethodPost, path, h, []*http.Cookie{cookie}, strings.NewReader(c.body))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%s POST %s: want 200, got %d: %s", c.name, path, rr.Code, rr.Body.String())
+			}
+			out := rr.Body.String()
+			if i := strings.Index(out, "<p>forget="); i >= 0 {
+				out = out[i : i+strings.Index(out[i:], "</p>")]
+			}
+			out = strings.ReplaceAll(out, `\u0026`, "&")
+			if strings.Contains(out, "stray") || strings.Contains(out, token) || strings.Contains(out, "csrf_token=") {
+				t.Errorf("%s POST %s: plugin saw the token: %s", c.name, path, out)
+			}
+			if !strings.Contains(out, "forget=42&keep=x%20y") {
+				t.Errorf("%s POST %s: plugin lost the form: %s", c.name, path, out)
+			}
+		}
+	}
+}
+
+// A type that only starts with the URL-encoded type is not a form: the body is
+// not searched for a token (403 without a header token) and reaches the plugin
+// unchanged when a header token is used.
+func TestPluginFormNonMatchingContentType(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	const other = "application/x-www-form-urlencodedX"
+
+	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": other},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("POST %s with a body token: want 403, got %d", path, rr.Code)
+		}
+
+		rr = doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": other, "X-CSRF-Token": token},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token=keepme"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("POST %s with a header token: want 200, got %d: %s", path, rr.Code, rr.Body.String())
+		}
+		out := strings.ReplaceAll(rr.Body.String(), `\u0026`, "&")
+		if !strings.Contains(out, "forget=42&csrf_token=keepme") {
+			t.Errorf("POST %s: a non-form body must reach the plugin unchanged, got %s", path, out)
+		}
+	}
+}
+
 // The plugin API's 1 MiB limit applies to the request as sent: a body over it
-// is refused whether the token came as a header or as a form field, even when
-// removing the token field would bring it under.
+// is refused whether the token came as a header or as a form field, with a known
+// or unknown length, even when removing the token field would bring it under.
+// A body exactly at the limit is accepted across the same matrix.
 func TestPluginAPIBodyLimitAppliesBeforeCSRFRedaction(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 
 	const limit = 1 << 20
-	for _, chunked := range []bool{false, true} {
-		// Original is limit+1 bytes; without the token field it would be far under.
-		field := "csrf_token=" + token + "&pad="
-		padded := field + strings.Repeat("a", limit+1-len(field))
-		headerBody := "pad=" + strings.Repeat("a", limit+1-len("pad="))
-		for name, tcse := range map[string]struct {
-			headers map[string]string
-			body    string
-		}{
-			"form field": {nil, padded},
-			"header":     {map[string]string{"X-CSRF-Token": token}, headerBody},
-		} {
-			h := map[string]string{"Content-Type": urlEncoded}
-			for k, v := range tcse.headers {
-				h[k] = v
-			}
-			var rd io.Reader = strings.NewReader(tcse.body)
-			if chunked {
-				// Hide the length so only the read-side limit can catch it.
-				rd = struct{ io.Reader }{rd}
-			}
-			rr := doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo", h, []*http.Cookie{cookie}, rd)
-			if rr.Code != http.StatusRequestEntityTooLarge {
-				t.Errorf("%s (chunked=%v): want 413, got %d", name, chunked, rr.Code)
-			}
+	fieldPrefix := "csrf_token=" + token + "&pad="
+	build := func(viaHeader bool, size int) (map[string]string, string) {
+		if viaHeader {
+			p := "pad="
+			return map[string]string{"X-CSRF-Token": token}, p + strings.Repeat("a", size-len(p))
 		}
-		// Exactly at the limit is accepted on both paths.
-		okField := "csrf_token=" + token + "&pad="
-		okBody := okField + strings.Repeat("a", limit-len(okField))
-		rr := doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo",
-			map[string]string{"Content-Type": urlEncoded}, []*http.Cookie{cookie}, strings.NewReader(okBody))
-		if rr.Code != http.StatusOK {
-			t.Errorf("at the limit (chunked=%v): want 200, got %d", chunked, rr.Code)
+		return nil, fieldPrefix + strings.Repeat("a", size-len(fieldPrefix))
+	}
+	for _, viaHeader := range []bool{false, true} {
+		for _, chunked := range []bool{false, true} {
+			for _, c := range []struct {
+				size int
+				want int
+			}{{limit, http.StatusOK}, {limit + 1, http.StatusRequestEntityTooLarge}} {
+				extra, body := build(viaHeader, c.size)
+				h := map[string]string{"Content-Type": urlEncoded}
+				for k, v := range extra {
+					h[k] = v
+				}
+				var rd io.Reader = strings.NewReader(body)
+				if chunked {
+					// Hide the length so only the read-side limit can catch it.
+					rd = struct{ io.Reader }{rd}
+				}
+				rr := doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo", h, []*http.Cookie{cookie}, rd)
+				if rr.Code != c.want {
+					t.Errorf("header=%v chunked=%v size=%d: want %d, got %d", viaHeader, chunked, c.size, c.want, rr.Code)
+				}
+			}
 		}
 	}
 }

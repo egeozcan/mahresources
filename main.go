@@ -125,8 +125,8 @@ func parseUint64Env(envVar string, defaultVal uint64) uint64 {
 }
 
 // parseBoolEnv reads a boolean environment variable with strconv.ParseBool
-// (1, t, true, 0, f, false in any case). Unset or empty is false. Any other
-// value is an error naming the variable.
+// (1, t, T, TRUE, true, True and 0, f, F, FALSE, false, False). Unset or
+// empty is false. Any other value is an error naming the variable.
 func parseBoolEnv(name string) (bool, error) {
 	val := os.Getenv(name)
 	if val == "" {

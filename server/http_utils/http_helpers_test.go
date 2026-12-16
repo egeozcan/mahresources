@@ -557,3 +557,22 @@ func TestRequestAcceptsHTML(t *testing.T) {
 		})
 	}
 }
+
+func TestIsURLEncodedForm(t *testing.T) {
+	cases := map[string]bool{
+		"application/x-www-form-urlencoded":                true,
+		"Application/X-WWW-Form-Urlencoded; charset=UTF-8": true,
+		"application/x-www-form-urlencoded;charset=utf-8":  true,
+		"application/x-www-form-urlencodedX":               false,
+		"application/x-www-form-urlencoded-extra":          false,
+		"":                                false,
+		"text/plain":                      false,
+		"multipart/form-data; boundary=x": false,
+		"application/x-www-form-urlencoded; =bad": false,
+	}
+	for ct, want := range cases {
+		if got := IsURLEncodedForm(ct); got != want {
+			t.Errorf("IsURLEncodedForm(%q) = %v, want %v", ct, got, want)
+		}
+	}
+}

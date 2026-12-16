@@ -1,0 +1,34 @@
+# HTTP edge, login rate limiting and sessions: issue batch
+
+Branch `fix/issues-http-login-sessions`. One record for eleven issues fixed together: what each fix decided, how it was checked, and what is left.
+
+## Issues and decisions
+
+- [x] **#188** Trust-off HTTP tests for both login endpoints and the session IP. Test only. Checked by forcing `clientIP(r, true)` at the call sites: all four tests fail.
+- [x] **#168** The login limiter's `ip:` key (and the AI-generation key with auth off) masks native IPv6 to its /64 (`application_context.RateLimitAddress`). Audit rows and session IPs keep the full address. The prefix is hardcoded; no flag until someone needs another one.
+- [x] **#173** The login key table no longer refuses untracked keys at capacity. It is bounded per kind (25,000 IP keys, 25,000 username keys). IP keys are evicted least recently charged first; keys with a reservation in flight are pinned outside the recency list, so eviction is O(1). Live username keys are never evicted. A full username table reclaims expired keys (a sweep at most once a second), and otherwise admits the new username untracked, limited by its IP key. Trade-off accepted: an attacker with enough addresses can flush IP state, but cannot lock anyone out.
+- [x] **#174** The generation limiter sweeps at most once a second when a new key arrives at capacity; it still fails closed.
+- [x] **#170** `withCSRFProtection` refuses a request with no session before reading its body.
+- [x] **#98** For an urlencoded token field the middleware buffers the body (net/http's 10 MB form limit) and puts it back unchanged. Plugin pages and `mah.api` remove `csrf_token` pairs at the handoff, after their own size limits, whatever way the request authenticated. Content types are matched with `mime.ParseMediaType`, as `ParseForm` does.
+- [x] **#175** Both `/public/` mounts share `publicAssetFileServer`, which answers 404 for directories.
+- [x] **#96** `ChangeOwnPassword` runs bcrypt before the transaction and compares hashes under the user-management lock, as login does.
+- [x] **#116** Expired sessions are purged at startup and hourly, in batches (`FOR UPDATE SKIP LOCKED` on Postgres, so the sweep never deadlocks with a user mutation). A login past 50 sessions evicts the least recently seen live ones, never the one just issued. The CLI logout half was already on master.
+- [x] **#131** `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` use `strconv.ParseBool`; an invalid value fails startup unless the flag is given. Startup logs the auth mode.
+- [x] **#130** `mr auth login`, `mr user create` and `mr user update` take `--password-stdin` or a no-echo prompt (`golang.org/x/term`, already in the module graph); `mr user update` adds `--prompt-password`.
+
+## Verification
+
+- A failing test first for each behaviour change, then the fix (Go unit tests under `server/`, `server/api_tests/`, `application_context/`, `cmd/mr/commands/`, `plugin_system/`).
+- Postgres: `TestExpiredSessionSweepSkipsRowsHeldByAUserMutationPG`.
+- A manual run of the built binary: `AUTH_ENABLED=yes` exits 1 naming the variable; `true` and unset log the two mode lines.
+- Full suites (Go SQLite and Postgres, browser E2E, CLI E2E) before the PR.
+
+## Review
+
+pi review loop over the branch diff. Round 1: 7 blocking findings (session cap bind limit and self-eviction, shutdown deadline, CSRF replay allocation and plugin API limit, limiter pending-key walk and username expiry). Round 2: 3 (Postgres sweep deadlock, expired rows displacing live ones at the cap, case-sensitive content-type checks). All fixed.
+
+Deferred:
+
+- A test that drives `main()` itself for the boolean variables (`main` is one function; the helpers are unit-tested).
+- Postgres overlap tests for the session cap and the self-service password change.
+- A page where users list and revoke their own sessions (`GetSessionsForUser` exists).

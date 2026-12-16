@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -54,7 +56,8 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 	f, isFile := cmd.InOrStdin().(*os.File)
 	isTerminal := isFile && term.IsTerminal(int(f.Fd()))
 	// --password-stdin on a terminal would echo what the user types, so it
-	// reads through the same no-echo prompt as the default path.
+	// reads through the no-echo prompt, but once: it promises the first line,
+	// so confirmation is reserved for the default prompt and --prompt-password.
 	if p.stdin && !isTerminal {
 		return readPasswordLine(cmd.InOrStdin())
 	}
@@ -65,7 +68,7 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 	if err != nil {
 		return "", err
 	}
-	if confirm {
+	if confirm && !p.stdin {
 		again, err := promptPassword(cmd, f, "Repeat password: ")
 		if err != nil {
 			return "", err
@@ -79,7 +82,29 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 
 func promptPassword(cmd *cobra.Command, f *os.File, label string) (string, error) {
 	fmt.Fprint(cmd.ErrOrStderr(), label)
-	b, err := term.ReadPassword(int(f.Fd()))
+	fd := int(f.Fd())
+	// term.ReadPassword turns echo off and only restores it on return, so an
+	// interrupt would leave the shell with invisible input. Restore it first.
+	if state, serr := term.GetState(fd); serr == nil {
+		sigs := make(chan os.Signal, 1)
+		done := make(chan struct{})
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		stderr := cmd.ErrOrStderr()
+		go func() {
+			select {
+			case <-sigs:
+				_ = term.Restore(fd, state)
+				fmt.Fprintln(stderr)
+				os.Exit(130)
+			case <-done:
+			}
+		}()
+		defer func() {
+			signal.Stop(sigs)
+			close(done)
+		}()
+	}
+	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(cmd.ErrOrStderr())
 	if err != nil {
 		return "", fmt.Errorf("read password: %w", err)
@@ -102,7 +127,11 @@ func readPasswordLine(r io.Reader) (string, error) {
 	if err != nil && err != io.EOF {
 		return "", fmt.Errorf("read password from standard input: %w", err)
 	}
-	line := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	// A carriage return is part of the ending only when a newline follows it.
+	line := string(b)
+	if strings.HasSuffix(line, "\n") {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	}
 	if len(line) > maxPasswordLine {
 		return "", fmt.Errorf("--password-stdin line is too long (limit %d bytes)", maxPasswordLine)
 	}

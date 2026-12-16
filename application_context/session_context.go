@@ -238,9 +238,13 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 // carry a later last_seen_at (a backward clock correction). One statement with
 // a user-scoped subquery: an account that predates the cap can hold more rows
 // than fit in a bind-parameter list, so no id is loaded or bound.
+//
+// Only unexpired rows compete for the kept slots: an expired row is dead
+// whatever its last_seen_at, so it must not displace a live session (a shortened
+// TTL leaves a newer row expired while an older one is still valid).
 func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint) error {
 	keep := tx.Model(&models.Session{}).Select("id").
-		Where("user_id = ? AND id <> ?", userID, keepID).
+		Where("user_id = ? AND id <> ? AND expires_at > ?", userID, keepID, time.Now()).
 		Order("last_seen_at DESC").Order("id DESC").
 		Limit(maxSessionsPerUser - 1)
 	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
@@ -279,9 +283,35 @@ func (ctx *MahresourcesContext) DeleteExpiredSessions() (int64, error) {
 	return ctx.deleteExpiredSessions(context.Background())
 }
 
+// expiredSessionBatch bounds one purge statement so it holds few row locks.
+const expiredSessionBatch = 500
+
 // deleteExpiredSessions is DeleteExpiredSessions bound to c, so a sweep
-// blocked on the database gives up when shutdown cancels it.
+// blocked on the database gives up when shutdown cancels it. It deletes in
+// bounded batches. On PostgreSQL each batch selects its rows FOR UPDATE SKIP
+// LOCKED: the sweep takes no user-management lock, and a user mutation deletes
+// the same rows in user_id order, so waiting on a row another transaction holds
+// could deadlock with it. A skipped row is either being deleted by that
+// transaction or is picked up by the next sweep. SQLite serializes writers, so
+// the same batch needs no locking clause.
 func (ctx *MahresourcesContext) deleteExpiredSessions(c context.Context) (int64, error) {
-	res := ctx.db.WithContext(c).Where("expires_at <= ?", time.Now()).Delete(&models.Session{})
-	return res.RowsAffected, res.Error
+	lock := ""
+	if ctx.Config.DbType == constants.DbTypePosgres {
+		lock = " FOR UPDATE SKIP LOCKED"
+	}
+	query := "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at <= ? ORDER BY id LIMIT ?" + lock + ")"
+	var total int64
+	for {
+		if err := c.Err(); err != nil {
+			return total, err
+		}
+		res := ctx.db.WithContext(c).Exec(query, time.Now(), expiredSessionBatch)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+		if res.RowsAffected < expiredSessionBatch {
+			return total, nil
+		}
+	}
 }

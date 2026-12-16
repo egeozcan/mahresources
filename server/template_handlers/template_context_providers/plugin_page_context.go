@@ -11,6 +11,7 @@ import (
 	"github.com/flosch/pongo2/v8"
 	"mahresources/auth"
 	"mahresources/plugin_system"
+	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
 )
 
@@ -207,7 +208,7 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 				body = string(bodyBytes)
 				// Parse URL-encoded form data into params
 				ct := request.Header.Get("Content-Type")
-				if strings.HasPrefix(ct, "application/x-www-form-urlencoded") || (ct == "" && len(bodyBytes) > 0) {
+				if http_utils.IsURLEncodedForm(ct) || (ct == "" && len(bodyBytes) > 0) {
 					// The plugin never sees the session's CSRF token, whichever
 					// way the request authenticated.
 					body = plugin_system.StripCredentialFormFields(body)

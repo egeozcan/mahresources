@@ -181,3 +181,25 @@ func TestPasswordStdinBounded(t *testing.T) {
 		}
 	}
 }
+
+// R2-5: only a CRLF ending is stripped; a bare carriage return at EOF is part
+// of the password.
+func TestPasswordStdinCarriageReturn(t *testing.T) {
+	s, bodies := recordingServer(t)
+	c := client.New(s.URL)
+	opts := &output.Options{Quiet: true}
+
+	for in, want := range map[string]string{
+		"pw\r":     "pw\r",
+		"pw\r\n":   "pw",
+		"pw\n":     "pw",
+		"p\rw\r\n": "p\rw",
+	} {
+		if err := runWithStdin(newAuthLoginCmd(c, opts), in, "--username", "alice", "--password-stdin"); err != nil {
+			t.Fatalf("stdin %q: %v", in, err)
+		}
+		if got := bodies["/v1/auth/login"]["password"]; got != want {
+			t.Fatalf("stdin %q: password = %q, want %q", in, got, want)
+		}
+	}
+}
