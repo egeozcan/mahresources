@@ -107,6 +107,14 @@ func (ctx *MahresourcesContext) CreateCategory(categoryQuery *query_models.Categ
 		CustomHoverCardCSS:          categoryQuery.CustomHoverCardCSS,
 		CustomPanelSummary:          categoryQuery.CustomPanelSummary,
 		CustomPanelSummaryCSS:       categoryQuery.CustomPanelSummaryCSS,
+		CustomDetailTitle:           categoryQuery.CustomDetailTitle,
+		CustomDetailTitleCSS:        categoryQuery.CustomDetailTitleCSS,
+		CustomDetailDescription:     categoryQuery.CustomDetailDescription,
+		CustomDetailDescriptionCSS:  categoryQuery.CustomDetailDescriptionCSS,
+		CustomCardTitle:             categoryQuery.CustomCardTitle,
+		CustomCardTitleCSS:          categoryQuery.CustomCardTitleCSS,
+		CustomCardDescription:       categoryQuery.CustomCardDescription,
+		CustomCardDescriptionCSS:    categoryQuery.CustomCardDescriptionCSS,
 		CustomOwnEntities:           categoryQuery.CustomOwnEntities,
 		CustomOwnEntitiesCSS:        categoryQuery.CustomOwnEntitiesCSS,
 		CustomMRQLResult:            categoryQuery.CustomMRQLResult,
@@ -235,6 +243,14 @@ func applyCategoryEditor(category *models.Category, categoryQuery *query_models.
 	category.CustomHoverCardCSS = categoryQuery.CustomHoverCardCSS
 	category.CustomPanelSummary = categoryQuery.CustomPanelSummary
 	category.CustomPanelSummaryCSS = categoryQuery.CustomPanelSummaryCSS
+	category.CustomDetailTitle = categoryQuery.CustomDetailTitle
+	category.CustomDetailTitleCSS = categoryQuery.CustomDetailTitleCSS
+	category.CustomDetailDescription = categoryQuery.CustomDetailDescription
+	category.CustomDetailDescriptionCSS = categoryQuery.CustomDetailDescriptionCSS
+	category.CustomCardTitle = categoryQuery.CustomCardTitle
+	category.CustomCardTitleCSS = categoryQuery.CustomCardTitleCSS
+	category.CustomCardDescription = categoryQuery.CustomCardDescription
+	category.CustomCardDescriptionCSS = categoryQuery.CustomCardDescriptionCSS
 	category.CustomOwnEntities = categoryQuery.CustomOwnEntities
 	category.CustomOwnEntitiesCSS = categoryQuery.CustomOwnEntitiesCSS
 	category.CustomMRQLResult = categoryQuery.CustomMRQLResult

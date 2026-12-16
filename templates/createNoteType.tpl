@@ -46,7 +46,7 @@
         <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
 
         <div class="text-sm text-stone-600">
-            <p>Each slot renders one part of a page against one <b>note</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that note (the two list slots read the note type). An empty slot keeps the built-in look.</p>
+            <p>Each slot renders one part of a page against one <b>note</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that note (the two list slots read the note type). Clear a replacement and save to restore the default. Its CSS still applies across the page until you clear it too.</p>
             <button type="button"
                     @click="showTemplateDocs = !showTemplateDocs"
                     class="mt-1 text-sm text-amber-700 hover:text-amber-900 font-mono flex items-center gap-1 cursor-pointer"
@@ -417,7 +417,8 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">HTML &amp; Styling</h3>
-                <p class="text-xs">Raw HTML and <a href="https://tailwindcss.com/docs" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Tailwind CSS</a> utility classes are fully supported.</p>
+                <p class="text-xs">Use static inline text for replacement titles. For example, <code>[meta path="status" inline="true" default="Draft"] · [property path="Name"]</code>. Put interactive widgets in a description instead.</p>
+                <p class="text-xs">Style your HTML with <a href="https://tailwindcss.com/docs" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Tailwind CSS</a> utility classes or the slot’s CSS.</p>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Alpine.js</h3>
@@ -442,12 +443,16 @@
             <h3 id="editor-group-detail" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Detail page</h3>
             <div class="space-y-1">
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHeader" label="Header" title="Custom Header" hint="Top of the detail page" description="Top of the note detail page, above the description" group="Detail page" value=noteType.CustomHeader cssValue=noteType.CustomHeaderCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailTitle" label="Detail Title" title="Custom Detail Title" hint="Replaces the page heading" description="Replaces the page heading. The pencil still edits the saved name. Use inline text such as <code>[meta path=&quot;status&quot; inline=&quot;true&quot;]</code> without links, widgets or Alpine directives." group="Detail page" value=noteType.CustomDetailTitle cssValue=noteType.CustomDetailTitleCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailDescription" label="Detail Description" title="Custom Detail Description" hint="Replaces the description on the detail page" description="Replaces the description in both note layouts. Note blocks still appear below it." group="Detail page" value=noteType.CustomDetailDescription cssValue=noteType.CustomDetailDescriptionCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebar" label="Sidebar" title="Custom Sidebar" hint="The detail page sidebar" description="The note detail page sidebar" group="Detail page" value=noteType.CustomSidebar cssValue=noteType.CustomSidebarCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailFooter" label="Detail Footer" title="Custom Detail Footer" hint="Bottom of the detail page" description="Bottom of the note detail page, below every built-in section" group="Detail page" value=noteType.CustomDetailFooter cssValue=noteType.CustomDetailFooterCSS %}
             </div>
 
             <h3 id="editor-group-cards" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Cards and previews</h3>
             <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCardTitle" label="Card Title" title="Custom Card Title" hint="Replaces the linked name on cards" description="The card already links to the detail page. Use readable inline text, such as <code>[property path=&quot;Name&quot;]</code>. Leave out links, widgets and Alpine directives." group="Cards and previews" value=noteType.CustomCardTitle cssValue=noteType.CustomCardTitleCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCardDescription" label="Card Description" title="Custom Card Description" hint="Replaces the description on list and panel cards" description="Replaces the description even when the stored text is empty. Summary and Panel Summary remain separate." group="Cards and previews" value=noteType.CustomCardDescription cssValue=noteType.CustomCardDescriptionCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSummary" label="Summary" title="Custom Summary" hint="On cards in lists, under the title" description="On note cards in list views, below the title" group="Cards and previews" value=noteType.CustomSummary cssValue=noteType.CustomSummaryCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomAvatar" label="Avatar" title="Custom Avatar" hint="Replaces the initials avatar on cards" description="Replaces the default initials avatar on note cards" group="Cards and previews" value=noteType.CustomAvatar cssValue=noteType.CustomAvatarCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHoverCard" label="Hover Card" title="Custom Hover Card" hint="Shown when hovering a link; falls back to Summary" description="The small card shown when a note link is hovered. <b>Falls back to Custom Summary when empty</b>, so set it only when hover should differ from the list card" group="Cards and previews" value=noteType.CustomHoverCard cssValue=noteType.CustomHoverCardCSS usesSummary=true %}

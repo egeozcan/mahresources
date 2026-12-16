@@ -44,7 +44,7 @@ const EDIT_DEBOUNCE_MS = 700;
  */
 // Slots that fill a large part of a page start in a taller frame, so the common
 // case (a whole header) shows without a click.
-export const LARGE_SLOTS = new Set(['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomLightbox', 'CustomOwnEntities', 'CustomDetailFooter']);
+export const LARGE_SLOTS = new Set(['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomDetailPreview', 'CustomDetailDescription', 'CustomLightbox', 'CustomOwnEntities', 'CustomDetailFooter']);
 
 export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null, static: isStatic = false, entityId: pinnedEntityId = null } = {}) {
   const pinned = pinnedEntityId !== null && pinnedEntityId !== undefined;

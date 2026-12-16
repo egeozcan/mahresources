@@ -18,6 +18,13 @@ Use `--custom-entity-picker-result-file` or
 Each file flag is mutually exclusive with its corresponding inline flag;
 an empty file clears the slot. Files are read before any HTTP request.
 
+Change the displayed title or description with `--custom-detail-title`,
+`--custom-detail-description`, `--custom-card-title` or
+`--custom-card-description`. The stored resource name and description stay intact.
+Use `--custom-detail-preview` or `--custom-card-preview` to change the
+artwork inside the corresponding preview link.
+Clear the matching `-css` flag separately to remove its page-wide styles.
+
 ## Usage
 
 ```bash
@@ -33,6 +40,14 @@ mr resource-category edit
 | `--description` | string | `` | Carrier description |
 | `--meta-schema` | string | `` | JSON Schema defining member metadata |
 | `--section-config` | string | `` | JSON controlling member detail-page sections |
+| `--custom-detail-title` | string | `` | Replace the resource detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the resource description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the resource card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the resource description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the resource detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the resource detail page, below every built-in section |
@@ -58,6 +73,10 @@ mr resource-category edit
 | `--custom-entity-picker-result-css` | string | `` | Global CSS for CustomEntityPickerResult |
 | `--custom-entity-picker-result-css-file` | string | `` | Read --custom-entity-picker-result-css from a UTF-8 file (mutually exclusive with the inline flag) |
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the resource detail page and its list pages |
+| `--custom-detail-preview` | string | `` | Replace the image inside the detail preview link with static markup |
+| `--custom-detail-preview-css` | string | `` | Global CSS for CustomDetailPreview |
+| `--custom-card-preview` | string | `` | Replace the thumbnail inside the card preview link with static markup |
+| `--custom-card-preview-css` | string | `` | Global CSS for CustomCardPreview |
 | `--custom-preview` | string | `` | Rendered above the built-in preview image, for file types it cannot show |
 | `--custom-preview-css` | string | `` | Global CSS for CustomPreview |
 | `--custom-lightbox` | string | `` | Rendered in the lightbox details panel; falls back to --custom-sidebar when unset |

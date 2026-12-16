@@ -25,6 +25,12 @@ description of where each renders.
 On success prints a confirmation line with the new ID; pass the global
 `--json` flag to emit the full created record for scripting.
 
+Use `--custom-detail-title` and `--custom-detail-description` for the
+detail page, and `--custom-card-title` and `--custom-card-description`
+for list and panel cards. Titles need visible text and static inline
+markup. For metadata, use `[meta path="status" inline="true"]`.
+Add `-css` to any of these flags for its page-wide stylesheet.
+
 Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually
 exclusive with its corresponding inline flag.
@@ -65,6 +71,14 @@ NT=$(mr note-type create --name "Code Review" --json | jq -r .ID)
 | `--description` | string | `` | Note type description |
 | `--meta-schema` | string | `` | JSON Schema defining the metadata structure for notes of this type |
 | `--section-config` | string | `` | JSON controlling which sections are visible on note detail pages |
+| `--custom-detail-title` | string | `` | Replace the note detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the note description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the note card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the note description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the note detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the note detail page, below every built-in section |
@@ -101,7 +115,7 @@ NT=$(mr note-type create --name "Code Review" --json | jq -r .ID)
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

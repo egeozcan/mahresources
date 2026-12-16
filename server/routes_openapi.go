@@ -2696,10 +2696,10 @@ Request body fields:
     and categoryId identifies the carrier.
 
 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
-"issues" holds the content buffer's lint findings plus any whole-request note
-(the category mismatch, which indexes nothing); "cssIssues" holds the css
-buffer's. They are two lists because a finding's start/end are byte offsets, and
-one list of offsets into two buffers cannot be resolved by the reader. "entity" is
+"issues" holds the content buffer's lint findings and warnings about a category
+mismatch or a title or preview replacement that would fall back to the default.
+"html" retains the rendered draft. "cssIssues" holds the CSS buffer's findings.
+Each list uses byte offsets into its own buffer. "entity" is
 the carrier entity marshaled like the display pages' json filter, so the preview
 frame can recreate the x-data="{ entity: ... }" Alpine scope those pages provide.
 Executes MRQL and plugin shortcodes, so it is gated at the same capability as
@@ -2731,9 +2731,11 @@ Request body fields:
   - slot       (string) — the slot field for target=slot. Accepts any Custom* field the
     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
-    CustomListFooter, CustomMRQLResult and CustomCSS on all three carriers, plus
-    CustomOwnEntities on a category and CustomPreview, CustomLightbox and CustomCell on a
-    resource category.
+    CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
+    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
+    three carriers, plus CustomOwnEntities on a category and CustomPreview,
+    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
+    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
     A slot the carrier does not declare is rejected with 400 "unknown template slot",
     so the accepted set differs per endpoint.
   - mode       (string) — "html", "css" or "json". Ignored wherever the target

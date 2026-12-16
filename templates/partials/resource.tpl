@@ -20,7 +20,12 @@
                data-resource-width="{{ entity.Width }}"
                data-resource-height="{{ entity.Height }}"
                {% if entity.Owner %}data-owner-name="{{ entity.Owner.Name }}" data-owner-id="{{ entity.Owner.ID }}"{% endif %}>
+                {% process_shortcodes entity.ResourceCategory.CustomCardPreview entity as previewMarkup %}
+                {% if previewMarkup|validReplacement:"preview" %}
+                {{ previewMarkup|safe }}<span class="sr-only"> Preview of {{ entity.Name }}</span>
+                {% else %}
                 <img height="300" src="/v1/resource/preview?id={{ entity.ID }}&height=300&v={{ entity.Hash }}" alt="Preview of {{ entity.Name }}" loading="lazy" decoding="async">
+                {% endif %}
             </a>
         </div>
         {% endif %}
@@ -28,7 +33,8 @@
         <header class="card-header card-header--compact">
             <div class="card-title-section">
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
-                    <a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>
+                    {% process_shortcodes entity.ResourceCategory.CustomCardTitle entity as cardTitle %}
+                    <a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{% if cardTitle|validReplacement:"title" %}{{ cardTitle|safe }}{% else %}{{ entity.Name }}{% endif %}</a>
                 </h{{ cardHeadingLevel|default:2 }}>
                 {% if cardSc.FileSize || (cardSc.Owner && entity.Owner) || (entity.ResourceCategory && (cardSc.CategoryLink || entity.ResourceCategory.CustomAvatar)) %}
                 <div class="card-meta">
@@ -57,9 +63,9 @@
         {# cardInDetailPanel is set by the detail-page panels (seeAll.tpl, the series and similar-resource panels); there CustomPanelSummary wins when set, everywhere else CustomSummary renders. #}
         {% if cardInDetailPanel && entity.ResourceCategory.CustomPanelSummary %}{% process_shortcodes entity.ResourceCategory.CustomPanelSummary entity %}{% else %}{% process_shortcodes entity.ResourceCategory.CustomSummary entity %}{% endif %}
 
-        {% if cardSc.Description && entity.Description %}
+        {% if cardSc.Description && (entity.Description || entity.ResourceCategory.CustomCardDescription|wordcount) %}
         <div class="card-description">
-            {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity preview=true %}
+            {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity customDescription=entity.ResourceCategory.CustomCardDescription onCard=true preview=true %}
         </div>
         {% endif %}
 

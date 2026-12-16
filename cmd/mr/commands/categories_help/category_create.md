@@ -1,5 +1,5 @@
 ---
-outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: category get, category edit-name, categories list
 ---
@@ -22,6 +22,12 @@ description of where each renders. `--meta-schema` and
 controlling structured metadata and which sections render on group
 detail pages. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
+
+Use `--custom-detail-title` and `--custom-detail-description` for the
+detail page, and `--custom-card-title` and `--custom-card-description`
+for list and panel cards. Titles need visible text and static inline
+markup. For metadata, use `[meta path="status" inline="true"]`.
+Add `-css` to any of these flags for its page-wide stylesheet.
 
 Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually

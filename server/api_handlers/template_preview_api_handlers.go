@@ -153,6 +153,11 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
 		issues := shortcodes.Lint(req.Content, lintOpts)
+		if strings.TrimSpace(req.Content) != "" {
+			if warning := template_filters.ReplacementWarning(req.Slot, html); warning != "" {
+				issues = append(issues, shortcodes.LintIssue{Severity: shortcodes.SeverityWarning, Message: warning})
+			}
+		}
 
 		// The css buffer is a second document needing its own pass as a
 		// stylesheet — unless it is the document just linted, which is what the

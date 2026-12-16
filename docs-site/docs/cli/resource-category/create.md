@@ -9,8 +9,8 @@ sidebar_label: create
 Create a new resource category. `--name` is required; all other flags
 are optional, including a plain `--description`, a `--custom-*` flag for
 every template slot, and structural fields (`--meta-schema`,
-`--section-config`). Resource categories carry three slots the other
-carriers do not: `--custom-preview` (above the built-in preview image),
+`--section-config`). Resource categories also support
+`--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
 (an extra column in the resources details table).
 `--custom-entity-picker-result` sets picker result content, and
@@ -21,6 +21,14 @@ description of where each renders. `--custom-css`
 is injected as a `<style>` block on detail and list pages. On success
 prints a confirmation line with the new ID; pass the global `--json`
 flag to emit the full record for scripting.
+
+Use `--custom-detail-title` and `--custom-detail-description` for the
+detail page, and `--custom-card-title` and `--custom-card-description`
+for list and panel cards. Titles need visible text and static inline
+markup. For metadata, use `[meta path="status" inline="true"]`.
+Use `--custom-detail-preview` and `--custom-card-preview` for static
+artwork inside the existing preview links. Keep Preview Image enabled.
+Add `-css` to any of these flags for its page-wide stylesheet.
 
 Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually
@@ -56,6 +64,14 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--description` | string | `` | Resource category description |
 | `--meta-schema` | string | `` | Meta schema JSON |
 | `--section-config` | string | `` | JSON controlling which sections are visible on resource detail pages for this category |
+| `--custom-detail-title` | string | `` | Replace the resource detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the resource description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the resource card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the resource description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the resource detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the resource detail page, below every built-in section |
@@ -81,6 +97,10 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--custom-entity-picker-result-css` | string | `` | Global CSS for CustomEntityPickerResult |
 | `--custom-entity-picker-result-css-file` | string | `` | Read --custom-entity-picker-result-css from a UTF-8 file (mutually exclusive with the inline flag) |
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the resource detail page and its list pages |
+| `--custom-detail-preview` | string | `` | Replace the image inside the detail preview link with static markup |
+| `--custom-detail-preview-css` | string | `` | Global CSS for CustomDetailPreview |
+| `--custom-card-preview` | string | `` | Replace the thumbnail inside the card preview link with static markup |
+| `--custom-card-preview-css` | string | `` | Global CSS for CustomCardPreview |
 | `--custom-preview` | string | `` | Rendered above the built-in preview image, for file types it cannot show |
 | `--custom-preview-css` | string | `` | Global CSS for CustomPreview |
 | `--custom-lightbox` | string | `` | Rendered in the lightbox details panel; falls back to --custom-sidebar when unset |
@@ -98,7 +118,7 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomHeader/DetailFooter/Sidebar/Preview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/Cell/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/Cell/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

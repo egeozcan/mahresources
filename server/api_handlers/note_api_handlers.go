@@ -334,6 +334,30 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					if _, sent := raw["CustomPanelSummaryCSS"]; !sent {
 						editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
 					}
+					if _, sent := raw["CustomDetailTitle"]; !sent {
+						editor.CustomDetailTitle = existing.CustomDetailTitle
+					}
+					if _, sent := raw["CustomDetailTitleCSS"]; !sent {
+						editor.CustomDetailTitleCSS = existing.CustomDetailTitleCSS
+					}
+					if _, sent := raw["CustomDetailDescription"]; !sent {
+						editor.CustomDetailDescription = existing.CustomDetailDescription
+					}
+					if _, sent := raw["CustomDetailDescriptionCSS"]; !sent {
+						editor.CustomDetailDescriptionCSS = existing.CustomDetailDescriptionCSS
+					}
+					if _, sent := raw["CustomCardTitle"]; !sent {
+						editor.CustomCardTitle = existing.CustomCardTitle
+					}
+					if _, sent := raw["CustomCardTitleCSS"]; !sent {
+						editor.CustomCardTitleCSS = existing.CustomCardTitleCSS
+					}
+					if _, sent := raw["CustomCardDescription"]; !sent {
+						editor.CustomCardDescription = existing.CustomCardDescription
+					}
+					if _, sent := raw["CustomCardDescriptionCSS"]; !sent {
+						editor.CustomCardDescriptionCSS = existing.CustomCardDescriptionCSS
+					}
 					if _, sent := raw["ApplyTemplatesToShares"]; !sent {
 						editor.ApplyTemplatesToShares = existing.ApplyTemplatesToShares
 					}
@@ -426,6 +450,30 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					}
 					if editor.CustomPanelSummaryCSS == "" && !formHasField(request, "CustomPanelSummaryCSS") {
 						editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
+					}
+					if editor.CustomDetailTitle == "" && !formHasField(request, "CustomDetailTitle") {
+						editor.CustomDetailTitle = existing.CustomDetailTitle
+					}
+					if editor.CustomDetailTitleCSS == "" && !formHasField(request, "CustomDetailTitleCSS") {
+						editor.CustomDetailTitleCSS = existing.CustomDetailTitleCSS
+					}
+					if editor.CustomDetailDescription == "" && !formHasField(request, "CustomDetailDescription") {
+						editor.CustomDetailDescription = existing.CustomDetailDescription
+					}
+					if editor.CustomDetailDescriptionCSS == "" && !formHasField(request, "CustomDetailDescriptionCSS") {
+						editor.CustomDetailDescriptionCSS = existing.CustomDetailDescriptionCSS
+					}
+					if editor.CustomCardTitle == "" && !formHasField(request, "CustomCardTitle") {
+						editor.CustomCardTitle = existing.CustomCardTitle
+					}
+					if editor.CustomCardTitleCSS == "" && !formHasField(request, "CustomCardTitleCSS") {
+						editor.CustomCardTitleCSS = existing.CustomCardTitleCSS
+					}
+					if editor.CustomCardDescription == "" && !formHasField(request, "CustomCardDescription") {
+						editor.CustomCardDescription = existing.CustomCardDescription
+					}
+					if editor.CustomCardDescriptionCSS == "" && !formHasField(request, "CustomCardDescriptionCSS") {
+						editor.CustomCardDescriptionCSS = existing.CustomCardDescriptionCSS
 					}
 					// ApplyTemplatesToShares is a bool, so absence can't be detected by
 					// a zero-value check (unchecked and omitted both decode to false).

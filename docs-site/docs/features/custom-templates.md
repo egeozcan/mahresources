@@ -18,12 +18,15 @@ Only an admin can author the templates of Categories and Resource Categories, an
 
 ## Template Locations
 
-Each Category (for Groups), Resource Category (for Resources), and Note Type (for Notes) defines a set of HTML template slots plus a raw CSS slot. Most slots exist on all three carriers; four exist on one carrier only, because the surface they render on exists for one carrier only.
+Each Category (for Groups), Resource Category (for Resources), and Note Type (for Notes) defines a set of HTML template slots plus a raw CSS slot. Most slots exist on all three carriers. The tables mark the ones specific to groups or resources.
 
 **Detail page**
 
 | Slot | Display Location |
 |----------|-----------------|
+| **CustomDetailTitle** | Replaces the text in the page heading. The pencil still edits the name. |
+| **CustomDetailDescription** | Replaces the description on the detail page, including the wide note view |
+| **CustomDetailPreview** | *Resource Categories only.* Replaces the image inside the sidebar preview link |
 | **CustomHeader** | Top of the entity detail page, above the description |
 | **CustomSidebar** | Sidebar of the entity detail page |
 | **CustomPreview** | *Resource Categories only.* Sidebar, above the built-in preview image (see [CustomPreview](#custompreview)) |
@@ -34,6 +37,9 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 
 | Slot | Display Location |
 |----------|-----------------|
+| **CustomCardTitle** | Replaces the text inside the card title link |
+| **CustomCardDescription** | Replaces the description on list and panel cards |
+| **CustomCardPreview** | *Resource Categories only.* Replaces the thumbnail inside the card preview link |
 | **CustomSummary** | Entity cards in list views, below the title |
 | **CustomAvatar** | Avatar/icon when linking to the entity |
 | **CustomHoverCard** | The hover card for a link to the entity. Falls back to `CustomSummary` when empty (see [CustomHoverCard](#customhovercard)) |
@@ -53,18 +59,68 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 
 Every slot above holds HTML markup except `CustomCSS`, which holds raw CSS and exists so the others can be styled globally without inlining `<style>` tags in each.
 
-Leaving a slot empty keeps the built-in appearance. Four slots additionally **fall back** rather than rendering nothing: `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, and `CustomOwnEntities` falls back to the built-in card grids. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
+Leaving a slot empty keeps the built-in appearance. See [Replacing titles, descriptions and previews](#replacing-titles-descriptions-and-previews) for how replacements work. Four other slots have their own **fallbacks**. `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, and `CustomOwnEntities` falls back to the built-in card grids. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
 
 "Empty" means **unset** for the hover card, the panel summary and the Own Entities body, which are chosen server-side from the stored template. It means **renders nothing** for the lightbox, whose content arrives pre-rendered in the JSON detail response, where an unset slot and a slot whose shortcodes produced no output are the same empty string. The two only diverge for a slot that is set to something which renders nothing -- `[conditional]` with no matching branch, an `[mrql]` with no results, `[meta … inline="true" hide-empty="true"]` on an absent value. In that case the lightbox shows `CustomSidebar`, and the hover card and the panel card show nothing.
 
 For the same reason, the Own Entities section auto-opens whenever `CustomOwnEntities` is *set*, not when it renders something: a slot that resolves to nothing still opens the section (and still suppresses the Related Entities auto-open that would otherwise take its place).
+
+## Replacing titles, descriptions and previews
+
+Open **Templates** on a Category, Note Type or Resource Category and choose an example in **Preview against**. The **Detail page** and **Cards and previews** sections have separate controls. For example, a recording can show its name alone on the detail page and the artist alongside it on cards.
+
+### Titles
+
+Put this in **Card Title** to show the artist and track name on list cards and on cards inside another page's panels.
+
+```html
+<span class="recording-artist">[meta path="artist" inline="true" default="Unknown artist"]</span> · [property path="Name"]
+```
+
+Open **CSS for this slot** and give the artist a distinct style.
+
+```css
+.recording-artist { font-weight: 500; color: #155e75; }
+```
+
+**Detail Title** works independently. The app supplies the heading, the card link and the rename button. The pencil edits the stored name. The browser tab, search results and other places that use that name stay unchanged.
+
+Keep titles short and include visible text. Use inline elements such as `<span>`, `<strong>` and `<small>`. For both titles and resource previews, use static markup with server-rendered values. Use `[meta inline="true" …]` for metadata. A normal `[meta]` widget can create controls or links even in read-only mode.
+
+If a title or preview is empty after shortcode expansion or contains unsupported markup, the app shows the built-in version. This includes nested links, buttons, widgets, event handlers, Alpine directives, keyboard targets and shortcode error markers. The sample preview keeps your rendered draft and warns when the page would use the default.
+
+### Descriptions
+
+Use **Card Description** for a short excerpt and **Detail Description** for the full presentation. Both slots support Alpine and interactive shortcodes. For example, a catalog entry can expose its rating even when the stored description is empty.
+
+```html
+<p>Rating: [meta path="rating" editable="true"]</p>
+<p>[excerpt words="25"]</p>
+```
+
+A configured description that renders nothing leaves that space empty. Use **Edit** on the entity to change its stored description. A note's blocks still appear below its custom description, including when a text block mirrors the original description.
+
+### Resource previews
+
+Keep **Preview Image** enabled. Use **Detail Preview** for the sidebar and **Card Preview** for thumbnails. For example, this card preview shows a still image and the recording's duration.
+
+```html
+<figure class="recording-still">
+  <img src="/v1/resource/preview?id=[property path='ID']&amp;height=300" loading="lazy" alt="">
+  <figcaption>[meta path="duration" inline="true" default="Play recording"]</figcaption>
+</figure>
+```
+
+The app keeps the link that opens the lightbox or original file. To add an interactive player above that link, use [CustomPreview](#custompreview). The lightbox details panel uses its own [CustomLightbox](#customlightbox) template.
+
+**Resetting a replacement.** Clear the slot and save to restore the built-in version. A whitespace-only field also counts as cleared. Companion stylesheets still apply across the page, so clear the paired CSS too if you no longer want those styles. [Slot history](./template-revisions.md#slot-history-on-the-edit-form) can bring back a previous version.
 
 ## How Custom Templates Are Rendered
 
 Custom template content is processed in two ways:
 
 - **Shortcodes** (`[meta]`, `[property]`, `[mrql]`, `[conditional]`, `[link]`, `[each]`, `[partial]`, `[using]`, and plugin shortcodes) are expanded server-side.
-- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, which is every detail-page and card slot: CustomHeader, CustomSidebar, CustomPreview, CustomOwnEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Alpine directives do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, `CustomListHeader` or `CustomListFooter`. The first three the shortcode engine renders server-side into a table cell or card; the list slots have no `x-data` wrapper and bind the carrier rather than a member entity, so there is no `entity` object to read. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three, `[property]` and `[conditional]` in the list slots, where `[meta]` renders its empty state.
+- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomSidebar, CustomPreview, CustomOwnEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, `CustomListHeader` or `CustomListFooter`. The first three the shortcode engine renders server-side into a table cell or card; the list slots have no `x-data` wrapper and bind the carrier rather than a member entity, so there is no `entity` object to read. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three, `[property]` and `[conditional]` in the list slots, where `[meta]` renders its empty state.
 
 :::caution Pongo2 expressions do not work
 
@@ -91,13 +147,13 @@ It keeps the value inside a quoted attribute. It does **not** make a `javascript
 
 :::
 
-Alpine is the other route, for anything that should react in the browser: every entity-bound slot is wrapped in `x-data="{ entity: … }"`, so `:class`, `:href` and `:title` can read `entity.Meta.*` directly.
+In slots that support Alpine, `:class`, `:href` and `:title` can read `entity.Meta.*` directly.
 
 On list cards, the full entity is embedded only when the card's rendered markup names `entity` as a word of its own (such as `entity.Meta`, `...entity` or `$data.entity`, but not `entityType` or a `data-entity` attribute name), whether that comes from the template itself, a partial, a plugin shortcode or a raw value. Plugin code that reads the entity from a script the markup does not show must name it in the markup it emits, for example with a `data-uses-entity` attribute. Any other card carries a smaller copy: its scalar fields, tag and owner IDs and names, and the category's ID and name, with `Meta` and `ownMeta` as empty objects and no series. Large metadata on every card made list pages many megabytes long. A `[lazy]` or `[reload]` body rendered later still sees the full entity, because its response is merged into the card's scope.
 
 ## Accessing Entity Data
 
-The entity is already available as `entity` in the Alpine.js scope. You do not need to add an `x-data` wrapper -- the outer template provides it.
+In slots that support Alpine.js, the entity is already available as `entity`. You do not need to add an `x-data` wrapper -- the outer template provides it.
 
 ```html
 <!-- Your template content -- no x-data wrapper needed -->
@@ -363,7 +419,7 @@ Two rules to keep in mind:
 
 *Resource Categories only.* `CustomPreview` renders in the resource detail sidebar, directly **above** the built-in preview image. It exists for file types the built-in preview cannot show: a PDF or 3D model viewer, an audio waveform, an embed for a resource whose real content lives elsewhere.
 
-It **adds to** the preview image rather than replacing it. The image has its own Section Config toggle (`PreviewImage`); switch that off if the category's own preview should stand alone.
+This content sits above the image even when **Detail Preview** replaces it. Switching off **Preview Image** hides the linked detail and card previews. `CustomPreview` remains visible.
 
 ```html
 [conditional field="ContentType" eq="application/pdf"]
@@ -468,6 +524,8 @@ Shortcodes (`[meta]`, `[property]`, `[mrql]`) inside `CustomCSS` are processed s
 2. Click **Create**
 3. Fill in the Name and Description
 4. Add your templates in the appropriate fields:
+   - **Detail Title** / **Detail Description** - replace the heading text and description independently
+   - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the group detail page
    - **Custom Sidebar** - the group detail page sidebar
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
@@ -479,7 +537,7 @@ Shortcodes (`[meta]`, `[property]`, `[mrql]`) inside `CustomCSS` are processed s
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this category
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
-5. Click **Submit**
+5. Save the form.
 
 Every field has a **Generate** button (natural-language drafting) and a live **Preview** pane; see [Editor authoring tools](#editor-authoring-tools).
 
@@ -489,9 +547,12 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
 2. Click **Create**
 3. Fill in the Name and Description
 4. Add your templates in the appropriate fields:
+   - **Detail Title** / **Detail Description** - replace the heading text and description independently
+   - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the resource detail page
    - **Custom Sidebar** - the resource detail page sidebar, and the lightbox panel unless Custom Lightbox is set
-   - **Custom Preview** - sidebar, above the built-in preview image
+   - **Detail Preview** / **Card Preview** - replace the linked images in the sidebar and on cards
+   - **Custom Preview** - sidebar, above the linked preview
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
    - **Custom Summary** - resource cards in list views
    - **Custom Avatar** - shown next to the category name on resource cards
@@ -503,7 +564,7 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
 5. Optionally define a **MetaSchema** (JSON Schema for metadata validation)
-6. Click **Submit**
+6. Save the form.
 
 ## Creating Note Types with Templates
 
@@ -511,6 +572,8 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
 2. Click **Create**
 3. Fill in the Name and Description
 4. Add your templates in the appropriate fields:
+   - **Detail Title** / **Detail Description** - replace the heading text and description independently
+   - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the note detail page
    - **Custom Sidebar** - the note detail page sidebar (both default and wide layouts)
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
@@ -522,9 +585,9 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
    - **Apply templates to public share pages** - opts Custom Header and Custom CSS into the public `/s/<token>` page. Off by default, and on that surface the templates run restricted: `[mrql]` and plugin shortcodes do not run, and `[meta]` is read-only. See [Note Sharing](./note-sharing.md)
-5. Click **Submit**
+5. Save the form.
 
-Note Types carry the shared slots only. The four carrier-specific slots (Custom Preview, Custom Lightbox, Custom Table Cell, Custom Own Entities) have no surface on a note.
+Note Types carry the shared slots only. The new title and description replacements and their companion styles stay off public note shares even when sharing templates is enabled.
 
 ## Shortcodes
 
@@ -597,13 +660,7 @@ CustomSummary, CustomPanelSummary and CustomAvatar remain visible when built-in 
 
 Rows of the group page's Relations panel are not cards. They have no card wrapper, avatar, timestamps, external URL link or plugin card actions, so CSS written against `.group-card` or `.card-*` on a card wrapper does not apply to them. The far group's name still links to its group page, and its category shows as a plain chip beside the name (not a link). A row's summary slot renders inside `.relation-row__summary` within `.relation-row`; use those two classes as hooks. The category's `CustomCSS` is still emitted for the far group's category.
 
-To replace the built-in group or resource description with your own card layout, uncheck **Description** in **Section Visibility** and put this in **Custom Summary**:
-
-```html
-<p class="my-card-description">[property path="Description"]</p>
-```
-
-The description remains available to the template, and only your custom rendering appears on the card. Use **Custom Header** to render your replacement on the detail page too. For notes, uncheck **Content** instead; this also hides the default description and blocks on note detail pages.
+To [replace a description](#descriptions), keep **Description** enabled for groups and resources or **Content** enabled for notes. Switching it off also hides the replacement. For notes, disabling **Content** hides the blocks too. The viewer's **Show descriptions** preference applies to custom descriptions.
 
 ### Setting via the UI
 
@@ -877,7 +934,7 @@ Every template slot's section ends with its own preview, which renders that slot
 - Each preview renders its slot with the full CSS cascade from the form: `CustomCSS` first, then every slot's CSS companion (the Entity Picker Result preview uses only `CustomCSS` and its own companion, as the picker does). `CustomCSS` has no preview of its own, since the shared stylesheet adds no markup; editing it re-renders the slot previews.
 - A preview renders the first time it scrolls into view, so a preview in a closed section waits until the section is opened. Editing its slot, or any CSS field, re-renders it after a short pause if it is in view; a preview out of view renders when it is next seen. **Refresh** re-renders one preview and **Refresh all previews** re-renders every visible one.
 - The result renders in a sandboxed `<iframe>` that includes the app's CSS and JS bundle, so `[meta]` web components and Alpine widgets hydrate. The sandbox is origin-isolated, so widgets that need API calls are non-functional in preview; the note under **Preview against** states this.
-- The rendered slot is wrapped in the same `x-data="{ entity: ... }"` Alpine scope the display pages provide, so expressions like `x-text="entity.Name"` behave as they will on the real page.
+- The preview provides an `entity` variable for slots that support Alpine. For titles and resource preview replacements, check for a fallback warning below the preview before saving.
 - A failed shortcode shows only its name in the frame, so each preview lists its render errors in full below the frame, along with lint issues.
 
 On the edit form, each slot's preview has a **History** button, and the Custom CSS editor has one too. It opens the slot's previous versions in a dialog where you can compare one with the editor, preview it and apply it. See [Slot history on the edit form](./template-revisions.md#slot-history-on-the-edit-form).
@@ -920,7 +977,7 @@ A draft with lint errors or an incomplete HTML/CSS pair gets one automatic repai
 
 A generated slot is linted before it is returned. Every draft, clean or not, is held for review below the prompt: its text is shown as plain text, never rendered, with constructs that run code once applied (`<script>`, event handlers, Alpine attributes, `javascript:` URLs, `</style` in CSS) highlighted as a reading aid, and any issues listed. Nothing reaches the editor or the live preview until you press **Apply**. If you edited a field the draft would replace while it was being generated, Apply names that field and asks before replacing it. The **Meta JSON Schema** editor has its own Generate button that drafts a JSON Schema from a description. The request teaches the model the schema extensions this app reads (`x-display` with its built-in and enabled-plugin values, the formats with their own input, labeled enums, `x-color`), and the draft is checked that it compiles and then linted. A schema draft is invalid when it is not valid JSON, does not compile, is cut off at the model's output limit, or exceeds 20,000 bytes. Everything else the lint reports is a warning that says what the page will draw instead: an `x-display` that is not a string (ignored), unknown (it suppresses shape detection, so an object value is drawn as a plain object) or not provided by an enabled plugin; a built-in renderer on a property that is not an object, or whose keys are missing, mistyped or absent from `required` (a value the renderer rejects is drawn by its normal type rendering, which for an object is a plain object); a property name outside letters, digits and underscores, or one MRQL cannot address as `meta.<name>` (it starts with a digit or is a reserved word such as `and` or `limit`); and a labeled enum that an extra key turns into a plain subschema. The renderer checks read keys and types through local `$ref` and `allOf` (keywords next to a `$ref` count only under `$schema` 2019-09 or later). They are skipped when the answer depends on context the lint does not model: `anyOf` or `oneOf`, an annotated schema that is itself a composition branch or a referenced definition, a property under a node that composes other schemas, or a schema that uses a keyword beyond type, properties, required, `$ref`, `allOf`, plain annotations and value constraints (including key-count bounds such as `minProperties`); for example `dependentSchemas`, `if`, `not`, `patternProperties` or a schema-valued `additionalProperties` skip the check.
 
-The **Reuse & Presets** panel adds a **Generate whole template** box that designs a template from one description. Above the Generate button, a **Sections to generate** group lists the sections this type has (each template slot is written together with its CSS companion) and **Shared CSS (CustomCSS)**. Tick the sections you want. With none ticked, the generator chooses which sections the description needs. Generation can take a minute or longer, depending on the selected provider and call budgets.
+In **Templates**, use **Generate templates with AI** to design several slots from one description. Open **Choose sections** to select the slots you want and optionally **Shared CSS (CustomCSS)**. Each slot comes with its own CSS companion. With none ticked, the generator chooses which sections the description needs. Generation can take a minute or longer, depending on the selected provider and call budgets.
 
 A whole template is written in steps. When it covers more than one section, or Shared CSS, one planning call first settles a design shared by all sections: a class prefix, a palette, a layout, which sections to fill, and, when Shared CSS is in the request, new shared CSS rules. Then one call per section writes that section's template and its CSS companion, at most five at a time, within one 55s deadline for DeepSeek or 120s for other providers. A single section without Shared CSS is one call. The **Review what will be sent** dialog lists the planning call and one message for every section that might be written. In those section messages the design plan appears as the placeholder `{{model output: design plan}}`, because the plan exists only after the planning call replies, and only the model's own output ever fills a placeholder. The dialog counts each section as up to two calls, since a section that has lint errors is repaired once. The planning call is never repaired, and a planning call that fails fails the request with no section call made.
 
@@ -1021,9 +1078,9 @@ The partial expands with the including entity's context, so its own `[meta]`, `[
 
 ### Copy, export, and import bundles
 
-The **Reuse & Presets** panel on each edit form fills the form without saving (nothing is written until you submit). The panel is closed when the form loads; click its title to open it. It opens by itself to show the notice when the form is opened with a revision to load:
+Under **Reuse a template**, open **Preset, copy or bundle file**. Review the filled form before saving.
 
-- **Copy from…** fills the slots from another category, of the same carrier or a different one. Cross-carrier copies fill the shared fields (the twelve slots every carrier has: Header, Detail Footer, Sidebar, Summary, Panel Summary, Avatar, Hover Card, List Header, List Footer, MRQL Result, Entity Picker Result and CSS, plus the Meta JSON Schema) and skip Section Config, whose shape differs per carrier.
+- **Copy from existing** fills the slots from another category or type. Cross-carrier copies include shared fields such as title and description replacements, their companion CSS and the Meta JSON Schema. They skip Section Config and slots the target lacks. For example, copying from a resource category to a group category drops the resource preview slots.
 - **Export bundle** downloads the current editor contents as a `.json` bundle (schema version 1). It exports unsaved edits, so it doubles as a backup before experimenting.
 - **Import bundle** loads a bundle back into the form, warning on a carrier mismatch (then filling shared fields only) and rejecting a newer bundle schema version.
 
@@ -1050,8 +1107,8 @@ allocating an order key when a task moves.
 Load a plugin's static script from its taxonomies' `CustomHeader` and
 `CustomListHeader` when only those surfaces need it. Keep shared styling in
 `CustomCSS` so native cards and public shares retain their styling without
-executing plugin Lua. Wide note display renders `CustomHeader`,
-`CustomDetailFooter`, `CustomSidebar`, and all note detail plugin slots.
+executing plugin Lua. Wide note display renders `CustomDetailTitle`, `CustomDetailDescription`,
+`CustomHeader`, `CustomDetailFooter`, `CustomSidebar`, and all note detail plugin slots.
 A note-type detail page also loads CSS for its displayed note cards.
 
 A custom element with `data-morph-client-owned` keeps its client-rendered children

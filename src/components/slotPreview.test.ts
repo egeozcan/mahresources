@@ -520,6 +520,28 @@ describe('companion CSS cascade', () => {
         expect(sentBody(fetchMock).content).toBe('<p class="card">Picker</p>');
         expect(sentBody(fetchMock).css).toBe('.card{color:red}\n.card{color:blue}');
     });
+    test.each(['group', 'resource', 'note'])('replacement styles follow the existing cascade for %s', async (entityType) => {
+        const fetchMock = stubFetch();
+        const component = slotPreview({ entityType, previewPath: '/preview', categoryId: 7, slot: 'CustomCardTitle' });
+        component._form = formWith({
+            CustomCardTitle: '[property path="Name"]',
+            CustomMRQLResultCSS: '.before{}',
+            CustomDetailTitleCSS: '.heading{}',
+            CustomDetailDescriptionCSS: '.description{}',
+            CustomCardTitleCSS: '.title{}',
+            CustomCardDescriptionCSS: '.excerpt{}',
+            CustomDetailPreviewCSS: '.preview{}',
+            CustomCardPreviewCSS: '.thumbnail{}',
+        });
+        component.$refs = {};
+        component.entityId = 42;
+        component.entityReady = true;
+        await component.refresh();
+        const rules = ['.before{}', '.heading{}', '.description{}', '.title{}', '.excerpt{}'];
+        if (entityType === 'resource') rules.push('.preview{}', '.thumbnail{}');
+        expect(sentBody(fetchMock).css).toBe(rules.join('\n'));
+    });
+
     test.each(['group', 'resource', 'note'])('shared CSS comes first for %s', async (entityType) => {
         const fetchMock = stubFetch();
         const component = slotPreview({ entityType, previewPath: '/preview', categoryId: 7 });

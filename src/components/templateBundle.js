@@ -20,12 +20,12 @@ import { afterDialogTeardown, returnFocusToGenerate, makeRedisclose, approvedFie
 import { runHost } from './templateRun.js';
 import { clearedFields, groupSections, joinNames, reportFill } from './templateSlotFill.js';
 
-// One map for all three carriers, not three. Carrier-specific slots (preview,
+// One map for all three carriers, not three. Carrier-specific slots (previews,
 // lightbox and cell are resource-only; ownEntities is group-only) are listed
 // here too because both accessors tolerate a field with no editor on the current
 // form: getEditor returns '' and setEditor returns early. That is what makes a
 // cross-carrier copy degrade instead of erroring -- a resource bundle applied to
-// a category form drops the three slots a category has no surface for.
+// a category form drops the slots a category has no surface for.
 // Additive, so schemaVersion stays 1: an older bundle omits the new keys and
 // reads as empty, and an older reader ignores keys it does not know.
 const SLOT_FIELDS = {
@@ -59,6 +59,18 @@ const SLOT_FIELDS = {
   mrqlResultCSS: 'CustomMRQLResultCSS',
   entityPickerResult: 'CustomEntityPickerResult',
   entityPickerResultCSS: 'CustomEntityPickerResultCSS',
+  detailTitle: 'CustomDetailTitle',
+  detailTitleCSS: 'CustomDetailTitleCSS',
+  detailDescription: 'CustomDetailDescription',
+  detailDescriptionCSS: 'CustomDetailDescriptionCSS',
+  cardTitle: 'CustomCardTitle',
+  cardTitleCSS: 'CustomCardTitleCSS',
+  cardDescription: 'CustomCardDescription',
+  cardDescriptionCSS: 'CustomCardDescriptionCSS',
+  detailPreview: 'CustomDetailPreview',
+  detailPreviewCSS: 'CustomDetailPreviewCSS',
+  cardPreview: 'CustomCardPreview',
+  cardPreviewCSS: 'CustomCardPreviewCSS',
   css: 'CustomCSS',
 };
 

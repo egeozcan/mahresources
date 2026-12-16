@@ -30,8 +30,8 @@
 
     {% if sc.Content %}
     {# Show the description unless a TEXT block already mirrors it (keeps it visible for notes that have only non-text blocks). #}
-    {% if !note.HasTextBlock %}
-        {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false %}
+    {% if !note.HasTextBlock || note.NoteType.CustomDetailDescription|wordcount %}
+        {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false %}
     {% endif %}
     {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
     {% endif %}

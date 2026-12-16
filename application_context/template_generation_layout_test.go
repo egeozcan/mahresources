@@ -49,7 +49,7 @@ func TestDescribeSectionConfig(t *testing.T) {
 		t.Errorf("defaults with a schema show Meta twice over:\n%s", defaults)
 	}
 	resource := join(DescribeSectionConfig("resource", `{"previewImage":false}`, true))
-	if !strings.Contains(resource, "CustomPreview is the only preview") {
+	if !strings.Contains(resource, "CustomPreview is the only preview") || !strings.Contains(resource, "CustomDetailPreview and CustomCardPreview are hidden") {
 		t.Errorf("preview line missing:\n%s", resource)
 	}
 	// The metadata grid shows built-in properties, not Meta; Meta is shown
@@ -64,7 +64,8 @@ func TestDescribeSectionConfig(t *testing.T) {
 	if noSchema := join(DescribeSectionConfig("group", `{"metaJson":false}`, false)); strings.Contains(noSchema, "schema display") {
 		t.Errorf("the schema display renders nothing without a schema:\n%s", noSchema)
 	}
-	if note := join(DescribeSectionConfig("note", `{"metaSchemaDisplay":false,"metaJson":false,"content":false}`, true)); strings.Contains(note, "already shows") || strings.Contains(note, "repeat the description") {
+	note := join(DescribeSectionConfig("note", `{"metaSchemaDisplay":false,"metaJson":false,"content":false}`, true))
+	if strings.Contains(note, "already shows") || strings.Contains(note, "repeat the description") || !strings.Contains(note, "CustomDetailDescription and CustomCardDescription are hidden") {
 		t.Errorf("note with schema display, JSON and content off:\n%s", note)
 	}
 }

@@ -254,7 +254,20 @@ func slotRoleLine(slot, entityType string) string {
 	if slot != "CustomCSS" && strings.HasSuffix(slot, "CSS") {
 		return slot + " is the global CSS companion of " + strings.TrimSuffix(slot, "CSS") + ". Use distinctive template-owned selectors; no <style> wrapper. It shares the page-wide cascade with CustomCSS and other companion styles."
 	}
+	const staticContent = ` Use static markup. For values use shortcodes such as [property path="Name"] or [meta path="artist" inline="true"]. Include no links, controls, widgets, event handlers or tabindex and no Alpine directives. Empty or interactive output restores the default.`
 	switch slot {
+	case "CustomDetailTitle":
+		return "CustomDetailTitle replaces the text inside the detail heading. Include visible text and inline formatting only. The app supplies the heading and rename button." + staticContent
+	case "CustomCardTitle":
+		return "CustomCardTitle replaces the text inside the card title link on lists and panels. Include visible text and inline formatting only." + staticContent
+	case "CustomDetailDescription":
+		return "CustomDetailDescription replaces the detail description when its section is visible. Note blocks render independently."
+	case "CustomCardDescription":
+		return "CustomCardDescription replaces the description on list and panel cards when its section is visible. Keep it compact and avoid per-card queries."
+	case "CustomDetailPreview":
+		return "CustomDetailPreview replaces the image inside the resource detail preview link, below CustomPreview. Keep Preview Image enabled. The app opens the lightbox." + staticContent
+	case "CustomCardPreview":
+		return "CustomCardPreview replaces the thumbnail inside the resource card preview link. Keep Preview Image enabled. The app opens the lightbox." + staticContent
 	case "CustomHeader":
 		return "CustomHeader renders at the top of the entity's detail page, against the entity itself."
 	case "CustomSidebar":
@@ -314,7 +327,7 @@ func modeRuleLine(mode string) string {
 // contract. The edit form and user guide explain these to a human, but the
 // generation provider sees neither of them.
 func carrierRuntimeLines(entityType string) []string {
-	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard"}
+	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard", "CustomDetailDescription", "CustomCardDescription"}
 	serverOnlySlots := []string{"CustomMRQLResult", "CustomEntityPickerResult"}
 	switch entityType {
 	case "resource":
@@ -323,7 +336,10 @@ func carrierRuntimeLines(entityType string) []string {
 	case "group":
 		alpineSlots = append(alpineSlots, "CustomOwnEntities")
 	}
-	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter")
+	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomDetailTitle", "CustomCardTitle")
+	if entityType == "resource" {
+		serverOnlySlots = append(serverOnlySlots, "CustomDetailPreview", "CustomCardPreview")
+	}
 	lines := []string{
 		"This request is for a " + entityType + " template.",
 		"Alpine.js directives and the outer `entity` variable work in these slots: " + strings.Join(alpineSlots, ", ") + ". They do not run in these slots: " + strings.Join(serverOnlySlots, ", ") + "; use shortcodes there.",
@@ -354,7 +370,7 @@ func entityPropertyLine(entityType string) string {
 func resourceMediaLines() []string {
 	return []string{
 		"Resource routes are /resource?id=ID for the detail page, /v1/resource/preview?id=ID&height=PIXELS for a thumbnail, and /v1/resource/view?id=ID for the original file.",
-		"When the request calls for a clickable resource thumbnail, use this lightbox-capable pattern (it opens image/* and video/* in the app viewer and follows href for other types):",
+		"Outside the title and preview replacements, when the request calls for a clickable resource thumbnail, use this lightbox-capable pattern (it opens image/* and video/* in the app viewer and follows href for other types):",
 		`<div style="min-width:0;max-width:100%;overflow:hidden"><a style="display:block;max-width:100%" href="/v1/resource/view?id=[property path='ID']&v=[property path='Hash']#[property path='ContentType']" onclick="window.Alpine.store('lightbox').openFromClick(event, Number(this.dataset.resourceId), this.dataset.contentType)" data-lightbox-item data-resource-id="[property path='ID']" data-content-type="[property path='ContentType']" data-resource-name="[property path='Name']" data-resource-hash="[property path='Hash']" data-resource-width="[property path='Width']" data-resource-height="[property path='Height']"><img style="display:block;width:100%;max-width:100%;height:200px;object-fit:contain" src="/v1/resource/preview?id=[property path='ID']&height=300&v=[property path='Hash']" alt="Preview of [property path='Name']" loading="lazy"></a><div style="display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="[property path='Name']">[property path="Name"]</div></div>`,
 		"Keep the static onclick expression exactly as shown (window.Alpine, with no backslash before the dot), and put entity values only in escaped data attributes. data-lightbox-item registers a gallery candidate; it does not attach a click handler. Use native onclick in CustomMRQLResult, not @click or x-on:click. Keep a real href for non-image/video files.",
 		"CustomMRQLResult renders ONE resource card at a time. For navigation to the other thumbnails on the page, do NOT put data-lightbox-scope on the card or its thumbnail: the nearest scope restricts navigation to its descendants, so a per-card scope creates a one-item gallery. Leave the scope absent and let the app collect data-lightbox-item links from its existing list/gallery containers. Do not add app-owned container classes or data-lightbox-source to individual cards.",

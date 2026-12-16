@@ -112,7 +112,9 @@ func DescribeSectionConfig(entityType, raw string, hasSchema bool) []string {
 		descriptionKey = "content"
 	}
 	if shown[descriptionKey] {
-		consequences = append(consequences, "The built-in description is shown below CustomHeader: do not repeat the description in CustomHeader.")
+		consequences = append(consequences, "The description section below CustomHeader can be replaced with CustomDetailDescription. Please do not repeat the description in CustomHeader.")
+	} else {
+		consequences = append(consequences, "The "+descriptionKey+" section is off, so CustomDetailDescription and CustomCardDescription are hidden.")
 	}
 	var duplicates []string
 	for _, key := range []string{"tags", "owner", "breadcrumb", "timestamps"} {
@@ -137,7 +139,7 @@ func DescribeSectionConfig(entityType, raw string, hasSchema bool) []string {
 		consequences = append(consequences, "The resource metadata grid already shows the name, original name, dimensions and, with timestamps on, the created and updated times: do not repeat them.")
 	}
 	if entityType == "resource" && !shown["previewImage"] {
-		consequences = append(consequences, "The built-in preview image is off: CustomPreview is the only preview on the detail page.")
+		consequences = append(consequences, "Preview Image is off, so CustomDetailPreview and CustomCardPreview are hidden. CustomPreview is the only preview on the detail page.")
 	}
 	lines := append([]string{"Built-in sections of the " + entityType + " detail page, from the category's Section Config:"}, referenceBlock("section layout", strings.Join(body, "\n"))...)
 	return append(lines, consequences...)

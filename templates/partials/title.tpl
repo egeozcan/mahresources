@@ -40,7 +40,15 @@
                 {# as wide as the name — 267px of a 358px heading even after the    #}
                 {# heading itself was widened. The editor's input is width:100% of  #}
                 {# the host, so this is the last link in finding 141's chain.       #}
+                {% if mainEntityType == "group" %}{% set titleSource = mainEntity.Category.CustomDetailTitle %}
+                {% elif mainEntityType == "note" %}{% set titleSource = mainEntity.NoteType.CustomDetailTitle %}
+                {% elif mainEntityType == "resource" %}{% set titleSource = mainEntity.ResourceCategory.CustomDetailTitle %}{% endif %}
+                {% if titleSource|wordcount %}
+                {% process_shortcodes titleSource mainEntity as customTitle %}
+                <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}"><span slot="display">{% if customTitle|validReplacement:"title" %}{{ customTitle|safe }}{% else %}{{ mainEntity.Name|default:pageTitle }}{% endif %}</span></inline-edit></span>
+                {% else %}
                 <span class="break-words w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name"{% if mainEntity.Name %}{% else %} value-is-placeholder{% endif %}>{% if mainEntity.Name %}{{ mainEntity.Name }}{% else %}{{ pageTitle }}{% endif %}</inline-edit></span>
+                {% endif %}
             {% else %}
                 {# Finding 156: a detail page whose entity has no inline-rename    #}
                 {# route (the template partial — a rename would break every        #}

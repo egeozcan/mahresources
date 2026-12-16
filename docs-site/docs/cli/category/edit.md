@@ -18,6 +18,11 @@ Use `--custom-entity-picker-result-file` or
 Each file flag is mutually exclusive with its corresponding inline flag;
 an empty file clears the slot. Files are read before any HTTP request.
 
+Change the displayed title or description with `--custom-detail-title`,
+`--custom-detail-description`, `--custom-card-title` or
+`--custom-card-description`. The stored group name and description stay intact.
+Clear the matching `-css` flag separately to remove its page-wide styles.
+
 ## Usage
 
 ```bash
@@ -33,6 +38,14 @@ mr category edit
 | `--description` | string | `` | Carrier description |
 | `--meta-schema` | string | `` | JSON Schema defining member metadata |
 | `--section-config` | string | `` | JSON controlling member detail-page sections |
+| `--custom-detail-title` | string | `` | Replace the group detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the group description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the group card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the group description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the group detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the group detail page, below every built-in section |

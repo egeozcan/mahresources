@@ -29,12 +29,13 @@ import (
 // produce markup with nowhere to go.
 var templateGenerateSharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
-	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomCSS",
+	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
+	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomCSS",
 }
 
 var templateGenerateCarrierSlots = map[string][]string{
 	"group":    {"CustomOwnEntities"},
-	"resource": {"CustomPreview", "CustomLightbox", "CustomCell"},
+	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
 	"note":     nil,
 }
 

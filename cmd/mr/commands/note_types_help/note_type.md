@@ -7,9 +7,11 @@ relatedCmds: note-types list, note create, notes list
 
 Note Types are typed schemas for Notes. A NoteType defines the shape of
 a Note's metadata via a JSON Schema (`MetaSchema`) and may carry custom
-rendering bits: `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`,
+templates for detail pages and cards. These include `CustomDetailTitle`,
+`CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`,
+`CustomHeader`, `CustomDetailFooter`, `CustomSidebar`,
 `CustomSummary`, `CustomPanelSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomListHeader`,
-`CustomListFooter`, `CustomMRQLResult`, `CustomCSS`, and a `SectionConfig`
+`CustomListFooter`, `CustomMRQLResult`, `CustomEntityPickerResult` and `CustomCSS`. It also has a `SectionConfig`
 JSON toggle for which sections appear on note detail pages. Typical examples are
 "Meeting Minutes", "Code Review", or "Bug Report".
 

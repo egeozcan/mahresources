@@ -13,22 +13,22 @@ const GROUP_NAMES = ['Detail page', 'Cards and previews', 'List pages', 'Query r
 
 const MEMBERS: Record<string, Record<string, string[]>> = {
   '/category/new': {
-    'Detail page': ['CustomHeader', 'CustomSidebar', 'CustomOwnEntities', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomOwnEntities', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
     'List pages': ['CustomListHeader', 'CustomListFooter'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
     'Shared styling': ['CustomCSS'],
   },
   '/resourceCategory/new': {
-    'Detail page': ['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomLightbox', 'CustomCell'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomPreview', 'CustomDetailPreview', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardPreview', 'CustomLightbox', 'CustomCell'],
     'List pages': ['CustomListHeader', 'CustomListFooter'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
     'Shared styling': ['CustomCSS'],
   },
   '/noteType/new': {
-    'Detail page': ['CustomHeader', 'CustomSidebar', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
     'List pages': ['CustomListHeader', 'CustomListFooter'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
     'Shared styling': ['CustomCSS'],

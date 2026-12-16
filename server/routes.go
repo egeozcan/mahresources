@@ -425,6 +425,12 @@ func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaSho
 	rc.CustomHoverCard = ""
 	rc.CustomPanelSummary = ""
 	rc.CustomPreview = ""
+	rc.CustomDetailTitle = ""
+	rc.CustomDetailDescription = ""
+	rc.CustomCardTitle = ""
+	rc.CustomCardDescription = ""
+	rc.CustomDetailPreview = ""
+	rc.CustomCardPreview = ""
 }
 
 // processShortcodesForJSON processes shortcode markup in Custom* fields of
@@ -491,6 +497,18 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		rendered := shortcodes.Process(slotCtx, raw, metaCtx, pluginRenderer, executor)
 		return template_filters.WrapReloadableRegion(slotCtx, rendered, raw, metaCtx, appCtx)
 	}
+	// As on HTML pages, invalid linked content falls back to the built-in
+	// title or image. JSON signals that fallback with an empty slot.
+	processReplacement := func(slot string, raw string, metaCtx shortcodes.MetaShortcodeContext) string {
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		rendered := processSlot(raw, metaCtx)
+		if template_filters.ReplacementWarning(slot, rendered) != "" {
+			return ""
+		}
+		return rendered
+	}
 	cssCtx := shortcodes.WithinCSS(reqCtx)
 
 	switch entityType {
@@ -527,6 +545,12 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			r.ResourceCategory.CustomPanelSummary = processSlot(r.ResourceCategory.CustomPanelSummary, metaCtx)
 			r.ResourceCategory.CustomPreview = processSlot(r.ResourceCategory.CustomPreview, metaCtx)
 			r.ResourceCategory.CustomLightbox = processSlot(r.ResourceCategory.CustomLightbox, metaCtx)
+			r.ResourceCategory.CustomDetailTitle = processReplacement("CustomDetailTitle", r.ResourceCategory.CustomDetailTitle, metaCtx)
+			r.ResourceCategory.CustomDetailDescription = processReplacement("CustomDetailDescription", r.ResourceCategory.CustomDetailDescription, metaCtx)
+			r.ResourceCategory.CustomCardTitle = processReplacement("CustomCardTitle", r.ResourceCategory.CustomCardTitle, metaCtx)
+			r.ResourceCategory.CustomCardDescription = processReplacement("CustomCardDescription", r.ResourceCategory.CustomCardDescription, metaCtx)
+			r.ResourceCategory.CustomDetailPreview = processReplacement("CustomDetailPreview", r.ResourceCategory.CustomDetailPreview, metaCtx)
+			r.ResourceCategory.CustomCardPreview = processReplacement("CustomCardPreview", r.ResourceCategory.CustomCardPreview, metaCtx)
 			r.ResourceCategory.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
 		}
 	case "group":
@@ -551,6 +575,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			g.Category.CustomHoverCard = processSlot(g.Category.CustomHoverCard, metaCtx)
 			g.Category.CustomPanelSummary = processSlot(g.Category.CustomPanelSummary, metaCtx)
 			g.Category.CustomOwnEntities = processSlot(g.Category.CustomOwnEntities, metaCtx)
+			g.Category.CustomDetailTitle = processReplacement("CustomDetailTitle", g.Category.CustomDetailTitle, metaCtx)
+			g.Category.CustomDetailDescription = processReplacement("CustomDetailDescription", g.Category.CustomDetailDescription, metaCtx)
+			g.Category.CustomCardTitle = processReplacement("CustomCardTitle", g.Category.CustomCardTitle, metaCtx)
+			g.Category.CustomCardDescription = processReplacement("CustomCardDescription", g.Category.CustomCardDescription, metaCtx)
 			g.Category.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(g.Category.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
 		}
 	case "note":
@@ -573,6 +601,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			n.NoteType.CustomDetailFooter = processSlot(n.NoteType.CustomDetailFooter, metaCtx)
 			n.NoteType.CustomHoverCard = processSlot(n.NoteType.CustomHoverCard, metaCtx)
 			n.NoteType.CustomPanelSummary = processSlot(n.NoteType.CustomPanelSummary, metaCtx)
+			n.NoteType.CustomDetailTitle = processReplacement("CustomDetailTitle", n.NoteType.CustomDetailTitle, metaCtx)
+			n.NoteType.CustomDetailDescription = processReplacement("CustomDetailDescription", n.NoteType.CustomDetailDescription, metaCtx)
+			n.NoteType.CustomCardTitle = processReplacement("CustomCardTitle", n.NoteType.CustomCardTitle, metaCtx)
+			n.NoteType.CustomCardDescription = processReplacement("CustomCardDescription", n.NoteType.CustomCardDescription, metaCtx)
 			n.NoteType.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(n.NoteType.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
 		}
 	}

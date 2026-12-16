@@ -1,0 +1,164 @@
+package template_filters
+
+import (
+	"io"
+	"regexp"
+	"strings"
+
+	"github.com/flosch/pongo2/v8"
+	"golang.org/x/net/html"
+)
+
+// ReplacementWarning is shared by the sample preview and the rendered page.
+// These slots live inside an existing heading or link. Keep controls, including
+// widgets that become interactive after initialization, out of that host.
+func ReplacementWarning(slot, rendered string) string {
+	switch slot {
+	case "CustomCardTitle", "CustomDetailTitle":
+		if !validReplacement(rendered, false) {
+			return `The built-in title will appear. Use readable inline text without links or controls. For metadata, use [meta path="…" inline="true"].`
+		}
+	case "CustomCardPreview", "CustomDetailPreview":
+		if !validReplacement(rendered, true) {
+			return "The built-in preview will appear. Use static artwork or text without links, widgets or controls."
+		}
+	}
+	return ""
+}
+
+func validReplacementFilter(in, kind *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsValue(validReplacement(in.String(), kind.String() == "preview")), nil
+}
+
+var hiddenStyle = regexp.MustCompile(`(?i)(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b`)
+
+// Check the original tokens, since an HTML parser repairs stray end tags and
+// nested anchors. This is a layout contract for trusted authors, not sanitization.
+func validReplacement(markup string, preview bool) bool {
+	if strings.TrimSpace(markup) == "" {
+		return false
+	}
+	z := html.NewTokenizer(strings.NewReader(markup))
+	var stack []string
+	hiddenAt, svgDepth := 0, 0
+	content := false
+	for {
+		switch typ := z.Next(); typ {
+		case html.ErrorToken:
+			return z.Err() == io.EOF && len(stack) == 0 && content
+		case html.CommentToken:
+		case html.TextToken:
+			if hiddenAt == 0 && strings.TrimSpace(string(z.Text())) != "" {
+				content = true
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			if len(stack) == 0 || stack[len(stack)-1] != string(name) {
+				return false
+			}
+			if string(name) == "svg" {
+				svgDepth--
+			}
+			if hiddenAt == len(stack) {
+				hiddenAt = 0
+			}
+			stack = stack[:len(stack)-1]
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tok := z.Token()
+			name := tok.Data
+			void := false
+			switch name {
+			case "span", "b", "i", "em", "strong", "small", "sup", "sub", "del", "s", "u", "mark", "code", "time", "abbr", "bdi", "bdo", "q", "cite", "kbd", "samp", "var", "ins", "ruby", "rt", "rp":
+			case "br", "wbr", "img":
+				void = true
+			case "div", "p", "figure", "figcaption", "picture", "source":
+				if !preview {
+					return false
+				}
+				void = name == "source"
+			case "svg":
+				void = typ == html.SelfClosingTagToken
+			case "g", "defs", "path", "rect", "circle", "ellipse", "polygon", "polyline", "line", "text", "tspan", "lineargradient", "radialgradient", "stop", "clippath", "mask", "title", "desc":
+				if svgDepth == 0 {
+					return false
+				}
+				void = typ == html.SelfClosingTagToken
+			default:
+				return false
+			}
+			allowed, hidden := replacementAttributes(tok.Attr, preview)
+			if !allowed {
+				return false
+			}
+			if name == "defs" || name == "title" || name == "desc" {
+				hidden = true
+			}
+			if preview && !hidden && hiddenAt == 0 && previewArtwork(tok) {
+				content = true
+			}
+			if !void {
+				if typ == html.SelfClosingTagToken {
+					return false
+				}
+				if name == "svg" {
+					svgDepth++
+				}
+				stack = append(stack, name)
+				if hidden && hiddenAt == 0 {
+					hiddenAt = len(stack)
+				}
+			}
+		default:
+			return false
+		}
+	}
+}
+
+// A decorative picture still works in a preview. The enclosing link supplies
+// its accessible name. Titles must supply readable text of their own.
+func replacementAttributes(attrs []html.Attribute, preview bool) (allowed, hidden bool) {
+	for _, a := range attrs {
+		key := a.Key
+		if strings.HasPrefix(key, "on") || strings.HasPrefix(key, "x-") || strings.HasPrefix(key, ":") || strings.HasPrefix(key, "@") {
+			return false, false
+		}
+		switch key {
+		case "tabindex", "contenteditable", "autofocus", "is", "href", "xlink:href":
+			return false, false
+		case "focusable":
+			if !strings.EqualFold(a.Val, "false") {
+				return false, false
+			}
+		case "hidden", "inert":
+			hidden = true
+		case "aria-hidden":
+			hidden = hidden || (!preview && strings.EqualFold(a.Val, "true"))
+		case "style":
+			hidden = hidden || hiddenStyle.MatchString(a.Val)
+		case "class":
+			for _, class := range strings.Fields(a.Val) {
+				switch class {
+				case "shortcode-error", "mrql-error":
+					return false, false
+				case "hidden", "invisible", "sr-only":
+					hidden = true
+				}
+			}
+		}
+	}
+	return true, hidden
+}
+
+func previewArtwork(tok html.Token) bool {
+	switch tok.Data {
+	case "img":
+		for _, attr := range tok.Attr {
+			if (attr.Key == "src" || attr.Key == "srcset") && strings.TrimSpace(attr.Val) != "" {
+				return true
+			}
+		}
+	case "path", "rect", "circle", "ellipse", "polygon", "polyline", "line":
+		return true
+	}
+	return false
+}

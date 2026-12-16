@@ -38,6 +38,18 @@ func (c Category) TemplateCSSParts() []string {
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)
 	}
+	if c.CustomDetailTitleCSS != "" {
+		parts = append(parts, c.CustomDetailTitleCSS)
+	}
+	if c.CustomDetailDescriptionCSS != "" {
+		parts = append(parts, c.CustomDetailDescriptionCSS)
+	}
+	if c.CustomCardTitleCSS != "" {
+		parts = append(parts, c.CustomCardTitleCSS)
+	}
+	if c.CustomCardDescriptionCSS != "" {
+		parts = append(parts, c.CustomCardDescriptionCSS)
+	}
 	return parts
 }
 func (c ResourceCategory) TemplateCSSParts() []string {
@@ -81,6 +93,24 @@ func (c ResourceCategory) TemplateCSSParts() []string {
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)
 	}
+	if c.CustomDetailTitleCSS != "" {
+		parts = append(parts, c.CustomDetailTitleCSS)
+	}
+	if c.CustomDetailDescriptionCSS != "" {
+		parts = append(parts, c.CustomDetailDescriptionCSS)
+	}
+	if c.CustomCardTitleCSS != "" {
+		parts = append(parts, c.CustomCardTitleCSS)
+	}
+	if c.CustomCardDescriptionCSS != "" {
+		parts = append(parts, c.CustomCardDescriptionCSS)
+	}
+	if c.CustomDetailPreviewCSS != "" {
+		parts = append(parts, c.CustomDetailPreviewCSS)
+	}
+	if c.CustomCardPreviewCSS != "" {
+		parts = append(parts, c.CustomCardPreviewCSS)
+	}
 	return parts
 }
 func (c NoteType) TemplateCSSParts() []string {
@@ -114,6 +144,18 @@ func (c NoteType) TemplateCSSParts() []string {
 	}
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)
+	}
+	if c.CustomDetailTitleCSS != "" {
+		parts = append(parts, c.CustomDetailTitleCSS)
+	}
+	if c.CustomDetailDescriptionCSS != "" {
+		parts = append(parts, c.CustomDetailDescriptionCSS)
+	}
+	if c.CustomCardTitleCSS != "" {
+		parts = append(parts, c.CustomCardTitleCSS)
+	}
+	if c.CustomCardDescriptionCSS != "" {
+		parts = append(parts, c.CustomCardDescriptionCSS)
 	}
 	return parts
 }

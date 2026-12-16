@@ -84,6 +84,15 @@ type Category struct {
 	// CustomEntityPickerResult replaces content inside a picker result's host-owned selection wrapper.
 	CustomEntityPickerResult    string `gorm:"type:text"`
 	CustomEntityPickerResultCSS string `gorm:"type:text"`
+	// Titles and descriptions replace the built-in content independently on detail pages and cards.
+	CustomDetailTitle          string `gorm:"type:text"`
+	CustomDetailTitleCSS       string `gorm:"type:text"`
+	CustomDetailDescription    string `gorm:"type:text"`
+	CustomDetailDescriptionCSS string `gorm:"type:text"`
+	CustomCardTitle            string `gorm:"type:text"`
+	CustomCardTitleCSS         string `gorm:"type:text"`
+	CustomCardDescription      string `gorm:"type:text"`
+	CustomCardDescriptionCSS   string `gorm:"type:text"`
 	// CustomCSS is injected as a page-level <style> block on pages that render this category's
 	// templates (detail page, every group card wherever it appears, [mrql] result cards, hover
 	// cards, the lightbox, list headers and footers), so the other Custom* slots can be styled globally. Shortcodes are

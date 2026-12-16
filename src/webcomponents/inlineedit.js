@@ -150,6 +150,17 @@ class InlineEdit extends HTMLElement {
         // `value-is-placeholder` means the slot text is a *fallback label*, not the
         // stored value — the server rendered it so the heading is not blank with
         // JS disabled, and the editor must still open empty. See _renderValue.
+        // The slotted title is formatted display content. Only the original
+        // name belongs in the input, including when a template omits it.
+        if (this.hasAttribute('data-raw-name')) {
+            this._value = this.dataset.rawName;
+            this.displayContainer.style.maxWidth = '100%';
+            this.displayText.style.minWidth = '0';
+            const slot = document.createElement('slot');
+            slot.name = 'display';
+            this.displayText.replaceChildren(slot);
+            return;
+        }
         const slotText = this.textContent.trim();
         if (this.hasAttribute('value-is-placeholder')) {
             this._value = '';
@@ -180,6 +191,7 @@ class InlineEdit extends HTMLElement {
      * empty editor.
      */
     _renderValue() {
+        if (this.hasAttribute('data-raw-name')) return;
         const placeholder = this._placeholder || '';
         if (this._value) {
             this.displayText.textContent = this._value;
@@ -198,7 +210,35 @@ class InlineEdit extends HTMLElement {
         }
     }
 
+    // A name can affect any shortcode in the heading. Refresh only its
+    // display slot, preserving pencil focus and unsaved edits elsewhere.
+    async refreshTitle(name) {
+        this.dataset.rawName = name;
+        const label = this.querySelector('[slot="display"]');
+        label.textContent = name;
+        this._titleRequest?.abort();
+        const request = new AbortController();
+        this._titleRequest = request;
+        try {
+            const response = await fetch(location.href, {
+                headers: { Accept: 'text/html' },
+                signal: request.signal,
+            });
+            if (!response.ok) return;
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const editor = doc.querySelector('#page-title inline-edit[data-raw-name]');
+            const fresh = editor?.querySelector('[slot="display"]');
+            if (request === this._titleRequest && fresh && editor.dataset.rawName === name &&
+                editor.getAttribute('post') === this.postUrl) {
+                label.replaceChildren(...fresh.childNodes);
+            }
+        } catch {
+            // The save succeeded. Keep the saved name if the page read failed.
+        }
+    }
+
     disconnectedCallback() {
+        this._titleRequest?.abort();
         // If currently editing, cancel without saving
         if (this.isEditing) {
             this.isEditing = false;
@@ -376,7 +416,7 @@ class InlineEdit extends HTMLElement {
             this.removeAttribute('value-is-placeholder');
         }
         this._renderValue();
-        this.textContent = newValue;
+        if (!this.hasAttribute('data-raw-name')) this.textContent = newValue;
         this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
         if (keyboardExit) this.editButton.focus();
 
@@ -414,6 +454,9 @@ class InlineEdit extends HTMLElement {
                         }
                     }
                 }
+                if (this.hasAttribute('data-raw-name') && this._value === newValue) {
+                    this.refreshTitle(newValue);
+                }
                 // Flash success indicator
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#d1fae5';
@@ -432,7 +475,7 @@ class InlineEdit extends HTMLElement {
                 // The stored value is unchanged, so every *display* of it reverts…
                 this._value = this._originalValue;
                 this._renderValue();
-                this.textContent = this._originalValue;
+                if (!this.hasAttribute('data-raw-name')) this.textContent = this._originalValue;
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#fee2e2';
                 setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);

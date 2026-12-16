@@ -315,6 +315,14 @@ type CategoryDef struct {
 	CustomHoverCardCSS          string         `json:"custom_hover_card_css,omitempty"`
 	CustomPanelSummary          string         `json:"custom_panel_summary,omitempty"`
 	CustomPanelSummaryCSS       string         `json:"custom_panel_summary_css,omitempty"`
+	CustomDetailTitle           string         `json:"custom_detail_title,omitempty"`
+	CustomDetailTitleCSS        string         `json:"custom_detail_title_css,omitempty"`
+	CustomDetailDescription     string         `json:"custom_detail_description,omitempty"`
+	CustomDetailDescriptionCSS  string         `json:"custom_detail_description_css,omitempty"`
+	CustomCardTitle             string         `json:"custom_card_title,omitempty"`
+	CustomCardTitleCSS          string         `json:"custom_card_title_css,omitempty"`
+	CustomCardDescription       string         `json:"custom_card_description,omitempty"`
+	CustomCardDescriptionCSS    string         `json:"custom_card_description_css,omitempty"`
 	CustomOwnEntities           string         `json:"custom_own_entities,omitempty"`
 	CustomOwnEntitiesCSS        string         `json:"custom_own_entities_css,omitempty"`
 	CustomMRQLResult            string         `json:"custom_mrql_result"`
@@ -347,6 +355,11 @@ type ResourceCategoryDef struct {
 	CustomLightboxCSS string `json:"custom_lightbox_css,omitempty"`
 	CustomCell        string `json:"custom_cell,omitempty"`
 	CustomCellCSS     string `json:"custom_cell_css,omitempty"`
+
+	CustomDetailPreview    string `json:"custom_detail_preview,omitempty"`
+	CustomDetailPreviewCSS string `json:"custom_detail_preview_css,omitempty"`
+	CustomCardPreview      string `json:"custom_card_preview,omitempty"`
+	CustomCardPreviewCSS   string `json:"custom_card_preview_css,omitempty"`
 }
 
 type TagDef struct {
