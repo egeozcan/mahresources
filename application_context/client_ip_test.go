@@ -65,3 +65,20 @@ func TestClientIP_TrustGating(t *testing.T) {
 		t.Errorf("trusted ctx got %q", got)
 	}
 }
+
+func TestRateLimitAddress(t *testing.T) {
+	cases := map[string]string{
+		"192.0.2.9":                 "192.0.2.9",
+		"::ffff:192.0.2.9":          "192.0.2.9",
+		"2001:db8:1:2::1":           "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff:ffff::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":           "2001:db8:1:3::/64",
+		"fe80::1%eth0":              "fe80::/64",
+		"not-an-ip":                 "not-an-ip",
+	}
+	for in, want := range cases {
+		if got := RateLimitAddress(in); got != want {
+			t.Errorf("RateLimitAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
