@@ -317,7 +317,7 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   const T = 12;
   const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
   const keySpacing = Math.max(...model.points.map(p => p.label.length), 1) * 7 + 8;
-  const R = horizontal ? Math.max(24, Math.ceil(tickPx / 2) + 4) : 24;
+  let R;
   let W;
   let H;
   let L;
@@ -326,7 +326,9 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   let band;
   let maxChars = 0;
   if (horizontal) {
-    const labelPx = Math.min(Math.max(...model.points.map(p => p.label.length), 1) * CHAR_PX, Math.min(200, availW * 0.4));
+    // Give even a short category code room for wide glyphs before eliding it.
+    const labelPx = Math.max(64, Math.min(keySpacing, 200, availW * 0.4));
+    R = Math.max(24, Math.ceil(tickPx / 2) + 4);
     L = Math.round(labelPx + 34);
     maxChars = Math.max(4, Math.floor(labelPx / CHAR_PX));
     band = Math.max(16, Math.min(28, Math.floor(224 / Math.max(n, 1))));
@@ -335,9 +337,13 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     ph = band * n;
     H = T + ph + 50;
   } else {
-    L = Math.round(Math.max(44, tickPx + 34));
-    const minBand = model.type === 'histogram' ? 6 : 8;
-    W = Math.max(availW, L + n * minBand + R, Math.min(n, 2) * keySpacing);
+    // Keep endpoint labels over their own bins. Their centers must be at
+    // least one label apart, with enough room outside the plot for the rest.
+    const minBand = Math.max(model.type === 'histogram' ? 6 : 8, keySpacing / Math.max(1, n - 1));
+    const margin = Math.ceil((keySpacing - minBand) / 2);
+    L = Math.round(Math.max(44, tickPx + 34, margin));
+    R = Math.max(24, margin);
+    W = Math.max(availW, L + Math.ceil(n * minBand) + R);
     pw = W - L - R;
     H = 272;
     ph = H - T - 56;
@@ -427,15 +433,8 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     if (model.keyTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
   } else {
     svg.append(el('line', { x1: L, x2: L + pw, y1: r2(zero), y2: r2(zero), class: 'mrql-chart__axis' }));
-    // Fit the first and last labels inside the canvas, then skip any
-    // interior labels crowded out by moving an endpoint inwards.
-    const half = keySpacing / 2;
-    const lastX = Math.min(Math.max(center(n - 1), n > 1 ? 3 * half : half), W - half);
-    const firstX = n === 1 ? lastX : Math.max(half, Math.min(center(0), lastX - keySpacing));
     for (const i of thinIndices(n, pw, keySpacing)) {
-      const x = i === 0 ? firstX : i === n - 1 ? lastX : center(i);
-      if (i > 0 && i < n - 1 && (x - firstX < keySpacing || lastX - x < keySpacing)) continue;
-      svg.append(el('text', { x: r2(x), y: T + ph + 18, 'text-anchor': 'middle', class: 'mrql-chart__key-label' }, model.points[i].label));
+      svg.append(el('text', { x: r2(center(i)), y: T + ph + 18, 'text-anchor': 'middle', class: 'mrql-chart__key-label' }, model.points[i].label));
     }
     if (model.keyTitle.length * CHAR_PX <= availW - L - R) svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
     if (model.valueTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));

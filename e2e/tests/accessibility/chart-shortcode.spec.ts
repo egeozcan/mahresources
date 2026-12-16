@@ -64,6 +64,24 @@ test.describe('[chart] in a template', () => {
     await checkComponentA11y('.chart-report');
   });
 
+  test('keeps short category codes distinct', async ({ apiClient, page }) => {
+    const group = await apiClient.createGroup({ name: 'Team codes', categoryId });
+    const ids: number[] = [];
+    try {
+      for (const team of ['DE', 'FR', 'US']) {
+        ids.push((await apiClient.createNote({
+          name: team, ownerId: group.ID, meta: JSON.stringify({ team, hours: 2 }),
+        })).ID);
+      }
+      await page.goto(`/group?id=${group.ID}`);
+      const teams = page.getByRole('region', { name: 'Tasks by team' });
+      await expect(teams.locator('.mrql-chart__key-label')).toHaveText(['DE', 'FR', 'US']);
+    } finally {
+      for (const id of ids) await apiClient.deleteNote(id);
+      await apiClient.deleteGroup(group.ID);
+    }
+  });
+
   test('fits wide glyphs beside the axis and reads the full team name', async ({ apiClient, page }) => {
     const team = '软件工程师团队共同开发工具集项目';
     const note = await apiClient.createNote({

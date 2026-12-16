@@ -504,13 +504,15 @@ describe('renderChartSVG', () => {
     expect(x.slice(1).every((v, i) => v - x[i] >= 45)).toBe(true);
   });
 
-  it.each([2, 7])('keeps both ends of a narrow %i-bin histogram legible', n => {
+  it.each([2, 7, 20])('keeps both ends of a narrow %i-bin histogram legible', n => {
     const rows = Array.from({ length: n }, (_, i) => ({ bin_fileSize: (1025 + i * 5) * MB, count: 1 }));
     const svg = draw(buildChartModel({ ...histogram, rows }), -1, { width: 240 });
     const labels = [...svg.querySelectorAll('text.mrql-chart__key-label')];
     expect(labels.length).toBeGreaterThanOrEqual(2);
     const x = labels.map(el => Number(el.getAttribute('x')));
     expect(x.slice(1).every((v, i) => v - x[i] >= 100)).toBe(true);
+    const last = svg.querySelectorAll('rect')[n - 1];
+    expect(x.at(-1)).toBeGreaterThanOrEqual(Number(last.getAttribute('x')));
   });
 
   it('renders 500 bins as 500 rects, labels only the thinned ones, and widens the canvas', () => {
