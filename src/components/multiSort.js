@@ -22,8 +22,9 @@ export function multiSort({ availableColumns, name }) {
       const column = parts[0] || "";
       const direction = parts[1] || "desc";
 
-      // Check if this is a meta sort (e.g., meta->>'key_name')
-      const metaMatch = column.match(/^meta->>'([a-z_]+)'$/);
+      // Check if this is a meta sort (meta->>'key_name' or meta->'key_name';
+      // the server treats both arrows the same)
+      const metaMatch = column.match(/^meta->>?'([a-z_]+)'$/);
       if (metaMatch) {
         return {
           column: "__meta__",
