@@ -267,10 +267,17 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		current := winner.OwnerId
 		for current != nil {
 			if visited[*current] {
-				// Found a cycle. The only owners the merge wrote point at the
-				// winner, so the cycle runs through it and *current is the
-				// winner. An unscoped merge breaks it by detaching the winner;
-				// a scoped one moves the winner to winnerHeir.
+				if *current != winnerId {
+					// A loop above the winner that does not pass through it
+					// predates the merge (the merge only wrote owners that
+					// point at the winner). It is not this merge's to repair,
+					// and detaching *current would re-parent a group nobody
+					// selected.
+					break
+				}
+				// The merge closed a cycle through the winner. An unscoped
+				// merge breaks it by detaching the winner; a scoped one moves
+				// the winner to winnerHeir.
 				if altCtx.isScopedPrincipal() {
 					if winnerHeir == nil {
 						return ErrScopedOwnerClear

@@ -286,6 +286,9 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			if current.OwnerId != nil {
 				owner := *current.OwnerId
 				group.OwnerId = &owner
+				// The response carries the id-only owner it always did; the
+				// owner columns are not written (see columns below).
+				group.Owner = &models.Group{ID: owner}
 			}
 		} else if groupQuery.OwnerId != 0 {
 			if groupQuery.OwnerId == groupQuery.ID {
@@ -785,8 +788,12 @@ func (ctx *MahresourcesContext) deleteRelationsSparingUnseen(tx *gorm.DB, nearGr
 	// as it is now. ctx.db still carries the allow-list bound when the request
 	// started, which can predate an admin moving the far endpoint out of the
 	// subtree (#159).
+	// Visible now (tx) and when the request was bound (ctx.db): an edge to a
+	// group that left the subtree is not the caller's to delete, and neither
+	// is one to a group that joined it after binding, which the caller never
+	// saw (#159).
 	onTx := *ctx
-	onTx.db = tx
+	onTx.db = narrowToBoundAllowList(ctx.db, tx)
 	visible := onTx.visibleGroupIDs(endpoints)
 
 	deletable := make([]uint, 0, len(edges))

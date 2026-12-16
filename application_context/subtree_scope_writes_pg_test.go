@@ -197,3 +197,7 @@ func waitForAdvisoryKeyWaiter(t *testing.T, ctx *MahresourcesContext, key int64)
 	}
 	t.Fatalf("no backend ever waited on advisory key %#x", key)
 }
+
+func TestUpdateGroup_StaleScopeCategoryChangeSparesEdgeToGroupMovedIn_Postgres(t *testing.T) {
+	runStaleScopeCategoryChangeMoveIn(t, newReparentScopeFixturePG)
+}

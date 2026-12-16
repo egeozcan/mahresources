@@ -70,9 +70,19 @@ func (ctx *MahresourcesContext) syncMentionsForNote(note *models.Note) {
 // association slice back, replaying stale links (a link to a row deleted since
 // the carrier was loaded would be re-inserted).
 func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, idOf func(*M) uint, stub func(uint) *M, dst *[]*M) (func(), error) {
+	// Looked up in chunks sized for the bind budget (the scope filter binds
+	// the caller's allow-list next to each chunk).
 	var rows []*M
-	if err := tx.Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
+	step := scopedChunk(tx)
+	for start := 0; start < len(ids); start += step {
+		var chunk []*M
+		if err := tx.Where("id IN ?", ids[start:min(start+step, len(ids))]).Order("id").Find(&chunk).Error; err != nil {
+			return nil, err
+		}
+		rows = append(rows, chunk...)
+	}
+	if len(rows) == 0 {
+		return nil, nil
 	}
 	if err := appendLinks(tx, carrier, assoc, &rows); err != nil {
 		return nil, err
@@ -97,29 +107,26 @@ func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, i
 	}, nil
 }
 
-// runMentionAppends runs the appends in one transaction and, only once it
-// commits, merges the linked rows into the caller's slices.
-func (ctx *MahresourcesContext) runMentionAppends(steps []func(tx *gorm.DB) (func(), error)) error {
-	var merges []func()
-	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		merges = merges[:0]
-		for _, step := range steps {
-			merge, err := step(tx)
-			if err != nil {
-				return err
-			}
-			if merge != nil {
-				merges = append(merges, merge)
-			}
+// runMentionAppends runs each mention type's append in its own transaction,
+// as the base path's separate Appends did, so one type that fails (and is
+// logged) does not roll back the others. A type's stubs are merged into the
+// caller's slice only once its transaction commits.
+func (ctx *MahresourcesContext) runMentionAppends(owner string, ownerID uint, steps []func(tx *gorm.DB) (func(), error)) {
+	for _, step := range steps {
+		var merge func()
+		err := ctx.db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			merge, err = step(tx)
+			return err
+		})
+		if err != nil {
+			log.Printf("mention sync: failed to add mentions to %s %d: %v", owner, ownerID, err)
+			continue
 		}
-		return nil
-	})
-	if err == nil {
-		for _, m := range merges {
-			m()
+		if merge != nil {
+			merge()
 		}
 	}
-	return err
 }
 
 func mentionTagID(t *models.Tag) uint           { return t.ID }
@@ -169,12 +176,7 @@ func (ctx *MahresourcesContext) syncMentionsForGroup(group *models.Group) {
 			return m, wrapMentionErr("groups", err)
 		})
 	}
-	if len(steps) == 0 {
-		return
-	}
-	if err := ctx.runMentionAppends(steps); err != nil {
-		log.Printf("mention sync: failed to add mentions to group %d: %v", group.ID, err)
-	}
+	ctx.runMentionAppends("group", group.ID, steps)
 }
 
 func wrapMentionErr(what string, err error) error {
@@ -218,7 +220,5 @@ func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resourc
 	if len(steps) == 0 {
 		return
 	}
-	if err := ctx.runMentionAppends(steps); err != nil {
-		log.Printf("mention sync: failed to add mentions to resource %d: %v", resource.ID, err)
-	}
+	ctx.runMentionAppends("resource", resource.ID, steps)
 }
