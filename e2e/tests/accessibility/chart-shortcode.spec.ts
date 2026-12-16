@@ -147,6 +147,39 @@ test.describe('[chart] in a template', () => {
 
   test.describe('touch', () => {
     test.use({ hasTouch: true });
+    test('edge taps inspect the touched bar without scrolling either axis', async ({ apiClient, page }) => {
+      const cat = await apiClient.createCategory(`Touch charts ${Date.now()}`, '', {
+        CustomHeader: `<div style="width:274px">
+          [chart title="Teams" query="type = note GROUP BY name COUNT() ORDER BY name"]
+          [chart title="Hours" query="type = note GROUP BY BIN(meta.hours, 1) COUNT()"]
+        </div>`,
+      });
+      const group = await apiClient.createGroup({ name: 'Touch targets', categoryId: cat.ID });
+      const ids: number[] = [];
+      try {
+        for (let i = 0; i < 30; i++) {
+          ids.push((await apiClient.createNote({
+            name: 'Team ' + String(i).padStart(2, '0'), ownerId: group.ID, meta: JSON.stringify({ hours: i * 3 }),
+          })).ID);
+        }
+        await page.setViewportSize({ width: 320, height: 800 });
+        await page.goto(`/group?id=${group.ID}`);
+        for (const [title, index, value] of [['Teams', 15, 'Team 15: 1'], ['Hours', 30, '30–31: 1']] as const) {
+          const chart = page.getByRole('region', { name: title, exact: true });
+          const plot = chart.locator('[data-chart-plot]');
+          await plot.scrollIntoViewIfNeeded();
+          const bar = (await plot.locator('svg rect').nth(index).boundingBox())!;
+          await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height / 2);
+          expect.soft(await chart.getByRole('status').textContent()).toBe(value);
+          expect.soft(await plot.evaluate(el => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
+        }
+      } finally {
+        for (const id of ids) await apiClient.deleteNote(id);
+        await apiClient.deleteGroup(group.ID);
+        await apiClient.deleteCategory(cat.ID);
+      }
+    });
+
     test('a tap on a point shows its value', async ({ page }) => {
       await page.goto(`/group?id=${groupId}`);
       const monthly = page.getByRole('region', { name: 'Starts by month' });

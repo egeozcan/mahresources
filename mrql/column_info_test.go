@@ -30,6 +30,10 @@ func TestAggregatedColumnInfo(t *testing.T) {
 		{`type = note GROUP BY noteType COUNT()`,
 			`[{"name":"noteType","role":"key","kind":"category","field":"noteType"},` +
 				`{"name":"count","role":"aggregate","kind":"number","measure":"count"}]`},
+		{`type = resource GROUP BY contentType MIN(tags.count) AS fewest MAX(tags.count) AS most`,
+			`[{"name":"contentType","role":"key","kind":"category","field":"contentType"},` +
+				`{"name":"fewest","role":"aggregate","kind":"number","field":"tags.count","measure":"value"},` +
+				`{"name":"most","role":"aggregate","kind":"number","field":"tags.count","measure":"value"}]`},
 		{`type = resource GROUP BY tags.count COUNT(DISTINCT meta.camera)`,
 			`[{"name":"tags.count","role":"key","kind":"number","field":"tags.count"},` +
 				`{"name":"count_distinct_meta.camera","role":"aggregate","kind":"number","field":"meta.camera","measure":"count"}]`},

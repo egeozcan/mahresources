@@ -571,7 +571,6 @@ export function mrqlChart() {
       this.tooltipOpen = true;
       if (announce) this.liveText = this.tooltipText;
       this.paint();
-      this.scrollToActive();
     },
 
     clear() {
@@ -603,6 +602,9 @@ export function mrqlChart() {
       e.preventDefault();
       if (embedded) e.stopPropagation();
       this.activate(next);
+      // Scrolling during pointer selection can move a different mark under
+      // the synthetic click that follows a tap.
+      this.scrollToActive();
     },
 
     // Pointer hover and tap select the datum under the pointer. The tooltip is
