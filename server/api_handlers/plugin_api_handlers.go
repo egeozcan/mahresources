@@ -14,6 +14,7 @@ import (
 	"mahresources/server/http_utils"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -194,6 +195,8 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			return
 		}
 
+		auditPluginChange(ctx, r, name, "Enabled plugin", map[string]any{"enabled": true})
+
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
 		}
@@ -230,6 +233,11 @@ func GetPluginScopedAccessHandler(ctx PluginAPIContext) func(http.ResponseWriter
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
 		}
+		message := "Denied group-limited accounts access to plugin"
+		if allowed {
+			message = "Allowed group-limited accounts access to plugin"
+		}
+		auditPluginChange(ctx, r, name, message, map[string]any{"allowScopedPrincipals": allowed})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -455,6 +463,7 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
 		}
+		auditPluginChange(ctx, r, name, "Disabled plugin", map[string]any{"enabled": false})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -525,6 +534,13 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 			_ = json.NewEncoder(w).Encode(map[string]any{"errors": validationErrors})
 			return
 		}
+		// Setting values can be secrets, so the entry names the submitted keys only.
+		keys := make([]string, 0, len(values))
+		for k := range values {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		auditPluginChange(ctx, r, name, "Saved plugin settings", map[string]any{"settingKeys": keys})
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
@@ -922,5 +938,21 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 		if resp.Body != nil {
 			_ = json.NewEncoder(w).Encode(resp.Body)
 		}
+	}
+}
+
+// requestAuditLogger is a context that can write an audit entry attributed to a
+// request: its client address and its account.
+type requestAuditLogger interface {
+	LogFromRequest(r *http.Request) *application_context.Logger
+}
+
+// auditPluginChange records an administrator's change to a plugin. It is
+// written here rather than in the context method so the plugin operation keeps
+// its own database handle, which a request-bound one would cancel when the
+// client goes away.
+func auditPluginChange(ctx any, r *http.Request, name, message string, details map[string]any) {
+	if l, ok := ctx.(requestAuditLogger); ok {
+		l.LogFromRequest(r).Info(models.LogActionUpdate, "plugin", nil, name, message, details)
 	}
 }

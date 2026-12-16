@@ -9,6 +9,7 @@
                     <th scope="col" class="px-3 py-2 text-left text-xs font-medium font-mono text-stone-500 uppercase tracking-wider">Level</th>
                     <th scope="col" class="px-3 py-2 text-left text-xs font-medium font-mono text-stone-500 uppercase tracking-wider">Action</th>
                     <th scope="col" class="px-3 py-2 text-left text-xs font-medium font-mono text-stone-500 uppercase tracking-wider">Entity</th>
+                    <th scope="col" class="px-3 py-2 text-left text-xs font-medium font-mono text-stone-500 uppercase tracking-wider">User</th>
                     <th scope="col" class="px-3 py-2 text-left text-xs font-medium font-mono text-stone-500 uppercase tracking-wider">Message</th>
                 </tr>
             </thead>
@@ -34,8 +35,12 @@
                     </td>
                     <td class="px-3 py-2 whitespace-nowrap text-sm text-stone-500 font-mono">
                         {% if log.EntityType and log.EntityID %}
-                            {% if log.Action == "delete" or log.EntityType == "resource_version" %}
+                            {% if log.Action == "delete" or log.EntityType == "resource_version" or log.EntityType == "api_token" %}
                                 <span class="text-stone-500">{{ log.EntityType }} #{{ log.EntityID }}</span>
+                            {% elif log.EntityType == "user" %}
+                                <a href="/admin/users/edit?id={{ log.EntityID }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700">
+                                    {{ log.EntityType }} #{{ log.EntityID }}
+                                </a>
                             {% else %}
                                 <a href="/{{ log.EntityType }}?id={{ log.EntityID }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700">
                                     {{ log.EntityType }} #{{ log.EntityID }}
@@ -50,13 +55,20 @@
                             <span class="text-stone-500">-</span>
                         {% endif %}
                     </td>
+                    <td class="px-3 py-2 whitespace-nowrap text-sm text-stone-500 font-mono">
+                        {% if log.Username %}
+                            <a href="/logs?Username={{ log.Username|urlencode }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700">{{ log.Username|truncatechars:30 }}</a>
+                        {% else %}
+                            <span class="text-stone-500">-</span>
+                        {% endif %}
+                    </td>
                     <td class="px-3 py-2 text-sm text-stone-500 font-sans">
                         {{ log.Message|truncatechars:80 }}
                     </td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="5" class="px-3 py-4 text-sm text-stone-500 text-center font-mono">No log entries found</td>
+                    <td colspan="6" class="px-3 py-4 text-sm text-stone-500 text-center font-mono">No log entries found</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -91,6 +103,7 @@
             </select>
 
             {% include "/partials/form/textInput.tpl" with name='EntityID' label='Entity ID' value=queryValues.EntityID.0 type='number' %}
+            {% include "/partials/form/textInput.tpl" with name='Username' label='Username' value=queryValues.Username.0 %}
             {% include "/partials/form/textInput.tpl" with name='Message' label='Message' value=queryValues.Message.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedBefore' label='Before' value=queryValues.CreatedBefore.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedAfter' label='After' value=queryValues.CreatedAfter.0 %}

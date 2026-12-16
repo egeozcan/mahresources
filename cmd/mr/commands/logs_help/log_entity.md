@@ -1,5 +1,5 @@
 ---
-outputShape: Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, requestPath, createdAt (lowercase keys)
+outputShape: Paginated wrapper with logs (array of entries), totalCount, page, perPage; each entry has id, level, action, entityType, entityId, entityName, message, details, requestPath, ipAddress, userId and username (the acting account; omitted when no account acted), createdAt (lowercase keys)
 exitCodes: 0 on success; 1 on any error
 relatedCmds: logs list, log get
 ---

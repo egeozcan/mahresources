@@ -237,7 +237,7 @@ type AdminStatsContext interface {
 
 // SettingsContext serves the runtime-settings admin API.
 type SettingsContext interface {
-	ClientIP(r *http.Request) string
+	AuditActor(r *http.Request) application_context.AuditActor
 	Settings() *application_context.RuntimeSettings
 	GuardNoteAppsStrictMode(req context.Context, values map[string]string, reset []string) error
 }

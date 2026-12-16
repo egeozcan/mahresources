@@ -19,7 +19,7 @@ func (ctx *MahresourcesContext) SetUserPassword(id uint, newPassword string) err
 	if err != nil {
 		return err
 	}
-	return ctx.db.Transaction(func(tx *gorm.DB) error {
+	err = ctx.db.Transaction(func(tx *gorm.DB) error {
 		if err := ctx.lockUserManagementMutation(tx); err != nil {
 			return err
 		}
@@ -34,6 +34,10 @@ func (ctx *MahresourcesContext) SetUserPassword(id uint, newPassword string) err
 		}
 		return deleteUserAPITokens(tx, id)
 	})
+	if err == nil {
+		ctx.auditPasswordChange(id, false)
+	}
+	return err
 }
 
 // ChangeOwnPassword replaces a user's password while preserving at most the
@@ -45,7 +49,7 @@ func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, 
 	if err != nil {
 		return err
 	}
-	return ctx.db.Transaction(func(tx *gorm.DB) error {
+	err = ctx.db.Transaction(func(tx *gorm.DB) error {
 		if err := ctx.lockUserManagementMutation(tx); err != nil {
 			return err
 		}
@@ -61,6 +65,10 @@ func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, 
 		}
 		return deleteUserSessions(tx, userID, keepSessionTokenHash)
 	})
+	if err == nil {
+		ctx.auditPasswordChange(userID, true)
+	}
+	return err
 }
 
 func lockCredentialUser(ctx *MahresourcesContext, tx *gorm.DB, userID uint) (*models.User, error) {

@@ -5,7 +5,7 @@ title: Activity Log
 
 # Activity Log
 
-Most create, update, and delete operations are recorded, and request-driven writes capture the HTTP request context (path, user agent, IP) that triggered them. Coverage is not universal. The generic inline quick-edit path does not log name, description, or metadata edits; it is used by the simpler entities (Tag, Category, Query, Note Type, Series, Resource Category, Template Partial, group relations, and group relation types) and also by the inline quick-edits on Notes, Groups, and Resources (though the full create and update paths for Notes, Groups, and Resources still log normally); plugin and background-worker writes log without request context; the hash and thumbnail workers log at batch granularity or not at all; and some bulk operations record a single aggregate entry. Log entries are written synchronously but with fire-and-forget error handling -- errors during log writes are printed to stdout but never propagate to break the original operation.
+Most create, update, and delete operations are recorded, and request-driven writes capture the HTTP request context (path, user agent, IP) that triggered them. With `-auth` on, an entry also names the account that acted (see [Who acted](#who-acted)). Coverage is not universal. The generic inline quick-edit path does not log name, description, or metadata edits; it is used by the simpler entities (Tag, Category, Query, Note Type, Series, Resource Category, Template Partial, group relations, and group relation types) and also by the inline quick-edits on Notes, Groups, and Resources (though the full create and update paths for Notes, Groups, and Resources still log normally); plugin and background-worker writes log without request context; the hash and thumbnail workers log at batch granularity or not at all; and some bulk operations record a single aggregate entry. Log entries are written synchronously but with fire-and-forget error handling -- errors during log writes are printed to stdout but never propagate to break the original operation.
 
 ![Activity log showing recent entity changes](/img/activity-log.png)
 
@@ -14,7 +14,7 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | Property | Type | Description |
 |----------|------|-------------|
 | `level` | string | `info`, `warning`, or `error` |
-| `action` | string | `create`, `update`, `delete`, `system`, `progress`, `plugin`, `reset`, or `error` |
+| `action` | string | `create`, `update`, `delete`, `system`, `progress`, `plugin`, `reset`, `login`, `logout`, or `error` |
 | `entityType` | string | Entity kind: `resource`, `note`, `group`, etc. |
 | `entityId` | uint | ID of the affected entity (nullable) |
 | `entityName` | string | Name of the entity at the time of the action |
@@ -23,6 +23,8 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | `requestPath` | string | HTTP path that triggered the action |
 | `userAgent` | string | Client user agent |
 | `ipAddress` | string | Client IP address |
+| `userId` | uint | ID of the account that acted. Omitted when no account acted |
+| `username` | string | Username of that account, copied when the entry is written, so it still reads after the account is renamed or deleted. Omitted when no account acted |
 
 ## Log Levels
 
@@ -43,7 +45,29 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | `progress` | Long-running operation progress updates |
 | `plugin` | Plugin hook or action execution events |
 | `reset` | A runtime setting was reset to its default |
+| `login` | A sign-in: `info` when it succeeded, `warning` when the credential was refused |
+| `logout` | A sign-out |
 | `error` | An error condition (e.g., emitted by the background hash worker) |
+
+## Who acted
+
+With `-auth` on, an entry written while serving an authenticated request carries the account's `userId` and `username`. Work done for an account outside a request, such as a plugin writing on behalf of the account that ran it, names that account. Entries name no account when authentication is off, for startup and maintenance work, and for writes that run on the system's own identity. The IP address is the connecting peer unless `-trust-proxy-headers` is set (see [Authentication](./authentication.md#login-rate-limiting)), so a client cannot change the recorded address, or the recorded account, by sending `X-Forwarded-For`.
+
+Account and administration events are recorded as well:
+
+| Event | `action` | `entityType` | Notes |
+|-------|----------|--------------|-------|
+| Sign-in | `login` | `user` | `entityId` and the actor are the account that signed in |
+| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed. No account is named and the password is never recorded |
+| Sign-out | `logout` | `user` | Through `POST /logout` or `POST /v1/auth/logout` |
+| Account created or deleted | `create`, `delete` | `user` | `details` holds the username, display name, role, scope group and disabled flag |
+| Account updated | `update` | `user` | `details.changes` lists each changed field as `{"from": ..., "to": ...}`; `details.passwordChanged` is `true` when the password was replaced. The password and its hash are never recorded |
+| Password reset or changed | `update` | `user` | An administrator's reset and a user changing their own password |
+| API token created or revoked | `create`, `delete` | `api_token` | `details` holds the owner's `userId` and the token prefix, never the token |
+| Plugin enabled or disabled | `update` | `plugin` | `details.enabled` |
+| Plugin access for group-limited accounts changed | `update` | `plugin` | `details.allowScopedPrincipals` |
+| Plugin settings saved | `update` | `plugin` | `details.settingKeys` names the submitted keys; the values are not recorded because they can be secrets |
+| Runtime setting changed or reset | `update`, `reset` | `runtime_setting` | Existing entry; it now names the account too |
 
 ## Viewing Logs
 
@@ -53,7 +77,7 @@ With `-auth` enabled, the activity log page and the `/v1/log*` endpoints are adm
 
 ### In the UI
 
-Navigate to `/logs` to see a chronological list of all logged operations. Each entry shows the level, action, entity link, message, and timestamp, and links to `/log?id=N` for the full entry.
+Navigate to `/logs` to see a chronological list of all logged operations. Each entry shows the level, action, entity link, acting account, message, and timestamp, and links to `/log?id=N` for the full entry. Clicking an account name lists that account's entries.
 
 Entity detail pages also display recent log entries for that specific entity.
 
@@ -67,6 +91,8 @@ Filter log entries by combining any of these parameters:
 | `action` | string | Filter by action: `create`, `update`, `delete`, `system`, `progress`, `plugin`, `reset`, `error` |
 | `entityType` | string | Filter by entity kind |
 | `entityId` | uint | Filter by specific entity ID |
+| `userId` | uint | Filter by the acting account's ID |
+| `username` | string | Filter by the acting account's username (exact match) |
 | `Message` | string | Search by log message |
 | `RequestPath` | string | Filter by HTTP request path |
 | `CreatedBefore` | timestamp | Entries created before this time |
@@ -103,6 +129,8 @@ GET /v1/logs
 | `action` | string | Filter by action type |
 | `entityType` | string | Filter by entity kind |
 | `entityId` | uint | Filter by entity ID |
+| `userId` | uint | Filter by the acting account's ID |
+| `username` | string | Filter by the acting account's username (exact match) |
 | `Message` | string | Search by log message |
 | `RequestPath` | string | Filter by HTTP request path |
 | `CreatedBefore` | timestamp | Entries before this time |

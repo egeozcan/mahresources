@@ -19,9 +19,9 @@ import (
 
 type settingsAuditRecorder struct{ entries []string }
 
-func (a *settingsAuditRecorder) Audit(action, entityType, entityName, message string, details map[string]any, actor string) {
+func (a *settingsAuditRecorder) Audit(action, entityType, entityName, message string, details map[string]any, actor AuditActor) {
 	b, _ := json.Marshal(details)
-	a.entries = append(a.entries, action+entityType+entityName+message+string(b)+actor)
+	a.entries = append(a.entries, action+entityType+entityName+message+string(b)+actor.IP)
 }
 
 func secretSettingsFixture(t *testing.T) (*RuntimeSettings, *stubLogger) {

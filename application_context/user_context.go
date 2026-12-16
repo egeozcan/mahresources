@@ -108,6 +108,7 @@ func (ctx *MahresourcesContext) CreateUser(input *UserInput) (*models.User, erro
 	}
 	// Best-effort re-warm: a new admin may become (or shift) the root actor.
 	ctx.refreshRootAdmin()
+	ctx.auditUserCreated(user)
 	return user, nil
 }
 
@@ -199,6 +200,8 @@ func (ctx *MahresourcesContext) RootAdmin() (*models.User, error) {
 // first write — the Job preference fence — takes the writer lock, so writers
 // serialize on it.
 func (ctx *MahresourcesContext) DeleteUser(id uint) error {
+	// Read for the audit entry only; the delete below decides on its own reads.
+	before, _ := ctx.GetUser(id)
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		if lockErr := ctx.lockUserManagementMutation(tx); lockErr != nil {
 			return lockErr
@@ -274,6 +277,7 @@ func (ctx *MahresourcesContext) DeleteUser(id uint) error {
 	}
 	// Re-warm after the commit so the resolver sees the post-delete state.
 	ctx.refreshRootAdmin()
+	ctx.auditUserDeleted(id, before)
 	return nil
 }
 

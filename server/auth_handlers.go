@@ -29,7 +29,28 @@ func startSession(appCtx *application_context.MahresourcesContext, w http.Respon
 	}
 	setSessionCookie(w, appCtx, raw)
 	appCtx.TouchUserLogin(user.ID)
+	appCtx.LogFromRequest(r).WithActor(user.ID, user.Username).
+		Info(models.LogActionLogin, "user", &user.ID, user.Username, "Signed in", nil)
 	return user, nil
+}
+
+// logLoginRejected records a refused credential. The attempted username is
+// recorded as typed (cleaned so any database stores it), with no account
+// attributed: nobody was authenticated.
+func logLoginRejected(appCtx *application_context.MahresourcesContext, r *http.Request, username string) {
+	name := strings.ReplaceAll(strings.ToValidUTF8(username, "\uFFFD"), "\x00", "")
+	appCtx.LogFromRequest(r).Warning(models.LogActionLogin, "user", nil, name, "Rejected login", nil)
+}
+
+// logLogout records a sign-out by the request's account, before its session is
+// revoked.
+func logLogout(appCtx *application_context.MahresourcesContext, r *http.Request) {
+	p := auth.PrincipalFromContext(r.Context())
+	if p == nil || p.SuperUser || p.UserID == 0 {
+		return
+	}
+	id := p.UserID
+	appCtx.LogFromRequest(r).Info(models.LogActionLogout, "user", &id, p.Username, "Signed out", nil)
 }
 
 // loginOutcome separates what the login decided about the credential from what
@@ -141,6 +162,7 @@ func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter
 		case loginAuthenticated:
 			http.Redirect(w, r, next, http.StatusFound)
 		case loginRejected:
+			logLoginRejected(appCtx, r, username)
 			http.Redirect(w, r, "/login?error=1&next="+url.QueryEscape(next), http.StatusFound)
 		case loginUnavailable:
 			http.Redirect(w, r, "/login?error=busy&next="+url.QueryEscape(next), http.StatusFound)
@@ -156,6 +178,7 @@ func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter
 func LogoutHandler(appCtx *application_context.MahresourcesContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
+			logLogout(appCtx, r)
 			_ = appCtx.RevokeSession(c.Value)
 		}
 		clearSessionCookie(w, appCtx)
@@ -190,6 +213,7 @@ func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *l
 		case loginAuthenticated:
 			writeAuthJSON(w, http.StatusOK, user)
 		case loginRejected:
+			logLoginRejected(appCtx, r, username)
 			writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
 		case loginUnavailable:
 			w.Header().Set("Retry-After", "1")
@@ -205,6 +229,7 @@ func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *l
 func APILogoutHandler(appCtx *application_context.MahresourcesContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
+			logLogout(appCtx, r)
 			_ = appCtx.RevokeSession(c.Value)
 		}
 		clearSessionCookie(w, appCtx)

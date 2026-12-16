@@ -93,6 +93,8 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 		if len(updates) == 0 {
 			return ctx.GetUser(id)
 		}
+		// Read for the audit entry's "from" values only.
+		before, _ := ctx.GetUser(id)
 		err := ctx.db.Transaction(func(tx *gorm.DB) error {
 			if err := ctx.lockUserManagementMutation(tx); err != nil {
 				return err
@@ -125,6 +127,7 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 			return nil, err
 		}
 		ctx.refreshRootAdmin()
+		ctx.auditUserUpdated(before, result, passwordChanged)
 		return result, nil
 	}
 
@@ -139,7 +142,7 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 		}
 		_, observedScope := effectiveUserScope(observed, update)
 
-		var result models.User
+		var result, before models.User
 		err = ctx.db.Transaction(func(tx *gorm.DB) error {
 			if err := ctx.lockUserManagementMutation(tx); err != nil {
 				return err
@@ -179,6 +182,7 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 				return err
 			}
 
+			before = current
 			effectiveRole, effectiveScope := effectiveUserScope(&current, update)
 			if !sameScopeGroup(observedScope, effectiveScope) {
 				return errIdentityReclassified
@@ -237,6 +241,7 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 			return nil, err
 		}
 		ctx.refreshRootAdmin()
+		ctx.auditUserUpdated(&before, &result, passwordChanged)
 		return &result, nil
 	}
 	return nil, errIdentityReclassified

@@ -31,6 +31,14 @@ func LogEntryQuery(query *query_models.LogEntryQuery, ignoreSort bool) func(db *
 			dbQuery = dbQuery.Where("entity_id = ?", query.EntityID)
 		}
 
+		if query.UserID != 0 {
+			dbQuery = dbQuery.Where("user_id = ?", query.UserID)
+		}
+
+		if query.Username != "" {
+			dbQuery = dbQuery.Where("username = ?", query.Username)
+		}
+
 		if query.Message != "" {
 			p, esc := LikePattern(query.Message)
 			dbQuery = dbQuery.Where("message "+likeOperator+" ?"+esc, p)

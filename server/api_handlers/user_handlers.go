@@ -236,6 +236,8 @@ func GetUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Reques
 // CreateUserHandler creates a new account (admin only).
 func CreateUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(UserAdminContext)
 		var req userRequest
 		if _, err := bindUserUpdate(&req, r); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
@@ -261,6 +263,8 @@ func CreateUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Req
 // UpdateUserHandler updates an existing account (admin only).
 func UpdateUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(UserAdminContext)
 		var req userRequest
 		present, bindErr := bindUserUpdate(&req, r)
 		if bindErr != nil {
@@ -306,6 +310,8 @@ func UpdateUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Req
 // DeleteUserHandler removes an account (admin only).
 func DeleteUserHandler(ctx UserAdminContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(UserAdminContext)
 		id := uint(http_utils.GetUIntFormValue(r, "id", 0))
 		if id == 0 {
 			id = uint(http_utils.GetIntQueryParameter(r, "id", 0))

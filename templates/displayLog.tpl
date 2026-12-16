@@ -36,8 +36,12 @@
                             {% if log.Action == "delete" %}
                                 <span class="text-stone-500">{{ log.EntityType }} #{{ log.EntityID }}</span>
                                 <span class="text-red-500 text-xs ml-1">(deleted)</span>
-                            {% elif log.EntityType == "resource_version" %}
+                            {% elif log.EntityType == "resource_version" or log.EntityType == "api_token" %}
                                 <span class="text-stone-500">{{ log.EntityType }} #{{ log.EntityID }}</span>
+                            {% elif log.EntityType == "user" %}
+                                <a href="/admin/users/edit?id={{ log.EntityID }}" class="text-amber-700 hover:underline">
+                                    {{ log.EntityType }} #{{ log.EntityID }}
+                                </a>
                             {% else %}
                                 <a href="/{{ log.EntityType }}?id={{ log.EntityID }}" class="text-amber-700 hover:underline">
                                     {{ log.EntityType }} #{{ log.EntityID }}
@@ -66,6 +70,17 @@
                     </dd>
                 </div>
                 {% endif %}
+                <div class="bg-white px-4 py-3 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
+                    <dt class="text-sm font-medium font-mono text-stone-500">User</dt>
+                    <dd class="mt-1 text-sm text-stone-900 sm:mt-0 sm:col-span-2">
+                        {% if log.Username %}
+                            <a href="/logs?Username={{ log.Username|urlencode }}" class="text-amber-700 hover:underline">{{ log.Username }}</a>
+                            <span class="text-stone-500">(#{{ log.UserID }})</span>
+                        {% else %}
+                            <span class="text-stone-500">None</span>
+                        {% endif %}
+                    </dd>
+                </div>
                 {% if log.RequestPath %}
                 <div class="bg-stone-50 px-4 py-3 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
                     <dt class="text-sm font-medium font-mono text-stone-500">Request Path</dt>

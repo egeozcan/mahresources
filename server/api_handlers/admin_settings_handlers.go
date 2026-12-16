@@ -51,8 +51,7 @@ func GetSetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		actor := ctx.ClientIP(r)
-		if err := ctx.Settings().Set(key, *req.Value, req.Reason, actor); err != nil {
+		if err := ctx.Settings().SetAs(key, *req.Value, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}
@@ -79,7 +78,7 @@ func GetUpdateSettingsHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		if err := ctx.Settings().Apply(values, req.Reset, req.Reason, ctx.ClientIP(r)); err != nil {
+		if err := ctx.Settings().ApplyAs(values, req.Reset, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}
@@ -109,8 +108,7 @@ func GetResetSettingHandler(ctx SettingsContext) http.HandlerFunc {
 			http_utils.HandleError(err, w, r, http.StatusForbidden)
 			return
 		}
-		actor := ctx.ClientIP(r)
-		if err := ctx.Settings().Reset(key, req.Reason, actor); err != nil {
+		if err := ctx.Settings().ResetAs(key, req.Reason, ctx.AuditActor(r)); err != nil {
 			http_utils.HandleError(err, w, r, classifySettingError(err))
 			return
 		}

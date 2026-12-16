@@ -68,3 +68,23 @@ func TestBackgroundBindingIsNotRechecked(t *testing.T) {
 		t.Fatalf("background write: %v", err)
 	}
 }
+
+// An audit entry records a change that already committed, so it is written
+// even when the acting account changed since the request was bound, for
+// example an administrator who just demoted their own account (#110).
+func TestAuditEntryIsWrittenAfterTheAccountChanges(t *testing.T) {
+	base := createTestContextWithPlugins(t, t.TempDir())
+	p := accountPrincipal(t, base, "self-demoting-admin", models.RoleAdmin, nil)
+	bound := base.WithPrincipal(p).BindRequestAccount()
+	if err := base.db.Exec("UPDATE users SET role = 'user' WHERE id = ?", p.UserID).Error; err != nil {
+		t.Fatal(err)
+	}
+	bound.Logger().Info(models.LogActionUpdate, "user", &p.UserID, p.Username, "audit-after-change", nil)
+	var entry models.LogEntry
+	if err := base.db.Where("message = ?", "audit-after-change").First(&entry).Error; err != nil {
+		t.Fatalf("the audit entry was not written: %v", err)
+	}
+	if entry.UserID == nil || *entry.UserID != p.UserID || entry.Username != p.Username {
+		t.Fatalf("entry names %v/%q, want %d/%q", entry.UserID, entry.Username, p.UserID, p.Username)
+	}
+}

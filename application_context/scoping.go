@@ -434,6 +434,17 @@ func withAccountBinding(parent context.Context, p *auth.Principal) context.Conte
 	})
 }
 
+// withoutAccountBinding returns parent with any account binding removed, for a
+// write that records something already committed (an audit entry) and so must
+// not be refused because the account changed in the meantime, for example an
+// administrator demoting their own account.
+func withoutAccountBinding(parent context.Context) context.Context {
+	if accountBindingFromContext(parent) == nil {
+		return parent
+	}
+	return context.WithValue(parent, accountBindingCtxKey{}, (*accountBinding)(nil))
+}
+
 func accountBindingFromContext(ctx context.Context) *accountBinding {
 	if ctx == nil {
 		return nil

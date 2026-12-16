@@ -26,6 +26,8 @@ type CredentialAttemptGuard func(r *http.Request, username string, verify func()
 // success all other sessions are revoked.
 func ChangeOwnPasswordHandler(ctx AccountContext, guard CredentialAttemptGuard) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(AccountContext)
 		p := principalFor(r)
 		if p == nil || p.SuperUser || p.UserID == 0 {
 			http_utils.HandleError(errNoAccount, w, r, http.StatusBadRequest)
@@ -91,6 +93,8 @@ func ListOwnTokensHandler(ctx AccountContext) func(http.ResponseWriter, *http.Re
 // returns the raw token exactly once.
 func CreateOwnTokenHandler(ctx AccountContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(AccountContext)
 		p := principalFor(r)
 		if p == nil || p.SuperUser || p.UserID == 0 {
 			http_utils.HandleError(errNoAccount, w, r, http.StatusBadRequest)
@@ -132,6 +136,8 @@ func CreateOwnTokenHandler(ctx AccountContext) func(http.ResponseWriter, *http.R
 // RevokeOwnTokenHandler revokes one of the authenticated user's API tokens.
 func RevokeOwnTokenHandler(ctx AccountContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Bound to the request so the audit entry names the acting account.
+		ctx := withRequestContext(ctx, r).(AccountContext)
 		p := principalFor(r)
 		if p == nil || p.SuperUser || p.UserID == 0 {
 			http_utils.HandleError(errNoAccount, w, r, http.StatusBadRequest)

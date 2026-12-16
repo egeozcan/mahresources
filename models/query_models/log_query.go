@@ -6,6 +6,8 @@ type LogEntryQuery struct {
 	Action        string   // Filter by action (create, update, delete, system)
 	EntityType    string   // Filter by entity type
 	EntityID      uint     // Filter by entity ID
+	UserID        uint     // Filter by the acting account's ID
+	Username      string   // Filter by the acting account's username (exact)
 	Message       string   // LIKE search on message
 	RequestPath   string   // LIKE search on request path
 	CreatedBefore string   // Filter logs created before this time

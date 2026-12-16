@@ -30,6 +30,8 @@ var logActions = []SelectOption{
 	{Link: models.LogActionSystem, Title: "System"},
 	{Link: models.LogActionProgress, Title: "Progress"},
 	{Link: models.LogActionPlugin, Title: "Plugin"},
+	{Link: models.LogActionLogin, Title: "Login"},
+	{Link: models.LogActionLogout, Title: "Logout"},
 }
 
 // entityTypes is the curated list, which exists to give nice labels and a
@@ -55,6 +57,8 @@ var entityTypes = []SelectOption{
 	{Link: "templatePartial", Title: "Template Partial"},
 	{Link: "mrql_query", Title: "MRQL Query"},
 	{Link: "runtime_setting", Title: "Runtime Setting"},
+	{Link: "user", Title: "User"},
+	{Link: "api_token", Title: "API Token"},
 	{Link: "plugin", Title: "Plugin"},
 	{Link: "migration", Title: "Migration"},
 	{Link: "sql", Title: "Slow Query"},

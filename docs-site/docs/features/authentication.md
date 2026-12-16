@@ -132,6 +132,10 @@ The session cookie is set `SameSite=Lax`, which by itself blocks cross-site stat
 
 You normally do not need to think about CSRF. It is handled for you. It matters only if you are scripting state-changing requests with a session cookie instead of a Bearer token.
 
+## Audit trail
+
+With `-auth` on, the [activity log](./activity-log.md#who-acted) names the account behind each entry, and records sign-ins, refused sign-ins, sign-outs, account and API token administration, plugin administration and runtime setting changes. Filter it by account with `/logs?username=NAME` or [`mr logs list --username`](../cli/logs/list.md).
+
 ## Login rate-limiting
 
 To slow down password guessing, you can throttle failed logins:

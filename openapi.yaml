@@ -1538,6 +1538,11 @@ components:
                     type: string
                 userAgent:
                     type: string
+                userId:
+                    nullable: true
+                    type: integer
+                username:
+                    type: string
             type: object
         LogEntryPartial:
             properties:
@@ -1566,6 +1571,10 @@ components:
                     items:
                         type: string
                     type: array
+                UserID:
+                    type: integer
+                Username:
+                    type: string
             type: object
         MassEditOpResultPartial:
             type: object
@@ -9793,6 +9802,14 @@ paths:
                   name: EntityID
                   schema:
                     type: integer
+                - in: query
+                  name: UserID
+                  schema:
+                    type: integer
+                - in: query
+                  name: Username
+                  schema:
+                    type: string
                 - in: query
                   name: Message
                   schema:
