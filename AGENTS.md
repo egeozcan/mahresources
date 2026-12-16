@@ -399,3 +399,4 @@ Four patterns recur often enough to name. The *Kitchen Sink* restructures half t
 - Use rollup metadata for PM card summaries, never per-card MRQL. The reconciliation must cover missed hooks, mass edits, deletion and block state writes.
 - List action filtering treats unknown dimensions as unknown; a category-filtered resource list must retain content-type-filtered actions. Unfiltered lists still offer all actions for their entity kind.
 - Mirror bundled PM source and assets into `e2e/test-plugins/project-management`; the test guards byte equality.
+- The e2e copies of `ketchup`, `location-history` and `widgets` in `e2e/test-plugins/` are held byte-equal to `plugins/` by Go tests in `plugin_system/` too: change both copies together. The e2e copies of `data-views`, `meta-editors` and `fal-ai` are separate fixtures that nothing compares with the bundled plugins.
