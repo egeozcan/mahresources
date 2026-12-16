@@ -12,16 +12,13 @@ import (
 	"mahresources/models/query_models"
 )
 
-// R1-6: the endpoint locks only need to block a concurrent DELETE, so they are
-// FOR KEY SHARE. A note edit holds its own row through an ordinary UPDATE (FOR
-// NO KEY UPDATE), which KEY SHARE is compatible with. Were the endpoint lock
-// FOR UPDATE, a resource edit linking that note would wait for the note edit
-// while the note edit (which then locks its linked resources) waits for the
-// resource edit: opposite orders, so Postgres aborts one with 40P01.
-//
-// Deterministic form: a second connection holds the UPDATE of note N open (as a
-// note edit does), and EditResource linking N must still complete.
-func TestEndpointLockDoesNotWaitOnACarrierUpdatePG(t *testing.T) {
+// A resource edit linking note N must not wait for a note edit that holds N's
+// row through an ordinary UPDATE. The link goes in through appendLinks, which
+// writes the join row only: GORM's plain Append upserted the note, and that
+// insert's unique-index check waits for any in-flight UPDATE of the row, so a
+// resource edit and a note edit linking each other waited in opposite orders
+// and Postgres aborted one with 40P01.
+func TestResourceEditDoesNotWaitOnALinkedNoteUpdatePG(t *testing.T) {
 	ctx, dsn := newMassEditPGContextWithDSN(t)
 	owner := &models.Group{Name: "ks-owner"}
 	if err := ctx.db.Create(owner).Error; err != nil {
@@ -72,7 +69,7 @@ func TestEndpointLockDoesNotWaitOnACarrierUpdatePG(t *testing.T) {
 		var q []string
 		_ = holder.Select(&q, "SELECT query FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
 		t.Logf("blocked statements: %v", q)
-		t.Fatal("EditResource blocked on a concurrent UPDATE of the linked note: the endpoint lock is stronger than FOR KEY SHARE")
+		t.Fatal("EditResource blocked on a concurrent UPDATE of the linked note: the link write upserted the note")
 	}
 	released = true
 	if err := tx.Rollback(); err != nil {

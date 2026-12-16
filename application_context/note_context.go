@@ -117,16 +117,6 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 				}
 			}
 		}
-		// Lock the group endpoints before the note row is created or saved. A
-		// group delete holds FOR UPDATE on the group and then updates the rows
-		// it reparents (notes among them), so a KEY SHARE taken after this
-		// transaction's own UPDATE of the note inverts that order. Order:
-		// group, note, resource, tag.
-		if len(noteQuery.Groups) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
-				return err
-			}
-		}
 		if noteQuery.ID == 0 {
 
 			note = models.Note{
@@ -182,6 +172,9 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Groups) > 0 {
+			if err := ValidateAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
+				return err
+			}
 			groups := BuildAssociationSlice(noteQuery.Groups, GroupFromID)
 
 			if createGroupsErr := appendLinks(tx, &note, "Groups", &groups); createGroupsErr != nil {
@@ -190,7 +183,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Resources) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Resource](tx, noteQuery.Resources, "resources"); err != nil {
+			if err := ValidateAssociationIDs[models.Resource](tx, noteQuery.Resources, "resources"); err != nil {
 				return err
 			}
 			resources := BuildAssociationSlice(noteQuery.Resources, ResourceFromID)
@@ -201,7 +194,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Tags) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Tag](tx, noteQuery.Tags, "tags"); err != nil {
+			if err := ValidateAssociationIDs[models.Tag](tx, noteQuery.Tags, "tags"); err != nil {
 				return err
 			}
 			tags := BuildAssociationSlice(noteQuery.Tags, TagFromID)
@@ -359,18 +352,8 @@ func (ctx *MahresourcesContext) prepareNoteDelete(noteID uint) error {
 // payload to emit once the owning transaction has committed.
 func (ctx *MahresourcesContext) deleteNoteInTransaction(noteID uint) (noteDeleteEffect, error) {
 	// Load note name before deletion for audit log
-	// The row is locked FOR UPDATE before any join row is cleaned. A writer
-	// that validated this note holds FOR KEY SHARE and has not inserted its
-	// link yet: cleaning first would miss that link, the final DELETE would
-	// wait for the writer, and the link would commit to a note that is then
-	// deleted (Postgres has no join-table foreign keys). Waiting here instead
-	// lets the writer commit first, so the cleanup below sees its link.
 	var note models.Note
-	noteQuery := ctx.db
-	if ctx.db.Dialector.Name() == "postgres" {
-		noteQuery = noteQuery.Clauses(clause.Locking{Strength: lockStrengthUpdate})
-	}
-	if err := noteQuery.First(&note, noteID).Error; err != nil {
+	if err := ctx.db.First(&note, noteID).Error; err != nil {
 		return noteDeleteEffect{}, err
 	}
 	// Explicit, not a cascade: Postgres migrates with foreign keys disabled. An
@@ -781,7 +764,7 @@ func (ctx *MahresourcesContext) AddTagsToNote(noteId uint, tagIds []uint) error 
 	note := models.Note{ID: noteId}
 	tags := BuildAssociationSlice(tagIds, TagFromID)
 	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := ValidateAndLockAssociationIDs[models.Tag](tx, tagIds, "tags"); err != nil {
+		if err := ValidateAssociationIDs[models.Tag](tx, tagIds, "tags"); err != nil {
 			return err
 		}
 		return appendLinks(tx, &note, "Tags", &tags)
@@ -806,7 +789,7 @@ func (ctx *MahresourcesContext) AddGroupsToNote(noteId uint, groupIds []uint) er
 	note := models.Note{ID: noteId}
 	groups := BuildAssociationSlice(groupIds, GroupFromID)
 	return ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := ValidateAndLockAssociationIDs[models.Group](tx, groupIds, "groups"); err != nil {
+		if err := ValidateAssociationIDs[models.Group](tx, groupIds, "groups"); err != nil {
 			return err
 		}
 		return appendLinks(tx, &note, "Groups", &groups)
@@ -831,7 +814,7 @@ func (ctx *MahresourcesContext) AddResourcesToNote(noteId uint, resourceIds []ui
 	note := models.Note{ID: noteId}
 	resources := BuildAssociationSlice(resourceIds, ResourceFromID)
 	return ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := ValidateAndLockAssociationIDs[models.Resource](tx, resourceIds, "resources"); err != nil {
+		if err := ValidateAssociationIDs[models.Resource](tx, resourceIds, "resources"); err != nil {
 			return err
 		}
 		return appendLinks(tx, &note, "Resources", &resources)

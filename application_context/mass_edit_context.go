@@ -198,10 +198,6 @@ type massEditLockReq struct {
 	// fail the model phase — the owner requirement says "owner group not
 	// found", the exact wording EditResource uses.
 	missingErr error
-	// forUpdate marks a row the edit re-parents into (the owner destination):
-	// an ordinary UPDATE of its owner_id must not move it out from under the
-	// validation, so its model is locked FOR UPDATE, not FOR KEY SHARE.
-	forUpdate bool
 }
 
 // massEditOp is one parsed operation of a mass edit. Its lock requirements are
@@ -238,7 +234,7 @@ var massEditModelOrder = map[string]int{"group": 0, "note": 1, "resource": 2, "t
 func (ctx *MahresourcesContext) lockMassEditInputs(spec massEditSpec, ops []massEditOp, targetIDs []uint) error {
 	byModel := map[string]*massEditLockReq{}
 	var order []string
-	add := func(key string, model any, what string, ids []uint, forUpdate bool) {
+	add := func(key string, model any, what string, ids []uint) {
 		if len(ids) == 0 {
 			return
 		}
@@ -249,33 +245,18 @@ func (ctx *MahresourcesContext) lockMassEditInputs(spec massEditSpec, ops []mass
 			order = append(order, key)
 		}
 		req.ids = append(req.ids, ids...)
-		req.forUpdate = req.forUpdate || forUpdate
 	}
 
-	add(spec.entity, spec.model(), spec.noun+"s", targetIDs, false)
+	add(spec.entity, spec.model(), spec.noun+"s", targetIDs)
 	for _, op := range ops {
 		for _, req := range op.lockReqs {
-			add(req.key, req.model, req.what, req.ids, req.forUpdate)
+			add(req.key, req.model, req.what, req.ids)
 		}
 	}
 
 	sort.Slice(order, func(i, j int) bool { return massEditModelOrder[order[i]] < massEditModelOrder[order[j]] })
 	for _, key := range order {
 		req := byModel[key]
-		// Models holding the edit's targets take FOR UPDATE (a target must
-		// block a concurrent re-parent as well as a delete). Models that are
-		// only far endpoints take FOR KEY SHARE, which blocks a delete but not
-		// the FOR NO KEY UPDATE an ordinary resource/note/group edit holds on
-		// its own row, so a mass edit cannot deadlock against those edits.
-		// The owner destination is the exception: it is the row the targets
-		// are re-parented into, and the validation that it is inside the
-		// caller's subtree must hold until commit, so a model carrying it is
-		// locked FOR UPDATE as a whole (one strength per model keeps the lock
-		// order total; splitting a model into two passes could invert).
-		strength := lockStrengthKeyShare
-		if key == spec.entity || req.forUpdate {
-			strength = lockStrengthUpdate
-		}
 		// Deduplicate and sort the WHOLE union before chunking: lockIDs sorts
 		// only within a chunk, and unsorted union order would let two requests
 		// lock high- and low-id chunks in opposite orders and deadlock.
@@ -287,7 +268,7 @@ func (ctx *MahresourcesContext) lockMassEditInputs(spec massEditSpec, ops []mass
 		// preserved.
 		var missing []uint
 		for _, chunk := range chunkUints(req.ids, massEditChunkSize) {
-			found, err := lockIDsAs(ctx.db, req.model, chunk, strength)
+			found, err := lockIDs(ctx.db, req.model, chunk)
 			if err != nil {
 				return err
 			}

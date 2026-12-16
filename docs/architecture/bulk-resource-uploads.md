@@ -166,57 +166,29 @@ for the same reason; master validated nothing there at all.
 
 Placement alone is not enough on Postgres. A `COUNT` inside a READ COMMITTED
 transaction is still check-then-act: the delete commits and is immediately
-visible. `ValidateAndLockAssociationIDs` therefore takes `SELECT ... FOR KEY SHARE`
-on the rows it validated, so the deleter (whose `DELETE` takes `FOR UPDATE`)
-waits for the transaction to end. It is KEY SHARE rather than `FOR UPDATE`
-because the carrier row (the resource, note or group being edited) is held by
-an ordinary `UPDATE`, which takes `FOR NO KEY UPDATE`, and KEY SHARE is
-compatible with that: a resource edit (updates resource R, locks note N) and a
-note edit (updates note N, locks resource R) therefore never wait on each
-other, where `FOR UPDATE` made them a 40P01 deadlock pair
-(`TestEndpointLockDoesNotWaitOnACarrierUpdatePG`). `syncMentionsForGroup` and
-`syncMentionsForResource` take the same lock and skip a mention whose id no
-longer exists, instead of appending a bare stub (`TestMentionSyncSkipsMissingTargets`). The
+visible. `ValidateAndLockAssociationIDs` therefore takes `SELECT ... FOR UPDATE`
+on the rows it validated, so the deleter waits for the transaction to end. The
 clause is Postgres-only — SQLite serializes writers already and rejects the
 syntax, which also means **SQLite cannot exhibit this bug and cannot test it**:
 `TestDeleteRacingAValidatedGroupIsRefusedPG` is a Postgres test, and it
-resurrects a blank group the moment the lock clause is removed. Every other
-writer that validates ids and then appends or replaces them uses the same
-helper, in the same group, note, resource, tag order: `EditResource`,
-`CreateOrUpdateNote`, `CreateGroup`, `UpdateGroup` and `AddTagsToNote`,
-`AddGroupsToNote` and `AddResourcesToNote`, which now run in a transaction so
-the lock lasts until the append (#124,
-`TestAssociationWritersHoldValidatedRows_Postgres`). The plain
-`ValidateAssociationIDs` is left for checks no association write follows, such
-as the plugin command import's preflight; its import then goes through the
-upload path (`addResourceWithOptions`), which locks.
+resurrects a blank group the moment the lock clause is removed.
 
-Three further rules keep those locks from deadlocking or leaving dangling links
-(`association_lock_order_pg_test.go`):
-
-- **Endpoint locks come before the carrier's row lock.** `EditResource` locks
-  its group and note endpoints before any Series or Resource lock, and
-  `CreateOrUpdateNote` locks its group endpoints before it creates or saves the
-  note. A group delete holds the group `FOR UPDATE` and then updates the rows
-  it reparents, and a note mass edit locks the note before the resource, so a
-  writer that held its own row while waiting for the endpoint would close a
-  cycle. The order is group, note, series, resource (tags, which nothing locks
-  before a resource, may follow).
-- **A delete locks the row before it cleans join rows.** `DeleteNote`,
-  `BulkDeleteNotes`, `DeleteTag`, `BulkDeleteTags` and `MergeTags` take the
-  endpoint `FOR UPDATE` first (bulk and merge lock every id in ascending order
-  up front). Cleaning first would miss the link of a writer that holds
-  `FOR KEY SHARE` and has not inserted yet, and the final `DELETE` would then
-  wait for the writer and let its link commit to a row that is gone. Group and
-  resource deletes already lock the row first.
-- **Append against an ID-only carrier.** A carrier that was loaded (the
-  duplicate-upload resource, or the entity handed to mention sync) holds its
-  old association slice, which GORM writes back on `Append`, replaying a link to
-  a row deleted since the load. `mergeSameOwnerAssociations`,
-  `attachOwnerToExistingResource` and the mention sync therefore append to
-  `&models.X{ID: id}` through `appendLinks`, and `EditResource`'s final `Save`
-  omits `Groups`, `Notes` and `Tags` whole (`Omit("Notes.*")` only suppresses
-  the target upsert, not the join insert).
+The other association writers (`EditResource`, `CreateOrUpdateNote`,
+`CreateGroup`, `UpdateGroup`, `AddTagsToNote`, `AddGroupsToNote`,
+`AddResourcesToNote` and the mention sync) do not upsert the target at all
+(#124). They validate the ids with the plain `ValidateAssociationIDs` and write
+only the join rows through `appendLinks`, which is `Association.Append` with the
+target omitted (`Omit("<Assoc>.*")`); `UpdateGroup`'s tag `Replace` omits its
+targets the same way, and `EditResource`'s final `Save` omits `Groups`, `Notes`
+and `Tags`. A delete that commits between the check and the write can then at
+most leave a join row whose far row is gone (Postgres has no join-table foreign
+keys); a preload fetches the far rows by id and so skips it. The deleted row
+stays deleted
+(`TestAssociationWritersDoNotResurrectADeletedTarget_Postgres`). These writers
+take no endpoint row locks, so a resource edit and a note edit linking each
+other do not wait on each other's rows
+(`TestResourceEditDoesNotWaitOnALinkedNoteUpdatePG`). The `AddXToNote` helpers
+run in a transaction.
 
 **Phase 3 holds the writer lock from its `Begin()`** (see [SQLite transactions take the writer lock at
 BEGIN](sqlite-transactions.md)), so a read inside it can no longer be

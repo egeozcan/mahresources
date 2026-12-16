@@ -2,6 +2,7 @@ package template_context_providers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/flosch/pongo2/v8"
 	"mahresources/application_context"
@@ -14,6 +15,8 @@ import (
 	"mahresources/server/template_handlers/template_entities"
 	"net/http"
 	"strconv"
+
+	"gorm.io/gorm"
 )
 
 func GroupsListContextProvider(context GroupPageContext) func(request *http.Request) pongo2.Context {
@@ -325,6 +328,8 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 			ownerEntity, err := context.GetGroup(*group.OwnerId)
 			if err == nil {
 				tplContext["owner"] = []*models.Group{ownerEntity}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return addErrContext(err, tplContext)
 			} else {
 				// The owner is outside the caller's subtree (a group-limited
 				// account editing its scope group). An empty picker would post

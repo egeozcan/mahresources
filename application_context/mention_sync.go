@@ -57,13 +57,13 @@ func (ctx *MahresourcesContext) syncMentionsForNote(note *models.Note) {
 	}
 }
 
-// existingMentionIDs locks (FOR KEY SHARE on Postgres) the rows a mention names
-// and returns the ones that exist. A mention of a missing id is skipped, never
-// an error: GORM's Association.Append upserts its target, so appending a bare
-// {ID: n} for a deleted row would recreate it as a blank stub (#124), on
-// SQLite as well as Postgres.
+// existingMentionIDs returns the ids a mention names that exist. A mention of
+// a missing id is skipped, never an error; the links go in through appendLinks,
+// which never creates the far row (#124).
 func existingMentionIDs(tx *gorm.DB, model any, ids []uint) ([]uint, error) {
-	return lockIDsAs(tx, model, ids, lockStrengthKeyShare)
+	var found []uint
+	err := tx.Model(model).Where("id IN ?", ids).Order("id").Pluck("id", &found).Error
+	return found, err
 }
 
 // appendMentions appends the existing targets of one mention type to the

@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -115,10 +116,8 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 			return errors.New("a group cannot be its own owner")
 		}
 
-		// Related groups before tags: the association lock order is groups,
-		// notes, resources, tags (see ValidateAndLockAssociationIDs).
 		if len(groupQuery.Groups) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
+			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 			groups := BuildAssociationSlice(groupQuery.Groups, GroupFromID)
@@ -129,7 +128,7 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 		}
 
 		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
 				return err
 			}
 			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
@@ -292,24 +291,35 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			if groupQuery.OwnerId == groupQuery.ID {
 				return errors.New("a group cannot be its own owner")
 			}
-			// Verify the proposed owner exists, then walk up its ancestry to detect cycles.
-			currentAncestor := groupQuery.OwnerId
-			for i := 0; i < 100; i++ { // depth limit to prevent infinite loops
-				var ancestor models.Group
-				if err := tx.Select("id", "owner_id").First(&ancestor, currentAncestor).Error; err != nil {
-					if i == 0 {
-						// First iteration: the proposed owner itself doesn't exist
-						return errors.New("owner group not found")
-					}
-					break // further ancestor not found, no cycle
-				}
-				if ancestor.OwnerId == nil {
-					break // reached a root group, no cycle
-				}
-				if *ancestor.OwnerId == groupQuery.ID {
+			// The proposed owner must be visible to the caller (tx carries its
+			// scope). Its ancestry is a structural fact, so the cycle walk reads
+			// it unscoped and bounded by a visited set, failing closed on a
+			// read error or a loop, as the mass edit's walk does: a depth cap
+			// that passes silently let a chain deeper than the cap close a cycle.
+			var proposed models.Group
+			if err := tx.Select("id", "owner_id").First(&proposed, groupQuery.OwnerId).Error; err != nil {
+				return errors.New("owner group not found")
+			}
+			walk := unscopedTx(tx)
+			seen := map[uint]bool{proposed.ID: true}
+			next := proposed.OwnerId
+			for next != nil {
+				if *next == groupQuery.ID {
 					return errors.New("setting this owner would create an ownership cycle")
 				}
-				currentAncestor = *ancestor.OwnerId
+				if seen[*next] {
+					return errors.New("the proposed owner's ancestry already loops")
+				}
+				seen[*next] = true
+				var ancestor models.Group
+				err := walk.Select("id", "owner_id").Where("id = ?", *next).Take(&ancestor).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					break // the chain ends at a row that is gone
+				}
+				if err != nil {
+					return fmt.Errorf("checking group ancestry: %w", err)
+				}
+				next = ancestor.OwnerId
 			}
 			group.OwnerId = &groupQuery.OwnerId
 			group.Owner = &models.Group{ID: groupQuery.OwnerId}
@@ -400,13 +410,13 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 		// between the check and the association write that would recreate
 		// the row as a blank stub (#124).
 		if len(groupQuery.Groups) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
+			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 		}
 
 		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
 				return err
 			}
 		}

@@ -392,7 +392,6 @@ func parseOwnerOp(ctx *MahresourcesContext, spec massEditSpec, q *query_models.M
 			lockReqs: []massEditLockReq{{
 				key: "group", model: &models.Group{}, what: "owner groups", ids: []uint{ownerID},
 				missingErr: errors.New("owner group not found"),
-				forUpdate:  true,
 			}},
 			check: func(txCtx *MahresourcesContext, ids []uint) error {
 				if isGroup {

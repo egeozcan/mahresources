@@ -81,8 +81,11 @@ func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string,
 
 	// Work in chunks: one entity can have tens of thousands of links, and
 	// SQLite refuses a statement with more than 32766 bound variables.
+	// The scoped query sees only what the caller may see, now and when the
+	// request was bound. Built once; chunks are sized for its allow-list.
+	seen := narrowToBoundAllowList(ctx.db, tx)
 	removable := make([]uint, 0, len(ids))
-	step := scopedChunk(tx)
+	step := scopedChunk(seen)
 	for start := 0; start < len(ids); start += step {
 		chunk := ids[start:min(start+step, len(ids))]
 
@@ -91,10 +94,8 @@ func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string,
 		if err := tx.Raw("SELECT id FROM "+link.farTable+" WHERE id IN ?", chunk).Scan(&existing).Error; err != nil {
 			return err
 		}
-		// The scoped query sees only what the caller may see, now and when the
-		// request was bound.
 		var visible []uint
-		if err := narrowToBoundAllowList(ctx.db, tx).Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
+		if err := seen.Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
 			return err
 		}
 		exists := make(map[uint]bool, len(existing))

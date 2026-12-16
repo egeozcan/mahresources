@@ -14,18 +14,16 @@ import (
 	"mahresources/models/query_models"
 )
 
-// #124: every writer that validates association ids and then Appends or
-// Replaces them must hold the validated rows (ValidateAndLockAssociationIDs),
-// as the upload path and the mass edit do. GORM's association write upserts
-// its target, so on Postgres READ COMMITTED a delete committing between a plain
-// COUNT and the Append resurrects the row as a blank stub carrying only its id.
+// #124: GORM's Association.Append/Replace upserts its target, so on Postgres
+// READ COMMITTED a delete committing between a writer's validation and its
+// association write resurrected the row as a blank stub carrying only its id.
+// The writers now link through appendLinks, which writes the join rows only.
 //
-// Each case injects the delete from a second connection at the moment GORM
-// upserts the target (a Before("gorm:create") callback on the victim's table),
-// then waits until that delete either finishes or blocks on a lock. With the
-// row lock it blocks until the writer commits; without it it commits at once
-// and the writer recreates the row.
-func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
+// Each case injects the delete from a second connection at the moment the
+// writer's association write starts (a Before("gorm:create") callback on the
+// victim's table, which only a stub upsert reaches, or on the join-table
+// insert), lets it commit, and then requires that the row stays deleted.
+func TestAssociationWritersDoNotResurrectADeletedTarget_Postgres(t *testing.T) {
 	type fixture struct {
 		ctx      *MahresourcesContext
 		owner    *models.Group
@@ -153,14 +151,9 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 				t.Fatalf("open deleter connection: %v", err)
 			}
 			t.Cleanup(func() { deleter.Close() })
-			watcher, err := sqlx.Connect("pgx", dsn)
-			if err != nil {
-				t.Fatalf("open watcher connection: %v", err)
-			}
-			t.Cleanup(func() { watcher.Close() })
 
 			var once sync.Once
-			var fired, blocked bool
+			var fired bool
 			var deleteErr error
 			deleteDone := make(chan struct{})
 			callback := "test:delete_validated_" + c.table
@@ -168,9 +161,9 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 				if tx.Statement == nil {
 					return
 				}
-				// The victim's own stub upsert, or (writers that omit the stub
-				// upsert, see appendLinks) the join-table insert that follows
-				// validation. Entity tables other than the victim's never match.
+				// The victim's own stub upsert (a writer still upserting its
+				// targets), or the join-table insert appendLinks issues. Entity
+				// tables other than the victim's never match.
 				switch tx.Statement.Table {
 				case c.table:
 				case "groups", "tags", "notes", "resources":
@@ -185,19 +178,9 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 						defer close(deleteDone)
 						_, deleteErr = deleter.Exec("DELETE FROM "+c.table+" WHERE id = $1", victim)
 					}()
-					deadline := time.Now().Add(10 * time.Second)
-					for time.Now().Before(deadline) {
-						select {
-						case <-deleteDone:
-							return
-						default:
-						}
-						var waiting int
-						if err := watcher.Get(&waiting, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1", "DELETE FROM "+c.table+" %"); err == nil && waiting > 0 {
-							blocked = true
-							return
-						}
-						time.Sleep(10 * time.Millisecond)
+					select {
+					case <-deleteDone:
+					case <-time.After(10 * time.Second):
 					}
 				})
 			}); err != nil {
@@ -215,10 +198,7 @@ func TestAssociationWritersHoldValidatedRows_Postgres(t *testing.T) {
 				t.Fatalf("the injected delete failed: %v", deleteErr)
 			}
 			if writeErr != nil {
-				t.Fatalf("the writer failed (a writer that locked the victim but never committed proves nothing): %v", writeErr)
-			}
-			if !blocked {
-				t.Errorf("the delete committed while the writer held a validated id: the row was not locked (write err: %v)", writeErr)
+				t.Fatalf("the writer failed: %v", writeErr)
 			}
 			var n int64
 			if err := ctx.db.Table(c.table).Where("id = ?", victim).Count(&n).Error; err != nil {

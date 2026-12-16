@@ -27,7 +27,7 @@ import (
 // the group as a blank stub carrying nothing but the id, with no foreign key to
 // object because by then the row exists again.
 //
-// ValidateAndLockAssociationIDs takes SELECT ... FOR KEY SHARE on the rows it
+// ValidateAndLockAssociationIDs takes SELECT ... FOR UPDATE on the rows it
 // validated, so the deleter blocks until the upload's transaction ends. Remove
 // that clause and this test resurrects a blank group.
 //
@@ -79,9 +79,9 @@ func TestDeleteRacingAValidatedGroupIsRefusedPG(t *testing.T) {
 	t.Cleanup(func() { deleter.Close() })
 
 	// Fires on the write that follows validation: the group upsert a plain
-	// Append performs, or (the writer appends with appendLinks, which skips the
-	// upsert) the join-table insert. Either is after validation accepted the id
-	// and before the association row lands.
+	// Append performs, or the join-table insert appendLinks issues instead.
+	// Either is after validation accepted the id and before the association
+	// row lands.
 	var once sync.Once
 	var callbackFired, deleteBlocked bool
 	var deleteErr error

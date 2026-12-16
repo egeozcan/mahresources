@@ -359,25 +359,6 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			return err
 		}
 
-		// Lock the group and note endpoints first, before any Series or Resource
-		// row lock. A group delete holds FOR UPDATE on the group and then
-		// updates this resource to reparent it, and a note mass edit locks the
-		// note before the resource, so taking a group or note KEY SHARE while
-		// already holding the resource row inverts both. The order is group,
-		// note, series, resource (tags may follow the resource: nothing locks a
-		// tag and then a resource). The scope is the same as before: tx is the
-		// handle rescoped above, and the row locks do not change it.
-		if fieldProvided("groups") && len(resourceQuery.Groups) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Group](tx, resourceQuery.Groups, "groups"); err != nil {
-				return err
-			}
-		}
-		if fieldProvided("notes") && len(resourceQuery.Notes) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Note](tx, resourceQuery.Notes, "notes"); err != nil {
-				return err
-			}
-		}
-
 		// Resolve the requested membership before taking any Series lock, then
 		// lock the old and destination rows together in ascending id order. A
 		// destination-first lock deadlocks reciprocal moves; locking only the
@@ -468,6 +449,11 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			if err := ctx.clearLinks(tx, &resource, "Groups", resourceGroupsLink, resource.ID); err != nil {
 				return err
 			}
+			if len(resourceQuery.Groups) > 0 {
+				if err := ValidateAssociationIDs[models.Group](tx, resourceQuery.Groups, "groups"); err != nil {
+					return err
+				}
+			}
 			groups := BuildAssociationSlice(resourceQuery.Groups, GroupFromID)
 			if err := appendLinks(tx, &resource, "Groups", &groups); err != nil {
 				return err
@@ -479,6 +465,11 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			if err := ctx.clearLinks(tx, &resource, "Notes", resourceNotesLink, resource.ID); err != nil {
 				return err
 			}
+			if len(resourceQuery.Notes) > 0 {
+				if err := ValidateAssociationIDs[models.Note](tx, resourceQuery.Notes, "notes"); err != nil {
+					return err
+				}
+			}
 			notes := BuildAssociationSlice(resourceQuery.Notes, NoteFromID)
 			if err := appendLinks(tx, &resource, "Notes", &notes); err != nil {
 				return err
@@ -489,7 +480,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				return err
 			}
 			if len(resourceQuery.Tags) > 0 {
-				if err := ValidateAndLockAssociationIDs[models.Tag](tx, resourceQuery.Tags, "tags"); err != nil {
+				if err := ValidateAssociationIDs[models.Tag](tx, resourceQuery.Tags, "tags"); err != nil {
 					return err
 				}
 			}
@@ -601,11 +592,9 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// owner_id FK column is written regardless, and upserting the stub group
 		// {ID} would fire the scope create-callback (the stub has a nil owner),
 		// which rejects the edit for a group-limited principal even when the new
-		// owner is inside its subtree. The linked groups, notes and tags were
-		// written above by appendLinks. Groups, Notes and Tags are omitted whole,
-		// not just their targets: Omit("Notes.*") only suppresses the target
-		// upsert, and Save would still re-insert the join row of a preloaded
-		// link whose endpoint was deleted since the preload (#124).
+		// owner is inside its subtree. Groups, Notes and Tags were written above
+		// through appendLinks and are omitted whole: Save would otherwise upsert
+		// their rows (#124) and re-insert their join rows.
 		if err := tx.Omit("Owner", "Series", "Groups", "Notes", "Tags").Save(&resource).Error; err != nil {
 			return err
 		}

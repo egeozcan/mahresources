@@ -69,10 +69,10 @@ func trimStringBytes(value string, limit int) string {
 }
 
 // ValidateAssociationIDs checks that all given IDs exist in the database for the model type T.
-// It locks nothing, so it suits only a check that no association write follows in
-// the same transaction. A writer that goes on to Append or Replace the ids must use
-// ValidateAndLockAssociationIDs: GORM upserts the target, and on Postgres a delete
-// committing in between is recreated as a blank stub (#124).
+// It locks nothing, so a delete can commit after it. A writer that goes on to link
+// the ids must do so through appendLinks: GORM's plain Append and Replace upsert
+// the target, and on Postgres a row deleted in between is recreated as a blank
+// stub (#124).
 func ValidateAssociationIDs[T any](db *gorm.DB, ids []uint, entityName string) error {
 	if len(ids) == 0 {
 		return nil
@@ -105,18 +105,9 @@ func ValidateAssociationIDs[T any](db *gorm.DB, ids []uint, entityName string) e
 // no foreign key objects because by then it exists again. SQLite's snapshot
 // isolation masks that, which is exactly why it needs saying out loud here.
 //
-// SELECT ... FOR KEY SHARE closes the window: a DELETE takes FOR UPDATE on the
-// row, which conflicts with KEY SHARE, so the delete blocks until this
+// SELECT ... FOR UPDATE closes the window: the delete blocks until this
 // transaction ends. The lock clause is Postgres-only — SQLite serializes writers
 // already, and rejects the syntax.
-//
-// It is KEY SHARE and not FOR UPDATE on purpose. These rows are the far
-// endpoints of the write, and the carrier row (the resource, note or group being
-// edited) is held by an ordinary UPDATE, which takes FOR NO KEY UPDATE. KEY
-// SHARE is compatible with that, so a resource edit (UPDATE resource R, lock
-// note N) and a note edit (UPDATE note N, lock resource R) do not wait on each
-// other; with FOR UPDATE they did, in opposite orders, and Postgres aborted one
-// with 40P01.
 //
 // Aggregates cannot be locked, so this selects the ids rather than counting
 // them.
@@ -129,18 +120,6 @@ func ValidateAndLockAssociationIDs[T any](db *gorm.DB, ids []uint, entityName st
 // type parameter (the mass edit's spec-driven op table) get the same
 // sorted-then-locked existence check.
 func validateAndLockIDs(db *gorm.DB, model any, ids []uint, entityName string) error {
-	return validateAndLockIDsAs(db, model, ids, entityName, lockStrengthKeyShare)
-}
-
-// Row-lock strengths for lockIDsAs. lockStrengthKeyShare only blocks a delete
-// (or a key update) of the row; lockStrengthUpdate also blocks every other
-// writer, for rows the transaction itself is about to modify or re-parent.
-const (
-	lockStrengthKeyShare = "KEY SHARE"
-	lockStrengthUpdate   = "UPDATE"
-)
-
-func validateAndLockIDsAs(db *gorm.DB, model any, ids []uint, entityName, strength string) error {
 	// The comparison is against the DEDUPLICATED count: lockIDs dedupes (the
 	// original implementation did too), and a caller legitimately passing the
 	// same id twice would otherwise be falsely refused.
@@ -148,7 +127,7 @@ func validateAndLockIDsAs(db *gorm.DB, model any, ids []uint, entityName, streng
 	for _, id := range ids {
 		seen[id] = struct{}{}
 	}
-	found, err := lockIDsAs(db, model, ids, strength)
+	found, err := lockIDs(db, model, ids)
 	if err != nil {
 		return err
 	}
@@ -164,11 +143,6 @@ func validateAndLockIDsAs(db *gorm.DB, model any, ids []uint, entityName, streng
 // to the right one WITHOUT re-querying — re-querying a failed phase with the
 // lock clause could acquire fresh, out-of-order row locks on the failure path.
 func lockIDs(db *gorm.DB, model any, ids []uint) ([]uint, error) {
-	return lockIDsAs(db, model, ids, lockStrengthUpdate)
-}
-
-// lockIDsAs is lockIDs with an explicit Postgres lock strength.
-func lockIDsAs(db *gorm.DB, model any, ids []uint, strength string) ([]uint, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -190,7 +164,7 @@ func lockIDsAs(db *gorm.DB, model any, ids []uint, strength string) ([]uint, err
 
 	query := db.Model(model).Where("id IN ?", uniqueSlice).Order("id")
 	if db.Dialector.Name() == "postgres" {
-		query = query.Clauses(clause.Locking{Strength: strength})
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 
 	var found []uint
@@ -200,15 +174,14 @@ func lockIDsAs(db *gorm.DB, model any, ids []uint, strength string) ([]uint, err
 	return found, nil
 }
 
-// appendLinks appends the (already validated and locked) rows to the carrier's
-// many2many association WITHOUT upserting them. GORM's plain Association.Append
-// runs INSERT ... ON CONFLICT DO NOTHING on each target, and that insert (a)
-// recreates a row deleted in between as a blank stub (#124) and (b) waits for
-// any transaction with an uncommitted UPDATE of the target row, because the
-// unique-index check waits on an in-flight updater. (b) turns FOR KEY SHARE
-// endpoint locks back into row waits: a resource edit linking note N would
-// wait for a note edit holding N, while that note edit waits for the resource
-// (40P01). Omit("<Assoc>.*") keeps only the join-table insert.
+// appendLinks writes the carrier's many2many join rows for rows WITHOUT
+// upserting the rows themselves. GORM's plain Association.Append first runs
+// INSERT ... ON CONFLICT DO NOTHING on each target, so on Postgres a row deleted
+// after the writer validated it was recreated as a blank stub carrying only its
+// id, attributed to the caller and outside every subtree (#124). With the
+// target upsert omitted, a delete that wins the race can at most leave a join
+// row whose far row is gone (a preload fetches far rows by id and skips it),
+// and nothing comes back to life.
 func appendLinks(tx *gorm.DB, carrier any, assoc string, rows any) error {
 	return tx.Model(carrier).Omit(assoc + ".*").Association(assoc).Append(rows)
 }
