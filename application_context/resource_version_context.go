@@ -356,8 +356,7 @@ func computeSHA1(content []byte) string {
 }
 
 func detectContentType(content []byte) string {
-	mime := mimetype.Detect(content)
-	return mime.String()
+	return models.SanitizeSniffedContentType(mimetype.Detect(content).String())
 }
 
 func getDimensionsFromContent(content []byte, contentType string) (uint, uint) {

@@ -172,6 +172,41 @@ func BaseContentType(contentType string) string {
 	return strings.ToLower(strings.TrimSpace(contentType))
 }
 
+// SanitizeSniffedContentType normalises a type returned by content detection
+// before it is stored. The base type comes from the detector's own table and
+// is kept, but a parameter can be copied from the file: mimetype appends an
+// HTML <meta charset> or an XML <?xml encoding?> verbatim, quotes and all
+// (issue #178). A parameter survives only when its name and value are plain
+// tokens, so the result is always a well-formed media type.
+func SanitizeSniffedContentType(contentType string) string {
+	parts := strings.Split(contentType, ";")
+	out := strings.TrimSpace(parts[0])
+	for _, param := range parts[1:] {
+		name, value, ok := strings.Cut(param, "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if ok && isSniffedParamToken(name) && isSniffedParamToken(value) {
+			out += "; " + name + "=" + value
+		}
+	}
+	return out
+}
+
+func isSniffedParamToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == '+', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // IsRasterImage reports whether this resource holds pixels the image transform
 // pipeline can decode. Use it — not IsImage — to gate rotate, crop and
 // dimension recalculation.

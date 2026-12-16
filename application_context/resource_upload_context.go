@@ -543,6 +543,8 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 	if err != nil {
 		return nil, err
 	}
+	// The detector can copy a charset out of the file verbatim (issue #178).
+	contentType := models.SanitizeSniffedContentType(fileMime.String())
 
 	// Seek back to start after DetectReader consumed initial bytes
 	if seeker, ok := file.(io.Seeker); ok {
@@ -563,7 +565,7 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 
 	// Decode image dimensions for auto-detect rules (same as AddResource)
 	var width, height int
-	if strings.HasPrefix(fileMime.String(), "image/") {
+	if strings.HasPrefix(contentType, "image/") {
 		if img, _, decErr := image.Decode(bytes.NewReader(fileBytes)); decErr == nil {
 			bounds := img.Bounds()
 			width = bounds.Max.X
@@ -630,9 +632,9 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		Meta:               []byte(resourceQuery.Meta),
 		OwnMeta:            []byte("{}"),
 		Category:           resourceQuery.Category,
-		ContentType:        fileMime.String(),
+		ContentType:        contentType,
 		ContentCategory:    resourceQuery.ContentCategory,
-		ResourceCategoryId: ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, fileMime.String(), uint(width), uint(height), int64(len(fileBytes))),
+		ResourceCategoryId: ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, contentType, uint(width), uint(height), int64(len(fileBytes))),
 		FileSize:           int64(len(fileBytes)),
 		OwnerId:            uintPtrOrNil(resourceQuery.OwnerId),
 		StorageLocation:    storageLocation,
@@ -1254,6 +1256,8 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 	if err != nil {
 		return nil, err
 	}
+	// The detector can copy a charset out of the file verbatim (issue #178).
+	contentType := models.SanitizeSniffedContentType(fileMime.String())
 
 	_, err = tempFile.Seek(0, io.SeekStart)
 	if err != nil {
@@ -1277,7 +1281,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 	// the transaction's connection.
 	preWidth := 0
 	preHeight := 0
-	if strings.HasPrefix(fileMime.String(), "image/") {
+	if strings.HasPrefix(contentType, "image/") {
 		if _, err = tempFile.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
@@ -1295,7 +1299,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 				// An SVG does carry its natural size, in its viewBox. Reading
 				// it keeps the resource out of the "unknown aspect" state that
 				// the preview pipeline handles worst (findings 72, 73).
-				if models.BaseContentType(fileMime.String()) == "image/svg+xml" {
+				if models.BaseContentType(contentType) == "image/svg+xml" {
 					if _, seekErr := tempFile.Seek(0, io.SeekStart); seekErr == nil {
 						if w, h, ok := svgIntrinsicDimensionsFromReader(tempFile); ok {
 							preWidth, preHeight = int(w), int(h)
@@ -1321,7 +1325,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		return nil, err
 	}
 	preFileSize := preFileInfo.Size()
-	resolvedCategoryID := ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, fileMime.String(), uint(preWidth), uint(preHeight), preFileSize)
+	resolvedCategoryID := ctx.resolveResourceCategory(resourceQuery.ResourceCategoryId, contentType, uint(preWidth), uint(preHeight), preFileSize)
 
 	if _, err = tempFile.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -1530,7 +1534,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 			Meta:               []byte(resourceQuery.Meta),
 			OwnMeta:            []byte("{}"),
 			Category:           resourceQuery.Category,
-			ContentType:        fileMime.String(),
+			ContentType:        contentType,
 			ContentCategory:    resourceQuery.ContentCategory,
 			ResourceCategoryId: resolvedCategoryID,
 			FileSize:           fileSize,
