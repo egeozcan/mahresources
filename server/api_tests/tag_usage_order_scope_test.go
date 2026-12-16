@@ -89,10 +89,27 @@ func runTagUsageOrderStopsAtTheSubtree(t *testing.T, tc *TestContext) {
 		}
 	}
 
-	// Deny-all (a scoped principal with no scope group) cannot be built here:
-	// the API requires a scope group for guests and users
-	// (ErrScopeGroupRequired). The builder test TestTagQueryMostUsedCountsOnlyVisibleRows
-	// covers it with Visibility{Confined: true}.
+	// Deny-all: a guest must have a scope group (ErrScopeGroupRequired; a user
+	// may go without one and is then unconfined), so the API cannot create one
+	// without it. Clear the column directly to reach the request binding with a
+	// guest that sees no rows: every usage count is zero and both directions
+	// keep the default order.
+	bare, err := tc.AppCtx.CreateUser(&application_context.UserInput{
+		Username: "tu-bare-guest", Password: "password1", Role: models.RoleGuest, ScopeGroupId: &root.ID,
+	})
+	require.NoError(t, err)
+	require.NoError(t, tc.DB.Model(&models.User{}).Where("id = ?", bare.ID).Update("scope_group_id", nil).Error)
+	bareRaw, _, err := tc.AppCtx.CreateApiToken(bare.ID, "t", nil)
+	require.NoError(t, err)
+	bareBearer := "Bearer " + bareRaw
+	for _, base := range []string{"/v1/tags", "/v1/tags/suggest"} {
+		for _, entity := range []string{"resource", "note", "group"} {
+			for _, dir := range []string{"", " asc"} {
+				path := base + "?name=probe-&SortBy=" + url.QueryEscape("most_used_"+entity+dir)
+				assert.Equal(t, []string{"probe-new", "probe-old", "probe-zero"}, order(bareBearer, path), "no-scope guest %s", path)
+			}
+		}
+	}
 }
 
 func TestTagUsageOrderStopsAtTheSubtree(t *testing.T) {

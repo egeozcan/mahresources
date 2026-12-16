@@ -34,6 +34,13 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	// with search and meta-keys). Fail-closed: an unresolved scope returns empty.
 	scopeIDs, scoped, deny := ctx.subtreeScopeIDs()
 	if deny {
+		// A subtree that could not be read is an error, not an empty feed;
+		// a principal with no scope group gets the empty feed.
+		if scopeID, forced, _ := ctx.principalForcedScope(); forced {
+			if _, err := ctx.collectSubtreeGroupIDs(scopeID); err != nil {
+				return nil, err
+			}
+		}
 		return []ActivityEntry{}, nil
 	}
 
@@ -57,8 +64,8 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	var ownerArg, groupArg any
 	if scoped {
 		var ownerCond, groupCond string
-		ownerCond, ownerArg = idSetConditionCounted(ctx.db, "owner_id", scopeIDs, 6)
-		groupCond, groupArg = idSetConditionCounted(ctx.db, "id", scopeIDs, 6)
+		ownerCond, ownerArg = idSetConditionCounted(ctx.db, "owner_id", scopeIDs, 6, dashboardOtherBinds)
+		groupCond, groupArg = idSetConditionCounted(ctx.db, "id", scopeIDs, 6, dashboardOtherBinds)
 		resWhere, resAnd = "WHERE "+ownerCond, "AND "+ownerCond
 		noteWhere, noteAnd = "WHERE "+ownerCond, "AND "+ownerCond
 		grpWhere, grpAnd = "WHERE "+groupCond, "AND "+groupCond
@@ -90,7 +97,7 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	// the scope argument (when scoped) before their LIMIT: the four resource and
 	// note sub-selects the owner one, the two group sub-selects the group one.
 	// The two tag sub-selects and the final LIMIT take only the limit.
-	params := make([]any, 0, 15)
+	params := make([]any, 0, 6+dashboardOtherBinds)
 	for i := 0; i < 6; i++ {
 		if scoped && i < 4 {
 			params = append(params, ownerArg)
@@ -173,3 +180,7 @@ func entityTypeTableIDColumn(entityType string) string {
 		return "g.id"
 	}
 }
+
+// dashboardOtherBinds is the activity statement's parameters besides the scope
+// set: eight sub-select limits and the final one.
+const dashboardOtherBinds = 9

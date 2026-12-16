@@ -46,13 +46,23 @@ func TestPluginGroupMapsHideTheScopeRootsOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		byID := map[float64]map[string]any{}
 		for _, r := range rows {
-			if r["name"] != "mine" {
-				continue
+			if id, ok := r["id"].(float64); ok {
+				byID[id] = r
 			}
-			if _, has := r["owner_id"]; has == hidden {
-				t.Errorf("%s query_groups(mine): owner_id present = %v, want %v", who, has, !hidden)
-			}
+		}
+		root, child := byID[float64(mine.ID)], byID[float64(kid.ID)]
+		if root == nil || child == nil {
+			t.Fatalf("%s query_groups: root %v, child %v; want both", who, root, child)
+		}
+		if owner, has := root["owner_id"]; hidden && has {
+			t.Errorf("scoped query_groups(mine): owner_id %v present, want absent", owner)
+		} else if !hidden && owner != float64(parent.ID) {
+			t.Errorf("admin query_groups(mine): owner_id %v, want %d", owner, parent.ID)
+		}
+		if child["owner_id"] != float64(mine.ID) {
+			t.Errorf("%s query_groups(kid): owner_id %v, want %d", who, child["owner_id"], mine.ID)
 		}
 	}
 }

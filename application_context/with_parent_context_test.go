@@ -90,17 +90,15 @@ func TestWithPrincipalContextBindsScopeAndReportsCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatal("a scoped principal bound under a cancelled context returned no error")
 	}
-	// Fails closed: the copy still denies, it does not fall back to unscoped.
-	// The count runs on a live context, so a query error cannot pass for zero.
+	// Fails closed: the copy does not fall back to unscoped, and its reads
+	// answer the lookup error rather than an empty result. The count runs on a
+	// live context, so the error is the lookup's, not this query's.
 	if all, err := countGroups(ctx); err != nil || all == 0 {
 		t.Fatalf("fixture: unscoped count %d, %v; want groups to exist", all, err)
 	}
 	n, err := countGroups(denied.WithParentContext(context.Background()))
-	if err != nil {
-		t.Fatalf("count through the denied copy: %v", err)
-	}
-	if n != 0 {
-		t.Errorf("a copy whose subtree could not be read sees %d groups, want 0", n)
+	if !errors.Is(err, context.Canceled) || n != 0 {
+		t.Errorf("a copy whose subtree could not be read counts %d groups, %v; want 0 and the lookup's context.Canceled", n, err)
 	}
 }
 

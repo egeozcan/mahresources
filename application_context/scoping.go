@@ -39,6 +39,10 @@ type scopeFilter struct {
 	// allowed is the immutable, flattened subtree of group IDs. An empty
 	// slice means "deny all" (fail-closed) rather than "allow all".
 	allowed []uint
+	// err is why the subtree could not be read, when it could not. allowed is
+	// then empty, and every scoped statement fails with err instead of
+	// answering an empty result as if the principal could see nothing.
+	err error
 
 	membershipOnce  sync.Once
 	membership      map[uint]struct{}
@@ -263,7 +267,7 @@ func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p 
 			// On error, allowed stays empty → deny-all (fail closed). A role that
 			// must be scoped but has no resolved subtree also lands here empty.
 		}
-		ctx = context.WithValue(ctx, scopeCtxKey{}, &scopeFilter{allowed: allowed})
+		ctx = context.WithValue(ctx, scopeCtxKey{}, &scopeFilter{allowed: allowed, err: lookupErr})
 	}
 	dst.db = base.db.WithContext(ctx)
 	return lookupErr
@@ -631,6 +635,10 @@ func scopeReadCallback(db *gorm.DB) {
 	if !ok {
 		return
 	}
+	if sf.err != nil {
+		_ = db.AddError(sf.err) // the subtree could not be read: fail, not empty
+		return
+	}
 	if len(sf.allowed) == 0 {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
@@ -680,18 +688,13 @@ func idSetCondition(db *gorm.DB, col string, ids []uint, uses int) (string, any)
 	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
 }
 
-// countedStatementIDMargin is the parameters a counted statement keeps free of
-// the set for its own few other binds (limits, a target id).
-const countedStatementIDMargin = 100
-
-// idSetConditionCounted is idSetCondition for a statement whose every use of
-// the set the caller counts in uses and that binds few other parameters and
-// no scoped subquery: a raw statement, or one on a table the scope callback
-// does not confine. It inlines up to the engine's whole parameter ceiling
-// (less countedStatementIDMargin), as the base commit did for every subtree it
-// could serve, so those keep their plans; past the ceiling it binds one JSON
-// parameter where the base commit failed.
-func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses int) (string, any) {
+// idSetConditionCounted is idSetCondition for a statement whose parameters the
+// caller counts: uses copies of the set and at most otherBinds others, with no
+// scoped subquery (a raw statement, or one on a table the scope callback does
+// not confine). It inlines while they all fit the engine's parameter ceiling,
+// as the base commit did for every subtree it could serve, so those keep their
+// plans; past the ceiling it binds one JSON parameter where the base failed.
+func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses, otherBinds int) (string, any) {
 	if uses < 1 {
 		uses = 1
 	}
@@ -699,7 +702,7 @@ func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses int) (strin
 	if db.Dialector.Name() == "postgres" {
 		ceiling = 65535
 	}
-	if len(ids)*uses <= ceiling-countedStatementIDMargin {
+	if len(ids)*uses+otherBinds <= ceiling {
 		return col + " IN ?", ids
 	}
 	encoded, _ := json.Marshal(ids) // []uint always encodes
@@ -725,6 +728,10 @@ func scopeCreateCallback(db *gorm.DB) {
 	table := statementTable(db)
 	col, ok := scopeColumn(table)
 	if !ok {
+		return
+	}
+	if sf.err != nil {
+		_ = db.AddError(sf.err)
 		return
 	}
 

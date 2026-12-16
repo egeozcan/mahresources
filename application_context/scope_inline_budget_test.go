@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"mahresources/auth"
 	"mahresources/models"
+	"mahresources/models/query_models"
 
 	"gorm.io/gorm"
 )
@@ -76,16 +78,16 @@ func TestScopeSetInlinesWithinThePostgresBudget(t *testing.T) {
 	}
 }
 
-// A counted statement (every use of the set known, few other binds) inlines up
-// to the whole parameter ceiling, as the base commit did, so the dashboard
+// A counted statement (every use of the set and every other bind known) inlines
+// up to the whole parameter ceiling, as the base commit did, so the dashboard
 // keeps its date-index plan for every subtree it could serve before (#112).
 func TestCountedScopeSetInlinesUpToTheCeiling(t *testing.T) {
 	ctx := createTestContextWithPlugins(t, "")
-	limit := (32766 - countedStatementIDMargin) / 6
-	if _, arg := idSetConditionCounted(ctx.db, "owner_id", idRange(limit), 6); func() bool { _, ok := arg.([]uint); return !ok }() {
+	limit := (32766 - dashboardOtherBinds) / 6
+	if _, arg := idSetConditionCounted(ctx.db, "owner_id", idRange(limit), 6, dashboardOtherBinds); func() bool { _, ok := arg.([]uint); return !ok }() {
 		t.Fatalf("%d ids used 6 times should stay inline on SQLite", limit)
 	}
-	if cond, _ := idSetConditionCounted(ctx.db, "owner_id", idRange(limit+1), 6); !strings.Contains(cond, "json_each") {
+	if cond, _ := idSetConditionCounted(ctx.db, "owner_id", idRange(limit+1), 6, dashboardOtherBinds); !strings.Contains(cond, "json_each") {
 		t.Fatalf("%d ids used 6 times should bind one JSON parameter: %q", limit+1, cond)
 	}
 }
@@ -111,5 +113,42 @@ func TestSubtreePastTheCeilingIsAnError(t *testing.T) {
 	maxSubtreeGroupIDs = 4
 	if ids, err := ctx.collectSubtreeGroupIDs(root.ID); err != nil || len(ids) != 4 {
 		t.Fatalf("collectSubtreeGroupIDs at the ceiling = %d ids, %v; want all 4", len(ids), err)
+	}
+}
+
+// A scoped principal whose subtree cannot be read gets an error from its
+// reads, not an empty answer that looks like "you can see nothing"; a
+// principal with no scope group still gets the quiet empty answer.
+func TestUnreadableSubtreeFailsScopedReads(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, "")
+	root := models.Group{Name: "unreadable-root"}
+	if err := ctx.db.Create(&root).Error; err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := ctx.db.Create(&models.Group{Name: "unreadable-child", OwnerId: &root.ID}).Error; err != nil {
+			t.Fatalf("create child: %v", err)
+		}
+	}
+	if err := ctx.db.Create(&models.Note{Name: "unreadable-note", OwnerId: &root.ID}).Error; err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	defer func(old int) { maxSubtreeGroupIDs = old }(maxSubtreeGroupIDs)
+	maxSubtreeGroupIDs = 2
+
+	scoped := ctx.WithPrincipal(scopedGuest(root.ID))
+	if notes, err := scoped.GetNotes(0, 10, &query_models.NoteQuery{}); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("scoped GetNotes = %d notes, %v; want errSubtreeTooLarge", len(notes), err)
+	}
+	if res, err := scoped.GlobalSearch(&query_models.GlobalSearchQuery{Query: "unreadable", Limit: 10}); err == nil && res != nil && res.Total == 0 {
+		t.Fatalf("scoped GlobalSearch answered an empty success for an unreadable subtree")
+	}
+	if _, err := scoped.GetRecentActivity(10); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("scoped activity feed error = %v; want errSubtreeTooLarge", err)
+	}
+
+	noScope := ctx.WithPrincipal(&auth.Principal{UserID: 43, Role: models.RoleGuest})
+	if notes, err := noScope.GetNotes(0, 10, &query_models.NoteQuery{}); err != nil || len(notes) != 0 {
+		t.Fatalf("no-scope guest GetNotes = %d notes, %v; want empty and nil", len(notes), err)
 	}
 }
