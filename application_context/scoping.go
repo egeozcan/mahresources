@@ -262,7 +262,7 @@ func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p 
 			if ids, err := lookup.collectSubtreeGroupIDs(*p.ScopeGroupID); err == nil {
 				allowed = ids
 			} else {
-				lookupErr = err
+				lookupErr = scopeUnavailable(err)
 			}
 			// On error, allowed stays empty → deny-all (fail closed). A role that
 			// must be scoped but has no resolved subtree also lands here empty.
@@ -415,19 +415,46 @@ func accountMatches(db *gorm.DB, userID uint, role models.Role, scope *uint) err
 //   - scoped=true, deny=true  → the principal must be scoped but the subtree
 //     could not be resolved; the caller must match no rows (fail-closed).
 func (ctx *MahresourcesContext) subtreeScopeIDs() (ids []uint, scoped bool, deny bool) {
+	ids, scoped, deny, _ = ctx.subtreeScopeIDsChecked()
+	return ids, scoped, deny
+}
+
+// subtreeScopeIDsChecked is subtreeScopeIDs for readers that must tell a
+// subtree that could not be read (deny with err, which they return) from a
+// principal that sees nothing (deny with nil, an empty answer).
+func (ctx *MahresourcesContext) subtreeScopeIDsChecked() (ids []uint, scoped bool, deny bool, err error) {
 	scopeID, forced, mustDeny := ctx.principalForcedScope()
 	if mustDeny {
-		return nil, true, true
+		return nil, true, true, nil
 	}
 	if !forced {
-		return nil, false, false
+		return nil, false, false, nil
 	}
 	resolved, err := ctx.collectSubtreeGroupIDs(scopeID)
-	if err != nil || len(resolved) == 0 {
-		return nil, true, true // fail-closed
+	if err != nil {
+		return nil, true, true, scopeUnavailable(err) // fail-closed
 	}
-	return resolved, true, false
+	if len(resolved) == 0 {
+		return nil, true, true, nil
+	}
+	return resolved, true, false, nil
 }
+
+// scopeUnavailableError is a group-limited principal's subtree that could not
+// be read. Reads fail with it rather than answer empty; the HTTP layer answers
+// it with a generic 500 instead of the status a handler picked for its own
+// errors (often 404), and logs the cause.
+type scopeUnavailableError struct{ cause error }
+
+func scopeUnavailable(err error) error { return &scopeUnavailableError{cause: err} }
+
+func (e *scopeUnavailableError) Error() string {
+	return "group access could not be resolved: " + e.cause.Error()
+}
+func (e *scopeUnavailableError) Unwrap() error { return e.cause }
+
+// ScopeUnavailable marks the error for http_utils.HandleError.
+func (e *scopeUnavailableError) ScopeUnavailable() bool { return true }
 
 // isScopedPrincipal reports whether the current principal is group-limited, so
 // callers can gate by-ID raw-SQL paths (group tree, blocks, versions, exports)

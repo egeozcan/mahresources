@@ -1720,14 +1720,17 @@ func metaKeys(ctx *MahresourcesContext, table string) ([]contracts.MetaKey, erro
 	// distinct meta-key names of every entity. The Postgres branch's single-table
 	// FROM is callback-eligible, but we filter both branches the same way so the
 	// behaviour does not depend on GORM's statement-table parsing.
-	ids, scoped, deny := ctx.subtreeScopeIDs()
+	ids, scoped, deny, err := ctx.subtreeScopeIDsChecked()
+	if err != nil {
+		return nil, err
+	}
 	scopeCol, _ := scopeColumn(table)
 	applyScope := func(q *gorm.DB) *gorm.DB {
 		if deny {
 			return q.Where("1 = 0")
 		}
 		if scoped {
-			cond, arg := idSetConditionCounted(q, fmt.Sprintf("%v.%v", table, scopeCol), ids, 1, 10)
+			cond, arg := idSetConditionCounted(q, fmt.Sprintf("%v.%v", table, scopeCol), ids, 1, 0)
 			return q.Where(cond, arg)
 		}
 		return q

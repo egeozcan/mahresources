@@ -146,9 +146,31 @@ func TestUnreadableSubtreeFailsScopedReads(t *testing.T) {
 	if _, err := scoped.GetRecentActivity(10); !errors.Is(err, errSubtreeTooLarge) {
 		t.Fatalf("scoped activity feed error = %v; want errSubtreeTooLarge", err)
 	}
+	if _, err := scoped.NoteMetaKeys(); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("scoped note meta keys error = %v; want errSubtreeTooLarge", err)
+	}
+	if _, err := scoped.GetRelations(0, 10, &query_models.GroupRelationshipQuery{}); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("scoped relations error = %v; want errSubtreeTooLarge", err)
+	}
+	if _, err := scoped.GetRelationsCount(&query_models.GroupRelationshipQuery{}); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("scoped relation count error = %v; want errSubtreeTooLarge", err)
+	}
+	var marked interface{ ScopeUnavailable() bool }
+	if _, err := scoped.GetNotes(0, 10, &query_models.NoteQuery{}); !errors.As(err, &marked) {
+		t.Fatalf("scoped GetNotes error %v is not marked for the HTTP layer", err)
+	}
 
 	noScope := ctx.WithPrincipal(&auth.Principal{UserID: 43, Role: models.RoleGuest})
 	if notes, err := noScope.GetNotes(0, 10, &query_models.NoteQuery{}); err != nil || len(notes) != 0 {
 		t.Fatalf("no-scope guest GetNotes = %d notes, %v; want empty and nil", len(notes), err)
+	}
+	if feed, err := noScope.GetRecentActivity(10); err != nil || len(feed) != 0 {
+		t.Fatalf("no-scope guest activity = %d entries, %v; want empty and nil", len(feed), err)
+	}
+	if keys, err := noScope.NoteMetaKeys(); err != nil || len(keys) != 0 {
+		t.Fatalf("no-scope guest meta keys = %v, %v; want empty and nil", keys, err)
+	}
+	if n, err := noScope.GetRelationsCount(&query_models.GroupRelationshipQuery{}); err != nil || n != 0 {
+		t.Fatalf("no-scope guest relation count = %d, %v; want 0 and nil", n, err)
 	}
 }

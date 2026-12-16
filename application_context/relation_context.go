@@ -797,7 +797,10 @@ func (ctx *MahresourcesContext) GetRelationTypesCount(query *query_models.Relati
 func (ctx *MahresourcesContext) GetRelations(offset int, maxResults int, query *query_models.GroupRelationshipQuery) ([]*models.GroupRelation, error) {
 	var groupRelations []*models.GroupRelation
 
-	db, deny := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	if err != nil {
+		return nil, err
+	}
 	if deny {
 		return []*models.GroupRelation{}, nil
 	}
@@ -810,7 +813,10 @@ func (ctx *MahresourcesContext) GetRelations(offset int, maxResults int, query *
 
 func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelationshipQuery) (int64, error) {
 	var count int64
-	db, deny := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	if err != nil {
+		return 0, err
+	}
 	if deny {
 		return 0, nil
 	}
@@ -823,20 +829,13 @@ func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelat
 // a group-limited principal would learn the IDs and existence of out-of-subtree
 // groups via the raw from_group_id/to_group_id columns (the preloaded group
 // objects are nil-filtered, but the integer FKs are not). Returns deny=true
-// (fail-closed) when the subtree could not be resolved. No-op for unscoped/admin.
-// relationQueryOtherBinds reserves room for the list filters a relation query
-// adds beside the scope (names, ids, types, dates); their id lists are the
-// caller's and are not counted here.
-const relationQueryOtherBinds = 100
-
-// relationSeekPairsIDs is the largest scope whose relation predicate keeps the
-// two-column unique_rel seek on SQLite: at most its square (1024) probes.
-const relationSeekPairsIDs = 32
-
-func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool) {
-	ids, isScoped, mustDeny := ctx.subtreeScopeIDs()
-	if mustDeny {
-		return db, true
+// (fail-closed) with the lookup error when the subtree could not be read, and
+// deny=true with no error for a principal that sees nothing. No-op for
+// unscoped/admin.
+func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool, error) {
+	ids, isScoped, mustDeny, err := ctx.subtreeScopeIDsChecked()
+	if err != nil || mustDeny {
+		return db, true, err
 	}
 	if isScoped {
 		from, fromArg := idSetConditionCounted(db, "from_group_id", ids, 2, relationQueryOtherBinds)
@@ -849,10 +848,19 @@ func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool)
 			toCol = "+" + toCol
 		}
 		to, toArg := idSetConditionCounted(db, toCol, ids, 2, relationQueryOtherBinds)
-		return db.Where(from+" AND "+to, fromArg, toArg), false
+		return db.Where(from+" AND "+to, fromArg, toArg), false, nil
 	}
-	return db, false
+	return db, false, nil
 }
+
+// relationQueryOtherBinds is the most binds a relation list query has beside
+// the scope: database_scopes.RelationQuery's five scalar filters and the
+// page's limit and offset.
+const relationQueryOtherBinds = 7
+
+// relationSeekPairsIDs is the largest scope whose relation predicate keeps the
+// two-column unique_rel seek on SQLite: at most its square (1024) probes.
+const relationSeekPairsIDs = 32
 
 func (ctx *MahresourcesContext) GetRelationTypesWithIds(ids *[]uint) ([]*models.GroupRelationType, error) {
 	var relationTypes []*models.GroupRelationType

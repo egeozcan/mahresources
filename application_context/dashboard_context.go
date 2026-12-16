@@ -32,15 +32,13 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	// must not see names/IDs of recently changed resources, notes, or groups
 	// outside its subtree. Tags are global labels and stay visible (consistent
 	// with search and meta-keys). Fail-closed: an unresolved scope returns empty.
-	scopeIDs, scoped, deny := ctx.subtreeScopeIDs()
+	// A subtree that could not be read is an error, not an empty feed; a
+	// principal with no scope group gets the empty feed.
+	scopeIDs, scoped, deny, err := ctx.subtreeScopeIDsChecked()
+	if err != nil {
+		return nil, err
+	}
 	if deny {
-		// A subtree that could not be read is an error, not an empty feed;
-		// a principal with no scope group gets the empty feed.
-		if scopeID, forced, _ := ctx.principalForcedScope(); forced {
-			if _, err := ctx.collectSubtreeGroupIDs(scopeID); err != nil {
-				return nil, err
-			}
-		}
 		return []ActivityEntry{}, nil
 	}
 
