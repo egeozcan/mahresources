@@ -1,8 +1,11 @@
 package application_context
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 func markNormalised(t *testing.T, ctx *MahresourcesContext) {
@@ -87,5 +90,27 @@ func TestTouchNeverMovesLastSeenBackwards(t *testing.T) {
 		if sessionExists(ctx, b) {
 			t.Fatalf("normalised=%v: the cap kept the older session", normalised)
 		}
+	}
+}
+
+// The normalisation flag follows the database, not one *gorm.DB value: a
+// request-scoped WithContext copy and a transaction see it as the sweep's
+// handle does.
+func TestSessionTextOrderExactSharedAcrossDerivedHandles(t *testing.T) {
+	ctx, _ := newSweepTestContext(t)
+	if err := normalizeSessionTimestampsOnce(context.Background(), ctx.db); err != nil {
+		t.Fatal(err)
+	}
+	if !sessionTextOrderExact(ctx.db.WithContext(context.Background())) {
+		t.Error("a WithContext copy does not see the normalised flag")
+	}
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if !sessionTextOrderExact(tx) {
+			t.Error("a transaction does not see the normalised flag")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

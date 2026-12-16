@@ -350,7 +350,7 @@ func sessionTextOrderExact(db *gorm.DB) bool {
 	if db.Dialector.Name() != "sqlite" {
 		return true
 	}
-	v, ok := sessionNormalizers.Load(db)
+	v, ok := sessionNormalizers.Load(db.Dialector)
 	if !ok {
 		return false
 	}
@@ -367,7 +367,11 @@ type sessionNormalizer struct {
 	done atomic.Bool
 }
 
-var sessionNormalizers sync.Map // *gorm.DB -> *sessionNormalizer
+// sessionNormalizers is keyed by the handle's Dialector, the one value every
+// session, WithContext copy and transaction derived from one opened database
+// shares (GORM copies the *gorm.Config on each of them), so a per-request or
+// transactional handle sees the same flag as the sweep's.
+var sessionNormalizers sync.Map // gorm.Dialector -> *sessionNormalizer
 
 // normalizeSessionTimestampsFn is the rewrite normalizeSessionTimestampsOnce
 // runs. A variable so tests can make it fail.
@@ -380,7 +384,7 @@ var normalizeSessionTimestampsFn = normalizeSessionTimestamps
 // once: everything the app has written since the UTC change is already UTC, so
 // the routine sweep must not scan live sessions under SQLite's writer lock.
 func normalizeSessionTimestampsOnce(c context.Context, db *gorm.DB) error {
-	v, _ := sessionNormalizers.LoadOrStore(db, &sessionNormalizer{})
+	v, _ := sessionNormalizers.LoadOrStore(db.Dialector, &sessionNormalizer{})
 	n := v.(*sessionNormalizer)
 	n.mu.Lock()
 	defer n.mu.Unlock()

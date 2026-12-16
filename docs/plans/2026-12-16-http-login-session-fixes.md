@@ -25,10 +25,13 @@ Branch `fix/issues-http-login-sessions`. One record for eleven issues fixed toge
 
 ## Review
 
-pi review loop over the branch diff. Round 1: 7 blocking findings (session cap bind limit and self-eviction, shutdown deadline, CSRF replay allocation and plugin API limit, limiter pending-key walk and username expiry). Round 2: 3 (Postgres sweep deadlock, expired rows displacing live ones at the cap, case-sensitive content-type checks). All fixed.
+pi review loop over the branch diff. Round 1: 7 blocking findings (session cap bind limit and self-eviction, shutdown deadline, CSRF replay allocation and plugin API limit, limiter pending-key walk and username expiry). Round 2: 3 (Postgres sweep deadlock, expired rows displacing live ones at the cap, case-sensitive content-type checks). All fixed. Rounds 3 to 8: 3, 3, 4, 4, 3 and 6 blocking findings. Most were edge cases in the new terminal prompt (echo before the prompt, queued input, signals, terminal flags) and in SQLite's offset-bearing timestamp text (session timestamps are now written in UTC and legacy rows rewritten once). Round 9 (a fallback reviewer, after the first model refused and the second timed out): 0 blocking.
 
 Deferred:
 
 - A test that drives `main()` itself for the boolean variables (`main` is one function; the helpers are unit-tested).
 - Postgres overlap tests for the session cap and the self-service password change.
 - A page where users list and revoke their own sessions (`GetSessionsForUser` exists).
+- The template-run and note-app limiters still key on the full IPv6 address (`TemplateRunAccountKey`, `note_app_limiter.go`); #168 named only the login and generation keys.
+- A sweep blocked in SQLite's busy handler can outlive the five-second shutdown join (bounded; the process exit ends it).
+- A startup test that the sweep is wired into `main`.
