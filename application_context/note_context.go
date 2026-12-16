@@ -3,7 +3,6 @@ package application_context
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -418,17 +417,31 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 		return "", err
 	}
 
-	// Issue #89: a group-limited caller may not publish a note whose blocks
-	// reference what that caller cannot see, whoever wrote those blocks. #156:
-	// nor be handed the token of a note someone else already published, which
-	// is the same reach.
-	if err := ctx.noteReferencesInScope(noteId); err != nil {
-		return "", err
+	// If already shared, return the existing token, but only to a principal
+	// that may be handed it (#156): the share server resolves the note as the
+	// recorded sharer, so a group-limited caller who is not that sharer would
+	// otherwise get a token that reaches past its own scope.
+	if note.ShareToken != nil {
+		if ctx.ShareTokenFor(&note) == nil {
+			return "", ErrShareTokenWithheld
+		}
+		return *note.ShareToken, nil
 	}
 
-	// If already shared, return existing token
-	if note.ShareToken != nil {
-		return *note.ShareToken, nil
+	// Issue #89: a group-limited caller may not publish a note whose blocks
+	// reference what that caller cannot see, whoever wrote those blocks. The
+	// share server then resolves the note as this caller (ShareReaderFor), so
+	// the block references are the whole of what the link can reach.
+	if ctx.isScopedPrincipal() {
+		var blocks []models.NoteBlock
+		if err := ctx.db.Where("note_id = ?", noteId).Find(&blocks).Error; err != nil {
+			return "", err
+		}
+		for _, block := range blocks {
+			if err := ctx.checkBlockReferencesInScope(block.Type, json.RawMessage(block.Content)); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	token := auth.GenerateShareToken()
@@ -450,106 +463,28 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 	return token, nil
 }
 
-// noteReferencesInScope refuses, for a group-limited principal, a note that
-// reaches anything that principal cannot see through the share server: a block
-// referencing it (checkBlockReferencesInScope), or a resource attached directly
-// to the note, which /s/<token>/resource/<hash> serves too. Anyone else passes.
-//
-// The attachment list is read from the join table unscoped and each resource is
-// then tested against the caller's scoped handle. Preloading Resources through
-// the scoped handle would drop exactly the out-of-scope files that must cause a
-// refusal.
-func (ctx *MahresourcesContext) noteReferencesInScope(noteId uint) error {
-	if !ctx.isScopedPrincipal() {
-		return nil
-	}
-	var blocks []models.NoteBlock
-	if err := ctx.db.Where("note_id = ?", noteId).Find(&blocks).Error; err != nil {
-		return err
-	}
-	for _, block := range blocks {
-		if err := ctx.checkBlockReferencesInScope(block.Type, json.RawMessage(block.Content)); err != nil {
-			return err
-		}
-	}
-	var resourceIDs []uint
-	if err := ctx.unscopedDB().Table("resource_notes").Where("note_id = ?", noteId).Pluck("resource_id", &resourceIDs).Error; err != nil {
-		return err
-	}
-	for _, id := range resourceIDs {
-		if !ctx.ResourceVisible(id) {
-			return fmt.Errorf("%w: attached resource %d", ErrBlockReferenceOutOfScope, id)
-		}
-	}
-	return ctx.noteAppGrantsInScope(noteId)
-}
+// ErrShareTokenWithheld refuses a group-limited principal the token of a note
+// that another account shared (#156). POST /v1/note/share answers it with 403.
+var ErrShareTokenWithheld = errors.New("this note is shared by another account; its link is not available to a group-limited account")
 
-// noteAppGrantsInScope refuses a group-limited principal a note whose app blocks
-// carry an enabled grant that reaches past the principal's subtree. The share
-// server runs a published app's grants as the sharer (appPrincipalFor), so a
-// grant aimed outside the caller's subtree serves outside data through a link the
-// caller would hold, whoever approved it (#156).
-//
-// A grant reaches: a query grant's scopeGroupId subtree (a derived guest confined
-// to it) or, for scope "everything", the sharer's whole reach, which no subtree
-// bounds; a collection grant its group's entries. Only the enabled ones can run,
-// a pending or disabled grant needs a human's approval first and that approver
-// becomes the sharer. The check fails closed: a grant whose config cannot be read
-// is refused, and so is one whose group the caller cannot see (the same answer
-// for a group that does not exist).
-func (ctx *MahresourcesContext) noteAppGrantsInScope(noteId uint) error {
-	var blockIDs []uint
-	if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteId, "app").Pluck("id", &blockIDs).Error; err != nil {
-		return err
-	}
-	if len(blockIDs) == 0 {
-		return nil
-	}
-	var rows []models.NoteAppGrant
-	if err := ctx.unscopedDB().Where("block_id IN ? AND state = ?", blockIDs, models.NoteAppGrantEnabled).Find(&rows).Error; err != nil {
-		return err
-	}
-	env := ctx.NoteAppGrantEnv()
-	for _, row := range rows {
-		g, err := AppGrantFromStored(row.Name, row.Kind, row.Label, json.RawMessage(row.Config))
-		if err != nil {
-			return fmt.Errorf("%w: unreadable app grant %q", ErrBlockReferenceOutOfScope, row.Name)
-		}
-		var group uint
-		switch {
-		case g.Collection != nil:
-			group = g.Collection.GroupID
-		case g.Query != nil && g.Query.Scope == AppScopeEverything:
-			return fmt.Errorf("%w: app grant %q reads the whole system", ErrBlockReferenceOutOfScope, row.Name)
-		case g.Query != nil:
-			group = g.Query.ScopeGroupID
-		}
-		visible, err := env.CanSeeGroup(group)
-		if err != nil {
-			return err
-		}
-		if group == 0 || !visible {
-			return fmt.Errorf("%w: app grant %q group %d", ErrBlockReferenceOutOfScope, row.Name, group)
-		}
-	}
-	return nil
-}
-
-// ShareTokenFor returns note's share token if this context's principal may be
-// handed it, or nil. The caller still requires write capability (#107); this
-// adds the scope rule (#156): the share server resolves block references as the
-// account that shared the note, so a group-limited principal gets the token only
-// when every block reference and attached file of the note stays inside its subtree, the check ShareNote
-// applies before minting. A note shared by an unscoped account can fail it. A
-// failure to check withholds the token too.
+// ShareTokenFor returns note's existing share token if this context's principal
+// may be handed it, or nil. The caller still requires write capability (#107).
+// The share server resolves the note as the account that shared it
+// (ShareReaderFor), so the token is that account's reach (#156): it is disclosed
+// to a principal that is not group-limited, and to the recorded sharer
+// (note.ShareCreatedByUserId). A group-limited principal that is not the sharer
+// gets nil, and so does one asking about a share with no recorded sharer.
 func (ctx *MahresourcesContext) ShareTokenFor(note *models.Note) *string {
 	if note == nil || note.ShareToken == nil {
 		return nil
 	}
-	if err := ctx.noteReferencesInScope(note.ID); err != nil {
-		return nil
+	if !ctx.principal.IsGroupLimited() {
+		return note.ShareToken
 	}
-	return note.ShareToken
+	if sharer := sharerID(ctx.principal); sharer != nil && note.ShareCreatedByUserId != nil && *note.ShareCreatedByUserId == *sharer {
+		return note.ShareToken
+	}
+	return nil
 }
 
 // noteAppResetHook lets a test fail the unshare after the share fields are

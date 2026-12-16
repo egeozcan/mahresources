@@ -575,10 +575,9 @@ func (ctx *MahresourcesContext) GetNoteApp(blockID uint, includeDiff bool) (*Not
 		Grants: []NoteAppGrantView{}, ApproveURL: NoteAppApproveURL(block.NoteID, block.ID),
 	}
 	// The link goes through the same disclosure rule as GET /v1/note (#156): a
-	// group-limited caller is not handed the token of a share whose reach exceeds
-	// its subtree, enabled app grants included.
+	// group-limited caller gets it only as the recorded sharer.
 	if snap.ShareToken != nil {
-		if tok := ctx.ShareTokenFor(&models.Note{ID: block.NoteID, ShareToken: snap.ShareToken}); tok != nil {
+		if tok := ctx.ShareTokenFor(&models.Note{ID: block.NoteID, ShareToken: snap.ShareToken, ShareCreatedByUserId: snap.SharedBy}); tok != nil {
 			v.ShareURL = "/s/" + *tok
 		}
 	}

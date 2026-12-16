@@ -397,59 +397,162 @@ func TestScopedShareRefusesCaseVariantDuplicateKeyBlocks(t *testing.T) {
 	}
 }
 
-// #156: a note an unscoped account shared can carry blocks that reach outside a
-// scoped user's subtree. Handing that user the token would let it read, from
-// the share server (which resolves as the sharer), what its scope hides. The
-// token is withheld from it on every disclosure path, and ShareNote's early
-// return for an already shared note runs the layer-2 check first.
-func TestScopedUserIsNotHandedTokenOfOutOfScopeShare(t *testing.T) {
+// #156: the share server resolves a note as the account that shared it
+// (ShareReaderFor), so an existing token is a scope escape for a group-limited
+// principal when someone broader shared the note. The rule is not about what the
+// note reaches: an existing token is disclosed only to a principal that is not
+// group-limited, or to the recorded sharer. Every other group-limited writer
+// gets no token from any surface, whatever the note's blocks hold, and keeps the
+// Shared badge.
+func TestScopedWriterIsNotHandedTokenOfAnotherAccountsShare(t *testing.T) {
 	f := newScopedRefEnv(t, true)
-	note := &models.Note{Name: "admin-shared-note", OwnerId: &f.root.ID}
-	require.NoError(t, f.tc.DB.Create(note).Error)
-	f.insertOutsideBlocks(t, note.ID)
-	adminToken, err := f.admin().ShareNote(note.ID)
-	require.NoError(t, err)
-
 	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
 	require.NoError(t, err)
-	scopedHeaders := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+	headers := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+	pageHeaders := map[string]string{"Authorization": "Bearer " + raw}
 
-	get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), scopedHeaders, nil, nil)
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, noteID uint)
+	}{
+		{"outside block references", func(t *testing.T, noteID uint) { f.insertOutsideBlocks(t, noteID) }},
+		{"blocks all in scope", func(t *testing.T, noteID uint) {
+			_, err := f.scoped().CreateBlock(&query_models.NoteBlockEditor{NoteID: noteID, Type: "gallery", Content: json.RawMessage(fmt.Sprintf(`{"resourceIds":[%d]}`, f.insideRes.ID))})
+			require.NoError(t, err)
+		}},
+		{"no blocks", func(t *testing.T, noteID uint) {}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			note := &models.Note{Name: "admin-shared-" + strings.ReplaceAll(tc.name, " ", "-"), OwnerId: &f.root.ID}
+			require.NoError(t, f.tc.DB.Create(note).Error)
+			tc.setup(t, note.ID)
+			adminToken, err := f.admin().ShareNote(note.ID)
+			require.NoError(t, err)
+
+			get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), headers, nil, nil)
+			require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+			assert.NotContains(t, get.Body.String(), adminToken, "GET /v1/note handed the scoped user the token")
+
+			page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), pageHeaders, nil, nil)
+			require.Equal(t, http.StatusOK, page.Code, page.Body.String())
+			assert.NotContains(t, page.Body.String(), adminToken, "the note page handed the scoped user the token")
+			assert.Contains(t, page.Body.String(), `data-testid="note-shared-badge"`, "the Shared badge is gone")
+
+			post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), headers, nil, nil)
+			assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
+			assert.NotContains(t, post.Body.String(), adminToken, "POST /v1/note/share handed the scoped user the token")
+
+			_, err = f.scoped().ShareNote(note.ID)
+			assert.True(t, errors.Is(err, application_context.ErrShareTokenWithheld), "ShareNote on the scoped context: %v", err)
+
+			var stored models.Note
+			require.NoError(t, f.tc.DB.First(&stored, note.ID).Error)
+			assert.Nil(t, f.scoped().ShareTokenFor(&stored))
+			if got := f.admin().ShareTokenFor(&stored); assert.NotNil(t, got, "the admin lost its token") {
+				assert.Equal(t, adminToken, *got)
+			}
+			adminGet := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + f.adminToken(t), "Accept": "application/json"}, nil, nil)
+			assert.Contains(t, adminGet.Body.String(), adminToken, "the admin did not get its token from GET /v1/note")
+		})
+	}
+}
+
+func (f *scopedRefFixture) adminToken(t *testing.T) string {
+	t.Helper()
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.adminUser.ID, "t", nil)
+	require.NoError(t, err)
+	return raw
+}
+
+// #156: the recorded sharer keeps the token, on every surface, even when the
+// note's blocks reach outside its subtree (it minted the share as itself, and
+// the share server resolves as that scoped account). Another group-limited
+// writer, and a share with no recorded sharer, get nothing.
+func TestScopedSharerKeepsTokenOtherScopedWritersDoNot(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	other, err := f.tc.AppCtx.CreateUser(&application_context.UserInput{
+		Username: "share-scoped-other", Password: "password1", Role: models.RoleUser, ScopeGroupId: &f.root.ID,
+	})
+	require.NoError(t, err)
+	otherCtx := f.tc.AppCtx.WithPrincipal(auth.FromUser(other))
+	sharerRaw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	otherRaw, _, err := f.tc.AppCtx.CreateApiToken(other.ID, "t", nil)
+	require.NoError(t, err)
+	hdr := func(raw string) map[string]string {
+		return map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+	}
+
+	note := &models.Note{Name: "scoped-shared-by-me", OwnerId: &f.root.ID}
+	require.NoError(t, f.tc.DB.Create(note).Error)
+	token, err := f.scoped().ShareNote(note.ID)
+	require.NoError(t, err)
+
+	get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), hdr(sharerRaw), nil, nil)
+	assert.Contains(t, get.Body.String(), token, "the sharer lost its token on GET /v1/note")
+	page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + sharerRaw}, nil, nil)
+	assert.Contains(t, page.Body.String(), token, "the sharer lost its token on the note page")
+	post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), hdr(sharerRaw), nil, nil)
+	assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
+	assert.Contains(t, post.Body.String(), token)
+	again, err := f.scoped().ShareNote(note.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, token, again)
+
+	// Another scoped writer in the same subtree is not the sharer.
+	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), hdr(otherRaw), nil, nil)
 	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
-	assert.NotContains(t, get.Body.String(), adminToken, "GET /v1/note handed the scoped user the token")
+	assert.NotContains(t, get.Body.String(), token, "a second scoped writer got the sharer's token")
+	post = doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), hdr(otherRaw), nil, nil)
+	assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
+	_, err = otherCtx.ShareNote(note.ID)
+	assert.True(t, errors.Is(err, application_context.ErrShareTokenWithheld), "ShareNote: %v", err)
+
+	// A share with no recorded sharer (legacy or system) is not disclosed to a
+	// group-limited principal, and still is to an unscoped one.
+	require.NoError(t, f.tc.DB.Model(&models.Note{}).Where("id = ?", note.ID).Update("share_created_by_user_id", nil).Error)
+	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), hdr(sharerRaw), nil, nil)
+	assert.NotContains(t, get.Body.String(), token, "a legacy share's token reached a scoped writer")
+	_, err = f.scoped().ShareNote(note.ID)
+	assert.True(t, errors.Is(err, application_context.ErrShareTokenWithheld), "ShareNote on a legacy share: %v", err)
+	adminGet := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), hdr(f.adminToken(t)), nil, nil)
+	assert.Contains(t, adminGet.Body.String(), token)
+}
+
+// #156: withholding the link does not take the note-app editor away. A scoped
+// writer who can edit an app on an admin-shared note still gets the full app
+// block (draft, preview, grants), not the read-only card; only the share link is
+// missing from the owner view and the page.
+func TestScopedWriterKeepsAppEditorOnAdminSharedNote(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	note := &models.Note{Name: "admin-shared-app-note", OwnerId: &f.root.ID}
+	require.NoError(t, f.tc.DB.Create(note).Error)
+	block := &models.NoteBlock{NoteID: note.ID, Type: "app", Position: "a", Content: []byte(`{"title":"A","html":"<p>x</p>"}`), State: []byte("{}")}
+	require.NoError(t, f.tc.DB.Create(block).Error)
+	token, err := f.admin().ShareNote(note.ID)
+	require.NoError(t, err)
 
 	page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
 	require.Equal(t, http.StatusOK, page.Code, page.Body.String())
-	assert.NotContains(t, page.Body.String(), adminToken, "the note page handed the scoped user the token")
+	body := page.Body.String()
+	assert.Contains(t, body, `data-testid="note-app-block"`, "the scoped writer lost the app editor")
+	assert.NotContains(t, body, `data-testid="note-app-card"`, "the scoped writer got the read-only app card")
+	assert.NotContains(t, body, token, "the note page handed the scoped user the token")
 
-	post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), scopedHeaders, nil, nil)
-	assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
-	assert.NotContains(t, post.Body.String(), adminToken, "POST /v1/note/share handed the scoped user the token")
+	view, e := f.scoped().GetNoteApp(block.ID, false)
+	require.Nil(t, e)
+	assert.True(t, view.Shared, "the app is shared")
+	assert.Empty(t, view.ShareURL, "GET /v1/note/app handed the scoped user the link")
+	app := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", block.ID), map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}, nil, nil)
+	require.Equal(t, http.StatusOK, app.Code, app.Body.String())
+	assert.NotContains(t, app.Body.String(), token)
 
-	_, err = f.scoped().ShareNote(note.ID)
-	assert.True(t, errors.Is(err, application_context.ErrBlockReferenceOutOfScope), "ShareNote on the scoped context: %v", err)
-
-	// Controls: the admin still reads its token, and a scoped user still gets
-	// the token of a shared note whose blocks are all inside its subtree.
-	var stored models.Note
-	require.NoError(t, f.tc.DB.First(&stored, note.ID).Error)
-	if got := f.admin().ShareTokenFor(&stored); assert.NotNil(t, got, "the admin lost its token") {
-		assert.Equal(t, adminToken, *got)
-	}
-
-	clean := &models.Note{Name: "admin-shared-clean", OwnerId: &f.root.ID}
-	require.NoError(t, f.tc.DB.Create(clean).Error)
-	_, err = f.scoped().CreateBlock(&query_models.NoteBlockEditor{NoteID: clean.ID, Type: "gallery", Content: json.RawMessage(fmt.Sprintf(`{"resourceIds":[%d]}`, f.insideRes.ID))})
-	require.NoError(t, err)
-	cleanToken, err := f.admin().ShareNote(clean.ID)
-	require.NoError(t, err)
-	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", clean.ID), scopedHeaders, nil, nil)
-	assert.Contains(t, get.Body.String(), cleanToken, "a scoped writer lost the token of an in-scope share")
-	page = doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", clean.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
-	assert.Contains(t, page.Body.String(), cleanToken, "the note page lost the token of an in-scope share")
-	post = doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", clean.ID), scopedHeaders, nil, nil)
-	assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
-	assert.Contains(t, post.Body.String(), cleanToken)
+	adminView, e := f.admin().GetNoteApp(block.ID, false)
+	require.Nil(t, e)
+	assert.Equal(t, "/s/"+token, adminView.ShareURL, "the unscoped sharer lost its link")
 }
 
 // #156 review: the token reaches a scoped writer through two more doors than
@@ -457,8 +560,8 @@ func TestScopedUserIsNotHandedTokenOfOutOfScopeShare(t *testing.T) {
 // the note as loaded, and [property path="ShareToken"] reads the field by
 // reflection; the resolver's gate answered "may this principal share" (CanWrite)
 // and not the note-specific disclosure rule. A group-limited principal therefore
-// never sees a credential field through a shortcode render at all (the in-scope
-// token still reaches it through ShareTokenFor on the two read surfaces). An
+// never sees a credential field through a shortcode render at all, even for the
+// share it made itself (ShareTokenFor serves that on the two read surfaces). An
 // unscoped writer is the control.
 func TestScopedWriterCannotRenderShareTokenThroughShortcodes(t *testing.T) {
 	f := newScopedRefEnv(t, true)
@@ -482,125 +585,6 @@ func TestScopedWriterCannotRenderShareTokenThroughShortcodes(t *testing.T) {
 
 	unscoped := previewHTML(t, previewDescription(f.tc, "Bearer "+editorRaw, "note", note.ID, tpl))
 	assert.Contains(t, unscoped, "PV156:"+adminToken+":END156", "an unscoped writer lost the token in a render")
-}
-
-// #156 review: a file attached straight to the note (not through a block) is
-// served by the share server too, so it belongs to the scope check.
-func TestScopedUserIsNotHandedTokenOfShareWithOutOfScopeAttachment(t *testing.T) {
-	f := newScopedRefEnv(t, true)
-	note := &models.Note{Name: "admin-shared-attached", OwnerId: &f.root.ID, Resources: []*models.Resource{f.outsideRes}}
-	require.NoError(t, f.tc.DB.Create(note).Error)
-	adminToken, err := f.admin().ShareNote(note.ID)
-	require.NoError(t, err)
-
-	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
-	require.NoError(t, err)
-	headers := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
-
-	get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), headers, nil, nil)
-	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
-	assert.NotContains(t, get.Body.String(), adminToken, "GET /v1/note handed the scoped user the token")
-	post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), headers, nil, nil)
-	assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
-	assert.NotContains(t, post.Body.String(), adminToken)
-	_, err = f.scoped().ShareNote(note.ID)
-	assert.True(t, errors.Is(err, application_context.ErrBlockReferenceOutOfScope), "ShareNote: %v", err)
-
-	// Control: an in-scope attachment passes, and so does the admin.
-	clean := &models.Note{Name: "admin-shared-attached-ok", OwnerId: &f.root.ID, Resources: []*models.Resource{f.insideRes}}
-	require.NoError(t, f.tc.DB.Create(clean).Error)
-	cleanToken, err := f.admin().ShareNote(clean.ID)
-	require.NoError(t, err)
-	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", clean.ID), headers, nil, nil)
-	assert.Contains(t, get.Body.String(), cleanToken)
-	var stored models.Note
-	require.NoError(t, f.tc.DB.First(&stored, note.ID).Error)
-	if got := f.admin().ShareTokenFor(&stored); assert.NotNil(t, got) {
-		assert.Equal(t, adminToken, *got)
-	}
-}
-
-// #156 round 2: a published note-app grant is reach too. The share server runs a
-// query grant as the sharer (scope "everything", or confined to scopeGroupId) and
-// a collection grant reads and writes entries of its group, so an enabled grant
-// aimed outside a scoped writer's subtree lets the writer hold a link that serves
-// what its scope hides. Every disclosure path withholds the token then, the app
-// owner GET included (it returned shareUrl without the check). A grant aimed
-// inside the subtree, and one that is not enabled, are the controls.
-func TestScopedUserIsNotHandedTokenOfShareWithOutOfScopeAppGrant(t *testing.T) {
-	f := newScopedRefEnv(t, true)
-	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
-	require.NoError(t, err)
-	headers := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
-
-	query := func(scope string) string {
-		return `{"mrql":"type = note","params":[],"fields":["id"],` + scope + `,"limit":10}`
-	}
-	collection := func(group uint) string {
-		return fmt.Sprintf(`{"groupId":%d,"titleField":"t","permissions":["create"],"listScope":"own","editScope":"own","fields":[{"name":"t","type":"text"}],"maxEntries":5}`, group)
-	}
-	cases := []struct {
-		name, kind, config, state string
-		withheld                  bool
-	}{
-		{"query outside group", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantEnabled, true},
-		{"query everything", "query", query(`"scope":"everything"`), models.NoteAppGrantEnabled, true},
-		{"collection outside group", "collection", collection(f.outside.ID), models.NoteAppGrantEnabled, true},
-		{"unreadable grant config", "query", `{"mrql":`, models.NoteAppGrantEnabled, true},
-		{"query inside group", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.root.ID)), models.NoteAppGrantEnabled, false},
-		{"collection inside group", "collection", collection(f.root.ID), models.NoteAppGrantEnabled, false},
-		{"outside grant still pending", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantPending, false},
-		{"outside grant disabled", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantDisabled, false},
-	}
-	for i, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			note := &models.Note{Name: fmt.Sprintf("admin-shared-app-%d", i), OwnerId: &f.root.ID}
-			require.NoError(t, f.tc.DB.Create(note).Error)
-			block := &models.NoteBlock{NoteID: note.ID, Type: "app", Position: "a", Content: []byte(`{"title":"A","html":"<p>x</p>"}`), State: []byte("{}")}
-			require.NoError(t, f.tc.DB.Create(block).Error)
-			require.NoError(t, f.tc.DB.Create(&models.NoteAppGrant{BlockID: block.ID, Name: "g", Kind: tc.kind, Label: "g", Config: []byte(tc.config), State: tc.state, Version: 1}).Error)
-			token, err := f.admin().ShareNote(note.ID)
-			require.NoError(t, err)
-
-			get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), headers, nil, nil)
-			require.Equal(t, http.StatusOK, get.Code, get.Body.String())
-			// The owner GET cannot read a grant whose config is garbage (503, no
-			// link in the answer); every other case answers.
-			unreadable := tc.name == "unreadable grant config"
-			app := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", block.ID), headers, nil, nil)
-			if unreadable {
-				require.Equal(t, http.StatusServiceUnavailable, app.Code, app.Body.String())
-			} else {
-				require.Equal(t, http.StatusOK, app.Code, app.Body.String())
-			}
-			post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), headers, nil, nil)
-			page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
-			require.Equal(t, http.StatusOK, page.Code)
-			_, shareErr := f.scoped().ShareNote(note.ID)
-
-			if tc.withheld {
-				assert.NotContains(t, get.Body.String(), token, "GET /v1/note")
-				assert.NotContains(t, app.Body.String(), token, "GET /v1/note/app")
-				assert.NotContains(t, post.Body.String(), token, "POST /v1/note/share")
-				assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
-				assert.NotContains(t, page.Body.String(), token, "the note page")
-				assert.True(t, errors.Is(shareErr, application_context.ErrBlockReferenceOutOfScope), "ShareNote: %v", shareErr)
-			} else {
-				assert.Contains(t, get.Body.String(), token, "GET /v1/note")
-				assert.Contains(t, app.Body.String(), token, "GET /v1/note/app")
-				assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
-				assert.NoError(t, shareErr)
-			}
-			// The admin always keeps its link.
-			if unreadable {
-				return
-			}
-			adminApp := f.admin()
-			view, e := adminApp.GetNoteApp(block.ID, false)
-			require.Nil(t, e)
-			assert.Equal(t, "/s/"+token, view.ShareURL, "the unscoped sharer lost its link")
-		})
-	}
 }
 
 // #156 round 2: the /admin/shares dashboard lists every token unscoped, so it is

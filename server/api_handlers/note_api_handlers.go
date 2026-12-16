@@ -68,8 +68,8 @@ func GetNoteHandler(ctx contracts.NoteReader) func(writer http.ResponseWriter, r
 		}
 		// The share token never serializes from models.Note (#107). This is its
 		// one read disclosure, to principals that may share the note anyway: the
-		// capability POST /v1/note/share demands, and for a group-limited one the
-		// scope check ShareNote applies (#156). The embedded field shadowing
+		// capability POST /v1/note/share demands, and a group-limited one gets an
+		// existing token only as its recorded sharer (ShareTokenFor, #156). The embedded field shadowing
 		// relies on models.Note having no MarshalJSON of its own.
 		if auth.PrincipalFromContext(request.Context()).CanWrite() {
 			_ = json.NewEncoder(writer).Encode(struct {

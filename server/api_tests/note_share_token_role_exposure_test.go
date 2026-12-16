@@ -231,10 +231,12 @@ func TestNoteShareToken_HiddenFromGuests(t *testing.T) {
 func TestNoteShareToken_DisclosedToWriters(t *testing.T) {
 	tc := setupAuthEnv(t)
 	f := buildShareTokenFixture(t, tc)
+	// A group-limited user is a writer too, but #156 discloses an existing
+	// token to it only as the recorded sharer; this fixture's note was shared by
+	// someone else (see TestScopedWriterIsNotHandedTokenOfAnotherAccountsShare).
 	writers := map[string]string{
-		"scoped user": scopedRoleBearer(t, tc, models.RoleUser, f.group.ID, "st107_user"),
-		"editor":      roleBearer(t, tc, models.RoleEditor),
-		"admin":       roleBearer(t, tc, models.RoleAdmin),
+		"editor": roleBearer(t, tc, models.RoleEditor),
+		"admin":  roleBearer(t, tc, models.RoleAdmin),
 	}
 	id := func(u uint) string { return fmt.Sprint(u) }
 	for who, bearer := range writers {
