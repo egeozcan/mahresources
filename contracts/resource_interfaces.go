@@ -123,7 +123,16 @@ type ResourceMetaReader interface {
 // ResourceThumbnailLoader handles thumbnail retrieval for resources
 type ResourceThumbnailLoader interface {
 	ResourceReader
+	// GetResourceByID loads the resource row without associations: the preview
+	// handler needs only its hash, and GetResource's preloads would read every
+	// preview blob on each request, a 304 revalidation included.
+	GetResourceByID(id uint) (*models.Resource, error)
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
+	// RasterPreviewMatchesRequest reports, from a metadata-only read (no data
+	// column, no generation lock, no generation), whether the preview row
+	// belongs to the resource, is a raster image, and is stored at the size the
+	// request names.
+	RasterPreviewMatchesRequest(resourceId, previewId, width, height uint, ctx context.Context) (bool, error)
 }
 
 // ResourceThumbnailWriter handles custom-thumbnail uploads and reset.

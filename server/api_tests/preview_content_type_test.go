@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -302,5 +303,153 @@ func TestPreviewColdRequestETagRevalidates(t *testing.T) {
 	rr := previewGet(tc, url, etag)
 	if rr.Code != http.StatusOK || rr.Header().Get("Etag") == etag {
 		t.Errorf("after replacement: %d ETag %q, want 200 with a new ETag", rr.Code, rr.Header().Get("Etag"))
+	}
+}
+
+// previewSQLRecorder records every statement that touches the previews table.
+// The cheap revalidation path may read only id and content_type of one row; a
+// "SELECT *" (or any read naming the data column) means the BLOB was loaded.
+func previewSQLRecorder(t *testing.T, tc *TestContext) *[]string {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	name := "test:preview_sql_" + t.Name()
+	err := tc.DB.Callback().Query().After("gorm:query").Register(name, func(db *gorm.DB) {
+		sql := db.Statement.SQL.String()
+		// Every statement on previews is recorded, the resource lookup's
+		// included: the handler loads the resource without associations, so a
+		// preload of the previews (and their blobs) would show up here.
+		if strings.Contains(sql, "previews") {
+			mu.Lock()
+			seen = append(seen, sql)
+			mu.Unlock()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
+	return &seen
+}
+
+func loadsPreviewBlob(sqls []string) bool {
+	for _, s := range sqls {
+		if strings.Contains(s, "*") || strings.Contains(s, "data") {
+			return true
+		}
+	}
+	return false
+}
+
+// Revalidating with the ETag the server handed out is answered from a
+// metadata-only lookup of that row: no preview BLOB is read and the full
+// loader (generation lock, blob read, generation) does not run.
+func TestPreviewRevalidationSkipsBlobLoad(t *testing.T) {
+	tc := SetupTestEnv(t)
+	res := &models.Resource{Name: "pvcheap", Hash: "pvcheaphash", ContentType: "application/x-foo"}
+	if err := tc.DB.Create(res).Error; err != nil {
+		t.Fatal(err)
+	}
+	row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	if err := tc.DB.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+	cur := `"v2-pvcheaphash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+
+	seen := previewSQLRecorder(t, tc)
+	rr := previewGet(tc, url, `"zzz", W/`+cur)
+	if rr.Code != http.StatusNotModified {
+		t.Fatalf("revalidation: %d, want 304", rr.Code)
+	}
+	if got := rr.Header().Get("Etag"); got != cur {
+		t.Errorf("304 ETag %q, want %q", got, cur)
+	}
+	if got := rr.Header().Get("Cache-Control"); got != "max-age=2592000" {
+		t.Errorf("304 Cache-Control %q, want max-age=2592000", got)
+	}
+	if len(*seen) == 0 {
+		t.Errorf("no previews lookup recorded; the recorder is not seeing queries")
+	}
+	if loadsPreviewBlob(*seen) {
+		t.Errorf("revalidation loaded the preview blob: %q", *seen)
+	}
+
+	// A non-matching tag takes the full path, which does read the row.
+	*seen = nil
+	if rr := previewGet(tc, url, `"nope"`); rr.Code != http.StatusOK {
+		t.Fatalf("no-match request: %d, want 200", rr.Code)
+	}
+	if !loadsPreviewBlob(*seen) {
+		t.Errorf("full path no longer reads the row; the recorder proves nothing")
+	}
+}
+
+// The shortcut trusts only a tag naming an existing raster row of this
+// resource. A non-raster row id falls through to the placeholder, a deleted
+// row id falls through to a 200 with a new ETag, and a tag with another hash,
+// size, or resource's row id never short-circuits.
+func TestPreviewRevalidationShortcutFallsThrough(t *testing.T) {
+	tc := SetupTestEnv(t)
+	res := &models.Resource{Name: "pvfall", Hash: "pvfallhash", ContentType: "application/x-foo"}
+	other := &models.Resource{Name: "pvfallother", Hash: "pvfallhash", ContentType: "application/x-foo"}
+	for _, r := range []*models.Resource{res, other} {
+		if err := tc.DB.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	good := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	if err := tc.DB.Create(good).Error; err != nil {
+		t.Fatal(err)
+	}
+	bad := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "text/html", Data: []byte("<script>1</script>")}
+	if err := tc.DB.Create(bad).Error; err != nil {
+		t.Fatal(err)
+	}
+	foreign := &models.Preview{ResourceId: &other.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	if err := tc.DB.Create(foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+	tag := func(hash string, w, h int, id uint) string {
+		return `"v2-` + hash + `-` + strconv.Itoa(w) + `-` + strconv.Itoa(h) + `-` + strconv.Itoa(int(id)) + `"`
+	}
+
+	// Non-raster row id: never a 304, never served.
+	rr := previewGet(tc, url, tag("pvfallhash", 100, 100, bad.ID))
+	if rr.Code == http.StatusNotModified {
+		t.Errorf("non-raster row id earned 304")
+	}
+
+	// Another resource's row id, another hash, another size: no shortcut.
+	for name, inm := range map[string]string{
+		"foreign row":   tag("pvfallhash", 100, 100, foreign.ID),
+		"other hash":    tag("otherhash", 100, 100, good.ID),
+		"other size":    tag("pvfallhash", 50, 50, good.ID),
+		"non-numeric":   `"v2-pvfallhash-100-100-abc"`,
+		"negative id":   `"v2-pvfallhash-100-100--1"`,
+		"overflow id":   `"v2-pvfallhash-100-100-99999999999999999999999"`,
+		"trailing junk": `"v2-pvfallhash-100-100-` + strconv.Itoa(int(good.ID)) + `x"`,
+	} {
+		if rr := previewGet(tc, url, inm); rr.Code == http.StatusNotModified {
+			t.Errorf("%s: %s earned 304", name, inm)
+		}
+	}
+
+	// Deleted row id: the full path serves a fresh 200 with a new ETag.
+	stale := tag("pvfallhash", 100, 100, good.ID)
+	if err := tc.DB.Delete(good).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.DB.Delete(bad).Error; err != nil {
+		t.Fatal(err)
+	}
+	repl := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	if err := tc.DB.Create(repl).Error; err != nil {
+		t.Fatal(err)
+	}
+	rr = previewGet(tc, url, stale)
+	if rr.Code != http.StatusOK || rr.Header().Get("Etag") == stale || rr.Header().Get("Etag") != tag("pvfallhash", 100, 100, repl.ID) {
+		t.Errorf("deleted row id: %d ETag %q, want 200 with %q", rr.Code, rr.Header().Get("Etag"), tag("pvfallhash", 100, 100, repl.ID))
 	}
 }
