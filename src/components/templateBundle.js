@@ -339,8 +339,9 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // setSectionConfig updates the sectionConfigForm Alpine component's reactive
     // config so its checkboxes and the hidden SectionConfig input update. Shapes
     // differ per carrier, so this is only called for same-carrier fills. The
-    // value is sanitized (no "__proto__" members, issue #154) and a built-in
-    // section keeps its current value when the incoming one is not an object.
+    // value is sanitized (no "__proto__" members, issue #154), each supplied
+    // top-level value replaces the current one (master's shallow assign), and a
+    // built-in section keeps its current value when the incoming one is not an object.
     // The form turns dirty only when the config actually changed, so a no-op
     // fill never rewrites a stored layout.
     setSectionConfig(jsonStr) {
@@ -356,7 +357,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (!parsed || typeof parsed !== 'object') return;
       const data = window.Alpine.$data(el);
       if (data && data.config) {
-        if (mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type))) data.dirty = true;
+        if (mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type), true)) data.dirty = true;
       }
     },
 

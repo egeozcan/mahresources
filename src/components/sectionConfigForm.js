@@ -30,13 +30,18 @@ export function sectionConfigDefaults(type) {
 // when the incoming one is not a plain object (null or a scalar would break the
 // editor's bindings, and the server resolves null to the default). "__proto__"
 // members are stripped first (issue #154). Returns true when config changed.
-export function mergeSectionConfig(config, parsed, defaults) {
+//
+// With replace=true (a template bundle being applied) each supplied top-level
+// value replaces the current one wholesale, like master's Object.assign, so the
+// members the bundle omits fall back to the server's defaults instead of keeping
+// the destination's values. The non-object guard for built-in sections is the same.
+export function mergeSectionConfig(config, parsed, defaults, replace = false) {
     if (!isPlainObject(parsed)) return false;
     stripUnsafeKeys(parsed);
     const before = snapshot(config);
     for (const [k, v] of Object.entries(parsed)) {
         const cur = Object.hasOwn(config, k) ? config[k] : undefined;
-        if (isPlainObject(cur) && isPlainObject(v)) {
+        if (!replace && isPlainObject(cur) && isPlainObject(v)) {
             Object.assign(cur, v);
         } else if (defaults && Object.hasOwn(defaults, k) && isPlainObject(defaults[k]) && !isPlainObject(v)) {
             if (!isPlainObject(cur)) config[k] = JSON.parse(JSON.stringify(defaults[k]));
@@ -89,10 +94,10 @@ export function sectionConfigForm(initialJson, type) {
         unsendable() {
             if (!this.dirty) return '';
             if (stringifyConfig(this.config) === '') {
-                return 'The section layout is too deeply nested to be saved. Remove the nested extension values or reset the layout, then save again.';
+                return 'The section layout is too deeply nested to be saved. Use Discard layout changes to save your other edits, or replace the stored layout through the API or CLI before editing it.';
             }
             if (exceedsDepth(this.config, MAX_CONFIG_DEPTH)) {
-                return 'The section layout contains data nested too deeply to be saved (more than ' + MAX_CONFIG_DEPTH + ' levels). Remove the nested extension values, then save again.';
+                return 'The section layout contains data nested too deeply to be saved (more than ' + MAX_CONFIG_DEPTH + ' levels). Use Discard layout changes to save your other edits, or replace the stored layout through the API or CLI before editing it.';
             }
             return '';
         },
@@ -104,9 +109,17 @@ export function sectionConfigForm(initialJson, type) {
         // (rebuilt from the stored JSON, so it works even when the edited config
         // cannot be cloned or stringified) and goes clean again: the hidden input
         // submits nothing and the stored column is kept. Touches no other field.
-        discardLayoutChanges() {
+        // The button hides itself with the dirty flag, so focus moves to the
+        // first enabled checkbox of the form once Alpine has rendered that.
+        discardLayoutChanges(root) {
             this.config = buildInitialConfig(initialJson, defaults);
             this.dirty = false;
+            const fieldset = root || (this.$el && this.$el.closest ? this.$el.closest('fieldset') : null);
+            const focus = () => {
+                const target = fieldset && fieldset.querySelector('input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled)');
+                if (target && target.focus) target.focus();
+            };
+            if (typeof this.$nextTick === 'function') this.$nextTick(focus); else focus();
         },
         // blockSubmit cancels the submit of the form that holds this fieldset
         // while the edited layout cannot be serialized.

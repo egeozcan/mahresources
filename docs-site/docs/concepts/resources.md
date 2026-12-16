@@ -200,6 +200,7 @@ Range fields use `{"min": N}`, `{"max": N}`, or `{"min": N, "max": N}`. At least
 ### Matching Behavior
 
 - The `contentTypes` field must match exactly (no wildcards)
+- Rules compare against the content type as sniffed from the file bytes, before sanitizing, as an exact, case-sensitive string. The stored `content_type` that the API reports is that string after sanitizing: the base type is kept, and at most one `charset=<token>` parameter survives. When the sniffed string carries anything else after the first semicolon (an HTML `<meta charset>` or XML encoding declaration copied verbatim, a second parameter, a non-token character), the stored value is only the base type, but the rule still compares against the full sniffed string. Copying a reported `content_type` into `contentTypes` therefore matches only when nothing was dropped. A rule written for the base type alone (for example `text/html`) does not match a sniffed `text/html; charset=utf-8`; list the full string, charset included, to match it.
 - Dimension-based fields (width, height, aspectRatio, pixelCount, bytesPerPixel) are skipped when dimensions are unavailable (e.g., non-image files), rather than failing the match
 - If multiple categories match, the winner is selected by: highest priority, then most fields evaluated (specificity), then lowest category ID
 - If no rules match, the system default category is used

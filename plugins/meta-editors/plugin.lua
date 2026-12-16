@@ -54,6 +54,37 @@ local function json_value(val)
     return "null"
 end
 
+--- Longest numeric attribute text considered at all. The longest legal value is
+--- a 54-digit binary literal with sign and separators, well under this.
+local NUM_ATTR_MAX_LEN = 64
+
+--- Whether a byte is whitespace in Lua's %s class.
+local function is_space_byte(b)
+    return b == 32 or (b >= 9 and b <= 13)
+end
+
+--- Trim whitespace in linear time. A backtracking pattern such as
+--- "^%s*(.-)%s*$" is quadratic on a long run of spaces, and a pattern runs
+--- inside a native function the Lua deadline cannot interrupt.
+local function trim_linear(str)
+    local first = str:find("%S")
+    if not first then return "" end
+    local last = #str
+    while last > first and is_space_byte(str:byte(last)) do last = last - 1 end
+    return str:sub(first, last)
+end
+
+--- A run of digits (already known to hold only digits of the radix and '_')
+--- with JavaScript numeric separators: each '_' sits between two digits, so the
+--- run neither starts nor ends with one and has no doubled one. Returns the
+--- digits with the separators removed, or nil when the run is malformed.
+local function strip_separators(run)
+    if run == "" or run:sub(1, 1) == "_" or run:sub(-1) == "_" or run:find("__", 1, true) then
+        return nil
+    end
+    return (run:gsub("_", ""))
+end
+
 --- A numeric shortcode attribute as a finite number, or the default when it is
 --- not one. The result goes into Alpine expressions as JavaScript source, so the
 --- attribute text itself never may: html_escape cannot help where no quote has
@@ -64,17 +95,26 @@ end
 --- number is emitted, never the source text. Binary and octal integer literals
 --- (0b/0B with [01]+, 0o/0O with [0-7]+, same optional sign) are numbers too,
 --- as in JavaScript. A legacy octal such as "012" is not: it stays decimal 12.
---- Numeric separators ("1_0") are not accepted. Every radix form is exact up to
---- 2^53 after leading zeroes are stripped, checked on the digit text. "inf", "nan" and anything else
---- take the default. The mantissa is normalised to carry a '.', because GopherLua's
+--- Numeric separators follow the JavaScript rules: one '_' between two digits
+--- of the literal's radix, in the integer part, the fraction or the exponent
+--- digits, and after the 0x/0b/0o prefix only between digits ("1_000" is 1000,
+--- "0x1_0" is 16, "1e1_0" is 1e10). A separator that is leading, trailing,
+--- doubled, next to '.', 'e', a sign or a prefix, or in a leading-zero decimal
+--- ("0_1", "01_0"), takes the default. Separators are removed before conversion.
+--- Every radix form is exact up to 2^53 after leading zeroes are stripped,
+--- checked on the digit text. "inf", "nan" and anything else take the default.
+--- Text longer than NUM_ATTR_MAX_LEN bytes takes the default before any pattern
+--- runs. The mantissa is normalised to carry a '.', because GopherLua's
 --- tonumber rejects "1e-2" but accepts "1.0e-2".
 local function num_attr(str, default)
-    if type(str) ~= "string" then return default end
-    local s = str:match("^%s*(.-)%s*$")
+    if type(str) ~= "string" or #str > NUM_ATTR_MAX_LEN then return default end
+    local s = trim_linear(str)
     local sign, rest = s:match("^([+-]?)(.+)$")
     if not rest then return default end
-    local hex = rest:match("^0[xX](%x+)$")
+    local hex = rest:match("^0[xX]([%x_]+)$")
     if hex then
+        hex = strip_separators(hex)
+        if not hex then return default end
         hex = hex:gsub("^0+", "") -- leading zeroes carry no magnitude
         -- Exact integers reach 2^53 (0x20000000000000, 14 digits). Longer
         -- strings are rejected before conversion so tonumber never sees a
@@ -88,12 +128,14 @@ local function num_attr(str, default)
         return h
     end
     local radix_forms = {
-        {"^0[bB]([01]+)$", 2, 54, "100000000000000000000000000000000000000000000000000000"},
-        {"^0[oO]([0-7]+)$", 8, 18, "400000000000000000"},
+        {"^0[bB]([01_]+)$", 2, 54, "100000000000000000000000000000000000000000000000000000"},
+        {"^0[oO]([0-7_]+)$", 8, 18, "400000000000000000"},
     }
     for _, f in ipairs(radix_forms) do
         local digits = rest:match(f[1])
         if digits then
+            digits = strip_separators(digits)
+            if not digits then return default end
             digits = digits:gsub("^0+", "")
             if #digits > f[3] then return default end
             if #digits == f[3] and digits > f[4] then return default end
@@ -103,12 +145,28 @@ local function num_attr(str, default)
             return r
         end
     end
-    local mant, exp = rest:match("^([%d%.]+)[eE]([+-]?%d+)$")
-    if not mant then mant = rest:match("^([%d%.]+)$") end
+    local mant, exp = rest:match("^([%d_%.]+)[eE]([+-]?[%d_]+)$")
+    if not mant then mant = rest:match("^([%d_%.]+)$") end
     if not mant then return default end
-    if not (mant:match("^%d+%.?%d*$") or mant:match("^%.%d+$")) then return default end
-    if not mant:find(".", 1, true) then mant = mant .. ".0"
-    elseif mant:sub(-1) == "." then mant = mant .. "0" end
+    local ip, dot, fp = mant:match("^([%d_]*)(%.?)([%d_]*)$")
+    if not ip or (ip == "" and fp == "") then return default end
+    if ip ~= "" then
+        -- "0_1" and "01_0" are legacy-octal-like and invalid in JavaScript.
+        if ip:find("_", 1, true) and #ip > 1 and ip:sub(1, 1) == "0" then return default end
+        ip = strip_separators(ip)
+        if not ip then return default end
+    end
+    if fp ~= "" then
+        fp = strip_separators(fp)
+        if not fp then return default end
+    end
+    mant = (ip == "" and "0" or ip) .. "." .. (fp == "" and "0" or fp)
+    if exp then
+        local esign, edigits = exp:match("^([+-]?)(.+)$")
+        edigits = strip_separators(edigits)
+        if not edigits then return default end
+        exp = esign .. edigits
+    end
     local n = tonumber(exp and (mant .. "e" .. exp) or mant)
     if n == nil or n ~= n or n == math.huge or n == -math.huge then return default end
     if sign == "-" then n = -n end

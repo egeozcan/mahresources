@@ -42,10 +42,11 @@ describe('templateBundle.setSectionConfig', () => {
     expect((config.relations as Record<string, unknown>).state).toBe('off');
   });
 
-  it('an object for a built-in section is assigned key by key over the current one', () => {
-    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true, ownGroups: false } };
-    applyTo(config, '{"ownEntities":{"state":"open"}}');
-    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: false });
+  it('an object for a built-in section replaces the current one, omitted members are dropped', () => {
+    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: false, ownGroups: false }, future: { keep: 1, drop: 2 } };
+    applyTo(config, '{"ownEntities":{"state":"open"},"future":{"keep":3}}');
+    expect(config.ownEntities).toEqual({ state: 'open' });
+    expect(config.future).toEqual({ keep: 3 });
   });
 
   it('keeps ordinary constructor/prototype keys and leaves absent keys alone', () => {

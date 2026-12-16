@@ -191,6 +191,27 @@ describe('mergeSectionConfig and form init (master merge semantics)', () => {
     expect(f.serializeError()).toBe('');
     expect(f.serialized()).toBe('');
   });
+
+  it('discardLayoutChanges focuses the first enabled checkbox after the next tick', () => {
+    const f: any = sectionConfigForm('{}', 'group');
+    const focus = vi.fn();
+    const querySelector = vi.fn(() => ({ focus }));
+    let tick: (() => void) | null = null;
+    f.$nextTick = (fn: () => void) => { tick = fn; };
+    f.discardLayoutChanges({ querySelector });
+    expect(focus).not.toHaveBeenCalled();
+    tick!();
+    expect(querySelector).toHaveBeenCalledWith(expect.stringContaining('checkbox'));
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('mergeSectionConfig with replace=true replaces supplied top-level values', () => {
+    const defaults = sectionConfigDefaults('group');
+    const config: any = sectionConfigDefaults('group');
+    config.ownEntities.ownNotes = false;
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), defaults, true);
+    expect(config.ownEntities).toEqual({ state: 'open' });
+  });
 });
 
 describe('__proto__ in stored layouts (issue #154)', () => {

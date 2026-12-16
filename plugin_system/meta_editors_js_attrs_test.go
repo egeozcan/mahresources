@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"mahresources/shortcodes"
 
@@ -178,6 +179,36 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 		{"1e-7", 1e-7},
 		{"0.5", 0.5},
 		{" 3 ", 3},
+		// numeric separators, JavaScript rules
+		{"1_000", 1000},
+		{"0x1_0", 16},
+		{"0X1_f", 31},
+		{"1_0.5", 10.5},
+		{"1.5_5", 1.55},
+		{"1e1_0", 1e10},
+		{"1e+1_0", 1e10},
+		{"1_0e-1_0", 10e-10},
+		{"-1_0", -10},
+		{"0b1_0_1", 5},
+		{"0x1_0000_0000", 4294967296},
+		{"_1", 1},
+		{"1_", 1},
+		{"1__0", 1},
+		{"1_.0", 1},
+		{"1._0", 1},
+		{"1.0_", 1},
+		{"0x_1", 1},
+		{"0x1_", 1},
+		{"0b_1", 1},
+		{"0o_1", 1},
+		{"1_e2", 1},
+		{"1e_2", 1},
+		{"1e2_", 1},
+		{"1e+_2", 1},
+		{"0_1", 1},
+		{"01_0", 1},
+		{"-_1", 1},
+		{"_", 1},
 		// not numbers, or not finite: the default
 		{"1e999", 1},
 		{"-1e999", 1},
@@ -212,11 +243,11 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 		{"0b", 1},
 		{"0b2", 1},
 		{"0b1.1", 1},
-		{"0b1_0", 1},
+		{"0b1_0", 2},
 		{"0o", 1},
 		{"0o8", 1},
 		{"0o1.1", 1},
-		{"0o1_0", 1},
+		{"0o1_0", 8},
 		{"012", 12}, // legacy octal is not recognised: decimal
 		{"-0x2", -2},
 		{"+0x2", 2},
@@ -255,6 +286,33 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 			} else {
 				assert.InDelta(t, c.want, got, math.Abs(c.want)*1e-9)
 			}
+		})
+	}
+}
+
+// A long malformed bound is rejected by length before any pattern runs, and the
+// trim is linear: the plugin runs under the shared VM lock, in a native pattern
+// call the Lua deadline cannot interrupt (issue #169 review).
+func TestMetaEditorsOversizedNumericAttrsTakeTheDefaultQuickly(t *testing.T) {
+	pm := enableAllBundledPlugins(t)
+	stepRe := regexp.MustCompile(`step: ([^,}\s]+)`)
+	cases := map[string]string{
+		"spaces then x":  strings.Repeat(" ", 100000) + "x",
+		"spaces only":    strings.Repeat(" ", 100000),
+		"long digits":    strings.Repeat("1", 100000),
+		"padded number":  strings.Repeat(" ", 100) + "5" + strings.Repeat(" ", 100),
+		"separators":     strings.Repeat("1_", 50000),
+		"interior space": "1" + strings.Repeat(" ", 100000) + "1",
+	}
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			exprs := strings.Join(metaEditorsAlpine(t, pm,
+				`[plugin:meta-editors:stepper path="p" step="`+v+`"]`), "\n")
+			assert.Less(t, time.Since(start), 2*time.Second)
+			m := stepRe.FindStringSubmatch(exprs)
+			require.NotNil(t, m, "no step in: %s", exprs)
+			assert.Equal(t, "1", m[1], "oversized or malformed step takes the default")
 		})
 	}
 }
