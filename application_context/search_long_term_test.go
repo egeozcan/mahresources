@@ -20,7 +20,7 @@ func TestGlobalSearchTakesAPastedBlockOfText(t *testing.T) {
 		}
 	}
 	term := strings.Repeat("lorem ipsum dolor ", 4000) // 72,000 bytes
-	for _, mode := range []string{"", "~"} { // plain, and the fuzzy LIKE fallback
+	for _, mode := range []string{"", "~"} {           // plain, and the fuzzy LIKE fallback
 		q := &query_models.GlobalSearchQuery{Query: mode + term, Limit: 10, Types: []string{"resource", "note", "group", "tag"}}
 		if _, err := ctx.GlobalSearch(q); err != nil {
 			t.Fatalf("global search over a %d-byte term (mode %q): %v", len(term), mode, err)
