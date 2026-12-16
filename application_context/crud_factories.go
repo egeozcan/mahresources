@@ -20,6 +20,8 @@ import (
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
+
+	"gorm.io/gorm"
 )
 
 // TagCRUD returns generic CRUD components for tags.
@@ -27,10 +29,18 @@ func (ctx *MahresourcesContext) TagCRUD() (
 	*CRUDReader[models.Tag, *query_models.TagQuery],
 	*CRUDWriter[models.Tag, *query_models.TagCreator],
 ) {
+	// The visibility is read once, so a reader is only as scoped as the context
+	// it is built from: routes serving a principal build it per request from the
+	// request's scoped context.
+	vis := ctx.listVisibility()
 	reader := NewCRUDReader[models.Tag, *query_models.TagQuery](ctx.db, CRUDReaderConfig[*query_models.TagQuery]{
-		ScopeFn:       ScopeWithIgnoreSort(database_scopes.TagQuery),
-		ScopeFnNoSort: ScopeWithIgnoreSortForCount(database_scopes.TagQuery),
-		PreloadAssoc:  true,
+		ScopeFn: func(q *query_models.TagQuery) func(db *gorm.DB) *gorm.DB {
+			return database_scopes.TagQuery(q, false, vis)
+		},
+		ScopeFnNoSort: func(q *query_models.TagQuery) func(db *gorm.DB) *gorm.DB {
+			return database_scopes.TagQuery(q, true, vis)
+		},
+		PreloadAssoc: true,
 	})
 
 	writer := NewCRUDWriter[models.Tag, *query_models.TagCreator](

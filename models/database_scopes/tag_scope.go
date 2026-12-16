@@ -15,7 +15,12 @@ var validMostUsedEntities = map[string]bool{
 	"group":    true,
 }
 
-func TagQuery(query *query_models.TagQuery, ignoreSort bool) func(db *gorm.DB) *gorm.DB {
+// TagQuery filters and sorts tags. The most_used_<entity> orderings count
+// junction rows; the count is raw SQL the scope callback never sees, so vis
+// confines it to the rows the caller can see (resources and notes owned inside
+// the subtree, groups inside it). A deny-all caller can see none, so the usage
+// ordering is skipped rather than ordering by an all-zero count.
+func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		likeOperator := GetLikeOperator(db)
 		dbQuery := db
@@ -42,8 +47,17 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool) func(db *gorm.DB) *
 					if len(parts) > 1 && parts[1] == "asc" {
 						direction = "asc"
 					}
+					if vis.Confined && vis.RootID == 0 {
+						continue
+					}
 					tableName := fmt.Sprintf("%v_tags", entityName)
-					dbQuery = dbQuery.Order(fmt.Sprintf("(SELECT count(*) FROM %v jt WHERE jt.tag_id = tags.id) %s", tableName, direction))
+					var visible string
+					if entityName == "group" {
+						visible = vis.groupVisible("jt.group_id")
+					} else {
+						visible = vis.ownedRowVisible("jt."+entityName+"_id", entityName+"s")
+					}
+					dbQuery = dbQuery.Order(fmt.Sprintf("(SELECT count(*) FROM %v jt WHERE %s) %s", tableName, and("jt.tag_id = tags.id", visible), direction))
 					continue
 				}
 

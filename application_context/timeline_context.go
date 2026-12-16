@@ -281,7 +281,7 @@ func (ctx *MahresourcesContext) GetTagTimelineCounts(
 
 	for i, b := range boundaries {
 		var createdCount int64
-		err := ctx.db.Scopes(database_scopes.TagQuery(query, true)).
+		err := ctx.db.Scopes(database_scopes.TagQuery(query, true, ctx.listVisibility())).
 			Model(&models.Tag{}).
 			Scopes(database_scopes.InstantRange("created_at", b.Start, b.End)).
 			Count(&createdCount).Error
@@ -291,7 +291,7 @@ func (ctx *MahresourcesContext) GetTagTimelineCounts(
 		buckets[i].Created = createdCount
 
 		var updatedCount int64
-		err = ctx.db.Scopes(database_scopes.TagQuery(query, true)).
+		err = ctx.db.Scopes(database_scopes.TagQuery(query, true, ctx.listVisibility())).
 			Model(&models.Tag{}).
 			Scopes(database_scopes.InstantRange("updated_at", b.Start, b.End)).
 			Scopes(database_scopes.InstantAfter("updated_at", "created_at")).

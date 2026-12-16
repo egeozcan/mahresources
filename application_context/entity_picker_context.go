@@ -112,7 +112,7 @@ func (ctx *MahresourcesContext) pickerFilteredDB(entity, filter string) (*gorm.D
 	case *query_models.ResourceCategoryQuery:
 		db, table = ctx.db.Model(&models.ResourceCategory{}).Scopes(database_scopes.ResourceCategoryQuery(q)), "resource_categories"
 	case *query_models.TagQuery:
-		db, table = ctx.db.Model(&models.Tag{}).Scopes(database_scopes.TagQuery(q, true)), "tags"
+		db, table = ctx.db.Model(&models.Tag{}).Scopes(database_scopes.TagQuery(q, true, ctx.listVisibility())), "tags"
 	case *query_models.QueryQuery:
 		db, table = ctx.db.Model(&models.Query{}).Scopes(database_scopes.QueryQuery(q, true)), "queries"
 	case *query_models.RelationshipTypeQuery:

@@ -908,11 +908,17 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// Tag routes using factory
 	tagReader, tagWriter := appContext.TagCRUD()
 	tagFactory := api_handlers.NewCRUDHandlerFactory("tag", "tags", tagReader, tagWriter)
-	router.Methods(http.MethodGet).Path("/v1/tags").HandlerFunc(tagFactory.ListHandler())
+	// Tags are global labels, but the most_used_<entity> ordering counts rows, so
+	// both reads run on the request's principal-bound context and a group-limited
+	// caller's order counts only what it can see. The list reader is rebuilt per
+	// request because it captures the visibility when built.
+	router.Methods(http.MethodGet).Path("/v1/tags").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scopedReader, scopedWriter := scopedCtx(appContext, r).TagCRUD()
+		api_handlers.NewCRUDHandlerFactory("tag", "tags", scopedReader, scopedWriter).ListHandler()(w, r)
+	})
 	// Lean typeahead path: same TagQuery scope as /v1/tags but skips the pagination
-	// COUNT (a second full-table scan per keystroke). Tags are global labels, so this
-	// is intentionally unscoped, like the rest of the tag routes.
-	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(api_handlers.GetTagsHandler(appContext))
+	// COUNT (a second full-table scan per keystroke).
+	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(scopedAPI(appContext, api_handlers.GetTagsHandler))
 	router.Methods(http.MethodPost).Path("/v1/tag").HandlerFunc(api_handlers.CreateTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(api_handlers.GetRemoveTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Tag](basicTagWriter, "tag"))
