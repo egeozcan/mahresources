@@ -165,7 +165,8 @@ func statusCodeForError(err error, fallback int) int {
 		errors.Is(err, application_context.ErrMassEditOwnershipCycle) {
 		return http.StatusConflict
 	}
-	if errors.Is(err, application_context.ErrMassEditOwnerClearScoped) {
+	if errors.Is(err, application_context.ErrMassEditOwnerClearScoped) ||
+		errors.Is(err, application_context.ErrScopedOwnerClear) {
 		return http.StatusForbidden
 	}
 	if errors.Is(err, application_context.ErrMassEditTooLarge) ||

@@ -35,7 +35,9 @@ bulk bar's per-page, per-op shape.
   request was bound fails that phase with its not-found error; the owner UPDATE
   still does not refresh it. Owner/group re-parent validation runs on `tx`,
   and group cycles are **refused, never repaired** — unlike `MergeGroups`, where
-  NULLing an owner is cleanup of an incidental cycle, here the cycle is the
+  breaking an incidental cycle is cleanup (an unscoped merge NULLs the
+  winner's owner; a scoped one moves the winner to the parent of the highest
+  loser above it, so it stays in the subtree), here the cycle is the
   primary effect of what was asked.
 - **Every dependency is LOCKED, in one canonical phase, before anything
   applies.** The raw join-table statements are `Exec` that no GORM callback

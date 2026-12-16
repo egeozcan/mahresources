@@ -13,6 +13,13 @@ import (
 	"mahresources/mrql"
 )
 
+// ErrScopedOwnerClear refuses a write that would leave a group or note with no
+// owner when the caller is group-limited. An owner-less row is in nobody's
+// subtree, so the row (and, for a group, everything under it) would leave the
+// caller's own view and that of every account scoped above it, and only an
+// unscoped account could bring it back. An authorization answer (403).
+var ErrScopedOwnerClear = errors.New("a group-limited account cannot remove an owner")
+
 func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreator) (*models.Group, error) {
 	groupQuery.Name = strings.TrimSpace(groupQuery.Name)
 	if groupQuery.Name == "" {
@@ -264,7 +271,22 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 				return gorm.ErrRecordNotFound
 			}
 		}
-		if groupQuery.OwnerId != 0 {
+		// The stored owner, read without the scope filter: the scope root's
+		// parent is outside the subtree, so a scoped read of it fails, and a
+		// save that leaves the owner as it is must not need to see it (#104).
+		// An unchanged owner is neither validated nor written.
+		var current struct{ OwnerId *uint }
+		if err := tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error; err != nil {
+			return err
+		}
+		ownerUnchanged := (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
+			(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
+		if ownerUnchanged {
+			if current.OwnerId != nil {
+				owner := *current.OwnerId
+				group.OwnerId = &owner
+			}
+		} else if groupQuery.OwnerId != 0 {
 			if groupQuery.OwnerId == groupQuery.ID {
 				return errors.New("a group cannot be its own owner")
 			}
@@ -289,6 +311,8 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 			group.OwnerId = &groupQuery.OwnerId
 			group.Owner = &models.Group{ID: groupQuery.OwnerId}
+		} else if ctx.isScopedPrincipal() {
+			return ErrScopedOwnerClear
 		} else if err := tx.Model(group).Association("Owner").Clear(); err != nil {
 			return err
 		}
@@ -300,7 +324,11 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		if err := tx.Model(group).Select("Name", "Description", "Meta", "URL", "OwnerId", "Owner", "CategoryId").Updates(group).Error; err != nil {
+		columns := []string{"Name", "Description", "Meta", "URL", "CategoryId"}
+		if !ownerUnchanged {
+			columns = append(columns, "OwnerId", "Owner")
+		}
+		if err := tx.Model(group).Select(columns).Updates(group).Error; err != nil {
 			if isForeignKeyError(err) {
 				return errors.New("referenced category or owner does not exist")
 			}
@@ -601,13 +629,26 @@ func (ctx *MahresourcesContext) deleteGroupInTransaction(groupID uint) (groupDel
 		return groupDeleteEffect{}, err
 	}
 
-	if err := ctx.db.Model(&models.Group{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	// The deleted group's children and content lose their owner. For a
+	// group-limited caller that would put them in nobody's subtree, out of the
+	// caller's reach for good (#104), so they go to the deleted group's parent
+	// instead. That parent is inside the subtree: the caller can see the group,
+	// and its own scope group cannot be deleted (rejectGroupDeletionIfUserScope).
+	var heir *uint
+	if ctx.isScopedPrincipal() {
+		if group.OwnerId == nil {
+			return groupDeleteEffect{}, ErrScopedOwnerClear
+		}
+		parent := *group.OwnerId
+		heir = &parent
+	}
+	if err := ctx.db.Model(&models.Group{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
-	if err := ctx.db.Model(&models.Note{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	if err := ctx.db.Model(&models.Note{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
-	if err := ctx.db.Model(&models.Resource{}).Where("owner_id = ?", groupID).Update("owner_id", nil).Error; err != nil {
+	if err := ctx.db.Model(&models.Resource{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
 		return groupDeleteEffect{}, err
 	}
 	if err := ctx.db.Exec("DELETE FROM group_related_groups WHERE related_group_id = ?", groupID).Error; err != nil {

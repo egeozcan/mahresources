@@ -202,6 +202,31 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			return err
 		}
 
+		// A winner below one of the losers ends up in an ownership cycle once
+		// the losers' children move onto it, and the cycle is broken below by
+		// detaching the winner. For a group-limited caller that would put the
+		// winner, and everything just moved onto it, in nobody's subtree
+		// (#104). The winner takes the place of the highest loser above it
+		// instead: that loser's parent, read before any owner changes.
+		var winnerHeir *uint
+		if altCtx.isScopedPrincipal() {
+			current := winner.OwnerId
+			for i := 0; i < 100 && current != nil; i++ {
+				if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
+					winnerHeir = nil
+					if loser.OwnerId != nil {
+						parent := *loser.OwnerId
+						winnerHeir = &parent
+					}
+				}
+				var g models.Group
+				if err := altCtx.db.Select("id", "owner_id").First(&g, *current).Error; err != nil {
+					break // above the scope root, or gone
+				}
+				current = g.OwnerId
+			}
+		}
+
 		// Batch SQL transfers — ownership updates
 		if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
 			return err
@@ -224,8 +249,18 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		current := winner.OwnerId
 		for i := 0; i < 100 && current != nil; i++ {
 			if visited[*current] {
-				// Found a cycle — break it by NULLing this group's owner_id
-				if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
+				// Found a cycle. The only owners the merge wrote point at the
+				// winner, so the cycle runs through it and *current is the
+				// winner. An unscoped merge breaks it by detaching the winner;
+				// a scoped one moves the winner to winnerHeir.
+				if altCtx.isScopedPrincipal() {
+					if winnerHeir == nil {
+						return ErrScopedOwnerClear
+					}
+					if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", *winnerHeir, *current).Error; err != nil {
+						return err
+					}
+				} else if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
 					return err
 				}
 				break

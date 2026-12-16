@@ -56,6 +56,13 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		ownerId = &noteQuery.OwnerId
 	}
 
+	// A note a group-limited caller can see always has an owner inside its
+	// subtree, so no owner on an update means clearing it, which would put
+	// the note in nobody's subtree (#104).
+	if noteQuery.ID != 0 && ownerId == nil && ctx.isScopedPrincipal() {
+		return nil, ErrScopedOwnerClear
+	}
+
 	// Determine hook event based on whether an ID was supplied.
 	// Note: ID != 0 is treated as an update, but if the caller passes a
 	// non-existent ID the DB lookup will fail later — the hook event may

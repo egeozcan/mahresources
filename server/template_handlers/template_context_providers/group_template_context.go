@@ -325,6 +325,12 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 			ownerEntity, err := context.GetGroup(*group.OwnerId)
 			if err == nil {
 				tplContext["owner"] = []*models.Group{ownerEntity}
+			} else {
+				// The owner is outside the caller's subtree (a group-limited
+				// account editing its scope group). An empty picker would post
+				// ownerId= and ask to detach the group (#104), so the form
+				// leaves the field out and the save keeps the owner.
+				tplContext["ownerHidden"] = true
 			}
 		}
 

@@ -15,3 +15,16 @@ func newReparentScopeFixturePG(t *testing.T) *reparentScopeFixture {
 func TestUpdateGroup_StaleScopeCategoryChangeSparesEdgeToRevokedGroup_Postgres(t *testing.T) {
 	runStaleScopeCategoryChange(t, newReparentScopeFixturePG)
 }
+
+func newOwnerClearFixturePG(t *testing.T) *ownerClearFixture {
+	t.Helper()
+	return newOwnerClearFixture(t, newMassEditPGContext(t))
+}
+
+func TestScopedOwnerClearIsRefused_Postgres(t *testing.T) {
+	runScopedOwnerClearIsRefused(t, newOwnerClearFixturePG)
+}
+
+func TestScopedDeleteAndMergeKeepContentInTheSubtree_Postgres(t *testing.T) {
+	runScopedDeleteAndMergeKeepContentInTheSubtree(t, newOwnerClearFixturePG)
+}

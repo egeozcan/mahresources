@@ -1,8 +1,10 @@
 package application_context
 
 import (
+	"errors"
 	"testing"
 
+	"mahresources/auth"
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -107,6 +109,191 @@ func runStaleScopeCategoryChange(t *testing.T, newBase func(t *testing.T) *repar
 		f.recategoriseA(t, f.ctx.WithPrincipal(f.p))
 		if n := f.edgeCount(t); n != 0 {
 			t.Fatalf("edge A -> B rows = %d, want 0: an edge the caller can see is cleaned up", n)
+		}
+	})
+}
+
+// ownerClearFixture: P is top-level, R is P's child and the scoped account's
+// scope group, C is R's child, and G, note N and resource X belong to C.
+type ownerClearFixture struct {
+	ctx            *MahresourcesContext
+	p, r, c, g     uint
+	note, resource uint
+	principal      *auth.Principal
+}
+
+func newOwnerClearFixture(t *testing.T, ctx *MahresourcesContext) *ownerClearFixture {
+	t.Helper()
+	f := &ownerClearFixture{ctx: ctx}
+	// Each owner pointer is a fresh copy: GORM writes through an OwnerId
+	// pointer, so sharing one with another row's ID field corrupts it.
+	own := func(id uint) *uint { v := id; return &v }
+	mk := func(name string, owner *uint) uint {
+		g := &models.Group{Name: name, OwnerId: owner}
+		if err := ctx.db.Create(g).Error; err != nil {
+			t.Fatalf("create group %s: %v", name, err)
+		}
+		return g.ID
+	}
+	f.p = mk("P", nil)
+	f.r = mk("R", own(f.p))
+	f.c = mk("C", own(f.r))
+	f.g = mk("G", own(f.c))
+	n := &models.Note{Name: "N", OwnerId: own(f.c)}
+	if err := ctx.db.Create(n).Error; err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	f.note = n.ID
+	x := &models.Resource{Name: "X", OwnerId: own(f.c)}
+	if err := ctx.db.Create(x).Error; err != nil {
+		t.Fatalf("create resource: %v", err)
+	}
+	f.resource = x.ID
+	f.principal = accountPrincipal(t, ctx, "oc", models.RoleUser, own(f.r))
+	return f
+}
+
+func (f *ownerClearFixture) scoped() *MahresourcesContext { return f.ctx.WithPrincipal(f.principal) }
+
+func (f *ownerClearFixture) ownerOf(t *testing.T, model any, id uint) *uint {
+	t.Helper()
+	var row struct{ OwnerId *uint }
+	if err := f.ctx.db.Model(model).Select("owner_id").Where("id = ?", id).Scan(&row).Error; err != nil {
+		t.Fatalf("read owner of %T %d: %v", model, id, err)
+	}
+	return row.OwnerId
+}
+
+func (f *ownerClearFixture) wantOwner(t *testing.T, model any, id, want uint) {
+	t.Helper()
+	if got := f.ownerOf(t, model, id); got == nil || *got != want {
+		t.Fatalf("owner of %T %d = %v, want %d", model, id, got, want)
+	}
+}
+
+func (f *ownerClearFixture) updateGroup(ctx *MahresourcesContext, id, owner uint, name string) error {
+	ed := query_models.GroupEditor{}
+	ed.ID = id
+	ed.Name = name
+	ed.OwnerId = owner
+	_, err := ctx.UpdateGroup(&ed)
+	return err
+}
+
+// #104: a group-limited account must not produce an owner-less row, because
+// such a row is in nobody's subtree. The scope root's own parent is outside the
+// subtree, so a save that leaves the owner unchanged must not need to see it.
+func TestScopedOwnerClearIsRefused(t *testing.T) {
+	newF := func(t *testing.T) *ownerClearFixture {
+		return newOwnerClearFixture(t, createTestContextWithPlugins(t, t.TempDir()))
+	}
+	runScopedOwnerClearIsRefused(t, newF)
+}
+
+func runScopedOwnerClearIsRefused(t *testing.T, newF func(t *testing.T) *ownerClearFixture) {
+	t.Run("the scope root saves with its unchanged, invisible parent", func(t *testing.T) {
+		f := newF(t)
+		if err := f.updateGroup(f.scoped(), f.r, f.p, "R renamed"); err != nil {
+			t.Fatalf("rename of the scope root: %v", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.r, f.p)
+	})
+	t.Run("the scope root cannot be detached from its parent", func(t *testing.T) {
+		f := newF(t)
+		err := f.updateGroup(f.scoped(), f.r, 0, "R")
+		if !errors.Is(err, ErrScopedOwnerClear) {
+			t.Fatalf("err = %v, want ErrScopedOwnerClear", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.r, f.p)
+	})
+	t.Run("a child group cannot be made owner-less", func(t *testing.T) {
+		f := newF(t)
+		err := f.updateGroup(f.scoped(), f.c, 0, "C")
+		if !errors.Is(err, ErrScopedOwnerClear) {
+			t.Fatalf("err = %v, want ErrScopedOwnerClear", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.c, f.r)
+	})
+	t.Run("a note cannot be made owner-less", func(t *testing.T) {
+		f := newF(t)
+		_, err := f.scoped().CreateOrUpdateNote(&query_models.NoteEditor{ID: f.note, NoteCreator: query_models.NoteCreator{Name: "N"}})
+		if !errors.Is(err, ErrScopedOwnerClear) {
+			t.Fatalf("err = %v, want ErrScopedOwnerClear", err)
+		}
+		f.wantOwner(t, &models.Note{}, f.note, f.c)
+	})
+	t.Run("control: an unscoped caller still clears an owner", func(t *testing.T) {
+		f := newF(t)
+		if err := f.updateGroup(f.ctx, f.c, 0, "C"); err != nil {
+			t.Fatalf("admin owner clear: %v", err)
+		}
+		if got := f.ownerOf(t, &models.Group{}, f.c); got != nil {
+			t.Fatalf("owner of C = %d, want none", *got)
+		}
+	})
+}
+
+// #104: deleting a group, or merging a group into its own descendant, must not
+// leave the content a scoped caller owned outside every subtree. A scoped delete
+// hands the deleted group's children and content to its parent; a scoped merge
+// into a descendant gives the winner the place of the loser it descended from.
+func TestScopedDeleteAndMergeKeepContentInTheSubtree(t *testing.T) {
+	newF := func(t *testing.T) *ownerClearFixture {
+		return newOwnerClearFixture(t, createTestContextWithPlugins(t, t.TempDir()))
+	}
+	runScopedDeleteAndMergeKeepContentInTheSubtree(t, newF)
+}
+
+func runScopedDeleteAndMergeKeepContentInTheSubtree(t *testing.T, newF func(t *testing.T) *ownerClearFixture) {
+	t.Run("scoped delete re-parents to the deleted group's parent", func(t *testing.T) {
+		f := newF(t)
+		if err := f.scoped().DeleteGroup(f.c); err != nil {
+			t.Fatalf("scoped delete of C: %v", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.g, f.r)
+		f.wantOwner(t, &models.Note{}, f.note, f.r)
+		f.wantOwner(t, &models.Resource{}, f.resource, f.r)
+		fresh := f.scoped()
+		if !fresh.GroupVisible(f.g) || !fresh.NoteVisible(f.note) || !fresh.ResourceVisible(f.resource) {
+			t.Fatal("the deleted group's content left the scoped account's subtree")
+		}
+	})
+	t.Run("scoped bulk delete re-parents too", func(t *testing.T) {
+		f := newF(t)
+		if err := f.scoped().BulkDeleteGroups(&query_models.BulkQuery{ID: []uint{f.c}}); err != nil {
+			t.Fatalf("scoped bulk delete of C: %v", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.g, f.r)
+		f.wantOwner(t, &models.Note{}, f.note, f.r)
+	})
+	t.Run("control: an unscoped delete orphans as before", func(t *testing.T) {
+		f := newF(t)
+		if err := f.ctx.DeleteGroup(f.c); err != nil {
+			t.Fatalf("admin delete of C: %v", err)
+		}
+		if got := f.ownerOf(t, &models.Group{}, f.g); got != nil {
+			t.Fatalf("owner of G = %d, want none", *got)
+		}
+	})
+	t.Run("scoped merge into a descendant keeps the winner in the subtree", func(t *testing.T) {
+		f := newF(t)
+		if err := f.scoped().MergeGroups(f.g, []uint{f.c}); err != nil {
+			t.Fatalf("scoped merge of C into G: %v", err)
+		}
+		f.wantOwner(t, &models.Group{}, f.g, f.r)
+		f.wantOwner(t, &models.Note{}, f.note, f.g)
+		fresh := f.scoped()
+		if !fresh.GroupVisible(f.g) || !fresh.NoteVisible(f.note) {
+			t.Fatal("the merge winner left the scoped account's subtree")
+		}
+	})
+	t.Run("control: an unscoped merge into a descendant breaks the cycle at the winner", func(t *testing.T) {
+		f := newF(t)
+		if err := f.ctx.MergeGroups(f.g, []uint{f.c}); err != nil {
+			t.Fatalf("admin merge of C into G: %v", err)
+		}
+		if got := f.ownerOf(t, &models.Group{}, f.g); got != nil {
+			t.Fatalf("owner of G = %d, want none", *got)
 		}
 	})
 }
