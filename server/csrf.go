@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -50,7 +51,17 @@ func withCSRFProtection(appCtx *application_context.MahresourcesContext, next ht
 			denyCSRF(appCtx, w, r)
 			return
 		}
-		provided := csrfTokenFromRequest(r)
+		provided, err := csrfTokenFromRequest(r)
+		// An urlencoded body read for its token is held against the request
+		// body budget until the request ends; the account recheck replays it
+		// rather than reading it again.
+		if held, ok := requestBodySpooler.heldInMemory(r.Body); ok {
+			defer held.Close()
+		}
+		if err != nil {
+			writeCSRFBodyError(w, err)
+			return
+		}
 		if provided == "" ||
 			subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
 			denyCSRF(appCtx, w, r)
@@ -89,9 +100,11 @@ func csrfExempt(r *http.Request) bool {
 //     sees it.
 //  3. csrf_token field in a multipart/form-data body. This requires the frontend
 //     to send it as the first part. We peek at the body stream to read it safely.
-func csrfTokenFromRequest(r *http.Request) string {
+//
+// The error is a failure to read an urlencoded body (writeCSRFBodyError).
+func csrfTokenFromRequest(r *http.Request) (string, error) {
 	if v := r.Header.Get("X-CSRF-Token"); v != "" {
-		return v
+		return v, nil
 	}
 
 	// The same classification the plugin body redactor uses, so a body this
@@ -104,11 +117,11 @@ func csrfTokenFromRequest(r *http.Request) string {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
 			return takeURLEncodedCSRFToken(r)
 		}
-		return ""
+		return "", nil
 	case plugin_system.CSRFBodyMultipart:
-		return peekMultipartCSRFToken(r)
+		return peekMultipartCSRFToken(r), nil
 	}
-	return ""
+	return "", nil
 }
 
 // maxURLEncodedCSRFBody is the largest urlencoded body the token is looked for
@@ -119,22 +132,28 @@ const maxURLEncodedCSRFBody = 10 << 20
 // takeURLEncodedCSRFToken reads the csrf_token field of an urlencoded body and
 // puts the same bytes back as r.Body, with r.ContentLength untouched, so every
 // limit downstream sees the request as it was sent. It also fills r.PostForm and
-// r.Form from that one parse, as master's PostFormValue left them. A body over
-// maxURLEncodedCSRFBody, or one that fails to read, yields no token. Handlers
+// r.Form from that one parse, as master's PostFormValue left them. Handlers
 // that pass the body on to a plugin remove the field themselves
 // (plugin_system.StripCredentialFormFields).
-func takeURLEncodedCSRFToken(r *http.Request) string {
-	if r.Body == nil {
-		return ""
+//
+// The body is read through requestBodySpooler.holdInMemory, so it counts
+// against the same memory budget as the bodies the account recheck reads, and
+// the restored r.Body is that held body, which the recheck adopts instead of
+// copying it again. A body over maxURLEncodedCSRFBody or over a route's own
+// limit (errSpoolTooLarge, *http.MaxBytesError), one that finds the memory
+// budget spent (errSpoolBusy), and one that fails to read are returned as
+// errors; r.Body is then left as it was, partly read.
+func takeURLEncodedCSRFToken(r *http.Request) (string, error) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return "", nil
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxURLEncodedCSRFBody+1))
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{Reader: bytes.NewReader(body), Closer: r.Body}
-	if err != nil || len(body) > maxURLEncodedCSRFBody {
-		return ""
+	held, body, err := requestBodySpooler.holdInMemory(r.Body, maxURLEncodedCSRFBody)
+	if err != nil {
+		return "", err
 	}
+	// The server closes the body it created when the request ends, so the
+	// held body only has to give its budget back (withCSRFProtection).
+	r.Body = held
 	// The parser's own result, so the field-count limit (and any GODEBUG
 	// override of it) refuses here exactly where ParseForm would: an over-limit
 	// form yields an empty map and so no token. Pairs the parser skips
@@ -148,7 +167,23 @@ func takeURLEncodedCSRFToken(r *http.Request) string {
 	// restored r.Body still carries the exact bytes for readers of the raw body.
 	r.PostForm = form
 	_ = r.ParseForm()
-	return form.Get("csrf_token")
+	return form.Get("csrf_token"), nil
+}
+
+// writeCSRFBodyError answers a request whose urlencoded body the CSRF check
+// could not read: 413 past maxURLEncodedCSRFBody or the route's limit, 503 with
+// Retry-After when the request body memory budget is spent, 400 otherwise.
+func writeCSRFBodyError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge), errors.Is(err, errSpoolTooLarge):
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+	case errors.Is(err, errSpoolBusy):
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusServiceUnavailable, errSpoolBusy.Error())
+	default:
+		writeJSONError(w, http.StatusBadRequest, "could not read the request body")
+	}
 }
 
 // peekMultipartCSRFToken reads the first part of a multipart/form-data request

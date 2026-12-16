@@ -153,6 +153,21 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 		if routeBodyLimit(r.URL.Path) == 0 {
 			requestMax = spoolRequestMax
 		}
+		// The CSRF check may already hold an urlencoded body in full, counted
+		// against the same budget (takeURLEncodedCSRFToken); it is used as is
+		// rather than copied, and the CSRF check gives its budget back.
+		if held, ok := requestBodySpooler.heldInMemory(r.Body); ok {
+			if requestMax > 0 && held.size > requestMax {
+				writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+				return
+			}
+			if !recheckSpooledAccount(appCtx, w, r, p) {
+				return
+			}
+			r.ContentLength = held.size
+			next.ServeHTTP(w, r)
+			return
+		}
 		spooled, err := requestBodySpooler.spool(r.Body, requestMax)
 		if err != nil {
 			_ = r.Body.Close()
@@ -170,16 +185,7 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 		}
 		defer spooled.Close()
 		_ = r.Body.Close()
-		switch err := recheckAccount(appCtx, r, p); {
-		case errors.Is(err, auth.ErrUnauthenticated):
-			writeJSONError(w, http.StatusUnauthorized, "authentication required")
-			return
-		case errors.Is(err, auth.ErrAccountRecheckUnavailable):
-			w.Header().Set("Retry-After", "1")
-			writeJSONError(w, http.StatusServiceUnavailable, auth.ErrAccountRecheckUnavailable.Error())
-			return
-		case err != nil:
-			writeJSONError(w, http.StatusForbidden, application_context.ErrAccountChanged.Error())
+		if !recheckSpooledAccount(appCtx, w, r, p) {
 			return
 		}
 		r.Body = spooled
@@ -229,6 +235,25 @@ func samePrincipalAccount(p, fresh *auth.Principal) bool {
 		return false
 	}
 	return p.ScopeGroupID == nil || *p.ScopeGroupID == *fresh.ScopeGroupID
+}
+
+// recheckSpooledAccount re-resolves the account once its request's body has
+// been read, answering 401, 503 or 403 and reporting false when the request
+// must not go on.
+func recheckSpooledAccount(appCtx *application_context.MahresourcesContext, w http.ResponseWriter, r *http.Request, p *auth.Principal) bool {
+	switch err := recheckAccount(appCtx, r, p); {
+	case errors.Is(err, auth.ErrUnauthenticated):
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return false
+	case errors.Is(err, auth.ErrAccountRecheckUnavailable):
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusServiceUnavailable, auth.ErrAccountRecheckUnavailable.Error())
+		return false
+	case err != nil:
+		writeJSONError(w, http.StatusForbidden, application_context.ErrAccountChanged.Error())
+		return false
+	}
+	return true
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestCSRFMiddlewareAndRedactorAgreeOnTokenBodies(t *testing.T) {
 		t.Run(c.contentType, func(t *testing.T) {
 			r := httptest.NewRequest("POST", "/plugins/p/page", strings.NewReader(c.body))
 			r.Header.Set("Content-Type", c.contentType)
-			read := csrfTokenFromRequest(r) == secret
+			read := tokenFromRequest(t, r) == secret
 			redacted := plugin_system.RedactCredentialBody(c.contentType, c.body)
 			if strings.Contains(redacted, secret) {
 				t.Errorf("the token reached the plugin body (middleware read it from the body: %v): %q", read, redacted)
@@ -52,11 +53,25 @@ func TestCSRFMiddlewareAndRedactorAgreeOnTokenBodies(t *testing.T) {
 	for _, ct := range []string{"text/plain", "application/x-www-form-urlencodedx"} {
 		r := httptest.NewRequest("POST", "/plugins/p/page", strings.NewReader(urlencoded))
 		r.Header.Set("Content-Type", ct)
-		if csrfTokenFromRequest(r) != "" {
+		if tokenFromRequest(t, r) != "" {
 			t.Errorf("the middleware read a token from a %s body", ct)
 		}
 		if got := plugin_system.RedactCredentialBody(ct, urlencoded); got != urlencoded {
 			t.Errorf("a %s body was rewritten: %q", ct, got)
 		}
 	}
+}
+
+// tokenFromRequest is csrfTokenFromRequest's token, giving back the body budget
+// an urlencoded body held, as withCSRFProtection does when the request ends.
+func tokenFromRequest(t *testing.T, r *http.Request) string {
+	t.Helper()
+	token, err := csrfTokenFromRequest(r)
+	if err != nil {
+		t.Fatalf("csrfTokenFromRequest: %v", err)
+	}
+	if held, ok := requestBodySpooler.heldInMemory(r.Body); ok {
+		_ = held.Close()
+	}
+	return token
 }

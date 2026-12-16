@@ -22,6 +22,16 @@ With auth off, Mahresources has no login and no permission checks: anyone who ca
 
 Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`. `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` accept `1`, `t`, `T`, `TRUE`, `true` or `True` to turn on and `0`, `f`, `F`, `FALSE`, `false` or `False` to turn off (the spellings `strconv.ParseBool` accepts; other mixed case such as `tRuE` is rejected). Unset or empty means off. Any other value (`yes`, `on`, a trailing space) stops startup with an error naming the variable instead of quietly leaving the switch off, unless the matching flag (`-auth`, `-session-cookie-secure`, `-trust-proxy-headers`) is given on the command line: the flag overrides the variable, so an invalid value there does not stop startup. Startup logs `authentication: ENABLED` or `authentication: DISABLED`, and notes when `-create-admin-user` is given while auth is off.
 
+:::warning Upgrading: `true` now turns these switches on
+Before this release only the value `1` turned on `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS`; `true` or `TRUE` left the switch off. Those values now turn it on, and startup logs a warning such as `WARNING: AUTH_ENABLED=true is now honoured as true; before this release only 1 enabled it` for each variable that is on but not set to exactly `1`. Check each one before you upgrade:
+
+- **`AUTH_ENABLED=true`** turns sign-in on. If no administrator has a password you set, nobody can sign in: the [root administrator](#the-root-administrator) created while auth was off has a random password that is never printed. Start once with `-create-admin-user` and `-create-admin-password` to set one.
+- **`SESSION_COOKIE_SECURE=true`** makes the browser send the session cookie only over HTTPS, so sign-in fails if Mahresources is served over plain HTTP.
+- **`TRUST_PROXY_HEADERS=true`** takes the client address from `X-Forwarded-For`. Without a reverse proxy that sets that header, any client can forge it and choose the address used for login throttling and the audit log.
+
+To keep the old behavior, unset the variable or set it to `0`.
+:::
+
 ```bash
 ./mahresources \
   -db-type=SQLITE \
@@ -147,6 +157,7 @@ To check the account first, the server reads the whole body before handling the 
 - A body is held in memory up to 8 MiB, and all bodies held at once use at most 64 MiB of memory. Beyond that a body is written to a temporary file in the operating system's temporary directory (`TMPDIR` on Linux and macOS), which is removed when the request ends.
 - All such temporary files together use at most 1 GiB. A request that would pass that is answered `503` with `Retry-After`.
 - A body larger than its route's limit is answered `413`. A route without its own limit accepts up to 64 MiB; plugin API endpoints accept 1 MiB.
+- A form body (`application/x-www-form-urlencoded`) sent with a session cookie and without the `X-CSRF-Token` header is read in memory to find its `csrf_token` field, and that one copy is the one held for the check. It counts against the same 64 MiB of memory and is never written to a temporary file: a form larger than 10 MiB is answered `413`, and one that does not fit in the memory left is answered `503` with `Retry-After`.
 
 ## Login rate-limiting
 

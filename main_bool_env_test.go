@@ -85,3 +85,49 @@ func TestAuthModeLine(t *testing.T) {
 		t.Errorf("disabled: %q", got)
 	}
 }
+
+// Before #131 only the literal "1" turned these switches on, so a deployment
+// with AUTH_ENABLED=true ran with authentication off. Every true spelling other
+// than "1" is now honoured, and startup says so for each switch it changes.
+func TestSecurityBoolEnvWarnings(t *testing.T) {
+	newFlags := func(args ...string) *flag.FlagSet {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		for _, s := range securityBoolEnvs {
+			fs.Bool(s.flag, false, "")
+		}
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return fs
+	}
+
+	t.Setenv("AUTH_ENABLED", "true")
+	t.Setenv("SESSION_COOKIE_SECURE", "T")
+	t.Setenv("TRUST_PROXY_HEADERS", "TRUE")
+	got := securityBoolEnvWarnings(newFlags())
+	want := []string{
+		"WARNING: AUTH_ENABLED=true is now honoured as true; before this release only 1 enabled it",
+		"WARNING: SESSION_COOKIE_SECURE=T is now honoured as true; before this release only 1 enabled it",
+		"WARNING: TRUST_PROXY_HEADERS=TRUE is now honoured as true; before this release only 1 enabled it",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// A flag given on the command line wins, so its variable changes nothing.
+	got = securityBoolEnvWarnings(newFlags("-auth", "-session-cookie-secure=false"))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "WARNING: TRUST_PROXY_HEADERS=TRUE ") {
+		t.Fatalf("with -auth and -session-cookie-secure given: %q", got)
+	}
+
+	// "1" behaved the same before; false, empty and invalid values never warn
+	// (an invalid one stops startup in invalidSecurityBoolEnv instead).
+	for _, v := range []string{"1", "", "0", "false", "FALSE", "yes"} {
+		t.Setenv("AUTH_ENABLED", v)
+		t.Setenv("SESSION_COOKIE_SECURE", v)
+		t.Setenv("TRUST_PROXY_HEADERS", v)
+		if got := securityBoolEnvWarnings(newFlags()); len(got) != 0 {
+			t.Errorf("value %q: unexpected warnings %q", v, got)
+		}
+	}
+}

@@ -172,6 +172,33 @@ func invalidSecurityBoolEnv(fs *flag.FlagSet) error {
 	return nil
 }
 
+// securityBoolEnvWarnings names each security switch whose variable now turns
+// it on but did not before #131: until then only the literal "1" enabled these
+// switches, so AUTH_ENABLED=true ran with authentication off and silently
+// switches it on after an upgrade (an instance whose only administrator is the
+// auto-created root, whose random password is never printed, locks everyone
+// out), SESSION_COOKIE_SECURE=true breaks sign-in over plain
+// HTTP, and TRUST_PROXY_HEADERS=true without a proxy lets clients forge
+// X-Forwarded-For. Switches whose flag fs was given are skipped, as in
+// invalidSecurityBoolEnv.
+func securityBoolEnvWarnings(fs *flag.FlagSet) []string {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	var warnings []string
+	for _, s := range securityBoolEnvs {
+		if given[s.flag] {
+			continue
+		}
+		val := os.Getenv(s.env)
+		if b, err := parseBoolEnv(s.env); err != nil || !b || val == "1" {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"WARNING: %s=%s is now honoured as true; before this release only 1 enabled it", s.env, val))
+	}
+	return warnings
+}
+
 // authModeLine is the startup log line that says which auth mode runs.
 func authModeLine(enabled bool) string {
 	if enabled {
@@ -377,6 +404,9 @@ func main() {
 	if err := invalidSecurityBoolEnv(flag.CommandLine); err != nil {
 		fail("%v", err)
 		return
+	}
+	for _, w := range securityBoolEnvWarnings(flag.CommandLine) {
+		log.Print(w)
 	}
 	if *noteAppsBrowserApproval && !*authEnabled {
 		fail("-note-apps-browser-approval needs -auth: with sign-in off there are no browser sessions to tell apart from a script")
