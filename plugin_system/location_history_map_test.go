@@ -1,49 +1,14 @@
 package plugin_system
 
 import (
-	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestLocationHistoryE2EFixtureMatchesBundledPlugin(t *testing.T) {
-	root := filepath.Join("..", "plugins", "location-history")
-	fixture := filepath.Join("..", "e2e", "test-plugins", "location-history")
-	seen := map[string]bool{}
-	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		relative, _ := filepath.Rel(root, path)
-		seen[relative] = true
-		bundled, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		copied, err := os.ReadFile(filepath.Join(fixture, relative))
-		if err != nil || !bytes.Equal(bundled, copied) {
-			t.Errorf("e2e fixture differs from bundled plugin: %s (%v)", relative, err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := filepath.WalkDir(fixture, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		relative, _ := filepath.Rel(fixture, path)
-		if !seen[relative] {
-			t.Errorf("e2e fixture has an extra file: %s", relative)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	assertE2EFixtureMirrorsBundledPlugin(t, "location-history")
 }
 
 func TestLocationHistoryMapDay(t *testing.T) {

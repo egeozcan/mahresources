@@ -22,6 +22,10 @@ import (
 var pgContainer *testpgutil.Container
 
 func TestMain(m *testing.M) {
+	// -test.list only prints names; do not start a container for it.
+	if testpgutil.ListingOnly() {
+		os.Exit(m.Run())
+	}
 	// A plugin command fixture re-executes this binary as its child process
 	// (TestPluginCommandFixtureProcess), and the runner gives every child a
 	// MAHR_COMMAND_RUN_ID. The child needs no database, and a container started

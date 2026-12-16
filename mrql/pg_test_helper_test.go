@@ -17,6 +17,10 @@ import (
 var pgContainer *testpgutil.Container
 
 func TestMain(m *testing.M) {
+	// -test.list only prints names; do not start a container for it.
+	if testpgutil.ListingOnly() {
+		os.Exit(m.Run())
+	}
 	ctx := context.Background()
 
 	var err error

@@ -14,8 +14,9 @@ jobs:
   test:
     name: Go tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # Each test binary also runs under go-test-shard.sh's -timeout (30m), so a
-    # slow package fails as a timeout rather than as go test's 10-minute panic.
+    # Each test binary also runs under go-test-shard.sh's -timeout (30m). go test
+    # still panics and dumps goroutines when it expires; the limit is just raised
+    # from the 10-minute default a slow package on a loaded runner can pass.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -69,17 +70,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Restores the SQLite test job's cache: the same packages, plus the
-      # postgres-tagged files, which compile on top of it.
-      - uses: ./.github/actions/setup-go
+      # Its own cache: the postgres-tagged files add compiled objects the SQLite
+      # job's cache lacks.
+      - id: go
+        uses: ./.github/actions/setup-go
         with:
-          cache: test
+          cache: test-postgres
 
       - name: Run Postgres tests
         env:
           GO_TEST_TAGS: json1 fts5 postgres
           GO_TEST_BASE_TAGS: json1 fts5
         run: scripts/go-test-shard.sh ${{ matrix.shard }} 2
+
+      # Every shard compiles every package, so one shard's cache serves both.
+      - name: Save Go cache
+        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.key }}
 
   # Split from the test job so it runs beside the shards instead of after one.
   lint:
@@ -97,20 +109,16 @@ jobs:
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 
-      # With every tag CI builds: untagged, the json1/fts5 and postgres test files
-      # were never analysed. No file excludes one of these tags, so this one run
-      # covers the untagged build too.
+      # Matrix mode analyses every build configuration CI uses (untagged, SQLite,
+      # Postgres) and merges the results: an identifier is reported unused only
+      # if no configuration uses it, so a symbol used from one tag's files only
+      # is not a false positive, and a tag's files are never left unanalysed.
       - name: Run staticcheck
-        run: staticcheck -tags 'json1 fts5 postgres' ./...
+        run: |
+          printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\n' | staticcheck -matrix ./...
 
       - name: Check gofmt
-        run: |
-          unformatted=$(git ls-files '*.go' | xargs gofmt -l)
-          if [ -n "$unformatted" ]; then
-            echo "::error::These files are not gofmt-clean; run gofmt -w on them:"
-            echo "$unformatted"
-            exit 1
-          fi
+        run: scripts/check-gofmt.sh
 
       # The mr CLI packages take seconds under the race detector, and their tests
       # share state with httptest handler goroutines.

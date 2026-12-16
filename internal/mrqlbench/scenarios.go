@@ -61,7 +61,11 @@ var scenarioCatalog = []Scenario{
 	{ID: "compact-render", Family: "rendering", Description: "Compact shortcode rendering", Query: `type = "resource" ORDER BY created DESC LIMIT 20`, Mode: "shortcode", RenderMode: "compact", ScopeClass: "global", MinimumSQLStatements: 1, MaximumSQLStatements: 8},
 	{ID: "table-render", Family: "rendering", Description: "Table shortcode rendering", Query: `type = "resource" ORDER BY created DESC LIMIT 20`, Mode: "shortcode", RenderMode: "table", ScopeClass: "global", MinimumSQLStatements: 1, MaximumSQLStatements: 8},
 	{ID: "custom-render", Family: "rendering", Description: "Custom category template rendering", Query: `type = "resource" ORDER BY created DESC LIMIT 20`, Mode: "shortcode", RenderMode: "custom", ScopeClass: "global", MinimumSQLStatements: 1, MaximumSQLStatements: 8},
-	{ID: "nested-mrql", Family: "rendering", Description: "Entity-correlated nested MRQL rendering", Query: `type = "group" ORDER BY created DESC LIMIT 20`, Mode: "shortcode", RenderMode: "nested", ScopeClass: "global", MinimumSQLStatements: 2, MaximumSQLStatements: 30},
+	// Four supporting statements plus two per rendered group: its nested query and,
+	// since 3d96b1dd, the read of its subtree IDs that narrows the scope CTE. At
+	// LIMIT 20 that is 44; the ceiling keeps the six statements of headroom the old
+	// bound of 30 had over 24.
+	{ID: "nested-mrql", Family: "rendering", Description: "Entity-correlated nested MRQL rendering", Query: `type = "group" ORDER BY created DESC LIMIT 20`, Mode: "shortcode", RenderMode: "nested", ScopeClass: "global", MinimumSQLStatements: 2, MaximumSQLStatements: 50},
 }
 
 var scenarioRowBounds = map[string][2]int64{

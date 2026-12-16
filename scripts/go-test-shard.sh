@@ -22,15 +22,17 @@
 #
 # GO_TEST_TAGS sets the build tags (default: json1 fts5).
 #
-# GO_TEST_BASE_TAGS, when set, narrows the shard to the tests GO_TEST_TAGS adds:
-# a test that `go test -list` also finds under the base tags is left out. The
+# GO_TEST_BASE_TAGS, when set (an empty value counts: the base is then the
+# untagged build), narrows the shard to the tests GO_TEST_TAGS adds: a test that
+# `go test -list` also finds under the base tags is left out. The
 # Postgres job runs GO_TEST_TAGS='json1 fts5 postgres' over a base of 'json1 fts5',
 # so it runs every postgres-tagged test and none of the SQLite tests the other
 # job already ran, and still compiles every package under the postgres tag.
 #
-# GO_TEST_TIMEOUT is each test binary's -timeout (default: 30m). go test's own
-# default is 10 minutes, which a slow package on a loaded machine can pass with
-# no code defect behind it, and then fails with a panic that reads like a hang.
+# GO_TEST_TIMEOUT is each test binary's -timeout (default: 30m), also passed to
+# the `go test -list` runs. go test's own default is 10 minutes, which a slow
+# package on a loaded machine can pass with no code defect behind it, and then
+# fails with a panic that reads like a hang.
 set -euo pipefail
 
 usage="usage: $0 <index> <total>"
@@ -43,18 +45,17 @@ fi
 
 export GO_TEST_TAGS=${GO_TEST_TAGS:-json1 fts5}
 export GO_TEST_TIMEOUT=${GO_TEST_TIMEOUT:-30m}
-base_tags=${GO_TEST_BASE_TAGS:-}
 jobs=${GO_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if ! go test -tags "$GO_TEST_TAGS" -list . ./... > "$work/list"; then
+if ! go test -tags "$GO_TEST_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/list"; then
 	cat "$work/list"
 	exit 1
 fi
 : > "$work/base"
-if [[ -n $base_tags ]] && ! go test -tags "$base_tags" -list . ./... > "$work/base"; then
+if [[ -n ${GO_TEST_BASE_TAGS+x} ]] && ! go test -tags "$GO_TEST_BASE_TAGS" -timeout "$GO_TEST_TIMEOUT" -list . ./... > "$work/base"; then
 	cat "$work/base"
 	exit 1
 fi
@@ -82,11 +83,17 @@ awk -v shard="$index" -v total="$total" '
 
 echo "shard $index/$total: $(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$work/plan") tests in $(wc -l < "$work/plan" | tr -d ' ') packages, $jobs at a time"
 
+# A shard can be empty (every test left out by the base tags, or more shards
+# than tests); there is nothing to dispatch.
+if [[ ! -s $work/plan ]]; then
+	exit 0
+fi
+
 # Each package's line goes in its own file, so a regex never passes through xargs.
 split -l 1 -a 4 "$work/plan" "$work/pkg."
 
 # shellcheck disable=SC2016 # expanded by the inner sh, not here
-if ! ls "$work"/pkg.* | xargs -P "$jobs" -n 1 sh -c '
+if ! printf '%s\0' "$work"/pkg.* | xargs -0 -P "$jobs" -n 1 sh -c '
 	IFS="$(printf "\t")" read -r _ pkg re < "$1"
 	go test -tags "$GO_TEST_TAGS" -count=1 -timeout "$GO_TEST_TIMEOUT" -run "$re" "$pkg" > "$1.out" 2>&1
 	status=$?

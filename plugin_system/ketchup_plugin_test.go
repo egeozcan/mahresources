@@ -217,45 +217,7 @@ func TestKetchupCardActionOffersEditableImagesOnly(t *testing.T) {
 // The e2e server loads plugins from e2e/test-plugins, so the suite there tests
 // a copy; this keeps the copy the plugin that ships.
 func TestKetchupE2EFixtureMatchesTheBundledPlugin(t *testing.T) {
-	bundledRoot := filepath.Join("..", "plugins", "ketchup")
-	fixtureRoot := filepath.Join("..", "e2e", "test-plugins", "ketchup")
-	seen := map[string]bool{}
-	err := filepath.WalkDir(bundledRoot, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		relative, _ := filepath.Rel(bundledRoot, path)
-		seen[relative] = true
-		bundled, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		fixture, err := os.ReadFile(filepath.Join(fixtureRoot, relative))
-		if err != nil {
-			t.Errorf("e2e fixture is missing %s", relative)
-			return nil
-		}
-		if !bytes.Equal(bundled, fixture) {
-			t.Errorf("e2e fixture differs from the bundled plugin: %s", relative)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = filepath.WalkDir(fixtureRoot, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		relative, _ := filepath.Rel(fixtureRoot, path)
-		if !seen[relative] {
-			t.Errorf("e2e fixture has a file the bundled plugin does not: %s", relative)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assertE2EFixtureMirrorsBundledPlugin(t, "ketchup")
 }
 
 // The bundle is vendored, so its first line has to say which ketchup it is.
