@@ -323,6 +323,18 @@ func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
 		nil, strings.NewReader(url.Values{"ID": {q(mine.ID)}, "Name": {"NMine renamed"}}.Encode()))
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.False(t, leak.MatchString(rr.Body.String()), "rename response leaks the parent")
+	// The same partial rename as a JSON body, which the handler decodes on a
+	// separate path: it omits OwnerId and must not detach the root.
+	rr = doReq(tc, http.MethodPost, "/v1/group",
+		map[string]string{"Content-Type": "application/json", "Accept": "application/json", "Authorization": user},
+		nil, strings.NewReader(`{"ID":`+q(mine.ID)+`,"Name":"NMine json"}`))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.False(t, leak.MatchString(rr.Body.String()), "JSON rename response leaks the parent")
+	var jsonRenamed models.Group
+	require.NoError(t, tc.DB.First(&jsonRenamed, mine.ID).Error)
+	assert.Equal(t, "NMine json", jsonRenamed.Name)
+	require.NotNil(t, jsonRenamed.OwnerId, "the JSON rename detached the root")
+	assert.Equal(t, parent.ID, *jsonRenamed.OwnerId)
 	// An explicit OwnerId=0 or any other value cannot move the root either.
 	for _, owner := range []string{"0", q(kid1.ID)} {
 		rr = doReq(tc, http.MethodPost, "/v1/group",

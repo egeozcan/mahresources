@@ -304,11 +304,12 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 }
 
 // loadScopedMRQLScopes fills the presentation scope of each id for a principal
-// confined to scopeRoot's subtree. Membership is the subtree CTE MRQL itself
-// confines with (no depth limit, cycle-safe), so a group of any depth below the
-// root resolves and a group outside it stays unresolved. Inside, the scope root
-// is the root of every chain, a group's parent is its owner, and the scope
-// root's own parent stays unresolved. One statement.
+// confined to scopeRoot's subtree. Membership walks UP from each requested id
+// and stops at the scope root, so it costs the ids' depth, not the subtree's
+// size; UNION drops a row already seen, so a cycle ends its walk. A group of any
+// depth below the root resolves and a group outside it stays unresolved. Inside,
+// the scope root is the root of every chain, a group's parent is its owner, and
+// the scope root's own parent stays unresolved. One statement.
 func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cache *mrqlRenderDataCache, ids []uint, scopeRoot uint) error {
 	type scopedRow struct {
 		ID                 uint   `gorm:"column:id"`
@@ -323,7 +324,13 @@ func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cac
 	db := ctx.db.WithContext(reqCtx)
 	inIDs, idsArg := idSetCondition(db, "g.id", ids)
 	var rows []scopedRow
-	err := db.Raw(mrql.SubtreeCTEDefinition+`
+	err := db.Raw(`WITH RECURSIVE scope_up(start_id, id, owner_id) AS (
+			SELECT g.id, g.id, g.owner_id FROM groups g WHERE `+inIDs+`
+			UNION
+			SELECT u.start_id, g.id, g.owner_id FROM groups g
+			JOIN scope_up u ON g.id = u.owner_id
+			WHERE u.id <> ?
+		)
 		SELECT g.id, CASE WHEN g.id = ? THEN NULL ELSE g.owner_id END AS owner_id,
 			g.name, COALESCE(c.name, '') AS category_name,
 			COALESCE(p.name, '') AS parent_name, COALESCE(pc.name, '') AS parent_category_name,
@@ -334,8 +341,8 @@ func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cac
 		LEFT JOIN categories pc ON pc.id = p.category_id
 		LEFT JOIN groups r ON r.id = ?
 		LEFT JOIN categories rc ON rc.id = r.category_id
-		WHERE `+inIDs+` AND g.id IN (SELECT id FROM scope_tree)
-	`, scopeRoot, scopeRoot, scopeRoot, scopeRoot, idsArg).Scan(&rows).Error
+		WHERE g.id IN (SELECT start_id FROM scope_up WHERE id = ?)
+	`, idsArg, scopeRoot, scopeRoot, scopeRoot, scopeRoot, scopeRoot).Scan(&rows).Error
 	if err != nil {
 		if reqErr := reqCtx.Err(); reqErr != nil {
 			return reqErr

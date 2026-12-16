@@ -2,6 +2,7 @@ package fts
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -265,5 +266,23 @@ func TestFtsMatchExpr(t *testing.T) {
 		if got := ftsMatchExpr(tc.term, tc.prefix); got != tc.want {
 			t.Errorf("ftsMatchExpr(%q, %v) = %q, want %q", tc.term, tc.prefix, got, tc.want)
 		}
+	}
+}
+
+// A long fuzzy term must not build a predicate past SQLite's expression-depth
+// limit: one OR branch per rune per column used to fail the statement, and the
+// search now reports a failed statement instead of showing no results.
+func TestFuzzyFallbackLongTermStaysAValidStatement(t *testing.T) {
+	db := setupTestDB(t)
+	long := strings.Repeat("abcdefghij", 100)
+	db.Exec("INSERT INTO items (name, description) VALUES (?, '')", "x"+long+"y")
+	db.Exec("INSERT INTO items (name, description) VALUES ('other', '')")
+	ftsProvider := &SQLiteFTS{}
+	var names []string
+	if err := ftsProvider.fuzzyFallback(db.Table("items"), "items", long).Pluck("name", &names).Error; err != nil {
+		t.Fatalf("fuzzy search with a %d-rune term failed: %v", len(long), err)
+	}
+	if len(names) != 1 || names[0] != "x"+long+"y" {
+		t.Fatalf("fuzzy search with a long term = %v, want the row containing it", names)
 	}
 }

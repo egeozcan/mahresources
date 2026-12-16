@@ -791,8 +791,9 @@ var ErrReductionOwnerUnavailable = errors.New("the account that owns this Resour
 // dispatch and may wait for capacity before it starts, and the account can be
 // disabled or have its scope changed in between. An owner who is disabled or deleted
 // since the claim fails closed with ErrReductionOwnerUnavailable instead of running
-// on the caller's wider handle.
-func (ctx *MahresourcesContext) boundToReductionOwner(owner *uint, checkOwner bool) (*MahresourcesContext, error) {
+// on the caller's wider handle. The reads end when parent is cancelled (the
+// job's context), so a cancelled run does not wait out a stalled read.
+func (ctx *MahresourcesContext) boundToReductionOwner(parent context.Context, owner *uint, checkOwner bool) (*MahresourcesContext, error) {
 	if !checkOwner || owner == nil || *owner == 0 {
 		return ctx, nil
 	}
@@ -800,7 +801,7 @@ func (ctx *MahresourcesContext) boundToReductionOwner(owner *uint, checkOwner bo
 	// principal bound: a second read could see a disable the first missed and
 	// bind a deny-all principal without an error, so the run would go on and
 	// replace the plan with an empty one.
-	return ctx.dispatchBindingAccount(*owner, func(user *models.User) error {
+	return ctx.dispatchBindingAccount(parent, *owner, func(user *models.User) error {
 		if user == nil || user.Disabled {
 			return ErrReductionOwnerUnavailable
 		}

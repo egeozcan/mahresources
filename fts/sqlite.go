@@ -3,6 +3,7 @@ package fts
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -180,6 +181,10 @@ func escapeLikeWildcards(s string) string {
 	return s
 }
 
+// maxFuzzyRunes is the longest term fuzzyFallback expands into one single-char
+// wildcard pattern per position; a longer term is matched as a plain substring.
+const maxFuzzyRunes = 64
+
 // fuzzyFallback provides basic fuzzy matching for SQLite using LIKE patterns.
 // It searches name and description columns, plus original_name for the resources table.
 //
@@ -196,8 +201,10 @@ func (s *SQLiteFTS) fuzzyFallback(db *gorm.DB, tableName, term string) *gorm.DB 
 		searchCols = append(searchCols, tableName+".original_name")
 	}
 
-	if len(term) <= 2 {
-		// For very short terms, just use contains across all columns
+	if len(term) <= 2 || utf8.RuneCountInString(term) > maxFuzzyRunes {
+		// For very short terms, just use contains across all columns. A long
+		// term does the same: one OR branch per rune per column would pass
+		// SQLite's expression-depth limit (1000) and fail the statement.
 		var conditions []string
 		var args []interface{}
 		for _, col := range searchCols {

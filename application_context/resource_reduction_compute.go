@@ -336,7 +336,7 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 	// the bound receiver (streamReductionPlanOwned), so it reads and writes under the
 	// owner's scope. Only the lease admission above, the lease renewal ticker and the
 	// failure record stay on this handle.
-	clustering, bindErr := ctx.boundToReductionOwner(claimOwner, checkOwner)
+	clustering, bindErr := ctx.boundToReductionOwner(jobCtx, claimOwner, checkOwner)
 	if bindErr != nil {
 		return ctx.failReductionCompute(reductionID, jobID, generation, bindErr)
 	}

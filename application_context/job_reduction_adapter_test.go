@@ -631,7 +631,7 @@ func TestTheOwnerBindingBindsTheAccountItAccepted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove("test:disable-after-account-read") })
 
-	bound, err := ctx.boundToReductionOwner(&reviewer.ID, true)
+	bound, err := ctx.boundToReductionOwner(context.Background(), &reviewer.ID, true)
 	if err != nil {
 		if !errors.Is(err, ErrReductionOwnerUnavailable) {
 			t.Fatalf("binding failed with %v, want ErrReductionOwnerUnavailable or the owner's binding", err)
