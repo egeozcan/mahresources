@@ -1,7 +1,9 @@
 package application_context
 
 import (
+	"context"
 	"errors"
+	"log"
 	"time"
 
 	"mahresources/auth"
@@ -26,6 +28,17 @@ var (
 // sessionTouchInterval throttles LastSeenAt writes so validating a session on
 // every request does not produce a database write each time.
 const sessionTouchInterval = time.Minute
+
+// maxSessionsPerUser caps one account's browser sessions. A login past it
+// evicts the least recently seen session rather than refusing, so the cap can
+// never lock anyone out; it only stops a loop of valid logins (or a CI job
+// running mr auth login) from growing the table without bound. A variable so
+// tests can lower it.
+var maxSessionsPerUser = 50
+
+// ExpiredSessionSweepInterval is how often StartExpiredSessionSweep purges
+// expired sessions.
+const ExpiredSessionSweepInterval = time.Hour
 
 // loginLockWait bounds how long minting a session waits for the user-management
 // lock on PostgreSQL, where the advisory lock would otherwise wait forever.
@@ -114,7 +127,10 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		if !auth.ValidAccountRole(&user) {
 			return ErrInvalidCredentials
 		}
-		return tx.Create(session).Error
+		if err := tx.Create(session).Error; err != nil {
+			return err
+		}
+		return evictSessionsOverCap(tx, user.ID)
 	})
 	if err != nil {
 		if isLockContentionError(err) {
@@ -214,6 +230,48 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 	err := ctx.db.Where("user_id = ? AND expires_at > ?", userID, time.Now()).
 		Order("last_seen_at desc").Find(&sessions).Error
 	return sessions, err
+}
+
+// evictSessionsOverCap deletes a user's least recently seen sessions beyond
+// maxSessionsPerUser. Runs in the login's locked transaction, so a user holds
+// at most cap+1 rows while it runs and plucking every id is cheap.
+func evictSessionsOverCap(tx *gorm.DB, userID uint) error {
+	var ids []uint
+	if err := tx.Model(&models.Session{}).Where("user_id = ?", userID).
+		Order("last_seen_at DESC").Order("id DESC").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) <= maxSessionsPerUser {
+		return nil
+	}
+	return tx.Where("id IN ?", ids[maxSessionsPerUser:]).Delete(&models.Session{}).Error
+}
+
+// StartExpiredSessionSweep purges expired sessions now and then every interval
+// until stop is done; the returned channel closes when it has stopped. Nothing
+// else removes a session whose cookie the browser discarded at expiry.
+func (ctx *MahresourcesContext) StartExpiredSessionSweep(stop context.Context, interval time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sweep := func() {
+			if _, err := ctx.DeleteExpiredSessions(); err != nil {
+				log.Printf("Warning: expired session sweep: %v", err)
+			}
+		}
+		sweep()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop.Done():
+				return
+			case <-ticker.C:
+				sweep()
+			}
+		}
+	}()
+	return done
 }
 
 // DeleteExpiredSessions purges expired sessions and returns how many were removed.

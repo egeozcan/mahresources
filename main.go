@@ -1099,6 +1099,7 @@ func main() {
 	// This allows long-lived handlers (e.g. SSE) to detect shutdown and return.
 	serverCtx, serverCancel := gocontext.WithCancel(gocontext.Background())
 	context.StartMetadataIndexer(serverCtx)
+	sessionSweepDone := context.StartExpiredSessionSweep(serverCtx, application_context.ExpiredSessionSweepInterval)
 	// A manifest row that comes due later (a failed file step's backoff) or whose drain
 	// died is retried here, not only at the next start.
 	manifestReplayDone := context.StartResourceManifestReplay(serverCtx, application_context.ResourceManifestReplayInterval)
@@ -1144,9 +1145,12 @@ func main() {
 	}
 
 	serverCancel()
-	select {
-	case <-manifestReplayDone:
-	case <-time.After(5 * time.Second):
+	stopWait := time.After(5 * time.Second)
+	for _, done := range []<-chan struct{}{manifestReplayDone, sessionSweepDone} {
+		select {
+		case <-done:
+		case <-stopWait:
+		}
 	}
 
 	shutdownCtx, shutdownCancel := gocontext.WithTimeout(gocontext.Background(), 30*time.Second)

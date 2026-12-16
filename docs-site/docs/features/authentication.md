@@ -122,6 +122,8 @@ Browser login sessions are governed by two settings:
 - **`SESSION_TTL`** (`-session-ttl`) controls how long a session stays valid. The default is `720h` -- 30 days.
 - **`SESSION_COOKIE_SECURE`** (`-session-cookie-secure`) marks the session cookie `Secure`, so the browser only sends it over HTTPS. Enable this whenever Mahresources is served behind TLS.
 
+Expired sessions are deleted at startup and then once an hour. One account holds at most 50 sessions: a login past that signs out the account's least recently used session rather than refusing the login.
+
 ## CSRF protection
 
 The session cookie is set `SameSite=Lax`, which by itself blocks cross-site state-changing requests (POST / PUT / DELETE). On top of that baseline, each session carries a random synchronizer token (defense-in-depth):
