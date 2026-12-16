@@ -44,6 +44,10 @@ type scopeFilter struct {
 	membership      map[uint]struct{}
 	allowedJSONOnce sync.Once
 	allowedJSON     string
+
+	// broadMu guards broad, the per-table answer of probeBroadOwnerSet.
+	broadMu sync.Mutex
+	broad   map[string]bool
 }
 
 func (sf *scopeFilter) containsGroup(id uint) bool {
@@ -635,8 +639,53 @@ func scopeReadCallback(db *gorm.DB) {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col))
+	qualified := fmt.Sprintf("%s.%s", db.Statement.Quote(table), col)
+	cond, arg := sf.condition(db, qualified)
+	if col == "owner_id" && sf.probeBroadOwnerSet(db, table) {
+		// See probeBroadOwnerSet: the unary plus keeps SQLite from driving
+		// the statement through the owner index.
+		cond = "+" + cond
+	}
 	db.Where(cond, arg)
+}
+
+// broadOwnerProbeRows is how many visible rows make an owner set broad.
+const broadOwnerProbeRows = 2000
+
+// probeBroadOwnerSet reports whether a JSON-bound allow-list reaches many rows
+// of table, on SQLite only. SQLite cannot estimate how many ids a json_each
+// list holds, so it drives every such statement through the owner index and,
+// for a page ordered by another column, sorts every visible row: with a subtree
+// owning most of the library that cost hundreds of milliseconds where the
+// inline list it replaces (#112) scanned the sort index and stopped after a
+// page. An inline list lets SQLite choose by the list's size; this restores
+// that choice with one bounded count per table and request (at most
+// broadOwnerProbeRows index entries). A broad set is then filtered rather than
+// used to drive, and a sparse one keeps the owner-index plan.
+func (sf *scopeFilter) probeBroadOwnerSet(db *gorm.DB, table string) bool {
+	if len(sf.allowed) <= maxInlinedScopeIDs || db.Dialector.Name() != "sqlite" {
+		return false
+	}
+	sf.broadMu.Lock()
+	defer sf.broadMu.Unlock()
+	if broad, ok := sf.broad[table]; ok {
+		return broad
+	}
+	var n int64
+	quoted := db.Statement.Quote(table)
+	err := db.Session(&gorm.Session{NewDB: true}).Raw(
+		"SELECT COUNT(*) FROM (SELECT 1 FROM "+quoted+" WHERE "+quoted+".owner_id IN ("+scopeIDsSubquery(db)+") LIMIT ?)",
+		sf.relationScopeJSON(), broadOwnerProbeRows).Row().Scan(&n)
+	if err != nil {
+		// No answer is not an answer to keep: the statement still runs, on
+		// the owner-index plan, and the next one probes again.
+		return false
+	}
+	if sf.broad == nil {
+		sf.broad = map[string]bool{}
+	}
+	sf.broad[table] = n >= broadOwnerProbeRows
+	return sf.broad[table]
 }
 
 // maxInlinedScopeIDs bounds how many group ids a scoped statement binds as one

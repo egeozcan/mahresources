@@ -176,9 +176,8 @@ func (ctx *MahresourcesContext) dispatchBinding(userID uint) (*MahresourcesConte
 // account before it is bound. It reads the user once under the same bound and
 // hands that row to accept (nil when the account no longer exists). The reads
 // end when parent does or the bound passes; the binding returned carries
-// neither. An error
-// from accept is returned as is, and otherwise the principal of that same row
-// is bound, so the account accepted is the account bound.
+// neither. An error from accept is returned as is, and otherwise the principal
+// of that same row is bound, so the account accepted is the account bound.
 func (ctx *MahresourcesContext) dispatchBindingAccount(parent context.Context, userID uint, accept func(*models.User) error) (*MahresourcesContext, error) {
 	if parent == nil {
 		parent = context.Background()

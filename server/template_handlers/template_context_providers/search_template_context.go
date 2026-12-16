@@ -1,12 +1,17 @@
 package template_context_providers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/flosch/pongo2/v8"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 )
+
+// errSearchPageFailed is what the search page shows when a search query fails.
+var errSearchPageFailed = errors.New("search failed")
 
 // WS6, finding 32 — the full search-results page.
 //
@@ -74,7 +79,11 @@ func SearchPageContextProvider(context SearchPageContext) func(request *http.Req
 			Limit: searchPageLimit,
 		})
 		if err != nil {
-			return addErrContext(err, baseContext)
+			// The cause names tables and indexes, and addErrContext would
+			// read a Postgres "does not exist" as a bad sort column: log it
+			// and show a generic server error.
+			log.Printf("search page failed: %v", err)
+			return addErrContext(errSearchPageFailed, baseContext)
 		}
 
 		byType := make(map[string][]query_models.SearchResultItem, len(searchTypeOrder))
