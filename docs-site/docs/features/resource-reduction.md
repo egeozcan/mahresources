@@ -459,6 +459,8 @@ A Reduction is visible to the person who created it and to administrators. A Red
 
 Membership is re-checked against your current access both when the page renders and again when you apply, because a scope-limited account's subtree can change after a Reduction is created.
 
+A clustering run is bound to the Reduction's owner, not to whoever starts it. When an administrator presses Recompute on a scope-limited account's Reduction, or retries its failed or cancelled run from the Job Center, the run clusters as the owner: it finds the Resources, and the duplicates of them, that the owner could find. The plan an administrator computes is the plan the owner would have computed, and a Resource id in the Extent that the owner may not see resolves to nothing. If the owner's account has been disabled or deleted, the run fails with an error saying so instead of running with the administrator's wider access.
+
 A Cluster reaching a Resource you may not see is not shown, not counted, not named in an apply result, and answers every action exactly as a Cluster that does not exist, including on the `.json` form of the page. Its identifier is derived from its members' IDs, so anything that confirmed such a Cluster existed would give those IDs away.
 
 ## Limitations

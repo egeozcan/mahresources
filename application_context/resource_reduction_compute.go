@@ -328,6 +328,14 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 	if reductionComputeAfterClaimHook != nil {
 		reductionComputeAfterClaimHook()
 	}
+	// The plan is the owner's, whoever pressed Recompute or Retry: the Extent, the
+	// Winner candidates and every duplicate lookup are resolved through the handle's
+	// scope, and an administrator's handle is unscoped. Only the clustering reads run
+	// bound; the lease, the failure record and the landing stay on this handle.
+	clustering, bindErr := ctx.boundToReductionOwner(claimOwner, checkOwner)
+	if bindErr != nil {
+		return ctx.failReductionCompute(reductionID, jobID, generation, bindErr)
+	}
 	started := time.Now()
 	ticker, stopTicker := context.WithCancel(jobCtx)
 	defer stopTicker()
@@ -337,7 +345,7 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 
 	var err error
 	for attempt := 0; attempt < reductionComputeAttempts; attempt++ {
-		err = ctx.streamReductionPlanOwned(jobCtx, reductionID, jobID, generation, progress, claimOwner, checkOwner)
+		err = clustering.streamReductionPlanOwned(jobCtx, reductionID, jobID, generation, progress, claimOwner, checkOwner)
 		if err == nil || !isLockContentionError(err) || jobCtx.Err() != nil {
 			break
 		}

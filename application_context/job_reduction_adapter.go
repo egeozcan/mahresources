@@ -771,3 +771,39 @@ func (ctx *MahresourcesContext) startReductionComputeQueueJob(
 	}
 	return ctx.submitQueueJob(opts, legacyID, ref, runFn)
 }
+
+// ErrReductionOwnerUnavailable is what a clustering run records when the account that
+// owns the Reduction is disabled or gone, so there is no principal to cluster as.
+var ErrReductionOwnerUnavailable = errors.New("the account that owns this Resource Reduction is disabled or deleted, so it cannot be computed")
+
+// boundToReductionOwner returns this context bound to the Reduction owner's account,
+// so a clustering run reaches exactly what the owner could reach.
+//
+// A Recompute by an administrator, or a Retry that ran under the administrator who
+// pressed it, otherwise clusters on an unscoped handle and stores Clusters whose
+// members lie outside a confined owner's subtree. Extent ids the owner named but may
+// not see resolve to nothing under the owner's binding for the same reason.
+//
+// It does nothing when the claim carries no owner to check (checkOwner false), when
+// the row has no owner id, or when this handle is already bound to that account. An
+// owner who is disabled or deleted since the claim fails closed with
+// ErrReductionOwnerUnavailable instead of running on the caller's wider handle.
+func (ctx *MahresourcesContext) boundToReductionOwner(owner *uint, checkOwner bool) (*MahresourcesContext, error) {
+	if !checkOwner || owner == nil || *owner == 0 {
+		return ctx, nil
+	}
+	if principal := ctx.Principal(); principal != nil && principal.UserID == *owner {
+		return ctx, nil
+	}
+	var user models.User
+	if err := ctx.db.Where("id = ?", *owner).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrReductionOwnerUnavailable
+		}
+		return nil, err
+	}
+	if user.Disabled {
+		return nil, ErrReductionOwnerUnavailable
+	}
+	return ctx.dispatchBinding(user.ID)
+}
