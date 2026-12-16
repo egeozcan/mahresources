@@ -519,7 +519,11 @@ func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) 
 		if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
 			return err
 		}
-		// As in DeleteGroup: judge every target against the current subtree.
+		// As in DeleteGroup: the tree lock, then every target judged against
+		// the current subtree.
+		if err := altCtx.lockGroupTreeMutation(altCtx.db); err != nil {
+			return err
+		}
 		rescoped, err := altCtx.rescopeTx(altCtx.db)
 		if err != nil {
 			return err

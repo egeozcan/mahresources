@@ -674,6 +674,13 @@ func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 		if err := txCtx.lockUserManagementMutation(txCtx.db); err != nil {
 			return err
 		}
+		// Re-owning the children is a re-parent, so it joins the tree-mutation
+		// protocol after the user-management lock (see group_tree_lock.go);
+		// otherwise a stale scoped re-parent queued on a child's row overwrites
+		// the delete's change on Postgres (#113).
+		if err := txCtx.lockGroupTreeMutation(txCtx.db); err != nil {
+			return err
+		}
 		// A delete re-owns the group's children and content to the root, so the
 		// group is judged against the subtree as it is now, not the request's
 		// allow-list snapshot. The account is re-read for every principal (see

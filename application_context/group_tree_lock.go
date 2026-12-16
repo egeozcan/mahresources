@@ -12,7 +12,9 @@ import (
 
 // groupTreeAdvisoryLockKey identifies the process-independent PostgreSQL
 // transaction lock shared by every mutation that can re-parent a group: the
-// ordinary group update's cycle walk and the mass edit's group owner op. A
+// ordinary group update, the mass edit's group owner op (set or clear), group
+// merge, and group delete (which re-owns the deleted group's children).
+// internal/arch/group_tree_lock_test.go pins that list. A
 // cycle is not a property of one row but of the whole ancestor CHAIN between
 // the new owner and the target, and row locks cannot freeze a chain that a
 // concurrent re-parent is extending while the walk is still reading it. One
@@ -28,8 +30,8 @@ const groupTreeAdvisoryLockKey int64 = 0x6d61687267727473 // "mahrgrts"
 // is read or locked — an advisory lock taken after row locks could invert
 // against another transaction holding the advisory lock and waiting for those
 // rows. The GLOBAL advisory order is: the user-management lock first when a
-// transaction needs it (MergeGroups does; UpdateGroup and the mass edit do
-// not), then the tree lock, then model rows. Transactions that never take the
+// transaction needs it (MergeGroups and the group deletes do; UpdateGroup and
+// the mass edit do not), then the tree lock, then model rows. Transactions that never take the
 // user-management lock (UpdateGroup, the mass edit) take the tree lock as
 // their first operation.
 //

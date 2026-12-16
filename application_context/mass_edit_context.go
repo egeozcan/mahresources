@@ -391,14 +391,15 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 	}
 
 	err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		// A group re-parent participates in the tree-mutation protocol BEFORE
+		// A group re-parent (an owner set or clear; a clear is a re-parent to
+		// the root, #113) participates in the tree-mutation protocol BEFORE
 		// any row lock is taken: the cycle check reads an ancestor chain that
 		// a concurrent UpdateGroup could be extending, and the advisory lock
 		// (shared with UpdateGroup's re-parent branch) serialises them. First
 		// operation in the transaction — an advisory lock taken after row
 		// locks could invert against a transaction holding it and waiting for
 		// those rows.
-		if spec.entity == "group" && q.OwnerOp == "set" {
+		if spec.entity == "group" && q.OwnerOp != "" {
 			if err := txCtx.lockGroupTreeMutation(txCtx.db); err != nil {
 				return err
 			}
