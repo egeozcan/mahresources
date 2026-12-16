@@ -2195,8 +2195,14 @@ func (ctx *MahresourcesContext) CountMRQLScoped(reqCtx context.Context, parsed *
 
 // ResolveParentScopeID returns the owner_id of the group with the given ID.
 // Returns mrql.UnresolvedScopeSentinel if the group doesn't exist or has no owner.
+// For a group-limited principal the parent of its scope root, and anything
+// about a group outside the subtree, is unresolved too (#122).
 func (ctx *MahresourcesContext) ResolveParentScopeID(groupID uint) uint {
 	if groupID == 0 {
+		return mrql.UnresolvedScopeSentinel
+	}
+	if scopeRoot, forced, deny := ctx.principalForcedScope(); deny ||
+		(forced && (groupID == scopeRoot || ctx.ResolveRootScopeID(groupID) != scopeRoot)) {
 		return mrql.UnresolvedScopeSentinel
 	}
 	var ownerID *uint
@@ -2209,18 +2215,34 @@ func (ctx *MahresourcesContext) ResolveParentScopeID(groupID uint) uint {
 
 // ResolveRootScopeID walks the ownership chain from the given group ID to find
 // the root group. Returns mrql.UnresolvedScopeSentinel if the group doesn't exist.
+// For a group-limited principal the walk stops at its scope root, and a group
+// whose chain never reaches the scope root is outside the subtree and
+// unresolved (#122).
 func (ctx *MahresourcesContext) ResolveRootScopeID(groupID uint) uint {
 	if groupID == 0 {
 		return mrql.UnresolvedScopeSentinel
 	}
+	scopeRoot, forced, deny := ctx.principalForcedScope()
+	if deny {
+		return mrql.UnresolvedScopeSentinel
+	}
+	root := func(id uint) uint {
+		if forced && id != scopeRoot {
+			return mrql.UnresolvedScopeSentinel
+		}
+		return id
+	}
 	current := groupID
 	for i := 0; i < 50; i++ {
+		if forced && current == scopeRoot {
+			return current
+		}
 		var ownerID *uint
 		err := ctx.db.Table("groups").Select("owner_id").Where("id = ?", current).Scan(&ownerID).Error
 		if err != nil || ownerID == nil || *ownerID == 0 {
-			return current
+			return root(current)
 		}
 		current = *ownerID
 	}
-	return current
+	return root(current)
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"mahresources/models"
+	"mahresources/mrql"
 )
 
 type presentationScopeResolver struct{ root uint }
@@ -74,5 +75,33 @@ func TestBuildMetaContextUsesPreloadedOwnerPresentation(t *testing.T) {
 	if mctx.ScopeGroupName != "Frontend" || mctx.ScopeCategoryName != "PM Epic" ||
 		mctx.ParentGroupName != "Launch" || mctx.ParentCategoryName != "PM Project" {
 		t.Fatalf("presentation names = %#v", mctx)
+	}
+}
+
+// clampedScopeResolver answers like a group-limited principal's context whose
+// scope root is root: the root's parent is unresolved.
+type clampedScopeResolver struct{ root uint }
+
+func (r clampedScopeResolver) DeferredSigningKey() []byte { return nil }
+func (r clampedScopeResolver) ResolveParentScopeID(groupID uint) uint {
+	if groupID == r.root {
+		return mrql.UnresolvedScopeSentinel
+	}
+	return r.root
+}
+func (r clampedScopeResolver) ResolveRootScopeID(uint) uint { return r.root }
+
+// A group's parent comes from the resolver, not the raw OwnerId, so a scope
+// root does not hand its hidden parent's id to a template (#122).
+func TestBuildMetaContextGroupParentComesFromTheResolver(t *testing.T) {
+	hiddenParent := uint(2)
+	root := &models.Group{OwnerId: &hiddenParent}
+	root.ID = 3
+	mctx := buildMetaContext(root, clampedScopeResolver{root: 3})
+	if mctx == nil {
+		t.Fatal("no meta context")
+	}
+	if mctx.ParentGroupID != mrql.UnresolvedScopeSentinel {
+		t.Fatalf("ParentGroupID = %d, want the sentinel", mctx.ParentGroupID)
 	}
 }

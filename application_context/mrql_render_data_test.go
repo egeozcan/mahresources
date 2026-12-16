@@ -9,9 +9,11 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/sqlitestats"
+	"mahresources/mrql"
 )
 
 func setupMRQLRenderDataTest(t *testing.T) (*MahresourcesContext, *gorm.DB) {
@@ -92,4 +94,114 @@ func TestLoadMRQLRenderDataBatchesScopesAndCaches(t *testing.T) {
 	if queries.Load() != firstCount {
 		t.Fatalf("cache hit issued queries: before=%d after=%d", firstCount, queries.Load())
 	}
+}
+
+// #122: the ancestry walk behind ctx.presentation.{parent,root} stops at a
+// group-limited principal's scope root, so it hands no name, category or id of
+// a group above it to a plugin shortcode.
+func runMRQLRenderScopesStopAtTheScopeRoot(t *testing.T, ctx *MahresourcesContext) {
+	t.Helper()
+	db := ctx.db
+	secret := &models.Category{Name: "Secret Category"}
+	if err := db.Create(secret).Error; err != nil {
+		t.Fatal(err)
+	}
+	top := &models.Group{Name: "Confidential clients", CategoryId: &secret.ID}
+	if err := db.Create(top).Error; err != nil {
+		t.Fatal(err)
+	}
+	parent := &models.Group{Name: "Client: Acme Corp", OwnerId: &top.ID, CategoryId: &secret.ID}
+	if err := db.Create(parent).Error; err != nil {
+		t.Fatal(err)
+	}
+	scopeRoot := &models.Group{Name: "Project X", OwnerId: &parent.ID}
+	if err := db.Create(scopeRoot).Error; err != nil {
+		t.Fatal(err)
+	}
+	child := &models.Group{Name: "Sub", OwnerId: &scopeRoot.ID}
+	if err := db.Create(child).Error; err != nil {
+		t.Fatal(err)
+	}
+	sentinel := mrql.UnresolvedScopeSentinel
+	hidden := map[string]bool{top.Name: true, parent.Name: true, secret.Name: true}
+	leaks := func(s MRQLRenderScope) bool {
+		return hidden[s.ScopeGroupName] || hidden[s.ScopeCategoryName] ||
+			hidden[s.ParentGroupName] || hidden[s.ParentCategoryName] ||
+			hidden[s.RootGroupName] || hidden[s.RootCategoryName] ||
+			s.ParentGroupID == parent.ID || s.ParentGroupID == top.ID ||
+			s.RootGroupID == parent.ID || s.RootGroupID == top.ID
+	}
+
+	guest := &auth.Principal{Role: models.RoleGuest, ScopeGroupID: &scopeRoot.ID}
+	for name, scoped := range map[string]*MahresourcesContext{
+		"WithPrincipal":     ctx.WithPrincipal(guest),
+		"WithMRQLPrincipal": ctx.WithMRQLPrincipal(context.Background(), guest),
+	} {
+		data, err := scoped.LoadMRQLRenderData(WithMRQLRenderDataCache(context.Background()), nil, nil, nil, []uint{scopeRoot.ID, child.ID, parent.ID})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := data.Scopes[scopeRoot.ID]
+		if got.ParentGroupName != "" || got.ParentCategoryName != "" || got.ParentGroupID != sentinel ||
+			got.RootGroupID != scopeRoot.ID || got.RootGroupName != scopeRoot.Name {
+			t.Errorf("%s: scope root presentation = %#v", name, got)
+		}
+		got = data.Scopes[child.ID]
+		if got.ParentGroupID != scopeRoot.ID || got.ParentGroupName != scopeRoot.Name || got.RootGroupID != scopeRoot.ID || got.RootGroupName != scopeRoot.Name {
+			t.Errorf("%s: child presentation = %#v", name, got)
+		}
+		for id, s := range data.Scopes {
+			if leaks(s) {
+				t.Errorf("%s: scope of %d carries a group outside the subtree: %#v", name, id, s)
+			}
+		}
+		if p := scoped.ResolveParentScopeID(scopeRoot.ID); p != sentinel {
+			t.Errorf("%s: ResolveParentScopeID(scope root) = %d, want the sentinel", name, p)
+		}
+		if p := scoped.ResolveParentScopeID(child.ID); p != scopeRoot.ID {
+			t.Errorf("%s: ResolveParentScopeID(child) = %d, want the scope root", name, p)
+		}
+		if r := scoped.ResolveRootScopeID(child.ID); r != scopeRoot.ID {
+			t.Errorf("%s: ResolveRootScopeID(child) = %d, want the scope root", name, r)
+		}
+		if p, r := scoped.ResolveParentScopeID(parent.ID), scoped.ResolveRootScopeID(parent.ID); p != sentinel || r != sentinel {
+			t.Errorf("%s: an outside group resolved to parent %d, root %d; want the sentinel", name, p, r)
+		}
+	}
+
+	deny := &auth.Principal{Role: models.RoleGuest}
+	for name, scoped := range map[string]*MahresourcesContext{
+		"WithPrincipal":     ctx.WithPrincipal(deny),
+		"WithMRQLPrincipal": ctx.WithMRQLPrincipal(context.Background(), deny),
+	} {
+		data, err := scoped.LoadMRQLRenderData(WithMRQLRenderDataCache(context.Background()), nil, nil, nil, []uint{scopeRoot.ID, child.ID})
+		if err != nil {
+			t.Fatalf("deny %s: %v", name, err)
+		}
+		for id, s := range data.Scopes {
+			if s != (MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}) {
+				t.Errorf("deny %s: scope of %d = %#v, want empty", name, id, s)
+			}
+		}
+		if p, r := scoped.ResolveParentScopeID(child.ID), scoped.ResolveRootScopeID(child.ID); p != sentinel || r != sentinel {
+			t.Errorf("deny %s: resolved parent %d, root %d; want the sentinel", name, p, r)
+		}
+	}
+
+	// An unconfined reader still gets the whole chain.
+	data, err := ctx.LoadMRQLRenderData(WithMRQLRenderDataCache(context.Background()), nil, nil, nil, []uint{scopeRoot.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := data.Scopes[scopeRoot.ID]; got.ParentGroupID != parent.ID || got.ParentGroupName != parent.Name || got.RootGroupID != top.ID || got.RootCategoryName != secret.Name {
+		t.Fatalf("unscoped presentation = %#v", got)
+	}
+	if ctx.ResolveRootScopeID(scopeRoot.ID) != top.ID || ctx.ResolveParentScopeID(scopeRoot.ID) != parent.ID {
+		t.Fatal("unscoped Resolve*ScopeID stopped short of the real chain")
+	}
+}
+
+func TestMRQLRenderScopesStopAtTheScopeRoot(t *testing.T) {
+	ctx, _ := setupMRQLRenderDataTest(t)
+	runMRQLRenderScopesStopAtTheScopeRoot(t, ctx)
 }

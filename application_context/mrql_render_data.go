@@ -223,6 +223,26 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		return nil
 	}
 
+	// A group-limited principal may not learn anything above its scope root
+	// (#122): the walk stops there, so the scope root is the root of every chain
+	// it can see and its own parent stays unresolved. A start group whose walk
+	// never meets the scope root is outside the subtree and resolves to nothing.
+	// This is checked here rather than through the handle's allow-list because
+	// a WithMRQLPrincipal handle carries none.
+	sentinel := mrql.UnresolvedScopeSentinel
+	scopeRoot, forced, deny := ctx.principalForcedScope()
+	if deny {
+		for _, id := range missing {
+			cache.scopes[id] = MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}
+			cache.loadedScopes[id] = true
+		}
+		return nil
+	}
+	stop, stopArgs := "", []any{missing}
+	if forced {
+		stop, stopArgs = " AND a.id <> ?", append(stopArgs, scopeRoot)
+	}
+
 	type ancestryRow struct {
 		StartID      uint   `gorm:"column:start_id"`
 		ID           uint   `gorm:"column:id"`
@@ -239,7 +259,7 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 			SELECT a.start_id, g.id, g.owner_id, a.depth + 1
 			FROM mrql_ancestry a
 			JOIN groups g ON g.id = a.owner_id
-			WHERE a.depth < 50
+			WHERE a.depth < 50`+stop+`
 		)
 		SELECT a.start_id, a.id, a.owner_id, g.name,
 			COALESCE(c.name, '') AS category_name, a.depth
@@ -247,7 +267,7 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		JOIN groups g ON g.id = a.id
 		LEFT JOIN categories c ON c.id = g.category_id
 		ORDER BY start_id, depth
-	`, missing).Scan(&rows).Error
+	`, stopArgs...).Scan(&rows).Error
 	if err != nil {
 		if reqErr := reqCtx.Err(); reqErr != nil {
 			return reqErr
@@ -255,7 +275,6 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		return err
 	}
 
-	sentinel := mrql.UnresolvedScopeSentinel
 	for _, id := range missing {
 		cache.scopes[id] = MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}
 	}
@@ -264,7 +283,7 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		if row.Depth == 0 {
 			scope.ScopeGroupName = row.Name
 			scope.ScopeCategoryName = row.CategoryName
-			if row.OwnerID != nil && *row.OwnerID > 0 {
+			if row.OwnerID != nil && *row.OwnerID > 0 && !(forced && row.ID == scopeRoot) {
 				scope.ParentGroupID = *row.OwnerID
 			}
 		}
@@ -280,6 +299,9 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		cache.scopes[row.StartID] = scope
 	}
 	for _, id := range missing {
+		if forced && cache.scopes[id].RootGroupID != scopeRoot {
+			cache.scopes[id] = MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}
+		}
 		cache.loadedScopes[id] = true
 	}
 	return nil

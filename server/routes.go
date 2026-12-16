@@ -351,20 +351,10 @@ func offeredActions(access auth.PluginAccess, actions []plugin_system.ActionRegi
 	return offered
 }
 
-// resolveEntityScope computes the three scope IDs (scope, parent, root) for an entity.
-// For groups, the caller should set ScopeGroupID = group.ID after this returns.
-// ownerID is the entity's OwnerId pointer.
+// resolveEntityScope computes the three scope IDs (scope, parent, root) for a
+// resource or note. ownerID is the entity's OwnerId pointer. A group is its own
+// scope and asks appCtx for its parent and root.
 func resolveEntityScope(appCtx *application_context.MahresourcesContext, entityType string, ownerID *uint) (scopeID, parentID, rootID uint) {
-	if entityType == "group" {
-		// For groups, scope is self (set by caller). Parent = owner, root = walk chain.
-		if ownerID != nil && *ownerID > 0 {
-			parentID = *ownerID
-		} else {
-			parentID = mrql.UnresolvedScopeSentinel
-		}
-		// rootID will be resolved from the group's own ID by the caller
-		return 0, parentID, mrql.UnresolvedScopeSentinel
-	}
 	// Resources and notes: scope = owner group
 	if ownerID != nil && *ownerID > 0 {
 		scopeID = *ownerID
@@ -561,7 +551,8 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		}
 	case "group":
 		if g, ok := mainEntity.(*models.Group); ok && g.Category != nil {
-			_, parentID, _ := resolveEntityScope(appCtx, "group", g.OwnerId)
+			// Not g.OwnerId: a scope root's parent is outside the subtree (#122).
+			parentID := appCtx.ResolveParentScopeID(g.ID)
 			metaCtx := shortcodes.MetaShortcodeContext{
 				EntityType:    "group",
 				EntityID:      g.ID,

@@ -443,14 +443,17 @@ func resolveScopeFromEntity(v reflect.Value, entityType string, entityID uint, a
 
 	if entityType == "group" {
 		scopeID = entityID
-		if ownerID != nil {
-			parentID = *ownerID
-		} else {
-			parentID = sentinel
-		}
+		// The resolver, not the raw OwnerId, answers the parent: for a
+		// group-limited principal the scope root's parent is outside the
+		// subtree and stays unresolved (#122).
 		if appCtx != nil {
+			parentID = appCtx.ResolveParentScopeID(entityID)
 			rootID = appCtx.ResolveRootScopeID(entityID)
 		} else {
+			parentID = sentinel
+			if ownerID != nil {
+				parentID = *ownerID
+			}
 			rootID = sentinel
 		}
 		return
