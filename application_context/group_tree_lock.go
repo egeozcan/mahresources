@@ -28,9 +28,39 @@ const groupTreeAdvisoryLockKey int64 = 0x6d61687267727473 // "mahrgrts"
 // not), then the tree lock, then model rows. Transactions that never take the
 // user-management lock (UpdateGroup, the mass edit) take the tree lock as
 // their first operation.
+//
+// "First operation" holds only for a transaction the operation opens itself.
+// Nested inside one the caller opened, UpdateGroup's ctx.db.Transaction is a
+// savepoint, and its tree lock (DeleteGroup's user-management lock likewise)
+// is requested after whatever rows the outer transaction has already written.
+// The outer transaction must therefore take the locks itself, up front:
+// lockAheadOfNestedGroupMutations. The only such outer transaction today is a
+// plugin's mah.db.transaction (#187).
 func (ctx *MahresourcesContext) lockGroupTreeMutation(tx *gorm.DB) error {
 	if ctx.Config.DbType == constants.DbTypePosgres {
 		return tx.Exec("SELECT pg_advisory_xact_lock(?)", groupTreeAdvisoryLockKey).Error
 	}
 	return nil
+}
+
+// lockAheadOfNestedGroupMutations takes, on Postgres, the user-management lock
+// and then the tree lock as the first statements of a transaction whose body
+// may later nest a group update, merge or delete (a plugin's
+// mah.db.transaction). The nested operation's own lock requests are then
+// re-entrant no-ops, so the global order (user-management, tree, rows) holds
+// even though the body writes rows before it reaches them.
+//
+// The cost is that such a transaction serialises, for its whole length,
+// against every group update, merge and delete and every user-management
+// mutation. A plugin transaction is a short, deliberate Lua block, and the
+// alternative is a 40P01 that aborts one side. SQLite needs nothing: the
+// transaction holds the single writer lock from BEGIN.
+func (ctx *MahresourcesContext) lockAheadOfNestedGroupMutations(tx *gorm.DB) error {
+	if ctx.Config.DbType != constants.DbTypePosgres {
+		return nil
+	}
+	if err := ctx.lockUserManagementMutation(tx); err != nil {
+		return err
+	}
+	return ctx.lockGroupTreeMutation(tx)
 }

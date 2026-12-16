@@ -1107,6 +1107,11 @@ Start jobs after the transaction returns.
 Keep the callback short for the same reason: it holds the database write lock
 for as long as it runs, and on SQLite every other writer in the process fails
 once its `busy_timeout` expires.
+On PostgreSQL the transaction also takes the locks that group updates, merges,
+deletes and account changes take, as its first statements, so a group update
+inside it cannot deadlock against a concurrent merge. Those operations wait
+for your transaction to finish, and your transaction waits for any of them
+already running before its callback starts.
 
 **Nesting is a savepoint.** Calling `mah.db.transaction` while one is already
 open marks a savepoint on it rather than opening a second transaction: your
