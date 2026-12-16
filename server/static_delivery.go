@@ -390,7 +390,11 @@ func (n noDirectoryFS) Open(name string) (http.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || info.IsDir() {
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if info.IsDir() {
 		f.Close()
 		return nil, os.ErrNotExist
 	}

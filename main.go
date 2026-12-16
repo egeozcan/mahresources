@@ -1210,13 +1210,17 @@ func main() {
 	}
 
 	serverCancel()
-	stopWait := time.After(5 * time.Second)
+	stopWait := time.NewTimer(5 * time.Second)
+waitBackground:
 	for _, done := range []<-chan struct{}{manifestReplayDone, sessionSweepDone} {
 		select {
 		case <-done:
-		case <-stopWait:
+		case <-stopWait.C:
+			// One shared deadline: once it fires, stop waiting for the rest.
+			break waitBackground
 		}
 	}
+	stopWait.Stop()
 
 	shutdownCtx, shutdownCancel := gocontext.WithTimeout(gocontext.Background(), 30*time.Second)
 	defer shutdownCancel()

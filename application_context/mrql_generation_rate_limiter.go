@@ -53,7 +53,6 @@ func (l *MRQLGenerationRateLimiter) Allow(key string, now time.Time) bool {
 	if _, exists := l.keys[key]; !exists && len(l.keys) >= l.maxKeys {
 		if !now.Before(l.nextCapacitySweep) {
 			l.sweep(now)
-			l.nextCapacitySweep = now.Add(generationRateLimiterCapacitySweepInterval)
 		}
 		if len(l.keys) >= l.maxKeys {
 			return false
@@ -71,7 +70,9 @@ func (l *MRQLGenerationRateLimiter) Allow(key string, now time.Time) bool {
 	return true
 }
 
-// sweep drops every bucket whose window has elapsed. Caller holds l.mu.
+// sweep drops every bucket whose window has elapsed and defers both the next
+// scheduled sweep and the next capacity sweep, so a request that ran one does
+// not scan the map a second time. Caller holds l.mu.
 func (l *MRQLGenerationRateLimiter) sweep(now time.Time) {
 	if l.onSweep != nil {
 		l.onSweep()
@@ -82,4 +83,5 @@ func (l *MRQLGenerationRateLimiter) sweep(now time.Time) {
 		}
 	}
 	l.nextSweep = now.Add(l.window)
+	l.nextCapacitySweep = now.Add(generationRateLimiterCapacitySweepInterval)
 }

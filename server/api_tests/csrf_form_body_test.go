@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"mahresources/models"
 )
 
 // countingBody counts the bytes a handler chain pulls from a request body.
@@ -110,5 +112,97 @@ func TestCSRF_FormFieldTokenLeavesTheFormForTheHandler(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "csrf-field-tag") {
 		t.Fatalf("handler did not see the name field: %s", rr.Body.String())
+	}
+}
+
+// Whichever way a request authenticates, a plugin never sees a csrf_token
+// field of the urlencoded body it is handed: a form-field token, a header
+// token with a stray field, and a Bearer request with a stray field.
+func TestPluginBodyNeverCarriesCSRFToken(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	bearer := newPasswordUser(t, tc, "bodybearer", "password1", models.RoleAdmin)
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+		cookies []*http.Cookie
+		body    string
+	}{
+		{"form field", nil, []*http.Cookie{cookie}, "forget=42&csrf_token=" + token + "&keep=x%20y"},
+		{"header and field", map[string]string{"X-CSRF-Token": token}, []*http.Cookie{cookie}, "forget=42&csrf_token=stray&keep=x%20y"},
+		{"bearer and field", map[string]string{"Authorization": bearer}, nil, "forget=42&csrf%5Ftoken=stray&CSRF_TOKEN=s2&keep=x%20y"},
+	}
+	for _, c := range cases {
+		for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+			h := map[string]string{"Content-Type": urlEncoded}
+			for k, v := range c.headers {
+				h[k] = v
+			}
+			rr := doReq(tc, http.MethodPost, path, h, c.cookies, strings.NewReader(c.body))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%s POST %s: want 200, got %d: %s", c.name, path, rr.Code, rr.Body.String())
+			}
+			out := rr.Body.String()
+			// A page response carries the layout, whose meta tag holds the
+			// session token; look only at what the plugin echoed.
+			if i := strings.Index(out, "<p>forget="); i >= 0 {
+				out = out[i : i+strings.Index(out[i:], "</p>")]
+			}
+			if strings.Contains(strings.ToLower(out), "csrf") && !strings.Contains(out, "token=nil") {
+				t.Errorf("%s POST %s: plugin saw a csrf field: %s", c.name, path, out)
+			}
+			if strings.Contains(out, "stray") || strings.Contains(out, token) || strings.Contains(out, "s2") {
+				t.Errorf("%s POST %s: plugin saw a token value: %s", c.name, path, out)
+			}
+			if !strings.Contains(strings.ReplaceAll(out, `\u0026`, "&"), "forget=42&keep=x%20y") {
+				t.Errorf("%s POST %s: plugin lost the form: %s", c.name, path, out)
+			}
+		}
+	}
+}
+
+// The plugin API's 1 MiB limit applies to the request as sent: a body over it
+// is refused whether the token came as a header or as a form field, even when
+// removing the token field would bring it under.
+func TestPluginAPIBodyLimitAppliesBeforeCSRFRedaction(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+
+	const limit = 1 << 20
+	for _, chunked := range []bool{false, true} {
+		// Original is limit+1 bytes; without the token field it would be far under.
+		field := "csrf_token=" + token + "&pad="
+		padded := field + strings.Repeat("a", limit+1-len(field))
+		headerBody := "pad=" + strings.Repeat("a", limit+1-len("pad="))
+		for name, tcse := range map[string]struct {
+			headers map[string]string
+			body    string
+		}{
+			"form field": {nil, padded},
+			"header":     {map[string]string{"X-CSRF-Token": token}, headerBody},
+		} {
+			h := map[string]string{"Content-Type": urlEncoded}
+			for k, v := range tcse.headers {
+				h[k] = v
+			}
+			var rd io.Reader = strings.NewReader(tcse.body)
+			if chunked {
+				// Hide the length so only the read-side limit can catch it.
+				rd = struct{ io.Reader }{rd}
+			}
+			rr := doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo", h, []*http.Cookie{cookie}, rd)
+			if rr.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("%s (chunked=%v): want 413, got %d", name, chunked, rr.Code)
+			}
+		}
+		// Exactly at the limit is accepted on both paths.
+		okField := "csrf_token=" + token + "&pad="
+		okBody := okField + strings.Repeat("a", limit-len(okField))
+		rr := doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo",
+			map[string]string{"Content-Type": urlEncoded}, []*http.Cookie{cookie}, strings.NewReader(okBody))
+		if rr.Code != http.StatusOK {
+			t.Errorf("at the limit (chunked=%v): want 200, got %d", chunked, rr.Code)
+		}
 	}
 }

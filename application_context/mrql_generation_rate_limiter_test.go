@@ -90,3 +90,23 @@ func TestMRQLGenerationRateLimiter_CapacitySweepIsCadenced(t *testing.T) {
 		t.Fatalf("expired buckets should be gone, have %d", len(l.keys))
 	}
 }
+
+func TestMRQLGenerationRateLimiter_ScheduledSweepSkipsCapacitySweep(t *testing.T) {
+	l := NewMRQLGenerationRateLimiter(2, time.Minute)
+	l.maxKeys = 3
+	sweeps := 0
+	l.onSweep = func() { sweeps++ }
+	t0 := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	for _, k := range []string{"a", "b", "c"} {
+		l.Allow(k, t0)
+	}
+	l.nextSweep = t0.Add(10 * time.Second) // scheduled sweep due, nothing expired yet
+	sweeps = 0
+	// The scheduled sweep is due and drops nothing, leaving the map full.
+	if l.Allow("d", t0.Add(10*time.Second)) {
+		t.Fatal("new key past the cap must be refused")
+	}
+	if sweeps != 1 {
+		t.Fatalf("one request ran %d sweeps, want 1", sweeps)
+	}
+}

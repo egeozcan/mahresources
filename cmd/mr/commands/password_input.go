@@ -46,13 +46,19 @@ func (p *passwordInput) given(cmd *cobra.Command) bool {
 // password being set rather than checked.
 func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error) {
 	if cmd.Flags().Changed("password") {
+		if p.value == "" {
+			return "", errors.New("--password is empty")
+		}
 		return p.value, nil
 	}
-	if p.stdin {
+	f, isFile := cmd.InOrStdin().(*os.File)
+	isTerminal := isFile && term.IsTerminal(int(f.Fd()))
+	// --password-stdin on a terminal would echo what the user types, so it
+	// reads through the same no-echo prompt as the default path.
+	if p.stdin && !isTerminal {
 		return readPasswordLine(cmd.InOrStdin())
 	}
-	f, ok := cmd.InOrStdin().(*os.File)
-	if !ok || !term.IsTerminal(int(f.Fd())) {
+	if !isTerminal {
 		return "", errors.New("no password given: pass --password-stdin to read it from standard input, or run in a terminal to be prompted")
 	}
 	pw, err := promptPassword(cmd, f, "Password: ")
@@ -84,15 +90,29 @@ func promptPassword(cmd *cobra.Command, f *os.File, label string) (string, error
 	return string(b), nil
 }
 
-// readPasswordLine reads the first line of r, without its line ending.
+// readPasswordLine reads the first line of r, without its line ending. A line
+// longer than maxPasswordLine is rejected rather than truncated.
 func readPasswordLine(r io.Reader) (string, error) {
-	line, err := bufio.NewReader(r).ReadString('\n')
+	// The buffer holds the longest accepted line plus a CRLF ending, so
+	// ReadSlice reports ErrBufferFull exactly when the line is too long.
+	b, err := bufio.NewReaderSize(r, maxPasswordLine+2).ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return "", fmt.Errorf("--password-stdin line is too long (limit %d bytes)", maxPasswordLine)
+	}
 	if err != nil && err != io.EOF {
 		return "", fmt.Errorf("read password from standard input: %w", err)
 	}
-	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	line := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if len(line) > maxPasswordLine {
+		return "", fmt.Errorf("--password-stdin line is too long (limit %d bytes)", maxPasswordLine)
+	}
 	if line == "" {
 		return "", errors.New("--password-stdin read an empty password")
 	}
 	return line, nil
 }
+
+// maxPasswordLine bounds the password read from standard input, in bytes,
+// excluding the line ending. Bcrypt uses only the first 72 bytes, so this is
+// generous; it exists so a wrong redirect cannot make mr buffer a whole file.
+const maxPasswordLine = 4096

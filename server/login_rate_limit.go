@@ -23,6 +23,10 @@ import (
 //     username is admitted untracked and is limited by its IP key alone.
 const loginRateLimiterMaxKeys = 25000
 
+// loginRateLimiterSweepInterval bounds how often a full username table is
+// swept for expired keys behind a live front entry.
+const loginRateLimiterSweepInterval = time.Second
+
 const (
 	loginKeyOther byte = iota
 	loginKeyIP
@@ -40,9 +44,13 @@ type loginAttemptRecord struct {
 }
 
 // loginKeyState is one tracked key: its attempts and its place in the recency
-// list of its kind (front = least recently charged).
+// list of its kind (front = least recently charged). A key with a reservation
+// in flight (pending > 0) is pinned: it is not in the list (elem is nil) until
+// its last pending record resolves, so the front of the list is always
+// eviction-eligible and eviction never walks past pinned keys.
 type loginKeyState struct {
 	records []loginAttemptRecord
+	pending int
 	elem    *list.Element
 }
 
@@ -54,10 +62,14 @@ type loginRateLimiter struct {
 
 	mu                sync.Mutex
 	fails             map[loginRateLimitKey]*loginKeyState
-	ipOrder           *list.List // IP (and unprefixed) keys, least recently charged first
-	userOrder         *list.List // username keys, least recently charged first
+	ipOrder           *list.List // unpinned IP (and unprefixed) keys, least recently charged first
+	userOrder         *list.List // unpinned username keys, least recently charged first
+	ipKeys            int        // tracked IP keys, pinned or not
+	userKeys          int        // tracked username keys, pinned or not
+	nextUserSweepAt   time.Time
 	nextReservationID uint64
 	onEvictVisit      func() // test hook: called once for each key an eviction looks at
+	onSweepVisit      func() // test hook: called once for each key a username sweep looks at
 }
 
 type loginReservation struct {
@@ -105,16 +117,17 @@ func (l *loginRateLimiter) reserve(rawKeys []string) (*loginReservation, bool) {
 			continue
 		}
 		if key[0] == loginKeyUsername {
-			if l.userOrder.Len() < l.maxKeys || l.evictExpiredUserLocked(now) {
+			if l.userKeys < l.maxKeys || l.evictExpiredUserLocked(now) {
 				tracked = append(tracked, key)
 			}
 			continue
 		}
-		if l.ipOrder.Len() < l.maxKeys || l.evictLeastRecentLocked(l.ipOrder, keys) {
+		if l.ipKeys < l.maxKeys || l.evictLeastRecentLocked(l.ipOrder, keys) {
 			tracked = append(tracked, key)
 			continue
 		}
-		// Every tracked IP key has an authentication in flight.
+		// Overload: every tracked IP key has an authentication in flight (none
+		// is eviction-eligible), so there is no room to track this client.
 		return nil, false
 	}
 
@@ -129,17 +142,25 @@ func (l *loginRateLimiter) reserve(rawKeys []string) (*loginReservation, bool) {
 	return &loginReservation{limiter: l, id: id, keys: tracked}, true
 }
 
-// appendLocked charges a record to key, creating the key if needed, and marks
-// it most recently charged. Caller must hold l.mu.
+// appendLocked charges a pending reservation record to key, creating the key if
+// needed, and pins it (takes it out of the recency list) until the reservation
+// resolves. Caller must hold l.mu.
 func (l *loginRateLimiter) appendLocked(key loginRateLimitKey, record loginAttemptRecord) {
 	state := l.fails[key]
-	order := l.orderFor(key)
 	if state == nil {
-		state = &loginKeyState{elem: order.PushBack(key)}
+		state = &loginKeyState{}
 		l.fails[key] = state
-	} else {
-		order.MoveToBack(state.elem)
+		if key[0] == loginKeyUsername {
+			l.userKeys++
+		} else {
+			l.ipKeys++
+		}
 	}
+	if state.elem != nil {
+		l.orderFor(key).Remove(state.elem)
+		state.elem = nil
+	}
+	state.pending++
 	state.records = append(state.records, record)
 }
 
@@ -151,30 +172,44 @@ func (l *loginRateLimiter) orderFor(key loginRateLimitKey) *list.List {
 }
 
 // setRecordsLocked stores a key's remaining records, dropping the key when
-// none are left. Caller must hold l.mu.
+// none are left. A key whose last pending record is gone re-enters the recency
+// list as most recently charged. Caller must hold l.mu.
 func (l *loginRateLimiter) setRecordsLocked(key loginRateLimitKey, records []loginAttemptRecord) {
 	state := l.fails[key]
 	if state == nil {
 		return
 	}
 	if len(records) == 0 {
-		l.orderFor(key).Remove(state.elem)
+		if state.elem != nil {
+			l.orderFor(key).Remove(state.elem)
+		}
 		delete(l.fails, key)
+		if key[0] == loginKeyUsername {
+			l.userKeys--
+		} else {
+			l.ipKeys--
+		}
 		return
 	}
 	state.records = records
+	state.pending = pendingRecords(records)
+	if state.pending == 0 && state.elem == nil {
+		state.elem = l.orderFor(key).PushBack(key)
+	}
 }
 
-// evictLeastRecentLocked drops the least recently charged key of order that
-// has no authentication in flight and is not one of protect. Pending
-// reservations are bounded by concurrent logins, so the walk is short.
+// evictLeastRecentLocked drops the least recently charged key of order, skipping
+// the keys of the current request (protect, at most a couple). Keys with an
+// authentication in flight are not in the list, so this is O(1). It returns
+// false when the list is empty or holds only protected keys, i.e. every tracked
+// key is pinned.
 func (l *loginRateLimiter) evictLeastRecentLocked(order *list.List, protect []loginRateLimitKey) bool {
 	for e := order.Front(); e != nil; e = e.Next() {
 		if l.onEvictVisit != nil {
 			l.onEvictVisit()
 		}
 		key := e.Value.(loginRateLimitKey)
-		if containsLoginKey(protect, key) || hasPendingRecord(l.fails[key].records) {
+		if containsLoginKey(protect, key) {
 			continue
 		}
 		l.setRecordsLocked(key, nil)
@@ -183,8 +218,12 @@ func (l *loginRateLimiter) evictLeastRecentLocked(order *list.List, protect []lo
 	return false
 }
 
-// evictExpiredUserLocked frees the least recently charged username key if all
-// of its failures have left the window. Live username keys are never evicted.
+// evictExpiredUserLocked frees a username key whose failures have all left the
+// window. Live username keys are never evicted. The front (least recently
+// charged) key is checked first; recency is not expiry order (an abandoned
+// reservation restores no earlier position), so when the front is live the
+// whole list is swept for expired keys, at most once per
+// loginRateLimiterSweepInterval.
 func (l *loginRateLimiter) evictExpiredUserLocked(now time.Time) bool {
 	front := l.userOrder.Front()
 	if front == nil {
@@ -193,7 +232,22 @@ func (l *loginRateLimiter) evictExpiredUserLocked(now time.Time) bool {
 	if l.onEvictVisit != nil {
 		l.onEvictVisit()
 	}
-	return l.countLockedAt(front.Value.(loginRateLimitKey), now) == 0
+	if l.countLockedAt(front.Value.(loginRateLimitKey), now) == 0 {
+		return true
+	}
+	if now.Before(l.nextUserSweepAt) {
+		return false
+	}
+	l.nextUserSweepAt = now.Add(loginRateLimiterSweepInterval)
+	for e := l.userOrder.Front(); e != nil; {
+		next := e.Next()
+		if l.onSweepVisit != nil {
+			l.onSweepVisit()
+		}
+		l.countLockedAt(e.Value.(loginRateLimitKey), now)
+		e = next
+	}
+	return l.userKeys < l.maxKeys
 }
 
 func containsLoginKey(keys []loginRateLimitKey, key loginRateLimitKey) bool {
@@ -205,13 +259,14 @@ func containsLoginKey(keys []loginRateLimitKey, key loginRateLimitKey) bool {
 	return false
 }
 
-func hasPendingRecord(records []loginAttemptRecord) bool {
+func pendingRecords(records []loginAttemptRecord) int {
+	n := 0
 	for _, record := range records {
 		if record.reservationID != 0 {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // complete resolves a reservation exactly once. A failure becomes an in-window
@@ -291,9 +346,6 @@ func (l *loginRateLimiter) complete(id uint64, keys []loginRateLimitKey, success
 			kept = append(kept, record)
 		}
 		l.setRecordsLocked(key, kept)
-		if !success && len(kept) > 0 {
-			l.orderFor(key).MoveToBack(state.elem)
-		}
 	}
 }
 

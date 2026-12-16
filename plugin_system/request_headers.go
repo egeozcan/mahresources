@@ -328,3 +328,53 @@ func partIsCredential(text string) (credential, ok bool) {
 	}
 	return false, true
 }
+
+// StripCredentialFormFields removes every credential-carrying pair (see
+// credentialParams) from a URL-encoded body handed to a plugin. The other
+// pairs, empty fields included, stay byte for byte and in order. The names are
+// matched after percent-decoding and case-folding, as StripCredentialParams
+// does, so "csrf%5Ftoken" and "CSRF_TOKEN" go too. A pair whose name does not
+// decode is kept: a form parser skips it, so it names no credential.
+//
+// The result is built in one buffer no larger than the input, and a body with
+// nothing to remove is returned as it came.
+func StripCredentialFormFields(body string) string {
+	var out strings.Builder
+	removed := false
+	rest := body
+	first := true
+	for {
+		pair, tail, more := strings.Cut(rest, "&")
+		key, _, _ := strings.Cut(pair, "=")
+		drop := false
+		if k, err := url.QueryUnescape(key); err == nil && credentialParams[strings.ToLower(k)] {
+			drop = true
+		}
+		if drop && !removed {
+			removed = true
+			out.Grow(len(body))
+			consumed := len(body) - len(rest)
+			first = consumed == 0
+			if !first {
+				// Keep the pairs before this one, without the "&" that
+				// followed them: kept pairs after it add their own.
+				out.WriteString(body[:consumed-1])
+			}
+		}
+		if removed && !drop {
+			if !first {
+				out.WriteByte('&')
+			}
+			out.WriteString(pair)
+			first = false
+		}
+		if !more {
+			break
+		}
+		rest = tail
+	}
+	if !removed {
+		return body
+	}
+	return out.String()
+}

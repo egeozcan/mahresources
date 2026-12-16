@@ -130,7 +130,7 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		if err := tx.Create(session).Error; err != nil {
 			return err
 		}
-		return evictSessionsOverCap(tx, user.ID)
+		return evictSessionsOverCap(tx, user.ID, session.ID)
 	})
 	if err != nil {
 		if isLockContentionError(err) {
@@ -232,19 +232,19 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 	return sessions, err
 }
 
-// evictSessionsOverCap deletes a user's least recently seen sessions beyond
-// maxSessionsPerUser. Runs in the login's locked transaction, so a user holds
-// at most cap+1 rows while it runs and plucking every id is cheap.
-func evictSessionsOverCap(tx *gorm.DB, userID uint) error {
-	var ids []uint
-	if err := tx.Model(&models.Session{}).Where("user_id = ?", userID).
-		Order("last_seen_at DESC").Order("id DESC").Pluck("id", &ids).Error; err != nil {
-		return err
-	}
-	if len(ids) <= maxSessionsPerUser {
-		return nil
-	}
-	return tx.Where("id IN ?", ids[maxSessionsPerUser:]).Delete(&models.Session{}).Error
+// evictSessionsOverCap deletes a user's least recently seen sessions so that,
+// with keepID (the session this login just inserted), at most
+// maxSessionsPerUser remain. keepID is never deleted, even when older rows
+// carry a later last_seen_at (a backward clock correction). One statement with
+// a user-scoped subquery: an account that predates the cap can hold more rows
+// than fit in a bind-parameter list, so no id is loaded or bound.
+func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint) error {
+	keep := tx.Model(&models.Session{}).Select("id").
+		Where("user_id = ? AND id <> ?", userID, keepID).
+		Order("last_seen_at DESC").Order("id DESC").
+		Limit(maxSessionsPerUser - 1)
+	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
+		Delete(&models.Session{}).Error
 }
 
 // StartExpiredSessionSweep purges expired sessions now and then every interval
@@ -255,7 +255,7 @@ func (ctx *MahresourcesContext) StartExpiredSessionSweep(stop context.Context, i
 	go func() {
 		defer close(done)
 		sweep := func() {
-			if _, err := ctx.DeleteExpiredSessions(); err != nil {
+			if _, err := ctx.deleteExpiredSessions(stop); err != nil {
 				log.Printf("Warning: expired session sweep: %v", err)
 			}
 		}
@@ -276,6 +276,12 @@ func (ctx *MahresourcesContext) StartExpiredSessionSweep(stop context.Context, i
 
 // DeleteExpiredSessions purges expired sessions and returns how many were removed.
 func (ctx *MahresourcesContext) DeleteExpiredSessions() (int64, error) {
-	res := ctx.db.Where("expires_at <= ?", time.Now()).Delete(&models.Session{})
+	return ctx.deleteExpiredSessions(context.Background())
+}
+
+// deleteExpiredSessions is DeleteExpiredSessions bound to c, so a sweep
+// blocked on the database gives up when shutdown cancels it.
+func (ctx *MahresourcesContext) deleteExpiredSessions(c context.Context) (int64, error) {
+	res := ctx.db.WithContext(c).Where("expires_at <= ?", time.Now()).Delete(&models.Session{})
 	return res.RowsAffected, res.Error
 }

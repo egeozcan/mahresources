@@ -495,7 +495,7 @@ The handler receives a context table:
 | `query` | table | URL query parameters. A key sent once is a string, a key sent more than once is a list of strings. `csrf_token` is removed. |
 | `headers` | table | HTTP request headers with lower-case names, in the same string-or-list form. `Authorization`, `Proxy-Authorization`, `Cookie` and `X-CSRF-Token` are withheld. |
 | `params` | table | Form-decoded parameters of a POST with a URL-encoded body (or a non-empty body with no `Content-Type`), in the same string-or-list form, `csrf_token` removed |
-| `body` | string | Request body of a POST, up to 50 MB; absent when empty. A native form's `csrf_token` field is removed from it. |
+| `body` | string | Request body of a POST, up to 50 MB; absent when empty. The `csrf_token` pairs of a URL-encoded body are removed from it, whichever way the request authenticated. |
 | `principal` | table | The acting user: `userId`, `username`, `role`, `isAdmin`, `scopeGroupId`, `superUser`. With auth disabled it reflects the root admin (`superUser = true`). |
 
 By default a group-confined user or guest is refused every plugin-code endpoint with HTTP 403 before the handler runs, so `scopeGroupId` is unset on the requests that reach you. An operator can open one plugin to those accounts (Allow limited users on `/plugins/manage`), and a confined caller then does reach your page with `scopeGroupId` carrying its scope group. See [Plugin Permissions](./plugin-permissions.md). What enforces the subtree either way is `mah.db` being bound to the acting principal, not that field, so do not rely on it for subtree enforcement inside a plugin page.

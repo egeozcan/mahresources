@@ -208,6 +208,9 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 				// Parse URL-encoded form data into params
 				ct := request.Header.Get("Content-Type")
 				if strings.HasPrefix(ct, "application/x-www-form-urlencoded") || (ct == "" && len(bodyBytes) > 0) {
+					// The plugin never sees the session's CSRF token, whichever
+					// way the request authenticated.
+					body = plugin_system.StripCredentialFormFields(body)
 					if formValues, parseErr := url.ParseQuery(body); parseErr == nil {
 						for k, v := range formValues {
 							if len(v) == 1 {

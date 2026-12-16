@@ -9,7 +9,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"mahresources/application_context"
@@ -84,9 +83,10 @@ func csrfExempt(r *http.Request) bool {
 // downstream via http.MaxBytesReader). Resolution order:
 //  1. X-CSRF-Token header — sent by the JS fetch layer for all AJAX requests.
 //  2. csrf_token field of an application/x-www-form-urlencoded body — native
-//     non-upload forms. The body is buffered and put back without that field,
-//     so a handler that reads r.Body itself (plugin pages and plugin API
-//     routes) still gets the form, and never the session's token.
+//     non-upload forms. The body is buffered and put back unchanged, so a
+//     handler that reads r.Body itself (plugin pages and plugin API routes)
+//     still gets the form; those handlers drop the token before a plugin
+//     sees it.
 //  3. csrf_token field in a multipart/form-data body. This requires the frontend
 //     to send it as the first part. We peek at the body stream to read it safely.
 func csrfTokenFromRequest(r *http.Request) string {
@@ -111,49 +111,45 @@ func csrfTokenFromRequest(r *http.Request) string {
 const maxURLEncodedCSRFBody = 10 << 20
 
 // takeURLEncodedCSRFToken reads the csrf_token field of an urlencoded body and
-// replaces r.Body with the same bytes minus every csrf_token field. A body
-// over maxURLEncodedCSRFBody, or one that fails to read, yields no token.
+// puts the same bytes back as r.Body, with r.ContentLength untouched, so every
+// limit downstream sees the request as it was sent. A body over
+// maxURLEncodedCSRFBody, or one that fails to read, yields no token. Handlers
+// that pass the body on to a plugin remove the field themselves
+// (plugin_system.StripCredentialFormFields).
 func takeURLEncodedCSRFToken(r *http.Request) string {
 	if r.Body == nil {
 		return ""
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxURLEncodedCSRFBody+1))
-	if err != nil || len(body) > maxURLEncodedCSRFBody {
-		return ""
-	}
-	// ParseQuery reports a malformed pair but still returns the others, as
-	// ParseForm did for PostFormValue.
-	values, _ := url.ParseQuery(string(body))
-	token := values.Get("csrf_token")
-
-	rest := withoutFormField(body, "csrf_token")
 	r.Body = struct {
 		io.Reader
 		io.Closer
-	}{Reader: bytes.NewReader(rest), Closer: r.Body}
-	r.ContentLength = int64(len(rest))
-	if r.Header.Get("Content-Length") != "" {
-		r.Header.Set("Content-Length", strconv.Itoa(len(rest)))
+	}{Reader: bytes.NewReader(body), Closer: r.Body}
+	if err != nil || len(body) > maxURLEncodedCSRFBody {
+		return ""
 	}
-	return token
+	return formFieldValue(string(body), "csrf_token")
 }
 
-// withoutFormField drops every name=value pair named name from an urlencoded
-// body, leaving the other pairs byte for byte and in order.
-func withoutFormField(body []byte, name string) []byte {
-	pairs := bytes.Split(body, []byte("&"))
-	kept := pairs[:0]
-	for _, pair := range pairs {
-		key := pair
-		if i := bytes.IndexByte(pair, '='); i >= 0 {
-			key = pair[:i]
-		}
-		if k, err := url.QueryUnescape(string(key)); err == nil && k == name {
+// formFieldValue returns the first value of the named field of an urlencoded
+// body, skipping pairs a form parser would reject (a ';' or a bad escape). It
+// allocates only for a pair whose name matches.
+func formFieldValue(body, name string) string {
+	for body != "" {
+		var pair string
+		pair, body, _ = strings.Cut(body, "&")
+		if pair == "" || strings.Contains(pair, ";") {
 			continue
 		}
-		kept = append(kept, pair)
+		key, value, _ := strings.Cut(pair, "=")
+		if k, err := url.QueryUnescape(key); err != nil || k != name {
+			continue
+		}
+		if v, err := url.QueryUnescape(value); err == nil {
+			return v
+		}
 	}
-	return bytes.Join(kept, []byte("&"))
+	return ""
 }
 
 // peekMultipartCSRFToken reads the first part of a multipart/form-data request

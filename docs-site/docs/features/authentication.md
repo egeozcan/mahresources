@@ -20,7 +20,7 @@ With auth off, Mahresources has no login and no permission checks: anyone who ca
 
 ## Enabling authentication
 
-Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`. `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` accept `1`, `t` or `true` to turn on and `0`, `f` or `false` to turn off, in any letter case; any other value (`yes`, `on`, a trailing space) stops startup with an error naming the variable instead of quietly leaving the switch off. Startup logs `authentication: ENABLED` or `authentication: DISABLED`, and notes when `-create-admin-user` is given while auth is off.
+Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`. `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` accept `1`, `t`, `T`, `TRUE`, `true` or `True` to turn on and `0`, `f`, `F`, `FALSE`, `false` or `False` to turn off (the spellings `strconv.ParseBool` accepts; other mixed case such as `tRuE` is rejected). Any other value (`yes`, `on`, a trailing space) stops startup with an error naming the variable instead of quietly leaving the switch off, unless the matching flag (`-auth`, `-session-cookie-secure`, `-trust-proxy-headers`) is given on the command line: then the variable is not read and an invalid value there does not stop startup. Startup logs `authentication: ENABLED` or `authentication: DISABLED`, and notes when `-create-admin-user` is given while auth is off.
 
 ```bash
 ./mahresources \

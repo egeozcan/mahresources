@@ -120,3 +120,64 @@ func TestPasswordFlagsAreMutuallyExclusive(t *testing.T) {
 		t.Fatalf("requests were sent: %v", bodies)
 	}
 }
+
+// R1-14: an explicitly empty --password fails locally for every command; it
+// must not spend a login attempt or create an account with an empty password.
+func TestPasswordFlagEmptyRejectedLocally(t *testing.T) {
+	s, bodies := recordingServer(t)
+	c := client.New(s.URL)
+	opts := &output.Options{Quiet: true}
+	cases := map[string]func() error{
+		"auth login": func() error {
+			return runWithStdin(newAuthLoginCmd(c, opts), "", "--username", "alice", "--password", "")
+		},
+		"user create": func() error {
+			return runWithStdin(newUserCreateCmd(c, opts), "", "--username", "bob", "--role", "editor", "--password", "")
+		},
+		"user update": func() error {
+			return runWithStdin(newUserUpdateCmd(c, opts), "", "4", "--password", "")
+		},
+	}
+	for name, run := range cases {
+		err := run()
+		if err == nil || !strings.Contains(err.Error(), "empty") {
+			t.Errorf("%s: err=%v, want an empty-password error", name, err)
+		}
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("requests were sent with an empty password: %v", bodies)
+	}
+}
+
+// R1-16: the first stdin line is bounded; oversize input is rejected, not
+// truncated, and nothing is sent.
+func TestPasswordStdinBounded(t *testing.T) {
+	s, bodies := recordingServer(t)
+	c := client.New(s.URL)
+	opts := &output.Options{Quiet: true}
+
+	for name, in := range map[string]string{
+		"with newline":    strings.Repeat("a", maxPasswordLine+1) + "\n",
+		"no newline":      strings.Repeat("a", 1<<20),
+		"crlf over bound": strings.Repeat("a", maxPasswordLine+1) + "\r\n",
+	} {
+		err := runWithStdin(newAuthLoginCmd(c, opts), in, "--username", "alice", "--password-stdin")
+		if err == nil || !strings.Contains(err.Error(), "too long") {
+			t.Errorf("%s: err=%v, want a too-long error", name, err)
+		}
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("requests were sent for oversize input: %v", bodies)
+	}
+
+	edge := strings.Repeat("a", maxPasswordLine)
+	for name, in := range map[string]string{"lf": edge + "\n", "crlf": edge + "\r\n", "eof": edge} {
+		delete(bodies, "/v1/auth/login")
+		if err := runWithStdin(newAuthLoginCmd(c, opts), in, "--username", "alice", "--password-stdin"); err != nil {
+			t.Fatalf("edge %s: %v", name, err)
+		}
+		if got := bodies["/v1/auth/login"]; got["password"] != edge {
+			t.Fatalf("edge %s: password length %d, want %d", name, len(got["password"].(string)), len(edge))
+		}
+	}
+}
