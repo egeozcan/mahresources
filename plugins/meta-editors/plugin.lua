@@ -59,19 +59,54 @@ end
 --- (1 + 2 + 54 + 53 = 110 bytes), under this.
 local NUM_ATTR_MAX_LEN = 128
 
---- Whether a byte is whitespace in Lua's %s class.
-local function is_space_byte(b)
-    return b == 32 or (b >= 9 and b <= 13)
-end
-
---- Trim whitespace in linear time. A backtracking pattern such as
+--- Trim ECMAScript WhiteSpace and LineTerminator from both edges in linear
+--- time, on UTF-8 bytes (the shortcode parser decodes &nbsp; to U+00A0, which
+--- the old Alpine expression accepted). A backtracking pattern such as
 --- "^%s*(.-)%s*$" is quadratic on a long run of spaces, and a pattern runs
 --- inside a native function the Lua deadline cannot interrupt.
+--- Returns the byte length of the whitespace character starting at i, or 0.
+local function space_len_at(str, i)
+    local b = str:byte(i)
+    if b == 32 or (b >= 9 and b <= 13) then return 1 end
+    if b == 0xC2 then return str:byte(i + 1) == 0xA0 and 2 or 0 end -- U+00A0
+    if b == 0xE1 then return (str:byte(i + 1) == 0x9A and str:byte(i + 2) == 0x80) and 3 or 0 end -- U+1680
+    if b == 0xE2 then
+        local b2, b3 = str:byte(i + 1), str:byte(i + 2)
+        if b2 == 0x80 and b3 and ((b3 >= 0x80 and b3 <= 0x8A) or b3 == 0xA8 or b3 == 0xA9 or b3 == 0xAF) then
+            return 3 -- U+2000-200A, U+2028, U+2029, U+202F
+        end
+        if b2 == 0x81 and b3 == 0x9F then return 3 end -- U+205F
+        return 0
+    end
+    if b == 0xE3 then return (str:byte(i + 1) == 0x80 and str:byte(i + 2) == 0x80) and 3 or 0 end -- U+3000
+    if b == 0xEF then return (str:byte(i + 1) == 0xBB and str:byte(i + 2) == 0xBF) and 3 or 0 end -- U+FEFF
+    return 0
+end
+
+--- Length of the whitespace character ending at byte i, or 0.
+local function space_len_ending_at(str, i)
+    for n = 1, 3 do
+        local start = i - n + 1
+        if start >= 1 and space_len_at(str, start) == n then return n end
+    end
+    return 0
+end
+
 local function trim_linear(str)
-    local first = str:find("%S")
-    if not first then return "" end
-    local last = #str
-    while last > first and is_space_byte(str:byte(last)) do last = last - 1 end
+    local first = 1
+    local n = #str
+    while first <= n do
+        local l = space_len_at(str, first)
+        if l == 0 then break end
+        first = first + l
+    end
+    if first > n then return "" end
+    local last = n
+    while last > first do
+        local l = space_len_ending_at(str, last)
+        if l == 0 then break end
+        last = last - l
+    end
     return str:sub(first, last)
 end
 

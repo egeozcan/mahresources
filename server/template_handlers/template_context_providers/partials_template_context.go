@@ -28,7 +28,8 @@ var partialContextKeys = []string{
 // are defence in depth, limited to what the values must be as data: entity,
 // usage, min and max are identifiers and integers; id is an HTML id, which is
 // non-empty and holds no ASCII whitespace; elName is a form field name, which
-// is non-empty. Neither may hold a control character. Quotes, backslashes,
+// is non-empty and may hold a horizontal tab. Neither may hold any other
+// control character. Quotes, backslashes,
 // ampersands, colons, brackets and non-ASCII letters are real ids and field
 // names ("R&D", "tags[0].name") and are kept as data.
 var (
@@ -50,7 +51,7 @@ func isPartialToken(s string, allowSpace bool) bool {
 		return false
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) && !(allowSpace && r == '\t') {
 			return false
 		}
 		if !allowSpace && (r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r') {

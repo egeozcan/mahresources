@@ -337,3 +337,35 @@ func TestMetaEditorsOversizedNumericAttrsTakeTheDefaultQuickly(t *testing.T) {
 		})
 	}
 }
+
+// The shortcode parser decodes &nbsp; to U+00A0, and the old Alpine expression
+// trimmed it as whitespace. Every ECMAScript whitespace at the edges is trimmed;
+// an interior one still takes the default.
+func TestMetaEditorsNumericAttrsTrimECMAScriptWhitespace(t *testing.T) {
+	pm := enableAllBundledPlugins(t)
+	stepRe := regexp.MustCompile(`step: ([^,}\s]+)`)
+	cases := []struct {
+		name, attr, want string
+	}{
+		{"nbsp entity", `&nbsp;0.25`, "0.25"},
+		{"nbsp entity both", `&nbsp;0.25&nbsp;`, "0.25"},
+		{"literal nbsp", "\u00a00.25\u00a0", "0.25"},
+		{"em space", "\u20030.25\u2003", "0.25"},
+		{"bom", "\ufeff0.25\ufeff", "0.25"},
+		{"ideographic and line sep", "\u3000\u2028 0.25\u2029\u3000", "0.25"},
+		{"mixed vt ff", "\v\f\u1680\u202f\u205f\u200a0.25", "0.25"},
+		{"interior nbsp", "0.\u00a025", "1"},
+		{"interior em space", "0.\u200325", "1"},
+		{"lone nbsp", "\u00a0", "1"},
+		{"zero width space is not whitespace", "\u200b0.25", "1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			exprs := strings.Join(metaEditorsAlpine(t, pm,
+				`[plugin:meta-editors:stepper path="p" step="`+c.attr+`"]`), "\n")
+			m := stepRe.FindStringSubmatch(exprs)
+			require.NotNil(t, m, "no step in: %s", exprs)
+			assert.Equal(t, c.want, m[1])
+		})
+	}
+}

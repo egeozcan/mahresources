@@ -436,3 +436,34 @@ describe('serialized: nesting past the server limit (R6-5)', () => {
   });
 
 });
+
+// A legacy "1e400" parses to Infinity, which JSON.stringify writes as null, so a
+// text comparison missed a bundle replacing it with null, and an edit that kept
+// it would have been saved as null silently.
+describe('non-finite numbers in a layout', () => {
+  it('a bundle replacing a stored 1e400 extension with null is a change and serializes null', () => {
+    const form = sectionConfigForm('{"ext":1e400}', 'group');
+    expect(form.config.ext).toBe(Infinity);
+    expect(mergeSectionConfig(form.config, { ext: null }, sectionConfigDefaults('group'), true)).toBe(true);
+    form.dirty = true;
+    expect(form.unsendable()).toBe('');
+    expect(JSON.parse(form.serialized()).ext).toBeNull();
+  });
+
+  it('re-applying the same finite or non-finite value is not a change', () => {
+    const form = sectionConfigForm('{"ext":1e400,"deep":{"a":[1,2]}}', 'group');
+    expect(mergeSectionConfig(form.config, { deep: { a: [1, 2] } }, sectionConfigDefaults('group'), true)).toBe(false);
+    expect(mergeSectionConfig(form.config, { deep: { a: [1, 3] } }, sectionConfigDefaults('group'), true)).toBe(true);
+  });
+
+  it('refuses a dirty layout that still holds Infinity, with a message', () => {
+    const form = sectionConfigForm('{"ext":{"n":[1e400]}}', 'group');
+    expect(form.unsendable()).toBe('');
+    form.dirty = true;
+    expect(form.unsendable()).toMatch(/not finite/);
+    expect(form.serializeError()).toMatch(/Discard layout changes/);
+    expect(form.serialized()).toBe(UNSERIALIZABLE);
+    form.discardLayoutChanges({ querySelector: () => null });
+    expect(form.unsendable()).toBe('');
+  });
+});

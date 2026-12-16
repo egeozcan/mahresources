@@ -201,6 +201,8 @@ func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
 		{"selector:owner", "owner"},
 		{"i1", "Gr\u00f6\u00dfe"},
 		{"i2", "a b"},
+		// A horizontal tab is a legal form field name character.
+		{"i2t", "a\tb"},
 		{"i3", "tags[0].name"},
 		// |json and HTML autoescape encode each value for its context, so
 		// these survive as data instead of being dropped (review round 2).

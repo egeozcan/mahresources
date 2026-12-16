@@ -40,7 +40,7 @@ export function sectionConfigDefaults(type) {
 export function mergeSectionConfig(config, parsed, defaults, replace = false) {
     if (!isPlainObject(parsed)) return false;
     stripUnsafeKeys(parsed);
-    const before = snapshot(config);
+    const before = cloneValue(config);
     for (const [k, v] of Object.entries(parsed)) {
         const cur = Object.hasOwn(config, k) ? config[k] : undefined;
         if (!replace && isPlainObject(cur) && isPlainObject(v)) {
@@ -51,13 +51,69 @@ export function mergeSectionConfig(config, parsed, defaults, replace = false) {
             config[k] = v;
         }
     }
-    return before === null || before !== snapshot(config);
+    return !deepEqual(before, config);
 }
 
-// snapshot is the config as JSON text, or null when it cannot be stringified
-// (which a caller treats as changed).
-function snapshot(config) {
-    try { return JSON.stringify(config); } catch { return null; }
+// cloneValue copies a JSON-shaped value without serializing it, so values JSON
+// cannot carry (Infinity from a legacy "1e400") survive for the comparison.
+// Iterative: the server accepts deeply nested values.
+function cloneValue(value) {
+    if (typeof value !== 'object' || value === null) return value;
+    const root = Array.isArray(value) ? [] : {};
+    const stack = [[value, root]];
+    while (stack.length) {
+        const [src, dst] = stack.pop();
+        for (const k of Object.keys(src)) {
+            const v = src[k];
+            let out = v;
+            if (typeof v === 'object' && v !== null) {
+                out = Array.isArray(v) ? [] : {};
+                stack.push([v, out]);
+            }
+            Object.defineProperty(dst, k, { value: out, writable: true, enumerable: true, configurable: true });
+        }
+    }
+    return root;
+}
+
+// deepEqual is a structural comparison with Object.is for primitives (so
+// Infinity differs from null and NaN equals NaN; 0 and -0 are equal, as they
+// serialize alike). Iterative, for deep values.
+function deepEqual(a, b) {
+    const stack = [[a, b]];
+    while (stack.length) {
+        const [x, y] = stack.pop();
+        const xo = typeof x === 'object' && x !== null;
+        const yo = typeof y === 'object' && y !== null;
+        if (xo !== yo) return false;
+        if (!xo) {
+            if (x !== y && !Object.is(x, y)) return false;
+            continue;
+        }
+        if (Array.isArray(x) !== Array.isArray(y)) return false;
+        const xk = Object.keys(x);
+        if (xk.length !== Object.keys(y).length) return false;
+        for (const k of xk) {
+            if (!Object.hasOwn(y, k)) return false;
+            stack.push([x[k], y[k]]);
+        }
+    }
+    return true;
+}
+
+// hasNonFinite reports whether any number in value is NaN or +-Infinity (which
+// JSON.stringify would silently turn into null). Iterative.
+export function hasNonFinite(value) {
+    const stack = [value];
+    while (stack.length) {
+        const cur = stack.pop();
+        if (typeof cur === 'number') {
+            if (!Number.isFinite(cur)) return true;
+        } else if (typeof cur === 'object' && cur !== null) {
+            for (const child of Array.isArray(cur) ? cur : Object.values(cur)) stack.push(child);
+        }
+    }
+    return false;
 }
 
 function buildInitialConfig(initialJson, defaults) {
@@ -100,6 +156,9 @@ export function sectionConfigForm(initialJson, type) {
             }
             if (exceedsDepth(this.config, MAX_CONFIG_DEPTH)) {
                 return 'The section layout contains data nested too deeply to be saved (more than ' + MAX_CONFIG_DEPTH + ' levels). Use Discard layout changes to save your other edits, or replace the stored layout through the API or CLI before editing it.';
+            }
+            if (hasNonFinite(this.config)) {
+                return 'The section layout contains a number too large to be saved (such as 1e400, which is not finite) and the server refuses it. Use Discard layout changes to save your other edits, or replace that value with a finite number or null.';
             }
             return '';
         },
