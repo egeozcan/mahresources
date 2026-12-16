@@ -592,6 +592,19 @@ func HostFetchRefusal(err error) (string, bool) {
 		blocked.requested), true
 }
 
+// HostFetchRefusedAddress returns the address an egress refusal was about, for
+// the operator's audit log only: "" when err is not a refusal or the refusal
+// was about the name rather than a resolved address. It is the typed accessor
+// for the half HostFetchRefusal deliberately withholds from users; never put
+// its result in a response.
+func HostFetchRefusedAddress(err error) string {
+	var blocked *errEgressBlocked
+	if !errors.As(err, &blocked) {
+		return ""
+	}
+	return blocked.resolved
+}
+
 // pluginNameFor resolves the plugin a VM belongs to, for the operator log.
 //
 // Best-effort by design: a refusal from a VM that is mid-teardown still deserves

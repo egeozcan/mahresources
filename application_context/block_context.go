@@ -764,7 +764,7 @@ func (ctx *MahresourcesContext) GetCalendarEvents(blockID uint, start, end time.
 		default:
 			calendarErrors = append(calendarErrors, contracts.CalendarError{
 				CalendarID: cal.ID,
-				Error:      fmt.Sprintf("unknown source type: %s", cal.Source.Type),
+				Error:      "unknown source type",
 			})
 			log.Printf("Calendar %s: unknown source type %s", cal.ID, cal.Source.Type)
 			continue
@@ -904,10 +904,20 @@ func icsFeedWhere(feedURL string) string {
 }
 
 // calendarFeedRefused is the error for a fetch the egress policy refused. Its
-// text is the sanitized refusal message the block shows.
-type calendarFeedRefused struct{ msg string }
+// text is fixed: the policy's own refusal message can carry a redirect target
+// verbatim, which for a private feed is secret URL material (#164). The cause
+// stays reachable for the operator log.
+type calendarFeedRefused struct{ cause error }
 
-func (e calendarFeedRefused) Error() string { return e.msg }
+func (e calendarFeedRefused) Error() string { return "calendar feed refused by the egress policy" }
+func (e calendarFeedRefused) Unwrap() error { return e.cause }
+
+// calendarFileNotFound is the error for a resource-backed feed that cannot be
+// read. Its text is fixed: the underlying error quotes the storage path (#164).
+type calendarFileNotFound struct{ cause error }
+
+func (e calendarFileNotFound) Error() string { return "calendar file not found" }
+func (e calendarFileNotFound) Unwrap() error { return e.cause }
 
 // icsStatusError is a non-200 response from a feed.
 type icsStatusError struct{ code int }
@@ -921,6 +931,10 @@ func classifyICSFetchFailure(err error) string {
 	var refused calendarFeedRefused
 	if errors.As(err, &refused) {
 		return "egress refused"
+	}
+	var missing calendarFileNotFound
+	if errors.As(err, &missing) {
+		return "file not found"
 	}
 	if _, blocked := plugin_system.HostFetchRefusal(err); blocked {
 		return "egress refused"
@@ -1054,10 +1068,16 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 		// the resolved address must not travel with it. The audit entry carries
 		// the feed's scheme and host and the reason only: the err text quotes
 		// the feed URL, which is a credential (#164).
-		if msg, blocked := plugin_system.HostFetchRefusal(err); blocked {
+		if _, blocked := plugin_system.HostFetchRefusal(err); blocked {
+			// The resolved address is the operator's diagnostic; it comes from
+			// the typed refusal, never from the URL or the wrapped error text.
+			where := icsFeedWhere(url)
+			if addr := plugin_system.HostFetchRefusedAddress(err); addr != "" {
+				where = fmt.Sprintf("%s (resolved %s)", where, addr)
+			}
 			ctx.Logger().Warning(models.LogActionUpdate, "note_block", nil, "Calendar fetch refused",
-				fmt.Sprintf("%s: %s", icsFeedWhere(url), classifyICSFetchFailure(err)), nil)
-			return nil, time.Time{}, calendarFeedRefused{msg}
+				fmt.Sprintf("%s: %s", where, classifyICSFetchFailure(err)), nil)
+			return nil, time.Time{}, calendarFeedRefused{err}
 		}
 		// A transport error is a *url.Error quoting the request URL: userinfo
 		// name (Go redacts only the password), path and query, which for a
@@ -1082,7 +1102,9 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 	// Read one extra byte beyond maxICSFileSize to distinguish "exactly max size" from "too large".
 	content, err := io.ReadAll(io.LimitReader(resp.Body, maxICSFileSize+1))
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to read response: %w", err)
+		// A body read error can quote the request URL; see calendarFeedUnreachable.
+		logICSFetchFailure(url, err)
+		return nil, time.Time{}, calendarFeedUnreachable{err}
 	}
 
 	// Check if we exceeded the size limit
@@ -1103,7 +1125,8 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 func (ctx *MahresourcesContext) fetchICSFromResource(resourceID uint) ([]byte, time.Time, error) {
 	resource, err := ctx.GetResource(resourceID)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to get resource: %w", err)
+		log.Printf("Calendar resource %d: lookup failed: %v", resourceID, err)
+		return nil, time.Time{}, calendarFileNotFound{err}
 	}
 
 	// Determine which filesystem to use
@@ -1117,13 +1140,16 @@ func (ctx *MahresourcesContext) fetchICSFromResource(resourceID uint) ([]byte, t
 	// Open and read the file with size limit (consistent with URL fetch)
 	f, err := fs.Open(resource.GetCleanLocation())
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to open resource file: %w", err)
+		// The error quotes the storage path; the operator's copy is this log.
+		log.Printf("Calendar resource %d: open failed: %v", resourceID, err)
+		return nil, time.Time{}, calendarFileNotFound{err}
 	}
 	defer f.Close()
 
 	content, err := io.ReadAll(io.LimitReader(f, maxICSFileSize+1))
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to read resource file: %w", err)
+		log.Printf("Calendar resource %d: read failed: %v", resourceID, err)
+		return nil, time.Time{}, calendarFileNotFound{err}
 	}
 
 	// Check if we exceeded the size limit

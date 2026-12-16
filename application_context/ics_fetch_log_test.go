@@ -122,9 +122,12 @@ func TestICSEgressRefusalAuditOmitsFeedCredential(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("want 1 audit entry, got %d", len(entries))
 	}
-	want := srv.URL + ": egress refused"
-	if entries[0].Message != want {
-		t.Errorf("audit message = %q, want %q", entries[0].Message, want)
+	// The operator's entry names the address the host resolved to, taken from
+	// the typed refusal; the userinfo, path and query stay out.
+	msg := entries[0].Message
+	if !strings.HasPrefix(msg, srv.URL+" (resolved ") || !strings.HasSuffix(msg, "): egress refused") ||
+		!(strings.Contains(msg, "127.0.0.1") || strings.Contains(msg, "::1")) {
+		t.Errorf("audit message = %q, want %q plus the resolved address", msg, srv.URL+" (resolved <addr>): egress refused")
 	}
 	assertNoICSSecret(t, "audit entry", entries[0].Message+string(entries[0].Details))
 }
@@ -172,7 +175,52 @@ func TestClassifyICSFetchFailure(t *testing.T) {
 	if got := classifyICSFetchFailure(calendarFeedUnreachable{context.DeadlineExceeded}); got != "timeout" {
 		t.Errorf("timeout: %q", got)
 	}
-	if got := classifyICSFetchFailure(calendarFeedRefused{"m"}); got != "egress refused" {
+	if got := classifyICSFetchFailure(calendarFeedRefused{errors.New("m")}); got != "egress refused" {
 		t.Errorf("egress: %q", got)
+	}
+}
+
+// #164: the text a reader sees for a refused feed is fixed. The policy's own
+// message names the requested host, and for a malformed redirect target the
+// whole raw target.
+func TestICSEgressRefusalErrorTextIsFixed(t *testing.T) {
+	ctx := newHostFetchContext(t)
+	srv := internalService(t)
+	feed := feedWithSecrets(strings.TrimPrefix(srv.URL, "http://"))
+
+	_, _, err := ctx.fetchAndCacheICS(feed, nil)
+	if err == nil {
+		t.Fatal("expected an egress refusal")
+	}
+	if err.Error() != "calendar feed refused by the egress policy" {
+		t.Errorf("refusal text = %q", err)
+	}
+}
+
+// #164: a resource-backed feed that cannot be read reports a fixed message, not
+// the storage path.
+func TestICSResourceFailureTextOmitsStoragePath(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	buf := captureStdLog(t)
+
+	_, _, err := ctx.fetchICSFromResource(999999)
+	if err == nil || err.Error() != "calendar file not found" {
+		t.Errorf("missing resource: %v", err)
+	}
+
+	loc := "/private/STORAGESECRET/feed.ics"
+	res := &models.Resource{Name: "feed", Location: loc}
+	if cerr := ctx.db.Create(res).Error; cerr != nil {
+		t.Fatal(cerr)
+	}
+	_, _, err = ctx.fetchICSFromResource(res.ID)
+	if err == nil || err.Error() != "calendar file not found" {
+		t.Errorf("missing file: %v", err)
+	}
+	if strings.Contains(err.Error(), "STORAGESECRET") {
+		t.Errorf("error leaks storage path: %v", err)
+	}
+	if !strings.Contains(buf.String(), "STORAGESECRET") {
+		t.Errorf("operator log should keep the path: %s", buf.String())
 	}
 }
