@@ -1,5 +1,5 @@
 <fieldset class="sv-root"
-         x-data="sectionConfigForm({{ sectionConfigValue.String|json }}, '{{ sectionConfigType }}', {{ sectionConfigValue.String|sectionConfig:sectionConfigType|json }})"
+         x-data="sectionConfigForm({{ sectionConfigValue.String|json }}, '{{ sectionConfigType }}')"
          @change="dirty = true"
          @submit.window.capture="blockSubmit($event, $el)">
     {# The section's visible name is the h2 around this partial; the legend names the group for assistive tech. #}

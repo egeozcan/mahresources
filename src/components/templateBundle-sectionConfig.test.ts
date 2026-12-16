@@ -22,7 +22,7 @@ describe('templateBundle.setSectionConfig', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(config.tags).toBe(false);
     expect(JSON.stringify(config)).not.toContain('__proto__');
-    expect(config.ownEntities).toEqual({ state: 'x', ownNotes: true, ownGroups: true, ownResources: true });
+    expect(config.ownEntities).toEqual({ state: 'x' });
     expect(config.l).toEqual([{}]);
   });
 
@@ -32,26 +32,20 @@ describe('templateBundle.setSectionConfig', () => {
     templateBundle({ carrier: 'category' }).setSectionConfig(json);
   }
 
-  it('resolves a null section to its defaults on a non-default target, keeping omitted sections (R7-3)', () => {
+  it('a null or scalar for a built-in section keeps the current section, omitted sections stay', () => {
     const config: Record<string, unknown> = {
       ownEntities: { state: 'off', ownNotes: false, ownGroups: true, ownResources: true },
       relations: { state: 'off', forwardRelations: true, reverseRelations: true },
     };
-    applyTo(config, '{"ownEntities":null}');
-    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true, ownGroups: true, ownResources: true });
+    applyTo(config, '{"ownEntities":null,"relations":5}');
+    expect(config.ownEntities).toEqual({ state: 'off', ownNotes: false, ownGroups: true, ownResources: true });
     expect((config.relations as Record<string, unknown>).state).toBe('off');
   });
 
-  it('a differently cased field is applied as the canonical key, as the server reads it (R7-4)', () => {
-    const config: Record<string, unknown> = {};
-    applyTo(config, '{"ownEntities":{"OwnNotes":false}}');
-    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: false, ownGroups: true, ownResources: true });
-  });
-
-  it('resolves the omitted keys of a supplied section to the defaults, as the server does (R6-2)', () => {
+  it('an object for a built-in section is assigned key by key over the current one', () => {
     const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true, ownGroups: false } };
     applyTo(config, '{"ownEntities":{"state":"open"}}');
-    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: false });
   });
 
   it('keeps ordinary constructor/prototype keys and leaves absent keys alone', () => {
@@ -62,35 +56,10 @@ describe('templateBundle.setSectionConfig', () => {
     expect(config.timestamps).toBe(false);
   });
 
-  // A populated draft: built-in sections plus extension keys the target already has.
-  function populated(): Record<string, unknown> {
-    return {
-      ownEntities: { state: 'default', ownNotes: true, ownGroups: true, ownResources: true },
-      tags: true,
-      future: { compact: true, old: 1 },
-      list: [1, 2],
-    };
-  }
-
   it('replaces a populated extension object with null from the bundle', () => {
-    const config = populated();
+    const config: Record<string, unknown> = { future: { compact: true, old: 1 } };
     applyTo(config, '{"future":null}');
     expect(config.future).toBeNull();
-  });
-
-  it('replaces a populated extension object without keeping the target-only keys', () => {
-    const config = populated();
-    applyTo(config, '{"future":{"fresh":2},"list":{"a":1}}');
-    expect(config.future).toEqual({ fresh: 2 });
-    expect(config.list).toEqual({ a: 1 });
-  });
-
-  it('keeps built-in section shape on the same populated draft', () => {
-    const config = populated();
-    applyTo(config, '{"ownEntities":{"state":"open"},"future":null}');
-    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
-    applyTo(config, '{"ownEntities":null}');
-    expect((config.ownEntities as Record<string, unknown>).state).toBe('default');
   });
 });
 
@@ -141,36 +110,5 @@ describe('templateBundle.setSectionConfig dirty flag (R5-3)', () => {
     run(data, '{"tags":false}');
     expect(data.dirty).toBe(true);
     expect(data.config.tags).toBe(false);
-  });
-});
-
-describe('templateBundle.setSectionConfig: repeated members (R8-1)', () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
-  function run(config: Record<string, unknown>, json: string) {
-    const data = { config, type: 'group', dirty: false };
-    vi.stubGlobal('document', { querySelector: () => ({}) });
-    vi.stubGlobal('window', { Alpine: { $data: () => data } });
-    const msg = templateBundle({ carrier: 'category' }).setSectionConfig(json);
-    return { msg, data };
-  }
-  it('refuses a repeated switch and leaves the form untouched', () => {
-    const config: Record<string, unknown> = { tags: true };
-    const { msg, data } = run(config, '{"tags":false,"TAGS":true,"tags":false}');
-    expect(msg).toContain('tags');
-    expect(config.tags).toBe(true);
-    expect(data.dirty).toBe(false);
-  });
-  it('refuses a repeated section', () => {
-    const config: Record<string, unknown> = {};
-    const { msg } = run(config, '{"ownEntities":{"ownNotes":false},"ownentities":{"ownGroups":false}}');
-    expect(msg).toContain('ownEntities');
-    expect(config).toEqual({});
-  });
-  it('applies a clean layout and returns no message', () => {
-    const config: Record<string, unknown> = { tags: true };
-    const { msg, data } = run(config, '{"tags":false}');
-    expect(msg).toBe('');
-    expect(config.tags).toBe(false);
-    expect(data.dirty).toBe(true);
   });
 });

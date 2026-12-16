@@ -61,7 +61,11 @@ end
 --- optional sign, digits with an optional fraction, optional exponent
 --- ("1e-2", "2.5E3", ".5"), or a hexadecimal integer literal (optional sign,
 --- 0x or 0X, hex digits only: "0x10" is 16, "-0x2" is -2); the converted
---- number is emitted, never the source text. "inf", "nan" and anything else
+--- number is emitted, never the source text. Binary and octal integer literals
+--- (0b/0B with [01]+, 0o/0O with [0-7]+, same optional sign) are numbers too,
+--- as in JavaScript. A legacy octal such as "012" is not: it stays decimal 12.
+--- Numeric separators ("1_0") are not accepted. Every radix form is exact up to
+--- 2^53 after leading zeroes are stripped, checked on the digit text. "inf", "nan" and anything else
 --- take the default. The mantissa is normalised to carry a '.', because GopherLua's
 --- tonumber rejects "1e-2" but accepts "1.0e-2".
 local function num_attr(str, default)
@@ -82,6 +86,22 @@ local function num_attr(str, default)
         if h == nil then return default end
         if sign == "-" then h = -h end
         return h
+    end
+    local radix_forms = {
+        {"^0[bB]([01]+)$", 2, 54, "100000000000000000000000000000000000000000000000000000"},
+        {"^0[oO]([0-7]+)$", 8, 18, "400000000000000000"},
+    }
+    for _, f in ipairs(radix_forms) do
+        local digits = rest:match(f[1])
+        if digits then
+            digits = digits:gsub("^0+", "")
+            if #digits > f[3] then return default end
+            if #digits == f[3] and digits > f[4] then return default end
+            local r = digits == "" and 0 or tonumber(digits, f[2])
+            if r == nil then return default end
+            if sign == "-" then r = -r end
+            return r
+        end
     end
     local mant, exp = rest:match("^([%d%.]+)[eE]([+-]?%d+)$")
     if not mant then mant = rest:match("^([%d%.]+)$") end
