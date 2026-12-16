@@ -243,7 +243,9 @@ export function buildChartModel(result, measureName, { hasHaving = false, trunca
 
   const kindWord = { histogram: 'Histogram', timeseries: 'Time series', bars: 'Bar chart' }[decision.type];
   const unitWord = decision.type === 'histogram' ? ['bin', 'bins'] : decision.type === 'timeseries' ? [key.period, key.period + 's'] : ['category', 'categories'];
-  const title = `${kindWord} of ${measureCol.name} by ${keyTitle}`;
+  // Only the editor supplies a condition. Keep it readable in the caption
+  // even when the value axis has too little room for its title.
+  const title = `${kindWord} of ${measureCol.label ? valueTitle : measureCol.name} by ${keyTitle}`;
   let summary;
   if (values.length === 0) {
     summary = 'no data';
@@ -429,16 +431,23 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
       return label.textContent.slice(0, end) + '…';
     });
     fitted.forEach((text, i) => { if (text) labels[i].textContent = text; });
-    if (model.valueTitle.length * CHAR_PX <= pw) svg.append(el('text', { x: L + pw / 2, y: H - 8, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.valueTitle));
-    if (model.keyTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
   } else {
     svg.append(el('line', { x1: L, x2: L + pw, y1: r2(zero), y2: r2(zero), class: 'mrql-chart__axis' }));
     for (const i of thinIndices(n, pw, keySpacing)) {
       svg.append(el('text', { x: r2(center(i)), y: T + ph + 18, 'text-anchor': 'middle', class: 'mrql-chart__key-label' }, model.points[i].label));
     }
-    if (model.keyTitle.length * CHAR_PX <= availW - L - R) svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
-    if (model.valueTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));
   }
+
+  const bottomWidth = Math.min(pw, availW - L - R);
+  const bottom = el('text', { x: L + bottomWidth / 2, y: H - (horizontal ? 8 : 10), 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, horizontal ? model.valueTitle : model.keyTitle);
+  const side = el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, horizontal ? model.keyTitle : model.valueTitle);
+  svg.append(bottom, side);
+  // A hidden or detached chart has no text metrics until its first resize.
+  const titleWidth = node => node.getComputedTextLength?.() || node.textContent.length * CHAR_PX;
+  const bottomFits = titleWidth(bottom) <= bottomWidth;
+  const sideFits = titleWidth(side) <= ph;
+  if (!bottomFits) bottom.remove();
+  if (!sideFits) side.remove();
 
   const anchor = i => {
     const v = model.points[i].value ?? 0;

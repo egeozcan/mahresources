@@ -65,20 +65,31 @@ test.describe('[chart] in a template', () => {
   });
 
   test('keeps short category codes distinct', async ({ apiClient, page }) => {
-    const group = await apiClient.createGroup({ name: 'Team codes', categoryId });
+    const cat = await apiClient.createCategory(`Team codes ${Date.now()}`, '', {
+      CustomHeader: '[chart title="Team codes" query="type = note GROUP BY meta.WORKING_GROUP COUNT() ORDER BY meta.WORKING_GROUP"]',
+    });
+    const group = await apiClient.createGroup({ name: 'Test department', categoryId: cat.ID });
     const ids: number[] = [];
     try {
-      for (const team of ['DE', 'FR', 'US']) {
+      for (const team of ['DE', 'FR', 'IT', 'US']) {
         ids.push((await apiClient.createNote({
-          name: team, ownerId: group.ID, meta: JSON.stringify({ team, hours: 2 }),
+          name: team, ownerId: group.ID, meta: JSON.stringify({ WORKING_GROUP: team }),
         })).ID);
       }
       await page.goto(`/group?id=${group.ID}`);
-      const teams = page.getByRole('region', { name: 'Tasks by team' });
-      await expect(teams.locator('.mrql-chart__key-label')).toHaveText(['DE', 'FR', 'US']);
+      const teams = page.getByRole('region', { name: 'Team codes' });
+      await expect(teams.locator('.mrql-chart__key-label')).toHaveText(['DE', 'FR', 'IT', 'US']);
+      await expect(teams.locator('figcaption')).toContainText('meta.WORKING_GROUP');
+      const svg = (await teams.locator('svg.mrql-chart__svg').boundingBox())!;
+      for (const title of await teams.locator('.mrql-chart__axis-title').all()) {
+        const box = (await title.boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(svg.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(svg.y + svg.height);
+      }
     } finally {
       for (const id of ids) await apiClient.deleteNote(id);
       await apiClient.deleteGroup(group.ID);
+      await apiClient.deleteCategory(cat.ID);
     }
   });
 

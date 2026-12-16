@@ -368,7 +368,8 @@
                             &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|ID" (entity)
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[chart title="Files by type" query="type = resource GROUP BY contentType COUNT() SUM(fileSize) AS bytes ORDER BY count DESC, contentType ASC"]
-[chart title="File sizes" query="type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize"]</code></pre>
+[chart title="File sizes" query="type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize"]
+[chart title="Uploads" query="type = resource GROUP BY created.month COUNT() ORDER BY created.month"]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[reload]</code>

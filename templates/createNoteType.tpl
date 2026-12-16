@@ -371,7 +371,8 @@
                             &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|ID" (entity)
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[chart title="Notes by type" query="type = note GROUP BY noteType COUNT() PERCENT() ORDER BY count DESC, noteType ASC"]
-[chart title="Notes created" query="type = note GROUP BY created.month COUNT() ORDER BY created.month"]</code></pre>
+[chart title="Notes created" query="type = note GROUP BY created.month COUNT() ORDER BY created.month"]
+[chart title="Tags per note" query="type = note GROUP BY BIN(tags.count, 2) COUNT() ORDER BY bin_tags.count"]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[reload]</code>

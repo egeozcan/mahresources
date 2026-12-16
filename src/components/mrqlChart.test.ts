@@ -357,6 +357,7 @@ describe('buildChartModel: measures and formatting', () => {
   });
 
   it('shows the condition behind a PERCENT_IF alias in the value title', () => {
+    expect(buildChartModel(res, 'png_pct').caption).toContain('contentType = "image/png"');
     expect(buildChartModel(res, 'png_pct').valueTitle).toBe('png_pct (contentType = "image/png")');
   });
 
