@@ -24,11 +24,11 @@
         <label class="flex items-center gap-2 cursor-pointer">
             <input
                 type="checkbox"
-                :checked="isChecked('{{ item.id }}')"
-                @change="toggleItem('{{ item.id }}')"
+                :checked="isChecked('{{ item.id|escapejs }}')"
+                @change="toggleItem('{{ item.id|escapejs }}')"
                 class="w-4 h-4 text-amber-700 rounded border-stone-300 focus:ring-amber-600"
             >
-            <span :class="{ 'line-through text-stone-400': isChecked('{{ item.id }}') }">
+            <span :class="{ 'line-through text-stone-400': isChecked('{{ item.id|escapejs }}') }">
                 {{ item.label }}
             </span>
         </label>
