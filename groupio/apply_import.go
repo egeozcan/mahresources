@@ -2193,6 +2193,9 @@ func (s *applyState) applyM2MLinks() error {
 			if grtID == 0 {
 				continue // relation type not resolved
 			}
+			if s.relationEdgeRefused(destID, toID, grtID, rel.TypeName, gp.Name, s.collector.groups[rel.ToRef].Name) {
+				continue
+			}
 			gr := models.GroupRelation{
 				FromGroupId:    &destID,
 				ToGroupId:      &toID,
@@ -2383,6 +2386,9 @@ func (s *applyState) applyDanglingDecisions() error {
 					fmt.Sprintf("dangling ref %s: could not resolve group relation type, skipping", dr.ID))
 				continue
 			}
+			if s.relationEdgeRefused(fromID, destID, grtID, dr.RelationTypeName, dr.FromName, fmt.Sprintf("#%d", destID)) {
+				continue
+			}
 			gr := models.GroupRelation{
 				FromGroupId:    &fromID,
 				ToGroupId:      &destID,
@@ -2394,6 +2400,38 @@ func (s *applyState) applyDanglingDecisions() error {
 		}
 	}
 	return nil
+}
+
+// relationEdgeRefused reports whether the acting principal may not create the
+// relation edge from -> to of type grtID: creating one is editor-only, as
+// AddRelation is (#171). A refused edge is skipped, with a warning unless the
+// same edge already exists here, so the rest of the archive still imports.
+func (s *applyState) relationEdgeRefused(from, to, grtID uint, typeName, fromName, toName string) bool {
+	if s.ctx.relations == nil {
+		return false
+	}
+	err := s.ctx.relations.AuthorRelationEdge()
+	if err == nil {
+		return false
+	}
+	var existing int64
+	if cerr := s.ctx.db.Model(&models.GroupRelation{}).
+		Where("from_group_id = ? AND to_group_id = ? AND relation_type_id = ?", from, to, grtID).
+		Count(&existing).Error; cerr != nil || existing == 0 {
+		s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+			"skipped the %q relation from group %q to group %s: your role may not create relations",
+			typeName, fromName, quoteGroupName(toName)))
+	}
+	return true
+}
+
+// quoteGroupName quotes a group's name; a "#id" stands for a group the archive
+// does not name and is left bare.
+func quoteGroupName(name string) string {
+	if strings.HasPrefix(name, "#") {
+		return name
+	}
+	return fmt.Sprintf("%q", name)
 }
 
 // resolveGRTForDanglingRef finds the GroupRelationType ID for a dangling

@@ -773,6 +773,104 @@ func TestImport_InvalidCarrierMetadataIndexesAreClearedNotFatal(t *testing.T) {
 	}
 }
 
+// Issue #171. A typed group relation edge is editor-only on every other
+// surface (AddRelation, /v1/relation*, mah.db). Import keeps archived edges and
+// dangling edges mapped to a group here only for an editor or admin; below that
+// each is skipped with a warning and the rest of the archive imports.
+func TestImport_RelationEdgesNeedTheEditorRole(t *testing.T) {
+	src := createFacadeContext(t, "relation_gate_src")
+	rel := &models.GroupRelationType{Name: "ProbeRel"}
+	mustCreateFacade(t, src, rel)
+	root := &models.Group{Name: "rel-root"}
+	mustCreateFacade(t, src, root)
+	a := &models.Group{Name: "rel-a", OwnerId: &root.ID}
+	b := &models.Group{Name: "rel-b", OwnerId: &root.ID}
+	outside := &models.Group{Name: "rel-outside"}
+	for _, g := range []*models.Group{a, b, outside} {
+		mustCreateFacade(t, src, g)
+	}
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &b.ID, RelationTypeId: &rel.ID, Name: "edge"})
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &outside.ID, RelationTypeId: &rel.ID, Name: "dangling"})
+	var buf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, GroupRelations: true},
+		SchemaDefs:   archive.ExportSchemaDefs{GroupRelationTypes: true},
+	}, &buf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	for _, who := range []struct {
+		name      string
+		principal *auth.Principal
+		keeps     bool
+	}{
+		{"user", &auth.Principal{UserID: 601, Role: models.RoleUser}, false},
+		{"editor", &auth.Principal{UserID: 602, Role: models.RoleEditor}, true},
+		{"admin", &auth.Principal{UserID: 603, Role: models.RoleAdmin}, true},
+		{"no_principal", nil, true},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			dst := createFacadeContext(t, "relation_gate_dst_"+who.name)
+			target := &models.Group{Name: "rel-target"}
+			mustCreateFacade(t, dst, target)
+			importer := dst
+			if who.principal != nil {
+				importer = dst.WithPrincipal(who.principal)
+			}
+			jobID := "relation-gate-" + who.name
+			tarPath := filepath.Join("_imports", jobID+".tar")
+			if err := importer.fs.MkdirAll("_imports", 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := afero.WriteFile(importer.fs, tarPath, buf.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := importer.ParseImport(context.Background(), jobID, tarPath)
+			if err != nil {
+				t.Fatalf("ParseImport: %v", err)
+			}
+			decisions := facadeDecisions(plan)
+			mapped := 0
+			for _, dr := range plan.DanglingRefs {
+				if dr.Kind == "group_relation" {
+					decisions.DanglingActions[dr.ID] = DanglingAction{Action: "map", DestinationID: &target.ID}
+					mapped++
+				}
+			}
+			if mapped != 1 {
+				t.Fatalf("setup: want 1 dangling group_relation ref, got %+v", plan.DanglingRefs)
+			}
+			result, err := importer.ApplyImport(context.Background(), jobID, importPlanPathFor(jobID), decisions, facadeSink{})
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedGroups != 3 {
+				t.Errorf("created %d groups, want 3: the rest of the archive imports", result.CreatedGroups)
+			}
+			var inArchive, toTarget int64
+			dst.db.Model(&models.GroupRelation{}).Where("to_group_id <> ?", target.ID).Count(&inArchive)
+			dst.db.Model(&models.GroupRelation{}).Where("to_group_id = ?", target.ID).Count(&toTarget)
+			want := int64(0)
+			if who.keeps {
+				want = 1
+			}
+			if inArchive != want || toTarget != want {
+				t.Errorf("archived edges = %d, mapped dangling edges = %d, want %d each", inArchive, toTarget, want)
+			}
+			warned := 0
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "ProbeRel") && strings.Contains(w, "may not create relations") {
+					warned++
+				}
+			}
+			if wantWarned := map[bool]int{true: 0, false: 2}[who.keeps]; warned != wantWarned {
+				t.Errorf("%d warnings name a refused ProbeRel edge, want %d; warnings = %v", warned, wantWarned, result.Warnings)
+			}
+		})
+	}
+}
+
 // A SectionConfig is payload even when the section config resolver reads it as
 // the defaults: a config that does not unmarshal, unknown keys, or restated
 // defaults all resolve to the defaults, but the raw column is what the edit

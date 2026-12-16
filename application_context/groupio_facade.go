@@ -72,6 +72,14 @@ func (g groupioCarriers) ValidateTemplateCarrier(carrierType string, snap models
 	return validateCarrierFields(carrierType, snap)
 }
 
+// groupioRelations adapts MahresourcesContext to groupio.RelationAuthority,
+// asking this context's principal as groupioCarriers does.
+type groupioRelations struct{ ctx *MahresourcesContext }
+
+func (g groupioRelations) AuthorRelationEdge() error {
+	return g.ctx.requireEditorRole("importing a relation")
+}
+
 // groupioDeps rebuilds the per-call dependencies every time, so it always
 // reflects THIS context's db — the transactional and/or subtree-scoped handle on
 // a derived copy. Never cache the result.
@@ -83,7 +91,7 @@ func (g groupioCarriers) ValidateTemplateCarrier(carrierType string, snap models
 // transaction and outside the subtree. See groupio's package comment.
 func (ctx *MahresourcesContext) groupioDeps() groupio.Deps {
 	return groupio.Deps{DB: ctx.db, Scope: groupioScope{ctx: ctx}, Carriers: groupioCarriers{ctx: ctx},
-		ReleaseBlocks: ctx.deleteNoteAppBlockRows}
+		Relations: groupioRelations{ctx: ctx}, ReleaseBlocks: ctx.deleteNoteAppBlockRows}
 }
 
 // EstimateExport walks the requested scope and returns counts without

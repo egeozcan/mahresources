@@ -72,6 +72,8 @@ Every account has exactly one role. Capabilities are cumulative from guest up to
 
 Group import is open to every role that may write, and it creates the Categories, Resource Categories and Note Types an archive references. It keeps their templates, CSS, Meta schema, section config, indexed metadata keys, auto-detect rules and the "apply templates to shares" setting only for an account that may edit that kind of carrier: an admin for Categories and Resource Categories, an editor or admin for Note Types. For anyone else the row is created with its name and description only, and the import result carries a warning naming it. Whatever an import keeps must pass the same validation as saving it in the editor: a Meta schema, indexed metadata key list or auto-detect rule set that does not is cleared on the created row, and the import result carries a warning naming the carrier and the field. A carrier created bare keeps the archive's GUID, so importing the same archive again later, even as an admin, reuses the bare row; an admin adds its templates in the editor.
 
+Group import also creates the group relation types an archive references, at any role that may write. It creates the archive's typed relations between groups only for an editor or admin; for a user each relation is skipped, with a warning in the import result.
+
 ### Group-subtree scoping
 
 Accounts with the **user** or **guest** role can be confined to a single Group and everything beneath it. A guest is *always* scoped; a user is scoped *optionally*. The scope is set per account via the `ScopeGroupId` field on the user.

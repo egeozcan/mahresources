@@ -174,6 +174,8 @@ The `--auto-map` CLI flag (on by default) accepts all unambiguous suggestions au
 
 A `create` of a Category or Resource Category keeps its templates, CSS, Meta schema, section config, indexed metadata keys and auto-detect rules only when an admin applies the import; a Note Type keeps them, and its "apply templates to shares" setting, when an editor or admin does. For any other role the definition is created with its name and description only, and the apply result lists a warning for it. Kept content is validated as it would be in the editor. A Meta schema, indexed metadata key list or rule set that fails (one saved before the editor validated it this strictly, for instance) is cleared on the created definition, with a warning naming the definition and the field, and the rest of the archive imports normally; fix it in the editor afterwards. See [Authentication](./authentication.md#the-four-roles).
 
+Typed group relations (the archive's own and dangling `group_relation` references mapped to a group here) are created only when an editor or admin applies the import, as on every other surface that creates a relation. For any other role each such relation is skipped and the apply result lists a warning naming its type and its two groups; the rest of the archive imports. Group relation types themselves are created at any role that may write.
+
 ### Manifest-Only Imports
 
 When an archive was exported with `resource_blobs` off, resources have metadata but no file bytes. The plan flags these as "missing hashes." To proceed, you must explicitly acknowledge this:

@@ -74,6 +74,14 @@ type CarrierAuthority interface {
 	ValidateTemplateCarrier(carrierType string, snap models.TemplateSnapshot) error
 }
 
+// RelationAuthority answers whether the acting principal may create a typed
+// group relation edge, which is editor-only on every other surface. Like
+// CarrierAuthority it exists because role is not something a *gorm.DB carries.
+type RelationAuthority interface {
+	// AuthorRelationEdge is nil when the principal may create a relation edge.
+	AuthorRelationEdge() error
+}
+
 // Deps is the per-call input. Rebuild it for every call — never cache one — so
 // that a transactional or principal-derived handle is picked up rather than the
 // handle that happened to be current when the Service was built.
@@ -85,6 +93,9 @@ type Deps struct {
 	DB       *gorm.DB         // carries transaction membership, subtree scope, and actor
 	Scope    ScopeResolver    // the principal-derived bits the handle cannot carry
 	Carriers CarrierAuthority // the principal's role, for carrier payload on import
+	// Relations is the principal's role, for the relation edges an import
+	// creates. Nil lets an import create every edge, as Carriers does.
+	Relations RelationAuthority
 	// ReleaseBlocks, when set, is called inside the import's transaction just
 	// before a replace deletes a note's blocks, so whatever other tables hang off
 	// those blocks (a note app's grants and published code) goes with them.
@@ -96,9 +107,10 @@ type Deps struct {
 // impossible: there is nowhere durable to capture it to.
 type opCtx struct {
 	*Service
-	db       *gorm.DB
-	scope    ScopeResolver
-	carriers CarrierAuthority
+	db        *gorm.DB
+	scope     ScopeResolver
+	carriers  CarrierAuthority
+	relations RelationAuthority
 	// releaseBlocks is Deps.ReleaseBlocks.
 	releaseBlocks func(tx *gorm.DB, noteID uint) error
 }
@@ -106,7 +118,7 @@ type opCtx struct {
 // op builds the per-call binding. Scope must be non-nil; the export planner and
 // the import applier both consult it.
 func (s *Service) op(d Deps) *opCtx {
-	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers, releaseBlocks: d.ReleaseBlocks}
+	return &opCtx{Service: s, db: d.DB, scope: d.Scope, carriers: d.Carriers, relations: d.Relations, releaseBlocks: d.ReleaseBlocks}
 }
 
 // --- Public entry points ---

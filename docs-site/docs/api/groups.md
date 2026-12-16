@@ -468,7 +468,7 @@ POST /v1/group/editMeta?id={id}
 Relations define typed, directional connections between groups (e.g., "Person works at Company").
 
 :::note
-With `-auth` enabled, every relation and relation-type write requires the admin or editor role and returns `403 Forbidden` otherwise. Listing relation types is open to any authenticated role.
+With `-auth` enabled, every relation and relation-type write through these endpoints requires the admin or editor role and returns `403 Forbidden` otherwise. Listing relation types is open to any authenticated role. [Group import](../features/export-import.md) is the exception for relation types: it creates the ones an archive references at any role that may write. It creates relations only for an editor or admin.
 :::
 
 ## List Relation Types
