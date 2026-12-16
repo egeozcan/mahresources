@@ -2,7 +2,9 @@ package api_handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"mahresources/application_context"
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
@@ -66,7 +68,11 @@ func GetAddTagHandler(ctx contracts.TagsWriter) func(writer http.ResponseWriter,
 		}
 
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			status := http.StatusBadRequest
+			if errors.Is(err, application_context.ErrAccountChanged) {
+				status = http.StatusForbidden
+			}
+			http_utils.HandleError(err, writer, request, status)
 			return
 		}
 
@@ -88,7 +94,11 @@ func GetRemoveTagHandler(ctx contracts.TagDeleter) func(writer http.ResponseWrit
 	return func(writer http.ResponseWriter, request *http.Request) {
 		effectiveCtx := withRequestContext(ctx, request).(contracts.TagDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("tag id is required"), writer, request, http.StatusBadRequest)
 			return

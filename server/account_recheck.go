@@ -4,39 +4,59 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"strings"
+	"time"
 
 	"mahresources/application_context"
 	"mahresources/auth"
 )
 
 // accountRecheckBodyCap is the largest body withAccountRecheckAfterBody reads
-// ahead. A larger body is passed through unchecked here; the write callback
-// (application_context's revalidateAccountCallback) still re-reads the account
-// on every request-bound write.
+// ahead. The rest of a larger body, and every multipart body, is streamed
+// through a reader that re-resolves the account as the bytes arrive.
 const accountRecheckBodyCap = 8 << 20
 
+// AccountRecheckInterval is how long a streamed body may go between account
+// re-checks. Parking a request means delaying its bytes, so the read that
+// delivers the delayed bytes arrives late and triggers a check; a large upload
+// that streams continuously costs about one account lookup per interval. It is
+// a variable so tests can shorten it.
+var AccountRecheckInterval = time.Second
+
 // withAccountRecheckAfterBody closes the window between authorization and the
-// write for state-changing JSON and urlencoded requests.
+// write for state-changing requests.
 //
 // The principal, and the route's role gate, are decided from the account as it
 // is when the request starts, before its body is read, and the server allows the
 // body up to ReadTimeout to arrive. A request parked before its body therefore
 // outlived a demotion, a disable or a delete of its account: a demoted admin's
-// parked POST /v1/users still created an admin. This middleware reads the body
-// first, then resolves the credential again, and refuses the request unless it
-// still resolves to the same account with the same role and scope group. The
-// handler then gets the buffered body.
+// parked POST /v1/users still created an admin.
 //
-// Multipart and other bodies stream as before (uploads are large and their
-// handlers read them incrementally); writes on request-bound handles are still
-// re-checked by the write callback. Safe methods carry no body to wait for.
+// Every non-multipart body is read ahead, up to the cap, whatever its declared
+// Content-Type (a handler may decode a body the media type does not announce),
+// and the credential is resolved again: the request is refused with 401 if it no
+// longer resolves, and 403 unless it is still the same account with the same
+// role and scope group. The handler then gets the buffered body.
+//
+// A multipart body, and what follows the cap of a larger one, streams to the
+// handler through a reader that re-resolves the account whenever a read returns
+// more than AccountRecheckInterval after the previous check, and fails the read
+// with application_context.ErrAccountChanged instead of delivering the bytes.
+// Writes on request-bound handles are additionally re-checked by the write
+// callback. Safe methods carry no body to wait for, and public paths no account.
 func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.PrincipalFromContext(r.Context())
-		if !appCtx.AuthEnabled() || p == nil || p.SuperUser || p.UserID == 0 || isSafeMethod(r.Method) || r.Body == nil || r.Body == http.NoBody || !recheckableBody(r) {
+		if !appCtx.AuthEnabled() || p == nil || p.SuperUser || p.UserID == 0 || isSafeMethod(r.Method) || r.Body == nil || r.Body == http.NoBody || isPublicPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isMultipartBody(r) {
+			r.Body = newRecheckingBody(appCtx, r, p, r.Body)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -50,46 +70,77 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 			writeJSONError(w, http.StatusBadRequest, "could not read the request body")
 			return
 		}
+		fresh, _, _ := resolvePrincipal(appCtx, r)
+		switch {
+		case fresh == nil:
+			_ = r.Body.Close()
+			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		case !samePrincipalAccount(p, fresh):
+			_ = r.Body.Close()
+			writeJSONError(w, http.StatusForbidden, application_context.ErrAccountChanged.Error())
+			return
+		}
 		if len(buf) > accountRecheckBodyCap {
+			rest := newRecheckingBody(appCtx, r, p, r.Body)
 			r.Body = struct {
 				io.Reader
 				io.Closer
-			}{io.MultiReader(bytes.NewReader(buf), r.Body), r.Body}
+			}{io.MultiReader(bytes.NewReader(buf), rest), rest}
 			next.ServeHTTP(w, r)
 			return
 		}
 		_ = r.Body.Close()
 		r.Body = io.NopCloser(bytes.NewReader(buf))
-
-		fresh, _, _ := resolvePrincipal(appCtx, r)
-		switch {
-		case fresh == nil:
-			writeJSONError(w, http.StatusUnauthorized, "authentication required")
-			return
-		case !samePrincipalAccount(p, fresh):
-			writeJSONError(w, http.StatusForbidden, application_context.ErrAccountChanged.Error())
-			return
-		}
 		next.ServeHTTP(w, r)
 	})
 }
+
+// recheckingBody re-resolves the request's account when a read returns later
+// than AccountRecheckInterval after the previous check, and replaces the data
+// with an error wrapping application_context.ErrAccountChanged if the account
+// is gone or changed. The error is sticky.
+type recheckingBody struct {
+	appCtx  *application_context.MahresourcesContext
+	req     *http.Request
+	p       *auth.Principal
+	inner   io.ReadCloser
+	checked time.Time
+	err     error
+}
+
+func newRecheckingBody(appCtx *application_context.MahresourcesContext, r *http.Request, p *auth.Principal, inner io.ReadCloser) *recheckingBody {
+	// The request-start authentication counts as the first check.
+	return &recheckingBody{appCtx: appCtx, req: r, p: p, inner: inner, checked: time.Now()}
+}
+
+func (b *recheckingBody) Read(buf []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	n, err := b.inner.Read(buf)
+	if time.Since(b.checked) >= AccountRecheckInterval {
+		b.checked = time.Now()
+		fresh, _, _ := resolvePrincipal(b.appCtx, b.req)
+		if fresh == nil || !samePrincipalAccount(b.p, fresh) {
+			b.err = fmt.Errorf("request body refused: %w", application_context.ErrAccountChanged)
+			return 0, b.err
+		}
+	}
+	return n, err
+}
+
+func (b *recheckingBody) Close() error { return b.inner.Close() }
 
 func isSafeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }
 
-// recheckableBody reports a JSON or urlencoded body, or one with no declared
-// type: the small request bodies every non-upload write uses.
-func recheckableBody(r *http.Request) bool {
-	ct := r.Header.Get("Content-Type")
-	if ct == "" {
-		return true
-	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
-	return mt == "application/json" || mt == "application/x-www-form-urlencoded"
+// isMultipartBody reports a multipart/* Content-Type, the one body kind that is
+// streamed rather than read ahead.
+func isMultipartBody(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && strings.HasPrefix(mt, "multipart/")
 }
 
 // samePrincipalAccount reports whether fresh is the account p was built from,

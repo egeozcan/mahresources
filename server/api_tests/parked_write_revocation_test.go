@@ -112,7 +112,20 @@ func TestParkedWritesSurviveAnUnrelatedAccountChange(t *testing.T) {
 // A multipart upload streams past the pre-read, so its writes are re-checked on
 // the request's handle instead (#162).
 func TestParkedUploadIsRefusedAfterTheAccountIsDisabled(t *testing.T) {
+	// With the re-check interval shortened the late body read itself is refused;
+	// at its default the bytes are accepted and the write callback refuses the
+	// insert, after the file was stored, so the file must be removed again.
+	t.Run("body read refused", func(t *testing.T) {
+		shortenRecheckInterval(t)
+		parkedUploadIsRefused(t)
+	})
+	t.Run("insert refused", parkedUploadIsRefused)
+}
+
+func parkedUploadIsRefused(t *testing.T) {
 	tc := setupAuthEnv(t)
+	unpinConnections(t, tc)
+	filesBefore := listFiles(t, tc.Fs)
 	user := roleBearer(t, tc, models.RoleUser)
 	userID := userIDByName(t, tc, "rb_user")
 	_, admin := adminBearerWithID(t, tc, "other-admin")
@@ -133,4 +146,5 @@ func TestParkedUploadIsRefusedAfterTheAccountIsDisabled(t *testing.T) {
 
 	require.GreaterOrEqual(t, rec.Code, 400, "parked upload: %s", rec.Body.String())
 	require.Equal(t, int64(0), countRows(t, tc, &models.Resource{}, "name = ?", "parked-upload"))
+	require.Equal(t, filesBefore, listFiles(t, tc.Fs), "a refused upload left bytes in storage")
 }

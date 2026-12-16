@@ -104,3 +104,19 @@ func TestScopeGroupZeroDeniesMRQL(t *testing.T) {
 	rr := doReq(f.tc, http.MethodPost, "/v1/mrql/saved/run?id="+itoa(int(saved.ID)), f.headers, nil, nil)
 	requireNoOutsideRows(t, "saved run", rr.Code, rr.Body.String())
 }
+
+// Password login must not mint a session for an account whose stored role is not
+// a known one: every later request would be refused (R1-9).
+func TestInvalidRoleAccountCannotLogIn(t *testing.T) {
+	f := newInvalidAccountFixture(t, models.RoleGuest)
+	rawUserUpdate(t, f.tc, "UPDATE users SET role = 'viewer', scope_group_id = NULL WHERE id = ?", f.user.ID)
+
+	rr := doReq(f.tc, http.MethodPost, "/v1/auth/login", map[string]string{"Content-Type": "application/json"}, nil,
+		bytes.NewReader([]byte(`{"username":"invalid-account","password":"password1"}`)))
+	require.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
+	var sessions, signedIn int64
+	require.NoError(t, f.tc.DB.Model(&models.Session{}).Where("user_id = ?", f.user.ID).Count(&sessions).Error)
+	require.Zero(t, sessions)
+	require.NoError(t, f.tc.DB.Model(&models.LogEntry{}).Where("message = ?", "Signed in").Count(&signedIn).Error)
+	require.Zero(t, signedIn)
+}

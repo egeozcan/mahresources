@@ -73,11 +73,9 @@ func (ctx *MahresourcesContext) auditUserDeleted(id uint, before *models.User) {
 
 // auditPasswordChange records a password replacement. self distinguishes a
 // user changing their own password from an administrator reset.
-func (ctx *MahresourcesContext) auditPasswordChange(id uint, self bool) {
-	name := ""
-	if u, err := ctx.GetUser(id); err == nil {
-		name = u.Username
-	}
+// name is the username read inside the password transaction: the audit adds no
+// separate read of the users table.
+func (ctx *MahresourcesContext) auditPasswordChange(id uint, name string, self bool) {
 	message, details := "Reset user password", map[string]any{"passwordChanged": true, "sessionsRevoked": true, "apiTokensRevoked": true}
 	if self {
 		message, details = "Changed own password", map[string]any{"passwordChanged": true, "otherSessionsRevoked": true}

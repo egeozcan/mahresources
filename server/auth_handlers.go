@@ -39,18 +39,26 @@ func startSession(appCtx *application_context.MahresourcesContext, w http.Respon
 // attributed: nobody was authenticated.
 func logLoginRejected(appCtx *application_context.MahresourcesContext, r *http.Request, username string) {
 	name := strings.ReplaceAll(strings.ToValidUTF8(username, "\uFFFD"), "\x00", "")
-	appCtx.LogFromRequest(r).Warning(models.LogActionLogin, "user", nil, name, "Rejected login", nil)
+	// The public login route can be reached with a principal already attached
+	// (a live cookie or token); nobody was authenticated by this attempt.
+	appCtx.LogFromRequest(r).WithoutActor().Warning(models.LogActionLogin, "user", nil, name, "Rejected login", nil)
 }
 
-// logLogout records a sign-out by the request's account, before its session is
-// revoked.
-func logLogout(appCtx *application_context.MahresourcesContext, r *http.Request) {
-	p := auth.PrincipalFromContext(r.Context())
-	if p == nil || p.SuperUser || p.UserID == 0 {
+// revokeAndLogLogout revokes the session named by the request's cookie and,
+// only once that succeeded, records the sign-out. The entry names the session's
+// own owner, resolved before the revoke, never the request's principal: a
+// request can carry a bearer token of another account beside the cookie.
+func revokeAndLogLogout(appCtx *application_context.MahresourcesContext, r *http.Request, rawSession string) {
+	owner, _, ownerErr := appCtx.ValidateSession(rawSession)
+	if err := appCtx.RevokeSession(rawSession); err != nil {
 		return
 	}
-	id := p.UserID
-	appCtx.LogFromRequest(r).Info(models.LogActionLogout, "user", &id, p.Username, "Signed out", nil)
+	if ownerErr != nil || owner == nil {
+		return
+	}
+	id := owner.ID
+	appCtx.LogFromRequest(r).WithActor(owner.ID, owner.Username).
+		Info(models.LogActionLogout, "user", &id, owner.Username, "Signed out", nil)
 }
 
 // loginOutcome separates what the login decided about the credential from what
@@ -178,8 +186,7 @@ func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter
 func LogoutHandler(appCtx *application_context.MahresourcesContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
-			logLogout(appCtx, r)
-			_ = appCtx.RevokeSession(c.Value)
+			revokeAndLogLogout(appCtx, r, c.Value)
 		}
 		clearSessionCookie(w, appCtx)
 		http.Redirect(w, r, "/login", http.StatusFound)
@@ -229,8 +236,7 @@ func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *l
 func APILogoutHandler(appCtx *application_context.MahresourcesContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
-			logLogout(appCtx, r)
-			_ = appCtx.RevokeSession(c.Value)
+			revokeAndLogLogout(appCtx, r, c.Value)
 		}
 		clearSessionCookie(w, appCtx)
 		writeAuthJSON(w, http.StatusOK, map[string]bool{"ok": true})

@@ -35,6 +35,25 @@ func getEntityID(request *http.Request) uint {
 	return query.ID
 }
 
+// getEntityIDStrict is getEntityID for deletes: a body that cannot be parsed is an
+// error (the caller answers 400) instead of silently falling back to the URL id, so a
+// malformed request never reaches the delete. The URL id is used only after a
+// successful parse that carried no body id. This mirrors the old
+// CRUDHandlerFactory.DeleteHandler.
+func getEntityIDStrict(request *http.Request) (uint, error) {
+	var query query_models.EntityIdQuery
+	if err := tryFillStructValuesFromRequest(&query, request); err != nil {
+		return 0, err
+	}
+	if query.ID == 0 {
+		query.ID = http_utils.GetUIntQueryParameter(request, "Id", 0)
+	}
+	if query.ID == 0 {
+		query.ID = http_utils.GetUIntQueryParameter(request, "id", 0)
+	}
+	return query.ID, nil
+}
+
 // ParsedHandler is a handler function that receives a parsed request struct.
 type ParsedHandler[T any] func(writer http.ResponseWriter, request *http.Request, parsed *T)
 

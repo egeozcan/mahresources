@@ -77,7 +77,7 @@ With `-auth` enabled, the activity log page and the `/v1/log*` endpoints are adm
 
 ### In the UI
 
-Navigate to `/logs` to see a chronological list of all logged operations. Each entry shows the level, action, entity link, acting account, message, and timestamp, and links to `/log?id=N` for the full entry. Clicking an account name lists that account's entries.
+Navigate to `/logs` to see a chronological list of all logged operations. Each entry shows the level, action, entity link, acting account, message, and timestamp, and links to `/log?id=N` for the full entry. Clicking an account name lists that account's entries by its user id (`/logs?UserID=N`), so the entries stay together after the account is renamed. The filter sidebar has both a User ID and a Username field.
 
 Entity detail pages also display recent log entries for that specific entity.
 
@@ -88,7 +88,7 @@ Filter log entries by combining any of these parameters:
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `level` | string | Filter by level: `info`, `warning`, `error` |
-| `action` | string | Filter by action: `create`, `update`, `delete`, `system`, `progress`, `plugin`, `reset`, `error` |
+| `action` | string | Filter by action: `create`, `update`, `delete`, `system`, `progress`, `plugin`, `reset`, `login`, `logout`, `error` |
 | `entityType` | string | Filter by entity kind |
 | `entityId` | uint | Filter by specific entity ID |
 | `userId` | uint | Filter by the acting account's ID |

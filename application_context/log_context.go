@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -29,6 +30,9 @@ type Logger struct {
 	// actor overrides the acting account (WithActor), for an event whose
 	// account is not the request's principal: a login.
 	actor *LogActor
+	// noActor attributes entries to nobody (WithoutActor), whatever principal
+	// the request carries: a rejected login authenticated no one.
+	noActor bool
 }
 
 // LogActor is the account a log entry is attributed to.
@@ -42,6 +46,17 @@ type LogActor struct {
 func (l *Logger) WithActor(userID uint, username string) *Logger {
 	cp := *l
 	cp.actor = &LogActor{UserID: userID, Username: username}
+	cp.noActor = false
+	return &cp
+}
+
+// WithoutActor returns a Logger that attributes its entries to no account even
+// when the request already carries a principal (the public login route is
+// reachable with a stale cookie or token).
+func (l *Logger) WithoutActor() *Logger {
+	cp := *l
+	cp.actor = nil
+	cp.noActor = true
 	return &cp
 }
 
@@ -50,6 +65,9 @@ func (l *Logger) WithActor(userID uint, username string) *Logger {
 // principal, the auth-off super-user and a principal with no account attribute
 // to nobody.
 func (l *Logger) logActor() *LogActor {
+	if l.noActor {
+		return nil
+	}
 	if l.actor != nil {
 		return l.actor
 	}
@@ -62,6 +80,10 @@ func (l *Logger) logActor() *LogActor {
 	}
 	return &LogActor{UserID: p.UserID, Username: p.Username}
 }
+
+// logWriteTimeout bounds one log insert that no longer follows its request's
+// cancellation.
+const logWriteTimeout = 5 * time.Second
 
 // Logger returns a Logger instance for the current context.
 // If a request context has been set via SetRequestContext, it will be used.
@@ -121,10 +143,17 @@ func (l *Logger) log(level, action, entityType string, entityID *uint, entityNam
 
 	// The entry describes a write that already committed, so the request's
 	// account binding (which refuses writes once the account changed) is lifted.
+	// Likewise the request's cancellation: a client that disconnects after the
+	// commit must not cost the write its audit row. A bounded wait keeps a stuck
+	// database from holding the handler.
 	db := l.ctx.db
+	base := context.Background()
 	if db.Statement != nil && db.Statement.Context != nil {
-		db = db.WithContext(withoutAccountBinding(db.Statement.Context))
+		base = db.Statement.Context
 	}
+	logCtx, cancel := context.WithTimeout(context.WithoutCancel(withoutAccountBinding(base)), logWriteTimeout)
+	defer cancel()
+	db = db.WithContext(logCtx)
 
 	if actor := l.logActor(); actor != nil {
 		id := actor.UserID

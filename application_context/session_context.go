@@ -108,6 +108,12 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		if user.Disabled {
 			return ErrUserDisabled
 		}
+		// Every later request of an account with an unknown stored role is
+		// refused (401), so a session for it would be a sign-in that signs in
+		// nobody. Judged like a wrong password.
+		if !auth.ValidAccountRole(&user) {
+			return ErrInvalidCredentials
+		}
 		return tx.Create(session).Error
 	})
 	if err != nil {

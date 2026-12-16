@@ -34,7 +34,10 @@ const (
 // serialization before any read that could become stale.
 func (ctx *MahresourcesContext) lockUserManagementMutation(tx *gorm.DB) error {
 	if ctx.Config.DbType == constants.DbTypePosgres {
-		return tx.Exec("SELECT pg_advisory_xact_lock(?)", userManagementAdvisoryLockKey).Error
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", userManagementAdvisoryLockKey).Error; err != nil {
+			return err
+		}
+		return recheckBoundAccount(tx)
 	}
 	err := tx.Exec(sqliteUserManagementLockStatement).Error
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such table") {
@@ -42,7 +45,12 @@ func (ctx *MahresourcesContext) lockUserManagementMutation(tx *gorm.DB) error {
 		// is no user/security boundary to serialize in that fixture.
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// The write callback approved (and cached) the actor before this statement
+	// held the lock; judge the actor again now that nothing can change under it.
+	return recheckBoundAccount(tx)
 }
 
 // lockUserManagementMutationBounded is lockUserManagementMutation for request

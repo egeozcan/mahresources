@@ -328,6 +328,11 @@ var authLoginRequestType = reflect.TypeOf(struct {
 	Password string `json:"password"`
 }{})
 
+// LogoutResponse is the body of POST /v1/auth/logout.
+type LogoutResponse struct {
+	OK bool `json:"ok"`
+}
+
 // AuthMeResponse is the body of GET /v1/auth/me (APIMeHandler).
 type AuthMeResponse struct {
 	AuthEnabled  bool        `json:"authEnabled"`
@@ -375,7 +380,7 @@ func registerAuthRoutes(r *openapi.Registry) {
 		Summary:              "End the current session",
 		Description:          "Revokes the session cookie's session. A cookie-authenticated call must send X-CSRF-Token.",
 		Tags:                 []string{"auth"},
-		ResponseType:         reflect.TypeOf(map[string]bool{}),
+		ResponseType:         reflect.TypeOf(LogoutResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		ErrorResponses: map[int]string{
 			http.StatusForbidden: "A cookie-authenticated request without a valid X-CSRF-Token",
@@ -3056,7 +3061,7 @@ func registerLogRoutes(r *openapi.Registry) {
 		Description:          "Get all log entries, paginated, with optional filters.",
 		Tags:                 []string{"logs"},
 		QueryType:            logQueryType,
-		ResponseType:         reflect.SliceOf(logEntryType),
+		ResponseType:         reflect.TypeOf(api_handlers.LogEntriesResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		Paginated:            true,
 	})
@@ -3080,7 +3085,7 @@ func registerLogRoutes(r *openapi.Registry) {
 		Summary:              "Get history of a specific entity",
 		Description:          "Get all log entries for a specific entity type and ID.",
 		Tags:                 []string{"logs"},
-		ResponseType:         reflect.SliceOf(logEntryType),
+		ResponseType:         reflect.TypeOf(api_handlers.LogEntriesResponse{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		Paginated:            true,
 		ExtraQueryParams: []openapi.QueryParam{

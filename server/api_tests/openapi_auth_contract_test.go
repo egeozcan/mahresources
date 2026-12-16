@@ -109,3 +109,22 @@ func schemaProperties(spec *openapi3.T, ref *openapi3.SchemaRef) openapi3.Schema
 	}
 	return ref.Value.Properties
 }
+
+// The log list routes answer with a wrapper (logs, totalCount, page, perPage), not a
+// bare array, and logout answers {"ok": bool}.
+func TestOpenAPILogRoutesDescribeTheWrapper(t *testing.T) {
+	spec := generatedSpec(t)
+
+	for _, path := range []string{"/v1/logs", "/v1/logs/entity"} {
+		schema := spec.Paths.Find(path).Get.Responses.Value("200").Value.Content.Get("application/json").Schema
+		require.NotNil(t, schema, path)
+		props := schemaProperties(spec, schema)
+		for _, name := range []string{"logs", "totalCount", "page", "perPage"} {
+			require.Contains(t, props, name, "%s 200 schema", path)
+		}
+	}
+
+	logoutSchema := spec.Paths.Find("/v1/auth/logout").Post.Responses.Value("200").Value.Content.Get("application/json").Schema
+	require.NotNil(t, logoutSchema)
+	require.Contains(t, schemaProperties(spec, logoutSchema), "ok")
+}

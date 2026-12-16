@@ -93,10 +93,18 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 		if len(updates) == 0 {
 			return ctx.GetUser(id)
 		}
-		// Read for the audit entry's "from" values only.
-		before, _ := ctx.GetUser(id)
+		// The audit entry's before and after rows are read inside the mutation
+		// lock, so its diff is what this update changed and nothing a concurrent
+		// administrator did, and a concurrent delete cannot slip between them.
+		var before, result models.User
 		err := ctx.db.Transaction(func(tx *gorm.DB) error {
 			if err := ctx.lockUserManagementMutation(tx); err != nil {
+				return err
+			}
+			if err := tx.First(&before, id).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrUserNotFound
+				}
 				return err
 			}
 			res := tx.Model(&models.User{}).Where("id = ?", id).Updates(updates)
@@ -117,18 +125,14 @@ func (ctx *MahresourcesContext) UpdateUser(id uint, update *UserUpdate) (*models
 					return err
 				}
 			}
-			return nil
+			return tx.First(&result, id).Error
 		})
 		if err != nil {
 			return nil, err
 		}
-		result, err := ctx.GetUser(id)
-		if err != nil {
-			return nil, err
-		}
 		ctx.refreshRootAdmin()
-		ctx.auditUserUpdated(before, result, passwordChanged)
-		return result, nil
+		ctx.auditUserUpdated(&before, &result, passwordChanged)
+		return &result, nil
 	}
 
 	// A pre-read is required to know which scope group (if any) must be the

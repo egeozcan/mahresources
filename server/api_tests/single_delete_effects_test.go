@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -107,4 +109,61 @@ func TestSingleQueryDeleteWritesAuditEntry(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 	require.Equal(t, map[string]uint{"id": query.ID}, body)
 	require.Equal(t, int64(1), deleteLogCount(t, tc, "query", query.ID))
+}
+
+// A table block that points at the query loses that reference when the query is
+// deleted through POST /v1/query/delete.
+func TestSingleQueryDeleteScrubsNoteBlockReference(t *testing.T) {
+	tc := SetupTestEnv(t)
+	query := &models.Query{Name: "scrubbed-query", Text: "SELECT 1"}
+	require.NoError(t, tc.DB.Create(query).Error)
+	note := &models.Note{Name: "scrub-note"}
+	require.NoError(t, tc.DB.Create(note).Error)
+	block := &models.NoteBlock{
+		NoteID:   note.ID,
+		Type:     "table",
+		Position: "a",
+		Content:  []byte(fmt.Sprintf(`{"queryId":%d,"keep":"me"}`, query.ID)),
+	}
+	require.NoError(t, tc.DB.Create(block).Error)
+
+	rr := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/delete?Id=%d", query.ID), nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var content string
+	require.NoError(t, tc.DB.Raw("SELECT CAST(content AS TEXT) FROM note_blocks WHERE id = ?", block.ID).Scan(&content).Error)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal([]byte(content), &raw))
+	require.NotContains(t, raw, "queryId", "the deleted query's reference must be scrubbed")
+	require.Equal(t, "me", raw["keep"])
+}
+
+// A body that cannot be parsed is refused before anything is deleted, as the old
+// shared delete factory did; the URL id is used only after a successful parse.
+func TestSingleDeleteMalformedBodyIsRefused(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tag := &models.Tag{Name: "malformed-body-tag"}
+	require.NoError(t, tc.DB.Create(tag).Error)
+	query := &models.Query{Name: "malformed-body-query", Text: "SELECT 1"}
+	require.NoError(t, tc.DB.Create(query).Error)
+	group := tc.CreateDummyGroup("malformed-owner")
+	require.NoError(t, tc.DB.Exec("INSERT INTO group_tags (group_id, tag_id) VALUES (?, ?)", group.ID, tag.ID).Error)
+
+	send := func(path string) int {
+		req, _ := http.NewRequest(http.MethodPost, path, strings.NewReader("{not json"))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/tag/delete?id=%d", tag.ID)))
+	require.Equal(t, http.StatusBadRequest, send(fmt.Sprintf("/v1/query/delete?id=%d", query.ID)))
+
+	var n int64
+	require.NoError(t, tc.DB.Model(&models.Tag{}).Where("id = ?", tag.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n, "the tag must survive a malformed request")
+	require.NoError(t, tc.DB.Table("group_tags").Where("tag_id = ?", tag.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n, "the tag keeps its references")
+	require.NoError(t, tc.DB.Model(&models.Query{}).Where("id = ?", query.ID).Count(&n).Error)
+	require.Equal(t, int64(1), n, "the query must survive a malformed request")
 }

@@ -1506,6 +1506,19 @@ components:
                 nextSequence:
                     type: integer
             type: object
+        LogEntriesResponse:
+            properties:
+                logs:
+                    items:
+                        $ref: '#/components/schemas/LogEntryPartial'
+                    type: array
+                page:
+                    type: integer
+                perPage:
+                    type: integer
+                totalCount:
+                    type: integer
+            type: object
         LogEntry:
             properties:
                 action:
@@ -1575,6 +1588,11 @@ components:
                     type: integer
                 Username:
                     type: string
+            type: object
+        LogoutResponse:
+            properties:
+                ok:
+                    type: boolean
             type: object
         MassEditOpResultPartial:
             type: object
@@ -4484,9 +4502,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                additionalProperties:
-                                    type: boolean
-                                type: object
+                                $ref: '#/components/schemas/LogoutResponse'
                     description: Successful response
                 "401":
                     $ref: '#/components/responses/Unauthorized'
@@ -9845,9 +9861,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                items:
-                                    $ref: '#/components/schemas/LogEntryPartial'
-                                type: array
+                                $ref: '#/components/schemas/LogEntriesResponse'
                     description: Successful response
                 "401":
                     $ref: '#/components/responses/Unauthorized'
@@ -9884,9 +9898,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                items:
-                                    $ref: '#/components/schemas/LogEntryPartial'
-                                type: array
+                                $ref: '#/components/schemas/LogEntriesResponse'
                     description: Successful response
                 "401":
                     $ref: '#/components/responses/Unauthorized'

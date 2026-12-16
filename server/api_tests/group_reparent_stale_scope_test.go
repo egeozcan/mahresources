@@ -2,12 +2,10 @@ package api_tests
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"mahresources/models"
 )
@@ -29,50 +27,7 @@ func parkPost(t *testing.T, tc *TestContext, bearer, path string) func(rest stri
 // parkPostAs parks a POST of contentType after its first bytes.
 func parkPostAs(t *testing.T, tc *TestContext, bearer, path, contentType, first string) func(rest string) *httptest.ResponseRecorder {
 	t.Helper()
-	pr, pw := io.Pipe()
-	req := httptest.NewRequest(http.MethodPost, path, pr)
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", bearer)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		tc.Router.ServeHTTP(rec, req)
-	}()
-
-	write := func(chunk string) {
-		t.Helper()
-		wrote := make(chan error, 1)
-		go func() {
-			_, err := pw.Write([]byte(chunk))
-			wrote <- err
-		}()
-		select {
-		case err := <-wrote:
-			if err != nil {
-				t.Fatalf("write parked body: %v", err)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("the handler never read the parked body")
-		}
-	}
-
-	// An unbuffered pipe write returns only once the handler has read it, so
-	// after this the handler has bound its scope and is waiting on the body.
-	write(first)
-
-	return func(rest string) *httptest.ResponseRecorder {
-		t.Helper()
-		write(rest)
-		_ = pw.Close()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			t.Fatal("the parked request never completed")
-		}
-		return rec
-	}
+	return parkRequestAs(t, tc, http.MethodPost, bearer, path, contentType, first)
 }
 
 // staleReparentFixture is groups S (root) with A and B under it, a user scoped

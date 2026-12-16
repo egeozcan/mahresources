@@ -150,15 +150,24 @@ func (ctx *MahresourcesContext) ListApiTokens(userID uint) ([]models.ApiToken, e
 // RevokeApiToken deletes a token owned by the given user. Scoping the delete to
 // userID prevents a user from revoking another user's token by ID.
 func (ctx *MahresourcesContext) RevokeApiToken(id, userID uint) error {
-	// Read for the audit entry's name and prefix only.
+	// The audit entry's name and prefix are read in the same transaction as the
+	// delete, so they describe the token this call removed.
 	var token models.ApiToken
-	_ = ctx.db.Select("id", "user_id", "name", "prefix").Where("id = ? AND user_id = ?", id, userID).Limit(1).Find(&token).Error
-	res := ctx.db.Where("id = ? AND user_id = ?", id, userID).Delete(&models.ApiToken{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrApiTokenNotFound
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Select("id", "user_id", "name", "prefix").Where("id = ? AND user_id = ?", id, userID).Limit(1).Find(&token).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&models.ApiToken{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrApiTokenNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	token.ID, token.UserId = id, userID
 	ctx.auditApiTokenRevoked(&token)

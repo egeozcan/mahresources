@@ -460,6 +460,12 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 		}
 
 		if err := ctx.SetPluginEnabled(name, false); err != nil {
+			// The plugin can be disabled while a later step (revoking its queued
+			// command work) fails. The change happened, so it is audited with the
+			// error in the details before the error is reported.
+			if pm := ctx.PluginManager(); pm != nil && !pm.IsEnabled(name) {
+				auditPluginChange(ctx, r, name, "Disabled plugin", map[string]any{"enabled": false, "error": err.Error()})
+			}
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
 		}

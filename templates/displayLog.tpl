@@ -52,6 +52,9 @@
                             {% endif %}
                         {% elif log.EntityType %}
                             {{ log.EntityType }}
+                            {% if log.EntityName %}
+                                <span class="text-stone-500">({{ log.EntityName }})</span>
+                            {% endif %}
                         {% else %}
                             <span class="text-stone-500">N/A</span>
                         {% endif %}
@@ -74,7 +77,7 @@
                     <dt class="text-sm font-medium font-mono text-stone-500">User</dt>
                     <dd class="mt-1 text-sm text-stone-900 sm:mt-0 sm:col-span-2">
                         {% if log.Username %}
-                            <a href="/logs?Username={{ log.Username|urlencode }}" class="text-amber-700 hover:underline">{{ log.Username }}</a>
+                            <a href="/logs?UserID={{ log.UserID }}" class="text-amber-700 hover:underline">{{ log.Username }}</a>
                             <span class="text-stone-500">(#{{ log.UserID }})</span>
                         {% else %}
                             <span class="text-stone-500">None</span>

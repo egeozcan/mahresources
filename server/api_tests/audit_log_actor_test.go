@@ -184,7 +184,7 @@ func TestAuditLogNamesTheActingAccount(t *testing.T) {
 	// The list and detail pages show the account.
 	page := doReq(tc, http.MethodGet, "/logs?Username=alice", map[string]string{"Accept": "text/html", "Authorization": admin}, nil, nil)
 	require.Equal(t, http.StatusOK, page.Code)
-	require.Contains(t, page.Body.String(), `href="/logs?Username=alice"`)
+	require.Contains(t, page.Body.String(), fmt.Sprintf(`href="/logs?UserID=%d"`, aliceID))
 	detail := doReq(tc, http.MethodGet, fmt.Sprintf("/log?id=%d", setting.ID), map[string]string{"Accept": "text/html", "Authorization": admin}, nil, nil)
 	require.Equal(t, http.StatusOK, detail.Code)
 	require.Contains(t, detail.Body.String(), fmt.Sprintf("(#%d)", aliceID))
@@ -213,4 +213,40 @@ func TestAuditEntrySurvivesDemotingYourself(t *testing.T) {
 	entry := lastLog(t, tc, "entity_type = ? AND action = ? AND entity_id = ?", "user", models.LogActionUpdate, selfID)
 	requireActor(t, entry, selfID, "self-demoter")
 	require.Contains(t, string(entry.Details), `"to":"user"`)
+}
+
+// A rejected login on the public route names nobody even when the request
+// already carries a principal, and a logout names the session's own account and
+// is logged only once the session was revoked (R1-11, R1-12).
+func TestRejectedLoginAndLogoutNameTheRightAccount(t *testing.T) {
+	tc := setupAuthEnv(t)
+	adminBearerHeader := roleBearer(t, tc, models.RoleAdmin)
+	_, err := tc.AppCtx.CreateUser(&application_context.UserInput{Username: "carol", Password: "carolpw12", Role: models.RoleEditor})
+	require.NoError(t, err)
+	carolID := userIDByName(t, tc, "carol")
+
+	rr := doReq(tc, http.MethodPost, "/v1/auth/login", map[string]string{
+		"Content-Type": "application/json", "Authorization": adminBearerHeader,
+	}, nil, strings.NewReader(`{"username":"carol","password":"wrong-password"}`))
+	require.Equal(t, http.StatusUnauthorized, rr.Code)
+	rejected := lastLog(t, tc, "action = ? AND level = ?", models.LogActionLogin, models.LogLevelWarning)
+	require.Nil(t, rejected.UserID, "a rejected login inherited the request's principal")
+	require.Empty(t, rejected.Username)
+
+	login := doReq(tc, http.MethodPost, "/v1/auth/login", map[string]string{"Content-Type": "application/json"}, nil,
+		strings.NewReader(`{"username":"carol","password":"carolpw12"}`))
+	require.Equal(t, http.StatusOK, login.Code, login.Body.String())
+	cookie := sessionCookie(t, login)
+	csrf := csrfFor(t, tc, cookie)
+
+	// carol's cookie beside the admin's bearer token: the entry names carol.
+	rr = doReq(tc, http.MethodPost, "/v1/auth/logout", map[string]string{
+		"Accept": "application/json", "X-CSRF-Token": csrf, "Authorization": adminBearerHeader,
+	}, []*http.Cookie{cookie}, nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	out := lastLog(t, tc, "action = ?", models.LogActionLogout)
+	requireActor(t, out, carolID, "carol")
+	var sessions int64
+	require.NoError(t, tc.DB.Model(&models.Session{}).Where("user_id = ?", carolID).Count(&sessions).Error)
+	require.Zero(t, sessions)
 }

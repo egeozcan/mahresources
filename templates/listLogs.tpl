@@ -51,13 +51,16 @@
                             {% endif %}
                         {% elif log.EntityType %}
                             {{ log.EntityType }}
+                            {% if log.EntityName %}
+                                <span class="text-stone-500">({{ log.EntityName|truncatechars:30 }})</span>
+                            {% endif %}
                         {% else %}
                             <span class="text-stone-500">-</span>
                         {% endif %}
                     </td>
                     <td class="px-3 py-2 whitespace-nowrap text-sm text-stone-500 font-mono">
                         {% if log.Username %}
-                            <a href="/logs?Username={{ log.Username|urlencode }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700">{{ log.Username|truncatechars:30 }}</a>
+                            <a href="/logs?UserID={{ log.UserID }}" class="text-amber-700 underline decoration-amber-300 hover:decoration-amber-700">{{ log.Username|truncatechars:30 }}</a>
                         {% else %}
                             <span class="text-stone-500">-</span>
                         {% endif %}
@@ -103,6 +106,7 @@
             </select>
 
             {% include "/partials/form/textInput.tpl" with name='EntityID' label='Entity ID' value=queryValues.EntityID.0 type='number' %}
+            {% include "/partials/form/textInput.tpl" with name='UserID' label='User ID' value=queryValues.UserID.0 type='number' %}
             {% include "/partials/form/textInput.tpl" with name='Username' label='Username' value=queryValues.Username.0 %}
             {% include "/partials/form/textInput.tpl" with name='Message' label='Message' value=queryValues.Message.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedBefore' label='Before' value=queryValues.CreatedBefore.0 %}

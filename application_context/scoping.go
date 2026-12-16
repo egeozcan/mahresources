@@ -481,6 +481,26 @@ func revalidateAccountCallback(db *gorm.DB) {
 	b.checkedAt.Store(now)
 }
 
+// recheckBoundAccount re-reads the request's account on tx, ignoring the
+// callback's one-second cache, and refuses with ErrAccountChanged unless it
+// still holds. Handles with no binding pass. It exists for the point after the
+// user-management lock is acquired: an approval cached before waiting for the
+// lock predates whatever revocation committed while waiting.
+func recheckBoundAccount(tx *gorm.DB) error {
+	if tx == nil || tx.Statement == nil {
+		return nil
+	}
+	b := accountBindingFromContext(tx.Statement.Context)
+	if b == nil {
+		return nil
+	}
+	if err := accountMatches(tx.Session(&gorm.Session{NewDB: true}), b.userID, b.role, b.scope); err != nil {
+		return err
+	}
+	b.checkedAt.Store(time.Now().UnixNano())
+	return nil
+}
+
 // subtreeScopeIDs resolves the set of group IDs a scoped principal may touch.
 // It exists for raw-SQL paths that bypass the GORM scope callbacks (e.g. the
 // multi-table meta-key query whose FROM clause the callback can't match):

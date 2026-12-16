@@ -24,10 +24,67 @@ func PreserveSQLiteSequences(db *gorm.DB, migrate func() error) error {
 	if err != nil {
 		return err
 	}
-	if err := migrate(); err != nil {
+	// The snapshot must outlive this process: a rebuild commits before any later
+	// step runs, so a crash or failure after it leaves only the lowered marks for
+	// the next boot to snapshot. Journal the high-water marks first, never
+	// lowering what an interrupted earlier boot already journaled.
+	if err := journalSQLiteSequences(db, before); err != nil {
 		return err
 	}
-	return restoreSQLiteSequences(db, before)
+	journaled, err := readSequenceJournal(db)
+	if err != nil {
+		return err
+	}
+	for name, seq := range journaled {
+		if seq > before[name] {
+			before[name] = seq
+		}
+	}
+	migrateErr := migrate()
+	restoreErr := restoreSQLiteSequences(db, before)
+	if migrateErr != nil {
+		return migrateErr // the journal stays for the next boot
+	}
+	if restoreErr != nil {
+		return restoreErr
+	}
+	if err := db.Exec("DELETE FROM " + sequenceJournalTable).Error; err != nil {
+		return fmt.Errorf("models: clear the sequence journal: %w", err)
+	}
+	return nil
+}
+
+// sequenceJournalTable is deliberately not a GORM model: AutoMigrate never
+// rebuilds or drops it.
+const sequenceJournalTable = "mahresources_sequence_marks"
+
+func journalSQLiteSequences(db *gorm.DB, marks map[string]int64) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("CREATE TABLE IF NOT EXISTS " + sequenceJournalTable + " (name TEXT PRIMARY KEY, seq INTEGER NOT NULL)").Error; err != nil {
+			return fmt.Errorf("models: create the sequence journal: %w", err)
+		}
+		for name, seq := range marks {
+			if err := tx.Exec("INSERT INTO "+sequenceJournalTable+" (name, seq) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET seq = MAX(seq, excluded.seq)", name, seq).Error; err != nil {
+				return fmt.Errorf("models: journal the sequence of %s: %w", name, err)
+			}
+		}
+		return nil
+	})
+}
+
+func readSequenceJournal(db *gorm.DB) (map[string]int64, error) {
+	var rows []struct {
+		Name string
+		Seq  int64
+	}
+	if err := db.Raw("SELECT name, seq FROM " + sequenceJournalTable).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("models: read the sequence journal: %w", err)
+	}
+	out := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		out[r.Name] = r.Seq
+	}
+	return out, nil
 }
 
 func readSQLiteSequences(db *gorm.DB) (map[string]int64, error) {

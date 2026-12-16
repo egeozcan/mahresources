@@ -1586,6 +1586,20 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		}
 		return ctx.insertUploadedResource(res, resourceQuery, receipt)
 	}); insertErr != nil {
+		if !fileExists {
+			// This request wrote the file in phase 2 and no row came of it (a
+			// refused account, a failed insert). Drop it unless something else
+			// now references it. removeIfUnreferenced takes the hash lock itself,
+			// so release ours first; an upload of the same bytes that reused the
+			// file holds the lock until it commits, so the count sees its row.
+			releaseHashLock()
+			var storageLocation *string
+			if resourceQuery.PathName != "" {
+				pn := resourceQuery.PathName
+				storageLocation = &pn
+			}
+			ctx.removeIfUnreferenced(hash, storageLocation, filePath, func() { _ = targetFs.Remove(filePath) })
+		}
 		return nil, insertErr
 	}
 	releaseHashLock()

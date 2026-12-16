@@ -164,3 +164,75 @@ func TestMigrationRebuildDoesNotReissueDeletedUserID(t *testing.T) {
 		t.Fatalf("new user got id %d, which does not exceed the deleted id %d", fresh.ID, deleted)
 	}
 }
+
+// A rebuild that lowers the mark and then fails must not lose the original mark:
+// the next boot snapshots the already-lowered sqlite_sequence, so the original
+// has to survive the interruption in the database, not only in memory (#141).
+func TestInterruptedMigrationDoesNotLoseSequenceMark(t *testing.T) {
+	db := openUserSchemaTestDB(t)
+	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateModelsPreservingSequences(db); err != nil {
+		t.Fatal(err)
+	}
+	var users []models.User
+	for _, name := range []string{"one", "two", "three"} {
+		u := models.User{Username: name, Role: models.RoleUser}
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+		users = append(users, u)
+	}
+	deleted := users[2].ID
+	if err := db.Delete(&models.User{}, deleted).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Boot 1: the rebuild commits (lowering the mark), then a later step fails
+	// before the restore could matter. Simulate the process dying too: the
+	// in-memory snapshot is gone, only the database remains.
+	boot1 := models.PreserveSQLiteSequences(db, func() error {
+		if err := db.Migrator().AlterColumn(&models.User{}, "DisplayName"); err != nil {
+			return err
+		}
+		if err := db.Exec("UPDATE sqlite_sequence SET seq = 1 WHERE name = 'users'").Error; err != nil {
+			return err
+		}
+		return errInterrupted
+	})
+	if boot1 != errInterrupted {
+		t.Fatalf("migrate error not returned unchanged: %v", boot1)
+	}
+	// Worst case: the best-effort restore never ran either.
+	if err := db.Exec("UPDATE sqlite_sequence SET seq = 1 WHERE name = 'users'").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Boot 2: snapshots the lowered value; its own migration rebuilds again.
+	if err := models.PreserveSQLiteSequences(db, func() error {
+		return db.Migrator().AlterColumn(&models.User{}, "DisplayName")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := models.User{Username: "four", Role: models.RoleUser}
+	if err := db.Create(&fresh).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ID <= deleted {
+		t.Fatalf("new user got id %d, which does not exceed the deleted id %d", fresh.ID, deleted)
+	}
+	var leftover int64
+	if err := db.Raw("SELECT COUNT(*) FROM mahresources_sequence_marks").Scan(&leftover).Error; err != nil {
+		t.Fatal(err)
+	}
+	if leftover != 0 {
+		t.Fatalf("%d journal rows left after a successful migration", leftover)
+	}
+}
+
+var errInterrupted = errInterruptedType("later migration step failed")
+
+type errInterruptedType string
+
+func (e errInterruptedType) Error() string { return string(e) }
