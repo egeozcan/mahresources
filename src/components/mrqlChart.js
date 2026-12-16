@@ -1,4 +1,4 @@
-// The chart above an aggregated result on /mrql.
+// Charts for aggregated results on /mrql and in [chart] shortcodes.
 //
 // Two halves. The pure half (formatBytesCompact, niceTicks, fillDatePeriods,
 // chartDecision, buildChartModel, thinIndices) turns a response's `columnInfo`
@@ -124,7 +124,7 @@ function numberOrNull(v) {
 //   measureName which numeric aggregate to plot; the first when absent or unknown
 //   hasHaving   the query has HAVING, so a missing bin or period may have been
 //               filtered out rather than empty
-export function buildChartModel(result, measureName, { hasHaving = false } = {}) {
+export function buildChartModel(result, measureName, { hasHaving = false, truncationShown = false } = {}) {
   const info = result.columnInfo;
   if (!Array.isArray(info)) return { type: 'none', reason: 'no-column-info', message: '' };
   const decision = chartDecision(info);
@@ -147,7 +147,9 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
   // count, or PERCENT's share of the whole; PERCENT_IF is a share within the
   // group, undefined for a group with no rows), and only when nothing could
   // have removed or cut the slot.
-  const zeroFill = (measureCol.measure === 'count' || measureCol.measure === 'percent') && !hasHaving && !truncated;
+  // A zero denominator makes the whole series undefined, including gaps.
+  const share = measureCol.measure === 'percent' && rows.some(row => valueOf(row) !== null);
+  const zeroFill = (measureCol.measure === 'count' || share) && !hasHaving && !truncated;
 
   let points = [];
   let keyTitle = key.field || key.name;
@@ -211,13 +213,15 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
     if (all.length > MAX_BARS) notes.push(`Showing ${MAX_BARS} of ${all.length}.`);
   }
 
-  if (truncated) {
+  if (truncated && !truncationShown) {
     const hint = decision.type === 'timeseries' ? ` Add ORDER BY ${key.name} to choose which rows are kept.` : '';
     notes.unshift(`Showing the first ${rows.length} rows; more exist. Raise LIMIT to include them.${hint}`);
   }
   if (nullRows.length) {
-    const total = nullRows.reduce((sum, r) => sum + (valueOf(r) ?? 0), 0);
-    notes.push(`${nullRows.length} ${nullRows.length === 1 ? 'bucket' : 'buckets'} with no value (${measureCol.name} ${fmtVal(total)}) ${nullRows.length === 1 ? 'is' : 'are'} in the table`);
+    const value = valueOf(nullRows[0]);
+    notes.push(nullRows.length === 1
+      ? `1 bucket with no value (${measureCol.name} ${value === null ? 'no data' : fmtVal(value)}) is in the table`
+      : `${nullRows.length} buckets with no value are in the table`);
   }
 
   for (const p of points) p.valueText = fmtVal(p.value);
@@ -235,7 +239,7 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
   const unitWord = decision.type === 'histogram' ? ['bin', 'bins'] : decision.type === 'timeseries' ? [key.period, key.period + 's'] : ['category', 'categories'];
   const title = `${kindWord} of ${measureCol.name} by ${keyTitle}`;
   let summary;
-  if (points.length === 0) {
+  if (values.length === 0) {
     summary = 'no data';
   } else {
     let hi = null;
@@ -304,7 +308,8 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   const tickMax = model.ticks[model.ticks.length - 1];
   const span = tickMax - tickMin || 1;
   const T = 12;
-  const R = 24;
+  const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
+  const R = horizontal ? Math.max(24, Math.ceil(tickPx / 2) + 4) : 24;
   let W;
   let H;
   let L;
@@ -317,12 +322,11 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     L = Math.round(labelPx + 34);
     maxChars = Math.max(4, Math.floor(labelPx / CHAR_PX));
     band = Math.max(16, Math.min(28, Math.floor(224 / Math.max(n, 1))));
-    W = availW;
+    W = Math.max(availW, L + tickPx + 12 + R);
     pw = W - L - R;
     ph = band * n;
     H = T + ph + 50;
   } else {
-    const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
     L = Math.round(Math.max(44, tickPx + 34));
     const minBand = model.type === 'histogram' ? 6 : 8;
     pw = Math.max(availW - L - R, n * minBand);
@@ -341,7 +345,12 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     : v => T + ph - ((v - tickMin) / span) * ph;
   const zero = vpos(0);
 
-  for (const t of model.ticks) {
+  // The caption also names both axes. Skip titles that would be clipped
+  // on a short axis and keep the endpoints when value labels crowd together.
+  const ticks = horizontal
+    ? thinIndices(model.ticks.length, pw, tickPx + 12).map(i => model.ticks[i])
+    : model.ticks;
+  for (const t of ticks) {
     const p = vpos(t);
     if (horizontal) {
       svg.append(el('line', { x1: r2(p), x2: r2(p), y1: T, y2: T + ph, class: 'mrql-chart__grid' }));
@@ -395,8 +404,8 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
       const text = p.label.length > maxChars ? p.label.slice(0, Math.max(1, maxChars - 1)) + '…' : p.label;
       svg.append(el('text', { x: L - 8, y: r2(center(i) + 4), 'text-anchor': 'end', class: 'mrql-chart__key-label' }, text));
     });
-    svg.append(el('text', { x: L + pw / 2, y: H - 8, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.valueTitle));
-    svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
+    if (model.valueTitle.length * CHAR_PX <= pw) svg.append(el('text', { x: L + pw / 2, y: H - 8, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.valueTitle));
+    if (model.keyTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
   } else {
     svg.append(el('line', { x1: L, x2: L + pw, y1: r2(zero), y2: r2(zero), class: 'mrql-chart__axis' }));
     const labelPx = Math.max(...model.points.map(p => p.label.length), 1) * CHAR_PX;
@@ -408,8 +417,8 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
       else if (cx + labelPx / 2 > W - 2) { anchor = 'end'; x = W - 2; }
       svg.append(el('text', { x: r2(x), y: T + ph + 18, 'text-anchor': anchor, class: 'mrql-chart__key-label' }, model.points[i].label));
     }
-    svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
-    svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));
+    if (model.keyTitle.length * CHAR_PX <= availW - L - R) svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
+    if (model.valueTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));
   }
 
   const anchor = i => {
@@ -444,6 +453,7 @@ function writeDark(on) {
 // here: an undeclared `this.x =` in a nested x-data would land on the
 // outermost scope. DOM nodes and the layout live in the closure.
 export function mrqlChart() {
+  let embedded = null;
   let root = null;
   let svg = null;
   let plot = null;
@@ -466,9 +476,21 @@ export function mrqlChart() {
       root = this.$el;
       svg = root.querySelector('svg');
       plot = root.querySelector('[data-chart-plot]');
-      this.darkChart = readDark();
-      this.draw();
-      this.$watch('pageResult', () => this.draw());
+      // A shortcode owns its data even inside a custom result in the editor.
+      if (root.hasAttribute('data-chart-result')) {
+        embedded = JSON.parse(root.dataset.chartResult);
+        // x-html initializes its children inside its own reactive effect.
+        // Reading activeIndex or measureName here would make each interaction
+        // replace the entire panel, losing the chart and its keyboard focus.
+        const model = buildChartModel(embedded, undefined, { hasHaving: embedded.hasHaving, truncationShown: true });
+        this.model = model;
+        this.measureName = model.measure;
+        queueMicrotask(() => this.paint());
+      } else {
+        this.darkChart = readDark();
+        this.draw();
+        this.$watch('pageResult', () => this.draw());
+      }
       if (typeof ResizeObserver !== 'undefined' && plot) {
         observer = new ResizeObserver(() => {
           const w = Math.round(plot.clientWidth);
@@ -486,10 +508,10 @@ export function mrqlChart() {
     // $watch fires before x-if tears the card down, so a flat result can
     // arrive here with no columnInfo: do nothing then.
     draw() {
-      const r = this.pageResult;
-      if (!r || r.mode !== 'aggregated' || !r.columnInfo) return;
-      const query = (this.executedQuery && this.executedQuery.query) || '';
-      this.model = buildChartModel(r, this.measureName || undefined, { hasHaving: queryHasHaving(query) });
+      const r = embedded || this.pageResult;
+      if (!embedded && (!r || r.mode !== 'aggregated' || !r.columnInfo)) return;
+      const hasHaving = embedded ? r.hasHaving : queryHasHaving(this.executedQuery?.query);
+      this.model = buildChartModel(r, this.measureName, { hasHaving, truncationShown: !!embedded });
       if (this.model.type !== 'none') this.measureName = this.model.measure;
       this.activeIndex = -1;
       this.tooltipOpen = false;
@@ -500,7 +522,7 @@ export function mrqlChart() {
     paint() {
       if (!svg || !this.model || this.model.type === 'none') return;
       layout = renderChartSVG(svg, this.model, this.activeIndex, { width: plot ? plot.clientWidth : 0 });
-      this.placeTooltip();
+      if (!embedded) this.placeTooltip();
     },
 
     setMeasure() {
@@ -542,11 +564,16 @@ export function mrqlChart() {
         case 'Home': next = 0; break;
         case 'End': next = n - 1; break;
         case 'Escape':
-          if (at >= 0 || this.tooltipOpen) { e.preventDefault(); this.clear(); }
+          if (at >= 0 || this.tooltipOpen) {
+            e.preventDefault();
+            if (embedded) e.stopPropagation();
+            this.clear();
+          }
           return;
         default: return;
       }
       e.preventDefault();
+      if (embedded) e.stopPropagation();
       this.activate(next);
     },
 

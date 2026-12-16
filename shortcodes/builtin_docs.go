@@ -45,7 +45,7 @@ type DocExample struct {
 // BuiltinDoc documents one built-in shortcode (meta, datetime, pills,
 // property, excerpt, calc, mrql, conditional, link, each, item, partial, lazy,
 // details, tabs, reload, autorefresh, action, using, inspect, adjacent,
-// similar, calendar, pivot, relations, comment).
+// similar, calendar, pivot, chart, relations, comment).
 type BuiltinDoc struct {
 	Name        string          `json:"name"`
 	Syntax      string          `json:"syntax"`
@@ -531,6 +531,22 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Resources by type and year", Code: `[pivot query="type = resource" rows="contentType" cols="created.year"]`},
 				{Title: "Open work by owner", Code: `[pivot query="type = note AND meta.status IS NOT NULL" rows="meta.status" cols="owner" caption="Open work by owner"]`},
 				{Title: "Bytes by type and year", Code: `[pivot query="type = resource" rows="contentType" cols="created.year" value="sum" field="fileSize"]`},
+			},
+		},
+		{
+			Name:        "chart",
+			Syntax:      `[chart query="type = resource GROUP BY contentType COUNT()"]`,
+			Description: "Plots grouped MRQL results as horizontal bars, a line for date buckets or a histogram for BIN. Paste in CustomHeader or CustomSidebar and preview against a group with data. Hover or tap to inspect a value, or focus the plot and use the arrow keys. Home and End jump to the first and last values. Escape clears the selection. Measure switches numeric aggregates without another query. Open Data table for every returned row, even without JavaScript.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "query", Type: "string", Required: true, Description: "Inline MRQL with one GROUP BY key and at least one numeric aggregate. Give columns distinct names with AS. Use single quotes around a query containing double-quoted strings. ORDER BY chooses which groups LIMIT keeps (1 to 500, default 100). Omit SCOPE, OFFSET and $parameters."},
+				{Name: "title", Type: "string", Default: "Chart", Description: "Plain-text heading and accessible name for this chart."},
+				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree to query. The default uses the current group or the group that owns the note or resource. Also accepts parent, root, global or a positive group ID. The viewer's access limits always apply.", Enum: []string{"entity", "parent", "root", "global"}},
+			},
+			Examples: []DocExample{
+				{Title: "Bar chart", Code: `[chart title="Files by type" query="type = resource GROUP BY contentType COUNT() SUM(fileSize) AS bytes ORDER BY count DESC, contentType ASC"]`, Notes: "Switch from count to bytes to compare storage in the same order. Bars show the first 50 groups."},
+				{Title: "Time series", Code: `[chart title="Uploads" query="type = resource GROUP BY created.month COUNT() ORDER BY created.month"]`, Notes: "The line shows uploads by UTC month, oldest first."},
+				{Title: "Histogram", Code: `[chart title="File sizes" query="type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize"]`, Notes: "Each bar counts files in one 5 MB range."},
 			},
 		},
 		{

@@ -2,6 +2,12 @@
 
 Patterns captured to avoid repeating mistakes. Newest first.
 
+## Verify the chart a shortcode draws
+
+A table or total can be correct even when the chart is blank. In Playwright,
+check that the bars, points or slices visibly represent the input values,
+then exercise a documented interaction and assert its effect on the chart.
+
 ## Check the worktree before editing
 
 Run `git worktree list` and `git status -sb` before starting a change. For a

@@ -37,6 +37,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"server/api_handlers/mrql_api_handlers.go":       "run, saved run, list render",
 	"server/api_handlers/mrql_export_handler.go":     "CSV/JSON export of aggregated rows",
 	"server/template_handlers/template_filters/shortcode_query_executor.go": "[mrql] shortcode execution",
+	"shortcodes/chart_handler.go":                                           "requires one grouping key and numeric aggregates (TestChartRejectsBeforeExecution)",
 	"shortcodes/calendar_handler.go":                                        "rejects GROUP BY and aggregated input",
 	"shortcodes/lint.go":                                                    "[using] query shape lint",
 	"shortcodes/pivot_handler.go":                                           "rejects GROUP BY and aggregated input; reads AggregatedColumns",

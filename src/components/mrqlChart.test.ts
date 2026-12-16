@@ -215,6 +215,15 @@ describe('buildChartModel: histogram bins', () => {
 });
 
 describe('buildChartModel: time series', () => {
+  it('does not fill an undefined percentage or report a null bucket as zero', () => {
+    const columnInfo = [monthInfo[0], { ...countCol, name: 'share', measure: 'percent', unit: 'percent' }];
+    const rows = ['2026-01', '2026-03', null].map(month => ({ 'created.month': month, share: null }));
+    const m = buildChartModel({ columnInfo, rows });
+    expect(m.points.map(p => p.value)).toEqual([null, null, null]);
+    expect(m.notes.join(' ')).toContain('no data');
+    expect(m.notes.join(' ')).not.toContain('0%');
+  });
+
   it('leaves missing periods blank for PERCENT_IF', () => {
     const info = [monthInfo[0], { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent_if', unit: 'percent' }];
     const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ 'created.month': '2026-01', png_pct: 10 }, { 'created.month': '2026-03', png_pct: 30 }] });
@@ -468,6 +477,16 @@ describe('renderChartSVG', () => {
     expect(labels[0]!.length).toBeLessThan(long.length);
     expect(labels[1]).toBe('b');
     expect(Number(svg.getAttribute('viewBox')!.split(' ')[2])).toBe(343);
+  });
+
+  it('keeps byte ticks apart and omits titles that cannot fit a short axis', () => {
+    const key = 'meta.a_really_long_grouping_field';
+    const columnInfo = [{ role: 'key', name: key }, { ...countCol, measure: 'value', unit: 'bytes' }];
+    const svg = draw(buildChartModel({ columnInfo, rows: [{ [key]: 'a very long category', count: 15 * MB }] }), -1, { width: 240 });
+    expect(texts(svg, 'mrql-chart__axis-title')).not.toContain(key);
+    const x = [...svg.querySelectorAll('text.mrql-chart__tick')].map(t => Number(t.getAttribute('x')));
+    expect(x.length).toBeGreaterThanOrEqual(2);
+    expect(x.slice(1).every((v, i) => v - x[i] >= 45)).toBe(true);
   });
 
   it('renders 500 bins as 500 rects, labels only the thinned ones, and widens the canvas', () => {

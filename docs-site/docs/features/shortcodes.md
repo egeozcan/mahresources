@@ -15,7 +15,7 @@ Shortcodes are bracket-delimited expressions embedded in the custom template slo
 
 The parser recognizes these patterns:
 
-- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[calc ...]`, `[similar ...]`, `[adjacent ...]`, `[inspect ...]`
+- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[chart ...]`, `[calc ...]`, `[similar ...]`, `[adjacent ...]`, `[inspect ...]`
 - **Built-in block:** `[conditional ...]...[/conditional]`, `[each ...]...[/each]`, `[lazy]...[/lazy]`, `[details ...]...[/details]`, `[autorefresh ...]...[/autorefresh]`, `[using ...]...[/using]`, `[comment]...[/comment]`
 - **Built-in inline or block:** `[mrql ...]` or `[mrql ...]...[/mrql]`, `[link ...]` or `[link ...]...[/link]`, `[reload ...]` or `[reload ...]...[/reload]`
 - **Plugin:** `[plugin:plugin-name:shortcode-name ...]`, inline or as a block closed by `[/plugin:plugin-name:shortcode-name]`
@@ -63,6 +63,7 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[similar]` | Inline | Thumbnails of perceptually similar resources, with tier, distance and a compare link |
 | `[calendar]` | Inline | Month grid of entities by a date field, with titles, day links and month navigation |
 | `[pivot]` | Inline | Cross-tab of two fields with a count or sum per cell, totals and count links |
+| `[chart]` | Inline | Plot grouped MRQL results as [bars, a time series or a histogram](#chart----interactive-charts), with a data table |
 | `[inspect]` | Inline | Live preview only: list the Meta paths, fields and `[each]` element paths available at that point |
 | `[comment]` | Block | Remove a section on the server so it never runs or renders |
 
@@ -730,7 +731,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 | `compact` | Inline comma-separated links |
 | `custom` | Uses each entity's CustomMRQLResult template for rendering |
 
-**For aggregated queries (`GROUP BY` with aggregates, or a summary):** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate output keys), with an empty cell for NULL. There is no chart; the chart is a `/mrql` page feature.
+**For aggregated queries (`GROUP BY` with aggregates, or a summary):** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate output keys), with an empty cell for NULL. To plot a result grouped by one field, use [`[chart]`](#chart----interactive-charts).
 
 **For bucketed GROUP BY queries:** Renders bucket groups, each with a header bar showing the key values and item count, followed by the items rendered using the specified format.
 
@@ -2200,6 +2201,70 @@ One known mismatch remains: PostgreSQL's `LOWER` folds non-ASCII letters too, so
 `[pivot]` cannot be used inside a `[reload]` button face. On share pages and in hover cards (including deferred or refreshed hover-card bodies) it renders `<!-- mr:pivot unavailable in this context -->` without running a query. A hover card cannot be entered with the keyboard to scroll a wide table.
 
 `pivot` is now a reserved shortcode name: text written as `[pivot …]` in an existing template renders the table (or an error box) instead of showing as text.
+
+## `[chart]` -- Interactive charts
+
+Open **Templates** on a Category, choose a group with resources in **Preview against**, and paste one of the examples below into **Custom Header** or **Custom Sidebar**. Check the preview and save. The `GROUP BY` key determines the graphic.
+
+**Compare file types with horizontal bars.** The most common types come first, with ties sorted by content type. Switch **Measure** from `count` to `bytes` to see which types use the most storage. The order stays the same.
+
+```text
+[chart title="Files by type" query="type = resource GROUP BY contentType COUNT() SUM(fileSize) AS bytes ORDER BY count DESC, contentType ASC"]
+```
+
+**Track uploads over time.** Grouping by `created.month` draws a line with a point for each UTC month with a value. You can also use `.day`, `.week` or `.year`.
+
+```text
+[chart title="Uploads" query="type = resource GROUP BY created.month COUNT() ORDER BY created.month"]
+```
+
+**See the distribution of file sizes.** `BIN` draws a histogram in numeric order. Each bar counts files in one 5 MB range. A file of exactly 5 MB belongs in the range from 5 MB to under 10 MB.
+
+```text
+[chart title="File sizes" query="type = resource GROUP BY BIN(fileSize, 5mb) COUNT() ORDER BY bin_fileSize"]
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|-----------|----------|---------|-------------|
+| `query` | Yes | | Inline [MRQL](./mrql-statistics.md) with one `GROUP BY` key and at least one numeric aggregate. Filters, `AS`, `HAVING`, `ORDER BY` and `LIMIT` are supported. |
+| `title` | No | `Chart` | Plain-text heading and accessible name. Give each chart a distinct title. |
+| `scope` | No | `entity` | The current group's subtree, or the owning group's subtree for a note or resource. Use `parent` for that group's parent, `root` for the top of its ownership chain, a positive group ID for a specific subtree, or `global` for everything the viewer can see. |
+
+These are the only attributes. `[chart]` is inline only. The name `chart` is reserved, so existing `[chart …]` text in a template now runs as a shortcode.
+
+### Filter and select the periods to plot
+
+To chart the latest 12 months **with image uploads**, use single quotes around the query and double quotes around the MRQL string.
+
+```text
+[chart title="Image uploads" query='type = resource AND contentType ~ "image/*" GROUP BY created.month COUNT() ORDER BY created.month DESC LIMIT 12']
+```
+
+If the editor reports an incomplete filter at `image/*`, check the [outer quotes](#quoting). An inner `"` ends a double-quoted attribute even with a backslash before it.
+
+MRQL orders the matching groups newest first and keeps up to 12. The line then plots those months oldest first. A stretch without uploads can make the line span more than a year. To select a calendar range, filter on `created` before `GROUP BY`.
+
+### Read the chart
+
+- Hover over or tap a bar or point to see its full label and value below the plot. File sizes use units such as `5 MB` (5,242,880 bytes), and shares use percentages.
+- Tab to the plot. Press Right or Down to move forward and Left or Up to move back. Home and End jump to the first and last values. Escape clears the selection. Screen readers announce each selected value.
+- The first numeric aggregate appears initially. **Measure** switches between numeric aggregates without running another query. Use descriptive aliases such as `AS png_pct` for conditional measures. The shortcode omits the condition text.
+- Open **Data table** for every returned row in query order, including raw byte counts and any columns the chart cannot plot. The table and query truncation notice work without JavaScript.
+
+### Limits and gaps
+
+- Put `LIMIT` in the query, from 1 to 500 groups (default 100). Server and preview limits also apply. Use a stable `ORDER BY` with a tie-breaker before limiting. A notice tells you when more groups matched. Horizontal bars show up to 50 returned rows. The chart flags any additional rows, which remain in the table.
+- A measured zero reads `0`. A NULL measure leaves a gap and reads “no data”. A NULL date or bin key appears only in the table. A NULL category gets its own `(null)` label.
+- Between the first and last date or bin, missing groups count as zero only for counts and whole-result `PERCENT` shares with a defined denominator. A zero or NULL denominator leaves the share undefined. `PERCENT_IF` needs rows in the group, so it leaves a gap. With `HAVING` or a truncated result, missing groups stay blank for every measure. If the span exceeds 500 periods or bins, a notice explains that only returned groups are plotted.
+
+### Troubleshooting
+
+- **Query error.** Include an entity type, one grouping key and a numeric aggregate such as `COUNT()`. A date like `MAX(created)` alone cannot supply the measure. Give duplicate columns distinct `AS` names. Replace `$parameters` with literal values, remove `OFFSET` and move `SCOPE` to the `scope` attribute. For a saved query, list or summary use [`[mrql]`](#mrql----inline-query-results). For a cross-tab use [`[pivot]`](#pivot----cross-tab).
+- **No results.** Check the filter, `HAVING` and preview entity. An unowned note or resource has no default subtree. Even `scope="global"` respects the viewer's access. If rows exist but none can be plotted, open **Data table** to check for missing keys or measures.
+- **Missing chart.** Share pages, hover cards and previews with queries disabled skip the query. Keep charts outside `[reload]` buttons and omit `[/chart]`.
+- **Query budget exceeded.** Each uncached query costs one unit of the [per-page query budget](#per-page-query-budget). Move a chart out of a per-card slot such as `CustomSummary` into `CustomHeader` or `CustomSidebar`.
 
 ## `[comment]` -- Comment out a section
 
