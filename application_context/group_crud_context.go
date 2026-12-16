@@ -649,7 +649,7 @@ func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 // whose far endpoint the caller cannot see.
 //
 // nearGroupID is the endpoint the caller is acting on; the other column is the
-// far one. For an unscoped principal visibleGroupIDs reports every id visible,
+// far one. tx must be the caller's rescoped transaction (see rescopeTx). For an unscoped principal visibleGroupIDs reports every id visible,
 // so every selected edge is deleted and behaviour is unchanged.
 //
 // Selecting first and deleting by id, rather than appending a subtree predicate
@@ -673,7 +673,13 @@ func (ctx *MahresourcesContext) deleteRelationsSparingUnseen(tx *gorm.DB, nearGr
 			endpoints = append(endpoints, *edge.ToGroupId)
 		}
 	}
-	visible := ctx.visibleGroupIDs(endpoints)
+	// Visibility is read from tx, which UpdateGroup has rescoped to the tree
+	// as it is now. ctx.db still carries the allow-list bound when the request
+	// started, which can predate an admin moving the far endpoint out of the
+	// subtree (#159).
+	onTx := *ctx
+	onTx.db = tx
+	visible := onTx.visibleGroupIDs(endpoints)
 
 	deletable := make([]uint, 0, len(edges))
 	for _, edge := range edges {
