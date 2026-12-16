@@ -655,6 +655,9 @@ func (ctx *MahresourcesContext) deleteGroupInTransaction(groupID uint) (groupDel
 			return groupDeleteEffect{}, ErrScopedOwnerClear
 		}
 		parent := *group.OwnerId
+		if err := refuseHeirInsideDeletedSubtree(unscopedTx(ctx.db), groupID, parent); err != nil {
+			return groupDeleteEffect{}, err
+		}
 		heir = &parent
 	}
 	if err := ctx.db.Model(&models.Group{}).Where("owner_id = ?", groupID).Update("owner_id", heir).Error; err != nil {
@@ -678,6 +681,41 @@ func (ctx *MahresourcesContext) deleteGroupInTransaction(groupID uint) (groupDel
 		return groupDeleteEffect{}, err
 	}
 	return groupDeleteEffect{ID: groupID, Name: group.Name, TaxonomyID: hookID(group.CategoryId), OwnerID: hookID(group.OwnerId)}, nil
+}
+
+// ErrScopedDeleteCycle refuses a group-limited delete whose heir sits at or
+// below the deleted group: re-owning the deleted group's children to that heir
+// would make the heir its own owner or keep an ownership cycle alive.
+var ErrScopedDeleteCycle = errors.New("the group's parent is part of an ownership cycle through this group, so it cannot be deleted by a group-limited account")
+
+// refuseHeirInsideDeletedSubtree walks the heir's ownership chain (read
+// unscoped, bounded by a visited set, under the tree lock) and fails when it
+// reaches the deleted group. Only a legacy cycle can make that so: the heir is
+// the deleted group's own parent. A chain that loops elsewhere stops the walk.
+func refuseHeirInsideDeletedSubtree(walk *gorm.DB, deleted, heir uint) error {
+	seen := map[uint]bool{heir: true}
+	cur := heir
+	for {
+		var g models.Group
+		err := walk.Select("id", "owner_id").Where("id = ?", cur).Take(&g).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("checking group ancestry: %w", err)
+		}
+		if g.OwnerId == nil {
+			return nil
+		}
+		if *g.OwnerId == deleted {
+			return ErrScopedDeleteCycle
+		}
+		if seen[*g.OwnerId] {
+			return nil
+		}
+		seen[*g.OwnerId] = true
+		cur = *g.OwnerId
+	}
 }
 
 func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {

@@ -156,7 +156,9 @@ lock and so never leaves a row without its file or a file without a row. Holding
 the lock across the hooks instead would run arbitrary plugin code inside the dedup
 critical section and deadlock the hooks above. `resource_upload_scope_test.go` and its `_pg` twin pin all of this.
 
-**The upload path is the one writer that keeps locked validation.** Its
+**The upload path and the version fork keep locked validation.** Both go through
+`lockUploadAssociations`: the upload's collision branches, and `insertForkedResource`
+(`resource_version_fork.go`) for the fork's groups, notes and tags. The upload's
 collision branches validate their association ids *inside* their transaction,
 and handle contention by retrying (`withUploadTxRetry`) rather than by becoming
 write-first. The different-owner branch validates the owner id the same way;

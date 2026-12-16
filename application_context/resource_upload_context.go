@@ -967,13 +967,12 @@ func (ctx *MahresourcesContext) mergeIntoExistingResource(existingResource *mode
 //
 // The id validation stays INSIDE the transaction, and contention is handled by
 // retrying the whole thing rather than by making the first statement a write.
-// Hoisting those SELECTs out was tried and is wrong: `Association.Append`
-// upserts its target, so handed a group id whose row was deleted between the
-// check and the append, GORM recreates it as a blank stub and then inserts the
-// join. Validating outside the transaction does not merely fail to protect —
-// it manufactures a phantom group, and the foreign key cannot catch it because
-// by then the row exists again. Reading and writing under one transaction is
-// the guarantee; losing the writer lock is the retry's problem.
+// The links go in through appendLinks, which writes join rows only and never
+// upserts the far row, so a group deleted between a check and the append cannot
+// be recreated as a stub. The lock (lockUploadAssociations, SELECT ... FOR
+// UPDATE on Postgres) is kept for a different reason: it holds each validated
+// endpoint alive until commit, so a concurrent delete waits and no join row is
+// left pointing at a removed row. Losing the writer lock is the retry's problem.
 func (ctx *MahresourcesContext) mergeSameOwnerAssociations(existingResource *models.Resource, resourceQuery *query_models.ResourceCreator) (*models.Resource, error) {
 	// Nothing to append means nothing to write, so no transaction is opened.
 	if len(resourceQuery.Groups) == 0 && len(resourceQuery.Tags) == 0 && len(resourceQuery.Notes) == 0 {

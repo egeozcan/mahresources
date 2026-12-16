@@ -8,7 +8,7 @@
  *      API's page limit of 50 per association — accurate enough for the
  *      orphan-warning message; very large groups get "50+" treatment).
  *   4. Shows a confirm() dialog: "Delete N groups? This will orphan X
- *      child groups and M notes/resources (they'll move to top level)."
+ *      child groups and M notes/resources (they'll move to the deleted group's parent or top level)."
  *   5. Leaf-only selections see a simple "Delete N groups?" with no orphan
  *      language.
  *   6. If confirmed, submits the form natively.
@@ -92,11 +92,18 @@ export function confirmGroupDelete() {
                 fetchFailed = true;
             }
 
+            // A group-limited caller's delete re-homes children, notes and
+            // resources under the deleted group's parent (nearest surviving
+            // ancestor for a bulk delete), not the top level.
+            const destination = form.dataset.groupLimited === 'true'
+                ? 'the nearest parent group that is not being deleted'
+                : 'top level';
+
             let message;
             const nGroups = `${ids.length} group${ids.length !== 1 ? 's' : ''}`;
 
             if (fetchFailed) {
-                message = `Delete ${nGroups}? (counts unavailable — children will be moved to top level.)`;
+                message = `Delete ${nGroups}? (counts unavailable — children will be moved to ${destination}.)`;
             } else if (childGroups === 0 && notes === 0 && resources === 0) {
                 message = `Delete ${nGroups}?`;
             } else {
@@ -118,7 +125,7 @@ export function confirmGroupDelete() {
                         parts.push((isAtLimit(notes) || isAtLimit(resources)) ? `${PAGE_LIMIT}+ ${label}` : `${combined} ${label}`);
                     }
                 }
-                message = `Delete ${nGroups}? This will orphan ${parts.join(' and ')} (they'll move to top level).`;
+                message = `Delete ${nGroups}? This will orphan ${parts.join(' and ')} (they'll move to ${destination}).`;
             }
 
             if (await askToConfirm(message)) {

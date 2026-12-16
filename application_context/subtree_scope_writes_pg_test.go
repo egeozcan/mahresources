@@ -85,6 +85,10 @@ func runAdminOwnerWriteBlocksStaleReparent_Postgres(t *testing.T, adminWrite fun
 		_, err := stale.UpdateGroup(&back)
 		scopedDone <- err
 	}()
+	// The admin write must hold the tree key itself: the user-management lock it
+	// also holds would serialize the competing update on its own and mask a
+	// writer that forgot the tree lock.
+	assertAdvisoryKeyHeld(t, ctx, groupTreeAdvisoryLockKey)
 	// Wait until the scoped write is blocked on a lock before the admin
 	// commits: the tree lock with the fix, B's row lock without it.
 	waitForLockWaiter(t, ctx)
@@ -152,4 +156,44 @@ func waitForLockWaiter(t *testing.T, ctx *MahresourcesContext) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the scoped write never blocked on a lock")
+}
+
+// advisoryKeyParts splits a bigint advisory key the way pg_locks reports it:
+// classid holds the high 32 bits, objid the low 32 bits, objsubid is 1.
+func advisoryKeyParts(key int64) (classid, objid int64) {
+	return int64(uint64(key) >> 32), int64(uint64(key) & 0xffffffff)
+}
+
+func countAdvisoryLocks(t *testing.T, ctx *MahresourcesContext, key int64, granted bool) int64 {
+	t.Helper()
+	classid, objid := advisoryKeyParts(key)
+	var n int64
+	if err := ctx.db.Raw(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		AND classid::bigint = ? AND objid::bigint = ? AND objsubid = 1 AND granted = ?`, classid, objid, granted).Scan(&n).Error; err != nil {
+		t.Fatalf("read pg_locks: %v", err)
+	}
+	return n
+}
+
+// assertAdvisoryKeyHeld fails unless some backend currently holds the advisory
+// key, which proves the writer under test took that specific lock.
+func assertAdvisoryKeyHeld(t *testing.T, ctx *MahresourcesContext, key int64) {
+	t.Helper()
+	if countAdvisoryLocks(t, ctx, key, true) == 0 {
+		t.Fatalf("no backend holds advisory key %#x", key)
+	}
+}
+
+// waitForAdvisoryKeyWaiter returns once some backend is waiting for the given
+// advisory key specifically, not merely for some lock.
+func waitForAdvisoryKeyWaiter(t *testing.T, ctx *MahresourcesContext, key int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if countAdvisoryLocks(t, ctx, key, false) > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no backend ever waited on advisory key %#x", key)
 }

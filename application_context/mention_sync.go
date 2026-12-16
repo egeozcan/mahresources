@@ -59,14 +59,17 @@ func (ctx *MahresourcesContext) syncMentionsForNote(note *models.Note) {
 
 // appendMentions appends the existing targets of one mention type to the
 // carrier's association, in the caller's transaction, and returns a function
-// that merges the linked rows into the caller's in-memory slice (deduplicated
-// by id; explicit entries stay, id-only stubs are replaced by the loaded row) so the response shows what a read would. A
+// that merges ID-only stubs of the linked rows into the caller's in-memory
+// slice (deduplicated by id; an entry already there stays as it is). The merged
+// stubs carry no loaded fields: the linked row may have left the caller's
+// subtree since the request was bound, and the response must not read its
+// current description or metadata (the base path appended the same stubs). A
 // mention of a missing id is skipped, never an error; the links go in through
 // appendLinks, which never creates the far row (#124). The carrier must be an
 // ID-only value: appending to a populated one makes GORM write its whole
 // association slice back, replaying stale links (a link to a row deleted since
 // the carrier was loaded would be re-inserted).
-func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, idOf func(*M) uint, dst *[]*M) (func(), error) {
+func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, idOf func(*M) uint, stub func(uint) *M, dst *[]*M) (func(), error) {
 	var rows []*M
 	if err := tx.Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil || len(rows) == 0 {
 		return nil, err
@@ -74,20 +77,21 @@ func appendMentions[M any](tx *gorm.DB, carrier any, assoc string, ids []uint, i
 	if err := appendLinks(tx, carrier, assoc, &rows); err != nil {
 		return nil, err
 	}
+	linked := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		linked = append(linked, idOf(r))
+	}
 	return func() {
-		// An explicit link may be an id-only stub the writer built; the loaded
-		// row takes its place so the response carries the real fields.
-		at := make(map[uint]int, len(*dst))
-		for i, r := range *dst {
+		have := make(map[uint]bool, len(*dst))
+		for _, r := range *dst {
 			if r != nil {
-				at[idOf(r)] = i
+				have[idOf(r)] = true
 			}
 		}
-		for _, r := range rows {
-			if i, ok := at[idOf(r)]; ok {
-				(*dst)[i] = r
-			} else {
-				*dst = append(*dst, r)
+		for _, id := range linked {
+			if !have[id] {
+				have[id] = true
+				*dst = append(*dst, stub(id))
 			}
 		}
 	}, nil
@@ -123,10 +127,15 @@ func mentionNoteID(n *models.Note) uint         { return n.ID }
 func mentionGroupID(g *models.Group) uint       { return g.ID }
 func mentionResourceID(r *models.Resource) uint { return r.ID }
 
+func mentionTagStub(id uint) *models.Tag           { return &models.Tag{ID: id} }
+func mentionNoteStub(id uint) *models.Note         { return &models.Note{ID: id} }
+func mentionGroupStub(id uint) *models.Group       { return &models.Group{ID: id} }
+func mentionResourceStub(id uint) *models.Resource { return &models.Resource{ID: id} }
+
 // syncMentionsForGroup parses @-mentions from the group's description
 // and adds any referenced entities as relations (additive only -- never
 // removes manually-added relations). Mentions of ids that no longer exist are
-// skipped. The linked rows are merged into group's own slices.
+// skipped. ID-only stubs of the linked rows are merged into group's own slices.
 func (ctx *MahresourcesContext) syncMentionsForGroup(group *models.Group) {
 	parsed := mentions.Parse(group.Description)
 	if len(parsed) == 0 {
@@ -138,25 +147,25 @@ func (ctx *MahresourcesContext) syncMentionsForGroup(group *models.Group) {
 	var steps []func(tx *gorm.DB) (func(), error)
 	if ids, ok := grouped["tag"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "Tags", ids, mentionTagID, &group.Tags)
+			m, err := appendMentions(tx, carrier, "Tags", ids, mentionTagID, mentionTagStub, &group.Tags)
 			return m, wrapMentionErr("tags", err)
 		})
 	}
 	if ids, ok := grouped["note"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "RelatedNotes", ids, mentionNoteID, &group.RelatedNotes)
+			m, err := appendMentions(tx, carrier, "RelatedNotes", ids, mentionNoteID, mentionNoteStub, &group.RelatedNotes)
 			return m, wrapMentionErr("notes", err)
 		})
 	}
 	if ids, ok := grouped["resource"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "RelatedResources", ids, mentionResourceID, &group.RelatedResources)
+			m, err := appendMentions(tx, carrier, "RelatedResources", ids, mentionResourceID, mentionResourceStub, &group.RelatedResources)
 			return m, wrapMentionErr("resources", err)
 		})
 	}
 	if ids, ok := grouped["group"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "RelatedGroups", ids, mentionGroupID, &group.RelatedGroups)
+			m, err := appendMentions(tx, carrier, "RelatedGroups", ids, mentionGroupID, mentionGroupStub, &group.RelatedGroups)
 			return m, wrapMentionErr("groups", err)
 		})
 	}
@@ -177,7 +186,7 @@ func wrapMentionErr(what string, err error) error {
 
 // syncMentionsForResource parses @-mentions from the resource's description
 // and adds any referenced entities as relations. Mentions of ids that no longer
-// exist are skipped. The linked rows are merged into resource's own slices.
+// exist are skipped. ID-only stubs of the linked rows are merged into resource's own slices.
 func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resource) {
 	parsed := mentions.Parse(resource.Description)
 	if len(parsed) == 0 {
@@ -190,19 +199,19 @@ func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resourc
 	var steps []func(tx *gorm.DB) (func(), error)
 	if ids, ok := grouped["tag"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "Tags", ids, mentionTagID, &resource.Tags)
+			m, err := appendMentions(tx, carrier, "Tags", ids, mentionTagID, mentionTagStub, &resource.Tags)
 			return m, wrapMentionErr("tags", err)
 		})
 	}
 	if ids, ok := grouped["note"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "Notes", ids, mentionNoteID, &resource.Notes)
+			m, err := appendMentions(tx, carrier, "Notes", ids, mentionNoteID, mentionNoteStub, &resource.Notes)
 			return m, wrapMentionErr("notes", err)
 		})
 	}
 	if ids, ok := grouped["group"]; ok {
 		steps = append(steps, func(tx *gorm.DB) (func(), error) {
-			m, err := appendMentions(tx, carrier, "Groups", ids, mentionGroupID, &resource.Groups)
+			m, err := appendMentions(tx, carrier, "Groups", ids, mentionGroupID, mentionGroupStub, &resource.Groups)
 			return m, wrapMentionErr("groups", err)
 		})
 	}

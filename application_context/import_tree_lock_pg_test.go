@@ -18,7 +18,9 @@ import (
 // #113: group import's GUID merge and replace of an existing group re-parents
 // it, so the import's owner write must wait on the group tree lock. While a
 // scoped re-parent (or any other tree writer) holds it uncommitted, the import
-// must not move the group; it proceeds once the lock is released.
+// must not move the group; it proceeds once the lock is released. The holder
+// takes the tree key alone and the test waits on that key in pg_locks, so an
+// importer that took only the user-management lock cannot pass.
 func TestImportReparentOfExistingGroupWaitsOnTheTreeLock_Postgres(t *testing.T) {
 	for _, policy := range []string{"merge", "replace"} {
 		t.Run(policy, func(t *testing.T) {
@@ -66,7 +68,9 @@ func TestImportReparentOfExistingGroupWaitsOnTheTreeLock_Postgres(t *testing.T) 
 				}
 			}
 			t.Cleanup(release)
-			if err := ctx.lockGroupTreeMutation(holder); err != nil {
+			// Only the tree key is held (not the user-management key lockGroupTreeMutation
+			// also takes), so a wait below can only be a wait on the tree key.
+			if err := holder.Exec("SELECT pg_advisory_xact_lock(?)", groupTreeAdvisoryLockKey).Error; err != nil {
 				t.Fatalf("hold the tree lock: %v", err)
 			}
 
@@ -75,7 +79,7 @@ func TestImportReparentOfExistingGroupWaitsOnTheTreeLock_Postgres(t *testing.T) 
 				_, err := ctx.ApplyImport(context.Background(), jobID, importPlanPathFor(jobID), decisions, facadeSink{})
 				done <- err
 			}()
-			waitForImportLockWaiter(t, ctx)
+			waitForAdvisoryKeyWaiter(t, ctx, groupTreeAdvisoryLockKey)
 			select {
 			case err := <-done:
 				t.Fatalf("the import re-parented an existing group while the tree lock was held (err=%v)", err)
@@ -93,20 +97,4 @@ func TestImportReparentOfExistingGroupWaitsOnTheTreeLock_Postgres(t *testing.T) 
 			}
 		})
 	}
-}
-
-func waitForImportLockWaiter(t *testing.T, ctx *MahresourcesContext) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int64
-		if err := ctx.db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n).Error; err != nil {
-			t.Fatalf("read pg_stat_activity: %v", err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("the import never blocked on a lock")
 }

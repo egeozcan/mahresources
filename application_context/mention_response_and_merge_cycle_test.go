@@ -29,10 +29,12 @@ func TestGroupMentionAppearsInWriteResponse(t *testing.T) {
 	if len(created.Tags) != 2 {
 		t.Fatalf("create response has %d tags, want 2 (explicit link kept, mention merged once)", len(created.Tags))
 	}
+	got := map[uint]bool{}
 	for _, tg := range created.Tags {
-		if tg.Name == "" {
-			t.Errorf("response tag %d is an id-only stub", tg.ID)
-		}
+		got[tg.ID] = true
+	}
+	if !got[tag.ID] || !got[explicit.ID] {
+		t.Errorf("response tag ids = %v, want %d and %d", got, tag.ID, explicit.ID)
 	}
 	var read models.Group
 	if err := ctx.db.Preload("Tags").First(&read, created.ID).Error; err != nil || len(read.Tags) != 2 {
@@ -66,7 +68,7 @@ func TestResourceMentionAppearsInWriteResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("edit: %v", err)
 	}
-	if len(out.Tags) != 1 || out.Tags[0].ID != tag.ID || out.Tags[0].Name == "" {
+	if len(out.Tags) != 1 || out.Tags[0].ID != tag.ID {
 		t.Fatalf("edit response tags = %+v, want the mentioned tag", out.Tags)
 	}
 	var read models.Resource
@@ -138,5 +140,69 @@ func TestDuplicateGroupKeepsAssociations(t *testing.T) {
 	}
 	if len(got.Tags) != 1 || len(got.RelatedNotes) != 1 || len(got.RelatedResources) != 1 || len(got.RelatedGroups) != 1 {
 		t.Fatalf("clone associations = %d/%d/%d/%d, want 1 each", len(got.Tags), len(got.RelatedNotes), len(got.RelatedResources), len(got.RelatedGroups))
+	}
+}
+
+// A scoped delete of C in a two-node legacy cycle (R scope root, C its child,
+// each owning the other) would choose R as heir and reparent R to itself.
+func TestScopedDeleteRefusesCyclicHeir(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(map[bool]string{false: "single", true: "bulk"}[bulk], func(t *testing.T) {
+			ctx := createTestContextWithPlugins(t, t.TempDir())
+			r := &models.Group{Name: "R"}
+			c := &models.Group{Name: "C"}
+			for _, g := range []*models.Group{r, c} {
+				if err := ctx.db.Create(g).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ctx.db.Model(&models.Group{}).Where("id = ?", c.ID).Update("owner_id", r.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := ctx.db.Model(&models.Group{}).Where("id = ?", r.ID).Update("owner_id", c.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			scoped := ctx.WithPrincipal(accountPrincipal(t, ctx, "cycledel", models.RoleUser, &r.ID))
+			var err error
+			if bulk {
+				err = scoped.BulkDeleteGroups(&query_models.BulkQuery{ID: []uint{c.ID}})
+			} else {
+				err = scoped.DeleteGroup(c.ID)
+			}
+			if err == nil {
+				t.Fatal("scoped delete over a cyclic ancestry succeeded")
+			}
+			var gr, gc models.Group
+			if err := ctx.db.First(&gr, r.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := ctx.db.First(&gc, c.ID).Error; err != nil {
+				t.Fatalf("C deleted despite the refusal: %v", err)
+			}
+			if gr.OwnerId == nil || *gr.OwnerId != c.ID {
+				t.Fatalf("R.owner = %v after a refused delete, want C", gr.OwnerId)
+			}
+		})
+	}
+}
+
+// A mention merged into the response is an id-only stub: the linked group may
+// have left the caller's subtree, and its current fields must not be loaded.
+func TestGroupMentionResponseCarriesIDOnlyStubs(t *testing.T) {
+	ctx := createTestContext(t)
+	far := &models.Group{Name: "far", Description: "secret far description"}
+	if err := ctx.db.Create(far).Error; err != nil {
+		t.Fatal(err)
+	}
+	desc := fmt.Sprintf("see @[group:%d:far]", far.ID)
+	created, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "stub-resp", Description: desc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.RelatedGroups) != 1 || created.RelatedGroups[0].ID != far.ID {
+		t.Fatalf("related groups = %+v, want the mentioned id", created.RelatedGroups)
+	}
+	if g := created.RelatedGroups[0]; g.Description != "" || g.Name != "" {
+		t.Fatalf("response carries the far group's fields: %+v", g)
 	}
 }
