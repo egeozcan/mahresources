@@ -921,7 +921,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// is intentionally unscoped, like the rest of the tag routes.
 	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(api_handlers.GetTagsHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag").HandlerFunc(api_handlers.CreateTagHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(tagFactory.DeleteHandler())
+	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(api_handlers.GetRemoveTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Tag](basicTagWriter, "tag"))
 	router.Methods(http.MethodPost).Path("/v1/tag/editDescription").HandlerFunc(api_handlers.GetEditEntityDescriptionHandler[models.Tag](basicTagWriter, "tag"))
 	router.Methods(http.MethodPost).Path("/v1/tag/previewDescription").HandlerFunc(scopedPreviewDescription[models.Tag](appContext, "tag"))
@@ -982,7 +982,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodGet).Path("/v1/queries").HandlerFunc(queryFactory.ListHandler())
 	router.Methods(http.MethodGet).Path("/v1/query").HandlerFunc(queryFactory.GetHandler())
 	router.Methods(http.MethodPost).Path("/v1/query").HandlerFunc(api_handlers.CreateQueryHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/query/delete").HandlerFunc(queryFactory.DeleteHandler())
+	router.Methods(http.MethodPost).Path("/v1/query/delete").HandlerFunc(api_handlers.GetRemoveQueryHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/query/schema").HandlerFunc(scopedAPI(appContext, api_handlers.GetDatabaseSchemaHandler))
 	router.Methods(http.MethodPost).Path("/v1/query/run").HandlerFunc(scopedAPI(appContext, api_handlers.GetRunQueryHandler))
 	router.Methods(http.MethodPost).Path("/v1/query/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Query](basicQueryWriter, "query"))

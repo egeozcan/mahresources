@@ -139,45 +139,6 @@ func (f *CRUDHandlerFactory[T, Q, C]) CountHandler() http.HandlerFunc {
 	}
 }
 
-// DeleteHandler returns a handler for deleting an entity by ID.
-// Accepts ID from form body (field "id" or "ID") or URL query parameter ("Id" or "id").
-func (f *CRUDHandlerFactory[T, Q, C]) DeleteHandler() http.HandlerFunc {
-	return func(writer http.ResponseWriter, request *http.Request) {
-		var query query_models.EntityIdQuery
-
-		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
-			return
-		}
-
-		// Fall back to URL query parameter if ID not found in form body
-		// This handles cases where ID is passed as ?Id=123 in the URL
-		if query.ID == 0 {
-			query.ID = http_utils.GetUIntQueryParameter(request, "Id", 0)
-		}
-		if query.ID == 0 {
-			query.ID = http_utils.GetUIntQueryParameter(request, "id", 0)
-		}
-
-		if query.ID == 0 {
-			http_utils.HandleError(errors.New(f.entityName+" id is required"), writer, request, http.StatusBadRequest)
-			return
-		}
-
-		if err := f.writer.Delete(query.ID); err != nil {
-			http_utils.HandleError(err, writer, request, errorStatusCode(err))
-			return
-		}
-
-		if http_utils.RedirectIfHTMLAccepted(writer, request, "/"+f.entityNamePlural) {
-			return
-		}
-
-		writer.Header().Set("Content-Type", constants.JSON)
-		_ = json.NewEncoder(writer).Encode(map[string]uint{"id": query.ID})
-	}
-}
-
 // CreateHandler returns a handler for creating a new entity.
 // This is a basic create handler - entities with update logic should use CreateOrUpdateHandler.
 func (f *CRUDHandlerFactory[T, Q, C]) CreateHandler() http.HandlerFunc {
