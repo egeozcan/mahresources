@@ -13,7 +13,7 @@ import (
 	"mahresources/models/query_models"
 	"mahresources/models/types"
 	"mahresources/mrql"
-	"mahresources/server/http_utils"
+	"mahresources/storedfile"
 )
 
 func (ctx *MahresourcesContext) GetResource(id uint) (*models.Resource, error) {
@@ -702,7 +702,7 @@ func (ctx *MahresourcesContext) ServeResourceByHash(w http.ResponseWriter, r *ht
 	w.Header().Set("Content-Type", resource.ContentType)
 	// The stored type is whatever was uploaded or sniffed. The share origin's CSP
 	// allows inline script, so an HTML or SVG file must not render in it.
-	http_utils.ApplyStoredFileSafety(w.Header(), resource.ContentType, resource.Name, true)
+	storedfile.ApplyStoredFileSafety(w.Header(), resource.ContentType, resource.Name, true)
 	http.ServeContent(w, r, resource.Name, resource.UpdatedAt, file)
 }
 

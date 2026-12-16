@@ -3,14 +3,13 @@ package server
 import (
 	"compress/gzip"
 	"io"
+	"mahresources/storedfile"
 	"net/http"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-
-	"mahresources/server/http_utils"
 )
 
 // How static files reach the browser: compressed when they are text, and
@@ -354,7 +353,7 @@ func (w *storedFileSafetyWriter) WriteHeader(code int) {
 		h := w.Header()
 		// Only a file served as such is a download; an error body is not.
 		download := w.asDownload && (code == http.StatusOK || code == http.StatusPartialContent)
-		http_utils.ApplyStoredFileSafety(h, h.Get("Content-Type"), w.filename, download)
+		storedfile.ApplyStoredFileSafety(h, h.Get("Content-Type"), w.filename, download)
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
