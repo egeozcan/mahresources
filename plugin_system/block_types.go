@@ -1,6 +1,7 @@
 package plugin_system
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,10 @@ import (
 
 // Compile-time check: PluginBlockType implements block_types.BlockType.
 var _ block_types.BlockType = (*PluginBlockType)(nil)
+
+// Compile-time check: group import reads a plugin block type's filters through
+// block_types.NoteFilter.
+var _ block_types.NoteFilter = (*PluginBlockType)(nil)
 
 // BlockTypeFilter restricts which notes/categories can use a plugin block type.
 //
@@ -198,6 +203,12 @@ func (bt *PluginBlockType) DefaultState() json.RawMessage {
 	return bt.DefState
 }
 
+// AllowsNote reports whether the type's filters admit a note with the given
+// note type and owning group's category (block_types.NoteFilter).
+func (bt *PluginBlockType) AllowsNote(noteTypeID, ownerCategoryID *uint) bool {
+	return bt.Filters.Allows(noteTypeID, ownerCategoryID)
+}
+
 // validateAgainstSchema validates a JSON raw message against a compiled schema.
 // Returns nil if schema is nil (accept all).
 func (bt *PluginBlockType) validateAgainstSchema(schema *jsonschema.Schema, data json.RawMessage) error {
@@ -205,8 +216,10 @@ func (bt *PluginBlockType) validateAgainstSchema(schema *jsonschema.Schema, data
 		return nil
 	}
 
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
+	// The library's decoder keeps numbers as json.Number, so integers beyond
+	// 2^53 are compared exactly; it also rejects trailing data after the value.
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 

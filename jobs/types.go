@@ -144,7 +144,9 @@ const (
 	OutputAvailable OutputAvailability = "available"
 	// OutputExpired means its planned expiry has passed. It is visible in
 	// advance and recorded rather than inferred from the clock at read time, so
-	// every reader agrees about what happened.
+	// every reader agrees about what happened. Until a sweep records it, the
+	// routes that serve an output's bytes refuse it once ExpiresAt has passed,
+	// so none serves past the deadline it shows.
 	OutputExpired OutputAvailability = "expired"
 	// OutputRemoved means the artifact is confirmed gone — including the case
 	// where a sweep found it already missing, which is removed rather than an

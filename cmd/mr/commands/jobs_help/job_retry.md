@@ -6,7 +6,9 @@ relatedCmds: job submit, jobs list, job cancel
 
 # Long
 
-Queue another attempt of a failed or cancelled download. Retry creates
+Queue another attempt of a failed, cancelled or interrupted Job: a download, a group
+export, a group import parse or apply, a Resource Reduction computation
+or a similarity recompute. Retry creates
 a new Job linked to the one it retries and leaves the original Job's
 outcome as it was; the answer's `canonicalJobId` names the new Job.
 `<id>` is the Job id `jobs list` prints, or the legacy handle `job
@@ -17,12 +19,16 @@ through its own id. A download from before the Job Center is retried
 in place: its progress, error message and completion times are
 cleared, then the worker fetches the URL again.
 
-Retry only works against a Job that failed or was cancelled; the
-server rejects it for a Job that is still active, paused, or
-succeeded. It also refuses a download whose stored address is not an
-absolute http or https URL, which no retry can fetch.
+Retry only works against a Job that advertises it, which is a Job that
+failed, was cancelled or was interrupted, and only when its Kind's own
+conditions hold; the server rejects it for a Job that is still active,
+paused, or succeeded. It also refuses a download whose stored address is not an
+absolute http or https URL, which no retry can fetch. A Job of any
+other Kind is retried by its own Retry, with the same checks as the Job
+Center's: an import whose owner has since been confined to a group, for
+instance, is refused with HTTP 409.
 
-One URL is transferred once at a time. While the server's queue still
+For a download, one URL is transferred once at a time. While the server's queue still
 holds the failed attempt and another download of the same URL is
 pending, downloading or processing there, this command is refused
 with HTTP 409. A paused download does not count: it fetches nothing.

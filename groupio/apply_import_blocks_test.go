@@ -417,3 +417,268 @@ func TestApplyImport_SpreadsheetBlockRoundTrips(t *testing.T) {
 		t.Errorf(`cell 6:0 rawValue = %#v, want the string "12345678901234567890"`, rich2.Sheets[0].Cells["6:0"].RawValue)
 	}
 }
+
+type anyObjectBlockType struct{}
+
+func (anyObjectBlockType) Type() string { return "test:any-object" }
+func (anyObjectBlockType) ValidateContent(c json.RawMessage) error {
+	var v map[string]any
+	return json.Unmarshal(c, &v)
+}
+func (anyObjectBlockType) ValidateState(s json.RawMessage) error {
+	var v map[string]any
+	return json.Unmarshal(s, &v)
+}
+func (anyObjectBlockType) DefaultContent() json.RawMessage { return json.RawMessage(`{}`) }
+func (anyObjectBlockType) DefaultState() json.RawMessage   { return json.RawMessage(`{}`) }
+
+// decodeExact decodes JSON keeping every number as its literal text, so a
+// comparison of two decodings never goes through float64.
+func decodeExact(t *testing.T, raw []byte) any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return v
+}
+
+// A block's content and state cross export and import as the stored JSON:
+// numbers a float64 cannot hold exactly come back unchanged (#194).
+func TestApplyImport_BlockNumbersRoundTripExactly(t *testing.T) {
+	block_types.RegisterBlockType(anyObjectBlockType{})
+	t.Cleanup(func() { block_types.UnregisterBlockType("test:any-object") })
+
+	content := `{"big":9007199254740993,"dec":0.1000000000000000055511151231257827,"nested":{"list":[12345678901234567890,-9007199254740995]}}`
+	state := `{"cursor":9007199254740993,"ratio":3.14159265358979323846264338327950288}`
+	f := newBlockFixture(t, "blocks_numbers_src", []models.NoteBlock{
+		{Type: "test:any-object", Position: "a", Content: types.JSON(content), State: types.JSON(state)},
+	})
+
+	check := func(label string, dst *opCtx, policy string) {
+		if _, err := importBlockArchive(t, dst, f.tar, policy, label); err != nil {
+			t.Fatalf("%s apply: %v", label, err)
+		}
+		got := blocksOf(t, dst)
+		if len(got) != 1 {
+			t.Fatalf("%s: want 1 block, got %+v", label, got)
+		}
+		if !reflect.DeepEqual(decodeExact(t, got[0].Content), decodeExact(t, []byte(content))) {
+			t.Errorf("%s: content changed:\n got %s\nwant %s", label, got[0].Content, content)
+		}
+		if !reflect.DeepEqual(decodeExact(t, got[0].State), decodeExact(t, []byte(state))) {
+			t.Errorf("%s: state changed:\n got %s\nwant %s", label, got[0].State, state)
+		}
+	}
+	check("blocks-numbers-create", createGUIDIsolatedContext(t, "blocks_numbers_dst"), "")
+	check("blocks-numbers-replace", f.ctx, "replace")
+}
+
+// filteredBlockType admits only notes of the note types in noteTypeIDs and
+// whose owner's category is in categoryIDs, as a plugin block type with
+// filters.note_type_ids and filters.category_ids does: both must match, and an
+// empty list admits everything.
+type filteredBlockType struct {
+	anyObjectBlockType
+	noteTypeIDs []uint
+	categoryIDs []uint
+}
+
+func (filteredBlockType) Type() string { return "test:filtered" }
+func (f filteredBlockType) AllowsNote(noteTypeID, ownerCategoryID *uint) bool {
+	in := func(ids []uint, id *uint) bool {
+		if len(ids) == 0 {
+			return true
+		}
+		if id == nil {
+			return false
+		}
+		for _, candidate := range ids {
+			if candidate == *id {
+				return true
+			}
+		}
+		return false
+	}
+	return in(f.noteTypeIDs, noteTypeID) && in(f.categoryIDs, ownerCategoryID)
+}
+
+// Issue #182. A block whose type's filters refuse the destination note is
+// handled as CreateBlock would refuse it: a created note skips it with a
+// warning. A replace keeps it with a warning, because the live app reaches the
+// same state by retyping a note and a self-restore must not drop the block.
+// A note the filter admits keeps the block without a warning.
+func TestApplyImport_BlockTypeFiltersApplyToTheDestinationNote(t *testing.T) {
+	src := createGUIDIsolatedContext(t, "blocks_filtered_src")
+	srcType := models.NoteType{Name: "Task"}
+	if err := src.db.Create(&srcType).Error; err != nil {
+		t.Fatal(err)
+	}
+	root := mustCreateGroup(t, src, "Root", nil)
+	typed := mustCreateNote(t, src, "Typed", &root.ID)
+	if err := src.db.Model(typed).Update("note_type_id", srcType.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	untyped := mustCreateNote(t, src, "Untyped", &root.ID)
+	for _, n := range []*models.Note{typed, untyped} {
+		if err := src.db.Create(&models.NoteBlock{NoteID: n.ID, Type: "test:filtered", Position: "a",
+			Content: types.JSON(`{}`), State: types.JSON(`{}`)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tarBuf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, OwnedNotes: true},
+		SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true},
+	}, &tarBuf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	// The destination's Task has another id than the source's: filters name
+	// destination-local ids.
+	dst := createGUIDIsolatedContext(t, "blocks_filtered_dst")
+	for _, name := range []string{"Other", "Task"} {
+		if err := dst.db.Create(&models.NoteType{Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dstType models.NoteType
+	dst.db.Where("name = ?", "Task").Take(&dstType)
+	if dstType.ID == srcType.ID {
+		t.Fatalf("setup: want different Task ids, both %d", dstType.ID)
+	}
+
+	blocksByNote := func(ctx *opCtx) map[string]int {
+		var rows []struct {
+			Name  string
+			Count int
+		}
+		ctx.db.Table("notes").Select("notes.name AS name, COUNT(note_blocks.id) AS count").
+			Joins("LEFT JOIN note_blocks ON note_blocks.note_id = notes.id").Group("notes.name").Scan(&rows)
+		got := map[string]int{}
+		for _, r := range rows {
+			got[r.Name] = r.Count
+		}
+		return got
+	}
+	warningsFor := func(warnings []string, note string) int {
+		n := 0
+		for _, w := range warnings {
+			if strings.Contains(w, "test:filtered") && strings.Contains(w, fmt.Sprintf("%q", note)) {
+				n++
+			}
+		}
+		return n
+	}
+
+	block_types.RegisterBlockType(filteredBlockType{noteTypeIDs: []uint{dstType.ID}})
+	result, err := importBlockArchive(t, dst, tarBuf.Bytes(), "", "blocks-filtered-create")
+	if err != nil {
+		t.Fatalf("create apply: %v", err)
+	}
+	if got := blocksByNote(dst); got["Typed"] != 1 || got["Untyped"] != 0 {
+		t.Errorf("create: blocks per note = %v, want Typed 1 and Untyped 0", got)
+	}
+	if warningsFor(result.Warnings, "Untyped") != 1 || warningsFor(result.Warnings, "Typed") != 0 {
+		t.Errorf("create: want one warning for Untyped and none for Typed, got %v", result.Warnings)
+	}
+
+	block_types.RegisterBlockType(filteredBlockType{noteTypeIDs: []uint{srcType.ID}})
+	t.Cleanup(func() { block_types.UnregisterBlockType("test:filtered") })
+	result, err = importBlockArchive(t, src, tarBuf.Bytes(), "replace", "blocks-filtered-replace")
+	if err != nil {
+		t.Fatalf("replace apply: %v", err)
+	}
+	if got := blocksByNote(src); got["Typed"] != 1 || got["Untyped"] != 1 {
+		t.Errorf("replace: blocks per note = %v, want both kept", got)
+	}
+	if warningsFor(result.Warnings, "Untyped") != 1 || warningsFor(result.Warnings, "Typed") != 0 {
+		t.Errorf("replace: want one warning for Untyped and none for Typed, got %v", result.Warnings)
+	}
+}
+
+// A block type's category filter is checked against the category of the
+// group that owns the destination note, as that group is stored here, not the
+// archive's category id.
+func TestApplyImport_BlockTypeCategoryFilterUsesTheDestinationOwnerCategory(t *testing.T) {
+	src := createGUIDIsolatedContext(t, "blocks_catfilter_src")
+	catA := models.Category{Name: "Admitted"}
+	catB := models.Category{Name: "Rejected"}
+	for _, c := range []*models.Category{&catA, &catB} {
+		if err := src.db.Create(c).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := mustCreateGroup(t, src, "Root", nil)
+	owners := map[string]*uint{"InCat": &catA.ID, "OtherCat": &catB.ID, "NoCat": nil}
+	for _, name := range []string{"InCat", "OtherCat", "NoCat"} {
+		g := mustCreateGroup(t, src, "Owner "+name, &root.ID)
+		if owners[name] != nil {
+			if err := src.db.Model(g).Update("category_id", *owners[name]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		n := mustCreateNote(t, src, name, &g.ID)
+		if err := src.db.Create(&models.NoteBlock{NoteID: n.ID, Type: "test:filtered", Position: "a",
+			Content: types.JSON(`{}`), State: types.JSON(`{}`)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tarBuf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, OwnedNotes: true},
+		SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true},
+	}, &tarBuf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	// Dummy categories first, so the destination's "Admitted" has another id
+	// than the source's and the filter can only match through the join.
+	dst := createGUIDIsolatedContext(t, "blocks_catfilter_dst")
+	for _, name := range []string{"Dummy1", "Dummy2", "Dummy3", "Admitted"} {
+		if err := dst.db.Create(&models.Category{Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dstCat models.Category
+	dst.db.Where("name = ?", "Admitted").Take(&dstCat)
+	if dstCat.ID == catA.ID {
+		t.Fatalf("setup: want different Admitted ids, both %d", dstCat.ID)
+	}
+
+	block_types.RegisterBlockType(filteredBlockType{categoryIDs: []uint{dstCat.ID}})
+	t.Cleanup(func() { block_types.UnregisterBlockType("test:filtered") })
+	result, err := importBlockArchive(t, dst, tarBuf.Bytes(), "", "blocks-catfilter-create")
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	var rows []struct {
+		Name  string
+		Count int
+	}
+	dst.db.Table("notes").Select("notes.name AS name, COUNT(note_blocks.id) AS count").
+		Joins("LEFT JOIN note_blocks ON note_blocks.note_id = notes.id").Group("notes.name").Scan(&rows)
+	got := map[string]int{}
+	for _, r := range rows {
+		got[r.Name] = r.Count
+	}
+	if got["InCat"] != 1 || got["OtherCat"] != 0 || got["NoCat"] != 0 {
+		t.Errorf("blocks per note = %v, want InCat 1, OtherCat 0, NoCat 0", got)
+	}
+	warned := func(note string) int {
+		n := 0
+		for _, w := range result.Warnings {
+			if strings.Contains(w, "test:filtered") && strings.Contains(w, fmt.Sprintf("%q", note)) {
+				n++
+			}
+		}
+		return n
+	}
+	if warned("InCat") != 0 || warned("OtherCat") != 1 || warned("NoCat") != 1 {
+		t.Errorf("want one warning each for OtherCat and NoCat and none for InCat, got %v", result.Warnings)
+	}
+}

@@ -432,6 +432,13 @@ func replacementFields(kind string) models.TemplateSnapshot {
 // is skipped and an invalid schema or rule set can be put in an archive.
 func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []byte {
 	t.Helper()
+	return exportTemplateCarriersWithRCIndexes(t, name, categorySchema, rules, "")
+}
+
+// exportTemplateCarriersWithRCIndexes is exportTemplateCarriers with GateRC's
+// MetadataIndexes set to rcIndexes, written without save validation.
+func exportTemplateCarriersWithRCIndexes(t *testing.T, name, categorySchema, rules, rcIndexes string) []byte {
+	t.Helper()
 	src := createFacadeContext(t, name+"_src")
 
 	cat := &models.Category{Name: "GateCat", Description: "cat desc", CustomHeader: "<h1>x</h1>",
@@ -442,7 +449,7 @@ func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []
 		CustomCSS:          "body{}", ApplyTemplatesToShares: true}
 	rc := &models.ResourceCategory{Name: "GateRC", Description: "rc desc", CustomHeader: "<h1>rc</h1>",
 		CustomPanelSummary: "<p>rc panel</p>",
-		CustomCSS:          "body{}", AutoDetectRules: rules}
+		CustomCSS:          "body{}", AutoDetectRules: rules, MetadataIndexes: rcIndexes}
 	for kind, m := range map[string]any{
 		models.TemplateCarrierCategory: cat, models.TemplateCarrierNoteType: nt, models.TemplateCarrierResourceCategory: rc,
 	} {
@@ -704,6 +711,265 @@ func TestImport_CarrierTemplatesAreValidatedLikeASave(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Issue #183. An archived carrier whose MetadataIndexes the parser refuses is
+// created with the field cleared and a warning, like every other field the save
+// path refuses. It used to abort phase 2 before the gate ran, leaving the
+// carriers created before it committed and nothing after them imported, even
+// for a role whose gate would have cleared the field anyway.
+func TestImport_InvalidCarrierMetadataIndexesAreClearedNotFatal(t *testing.T) {
+	const okSchema = `{"type":"object"}`
+	const okRules = `{"contentTypes":["image/png"]}`
+	for _, who := range []struct {
+		name      string
+		principal *auth.Principal
+	}{
+		{"user", &auth.Principal{UserID: 601, Role: models.RoleUser}},
+		{"admin", &auth.Principal{UserID: 602, Role: models.RoleAdmin}},
+		{"no_principal", nil},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			tar := exportTemplateCarriersWithRCIndexes(t, "carrier_indexes_"+who.name, okSchema, okRules, `{"not":"an array"}`)
+			dst := createFacadeContext(t, "carrier_indexes_dst_"+who.name)
+			importer := dst
+			if who.principal != nil {
+				importer = dst.WithPrincipal(who.principal)
+			}
+			result, err := importFacadeArchive(t, importer, "carrier-indexes-"+who.name, tar)
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedCategories != 1 || result.CreatedNoteTypes != 1 || result.CreatedResourceCategories != 1 || result.CreatedGroups != 1 {
+				t.Errorf("created cats=%d nts=%d rcs=%d groups=%d, want 1 each",
+					result.CreatedCategories, result.CreatedNoteTypes, result.CreatedResourceCategories, result.CreatedGroups)
+			}
+			var indexes string
+			if err := dst.db.Table("resource_categories").Select("metadata_indexes").Where("name = ?", "GateRC").Take(&indexes).Error; err != nil {
+				t.Fatalf("GateRC was not created: %v", err)
+			}
+			if indexes != "" {
+				t.Errorf("GateRC.MetadataIndexes = %q, want empty", indexes)
+			}
+			if who.name == "user" {
+				return
+			}
+			var catIndexes string
+			dst.db.Table("categories").Select("metadata_indexes").Where("name = ?", "GateCat").Take(&catIndexes)
+			if catIndexes == "" {
+				t.Errorf("GateCat lost its valid MetadataIndexes")
+			}
+			warned := false
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "GateRC") && strings.Contains(w, "MetadataIndexes") {
+					warned = true
+				}
+			}
+			if !warned {
+				t.Errorf("no warning names GateRC and MetadataIndexes; warnings = %v", result.Warnings)
+			}
+		})
+	}
+}
+
+// Issue #171. A typed group relation edge is editor-only on every other
+// surface (AddRelation, /v1/relation*, mah.db). Import keeps archived edges and
+// dangling edges mapped to a group here only for an editor or admin; below that
+// each is skipped with a warning and the rest of the archive imports.
+func TestImport_RelationEdgesNeedTheEditorRole(t *testing.T) {
+	src := createFacadeContext(t, "relation_gate_src")
+	rel := &models.GroupRelationType{Name: "ProbeRel"}
+	mustCreateFacade(t, src, rel)
+	root := &models.Group{Name: "rel-root"}
+	mustCreateFacade(t, src, root)
+	a := &models.Group{Name: "rel-a", OwnerId: &root.ID}
+	b := &models.Group{Name: "rel-b", OwnerId: &root.ID}
+	outside := &models.Group{Name: "rel-outside"}
+	for _, g := range []*models.Group{a, b, outside} {
+		mustCreateFacade(t, src, g)
+	}
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &b.ID, RelationTypeId: &rel.ID, Name: "edge"})
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &outside.ID, RelationTypeId: &rel.ID, Name: "dangling"})
+	var buf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, GroupRelations: true},
+		SchemaDefs:   archive.ExportSchemaDefs{GroupRelationTypes: true},
+	}, &buf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	for _, who := range []struct {
+		name      string
+		principal *auth.Principal
+		keeps     bool
+	}{
+		{"user", &auth.Principal{UserID: 601, Role: models.RoleUser}, false},
+		{"editor", &auth.Principal{UserID: 602, Role: models.RoleEditor}, true},
+		{"admin", &auth.Principal{UserID: 603, Role: models.RoleAdmin}, true},
+		{"no_principal", nil, true},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			dst := createFacadeContext(t, "relation_gate_dst_"+who.name)
+			target := &models.Group{Name: "rel-target"}
+			mustCreateFacade(t, dst, target)
+			importer := dst
+			if who.principal != nil {
+				importer = dst.WithPrincipal(who.principal)
+			}
+			jobID := "relation-gate-" + who.name
+			tarPath := filepath.Join("_imports", jobID+".tar")
+			if err := importer.fs.MkdirAll("_imports", 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := afero.WriteFile(importer.fs, tarPath, buf.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := importer.ParseImport(context.Background(), jobID, tarPath)
+			if err != nil {
+				t.Fatalf("ParseImport: %v", err)
+			}
+			decisions := facadeDecisions(plan)
+			mapped := 0
+			for _, dr := range plan.DanglingRefs {
+				if dr.Kind == "group_relation" {
+					decisions.DanglingActions[dr.ID] = DanglingAction{Action: "map", DestinationID: &target.ID}
+					mapped++
+				}
+			}
+			if mapped != 1 {
+				t.Fatalf("setup: want 1 dangling group_relation ref, got %+v", plan.DanglingRefs)
+			}
+			result, err := importer.ApplyImport(context.Background(), jobID, importPlanPathFor(jobID), decisions, facadeSink{})
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedGroups != 3 {
+				t.Errorf("created %d groups, want 3: the rest of the archive imports", result.CreatedGroups)
+			}
+			var inArchive, toTarget int64
+			dst.db.Model(&models.GroupRelation{}).Where("to_group_id <> ?", target.ID).Count(&inArchive)
+			dst.db.Model(&models.GroupRelation{}).Where("to_group_id = ?", target.ID).Count(&toTarget)
+			want := int64(0)
+			if who.keeps {
+				want = 1
+			}
+			if inArchive != want || toTarget != want {
+				t.Errorf("archived edges = %d, mapped dangling edges = %d, want %d each", inArchive, toTarget, want)
+			}
+			warned := 0
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "ProbeRel") && strings.Contains(w, "may not create relations") {
+					warned++
+				}
+			}
+			if wantWarned := map[bool]int{true: 0, false: 2}[who.keeps]; warned != wantWarned {
+				t.Errorf("%d warnings name a refused ProbeRel edge, want %d; warnings = %v", warned, wantWarned, result.Warnings)
+			}
+		})
+	}
+}
+
+// An imported edge keeps its relation type's category constraints, as
+// AddRelation does: an archive whose relation type is mapped onto an existing
+// type that requires other categories does not get edges the UI would refuse.
+// A side the type leaves unconstrained imports as the archive held it.
+func TestImport_RelationEdgesKeepTheirTypesCategoryConstraints(t *testing.T) {
+	src := createFacadeContext(t, "relation_cats_src")
+	catA := &models.Category{Name: "RelCatA"}
+	mustCreateFacade(t, src, catA)
+	rel := &models.GroupRelationType{Name: "CatRel", FromCategoryId: &catA.ID, ToCategoryId: &catA.ID}
+	mustCreateFacade(t, src, rel)
+	root := &models.Group{Name: "relcat-root", CategoryId: &catA.ID}
+	mustCreateFacade(t, src, root)
+	a := &models.Group{Name: "relcat-a", OwnerId: &root.ID, CategoryId: &catA.ID}
+	b := &models.Group{Name: "relcat-b", OwnerId: &root.ID, CategoryId: &catA.ID}
+	outside := &models.Group{Name: "relcat-outside", CategoryId: &catA.ID}
+	for _, g := range []*models.Group{a, b, outside} {
+		mustCreateFacade(t, src, g)
+	}
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &b.ID, RelationTypeId: &rel.ID, Name: "edge"})
+	mustCreateFacade(t, src, &models.GroupRelation{FromGroupId: &a.ID, ToGroupId: &outside.ID, RelationTypeId: &rel.ID, Name: "dangling"})
+	var buf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, GroupRelations: true},
+		SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true, GroupRelationTypes: true},
+	}, &buf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		mapOnto   string // "" keeps the archive's own type; else the dst type to map it onto
+		wantEdges int64
+	}{
+		{"own_type", "", 2},
+		{"mapped_onto_other_categories", "other", 0},
+		{"mapped_onto_unconstrained", "free", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := createFacadeContext(t, "relation_cats_dst_"+tc.name)
+			dstCatA := &models.Category{Name: "RelCatA"}
+			catB := &models.Category{Name: "RelCatB"}
+			mustCreateFacade(t, dst, dstCatA)
+			mustCreateFacade(t, dst, catB)
+			other := &models.GroupRelationType{Name: "OtherRel", FromCategoryId: &catB.ID, ToCategoryId: &catB.ID}
+			free := &models.GroupRelationType{Name: "FreeRel"}
+			mustCreateFacade(t, dst, other)
+			mustCreateFacade(t, dst, free)
+			target := &models.Group{Name: "relcat-target", CategoryId: &dstCatA.ID}
+			mustCreateFacade(t, dst, target)
+
+			jobID := "relation-cats-" + tc.name
+			tarPath := filepath.Join("_imports", jobID+".tar")
+			if err := dst.fs.MkdirAll("_imports", 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := afero.WriteFile(dst.fs, tarPath, buf.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := dst.ParseImport(context.Background(), jobID, tarPath)
+			if err != nil {
+				t.Fatalf("ParseImport: %v", err)
+			}
+			decisions := facadeDecisions(plan)
+			if tc.mapOnto != "" {
+				dest := map[string]*models.GroupRelationType{"other": other, "free": free}[tc.mapOnto]
+				if len(plan.Mappings.GroupRelationTypes) != 1 {
+					t.Fatalf("setup: want 1 relation type mapping, got %+v", plan.Mappings.GroupRelationTypes)
+				}
+				key := plan.Mappings.GroupRelationTypes[0].DecisionKey
+				decisions.MappingActions[key] = MappingAction{Include: true, Action: "map", DestinationID: &dest.ID}
+			}
+			for _, dr := range plan.DanglingRefs {
+				if dr.Kind == "group_relation" {
+					decisions.DanglingActions[dr.ID] = DanglingAction{Action: "map", DestinationID: &target.ID}
+				}
+			}
+			result, err := dst.ApplyImport(context.Background(), jobID, importPlanPathFor(jobID), decisions, facadeSink{})
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedGroups != 3 {
+				t.Errorf("created %d groups, want 3: the rest of the archive imports", result.CreatedGroups)
+			}
+			var edges int64
+			dst.db.Model(&models.GroupRelation{}).Count(&edges)
+			if edges != tc.wantEdges {
+				t.Errorf("imported %d edges, want %d", edges, tc.wantEdges)
+			}
+			warned := 0
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "requires its") {
+					warned++
+				}
+			}
+			if wantWarned := 2 - int(tc.wantEdges); warned != wantWarned {
+				t.Errorf("%d warnings name a category mismatch, want %d; warnings = %v", warned, wantWarned, result.Warnings)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,10 @@
 package archive
 
-import "time"
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+)
 
 // Manifest is the always-first tar entry. Stream-parsing it tells the reader
 // everything it needs to navigate the rest of the archive without reading
@@ -216,6 +220,44 @@ type NoteBlockPayload struct {
 	Position string         `json:"position"`
 	Content  map[string]any `json:"content"`
 	State    map[string]any `json:"state"`
+}
+
+// UnmarshalJSON decodes Content and State keeping every number as its literal
+// text (json.Number), so an import stores a block's JSON as the export wrote
+// it: a float64 cannot hold every JSON number exactly (#194). The wire shape is
+// unchanged.
+func (p *NoteBlockPayload) UnmarshalJSON(data []byte) error {
+	type plain NoteBlockPayload
+	var raw struct {
+		plain
+		Content json.RawMessage `json:"content"`
+		State   json.RawMessage `json:"state"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = NoteBlockPayload(raw.plain)
+	var err error
+	if p.Content, err = decodeExactObject(raw.Content); err != nil {
+		return err
+	}
+	p.State, err = decodeExactObject(raw.State)
+	return err
+}
+
+// decodeExactObject decodes a JSON object with UseNumber. Absent or null is nil,
+// as encoding/json leaves a map field.
+func decodeExactObject(raw json.RawMessage) (map[string]any, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // ResourcePayload is the on-disk JSON shape for resources/<export_id>.json.

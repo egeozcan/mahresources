@@ -84,7 +84,7 @@ func TestRunImportApplyJob_RestoresPlanOnFailure(t *testing.T) {
 	runFn := ctx.buildImportApplyRunFn(jobID, consumedPath, &ImportDecisions{
 		MappingActions:  map[string]MappingAction{},
 		DanglingActions: map[string]DanglingAction{},
-	}, "")
+	}, "", jobs.ExecutionRef{}, 0)
 	if err := runFn(context.Background(), nil, facadeSink{}); err == nil {
 		t.Fatal("expected the executor to return an error when the tar is missing")
 	}
@@ -316,7 +316,7 @@ func TestRunImportApplyJob_LegacyArchiveWithNoMutationsRestoresItsPlan(t *testin
 		}
 	}
 
-	runFn := ctx.buildImportApplyRunFn(jobID, consumedPath, decisions, "")
+	runFn := ctx.buildImportApplyRunFn(jobID, consumedPath, decisions, "", jobs.ExecutionRef{}, 0)
 	if err := runFn(cancelledCtx, nil, facadeSink{}); err == nil {
 		t.Fatal("expected the executor to return an error (cancelled context)")
 	}

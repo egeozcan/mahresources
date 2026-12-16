@@ -1123,6 +1123,10 @@ func (ctx *MahresourcesContext) ExportArchiveFor(legacyID string) (ExportArchive
 	}
 	archive.Published = true
 	archive.Availability = artifact.Availability
+	if archive.Availability == jobs.OutputAvailable && !jobOutputOpenable(artifact, time.Now()) {
+		// Past its own deadline, not yet swept: answered as the sweep will record it.
+		archive.Availability = jobs.OutputExpired
+	}
 	storedPath, pathErr := artifactPathOf(artifact.Reference)
 	if pathErr == nil {
 		archive.Path, pathErr = rootedJobOutputPath(storedPath)
@@ -1130,7 +1134,7 @@ func (ctx *MahresourcesContext) ExportArchiveFor(legacyID string) (ExportArchive
 	if pathErr != nil {
 		archive.Path = ""
 	}
-	if artifact.Availability != jobs.OutputAvailable || archive.Path == "" {
+	if archive.Availability != jobs.OutputAvailable || archive.Path == "" {
 		return archive, true, nil
 	}
 	if _, err := ctx.GetDefaultFs().Stat(archive.Path); err != nil {

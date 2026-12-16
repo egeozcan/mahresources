@@ -606,6 +606,20 @@ func (s *applyState) gateCarrierPayload(carrierType, label string, carrier any, 
 	return nil
 }
 
+// clearInvalidMetadataIndexes clears an archived carrier's MetadataIndexes that
+// the parser refuses, with a warning, as gateCarrierPayload does for every other
+// field the save path refuses. It runs after the gate, so a role that may not
+// author the field gets it stripped without a parse. Failing here would end
+// phase 2 with the carriers before this one committed and nothing else
+// imported (#183).
+func (s *applyState) clearInvalidMetadataIndexes(entity, label string, metadataIndexes *string, name string) {
+	if _, err := mrql.ParseMetadataIndexKeys(*metadataIndexes, entity); err != nil {
+		*metadataIndexes = ""
+		s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+			"%s %q was created with its MetadataIndexes cleared: %v", label, name, err))
+	}
+}
+
 // applySchemaDefDecisions resolves categories, note types, resource categories,
 // tags, and group relation types according to the user's mapping decisions.
 // For each entry: "map" reuses an existing DB row, "create" inserts a new one.
@@ -679,9 +693,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				cat.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				cat.CustomCSS = def.CustomCSS
 				cat.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "group"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				cat.MetadataIndexes = def.MetadataIndexes
 				if def.GUID != "" {
 					guid := def.GUID
@@ -714,6 +725,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierCategory, "category", &cat, &cat.MetadataIndexes, cat.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("group", "category", &cat.MetadataIndexes, cat.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierCategory, &cat, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create category %q: %w", cat.Name, err)
 		}
@@ -790,9 +802,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				nt.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				nt.CustomCSS = def.CustomCSS
 				nt.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "note"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				nt.MetadataIndexes = def.MetadataIndexes
 				if def.GUID != "" {
 					guid := def.GUID
@@ -821,6 +830,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierNoteType, "note type", &nt, &nt.MetadataIndexes, nt.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("note", "note type", &nt.MetadataIndexes, nt.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierNoteType, &nt, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create note type %q: %w", nt.Name, err)
 		}
@@ -896,9 +906,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				rc.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				rc.CustomCSS = def.CustomCSS
 				rc.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "resource"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				rc.MetadataIndexes = def.MetadataIndexes
 				rc.AutoDetectRules = def.AutoDetectRules
 				rc.CustomPreview = def.CustomPreview
@@ -939,6 +946,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierResourceCategory, "resource category", &rc, &rc.MetadataIndexes, rc.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("resource", "resource category", &rc.MetadataIndexes, rc.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierResourceCategory, &rc, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create resource category %q: %w", rc.Name, err)
 		}
@@ -2111,7 +2119,7 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 	batch.createdNoteIDs = append(batch.createdNoteIDs, n.ID)
 
 	// Create NoteBlock rows (validated like every live block writer)
-	blocks, err := s.importedBlocks(n.ID, n.Name, np.Blocks, false)
+	blocks, err := s.importedBlocks(tx, n.ID, n.Name, np.Blocks, false)
 	if err != nil {
 		return err
 	}
@@ -2177,6 +2185,16 @@ func (s *applyState) applyM2MLinks() error {
 			if rel.ToRef == "" {
 				continue // dangling — handled by applyDanglingDecisions
 			}
+			// idMap also holds notes, resources and schema definitions, so a
+			// ref that resolves there is not necessarily a group. Require an
+			// actual group payload from the archive.
+			toGroup, isGroup := s.collector.groups[rel.ToRef]
+			if !isGroup || toGroup == nil {
+				s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+					"skipped the %q relation from group %q: its target %q is not a group in the archive",
+					rel.TypeName, gp.Name, rel.ToRef))
+				continue
+			}
 			toID, ok := s.idMap[rel.ToRef]
 			if !ok {
 				continue // target not created
@@ -2184,6 +2202,14 @@ func (s *applyState) applyM2MLinks() error {
 			grtID := s.resolveGRTID(rel)
 			if grtID == 0 {
 				continue // relation type not resolved
+			}
+			if s.relationEdgeRefused(rel.TypeName, gp.Name, toGroup.Name) {
+				continue
+			}
+			if refused, err := s.relationEdgeMismatched(destID, toID, grtID); err != nil {
+				return fmt.Errorf("group %s relation to %s: %w", exportID, rel.ToRef, err)
+			} else if refused {
+				continue
 			}
 			gr := models.GroupRelation{
 				FromGroupId:    &destID,
@@ -2375,6 +2401,14 @@ func (s *applyState) applyDanglingDecisions() error {
 					fmt.Sprintf("dangling ref %s: could not resolve group relation type, skipping", dr.ID))
 				continue
 			}
+			if s.relationEdgeRefused(dr.RelationTypeName, dr.FromName, fmt.Sprintf("#%d", destID)) {
+				continue
+			}
+			if refused, err := s.relationEdgeMismatched(fromID, destID, grtID); err != nil {
+				return fmt.Errorf("dangling %s group_relation %d->%d: %w", dr.ID, fromID, destID, err)
+			} else if refused {
+				continue
+			}
 			gr := models.GroupRelation{
 				FromGroupId:    &fromID,
 				ToGroupId:      &destID,
@@ -2386,6 +2420,82 @@ func (s *applyState) applyDanglingDecisions() error {
 		}
 	}
 	return nil
+}
+
+// relationEdgeRefused reports whether the acting principal may not create the
+// relation edge of typeName from fromName to toName: creating one is editor-only, as
+// AddRelation is (#171). A refused edge is skipped, always with a warning, so
+// the rest of the archive still imports.
+func (s *applyState) relationEdgeRefused(typeName, fromName, toName string) bool {
+	if s.ctx.relations == nil {
+		return false
+	}
+	err := s.ctx.relations.AuthorRelationEdge()
+	if err == nil {
+		return false
+	}
+	s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+		"skipped the %q relation from group %q to group %s: your role may not create relations",
+		typeName, fromName, quoteGroupName(toName)))
+	return true
+}
+
+// relationEdgeMismatched reports whether the edge from -> to breaks its
+// relation type's category constraints, as AddRelation would refuse it (#171).
+// A type mapped onto an existing one can require other categories than the
+// archive's groups have. A side the type leaves unconstrained imports as the
+// archive held it. A refused edge is skipped with a warning.
+func (s *applyState) relationEdgeMismatched(from, to, grtID uint) (bool, error) {
+	var relationType models.GroupRelationType
+	if err := s.ctx.db.Select("id", "name", "from_category_id", "to_category_id").
+		First(&relationType, grtID).Error; err != nil {
+		return false, err
+	}
+	if relationType.FromCategoryId == nil && relationType.ToCategoryId == nil {
+		return false, nil
+	}
+	var fromGroup, toGroup models.Group
+	if err := s.ctx.db.Select("id", "name", "category_id").First(&fromGroup, from).Error; err != nil {
+		return false, err
+	}
+	if err := s.ctx.db.Select("id", "name", "category_id").First(&toGroup, to).Error; err != nil {
+		return false, err
+	}
+	var problems []string
+	for _, side := range []struct {
+		label    string
+		group    models.Group
+		required *uint
+	}{
+		{"From", fromGroup, relationType.FromCategoryId},
+		{"To", toGroup, relationType.ToCategoryId},
+	} {
+		if side.required == nil || (side.group.CategoryId != nil && *side.group.CategoryId == *side.required) {
+			continue
+		}
+		var category models.Category
+		name := fmt.Sprintf("#%d", *side.required)
+		if err := s.ctx.db.Select("id", "name").First(&category, *side.required).Error; err == nil {
+			name = fmt.Sprintf("%q", category.Name)
+		}
+		problems = append(problems, fmt.Sprintf("it requires its %s group to be in category %s", side.label, name))
+	}
+	if len(problems) == 0 {
+		return false, nil
+	}
+	s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+		"skipped the %q relation from group %q to group %q: %s",
+		relationType.Name, fromGroup.Name, toGroup.Name, strings.Join(problems, " and ")))
+	return true, nil
+}
+
+// quoteGroupName quotes a group's name; a "#id" stands for a group the archive
+// does not name and is left bare.
+func quoteGroupName(name string) string {
+	if strings.HasPrefix(name, "#") {
+		return name
+	}
+	return fmt.Sprintf("%q", name)
 }
 
 // resolveGRTForDanglingRef finds the GroupRelationType ID for a dangling
@@ -2726,7 +2836,7 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	// Blocks: delete existing, create incoming. The incoming set is built and
 	// validated first, so a block that cannot be stored refuses the replace
 	// before anything is deleted.
-	blocks, err := s.importedBlocks(existing.ID, np.Name, np.Blocks, true)
+	blocks, err := s.importedBlocks(tx, existing.ID, np.Name, np.Blocks, true)
 	if err != nil {
 		return err
 	}
@@ -2808,8 +2918,15 @@ func findGRTDef(defs []archive.GroupRelationTypeDef, exportID string) *archive.G
 //   - creating a note: skipped with a warning. There is nothing to protect, and
 //     failing would stop the apply after groups and resources are committed,
 //     rolling back every other note in the batch.
-func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]importedBlock, error) {
+//
+// A block whose type's filters (block_types.NoteFilter) refuse the note, as
+// CreateBlock would, is skipped with a warning on a created note. A replace
+// keeps it with a warning: retyping or moving a note leaves such blocks in the
+// live app too, and a self-restore must not drop them (#182). The note is
+// judged as it stands in tx, with its destination note type and owner.
+func (s *applyState) importedBlocks(tx *gorm.DB, noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]importedBlock, error) {
 	rows := make([]importedBlock, 0, len(blocks))
+	var subject *blockFilterSubject
 	for _, bp := range blocks {
 		bt := block_types.GetBlockType(bp.Type)
 		if bt == nil {
@@ -2854,6 +2971,25 @@ func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archi
 				fmt.Sprintf("reset the state of block %q at position %s of note %q to its default: invalid state: %v", bp.Type, bp.Position, noteName, err))
 			state = bt.DefaultState()
 		}
+		if filter, ok := bt.(block_types.NoteFilter); ok {
+			if subject == nil {
+				var err error
+				if subject, err = noteBlockFilterSubject(tx, noteID); err != nil {
+					return nil, fmt.Errorf("check the block type filters of note %q: %w", noteName, err)
+				}
+			}
+			if !filter.AllowsNote(subject.NoteTypeId, subject.OwnerCategoryId) {
+				if !replacing {
+					s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+						"skipped block %q at position %s of note %q: its block type is not available for this note's note type or owner category",
+						bp.Type, bp.Position, noteName))
+					continue
+				}
+				s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+					"kept block %q at position %s of note %q, although its block type is not available for this note's note type or owner category",
+					bp.Type, bp.Position, noteName))
+			}
+		}
 		rows = append(rows, importedBlock{payload: bp, row: models.NoteBlock{
 			NoteID:   noteID,
 			Type:     bp.Type,
@@ -2863,6 +2999,25 @@ func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archi
 		}})
 	}
 	return rows, nil
+}
+
+// blockFilterSubject is what a block type's filters judge a note by: its note
+// type and the category of its owning group.
+type blockFilterSubject struct {
+	NoteTypeId      *uint
+	OwnerCategoryId *uint
+}
+
+// noteBlockFilterSubject reads a note's blockFilterSubject in tx, as
+// MahresourcesContext.BlockTypeFilterSubject does for CreateBlock.
+func noteBlockFilterSubject(tx *gorm.DB, noteID uint) (*blockFilterSubject, error) {
+	var row blockFilterSubject
+	err := tx.Model(&models.Note{}).
+		Select("notes.note_type_id AS note_type_id, groups.category_id AS owner_category_id").
+		Joins("LEFT JOIN groups ON groups.id = notes.owner_id").
+		Where("notes.id = ?", noteID).
+		Take(&row).Error
+	return &row, err
 }
 
 // importedBlock is a block row to insert and the archive block it came from.
