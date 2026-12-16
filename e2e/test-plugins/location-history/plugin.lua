@@ -31,7 +31,7 @@ plugin = {
     api_version = 1,
     name = "location-history",
     label = "Location History",
-    version = "1.1.1",
+    version = "1.1.2",
     description = "Import a Google location export (Takeout Timeline JSON) and ask where you were at a given time, or how often you were near a place.",
     capabilities = { "db:read", "kv", "actions", "pages", "api", "hooks" },
     settings = {
@@ -795,14 +795,32 @@ local SWEEP_EVERY = 10 * 60
 -- writing marker and is left alone.
 local function sweep_orphans()
     local forgotten = 0
+    local missing = {}
     for _, key in ipairs(mah.kv.list("imp:")) do
         local id = tonumber(key:match("^imp:(%d+)$"))
         if id then
             local resource, err = mah.db.get_resource(id)
-            if not resource and not err and forget(id) then
-                forgotten = forgotten + 1
+            if not resource and not err then
+                missing[#missing + 1] = id
             end
         end
+    end
+    -- "Not found" means "deleted" only while mah.db still sees everything, and
+    -- the caller's ctx.principal is a snapshot from before the request waited
+    -- for the plugin: every mah.db call re-reads the account. One disabled or
+    -- deleted since then, or whose user row could not be read, is bound to see
+    -- nothing, and every resource reads as not found. So the premise is asked
+    -- again through the same channel, after the reads: if no resource at all is
+    -- visible now, nothing is forgotten. (A library with no resources left
+    -- keeps its stale imports until the next sweep that sees one.)
+    if #missing > 0 then
+        local visible, err = mah.db.count_resources({})
+        if err or not visible or visible < 1 then
+            missing = {}
+        end
+    end
+    for _, id in ipairs(missing) do
+        if forget(id) then forgotten = forgotten + 1 end
     end
     -- Every write that can stop part way -- an import, a forget -- leaves its
     -- marker until it finishes, so data without a summary always has one.

@@ -24,16 +24,29 @@ type locationQuerier struct {
 	// vanishOnOpen ids are deleted as soon as their file is opened, as if the
 	// resource were deleted while its import ran.
 	vanishOnOpen map[uint]bool
+	// denyAll answers every read as the deny-all binding of a deleted, disabled
+	// or unreadable account does: nothing is found, and no read fails.
+	denyAll bool
 }
 
 func (q *locationQuerier) GetResourceData(id uint) (map[string]any, error) {
 	if q.failing[id] {
 		return nil, fmt.Errorf("database is down")
 	}
+	if q.denyAll {
+		return nil, nil
+	}
 	if _, ok := q.files[id]; !ok {
 		return nil, nil
 	}
 	return map[string]any{"id": float64(id), "name": fmt.Sprintf("export-%d.json", id), "content_type": "application/json"}, nil
+}
+
+func (q *locationQuerier) CountResources(map[string]any) (int64, error) {
+	if q.denyAll {
+		return 0, nil
+	}
+	return int64(len(q.files)), nil
 }
 
 func (q *locationQuerier) OpenResourceFile(id uint) (io.ReadCloser, int64, error) {
@@ -584,6 +597,26 @@ func TestLocationHistorySweepForgetsImportsOfDeletedResources(t *testing.T) {
 	visit(map[string]any{"isAdmin": true})
 	if len(f.keys("imp:11")) != 1 {
 		t.Error("the sweep ran again straight away")
+	}
+}
+
+// The sweep's "sees everything" comes from ctx.principal, a snapshot taken
+// before the request waited for the plugin; mah.db re-reads the account on
+// every call. An administrator disabled or deleted in between (or whose user
+// row could not be read) is bound deny-all, and every resource then reads as
+// "not found". The sweep must not take that for deletion (#136).
+func TestLocationHistorySweepKeepsImportsWhenReadsAreBoundDenyAll(t *testing.T) {
+	f := locationPlugin(t, map[uint]string{10: timelineEditsFixture, 11: timelineEditsFixture})
+	f.mustImport(t, 10)
+	f.mustImport(t, 11)
+	f.querier.denyAll = true
+
+	f.page(t, PageContext{Principal: map[string]any{"isAdmin": true, "scopeGroupId": nil}})
+
+	for _, id := range []string{"10", "11"} {
+		if len(f.keys("imp:"+id)) != 1 || len(f.keys("d:"+id+":")) == 0 {
+			t.Errorf("a deny-all sweep forgot import %s: %v", id, f.keys(""))
+		}
 	}
 }
 
