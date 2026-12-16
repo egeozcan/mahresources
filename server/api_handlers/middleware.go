@@ -42,20 +42,24 @@ func getEntityID(request *http.Request) uint {
 // error (the caller answers 400) instead of silently falling back to the URL id, so a
 // malformed request never reaches the delete. The URL id is used only after a
 // successful parse that carried no body id. A JSON body must hold exactly one
-// value: trailing garbage or a second value is malformed too.
+// value or be empty: trailing garbage or a second value is malformed too.
 func getEntityIDStrict(request *http.Request) (uint, error) {
 	var query query_models.EntityIdQuery
 	if strings.HasPrefix(request.Header.Get("Content-type"), constants.JSON) {
 		dec := json.NewDecoder(request.Body)
-		if err := dec.Decode(&query); err != nil {
+		switch err := dec.Decode(&query); {
+		case err == io.EOF:
+			// An empty body carries no id; the URL's is used below.
+		case err != nil:
 			return 0, err
-		}
-		var extra json.RawMessage
-		if err := dec.Decode(&extra); err != io.EOF {
-			if err == nil {
-				err = errors.New("request body holds more than one JSON value")
+		default:
+			var extra json.RawMessage
+			if err := dec.Decode(&extra); err != io.EOF {
+				if err == nil {
+					err = errors.New("request body holds more than one JSON value")
+				}
+				return 0, err
 			}
-			return 0, err
 		}
 	} else if err := tryFillStructValuesFromRequest(&query, request); err != nil {
 		return 0, err

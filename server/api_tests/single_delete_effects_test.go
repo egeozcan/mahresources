@@ -170,3 +170,30 @@ func TestSingleDeleteMalformedBodyIsRefused(t *testing.T) {
 	require.NoError(t, tc.DB.Model(&models.Query{}).Where("id = ?", query.ID).Count(&n).Error)
 	require.Equal(t, int64(1), n, "the query must survive a malformed request")
 }
+
+// An empty JSON body is not malformed: the id comes from the URL, and the
+// response is the {"id": N} the shared delete factory always answered.
+func TestSingleDeleteWithEmptyJSONBodyUsesTheURLID(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tag := &models.Tag{Name: "empty-body-tag"}
+	require.NoError(t, tc.DB.Create(tag).Error)
+	query := &models.Query{Name: "empty-body-query", Text: "SELECT 1"}
+	require.NoError(t, tc.DB.Create(query).Error)
+
+	for path, id := range map[string]uint{
+		fmt.Sprintf("/v1/tag/delete?id=%d", tag.ID):     tag.ID,
+		fmt.Sprintf("/v1/query/delete?id=%d", query.ID): query.ID,
+	} {
+		req, _ := http.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, "%s: %s", path, rr.Body.String())
+		require.JSONEq(t, fmt.Sprintf(`{"id":%d}`, id), rr.Body.String(), path)
+	}
+	var n int64
+	require.NoError(t, tc.DB.Model(&models.Tag{}).Where("id = ?", tag.ID).Count(&n).Error)
+	require.Zero(t, n)
+	require.NoError(t, tc.DB.Model(&models.Query{}).Where("id = ?", query.ID).Count(&n).Error)
+	require.Zero(t, n)
+}
