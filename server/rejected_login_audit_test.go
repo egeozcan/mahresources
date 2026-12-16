@@ -32,7 +32,7 @@ func TestRejectedLoginAuditFoldsRepeatsWithinWindow(t *testing.T) {
 	if !d.Write || d.SuppressedSinceLastEntry != 49 {
 		t.Fatalf("after the window: %+v", d)
 	}
-	msg, details := rejectedLoginRow(d)
+	msg, details := rejectedLoginRow(d, true)
 	if details["suppressedSinceLastEntry"] != 49 || msg != "Rejected login (49 more for this username and address folded in)" {
 		t.Fatalf("row: %q %v", msg, details)
 	}
@@ -93,27 +93,5 @@ func TestRejectedLoginAuditKeysTheWholeUsername(t *testing.T) {
 	}
 	if !a.decide("1.2.3.4", prefix+"b").Write {
 		t.Fatal("a username that differs only past the old 255-byte cut must have its own row")
-	}
-}
-
-// The attempted username comes from an unauthenticated caller and is shown in
-// the CLI and UI: control characters (newlines, terminal escapes, NUL) must not
-// reach storage (review R3-13).
-func TestCleanAttemptedUsernameReplacesControlCharacters(t *testing.T) {
-	cases := map[string]string{
-		"bob":                "bob",
-		"bo\nb":              "bo�b",
-		"\x1b[31mred":        "�[31mred",
-		"a\x00b":             "a�b",
-		"tab\there\r":        "tab�here�",
-		"del\x7f":            "del�",
-		"c1\u0085x":          "c1�x",
-		string([]byte{0xff}): "�",
-		"ünïcødé":            "ünïcødé",
-	}
-	for in, want := range cases {
-		if got := cleanAttemptedUsername(in); got != want {
-			t.Errorf("cleanAttemptedUsername(%q) = %q, want %q", in, got, want)
-		}
 	}
 }

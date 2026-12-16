@@ -127,8 +127,13 @@ func (a *rejectedLoginAudit) pruneLocked(now time.Time) {
 }
 
 // rejectedLoginRow builds the message and details of the row a decision allows.
-func rejectedLoginRow(d rejectedLoginDecision) (string, map[string]interface{}) {
+// knownAccount is false when the attempted username matches no account; the
+// row then records no username at all.
+func rejectedLoginRow(d rejectedLoginDecision, knownAccount bool) (string, map[string]interface{}) {
 	message := "Rejected login"
+	if !knownAccount {
+		message = "Rejected login for an unknown username"
+	}
 	var notes []string
 	var details map[string]interface{}
 	if d.SuppressedSinceLastEntry > 0 || d.SuppressedElsewhere > 0 {

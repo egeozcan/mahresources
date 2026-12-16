@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode"
 
 	"mahresources/application_context"
 	"mahresources/auth"
@@ -35,36 +34,32 @@ func startSession(appCtx *application_context.MahresourcesContext, w http.Respon
 	return user, nil
 }
 
-// cleanAttemptedUsername makes an unauthenticated caller's username safe to
-// store and show: invalid UTF-8 and every control character (C0, DEL, C1;
-// newlines and terminal escapes included) become U+FFFD, so the text cannot
-// forge fields or drive a terminal in the CLI's audit view, and any database
-// stores it.
-func cleanAttemptedUsername(username string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return '\uFFFD'
-		}
-		return r
-	}, strings.ToValidUTF8(username, "\uFFFD"))
-}
-
-// logLoginRejected records a refused credential. The attempted username is
-// recorded as typed, cleaned by cleanAttemptedUsername, with no account
-// attributed: nobody was authenticated.
+// logLoginRejected records a refused credential, with no account attributed:
+// nobody was authenticated.
+//
+// People paste passwords into the username field, so the attempted username is
+// stored only when an account has it: the row then names that account (its
+// stored username and id as the entity). A username no account has is not
+// recorded at all; the message says the username was unknown.
 //
 // Writing is bounded independently of login throttling: audit decides which
-// refusals become rows (see rejectedLoginAudit).
+// refusals become rows (see rejectedLoginAudit), and the account is looked up
+// only for a row that is written.
 func logLoginRejected(appCtx *application_context.MahresourcesContext, audit *rejectedLoginAudit, r *http.Request, username string) {
-	name := cleanAttemptedUsername(username)
-	d := audit.decide(clientIP(r, appCtx.TrustProxyHeaders()), name)
+	d := audit.decide(clientIP(r, appCtx.TrustProxyHeaders()), username)
 	if !d.Write {
 		return
 	}
-	message, details := rejectedLoginRow(d)
+	var entityID *uint
+	entityName := ""
+	if user, err := appCtx.GetUserByUsername(username); err == nil && user != nil {
+		id := user.ID
+		entityID, entityName = &id, user.Username
+	}
+	message, details := rejectedLoginRow(d, entityID != nil)
 	// The public login route can be reached with a principal already attached
 	// (a live cookie or token); nobody was authenticated by this attempt.
-	appCtx.LogFromRequest(r).WithoutActor().Warning(models.LogActionLogin, "user", nil, name, message, details)
+	appCtx.LogFromRequest(r).WithoutActor().Warning(models.LogActionLogin, "user", entityID, entityName, message, details)
 }
 
 // revokeAndLogLogout revokes the session named by the request's cookie and,

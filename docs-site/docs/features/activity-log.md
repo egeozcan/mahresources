@@ -63,7 +63,7 @@ Account and administration events are recorded as well:
 | Event | `action` | `entityType` | Notes |
 |-------|----------|--------------|-------|
 | Sign-in | `login` | `user` | `entityId` and the actor are the account that signed in |
-| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed, with invalid UTF-8 and control characters (such as newlines and terminal escapes) replaced by U+FFFD. No account is named and the password is never recorded. Repeats are folded into one row, see below |
+| Refused sign-in | `login` (level `warning`) | `user` | When an account has the attempted username, `entityId` and `entityName` are that account's id and stored username. When no account has it, the username is not recorded at all, because people paste passwords into that field, and the message reads `Rejected login for an unknown username`. No acting account is named and the password is never recorded. Repeats are folded into one row, see below |
 | Sign-out | `logout` | `user` | Through `POST /logout` or `POST /v1/auth/logout`, written only when the request's session cookie named a session that was revoked. A request authenticated by an API token alone ends no session and writes no entry |
 | Account created or deleted | `create`, `delete` | `user` | `details` holds the username, display name, role, scope group and disabled flag |
 | Account updated | `update` | `user` | `details.changes` lists each changed field as `{"from": ..., "to": ...}`; `details.passwordChanged` is `true` when the password was replaced. The password and its hash are never recorded |

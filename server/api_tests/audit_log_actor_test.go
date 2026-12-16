@@ -283,7 +283,7 @@ func TestRejectedLoginAuditIsBoundedByDefault(t *testing.T) {
 	}
 	rows := rejectedLoginRows(t, tc)
 	require.Len(t, rows, before+1)
-	require.Equal(t, "mallory", rows[before].EntityName)
+	require.Empty(t, rows[before].EntityName, "mallory has no account, so the username is not stored")
 
 	now = now.Add(61 * time.Second)
 	rejectLogin(t, tc, "mallory")
@@ -328,4 +328,31 @@ func TestAuditKeepsAFullLengthUsername(t *testing.T) {
 	rr = doReq(tc, http.MethodGet, "/v1/logs?username="+long, map[string]string{"Accept": "application/json", "Authorization": bearer}, nil, nil)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), "long-name-audit")
+}
+
+// People paste passwords into the username field. A refused sign-in for a
+// username no account has records no username at all; one for an existing
+// account names that account by its stored username and id (#110 review).
+func TestRejectedLoginStoresOnlyExistingUsernames(t *testing.T) {
+	tc := setupAuthEnv(t)
+	_, err := tc.AppCtx.CreateUser(&application_context.UserInput{Username: "dave", Password: "davepw1234", Role: models.RoleUser})
+	require.NoError(t, err)
+	daveID := userIDByName(t, tc, "dave")
+
+	rejectLogin(t, tc, "Hunter2-pasted-password!")
+	unknown := lastLog(t, tc, "action = ? AND level = ?", models.LogActionLogin, models.LogLevelWarning)
+	require.Empty(t, unknown.EntityName, "an unknown username was stored")
+	require.Nil(t, unknown.EntityID)
+	require.Contains(t, unknown.Message, "unknown username")
+	var leaked int64
+	require.NoError(t, tc.DB.Model(&models.LogEntry{}).Where("entity_name LIKE ? OR message LIKE ? OR CAST(details AS TEXT) LIKE ?",
+		"%Hunter2%", "%Hunter2%", "%Hunter2%").Count(&leaked).Error)
+	require.Zero(t, leaked, "the attempted username reached the log")
+
+	rejectLogin(t, tc, "dave")
+	known := lastLog(t, tc, "action = ? AND level = ?", models.LogActionLogin, models.LogLevelWarning)
+	require.Equal(t, "dave", known.EntityName)
+	require.NotNil(t, known.EntityID)
+	require.Equal(t, daveID, *known.EntityID)
+	require.Nil(t, known.UserID, "a refused sign-in names no acting account")
 }
