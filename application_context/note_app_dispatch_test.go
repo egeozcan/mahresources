@@ -766,6 +766,10 @@ func runNoteAppScopedSharer(t *testing.T, newCtx naNewCtx) {
 	require.NoError(t, err)
 
 	sharer := accountPrincipal(t, ctx, "scoped", models.RoleUser, &root.ID)
+	// No stored editor account is ever confined (auth.FromUser drops the scope),
+	// so the account is a confined user, and the principal gets an editor's
+	// capabilities: the scope guard, not the role gate, must be what refuses.
+	sharer.Role = models.RoleEditor
 	// The app note itself lives inside the sharer's subtree.
 	f := newNAFixture(t, ctx, naForm(sub.ID),
 		naQuery("all", `type = note`, sub.ID, []string{"id", "name"}),

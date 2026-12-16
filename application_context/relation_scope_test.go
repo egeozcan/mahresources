@@ -87,6 +87,10 @@ func relationScopeFixture(t *testing.T, ctx *MahresourcesContext) (principal *au
 	mixed = newRelation("mixed-edge", insideA, outsideB)
 
 	scoped := accountPrincipal(t, ctx, "confined-rel", models.RoleUser, &scopeGroup.ID)
+	// No stored editor account is ever confined (auth.FromUser drops the scope),
+	// so the account is a confined user, and the principal gets an editor's
+	// capabilities: the scope guard, not the role gate, must be what refuses.
+	scoped.Role = models.RoleEditor
 	return scoped, outside, inside, mixed
 }
 
@@ -164,7 +168,6 @@ func TestRelationWrites_DeniedPluginPrincipalReachesNothing(t *testing.T) {
 func TestRelationWrites_ConfinedPrincipalStillReachesItsOwnSubtree(t *testing.T) {
 	ctx := createTestContextWithPlugins(t, t.TempDir())
 	principal, _, inside, _ := relationScopeFixture(t, ctx)
-
 	scoped := ctx.WithPrincipal(principal)
 	if _, err := scoped.EditRelation(query_models.GroupRelationshipQuery{
 		Id: inside.ID, Name: "renamed-from-within",
