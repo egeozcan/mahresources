@@ -52,7 +52,12 @@ bulk bar's per-page, per-op shape.
   every other model, which holds only far endpoints, is locked `FOR KEY SHARE`,
   which blocks a delete but is compatible with the `FOR NO KEY UPDATE` that an
   ordinary resource, note or group edit holds on its own row, so a mass edit
-  cannot deadlock against those edits. Role-based phases would invert: two edits with
+  cannot deadlock against those edits. The exception is the owner destination
+  (`OwnerOp: "set"`): an ordinary `UPDATE` of its `owner_id` must wait for the
+  edit, or an admin could move it out of a scoped caller's subtree between
+  validation and write, so a requirement flagged `forUpdate` makes its whole
+  model `FOR UPDATE` (one strength per model keeps the order total;
+  `TestMassEditOwnerDestinationBlocksAnOrdinaryUpdatePG`). Role-based phases would invert: two edits with
   mirrored roles (A targets group 1 and references group 2, B the reverse)
   would take the same row locks in opposite orders and deadlock with 40P01.
   Tags are global — existence-locked, no subtree predicate; on remove they

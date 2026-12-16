@@ -237,8 +237,15 @@ func (ctx *MahresourcesContext) prepareTagDelete(tagID uint) error {
 // payload to emit once the owning transaction has committed.
 func (ctx *MahresourcesContext) deleteTagInTransaction(tagID uint) (tagDeleteEffect, error) {
 	// Load tag name before deletion for audit log
+	// Locked FOR UPDATE before the join rows are cleaned; see
+	// deleteNoteInTransaction for why the order matters. The caller supplies
+	// the transaction.
 	var tag models.Tag
-	if err := ctx.db.First(&tag, tagID).Error; err != nil {
+	tagQuery := ctx.db
+	if ctx.db.Dialector.Name() == "postgres" {
+		tagQuery = tagQuery.Clauses(clause.Locking{Strength: lockStrengthUpdate})
+	}
+	if err := tagQuery.First(&tag, tagID).Error; err != nil {
 		return tagDeleteEffect{}, err
 	}
 	res := ctx.db.Select(clause.Associations).Delete(&tag)
@@ -269,7 +276,14 @@ func (ctx *MahresourcesContext) DeleteTag(tagId uint) error {
 		return err
 	}
 
-	effect, err := ctx.deleteTagInTransaction(tagId)
+	// A transaction, so the row lock deleteTagInTransaction takes lasts until
+	// the delete commits.
+	var effect tagDeleteEffect
+	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+		var err error
+		effect, err = txCtx.deleteTagInTransaction(tagId)
+		return err
+	})
 	if err != nil {
 		return err
 	}

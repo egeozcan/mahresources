@@ -60,7 +60,10 @@ func scopedChunk(tx *gorm.DB) int {
 //
 // Only rows are deleted, never re-inserted, so a link that someone else
 // deletes while this update runs stays deleted. Visibility is decided on tx,
-// which carries the scope the update itself runs under. The rows go through
+// which carries the scope the update itself runs under, narrowed to the
+// allow-list the request was bound with (ctx.db): the caller's list was read
+// with that snapshot, so a far row an admin moved into the subtree after
+// binding was never shown to the caller, and its link is kept (#105). The rows go through
 // Association.Delete, which also drops them from owner's preloaded slice, so
 // a later Save cannot write them back.
 func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string, link joinLink, ownerID uint) error {
@@ -88,9 +91,10 @@ func (ctx *MahresourcesContext) clearLinks(tx *gorm.DB, owner any, assoc string,
 		if err := tx.Raw("SELECT id FROM "+link.farTable+" WHERE id IN ?", chunk).Scan(&existing).Error; err != nil {
 			return err
 		}
-		// The scoped query sees only what the caller may see.
+		// The scoped query sees only what the caller may see, now and when the
+		// request was bound.
 		var visible []uint
-		if err := tx.Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
+		if err := narrowToBoundAllowList(ctx.db, tx).Model(link.far).Where("id IN ?", chunk).Pluck("id", &visible).Error; err != nil {
 			return err
 		}
 		exists := make(map[uint]bool, len(existing))

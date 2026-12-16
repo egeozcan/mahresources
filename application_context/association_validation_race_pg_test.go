@@ -78,15 +78,17 @@ func TestDeleteRacingAValidatedGroupIsRefusedPG(t *testing.T) {
 	}
 	t.Cleanup(func() { deleter.Close() })
 
-	// Fires on the group upsert Append performs: after validation accepted the
-	// id, before the association row lands.
+	// Fires on the write that follows validation: the group upsert a plain
+	// Append performs, or (the writer appends with appendLinks, which skips the
+	// upsert) the join-table insert. Either is after validation accepted the id
+	// and before the association row lands.
 	var once sync.Once
 	var callbackFired, deleteBlocked bool
 	var deleteErr error
 	if err := db.Callback().Create().Before("gorm:create").Register(
 		"test:delete_validated_group",
 		func(tx *gorm.DB) {
-			if tx.Statement == nil || tx.Statement.Table != "groups" {
+			if tx.Statement == nil || (tx.Statement.Table != "groups" && tx.Statement.Table != "groups_related_resources") {
 				return
 			}
 			once.Do(func() {

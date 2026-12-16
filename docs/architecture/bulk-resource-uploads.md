@@ -191,6 +191,33 @@ the lock lasts until the append (#124,
 as the plugin command import's preflight; its import then goes through the
 upload path (`addResourceWithOptions`), which locks.
 
+Three further rules keep those locks from deadlocking or leaving dangling links
+(`association_lock_order_pg_test.go`):
+
+- **Endpoint locks come before the carrier's row lock.** `EditResource` locks
+  its group and note endpoints before any Series or Resource lock, and
+  `CreateOrUpdateNote` locks its group endpoints before it creates or saves the
+  note. A group delete holds the group `FOR UPDATE` and then updates the rows
+  it reparents, and a note mass edit locks the note before the resource, so a
+  writer that held its own row while waiting for the endpoint would close a
+  cycle. The order is group, note, series, resource (tags, which nothing locks
+  before a resource, may follow).
+- **A delete locks the row before it cleans join rows.** `DeleteNote`,
+  `BulkDeleteNotes`, `DeleteTag`, `BulkDeleteTags` and `MergeTags` take the
+  endpoint `FOR UPDATE` first (bulk and merge lock every id in ascending order
+  up front). Cleaning first would miss the link of a writer that holds
+  `FOR KEY SHARE` and has not inserted yet, and the final `DELETE` would then
+  wait for the writer and let its link commit to a row that is gone. Group and
+  resource deletes already lock the row first.
+- **Append against an ID-only carrier.** A carrier that was loaded (the
+  duplicate-upload resource, or the entity handed to mention sync) holds its
+  old association slice, which GORM writes back on `Append`, replaying a link to
+  a row deleted since the load. `mergeSameOwnerAssociations`,
+  `attachOwnerToExistingResource` and the mention sync therefore append to
+  `&models.X{ID: id}` through `appendLinks`, and `EditResource`'s final `Save`
+  omits `Groups`, `Notes` and `Tags` whole (`Omit("Notes.*")` only suppresses
+  the target upsert, not the join insert).
+
 **Phase 3 holds the writer lock from its `Begin()`** (see [SQLite transactions take the writer lock at
 BEGIN](sqlite-transactions.md)), so a read inside it can no longer be
 refused by a commit landing first; what keeps phases 1 and 2 outside it now is

@@ -67,7 +67,10 @@ func existingMentionIDs(tx *gorm.DB, model any, ids []uint) ([]uint, error) {
 }
 
 // appendMentions appends the existing targets of one mention type to the
-// carrier's association, in the caller's transaction.
+// carrier's association, in the caller's transaction. The carrier must be an
+// ID-only value: appending to a populated one makes GORM write its whole
+// association slice back, replaying stale links (a link to a row deleted since
+// the carrier was loaded would be re-inserted).
 func appendMentions[T any](tx *gorm.DB, carrier any, assoc string, model any, ids []uint, factory func(uint) T) error {
 	found, err := existingMentionIDs(tx, model, ids)
 	if err != nil || len(found) == 0 {
@@ -85,24 +88,25 @@ func (ctx *MahresourcesContext) syncMentionsForGroup(group *models.Group) {
 	parsed := mentions.Parse(group.Description)
 	grouped := mentions.GroupByType(parsed)
 
+	carrier := &models.Group{ID: group.ID}
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		if ids, ok := grouped["tag"]; ok {
-			if err := appendMentions(tx, group, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
+			if err := appendMentions(tx, carrier, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
 				return fmt.Errorf("tags: %w", err)
 			}
 		}
 		if ids, ok := grouped["note"]; ok {
-			if err := appendMentions(tx, group, "RelatedNotes", &models.Note{}, ids, NoteFromID); err != nil {
+			if err := appendMentions(tx, carrier, "RelatedNotes", &models.Note{}, ids, NoteFromID); err != nil {
 				return fmt.Errorf("notes: %w", err)
 			}
 		}
 		if ids, ok := grouped["resource"]; ok {
-			if err := appendMentions(tx, group, "RelatedResources", &models.Resource{}, ids, ResourceFromID); err != nil {
+			if err := appendMentions(tx, carrier, "RelatedResources", &models.Resource{}, ids, ResourceFromID); err != nil {
 				return fmt.Errorf("resources: %w", err)
 			}
 		}
 		if ids, ok := grouped["group"]; ok {
-			if err := appendMentions(tx, group, "RelatedGroups", &models.Group{}, ids, GroupFromID); err != nil {
+			if err := appendMentions(tx, carrier, "RelatedGroups", &models.Group{}, ids, GroupFromID); err != nil {
 				return fmt.Errorf("groups: %w", err)
 			}
 		}
@@ -124,19 +128,20 @@ func (ctx *MahresourcesContext) syncMentionsForResource(resource *models.Resourc
 
 	grouped := mentions.GroupByType(parsed)
 
+	carrier := &models.Resource{ID: resource.ID}
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		if ids, ok := grouped["tag"]; ok {
-			if err := appendMentions(tx, resource, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
+			if err := appendMentions(tx, carrier, "Tags", &models.Tag{}, ids, TagFromID); err != nil {
 				return fmt.Errorf("tags: %w", err)
 			}
 		}
 		if ids, ok := grouped["note"]; ok {
-			if err := appendMentions(tx, resource, "Notes", &models.Note{}, ids, NoteFromID); err != nil {
+			if err := appendMentions(tx, carrier, "Notes", &models.Note{}, ids, NoteFromID); err != nil {
 				return fmt.Errorf("notes: %w", err)
 			}
 		}
 		if ids, ok := grouped["group"]; ok {
-			if err := appendMentions(tx, resource, "Groups", &models.Group{}, ids, GroupFromID); err != nil {
+			if err := appendMentions(tx, carrier, "Groups", &models.Group{}, ids, GroupFromID); err != nil {
 				return fmt.Errorf("groups: %w", err)
 			}
 		}

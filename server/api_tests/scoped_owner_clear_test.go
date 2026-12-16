@@ -30,6 +30,9 @@ func checkScopedOwnerClearOverHTTP(t *testing.T, tc *TestContext) {
 	n := &models.Note{Name: "oc-note", OwnerId: &rID}
 	tc.DB.Create(n)
 
+	res0 := &models.Resource{Name: "oc-resource", OwnerId: &rID, Hash: "oc-resource-hash", HashType: "SHA1", Location: "/oc-resource"}
+	tc.DB.Create(res0)
+
 	bearer := scopedUserBearer(t, tc, r.ID)
 	jsonH := map[string]string{"Accept": "application/json", "Content-Type": "application/json", "Authorization": bearer}
 	formH := map[string]string{"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded", "Authorization": bearer}
@@ -68,6 +71,7 @@ func checkScopedOwnerClearOverHTTP(t *testing.T, tc *TestContext) {
 		{"scope root", "/v1/group", "groups", r.ID, p.ID},
 		{"child group", "/v1/group", "groups", c.ID, r.ID},
 		{"note", "/v1/note", "notes", n.ID, r.ID},
+		{"resource", "/v1/resource/edit", "resources", res0.ID, r.ID},
 	} {
 		res := form(tcase.path, url.Values{"ID": {fmt.Sprint(tcase.id)}, "Name": {"oc-x"}, "ownerId": {""}})
 		if res.StatusCode != http.StatusForbidden {

@@ -35,6 +35,12 @@ func (ctx *MahresourcesContext) MergeTags(winnerId uint, loserIds []uint) error 
 	var deleteEffects []tagDeleteEffect
 
 	err := ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
+		// Lock the losers (ascending) before their links are transferred and
+		// cleaned, so a writer holding one of them FOR KEY SHARE commits its
+		// link first and the transfer sees it. No-op on SQLite.
+		if _, err := lockIDs(altCtx.db, &models.Tag{}, loserIds); err != nil {
+			return err
+		}
 		var losers []*models.Tag
 		if err := altCtx.db.Find(&losers, &loserIds).Error; err != nil {
 			return err
@@ -166,6 +172,10 @@ func (ctx *MahresourcesContext) BulkDeleteTags(query *query_models.BulkQuery) er
 	var deleteEffects []tagDeleteEffect
 
 	err := ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
+		// Ascending row locks up front: the loop below runs in request order.
+		if _, err := lockIDs(altCtx.db, &models.Tag{}, query.ID); err != nil {
+			return err
+		}
 		for _, id := range query.ID {
 			if err := altCtx.prepareTagDelete(id); err != nil {
 				return err

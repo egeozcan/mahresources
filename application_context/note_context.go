@@ -117,6 +117,16 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 				}
 			}
 		}
+		// Lock the group endpoints before the note row is created or saved. A
+		// group delete holds FOR UPDATE on the group and then updates the rows
+		// it reparents (notes among them), so a KEY SHARE taken after this
+		// transaction's own UPDATE of the note inverts that order. Order:
+		// group, note, resource, tag.
+		if len(noteQuery.Groups) > 0 {
+			if err := ValidateAndLockAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
+				return err
+			}
+		}
 		if noteQuery.ID == 0 {
 
 			note = models.Note{
@@ -172,9 +182,6 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Groups) > 0 {
-			if err := ValidateAndLockAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
-				return err
-			}
 			groups := BuildAssociationSlice(noteQuery.Groups, GroupFromID)
 
 			if createGroupsErr := appendLinks(tx, &note, "Groups", &groups); createGroupsErr != nil {
@@ -352,8 +359,18 @@ func (ctx *MahresourcesContext) prepareNoteDelete(noteID uint) error {
 // payload to emit once the owning transaction has committed.
 func (ctx *MahresourcesContext) deleteNoteInTransaction(noteID uint) (noteDeleteEffect, error) {
 	// Load note name before deletion for audit log
+	// The row is locked FOR UPDATE before any join row is cleaned. A writer
+	// that validated this note holds FOR KEY SHARE and has not inserted its
+	// link yet: cleaning first would miss that link, the final DELETE would
+	// wait for the writer, and the link would commit to a note that is then
+	// deleted (Postgres has no join-table foreign keys). Waiting here instead
+	// lets the writer commit first, so the cleanup below sees its link.
 	var note models.Note
-	if err := ctx.db.First(&note, noteID).Error; err != nil {
+	noteQuery := ctx.db
+	if ctx.db.Dialector.Name() == "postgres" {
+		noteQuery = noteQuery.Clauses(clause.Locking{Strength: lockStrengthUpdate})
+	}
+	if err := noteQuery.First(&note, noteID).Error; err != nil {
 		return noteDeleteEffect{}, err
 	}
 	// Explicit, not a cascade: Postgres migrates with foreign keys disabled. An

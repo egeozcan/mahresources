@@ -170,6 +170,10 @@ func (ctx *MahresourcesContext) BulkDeleteNotes(query *query_models.BulkQuery) e
 			return err
 		}
 		altCtx.db = rescoped
+		// Ascending row locks up front: the loop below runs in request order.
+		if _, err := lockIDs(altCtx.db, &models.Note{}, query.ID); err != nil {
+			return err
+		}
 		for _, id := range query.ID {
 			if err := altCtx.prepareNoteDelete(id); err != nil {
 				return err
