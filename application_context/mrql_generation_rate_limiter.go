@@ -10,14 +10,22 @@ type MRQLGenerationRateLimiter struct {
 	max    int
 	window time.Duration
 	keys   map[string]generationRateBucket
-	// maxKeys bounds the map; nextSweep schedules the expiry sweep.
-	maxKeys   int
-	nextSweep time.Time
+	// maxKeys bounds the map; nextSweep schedules the expiry sweep, and
+	// nextCapacitySweep the earliest one a new key at capacity may trigger.
+	maxKeys           int
+	nextSweep         time.Time
+	nextCapacitySweep time.Time
+	onSweep           func() // test hook: called once per sweep
 }
 
 // generationRateLimiterMaxKeys caps tracked keys. Past it, new keys are refused
 // (fail closed) rather than evicting live buckets, as loginRateLimiter does.
 const generationRateLimiterMaxKeys = 10000
+
+// generationRateLimiterCapacitySweepInterval spaces the full-map sweeps a new
+// key at capacity can trigger, so a flood of untracked keys refused at the cap
+// costs one O(n) scan per interval under the mutex instead of one each.
+const generationRateLimiterCapacitySweepInterval = time.Second
 
 type generationRateBucket struct {
 	start time.Time
@@ -43,7 +51,10 @@ func (l *MRQLGenerationRateLimiter) Allow(key string, now time.Time) bool {
 
 	b := l.keys[key]
 	if _, exists := l.keys[key]; !exists && len(l.keys) >= l.maxKeys {
-		l.sweep(now)
+		if !now.Before(l.nextCapacitySweep) {
+			l.sweep(now)
+			l.nextCapacitySweep = now.Add(generationRateLimiterCapacitySweepInterval)
+		}
 		if len(l.keys) >= l.maxKeys {
 			return false
 		}
@@ -62,6 +73,9 @@ func (l *MRQLGenerationRateLimiter) Allow(key string, now time.Time) bool {
 
 // sweep drops every bucket whose window has elapsed. Caller holds l.mu.
 func (l *MRQLGenerationRateLimiter) sweep(now time.Time) {
+	if l.onSweep != nil {
+		l.onSweep()
+	}
 	for k, b := range l.keys {
 		if now.Sub(b.start) >= l.window {
 			delete(l.keys, k)

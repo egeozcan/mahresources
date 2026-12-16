@@ -59,3 +59,34 @@ func TestMRQLGenerationRateLimiter_CapFailsClosed(t *testing.T) {
 		t.Fatal("new key admitted once buckets expire")
 	}
 }
+
+// At capacity a new key costs at most one full sweep per capacity interval;
+// further new keys inside it are refused without scanning the map (#174).
+func TestMRQLGenerationRateLimiter_CapacitySweepIsCadenced(t *testing.T) {
+	l := NewMRQLGenerationRateLimiter(2, time.Minute)
+	l.maxKeys = 3
+	sweeps := 0
+	l.onSweep = func() { sweeps++ }
+	t0 := time.Date(2026, 6, 27, 12, 0, 0, 0, time.UTC)
+	for _, k := range []string{"a", "b", "c"} {
+		if !l.Allow(k, t0) {
+			t.Fatalf("%s should pass", k)
+		}
+	}
+	sweeps = 0
+	if l.Allow("d", t0.Add(10*time.Second)) {
+		t.Fatal("new key past the cap must be refused")
+	}
+	if l.Allow("e", t0.Add(10*time.Second+generationRateLimiterCapacitySweepInterval/2)) {
+		t.Fatal("new key past the cap must be refused")
+	}
+	if sweeps != 1 {
+		t.Fatalf("two refusals inside one capacity interval ran %d sweeps, want 1", sweeps)
+	}
+	if !l.Allow("f", t0.Add(time.Minute+time.Second)) {
+		t.Fatal("new key admitted once buckets expire")
+	}
+	if len(l.keys) != 1 {
+		t.Fatalf("expired buckets should be gone, have %d", len(l.keys))
+	}
+}
