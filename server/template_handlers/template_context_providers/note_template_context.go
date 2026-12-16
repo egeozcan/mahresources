@@ -354,12 +354,18 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 		// demands). Anyone else gets a copy without it, used for both note and
 		// mainEntity so a note type's custom template cannot print it either;
 		// HasShare (set by AfterFind) still drives the Shared badge.
-		canShare := auth.PrincipalFromContext(request.Context()).CanWrite()
+		// #156: a group-limited writer is not handed the token of a note whose
+		// blocks reach outside its subtree, and so gets the same badge-only view.
+		canWrite := auth.PrincipalFromContext(request.Context()).CanWrite()
+		canShare := canWrite && (note.ShareToken == nil || context.ShareTokenFor(note) != nil)
 		if !canShare {
 			stripped := *note
 			stripped.ShareToken = nil
+			note = &stripped
+		}
+		if !canWrite {
 			// An app block's content is its draft code, which only editors read.
-			note = models.NoteWithoutAppDrafts(&stripped)
+			note = models.NoteWithoutAppDrafts(note)
 		}
 
 		var sectionConfig models.NoteSectionConfig

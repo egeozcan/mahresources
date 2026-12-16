@@ -417,23 +417,17 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 		return "", err
 	}
 
+	// Issue #89: a group-limited caller may not publish a note whose blocks
+	// reference what that caller cannot see, whoever wrote those blocks. #156:
+	// nor be handed the token of a note someone else already published, which
+	// is the same reach.
+	if err := ctx.noteBlocksInScope(noteId); err != nil {
+		return "", err
+	}
+
 	// If already shared, return existing token
 	if note.ShareToken != nil {
 		return *note.ShareToken, nil
-	}
-
-	// Issue #89: a group-limited caller may not publish a note whose blocks
-	// reference what that caller cannot see, whoever wrote those blocks.
-	if ctx.isScopedPrincipal() {
-		var blocks []models.NoteBlock
-		if err := ctx.db.Where("note_id = ?", noteId).Find(&blocks).Error; err != nil {
-			return "", err
-		}
-		for _, block := range blocks {
-			if err := ctx.checkBlockReferencesInScope(block.Type, json.RawMessage(block.Content)); err != nil {
-				return "", err
-			}
-		}
 	}
 
 	token := auth.GenerateShareToken()
@@ -453,6 +447,42 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 
 	ctx.Logger().Info(models.LogActionUpdate, "note", &noteId, note.Name, "Created share token", nil)
 	return token, nil
+}
+
+// noteBlocksInScope refuses, for a group-limited principal, a note any of whose
+// blocks references something that principal cannot see
+// (checkBlockReferencesInScope). Anyone else passes.
+func (ctx *MahresourcesContext) noteBlocksInScope(noteId uint) error {
+	if !ctx.isScopedPrincipal() {
+		return nil
+	}
+	var blocks []models.NoteBlock
+	if err := ctx.db.Where("note_id = ?", noteId).Find(&blocks).Error; err != nil {
+		return err
+	}
+	for _, block := range blocks {
+		if err := ctx.checkBlockReferencesInScope(block.Type, json.RawMessage(block.Content)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ShareTokenFor returns note's share token if this context's principal may be
+// handed it, or nil. The caller still requires write capability (#107); this
+// adds the scope rule (#156): the share server resolves block references as the
+// account that shared the note, so a group-limited principal gets the token only
+// when every block of the note stays inside its subtree, the check ShareNote
+// applies before minting. A note shared by an unscoped account can fail it. A
+// failure to check withholds the token too.
+func (ctx *MahresourcesContext) ShareTokenFor(note *models.Note) *string {
+	if note == nil || note.ShareToken == nil {
+		return nil
+	}
+	if err := ctx.noteBlocksInScope(note.ID); err != nil {
+		return nil
+	}
+	return note.ShareToken
 }
 
 // noteAppResetHook lets a test fail the unshare after the share fields are

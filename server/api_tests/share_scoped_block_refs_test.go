@@ -396,3 +396,58 @@ func TestScopedShareRefusesCaseVariantDuplicateKeyBlocks(t *testing.T) {
 		})
 	}
 }
+
+// #156: a note an unscoped account shared can carry blocks that reach outside a
+// scoped user's subtree. Handing that user the token would let it read, from
+// the share server (which resolves as the sharer), what its scope hides. The
+// token is withheld from it on every disclosure path, and ShareNote's early
+// return for an already shared note runs the layer-2 check first.
+func TestScopedUserIsNotHandedTokenOfOutOfScopeShare(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	note := &models.Note{Name: "admin-shared-note", OwnerId: &f.root.ID}
+	require.NoError(t, f.tc.DB.Create(note).Error)
+	f.insertOutsideBlocks(t, note.ID)
+	adminToken, err := f.admin().ShareNote(note.ID)
+	require.NoError(t, err)
+
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	scopedHeaders := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+
+	get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), scopedHeaders, nil, nil)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	assert.NotContains(t, get.Body.String(), adminToken, "GET /v1/note handed the scoped user the token")
+
+	page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
+	require.Equal(t, http.StatusOK, page.Code, page.Body.String())
+	assert.NotContains(t, page.Body.String(), adminToken, "the note page handed the scoped user the token")
+
+	post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), scopedHeaders, nil, nil)
+	assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
+	assert.NotContains(t, post.Body.String(), adminToken, "POST /v1/note/share handed the scoped user the token")
+
+	_, err = f.scoped().ShareNote(note.ID)
+	assert.True(t, errors.Is(err, application_context.ErrBlockReferenceOutOfScope), "ShareNote on the scoped context: %v", err)
+
+	// Controls: the admin still reads its token, and a scoped user still gets
+	// the token of a shared note whose blocks are all inside its subtree.
+	var stored models.Note
+	require.NoError(t, f.tc.DB.First(&stored, note.ID).Error)
+	if got := f.admin().ShareTokenFor(&stored); assert.NotNil(t, got, "the admin lost its token") {
+		assert.Equal(t, adminToken, *got)
+	}
+
+	clean := &models.Note{Name: "admin-shared-clean", OwnerId: &f.root.ID}
+	require.NoError(t, f.tc.DB.Create(clean).Error)
+	_, err = f.scoped().CreateBlock(&query_models.NoteBlockEditor{NoteID: clean.ID, Type: "gallery", Content: json.RawMessage(fmt.Sprintf(`{"resourceIds":[%d]}`, f.insideRes.ID))})
+	require.NoError(t, err)
+	cleanToken, err := f.admin().ShareNote(clean.ID)
+	require.NoError(t, err)
+	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", clean.ID), scopedHeaders, nil, nil)
+	assert.Contains(t, get.Body.String(), cleanToken, "a scoped writer lost the token of an in-scope share")
+	page = doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", clean.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
+	assert.Contains(t, page.Body.String(), cleanToken, "the note page lost the token of an in-scope share")
+	post = doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", clean.ID), scopedHeaders, nil, nil)
+	assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
+	assert.Contains(t, post.Body.String(), cleanToken)
+}
