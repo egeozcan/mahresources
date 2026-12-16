@@ -177,12 +177,14 @@ func TestPreviewDescription_ScopedPrincipalIsConfined(t *testing.T) {
 	if !strings.Contains(html, "sf-nIn") {
 		t.Errorf("in-subtree note should preview with its shortcodes: %s", html)
 	}
-	// An [mrql] in an in-subtree note's preview sees only the subtree.
+	// Under auth a Description preview renders as the saved Description will
+	// (#106): an [mrql] there runs no query at all, so it can list neither the
+	// out-of-subtree note nor anything else.
 	html = previewHTML(t, previewDescription(tc, f.bearer, "note", f.nInID, `[mrql query="type = note" format="list"]`))
-	if strings.Contains(html, "sf-nOut") {
-		t.Errorf("preview's [mrql] leaked an out-of-subtree note: %s", html)
+	if strings.Contains(html, "sf-nOut") || strings.Contains(html, "sf-nIn") {
+		t.Errorf("preview's [mrql] ran a query in untrusted content: %s", html)
 	}
-	if !strings.Contains(html, "sf-nIn") {
-		t.Errorf("preview's [mrql] did not list the in-subtree note, so the check above proves nothing: %s", html)
+	if !strings.Contains(html, "queries are unavailable") {
+		t.Errorf("preview's [mrql] should render the unavailable placeholder: %s", html)
 	}
 }

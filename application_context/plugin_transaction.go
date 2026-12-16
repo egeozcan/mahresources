@@ -96,20 +96,28 @@ func (q *deferredPluginHooks) drain(ctx *MahresourcesContext) {
 // fired by a write inside the transaction is dispatched with it, and that
 // plugin's writes join the transaction rather than opening a second connection.
 func (a *pluginDBAdapter) RunInTransaction(inv *plugin_system.Invocation, body func(*plugin_system.Invocation) error) error {
-	return a.runInTransaction(inv, func(txInv *plugin_system.Invocation, _ *pluginDBAdapter) error { return body(txInv) })
-}
-
-// runInTransaction is RunInTransaction with the transaction-bound adapter
-// handed to the body as well, which is how Lua reaches it (through the
-// invocation) and how a Go test reaches it without Lua.
-func (a *pluginDBAdapter) runInTransaction(inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
 	bound := a.boundContext(inv)
 	// Refused before WithTransaction so a principal that cannot write never
 	// takes the write lock (SQLite) or opens a transaction (Postgres).
 	if err := bound.requireWriteRole("open a plugin transaction"); err != nil {
 		return err
 	}
+	return a.runBoundTransaction(bound, inv, func(txInv *plugin_system.Invocation, _ *pluginDBAdapter) error { return body(txInv) })
+}
 
+// runInTransaction is RunInTransaction with the transaction-bound adapter
+// handed to the body as well, which is how a Go test reaches it without Lua.
+func (a *pluginDBAdapter) runInTransaction(inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
+	bound := a.boundContext(inv)
+	if err := bound.requireWriteRole("open a plugin transaction"); err != nil {
+		return err
+	}
+	return a.runBoundTransaction(bound, inv, body)
+}
+
+// runBoundTransaction opens the transaction for a context that has already
+// been bound to the invocation's principal and passed the write-role guard.
+func (a *pluginDBAdapter) runBoundTransaction(bound *MahresourcesContext, inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
 	var queue *deferredPluginHooks
 	if err := bound.WithTransaction(func(txCtx *MahresourcesContext) error {
 		if err := txCtx.lockAheadOfNestedGroupMutations(txCtx.db); err != nil {
