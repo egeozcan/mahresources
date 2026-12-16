@@ -8,7 +8,6 @@ import (
 	"html"
 	"io"
 	"mahresources/constants"
-	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -447,15 +446,11 @@ func GetQueryParameter(request *http.Request, paramName string, defVal string) s
 
 // IsURLEncodedForm reports whether a Content-Type header value names
 // application/x-www-form-urlencoded, exactly as net/http's ParseForm decides
-// it: the type is case-insensitive, parameters such as charset are ignored
-// (a malformed optional parameter included: ParseForm still parses the body,
-// and mime.ParseMediaType still returns the type with
-// ErrInvalidMediaParameter), and a type that merely starts with the form type
-// does not match.
+// it: ParseForm takes the media type as the text before the first ';',
+// trimmed and lowercased, and parses the body whatever the parameters after it
+// hold (a malformed or duplicated charset included). A type that merely starts
+// with the form type does not match.
 func IsURLEncodedForm(contentType string) bool {
-	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
-		return false
-	}
-	return mt == "application/x-www-form-urlencoded"
+	base, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(base), "application/x-www-form-urlencoded")
 }

@@ -53,6 +53,11 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 	}
 	f, isFile := cmd.InOrStdin().(*os.File)
 	isTerminal := isFile && term.IsTerminal(int(f.Fd()))
+	// A Cygwin/MSYS2 pty shows up as a named pipe, so IsTerminal misses it
+	// while the terminal still echoes what is typed. Refuse before reading.
+	if isFile && pipeBackedTerminal(f) {
+		return "", errPipeBackedTerminal
+	}
 	// --password-stdin on a terminal would echo what the user types, so it
 	// reads through the no-echo prompt, but once: it promises the first line,
 	// so confirmation is reserved for the default prompt and --prompt-password.
@@ -74,6 +79,31 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 		return "", errors.New("the passwords do not match")
 	}
 	return pws[0], nil
+}
+
+// pipeBackedTerminal is a test seam over isPipeBackedTerminal.
+var pipeBackedTerminal = isPipeBackedTerminal
+
+// errPipeBackedTerminal refuses interactive input on a Cygwin/MSYS2 pty,
+// where echo cannot be turned off from here.
+var errPipeBackedTerminal = errors.New("standard input is a Cygwin/MSYS terminal, where echo cannot be disabled; pipe the password instead (for example: printf '%s\\n' \"$PW\" | mr ... --password-stdin)")
+
+// isCygwinPTYName reports whether name, as GetFileInformationByHandleEx
+// (FileNameInfo) returns it for a pipe, is a Cygwin or MSYS2 pty endpoint:
+// \{cygwin,msys}-<hex>-pty<N>-{from,to}-master.
+func isCygwinPTYName(name string) bool {
+	tok := strings.Split(name, "-")
+	if len(tok) != 5 || (tok[0] != `\cygwin` && tok[0] != `\msys`) {
+		return false
+	}
+	if tok[1] == "" || strings.Trim(tok[1], "0123456789abcdefABCDEF") != "" {
+		return false
+	}
+	n, ok := strings.CutPrefix(tok[2], "pty")
+	if !ok || n == "" || strings.Trim(n, "0123456789") != "" {
+		return false
+	}
+	return (tok[3] == "from" || tok[3] == "to") && tok[4] == "master"
 }
 
 // errPasswordControlBytes rejects a terminal line carrying bytes that are not

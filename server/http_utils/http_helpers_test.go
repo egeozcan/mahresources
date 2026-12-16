@@ -568,9 +568,11 @@ func TestIsURLEncodedForm(t *testing.T) {
 		"":                                false,
 		"text/plain":                      false,
 		"multipart/form-data; boundary=x": false,
-		"application/x-www-form-urlencoded; =bad":     true,
-		"application/x-www-form-urlencoded; charset":  true,
-		"application/x-www-form-urlencodedX; charset": false,
+		"application/x-www-form-urlencoded; =bad":                              true,
+		"application/x-www-form-urlencoded; charset":                           true,
+		"application/x-www-form-urlencodedX; charset":                          false,
+		"application/x-www-form-urlencoded; charset=UTF-8; charset=ISO-8859-1": true,
+		" Application/X-WWW-Form-Urlencoded ;":                                 true,
 	}
 	for ct, want := range cases {
 		if got := IsURLEncodedForm(ct); got != want {

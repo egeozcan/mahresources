@@ -239,10 +239,20 @@ func (ctx *MahresourcesContext) ValidateSession(rawToken string) (*models.User, 
 
 	if time.Since(session.LastSeenAt) > sessionTouchInterval {
 		now := time.Now().UTC()
-		ctx.db.Model(&models.Session{}).Where("id = ?", session.ID).Update("last_seen_at", now)
+		touchSessionLastSeen(ctx.db, sessionTextOrderExact(ctx.db), session.ID, now)
 		session.LastSeenAt = now
 	}
 	return user, &session, nil
+}
+
+// touchSessionLastSeen advances a session's last_seen_at to at, never back. Two
+// requests can both read a stale value; the older one may write last, and a
+// guard on the id alone would let it overwrite the newer committed instant and
+// skew the per-user cap's recency ranking (R8-6). A tie is no regression.
+func touchSessionLastSeen(db *gorm.DB, exact bool, id uint, at time.Time) {
+	db.Model(&models.Session{}).
+		Where("id = ? AND "+instantCmp(db, exact, "last_seen_at", "<"), id, at).
+		Update("last_seen_at", at)
 }
 
 // RevokeSession deletes the session identified by a raw cookie token (logout).
@@ -262,8 +272,9 @@ func (ctx *MahresourcesContext) RevokeUserSessions(userID uint) error {
 // GetSessionsForUser lists a user's active (non-expired) sessions, newest first.
 func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Session, error) {
 	var sessions []models.Session
-	err := ctx.db.Where("user_id = ? AND "+instantExpr(ctx.db, "expires_at")+" > "+instantExpr(ctx.db, "?"), userID, time.Now().UTC()).
-		Order(recencyOrder(ctx.db, sessionTextOrderExact(ctx.db), "DESC", false)).Find(&sessions).Error
+	exact := sessionTextOrderExact(ctx.db)
+	err := ctx.db.Where("user_id = ? AND "+instantCmp(ctx.db, exact, "expires_at", ">"), userID, sessionNow().UTC()).
+		Order(recencyOrder(ctx.db, exact, "DESC", false)).Find(&sessions).Error
 	return sessions, err
 }
 
@@ -279,26 +290,28 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 // TTL leaves a newer row expired while an older one is still valid).
 func evictSessionsOverCap(tx *gorm.DB, exact bool, userID, keepID uint, now time.Time) error {
 	// Per-user, so the set is small and an expression on the columns costs no
-	// index. instantExpr compares instants, not stored text, because rows
-	// written before timestamps were normalised to UTC carry other offsets.
+	// index. instantCmp compares instants: exact UTC text once normalised, and
+	// julianday() before, because legacy rows carry other offsets.
 	keep := tx.Model(&models.Session{}).Select("id").
-		Where("user_id = ? AND id <> ? AND "+instantExpr(tx, "expires_at")+" > "+instantExpr(tx, "?"), userID, keepID, now).
+		Where("user_id = ? AND id <> ? AND "+instantCmp(tx, exact, "expires_at", ">"), userID, keepID, now).
 		Order(recencyOrder(tx, exact, "DESC", true)).
 		Limit(maxSessionsPerUser - 1)
 	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
 		Delete(&models.Session{}).Error
 }
 
-// instantExpr wraps a timestamp column (or "?") so a comparison orders by
-// instant. SQLite keeps a time.Time as text with the writer's UTC offset, so
-// comparing or sorting the raw text misorders values written under different
-// offsets; julianday() parses the offset and yields a UTC instant. PostgreSQL's
-// timestamptz already compares instants.
-func instantExpr(db *gorm.DB, operand string) string {
-	if db.Dialector.Name() == "sqlite" {
-		return "julianday(" + operand + ")"
+// instantCmp yields the SQL condition "col op ?" comparing a timestamp column
+// with one bound UTC time.Time by instant. Off SQLite (timestamptz), and on
+// SQLite once normalisation succeeded (exact, see sessionTextOrderExact), it is
+// the plain text comparison: every stored value ends in "+00:00" and so does the
+// bound, so text order is instant order at full precision and an index on col
+// stays usable. Before that, legacy rows may carry other offsets, so it compares
+// julianday() values, which parse the offset but round to the millisecond.
+func instantCmp(db *gorm.DB, exact bool, col, op string) string {
+	if db.Dialector.Name() == "sqlite" && !exact {
+		return "julianday(" + col + ") " + op + " julianday(?)"
 	}
-	return operand
+	return col + " " + op + " ?"
 }
 
 // recencyOrder orders sessions by last_seen_at, newest first when dir is DESC.
@@ -309,9 +322,8 @@ func instantExpr(db *gorm.DB, operand string) string {
 // because '+' sorts below every digit). Until then rows may still carry legacy
 // offsets, so it orders by julianday(), which parses the offset (exact to the
 // millisecond), falling back to the raw text and then the id. withID adds the id
-// as the final tie-breaker. The expires_at > now filters stay on julianday: a
-// row within a millisecond of now is either outcome of a clock read taken a
-// moment apart, so no exactness is owed there.
+// as the final tie-breaker. Expiry and touch comparisons use instantCmp,
+// which follows the same flag.
 func recencyOrder(db *gorm.DB, exact bool, dir string, withID bool) string {
 	o := "last_seen_at " + dir
 	if db.Dialector.Name() == "sqlite" {
@@ -435,16 +447,19 @@ func normalizeSessionTimestamps(c context.Context, db *gorm.DB) error {
 // else removes a session whose cookie the browser discarded at expiry.
 func (ctx *MahresourcesContext) StartExpiredSessionSweep(stop context.Context, interval time.Duration) <-chan struct{} {
 	done := make(chan struct{})
-	// Normalise legacy timestamps before returning, so the caller can start
-	// serving with the per-user cap's text ordering already exact (R6-8). A
-	// failure is logged and retried by the first sweep.
-	if ctx.Config.DbType != constants.DbTypePosgres {
-		if err := normalizeSessionTimestampsOnce(stop, ctx.db); err != nil {
-			log.Printf("Warning: session timestamp normalisation: %v", err)
-		}
-	}
 	go func() {
 		defer close(done)
+		// Normalise legacy timestamps here, not before returning: the caller is
+		// still starting up, with no shutdown handling armed, and a long table
+		// walk or a writer-lock wait must not delay or outlive it (R8-5). Until it
+		// succeeds, ordering and expiry comparisons fall back to offset-aware
+		// julianday() (see sessionTextOrderExact). A failure is logged and the
+		// first sweep retries it.
+		if ctx.Config.DbType != constants.DbTypePosgres {
+			if err := normalizeSessionTimestampsOnce(stop, ctx.db); err != nil {
+				log.Printf("Warning: session timestamp normalisation: %v", err)
+			}
+		}
 		sweep := func() {
 			if _, err := ctx.deleteExpiredSessions(stop); err != nil {
 				log.Printf("Warning: expired session sweep: %v", err)

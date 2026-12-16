@@ -155,14 +155,28 @@ func echoOn(t *testing.T, term *os.File) bool {
 
 func startPTYHelper(t *testing.T, mode string) (*exec.Cmd, *testPTY) {
 	t.Helper()
+	return startPTYHelperWith(t, mode, nil, nil)
+}
+
+// startPTYHelperWith is startPTYHelper with a hook that runs on the master
+// before the child starts (to preset the terminal modes it inherits) and an
+// optional stderr for the child in place of the terminal.
+func startPTYHelperWith(t *testing.T, mode string, pre func(master *os.File), stderr *os.File) (*exec.Cmd, *testPTY) {
+	t.Helper()
 	master, slave, err := openPTY()
 	if err != nil {
 		t.Skipf("no pty available: %v", err)
+	}
+	if pre != nil {
+		pre(master)
 	}
 	t.Cleanup(func() { slave.Close(); master.Close() })
 	c := exec.Command(os.Args[0], "-test.run=^TestPasswordPTYHelper$")
 	c.Env = append(os.Environ(), ptyHelperEnv+"="+mode)
 	c.Stdin, c.Stdout, c.Stderr = slave, slave, slave
+	if stderr != nil {
+		c.Stderr = stderr
+	}
 	c.SysProcAttr = ptySysProcAttr()
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -583,5 +597,57 @@ func TestPasswordPromptRejectsLiteralTrailingCR(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "HEX:") {
 		t.Fatalf("a password was returned: %q", out.String())
+	}
+}
+
+// R8-7: inherited input transformations must not rewrite the password, and the
+// terminal's original modes come back afterwards.
+func TestPasswordPromptClearsInputTransforms(t *testing.T) {
+	const transforms = unix.ISTRIP | unix.IGNCR | unix.INLCR
+	var before uint64
+	_, p := startPTYHelperWith(t, "single", func(master *os.File) {
+		tio := termios(t, master)
+		tio.Iflag |= transforms
+		if err := unix.IoctlSetTermios(int(master.Fd()), termSetReq, tio); err != nil {
+			t.Fatal(err)
+		}
+		before = uint64(tio.Iflag)
+	}, nil)
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if got := termios(t, p.master).Iflag; got&transforms != 0 || got&unix.ICRNL == 0 {
+		t.Fatalf("Iflag while prompting = %#x, want transforms cleared and ICRNL kept", got)
+	}
+	if _, err := p.master.WriteString("sample\xc3\xa9\r"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "LEN:8 HEX:73616d706c65c3a9\r")
+	if err := p.wait(t); err != nil {
+		t.Fatalf("helper: %v (%q)", err, out.String())
+	}
+	if got := uint64(termios(t, p.master).Iflag); got != before {
+		t.Fatalf("Iflag after = %#x, want the original %#x", got, before)
+	}
+}
+
+// R8-2: a stderr whose reader is gone must not kill the process with echo off.
+// The prompt write fails, the terminal is restored and the error is returned.
+func TestPasswordPromptClosedStderrRestoresEcho(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	_, p := startPTYHelperWith(t, "single", nil, w)
+	var out bytes.Buffer
+	p.readUntil(t, &out, "ERR:write password prompt")
+	werr := p.wait(t)
+	ee, ok := werr.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 1 {
+		t.Fatalf("exit = %v, want a clean status 1, not a signal death (%q)", werr, out.String())
+	}
+	if !echoOn(t, p.master) {
+		t.Fatal("closed stderr left the terminal with echo off")
 	}
 }

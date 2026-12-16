@@ -10,9 +10,9 @@ import (
 )
 
 // Legacy rows whose activity falls in one millisecond under different offsets
-// must rank by true order once StartExpiredSessionSweep has returned (R6-8):
+// must rank by true order once the background normalisation has run (R6-8, R8-5):
 // raw text says the -10:00 row is older, the instants say it is newer.
-func TestStartExpiredSessionSweepNormalisesBeforeReturningSoCapRanksExactly(t *testing.T) {
+func TestStartExpiredSessionSweepNormalisesInBackgroundSoCapRanksExactly(t *testing.T) {
 	ctx, u := newSweepTestContext(t)
 	prev := maxSessionsPerUser
 	maxSessionsPerUser = 2
@@ -27,10 +27,16 @@ func TestStartExpiredSessionSweepNormalisesBeforeReturningSoCapRanksExactly(t *t
 	done := ctx.StartExpiredSessionSweep(stop, time.Hour)
 	t.Cleanup(func() { cancel(); <-done })
 
+	for deadline := time.Now().Add(5 * time.Second); !sessionTextOrderExact(ctx.db); {
+		if time.Now().After(deadline) {
+			t.Fatal("background normalisation never completed")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	var left int64
 	ctx.db.Raw("SELECT COUNT(*) FROM sessions WHERE last_seen_at NOT LIKE '%+00:00'").Scan(&left)
 	if left != 0 {
-		t.Fatalf("%d rows still carry a legacy offset when StartExpiredSessionSweep returned", left)
+		t.Fatalf("%d rows still carry a legacy offset after normalisation", left)
 	}
 	if _, _, _, err := ctx.AuthenticateAndCreateSession("sweep", "password1", time.Hour, "", ""); err != nil {
 		t.Fatal(err)

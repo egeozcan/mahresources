@@ -19,3 +19,6 @@ func unbindSuspend(t *unix.Termios) {
 	t.Cc[unix.VSUSP] = termVDisable
 	t.Cc[unix.VDSUSP] = termVDisable
 }
+
+// clearExtraInputTransforms has nothing to add on the BSDs.
+func clearExtraInputTransforms(*unix.Termios) {}

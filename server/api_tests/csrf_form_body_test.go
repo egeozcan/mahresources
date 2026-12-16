@@ -204,7 +204,16 @@ func TestPluginFormMixedCaseContentType(t *testing.T) {
 func TestPluginFormMalformedParameterIsStillAForm(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
-	const malformed = "application/x-www-form-urlencoded; charset"
+	for _, malformed := range []string{
+		"application/x-www-form-urlencoded; charset",
+		"application/x-www-form-urlencoded; charset=UTF-8; charset=ISO-8859-1",
+	} {
+		t.Run(malformed, func(t *testing.T) { checkMalformedFormType(t, tc, cookie, token, malformed) })
+	}
+}
+
+func checkMalformedFormType(t *testing.T, tc *TestContext, cookie *http.Cookie, token, malformed string) {
+	t.Helper()
 
 	rr := doReq(tc, http.MethodPost, "/plugins/formecho/echo", map[string]string{"Content-Type": malformed},
 		[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token))

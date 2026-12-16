@@ -21,7 +21,8 @@ import (
 // last answer, so nothing typed between two prompts (a confirmation answered
 // the instant it is asked, or typed ahead) is ever echoed.
 //
-// Only ECHO is cleared. The terminal stays in canonical mode, so the kernel
+// Echo is cleared, and input transformations that would rewrite the bytes
+// (ISTRIP, IGNCR, INLCR, IUCLC) are too. The terminal stays in canonical mode, so the kernel
 // keeps doing the line editing (Backspace, Ctrl-U, Ctrl-W, Ctrl-D, CR to LF)
 // and ISIG stays on, so Ctrl-C raises SIGINT instead of arriving as a byte.
 // SIGINT, SIGTERM, SIGQUIT (Ctrl-\) and SIGHUP are registered BEFORE the
@@ -42,6 +43,13 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
+	// While the terminal is quiet a write to a closed stderr pipe must come
+	// back as EPIPE, not kill the process before the terminal is restored:
+	// Go exits on SIGPIPE from fd 1 and 2 unless the program has asked for it.
+	// Nothing reads pipes; the buffered channel just absorbs the signal.
+	pipes := make(chan os.Signal, 1)
+	signal.Notify(pipes, syscall.SIGPIPE)
+	defer signal.Stop(pipes)
 	defer signal.Stop(sigs)
 
 	saved, err := unix.IoctlGetTermios(fd, termGetReq)
@@ -72,7 +80,13 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 	quiet := *saved
 	quiet.Lflag &^= unix.ECHO
 	quiet.Lflag |= unix.ICANON | unix.ISIG
+	// The password is exactly the bytes typed: inherited input processing
+	// must not rewrite them (ISTRIP drops the eighth bit, IGNCR drops CR,
+	// INLCR turns LF into CR). ICRNL stays on, because canonical mode ends
+	// the line on LF and Enter sends CR.
+	quiet.Iflag &^= unix.ISTRIP | unix.IGNCR | unix.INLCR
 	quiet.Iflag |= unix.ICRNL
+	clearExtraInputTransforms(&quiet)
 	unbindSuspend(&quiet)
 	if err := unix.IoctlSetTermios(fd, termSetReq, &quiet); err != nil {
 		return nil, fmt.Errorf("read password: disable terminal echo: %w", err)
@@ -88,14 +102,18 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 		case <-done:
 		}
 	}()
-	// finish joins the watcher, then gives any signal already delivered
-	// precedence over the result.
+	// finish ends terminal ownership: it joins the watcher, restores the
+	// terminal while the signals are still registered, then stops delivery
+	// (after which nothing more can arrive) and lets a signal that landed at
+	// any point, including between the join and here, win over the result.
 	finish := func() {
 		close(done)
 		<-joined
+		restore()
 		if passwordBeforeFinalCheck != nil {
 			passwordBeforeFinalCheck(sigs)
 		}
+		signal.Stop(sigs)
 		select {
 		case <-sigs:
 			abort()
@@ -105,7 +123,10 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 
 	out := make([]string, 0, len(labels))
 	for _, label := range labels {
-		fmt.Fprint(stderr, label)
+		if _, werr := fmt.Fprint(stderr, label); werr != nil {
+			finish()
+			return nil, fmt.Errorf("write password prompt: %w", werr)
+		}
 		raw, rerr := readTerminalLine(f)
 		fmt.Fprintln(stderr)
 		if rerr != nil {
@@ -128,8 +149,8 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 }
 
 // passwordBeforeFinalCheck is a test seam: it runs after the watcher has been
-// joined and before the final signal check, so a test can deliver a signal in
-// exactly that interval.
+// joined and the terminal restored, before signal delivery is stopped and the
+// final check, so a test can deliver a signal in exactly that interval.
 var passwordBeforeFinalCheck func(sigs <-chan os.Signal)
 
 // passwordAfterRestore is a test seam: it runs on every exit path right after

@@ -18,3 +18,7 @@ const (
 func unbindSuspend(t *unix.Termios) {
 	t.Cc[unix.VSUSP] = termVDisable
 }
+
+// clearExtraInputTransforms clears IUCLC, which would fold uppercase input to
+// lowercase.
+func clearExtraInputTransforms(t *unix.Termios) { t.Iflag &^= unix.IUCLC }
