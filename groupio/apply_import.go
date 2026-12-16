@@ -1508,6 +1508,17 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 			rp.Versions[i].ContentType = ct
 		}
 	}
+	// A preview is served inline as its stored content type, so only a raster
+	// image may be imported (issue #152). The app itself only writes JPEG.
+	previews := rp.Previews[:0]
+	for _, pp := range rp.Previews {
+		if !models.IsRasterImageContentType(pp.ContentType) {
+			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
+			continue
+		}
+		previews = append(previews, pp)
+	}
+	rp.Previews = previews
 	// (a0) GUID collision takes precedence over hash collision
 	if rp.GUID != "" {
 		var existing models.Resource

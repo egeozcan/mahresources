@@ -211,7 +211,13 @@ func isSniffedParamToken(s string) bool {
 // pipeline can decode. Use it — not IsImage — to gate rotate, crop and
 // dimension recalculation.
 func (r Resource) IsRasterImage() bool {
-	_, ok := rasterImageContentTypeSet[BaseContentType(r.ContentType)]
+	return IsRasterImageContentType(r.ContentType)
+}
+
+// IsRasterImageContentType reports whether contentType names one of the
+// raster image types in RasterImageContentTypes, parameters ignored.
+func IsRasterImageContentType(contentType string) bool {
+	_, ok := rasterImageContentTypeSet[BaseContentType(contentType)]
 	return ok
 }
 

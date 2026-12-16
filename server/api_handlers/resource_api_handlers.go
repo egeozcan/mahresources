@@ -652,6 +652,14 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
+		// The app only writes JPEG previews, but group import stored an
+		// archive's preview content type verbatim, and this response is
+		// served inline on the main origin (issue #152). Serve only a raster
+		// image; anything else gets the placeholder.
+		if err == nil && thumbnail != nil && !models.IsRasterImageContentType(thumbnail.ContentType) {
+			thumbnail = nil
+		}
+
 		if err != nil || thumbnail == nil {
 			if err != nil {
 				fmt.Printf("\n[ERROR]: %v\n", err)
