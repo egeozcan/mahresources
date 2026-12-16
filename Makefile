@@ -218,7 +218,7 @@ test-e2e-all:
 
 lint:
 	@if command -v staticcheck >/dev/null 2>&1; then \
-		printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\n' | staticcheck -matrix ./...; \
+		printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\ntemplateeval: -tags=json1,fts5,templateeval\n' | staticcheck -matrix ./...; \
 	else \
 		echo "staticcheck is required for 'make lint'."; \
 		echo "Install the version CI pins: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2"; \

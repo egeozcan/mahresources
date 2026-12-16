@@ -109,13 +109,13 @@ jobs:
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 
-      # Matrix mode analyses every build configuration CI uses (untagged, SQLite,
-      # Postgres) and merges the results: an identifier is reported unused only
-      # if no configuration uses it, so a symbol used from one tag's files only
-      # is not a false positive, and a tag's files are never left unanalysed.
+      # Matrix mode analyses every build configuration (untagged, SQLite, Postgres
+      # and the opt-in templateeval tests) and merges the results: an identifier is
+      # reported unused only if no configuration uses it, so a symbol used from one
+      # tag's files only is not a false positive, and no tag's files go unanalysed.
       - name: Run staticcheck
         run: |
-          printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\n' | staticcheck -matrix ./...
+          printf 'untagged:\nsqlite: -tags=json1,fts5\npostgres: -tags=json1,fts5,postgres\ntemplateeval: -tags=json1,fts5,templateeval\n' | staticcheck -matrix ./...
 
       - name: Check gofmt
         run: scripts/check-gofmt.sh

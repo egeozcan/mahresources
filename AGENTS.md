@@ -255,6 +255,8 @@ make test-go-postgres && cd e2e && npm run test:with-server:postgres
 
 **Note:** Postgres tests should be run when finishing features or bugfixes, alongside regular SQLite tests. They require Docker to be running. `make test-go-postgres` runs only the tests that the `postgres` tag adds, in every package; the SQLite tests are `make test-go`'s.
 
+The Postgres run (CI job and `make test-go-postgres`) skips every test whose package and name the SQLite run also lists. A test that keeps its name but behaves differently under the `postgres` tag is therefore never run against Postgres: give a Postgres variant its own name.
+
 **Manual server management** (if you need more control):
 
 ```bash
