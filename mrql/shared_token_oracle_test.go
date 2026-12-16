@@ -108,15 +108,24 @@ func TestSharedNeverExposesShareToken(t *testing.T) {
 }
 
 // TestSharedAggregatesOnMixedFixture pins the supported aggregate and key forms
-// of `shared` on a fixture with exactly one shared note and several unshared
-// ones: each must succeed with the exact result, and none may return the token.
+// of `shared` on a fixture with two shared notes (different tokens) and at
+// least one unshared note: each must succeed with the exact result, and none may
+// return a token. Two distinct tokens make COUNT(shared) = 2 and
+// COUNT(DISTINCT shared) = 1 apart, which a count of tokens would not be.
 func TestSharedAggregatesOnMixedFixture(t *testing.T) {
 	db := setupSharedTokenDB(t)
+	const secondToken = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	if err := db.Exec("UPDATE notes SET share_token = ? WHERE id = 2", secondToken).Error; err != nil {
+		t.Fatalf("share note 2: %v", err)
+	}
+	if err := db.Exec("INSERT INTO notes (id, name, meta, created_at, updated_at) VALUES (98, 'unshared', '{}', datetime('now'), datetime('now'))").Error; err != nil {
+		t.Fatalf("add unshared note: %v", err)
+	}
 	var total int64
 	if err := db.Raw("SELECT COUNT(*) FROM notes").Scan(&total).Error; err != nil {
 		t.Fatal(err)
 	}
-	if total < 2 {
+	if total < 3 {
 		t.Fatalf("fixture needs unshared notes, have %d notes", total)
 	}
 	var num func(v any) int64
@@ -135,14 +144,21 @@ func TestSharedAggregatesOnMixedFixture(t *testing.T) {
 		return 0
 	}
 	noToken := func(input string, rows []map[string]any) {
-		if s := fmt.Sprint(rows); strings.Contains(strings.ToLower(s), strings.ToLower(sharedTestToken)) {
-			t.Errorf("%s returned the share token: %s", input, s)
+		s := strings.ToLower(fmt.Sprint(rows))
+		for _, tok := range []string{sharedTestToken, secondToken} {
+			if strings.Contains(s, strings.ToLower(tok)) {
+				t.Errorf("%s returned the share token: %s", input, s)
+			}
 		}
 	}
 
-	// COUNT(shared) counts shared notes only, as the raw token column did
-	// (COUNT skips NULL), not every row.
-	for _, input := range []string{`type = note COUNT(shared)`, `type = note COUNT(DISTINCT shared)`} {
+	// COUNT(shared) counts shared notes (COUNT skips NULL, as the raw token
+	// column did), not every row. COUNT(DISTINCT shared) is 1 when any note in
+	// the group is shared, however many tokens exist.
+	for input, want := range map[string]int64{
+		`type = note COUNT(shared)`:          2,
+		`type = note COUNT(DISTINCT shared)`: 1,
+	} {
 		rows, err := runNoteMRQL(db, input)
 		if err != nil {
 			t.Fatalf("%s: %v", input, err)
@@ -151,14 +167,14 @@ func TestSharedAggregatesOnMixedFixture(t *testing.T) {
 			t.Fatalf("%s: want one single-value row, got %v", input, rows)
 		}
 		for _, v := range rows[0] {
-			if got := num(v); got != 1 {
-				t.Errorf("%s = %d, want 1 (one shared note of %d)", input, got, total)
+			if got := num(v); got != want {
+				t.Errorf("%s = %d, want %d (two shared notes of %d)", input, got, want, total)
 			}
 		}
 		noToken(input, rows)
 	}
 
-	// GROUP BY shared: key 1 holds the one shared note, key 0 the rest.
+	// GROUP BY shared: key 1 holds the two shared notes, key 0 the rest.
 	for _, input := range []string{`type = note GROUP BY shared COUNT()`, `type = note GROUP BY shared COUNT(shared)`} {
 		rows, err := runNoteMRQL(db, input)
 		if err != nil {
@@ -175,7 +191,7 @@ func TestSharedAggregatesOnMixedFixture(t *testing.T) {
 					count = num(v)
 				}
 			}
-			want := map[int64]int64{1: 1, 0: total - 1}[key]
+			want := map[int64]int64{1: 2, 0: total - 2}[key]
 			if strings.Contains(input, "COUNT(shared)") && key == 0 {
 				want = 0
 			}

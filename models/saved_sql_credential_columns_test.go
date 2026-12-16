@@ -78,7 +78,6 @@ func TestSavedSQLHandleNeverReadsShareToken(t *testing.T) {
 		"SELECT id FROM notes WHERE share_token IS NOT NULL",
 		"SELECT id FROM notes ORDER BY share_token LIMIT 1",
 		"SELECT id FROM notes INDEXED BY idx_notes_share_token WHERE share_token = '%s'",
-		"SELECT name FROM notes INDEXED BY idx_notes_name_token WHERE name = 'shared'",
 		"SELECT share_token FROM (SELECT 1 AS share_token WHERE 0) FULL JOIN notes USING (share_token)",
 		"SELECT share_token FROM (SELECT NULL AS share_token WHERE 0) RIGHT JOIN notes USING (share_token)",
 		"SELECT * FROM (SELECT 1 AS share_token WHERE 0) NATURAL FULL JOIN notes",
@@ -118,6 +117,9 @@ func TestSavedSQLHandleNeverReadsShareToken(t *testing.T) {
 	}
 	for _, query := range []string{
 		"SELECT name FROM notes WHERE id = 1",
+		// A forced index lookup that stops at the name prefix of (name,
+		// share_token) never reads the credential column.
+		"SELECT name FROM notes INDEXED BY idx_notes_name_token WHERE name = 'shared'",
 		"SELECT name FROM notes WHERE name = 'shared' AND share_created_at IS NULL",
 		"SELECT n.name FROM notes n JOIN resources r ON r.id = n.id",
 	} {

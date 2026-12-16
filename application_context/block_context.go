@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"sort"
@@ -774,7 +775,7 @@ func (ctx *MahresourcesContext) GetCalendarEvents(blockID uint, start, end time.
 				CalendarID: cal.ID,
 				Error:      fmt.Sprintf("failed to fetch: %v", fetchErr),
 			})
-			log.Printf("Calendar %s: failed to fetch ICS: %v", cal.ID, fetchErr)
+			log.Printf("Calendar %s: failed to fetch ICS: %s", cal.ID, classifyICSFetchFailure(fetchErr))
 			continue
 		}
 
@@ -856,7 +857,7 @@ func (ctx *MahresourcesContext) fetchICSFromURL(url string) ([]byte, time.Time, 
 		content, fetchTime, err := ctx.fetchAndCacheICS(url, entry)
 		if err != nil {
 			// If conditional fetch fails, return stale data
-			log.Printf("Conditional fetch failed for %s, using cached data: %v", url, err)
+			log.Printf("Conditional fetch of %s failed (%s), using cached data", icsFeedWhere(url), classifyICSFetchFailure(err))
 			return entry.Content, entry.FetchedAt, nil
 		}
 		return content, fetchTime, nil
@@ -893,21 +894,60 @@ type calendarFeedUnreachable struct{ cause error }
 func (e calendarFeedUnreachable) Error() string { return "calendar feed unreachable" }
 func (e calendarFeedUnreachable) Unwrap() error { return e.cause }
 
-// logICSFetchFailure writes the operator's copy of a failed calendar fetch. The
-// feed URL is a credential (password, signed path, query token), and a
-// *url.Error repeats it in its text, so the line carries the scheme and host
-// only and the error beneath the *url.Error wrapper.
-func logICSFetchFailure(feedURL string, err error) {
-	where := "(unparseable URL)"
+// icsFeedWhere names a feed for a log or audit line: scheme and host only. The
+// feed URL is a credential (userinfo password, signed path, query token).
+func icsFeedWhere(feedURL string) string {
 	if u, perr := neturl.Parse(feedURL); perr == nil && u.Host != "" {
-		where = u.Scheme + "://" + u.Host
+		return u.Scheme + "://" + u.Host
+	}
+	return "(unparseable URL)"
+}
+
+// calendarFeedRefused is the error for a fetch the egress policy refused. Its
+// text is the sanitized refusal message the block shows.
+type calendarFeedRefused struct{ msg string }
+
+func (e calendarFeedRefused) Error() string { return e.msg }
+
+// icsStatusError is a non-200 response from a feed.
+type icsStatusError struct{ code int }
+
+func (e icsStatusError) Error() string { return fmt.Sprintf("unexpected status code: %d", e.code) }
+
+// classifyICSFetchFailure reduces a fetch error to a fixed reason. It never
+// returns err's text: a *url.Error quotes the request URL, and Go's redirect
+// errors can quote a Location value, so only the error's type picks the reason.
+func classifyICSFetchFailure(err error) string {
+	var refused calendarFeedRefused
+	if errors.As(err, &refused) {
+		return "egress refused"
+	}
+	if _, blocked := plugin_system.HostFetchRefusal(err); blocked {
+		return "egress refused"
+	}
+	if errors.Is(err, errICSRedirectBlocked) {
+		return "redirect refused"
+	}
+	var st icsStatusError
+	if errors.As(err, &st) {
+		return fmt.Sprintf("HTTP status %d", st.code)
 	}
 	var ue *neturl.Error
-	for errors.As(err, &ue) {
-		err = ue.Err
-		ue = nil
+	if errors.As(err, &ue) && ue.Op == "parse" {
+		return "bad URL"
 	}
-	log.Printf("Calendar fetch of %s failed: %v", where, err)
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		return "timeout"
+	}
+	return "transport error"
+}
+
+// logICSFetchFailure writes the operator's copy of a failed calendar fetch: the
+// feed's scheme and host and a classified reason, never the URL or the raw
+// error text (#164).
+func logICSFetchFailure(feedURL string, err error) {
+	log.Printf("Calendar fetch of %s failed: %s", icsFeedWhere(feedURL), classifyICSFetchFailure(err))
 }
 
 // errICSRedirectBlocked refuses a redirect to a scheme other than http(s).
@@ -1011,14 +1051,13 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 	resp, err := client.Do(req)
 	if err != nil {
 		// Sanitized: a calendar block's error text is rendered on the page, so
-		// the resolved address must not travel with it. The operator's copy is
-		// this log line — without it the detail exists nowhere, and an operator
-		// whose internal calendar stopped loading has no way to learn which
-		// address was refused.
+		// the resolved address must not travel with it. The audit entry carries
+		// the feed's scheme and host and the reason only: the err text quotes
+		// the feed URL, which is a credential (#164).
 		if msg, blocked := plugin_system.HostFetchRefusal(err); blocked {
 			ctx.Logger().Warning(models.LogActionUpdate, "note_block", nil, "Calendar fetch refused",
-				fmt.Sprintf("%s: %s", url, err.Error()), nil)
-			return nil, time.Time{}, errors.New(msg)
+				fmt.Sprintf("%s: %s", icsFeedWhere(url), classifyICSFetchFailure(err)), nil)
+			return nil, time.Time{}, calendarFeedRefused{msg}
 		}
 		// A transport error is a *url.Error quoting the request URL: userinfo
 		// name (Go redacts only the password), path and query, which for a
@@ -1036,7 +1075,7 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, time.Time{}, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, time.Time{}, icsStatusError{resp.StatusCode}
 	}
 
 	// Limit read size to prevent memory exhaustion from large responses.
