@@ -265,6 +265,37 @@ describe('__proto__ in stored layouts (issue #154)', () => {
 
 
 describe('stripUnsafeKeys: deep nesting', () => {
+  // JSON.stringify recurses, and a CI runner's stack overflows on 5000 levels
+  // before the code under test is involved; serialize iteratively instead.
+  function iterStringify(value: unknown): string {
+    const out: string[] = [];
+    const stack: Array<{ lit?: string; v?: unknown }> = [{ v: value }];
+    while (stack.length) {
+      const f = stack.pop()!;
+      if (f.lit !== undefined) { out.push(f.lit); continue; }
+      const x = f.v;
+      if (Array.isArray(x)) {
+        out.push('[');
+        stack.push({ lit: ']' });
+        for (let i = x.length - 1; i >= 0; i--) {
+          stack.push({ v: x[i] });
+          if (i > 0) stack.push({ lit: ',' });
+        }
+      } else if (x !== null && typeof x === 'object') {
+        out.push('{');
+        stack.push({ lit: '}' });
+        const keys = Object.keys(x as object);
+        for (let i = keys.length - 1; i >= 0; i--) {
+          stack.push({ v: (x as Record<string, unknown>)[keys[i]] });
+          stack.push({ lit: JSON.stringify(keys[i]) + ':' });
+          if (i > 0) stack.push({ lit: ',' });
+        }
+      } else {
+        out.push(JSON.stringify(x));
+      }
+    }
+    return out.join('');
+  }
   function deepArray(n: number): string {
     return '['.repeat(n) + '1' + ']'.repeat(n);
   }
@@ -276,22 +307,22 @@ describe('stripUnsafeKeys: deep nesting', () => {
     for (const raw of [deepArray(5000), deepObject(5000)]) {
       const parsed = JSON.parse(raw);
       expect(() => stripUnsafeKeys(parsed)).not.toThrow();
-      expect(JSON.stringify(stripUnsafeKeys(parsed))).toBe(raw);
+      expect(iterStringify(stripUnsafeKeys(parsed))).toBe(raw);
     }
   });
 
   it('drops __proto__ deep inside the nesting', () => {
     const raw = '{"x":' + deepObject(3000).replace('1}', '1,"__proto__":{"p":1}}') + '}';
     const out = stripUnsafeKeys(JSON.parse(raw));
-    expect(JSON.stringify(out)).not.toContain('__proto__');
-    expect(JSON.stringify(out)).toBe('{"x":' + deepObject(3000) + '}');
+    expect(iterStringify(out)).not.toContain('__proto__');
+    expect(iterStringify(out)).toBe('{"x":' + deepObject(3000) + '}');
   });
 
   it('initializes the form with a deeply nested extension value and serializes it intact', () => {
     const ext = deepArray(2500);
     const { config } = sectionConfigForm(`{"future":${ext},"tags":false}`, 'group');
     expect(config.tags).toBe(false);
-    expect(JSON.stringify(config.future)).toBe(ext);
+    expect(iterStringify(config.future)).toBe(ext);
   });
 });
 
