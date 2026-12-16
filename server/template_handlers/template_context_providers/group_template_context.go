@@ -342,6 +342,14 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 			}
 		}
 
+		// A group-limited account's own scope root reads as owner-less (#158):
+		// its parent is outside the subtree. Leave the field out here too, so
+		// a save keeps the stored parent instead of posting ownerId= (#104).
+		if p := auth.PrincipalFromContext(request.Context()); group.OwnerId == nil && p.IsGroupLimited() &&
+			p.ScopeGroupID != nil && *p.ScopeGroupID == group.ID {
+			tplContext["ownerHidden"] = true
+		}
+
 		return tplContext
 	}
 }

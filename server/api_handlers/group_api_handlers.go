@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"mahresources/application_context"
+	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
@@ -178,7 +179,17 @@ func GetAddGroupHandler(ctx contracts.GroupCRUDReader) func(writer http.Response
 				}
 			}
 
-			group, err = effectiveCtx.UpdateGroup(&editor)
+			// A group-limited caller sees its scope root as owner-less (#158),
+			// so UpdateGroup keeps the root's stored parent when no owner is
+			// sent. An owner sent empty asks to detach the group, which such a
+			// caller may not do on any group (#104); only the request tells an
+			// empty owner from an absent one.
+			ownerSentEmpty := editor.OwnerId == 0 && (formHasField(request, "OwnerId") || sentFieldFold(sentFields, "OwnerId"))
+			if ownerSentEmpty && auth.PrincipalFromContext(request.Context()).IsGroupLimited() {
+				err = application_context.ErrScopedOwnerClear
+			} else {
+				group, err = effectiveCtx.UpdateGroup(&editor)
+			}
 		}
 
 		if err != nil {
@@ -460,4 +471,15 @@ func GetMassEditGroupsHandler(ctx contracts.MassGroupEditor) func(writer http.Re
 			_ = json.NewEncoder(writer).Encode(result)
 		}
 	}
+}
+
+// sentFieldFold reports whether a JSON body named field, in any letter case
+// (encoding/json matches keys case-insensitively).
+func sentFieldFold(sent map[string]bool, field string) bool {
+	for k := range sent {
+		if strings.EqualFold(k, field) {
+			return true
+		}
+	}
+	return false
 }
