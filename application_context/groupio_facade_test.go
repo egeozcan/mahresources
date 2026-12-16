@@ -432,6 +432,13 @@ func replacementFields(kind string) models.TemplateSnapshot {
 // is skipped and an invalid schema or rule set can be put in an archive.
 func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []byte {
 	t.Helper()
+	return exportTemplateCarriersWithRCIndexes(t, name, categorySchema, rules, "")
+}
+
+// exportTemplateCarriersWithRCIndexes is exportTemplateCarriers with GateRC's
+// MetadataIndexes set to rcIndexes, written without save validation.
+func exportTemplateCarriersWithRCIndexes(t *testing.T, name, categorySchema, rules, rcIndexes string) []byte {
+	t.Helper()
 	src := createFacadeContext(t, name+"_src")
 
 	cat := &models.Category{Name: "GateCat", Description: "cat desc", CustomHeader: "<h1>x</h1>",
@@ -442,7 +449,7 @@ func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []
 		CustomCSS:          "body{}", ApplyTemplatesToShares: true}
 	rc := &models.ResourceCategory{Name: "GateRC", Description: "rc desc", CustomHeader: "<h1>rc</h1>",
 		CustomPanelSummary: "<p>rc panel</p>",
-		CustomCSS:          "body{}", AutoDetectRules: rules}
+		CustomCSS:          "body{}", AutoDetectRules: rules, MetadataIndexes: rcIndexes}
 	for kind, m := range map[string]any{
 		models.TemplateCarrierCategory: cat, models.TemplateCarrierNoteType: nt, models.TemplateCarrierResourceCategory: rc,
 	} {
@@ -704,6 +711,65 @@ func TestImport_CarrierTemplatesAreValidatedLikeASave(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Issue #183. An archived carrier whose MetadataIndexes the parser refuses is
+// created with the field cleared and a warning, like every other field the save
+// path refuses. It used to abort phase 2 before the gate ran, leaving the
+// carriers created before it committed and nothing after them imported, even
+// for a role whose gate would have cleared the field anyway.
+func TestImport_InvalidCarrierMetadataIndexesAreClearedNotFatal(t *testing.T) {
+	const okSchema = `{"type":"object"}`
+	const okRules = `{"contentTypes":["image/png"]}`
+	for _, who := range []struct {
+		name      string
+		principal *auth.Principal
+	}{
+		{"user", &auth.Principal{UserID: 601, Role: models.RoleUser}},
+		{"admin", &auth.Principal{UserID: 602, Role: models.RoleAdmin}},
+		{"no_principal", nil},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			tar := exportTemplateCarriersWithRCIndexes(t, "carrier_indexes_"+who.name, okSchema, okRules, `{"not":"an array"}`)
+			dst := createFacadeContext(t, "carrier_indexes_dst_"+who.name)
+			importer := dst
+			if who.principal != nil {
+				importer = dst.WithPrincipal(who.principal)
+			}
+			result, err := importFacadeArchive(t, importer, "carrier-indexes-"+who.name, tar)
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+			if result.CreatedCategories != 1 || result.CreatedNoteTypes != 1 || result.CreatedResourceCategories != 1 || result.CreatedGroups != 1 {
+				t.Errorf("created cats=%d nts=%d rcs=%d groups=%d, want 1 each",
+					result.CreatedCategories, result.CreatedNoteTypes, result.CreatedResourceCategories, result.CreatedGroups)
+			}
+			var indexes string
+			if err := dst.db.Table("resource_categories").Select("metadata_indexes").Where("name = ?", "GateRC").Take(&indexes).Error; err != nil {
+				t.Fatalf("GateRC was not created: %v", err)
+			}
+			if indexes != "" {
+				t.Errorf("GateRC.MetadataIndexes = %q, want empty", indexes)
+			}
+			if who.name == "user" {
+				return
+			}
+			var catIndexes string
+			dst.db.Table("categories").Select("metadata_indexes").Where("name = ?", "GateCat").Take(&catIndexes)
+			if catIndexes == "" {
+				t.Errorf("GateCat lost its valid MetadataIndexes")
+			}
+			warned := false
+			for _, w := range result.Warnings {
+				if strings.Contains(w, "GateRC") && strings.Contains(w, "MetadataIndexes") {
+					warned = true
+				}
+			}
+			if !warned {
+				t.Errorf("no warning names GateRC and MetadataIndexes; warnings = %v", result.Warnings)
+			}
+		})
 	}
 }
 

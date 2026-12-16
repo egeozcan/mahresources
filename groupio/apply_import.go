@@ -606,6 +606,20 @@ func (s *applyState) gateCarrierPayload(carrierType, label string, carrier any, 
 	return nil
 }
 
+// clearInvalidMetadataIndexes clears an archived carrier's MetadataIndexes that
+// the parser refuses, with a warning, as gateCarrierPayload does for every other
+// field the save path refuses. It runs after the gate, so a role that may not
+// author the field gets it stripped without a parse. Failing here would end
+// phase 2 with the carriers before this one committed and nothing else
+// imported (#183).
+func (s *applyState) clearInvalidMetadataIndexes(entity, label string, metadataIndexes *string, name string) {
+	if _, err := mrql.ParseMetadataIndexKeys(*metadataIndexes, entity); err != nil {
+		*metadataIndexes = ""
+		s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+			"%s %q was created with its MetadataIndexes cleared: %v", label, name, err))
+	}
+}
+
 // applySchemaDefDecisions resolves categories, note types, resource categories,
 // tags, and group relation types according to the user's mapping decisions.
 // For each entry: "map" reuses an existing DB row, "create" inserts a new one.
@@ -679,9 +693,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				cat.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				cat.CustomCSS = def.CustomCSS
 				cat.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "group"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				cat.MetadataIndexes = def.MetadataIndexes
 				if def.GUID != "" {
 					guid := def.GUID
@@ -714,6 +725,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierCategory, "category", &cat, &cat.MetadataIndexes, cat.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("group", "category", &cat.MetadataIndexes, cat.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierCategory, &cat, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create category %q: %w", cat.Name, err)
 		}
@@ -790,9 +802,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				nt.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				nt.CustomCSS = def.CustomCSS
 				nt.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "note"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				nt.MetadataIndexes = def.MetadataIndexes
 				if def.GUID != "" {
 					guid := def.GUID
@@ -821,6 +830,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierNoteType, "note type", &nt, &nt.MetadataIndexes, nt.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("note", "note type", &nt.MetadataIndexes, nt.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierNoteType, &nt, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create note type %q: %w", nt.Name, err)
 		}
@@ -896,9 +906,6 @@ func (s *applyState) applySchemaDefDecisions() error {
 				rc.CustomEntityPickerResultCSS = def.CustomEntityPickerResultCSS
 				rc.CustomCSS = def.CustomCSS
 				rc.MetaSchema = def.MetaSchema
-				if _, err := mrql.ParseMetadataIndexKeys(def.MetadataIndexes, "resource"); err != nil {
-					return fmt.Errorf("invalid indexed metadata keys: %w", err)
-				}
 				rc.MetadataIndexes = def.MetadataIndexes
 				rc.AutoDetectRules = def.AutoDetectRules
 				rc.CustomPreview = def.CustomPreview
@@ -939,6 +946,7 @@ func (s *applyState) applySchemaDefDecisions() error {
 		if err := s.gateCarrierPayload(models.TemplateCarrierResourceCategory, "resource category", &rc, &rc.MetadataIndexes, rc.Name); err != nil {
 			return err
 		}
+		s.clearInvalidMetadataIndexes("resource", "resource category", &rc.MetadataIndexes, rc.Name)
 		if err := models.CreateTemplateCarrierWithRevision(s.ctx.db, models.TemplateCarrierResourceCategory, &rc, models.RevisionKindImport); err != nil {
 			return fmt.Errorf("create resource category %q: %w", rc.Name, err)
 		}
