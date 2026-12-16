@@ -62,9 +62,9 @@ func GetNoteHandler(ctx contracts.NoteReader) func(writer http.ResponseWriter, r
 		}
 
 		writer.Header().Set("Content-Type", constants.JSON)
-		// An app block's content is its draft code: only editors read it.
+		// App drafts and calendar sources are for editors (WithoutEditorContent).
 		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
-			note = models.NoteWithoutAppDrafts(note)
+			note = models.NoteWithoutEditorContent(note)
 		}
 		// The share token never serializes from models.Note (#107). This is its
 		// one read disclosure, to principals that may share the note anyway: the

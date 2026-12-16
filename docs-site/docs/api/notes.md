@@ -503,6 +503,8 @@ Built-in block types:
 
 Plugins can register additional block types with the prefix `plugin:<plugin-name>:<type>`.
 
+A caller that cannot edit notes (a guest) gets two block types with less content, on `GET /v1/note`, `/note.json`, `GET /v1/note/blocks`, `GET /v1/note/block` and the note page: an `app` block keeps only `title` and `lang`, and a `calendar` block keeps only each calendar's `id`, `name` and `color`. A calendar's `source` (a feed URL, which can carry a password, or a resource ID) is for editors. A calendar that fails to load reports `calendar feed unreachable`; the cause, which names the URL, goes to the server log.
+
 ### Spreadsheet content
 
 A `spreadsheet` block's content is a workbook in the [y11n-spreadsheet workbook format](https://github.com/egeozcan/accessible-spreadsheet-component#saving-and-loading-workbooks), version 1, the shape the browser grid saves. Its state is always `{}`.

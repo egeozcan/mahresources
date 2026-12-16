@@ -364,8 +364,8 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 			note = &stripped
 		}
 		if !canWrite {
-			// An app block's content is its draft code, which only editors read.
-			note = models.NoteWithoutAppDrafts(note)
+			// App drafts and calendar sources are for editors (WithoutEditorContent).
+			note = models.NoteWithoutEditorContent(note)
 		}
 
 		var sectionConfig models.NoteSectionConfig

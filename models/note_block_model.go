@@ -36,41 +36,64 @@ func (NoteBlock) TableName() string {
 	return "note_blocks"
 }
 
-// WithoutAppDraft returns the block as a viewer who cannot edit the note may
-// see it. An app block's content is its draft code, which visitors never run
-// and only editors may read, so the copy keeps the title and the language and
-// drops the html. Any other block is returned as it is.
-func (b NoteBlock) WithoutAppDraft() NoteBlock {
-	if b.Type != "app" {
-		return b
-	}
-	kept := map[string]json.RawMessage{}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(b.Content, &fields); err == nil {
-		for _, k := range []string{"title", "lang"} {
-			if v, ok := fields[k]; ok {
-				kept[k] = v
+// WithoutEditorContent returns the block as a viewer who cannot edit the note
+// may see it. Two block types hold content only an editor needs:
+//
+//   - an app block's content is its draft code, which visitors never run and
+//     only editors may read, so the copy keeps the title and the language and
+//     drops the html;
+//   - a calendar block's sources are private feed URLs (bearer credentials for
+//     the calendar, sometimes with a password in them) and resource IDs (#164),
+//     so the copy keeps each calendar's id, name and color. Events are fetched
+//     by the server, which reads the stored content.
+//
+// Any other block is returned as it is.
+func (b NoteBlock) WithoutEditorContent() NoteBlock {
+	switch b.Type {
+	case "app":
+		kept := map[string]json.RawMessage{}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(b.Content, &fields); err == nil {
+			for _, k := range []string{"title", "lang"} {
+				if v, ok := fields[k]; ok {
+					kept[k] = v
+				}
 			}
 		}
+		raw, _ := json.Marshal(kept)
+		b.Content = raw
+	case "calendar":
+		type display struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		}
+		var typed struct {
+			Calendars []display `json:"calendars"`
+		}
+		_ = json.Unmarshal(b.Content, &typed)
+		if typed.Calendars == nil {
+			typed.Calendars = []display{}
+		}
+		raw, _ := json.Marshal(typed)
+		b.Content = raw
 	}
-	raw, _ := json.Marshal(kept)
-	b.Content = raw
 	return b
 }
 
-// BlocksWithoutAppDrafts applies WithoutAppDraft to every block of a list.
-func BlocksWithoutAppDrafts(blocks []NoteBlock) []NoteBlock {
+// BlocksWithoutEditorContent applies WithoutEditorContent to every block of a list.
+func BlocksWithoutEditorContent(blocks []NoteBlock) []NoteBlock {
 	out := make([]NoteBlock, len(blocks))
 	for i, b := range blocks {
-		out[i] = b.WithoutAppDraft()
+		out[i] = b.WithoutEditorContent()
 	}
 	return out
 }
 
-// NoteWithoutAppDrafts returns a copy of the note whose app blocks carry no
-// draft code, for a viewer who cannot edit it. The note passed in is not
-// changed.
-func NoteWithoutAppDrafts(note *Note) *Note {
+// NoteWithoutEditorContent returns a copy of the note whose blocks carry only
+// what a viewer who cannot edit it may see (WithoutEditorContent). The note
+// passed in is not changed.
+func NoteWithoutEditorContent(note *Note) *Note {
 	if note == nil || len(note.Blocks) == 0 {
 		return note
 	}
@@ -80,7 +103,7 @@ func NoteWithoutAppDrafts(note *Note) *Note {
 		if b == nil {
 			continue
 		}
-		c := b.WithoutAppDraft()
+		c := b.WithoutEditorContent()
 		stripped.Blocks[i] = &c
 	}
 	return &stripped

@@ -884,6 +884,18 @@ func allowedICSScheme(rawURL string) bool {
 	return u.Scheme == "http" || u.Scheme == "https"
 }
 
+// calendarFeedUnreachable is the error a calendar block shows for a feed the
+// server could not reach. Its text is fixed: the cause names the URL, and the
+// block's error text reaches every reader of the note (#164). The cause stays
+// reachable through errors.Is and goes to the log.
+type calendarFeedUnreachable struct{ cause error }
+
+func (e calendarFeedUnreachable) Error() string { return "calendar feed unreachable" }
+func (e calendarFeedUnreachable) Unwrap() error { return e.cause }
+
+// errICSRedirectBlocked refuses a redirect to a scheme other than http(s).
+var errICSRedirectBlocked = errors.New("redirect to non-http(s) URL blocked")
+
 // fetchAndCacheICS performs the actual HTTP fetch with optional conditional headers.
 func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSCacheEntry) ([]byte, time.Time, error) {
 	if !allowedICSScheme(url) {
@@ -892,7 +904,9 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to create request: %w", err)
+		// The parse error quotes the URL; see calendarFeedUnreachable.
+		log.Printf("Calendar fetch of %s: %v", url, err)
+		return nil, time.Time{}, calendarFeedUnreachable{err}
 	}
 
 	// The same User-Agent as the other host fetches. A calendar endpoint that
@@ -949,7 +963,7 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 				return fmt.Errorf("stopped after 10 redirects")
 			}
 			if !allowedICSScheme(r.URL.String()) {
-				return fmt.Errorf("redirect to non-http(s) URL blocked")
+				return errICSRedirectBlocked
 			}
 			return nil
 		},
@@ -989,7 +1003,11 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 				fmt.Sprintf("%s: %s", url, err.Error()), nil)
 			return nil, time.Time{}, errors.New(msg)
 		}
-		return nil, time.Time{}, fmt.Errorf("failed to fetch URL: %w", err)
+		// A transport error is a *url.Error quoting the request URL: userinfo
+		// name (Go redacts only the password), path and query, which for a
+		// private feed are its secret (#164). The operator's copy is this log.
+		log.Printf("Calendar fetch of %s: %v", url, err)
+		return nil, time.Time{}, calendarFeedUnreachable{err}
 	}
 	defer resp.Body.Close()
 

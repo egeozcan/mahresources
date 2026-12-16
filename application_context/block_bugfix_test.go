@@ -283,7 +283,9 @@ func TestFetchICS_RejectsRedirectToNonHttpScheme(t *testing.T) {
 
 	_, _, err := ctx.fetchAndCacheICS(srv.URL, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "redirect to non-http(s) URL blocked")
+	assert.ErrorIs(t, err, errICSRedirectBlocked)
+	// #164: the text a reader sees names no part of the feed URL.
+	assert.Equal(t, "calendar feed unreachable", err.Error())
 }
 
 // B4: CreateBlock must also reject explicit null content (non-empty "null").
