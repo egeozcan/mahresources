@@ -128,28 +128,12 @@ func takeURLEncodedCSRFToken(r *http.Request) string {
 	if err != nil || len(body) > maxURLEncodedCSRFBody {
 		return ""
 	}
-	return formFieldValue(string(body), "csrf_token")
-}
-
-// formFieldValue returns the first value of the named field of an urlencoded
-// body, skipping pairs a form parser would reject (a ';' or a bad escape). It
-// allocates only for a pair whose name matches.
-func formFieldValue(body, name string) string {
-	for body != "" {
-		var pair string
-		pair, body, _ = strings.Cut(body, "&")
-		if pair == "" || strings.Contains(pair, ";") {
-			continue
-		}
-		key, value, _ := strings.Cut(pair, "=")
-		if k, err := url.QueryUnescape(key); err != nil || k != name {
-			continue
-		}
-		if v, err := url.QueryUnescape(value); err == nil {
-			return v
-		}
-	}
-	return ""
+	// The parser's own result, so the field-count limit (and any GODEBUG
+	// override of it) refuses here exactly where ParseForm would: an over-limit
+	// form yields an empty map and so no token. Pairs the parser skips
+	// (a ';', a bad escape) are skipped here too.
+	form, _ := url.ParseQuery(string(body))
+	return form.Get("csrf_token")
 }
 
 // peekMultipartCSRFToken reads the first part of a multipart/form-data request

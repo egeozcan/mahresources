@@ -363,10 +363,8 @@ func main() {
 	trustProxyHeaders := flag.Bool("trust-proxy-headers", envBool("TRUST_PROXY_HEADERS"), "Trust the rightmost X-Forwarded-For entry (appended by the proxy in front of this server) for the client IP (login rate-limiting, audit-log IP, AI-generation limiter keys); enable only behind a trusted reverse proxy (env: TRUST_PROXY_HEADERS=1)")
 
 	flag.Parse()
-	if err := invalidSecurityBoolEnv(flag.CommandLine); err != nil {
-		fail("%v", err)
-		return
-	}
+	// The offline SQL generator never starts the server, so server-only
+	// settings are validated after it.
 	if *printReadOnlyRoleSQL != "" {
 		script, err := models.PostgresReadOnlyRoleSQL(*printReadOnlyRoleSQL)
 		if err != nil {
@@ -374,6 +372,10 @@ func main() {
 			return
 		}
 		fmt.Print(script)
+		return
+	}
+	if err := invalidSecurityBoolEnv(flag.CommandLine); err != nil {
+		fail("%v", err)
 		return
 	}
 	if *noteAppsBrowserApproval && !*authEnabled {

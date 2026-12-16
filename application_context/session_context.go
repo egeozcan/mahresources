@@ -150,8 +150,12 @@ func newSession(userID uint, ttl time.Duration, userAgent, ip string) (string, *
 	if err != nil {
 		return "", nil, err
 	}
-	now := time.Now()
+	// UTC, always: SQLite stores a time as text with the writer's offset, so
+	// only a constant offset makes text order equal instant order (see
+	// normalizeSessionTimestamps).
+	now := time.Now().UTC()
 	return raw, &models.Session{
+		CreatedAt:  now,
 		UserId:     userID,
 		TokenHash:  auth.HashToken(raw),
 		CsrfToken:  csrf,
@@ -203,7 +207,7 @@ func (ctx *MahresourcesContext) ValidateSession(rawToken string) (*models.User, 
 	}
 
 	if time.Since(session.LastSeenAt) > sessionTouchInterval {
-		now := time.Now()
+		now := time.Now().UTC()
 		ctx.db.Model(&models.Session{}).Where("id = ?", session.ID).Update("last_seen_at", now)
 		session.LastSeenAt = now
 	}
@@ -227,8 +231,8 @@ func (ctx *MahresourcesContext) RevokeUserSessions(userID uint) error {
 // GetSessionsForUser lists a user's active (non-expired) sessions, newest first.
 func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Session, error) {
 	var sessions []models.Session
-	err := ctx.db.Where("user_id = ? AND expires_at > ?", userID, time.Now()).
-		Order("last_seen_at desc").Find(&sessions).Error
+	err := ctx.db.Where("user_id = ? AND "+instantExpr(ctx.db, "expires_at")+" > "+instantExpr(ctx.db, "?"), userID, time.Now().UTC()).
+		Order(instantExpr(ctx.db, "last_seen_at") + " desc").Find(&sessions).Error
 	return sessions, err
 }
 
@@ -243,12 +247,58 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 // whatever its last_seen_at, so it must not displace a live session (a shortened
 // TTL leaves a newer row expired while an older one is still valid).
 func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint) error {
+	// Per-user, so the set is small and an expression on the columns costs no
+	// index. instantExpr compares instants, not stored text, because rows
+	// written before timestamps were normalised to UTC carry other offsets.
 	keep := tx.Model(&models.Session{}).Select("id").
-		Where("user_id = ? AND id <> ? AND expires_at > ?", userID, keepID, time.Now()).
-		Order("last_seen_at DESC").Order("id DESC").
+		Where("user_id = ? AND id <> ? AND "+instantExpr(tx, "expires_at")+" > "+instantExpr(tx, "?"), userID, keepID, time.Now().UTC()).
+		Order(instantExpr(tx, "last_seen_at") + " DESC").Order("id DESC").
 		Limit(maxSessionsPerUser - 1)
 	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
 		Delete(&models.Session{}).Error
+}
+
+// instantExpr wraps a timestamp column (or "?") so a comparison orders by
+// instant. SQLite keeps a time.Time as text with the writer's UTC offset, so
+// comparing or sorting the raw text misorders values written under different
+// offsets; julianday() parses the offset and yields a UTC instant. PostgreSQL's
+// timestamptz already compares instants.
+func instantExpr(db *gorm.DB, operand string) string {
+	if db.Dialector.Name() == "sqlite" {
+		return "julianday(" + operand + ")"
+	}
+	return operand
+}
+
+// normalizeSessionTimestamps rewrites SQLite session timestamps that carry a
+// non-UTC offset (rows written before the app stored UTC) to the UTC form the
+// app now writes, in bounded batches. Afterwards every stored value ends in
+// "+00:00", so the text comparison the sweep runs on the expires_at index
+// equals the instant comparison. strftime converts the offset to UTC; its
+// millisecond precision is finer than any session decision needs. Unparseable
+// values (strftime NULL) are left alone and excluded from the batch selector so
+// they cannot keep the loop spinning.
+func normalizeSessionTimestamps(c context.Context, db *gorm.DB) error {
+	fix := func(col string) string {
+		return "COALESCE(strftime('%Y-%m-%d %H:%M:%f', " + col + ") || '+00:00', " + col + ")"
+	}
+	pending := func(col string) string {
+		return "(" + col + " NOT LIKE '%+00:00' AND strftime('%s', " + col + ") IS NOT NULL)"
+	}
+	query := "UPDATE sessions SET expires_at = " + fix("expires_at") + ", last_seen_at = " + fix("last_seen_at") +
+		" WHERE id IN (SELECT id FROM sessions WHERE " + pending("expires_at") + " OR " + pending("last_seen_at") + " LIMIT ?)"
+	for {
+		if err := c.Err(); err != nil {
+			return err
+		}
+		res := db.WithContext(c).Exec(query, expiredSessionBatch)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected < expiredSessionBatch {
+			return nil
+		}
+	}
 }
 
 // StartExpiredSessionSweep purges expired sessions now and then every interval
@@ -298,14 +348,20 @@ func (ctx *MahresourcesContext) deleteExpiredSessions(c context.Context) (int64,
 	lock := ""
 	if ctx.Config.DbType == constants.DbTypePosgres {
 		lock = " FOR UPDATE SKIP LOCKED"
+	} else if err := normalizeSessionTimestamps(c, ctx.db); err != nil {
+		return 0, err
 	}
-	query := "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at <= ? ORDER BY id LIMIT ?" + lock + ")"
+	// Expiry order with id as the tie-breaker, so the batch seeks on the
+	// expires_at index and touches only expired rows instead of scanning a live
+	// prefix in id order under SQLite's writer lock. The bound is UTC to match
+	// the UTC text stored (see normalizeSessionTimestamps).
+	query := "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?" + lock + ")"
 	var total int64
 	for {
 		if err := c.Err(); err != nil {
 			return total, err
 		}
-		res := ctx.db.WithContext(c).Exec(query, time.Now(), expiredSessionBatch)
+		res := ctx.db.WithContext(c).Exec(query, time.Now().UTC(), expiredSessionBatch)
 		if res.Error != nil {
 			return total, res.Error
 		}

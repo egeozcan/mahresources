@@ -271,3 +271,51 @@ func TestPluginAPIBodyLimitAppliesBeforeCSRFRedaction(t *testing.T) {
 		}
 	}
 }
+
+// The shared API decoder reads the same media type CSRF accepted: a mixed-case
+// URL-encoded type with a body token is a form, so the body field wins over a
+// conflicting query value instead of the handler silently falling back to the
+// query string.
+func TestCSRF_MixedCaseFormBodyWinsOverQuery(t *testing.T) {
+	tc := setupAuthEnv(t)
+	cookie, token := loginCookieAndCSRF(t, tc)
+	rr := doReq(tc, http.MethodPost, "/v1/tag?name=from-query",
+		map[string]string{"Content-Type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8", "Accept": "application/json"},
+		[]*http.Cookie{cookie}, strings.NewReader("csrf_token="+token+"&name=from-body"))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "from-body") || strings.Contains(rr.Body.String(), "from-query") {
+		t.Fatalf("the body field must win over the query: %s", rr.Body.String())
+	}
+}
+
+// A form with more fields than the standard parser accepts is refused by the
+// parser, so a valid token inside it does not get the request dispatched.
+func TestCSRF_OverLimitFormWithValidTokenIsRefused(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	body := "csrf_token=" + token + strings.Repeat("&a=1", 10001)
+	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo", "/v1/tag"} {
+		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": urlEncoded},
+			[]*http.Cookie{cookie}, strings.NewReader(body))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("POST %s: an over-limit form must not pass on its body token, got %d", path, rr.Code)
+		}
+	}
+}
+
+// Multipart acceptance is unchanged: a mixed-case multipart type is not
+// recognised, so a body token in it is refused.
+func TestCSRF_MixedCaseMultipartBodyTokenRefused(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	body := "--b\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\n" + token + "\r\n--b--\r\n"
+	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": "Multipart/Form-Data; boundary=b"},
+			[]*http.Cookie{cookie}, strings.NewReader(body))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("POST %s: want 403, got %d", path, rr.Code)
+		}
+	}
+}

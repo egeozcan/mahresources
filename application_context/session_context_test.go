@@ -448,7 +448,7 @@ func TestAuthenticateAndCreateSessionExpiredRowsDoNotDisplaceLiveSessions(t *tes
 	}
 	var live, expired int64
 	ctx.db.Model(&models.Session{}).Where("user_id = ? AND token_hash = ?", u.ID, fmt.Sprintf("%064d", 0)).Count(&live)
-	ctx.db.Model(&models.Session{}).Where("user_id = ? AND expires_at <= ?", u.ID, time.Now()).Count(&expired)
+	ctx.db.Model(&models.Session{}).Where("user_id = ? AND julianday(expires_at) <= julianday(?)", u.ID, time.Now().UTC()).Count(&expired)
 	if live != 1 {
 		t.Fatal("the older but still-valid session was evicted in favour of expired rows")
 	}

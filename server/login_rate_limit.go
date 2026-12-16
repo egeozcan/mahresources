@@ -14,10 +14,13 @@ import (
 // limiter or a non-positive limit disables throttling entirely.
 //
 // The key table is bounded per kind (loginRateLimiterMaxKeys each for IP keys
-// and for username keys) so it cannot grow without limit, and a full table
-// never refuses a client it has no record of (#173):
+// and for username keys) so it cannot grow without limit, and a table full of
+// completed attempts never refuses a client it has no record of (#173):
 //   - IP keys are evicted least recently used first. An attacker who controls
-//     many addresses can flush IP state, but cannot lock anyone out.
+//     many addresses can flush IP state, but cannot lock anyone out. A key
+//     with a reservation in flight is pinned and cannot be evicted, so when
+//     every tracked IP key is pinned (25,000 attempts in flight at once) a new
+//     address is refused with 429 until one of them completes.
 //   - Live username keys are never evicted, so an account under attack keeps
 //     its limit. Only an expired one makes room; when none has expired a new
 //     username is admitted untracked and is limited by its IP key alone.
