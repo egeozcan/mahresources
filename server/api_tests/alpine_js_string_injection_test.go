@@ -1,0 +1,146 @@
+package api_tests
+
+import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+)
+
+// Issues #151 and #163: a request value placed inside a single-quoted JS string
+// in an Alpine expression is protected by HTML autoescape only in appearance.
+// Autoescape turns ' into &#39;, the browser decodes it again while parsing the
+// attribute, and Alpine then evaluates a string literal that the value has
+// already closed. These tests read the attributes the way a browser does
+// (decoded once) and look for the break-out.
+
+// alpineExpressions returns the decoded value of every attribute Alpine
+// evaluates as JavaScript: x-data, x-init and the other x-* directives, and
+// the :bind and @event shorthands.
+func alpineExpressions(t *testing.T, body string) []string {
+	t.Helper()
+	var exprs []string
+	z := html.NewTokenizer(strings.NewReader(body))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return exprs
+		case html.StartTagToken, html.SelfClosingTagToken:
+			for _, a := range z.Token().Attr {
+				if strings.HasPrefix(a.Key, "x-") || strings.HasPrefix(a.Key, ":") || strings.HasPrefix(a.Key, "@") {
+					exprs = append(exprs, a.Key+"="+a.Val)
+				}
+			}
+		}
+	}
+}
+
+// assertNoBreakout fails when a decoded Alpine expression carries the payload
+// with a live quote in front of it, i.e. the value closed its string literal.
+func assertNoBreakout(t *testing.T, body, breakout string) {
+	t.Helper()
+	for _, e := range alpineExpressions(t, body) {
+		if strings.Contains(e, breakout) {
+			t.Errorf("a request value closed a JS string literal in an Alpine expression: %s", e)
+		}
+	}
+}
+
+var jsUnicodeEscape = regexp.MustCompile(`\\u[0-9A-Fa-f]{4}`)
+
+// jsUnescape decodes the \uXXXX escapes escapejs writes, giving the string
+// value a JS string literal holds. Only for positive comparisons: a decoded
+// \u0027 is a quote character inside the literal, not one that closes it.
+func jsUnescape(s string) string {
+	return jsUnicodeEscape.ReplaceAllStringFunc(s, func(m string) string {
+		r, _ := strconv.ParseUint(m[2:], 16, 32)
+		return string(rune(r))
+	})
+}
+
+func adminExportXData(t *testing.T, body string) string {
+	t.Helper()
+	for _, e := range alpineExpressions(t, body) {
+		if strings.HasPrefix(e, "x-data=adminExport(") {
+			return jsUnescape(strings.TrimPrefix(e, "x-data="))
+		}
+	}
+	t.Fatalf("no adminExport x-data in the page")
+	return ""
+}
+
+func TestAdminExportPreselectedGroupsAreOnlyIDs(t *testing.T) {
+	tc := SetupTestEnv(t)
+	cases := []struct {
+		groups string
+		want   string
+	}{
+		{"1,2,3", "adminExport({ preselectedIds: '1,2,3' })"},
+		{"'+alert(document.domain)+'", "adminExport({ preselectedIds: '' })"},
+		{"'});window.__xss=1;({a:'", "adminExport({ preselectedIds: '' })"},
+		{"5,'x',7", "adminExport({ preselectedIds: '5,7' })"},
+		{" 8 , 0, -1, 9x, 10", "adminExport({ preselectedIds: '8,10' })"},
+		{"", "adminExport({ preselectedIds: '' })"},
+	}
+	for _, c := range cases {
+		code, body := tc.getHTML(t, "/admin/export?groups="+url.QueryEscape(c.groups))
+		if code != http.StatusOK {
+			t.Fatalf("groups=%q: status %d", c.groups, code)
+		}
+		if got := adminExportXData(t, body); got != c.want {
+			t.Errorf("groups=%q: x-data %q, want %q", c.groups, got, c.want)
+		}
+	}
+}
+
+func TestAutocompleterRequestValuesStayInsideTheirStrings(t *testing.T) {
+	tc := SetupTestEnv(t)
+	const payload = "x'+alert(1)+'"
+	const breakout = "'+alert(1)+'"
+	q := url.QueryEscape(payload)
+
+	requests := map[string]string{
+		"entity":        "/partials/autocompleter?profile=single&id=i1&elName=e&entity=" + q,
+		"usage (tag)":   "/partials/autocompleter?profile=tag&id=i2&elName=e&usage=" + q,
+		"usage (multi)": "/partials/autocompleter?profile=multi&id=i3&elName=e&usage=" + q,
+		"elName":        "/partials/autocompleter?profile=single&id=i4&elName=" + q,
+		"min":           "/partials/autocompleter?profile=single&id=i5&elName=e&min=" + q,
+		"max":           "/partials/autocompleter?profile=single&id=i6&elName=e&max=" + q,
+		"id":            "/partials/autocompleter?profile=single&elName=e&min=1&id=" + q,
+		"title":         "/partials/autocompleter?profile=single&id=i7&elName=e&title=" + q,
+	}
+	for name, path := range requests {
+		rr := doReq(tc, http.MethodGet, path, nil, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Errorf("%s: status %d", name, rr.Code)
+			continue
+		}
+		t.Run(name, func(t *testing.T) { assertNoBreakout(t, rr.Body.String(), breakout) })
+	}
+}
+
+// The legitimate values the two first-party fetchers send must survive the
+// validation: bulkSelection.js sends a Math.random() id and elName=editedId,
+// mountEntitySelector.js an entity name and a generated id.
+func TestAutocompleterKeepsLegitimateRequestValues(t *testing.T) {
+	tc := SetupTestEnv(t)
+	rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=tag&usage=group&title=Edit%20tags&id=tagEditor_0.123456&elName=editedId&min=1&max=3", nil, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d", rr.Code)
+	}
+	exprs := jsUnescape(strings.Join(alpineExpressions(t, rr.Body.String()), "\n"))
+	for _, want := range []string{"usage: 'group'", "name: 'editedId'", "parseInt('1')", "parseInt('3')", "'tagEditor_0.123456-result-'"} {
+		if !strings.Contains(exprs, want) {
+			t.Errorf("missing %q in the Alpine expressions:\n%s", want, exprs)
+		}
+	}
+
+	rr = doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&entity=resourceCategory&title=Category&id=entity-selector-3&standalone=true", nil, nil, nil)
+	if !strings.Contains(jsUnescape(strings.Join(alpineExpressions(t, rr.Body.String()), "\n")), "entity: 'resourceCategory'") {
+		t.Errorf("entity name was dropped")
+	}
+}
