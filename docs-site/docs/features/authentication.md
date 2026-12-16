@@ -50,7 +50,7 @@ This step is idempotent: on each startup it creates the account if it is missing
 The bootstrap runs whether or not `-auth` is set, so you can seed an administrator on a running no-auth instance before turning authentication on.
 
 :::tip Rotate the bootstrap credentials out of your launch command
-Once the admin account exists and you have logged in, remove `-create-admin-password` from your start command (and your shell history / process list) and manage further accounts through the UI or the [`mr user`](../cli/user/index.md) CLI commands.
+Once the admin account exists and you have logged in, remove `-create-admin-password` from your start command (and your shell history / process list) and manage further accounts through the UI or the [`mr user`](../cli/user/index.md) CLI commands. Give `mr user` and `mr auth login` passwords through the no-echo prompt or `--password-stdin`, not `--password`, which has the same exposure.
 :::
 
 ### The root administrator

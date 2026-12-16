@@ -1,0 +1,98 @@
+package commands
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+// passwordInput is a command's password source. A value on argv (--password)
+// lands in shell history and is readable by other local users through the
+// process list, so two other sources exist: --password-stdin reads one line
+// from standard input, and with neither flag (or --prompt-password where the
+// password is optional) a terminal prompts without echo.
+type passwordInput struct {
+	value  string
+	stdin  bool
+	prompt bool
+}
+
+// addPasswordFlags declares --password and --password-stdin, and, when
+// withPrompt is set, --prompt-password. They are mutually exclusive.
+func addPasswordFlags(cmd *cobra.Command, p *passwordInput, usage string, withPrompt bool) {
+	cmd.Flags().StringVar(&p.value, "password", "", usage+". Visible in shell history and the process list; prefer --password-stdin or the prompt")
+	cmd.Flags().BoolVar(&p.stdin, "password-stdin", false, "Read the password from the first line of standard input")
+	names := []string{"password", "password-stdin"}
+	if withPrompt {
+		cmd.Flags().BoolVar(&p.prompt, "prompt-password", false, "Prompt for the password on the terminal, without echo")
+		names = append(names, "prompt-password")
+	}
+	cmd.MarkFlagsMutuallyExclusive(names...)
+}
+
+// given reports whether any password flag was passed.
+func (p *passwordInput) given(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("password") || p.stdin || p.prompt
+}
+
+// resolve returns the password from --password, --password-stdin or a no-echo
+// terminal prompt, in that order. confirm asks twice on the terminal, for a
+// password being set rather than checked.
+func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error) {
+	if cmd.Flags().Changed("password") {
+		return p.value, nil
+	}
+	if p.stdin {
+		return readPasswordLine(cmd.InOrStdin())
+	}
+	f, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return "", errors.New("no password given: pass --password-stdin to read it from standard input, or run in a terminal to be prompted")
+	}
+	pw, err := promptPassword(cmd, f, "Password: ")
+	if err != nil {
+		return "", err
+	}
+	if confirm {
+		again, err := promptPassword(cmd, f, "Repeat password: ")
+		if err != nil {
+			return "", err
+		}
+		if again != pw {
+			return "", errors.New("the passwords do not match")
+		}
+	}
+	return pw, nil
+}
+
+func promptPassword(cmd *cobra.Command, f *os.File, label string) (string, error) {
+	fmt.Fprint(cmd.ErrOrStderr(), label)
+	b, err := term.ReadPassword(int(f.Fd()))
+	fmt.Fprintln(cmd.ErrOrStderr())
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	if len(b) == 0 {
+		return "", errors.New("empty password")
+	}
+	return string(b), nil
+}
+
+// readPasswordLine reads the first line of r, without its line ending.
+func readPasswordLine(r io.Reader) (string, error) {
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("read password from standard input: %w", err)
+	}
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	if line == "" {
+		return "", errors.New("--password-stdin read an empty password")
+	}
+	return line, nil
+}

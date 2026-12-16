@@ -175,19 +175,20 @@ func newUserGetCmd(c *client.Client, opts *output.Options) *cobra.Command {
 }
 
 func newUserCreateCmd(c *client.Client, opts *output.Options) *cobra.Command {
-	var username, password, role, displayName string
+	var username, role, displayName string
+	var password passwordInput
 	var scopeGroup uint
 	var disabled bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a user account",
-		Long:  "Create a new user account with a username, password, and role (admin, editor, user, or guest). Guests require a scope group; users may optionally have one; a scope group passed for an admin or editor is dropped rather than refused. Passwords must be at least 8 characters and at most 72 bytes.",
+		Long:  "Create a new user account with a username, password, and role (admin, editor, user, or guest). Guests require a scope group; users may optionally have one; a scope group passed for an admin or editor is dropped rather than refused. Passwords must be at least 8 characters and at most 72 bytes. Without --password, a terminal prompts for the password twice without echo; --password-stdin reads it from the first line of standard input instead. A --password value is visible in shell history and the process list.",
 		Example: strings.Join([]string{
-			"  # Create an editor",
-			"  mr user create --username alice --password password1 --role editor",
+			"  # Create an editor (prompts for the password twice)",
+			"  mr user create --username alice --role editor",
 			"",
-			"  # Create a guest confined to group 7",
-			"  mr user create --username bob --password password1 --role guest --scope-group 7",
+			"  # Create a guest confined to group 7, reading the password from standard input",
+			"  mr user create --username bob --role guest --scope-group 7 --password-stdin < bob-password.txt",
 			"",
 			// The username moves into $U so the trap can name it. It was inline before,
 			// which meant the only handle on the created account was the id the very
@@ -201,14 +202,18 @@ func newUserCreateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			"    return 0",
 			"  }",
 			"  trap cleanup EXIT",
-			"  ID=$(mr user create --username \"$U\" --password doctestpw1 --role editor --json | jq -r '.ID')",
+			"  ID=$(printf 'doctestpw1\\n' | mr user create --username \"$U\" --password-stdin --role editor --json | jq -r '.ID')",
 			"  test \"$ID\" -gt 0",
 		}, "\n"),
 		Annotations: userExitCodes,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			pw, err := password.resolve(cmd, true)
+			if err != nil {
+				return err
+			}
 			body := map[string]any{
 				"username":    username,
-				"password":    password,
+				"password":    pw,
 				"role":        role,
 				"displayName": displayName,
 				"disabled":    disabled,
@@ -232,31 +237,31 @@ func newUserCreateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&username, "username", "", "Username (required, unique)")
-	cmd.Flags().StringVar(&password, "password", "", "Password (required)")
+	addPasswordFlags(cmd, &password, "Password (prompted for when omitted)", false)
 	cmd.Flags().StringVar(&role, "role", "", "Role: admin, editor, user, or guest (required)")
 	cmd.Flags().StringVar(&displayName, "display-name", "", "Optional display name")
 	cmd.Flags().UintVar(&scopeGroup, "scope-group", 0, "Scope group id (required for guest, optional for user)")
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "Create the account disabled")
 	_ = cmd.MarkFlagRequired("username")
-	_ = cmd.MarkFlagRequired("password")
 	_ = cmd.MarkFlagRequired("role")
 	return cmd
 }
 
 func newUserUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
-	var username, password, role, displayName string
+	var username, role, displayName string
+	var password passwordInput
 	var scopeGroup uint
 	var disabled, enable bool
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a user account",
-		Long:  "Update an existing user account. Only the flags you pass are sent and changed; omitted fields are preserved by the server. Use --disabled to lock an account and --enable to unlock it; disabling an account or setting a new password revokes its sessions and API tokens. --disabled and --enable cannot be combined. Passwords must be at least 8 characters and at most 72 bytes. Demoting or disabling the last enabled administrator is refused with HTTP 409 Conflict, so an instance can never be left without an admin.",
+		Long:  "Update an existing user account. Only the flags you pass are sent and changed; omitted fields are preserved by the server. Use --disabled to lock an account and --enable to unlock it; disabling an account or setting a new password revokes its sessions and API tokens. --disabled and --enable cannot be combined. Passwords must be at least 8 characters and at most 72 bytes; set one with --prompt-password (asked twice on the terminal, without echo) or --password-stdin (the first line of standard input) to keep it off the command line. Demoting or disabling the last enabled administrator is refused with HTTP 409 Conflict, so an instance can never be left without an admin.",
 		Example: strings.Join([]string{
 			"  # Promote user 4 to editor",
 			"  mr user update 4 --role editor",
 			"",
-			"  # Disable an account and reset its password",
-			"  mr user update 4 --disabled --password password2",
+			"  # Disable an account and reset its password (prompts for it twice)",
+			"  mr user update 4 --disabled --prompt-password",
 			"",
 			// The update leaves the username alone, so the trap's by-name lookup still
 			// finds the account after it. See `user list` above.
@@ -297,8 +302,12 @@ func newUserUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			if cmd.Flags().Changed("scope-group") {
 				body["scopeGroupId"] = scopeGroup
 			}
-			if cmd.Flags().Changed("password") {
-				body["password"] = password
+			if password.given(cmd) {
+				pw, err := password.resolve(cmd, true)
+				if err != nil {
+					return err
+				}
+				body["password"] = pw
 			}
 			if disabled {
 				body["disabled"] = true
@@ -323,7 +332,7 @@ func newUserUpdateCmd(c *client.Client, opts *output.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&username, "username", "", "New username")
-	cmd.Flags().StringVar(&password, "password", "", "New password (omit to keep the current one; setting one revokes the account's sessions and tokens)")
+	addPasswordFlags(cmd, &password, "New password (omit every password flag to keep the current one; setting one revokes the account's sessions and tokens)", true)
 	cmd.Flags().StringVar(&role, "role", "", "New role: admin, editor, user, or guest")
 	cmd.Flags().StringVar(&displayName, "display-name", "", "New display name")
 	cmd.Flags().UintVar(&scopeGroup, "scope-group", 0, "New scope group id (use 0 to clear)")
