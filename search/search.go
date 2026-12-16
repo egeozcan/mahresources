@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -92,6 +93,20 @@ func (ctx *Service) ftsAvailable() bool {
 }
 
 // GlobalSearch performs a unified search across all entity types
+// maxSearchTermRunes is the longest term global search uses; a longer one
+// (a pasted block of text) is cut at a rune boundary. The LIKE paths bind the
+// term as a pattern, escaped and wrapped, and SQLite refuses a LIKE pattern
+// over 50,000 bytes, so an uncut paste failed the whole search. 1000 runes is
+// at most 8002 pattern bytes.
+const maxSearchTermRunes = 1000
+
+func capSearchTerm(term string) string {
+	if utf8.RuneCountInString(term) <= maxSearchTermRunes {
+		return term
+	}
+	return strings.TrimSpace(string([]rune(term)[:maxSearchTermRunes]))
+}
+
 func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_models.GlobalSearchResponse, error) {
 	if query.Limit <= 0 {
 		query.Limit = 20
@@ -99,7 +114,7 @@ func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_mo
 		query.Limit = 50
 	}
 
-	searchTerm := strings.TrimSpace(query.Query)
+	searchTerm := capSearchTerm(strings.TrimSpace(query.Query))
 	if searchTerm == "" {
 		return &query_models.GlobalSearchResponse{
 			Query:   "",

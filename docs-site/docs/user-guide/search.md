@@ -212,6 +212,8 @@ Full-text search indexes all searchable entity types: Resource names, descriptio
 
 Both engines fall back to LIKE-based search when full-text search is disabled.
 
+Global search uses at most the first 1000 characters of a query, so a pasted block of text is searched by its beginning.
+
 ### Disabling Full-Text Search
 
 ```bash
