@@ -1097,7 +1097,14 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 			request.Body = http.MaxBytesReader(writer, request.Body, limit)
 		}
 		if err := request.ParseMultipartForm(32 << 20); err != nil {
-			http_utils.HandleError(fmt.Errorf("failed to parse multipart form: %w", err), writer, request, http.StatusBadRequest)
+			if !writeAccountError(writer, request, err) {
+				http_utils.HandleError(fmt.Errorf("failed to parse multipart form: %w", err), writer, request, http.StatusBadRequest)
+			}
+			return
+		}
+		// The body streamed (streamingRecheckRoutes); re-check the account once
+		// it is all in, before anything is written.
+		if !accountStillValid(writer, request) {
 			return
 		}
 

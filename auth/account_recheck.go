@@ -10,6 +10,12 @@ import (
 // logged out, token revoked). Handlers map it to 401.
 var ErrUnauthenticated = errors.New("authentication required")
 
+// ErrAccountRecheckUnavailable is returned by RecheckAccount when the account
+// could not be read (a locked or unreachable database), as opposed to read and
+// found gone or changed. Handlers map it to 503: the client should retry, not
+// sign in again.
+var ErrAccountRecheckUnavailable = errors.New("the account could not be checked; try again")
+
 type accountRecheckKey struct{}
 
 // WithAccountRecheck returns a context carrying fn, a function that re-resolves

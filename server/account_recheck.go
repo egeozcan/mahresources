@@ -1,23 +1,19 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"strings"
 	"time"
 
 	"mahresources/application_context"
 	"mahresources/auth"
+	"mahresources/models"
 )
-
-// accountRecheckBodyCap is the largest body the account recheck holds in
-// memory. A larger body spills to a temporary file.
-const accountRecheckBodyCap = 8 << 20
 
 // AccountRecheckInterval is how long a streamed upload body may go between
 // account re-checks. Parking a request means delaying its bytes, so the read
@@ -37,6 +33,7 @@ var streamingRecheckRoutes = map[string]bool{
 	http.MethodPost + " /v1/resource":            true, // GetResourceUploadHandler
 	http.MethodPost + " /v1/resource/versions":   true, // GetUploadVersionHandler
 	http.MethodPost + " /v1/groups/import/parse": true, // GetImportParseHandler
+	http.MethodPost + " /v1/resources/frame":     true, // GetSaveVideoFrameHandler
 }
 
 type authenticatedAtKey struct{}
@@ -59,19 +56,45 @@ func authenticatedAt(r *http.Request) time.Time {
 	return time.Now()
 }
 
+// recheckRetryDelay is the pause before the one retry of a recheck whose read
+// failed.
+var recheckRetryDelay = 50 * time.Millisecond
+
 // recheckAccount re-resolves r's credential and reports whether it is still the
 // account p was built from: auth.ErrUnauthenticated when it no longer
 // resolves, application_context.ErrAccountChanged when the role or scope group
-// differ.
+// differ, and auth.ErrAccountRecheckUnavailable when the account could not be
+// read (tried twice), so a database hiccup is not answered as a sign-out.
 func recheckAccount(appCtx *application_context.MahresourcesContext, r *http.Request, p *auth.Principal) error {
-	fresh, _, _ := resolvePrincipal(appCtx, r)
+	user, err := recheckCredential(appCtx, r)
+	if err != nil && !errors.Is(err, application_context.ErrCredentialRevoked) {
+		time.Sleep(recheckRetryDelay)
+		user, err = recheckCredential(appCtx, r)
+	}
 	switch {
-	case fresh == nil:
+	case errors.Is(err, application_context.ErrCredentialRevoked):
 		return auth.ErrUnauthenticated
-	case !samePrincipalAccount(p, fresh):
+	case err != nil:
+		return fmt.Errorf("%w: %v", auth.ErrAccountRecheckUnavailable, err)
+	case !acceptAccountRole(user):
+		return auth.ErrUnauthenticated
+	case !samePrincipalAccount(p, auth.FromUser(user)):
 		return application_context.ErrAccountChanged
 	}
 	return nil
+}
+
+// recheckCredential reads the account r's credential resolves to, choosing the
+// credential the way resolvePrincipal does: a bearer token when an
+// Authorization header carries one, else the session cookie.
+func recheckCredential(appCtx *application_context.MahresourcesContext, r *http.Request) (*models.User, error) {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return appCtx.RecheckCredential(true, strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")))
+	}
+	if c, err := r.Cookie(appCtx.SessionCookieName()); err == nil {
+		return appCtx.RecheckCredential(false, c.Value)
+	}
+	return nil, application_context.ErrCredentialRevoked
 }
 
 // withAccountRecheckAfterBody closes the window between authorization and the
@@ -91,10 +114,13 @@ func recheckAccount(appCtx *application_context.MahresourcesContext, r *http.Req
 //     which re-resolves the account on a read that returns AccountRecheckInterval
 //     or more after the previous check, the first interval counted from the
 //     moment the request was authenticated (withAuthenticatedAt).
-//   - Every other route has the whole body read before its handler starts: in
-//     memory up to accountRecheckBodyCap, in a temporary file beyond it, removed
-//     when the request ends. Limits outer middleware installed (MaxBytesReader)
-//     still apply while reading and answer 413. The account is then re-resolved
+//   - Every other route has the whole body read before its handler starts,
+//     within the budgets in body_spool.go: in memory up to 8 MiB per body and
+//     64 MiB for all bodies held at once, in a temporary file beyond that
+//     (removed when the request ends) up to 1 GiB for all spilled bodies (503
+//     past it). A route's own limit (routeBodyLimit, MaxBytesReader) still
+//     applies while reading and answers 413; a route without one is capped at
+//     64 MiB. The account is then re-resolved
 //     once, 401 if it no longer resolves and 403 if its role or scope group
 //     changed, and the handler receives the replayable body with the right
 //     ContentLength. The handler only starts after the body arrived and was
@@ -121,15 +147,25 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 			next.ServeHTTP(w, r)
 			return
 		}
-		spooled, err := spoolBody(r.Body)
+		// A route with a limit of its own has its body capped already
+		// (withRouteBodyLimit); every other one is capped here.
+		var requestMax int64
+		if routeBodyLimit(r.URL.Path) == 0 {
+			requestMax = spoolRequestMax
+		}
+		spooled, err := requestBodySpooler.spool(r.Body, requestMax)
 		if err != nil {
 			_ = r.Body.Close()
 			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
+			switch {
+			case errors.As(err, &tooLarge), errors.Is(err, errSpoolTooLarge):
 				writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
-				return
+			case errors.Is(err, errSpoolBusy):
+				w.Header().Set("Retry-After", "1")
+				writeJSONError(w, http.StatusServiceUnavailable, errSpoolBusy.Error())
+			default:
+				writeJSONError(w, http.StatusBadRequest, "could not read the request body")
 			}
-			writeJSONError(w, http.StatusBadRequest, "could not read the request body")
 			return
 		}
 		defer spooled.Close()
@@ -137,6 +173,10 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 		switch err := recheckAccount(appCtx, r, p); {
 		case errors.Is(err, auth.ErrUnauthenticated):
 			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		case errors.Is(err, auth.ErrAccountRecheckUnavailable):
+			w.Header().Set("Retry-After", "1")
+			writeJSONError(w, http.StatusServiceUnavailable, auth.ErrAccountRecheckUnavailable.Error())
 			return
 		case err != nil:
 			writeJSONError(w, http.StatusForbidden, application_context.ErrAccountChanged.Error())
@@ -146,60 +186,6 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 		r.ContentLength = spooled.size
 		next.ServeHTTP(w, r)
 	})
-}
-
-// spooledBody is a fully read request body: in memory when it fits
-// accountRecheckBodyCap, else in a temporary file that Close removes.
-type spooledBody struct {
-	io.Reader
-	size int64
-	file *os.File
-}
-
-func (s *spooledBody) Close() error {
-	if s.file == nil {
-		return nil
-	}
-	f := s.file
-	s.file = nil
-	_ = f.Close()
-	return os.Remove(f.Name())
-}
-
-// spoolBody reads all of src.
-func spoolBody(src io.Reader) (*spooledBody, error) {
-	var buf bytes.Buffer
-	n, err := io.Copy(&buf, io.LimitReader(src, accountRecheckBodyCap+1))
-	if err != nil {
-		return nil, err
-	}
-	if n <= accountRecheckBodyCap {
-		return &spooledBody{Reader: bytes.NewReader(buf.Bytes()), size: n}, nil
-	}
-	f, err := os.CreateTemp("", "mahresources-body-*")
-	if err != nil {
-		return nil, err
-	}
-	s := &spooledBody{file: f}
-	fail := func(err error) (*spooledBody, error) {
-		_ = s.Close()
-		return nil, err
-	}
-	if _, err := f.Write(buf.Bytes()); err != nil {
-		return fail(err)
-	}
-	if _, err := io.Copy(f, src); err != nil {
-		return fail(err)
-	}
-	size, err := f.Seek(0, io.SeekEnd)
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return fail(err)
-	}
-	s.Reader, s.size = f, size
-	return s, nil
 }
 
 // recheckingBody re-resolves the request's account when a read returns later

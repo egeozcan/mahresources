@@ -20,14 +20,20 @@ func accountStillValid(w http.ResponseWriter, r *http.Request) bool {
 	if err == nil {
 		return true
 	}
-	writeAccountError(w, r, err)
+	if !writeAccountError(w, r, err) {
+		http_utils.HandleError(err, w, r, http.StatusInternalServerError)
+	}
 	return false
 }
 
 // writeAccountError maps a body-read or recheck failure caused by the account
-// changing to 401 or 403; it reports whether err was one.
+// changing to 401 or 403, and one where the account could not be read to 503;
+// it reports whether err was one of those.
 func writeAccountError(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
+	case errors.Is(err, auth.ErrAccountRecheckUnavailable):
+		w.Header().Set("Retry-After", "1")
+		http_utils.HandleError(err, w, r, http.StatusServiceUnavailable)
 	case errors.Is(err, auth.ErrUnauthenticated):
 		http_utils.HandleError(err, w, r, http.StatusUnauthorized)
 	case errors.Is(err, application_context.ErrAccountChanged):
