@@ -940,6 +940,23 @@ func getBoolOpt(opts map[string]any, key string) bool {
 // id can arrive from a division, and truncating 2.9 to group 2 would move an
 // entity under a group the caller never named. Unreadable means absent, which
 // on a create or update is the same as omitting the key.
+// fullUpdateOwner is the owner a full update (update_group, update_note) writes:
+// opts' owner_id, where an omitted one clears the owner. A group-limited caller
+// may not clear an owner (#104, ErrScopedOwnerClear), so for that caller an
+// omitted owner_id keeps the stored owner. The read is unscoped (the scope
+// root's owner is outside the subtree); the update itself still refuses a
+// target outside the caller's subtree.
+func (a *pluginDBAdapter) fullUpdateOwner(opts map[string]any, table string, id uint) (uint, error) {
+	if _, given := opts["owner_id"]; given || !a.ctx.isScopedPrincipal() {
+		return getUintOpt(opts, "owner_id"), nil
+	}
+	var current struct{ OwnerId *uint }
+	if err := a.ctx.db.Raw("SELECT owner_id FROM "+table+" WHERE id = ?", id).Scan(&current).Error; err != nil {
+		return 0, err
+	}
+	return uintPtrVal(current.OwnerId), nil
+}
+
 func getUintOpt(opts map[string]any, key string) uint {
 	v, ok := opts[key].(float64)
 	if !ok || v <= 0 || v != math.Trunc(v) || v > maxLuaExactInteger {
@@ -1360,6 +1377,10 @@ func (a *pluginDBAdapter) UpdateGroup(id uint, opts map[string]any) (map[string]
 	if err := a.ctx.requireWriteRole("update group"); err != nil {
 		return nil, err
 	}
+	ownerID, err := a.fullUpdateOwner(opts, "groups", id)
+	if err != nil {
+		return nil, err
+	}
 	editor := &query_models.GroupEditor{
 		GroupCreator: query_models.GroupCreator{
 			Name:        getStringOpt(opts, "name"),
@@ -1367,7 +1388,7 @@ func (a *pluginDBAdapter) UpdateGroup(id uint, opts map[string]any) (map[string]
 			Meta:        getStringOpt(opts, "meta"),
 			URL:         getStringOpt(opts, "url"),
 			CategoryId:  getUintOpt(opts, "category_id"),
-			OwnerId:     getUintOpt(opts, "owner_id"),
+			OwnerId:     ownerID,
 			Tags:        getUintSliceOpt(opts, "tags"),
 			Groups:      getUintSliceOpt(opts, "groups"),
 		},
@@ -1453,6 +1474,10 @@ func (a *pluginDBAdapter) UpdateNote(id uint, opts map[string]any) (map[string]a
 	if err := a.ctx.requireWriteRole("update note"); err != nil {
 		return nil, err
 	}
+	ownerID, err := a.fullUpdateOwner(opts, "notes", id)
+	if err != nil {
+		return nil, err
+	}
 	editor := &query_models.NoteEditor{
 		NoteCreator: query_models.NoteCreator{
 			Name:        getStringOpt(opts, "name"),
@@ -1460,7 +1485,7 @@ func (a *pluginDBAdapter) UpdateNote(id uint, opts map[string]any) (map[string]a
 			Meta:        getStringOpt(opts, "meta"),
 			StartDate:   getStringOpt(opts, "start_date"),
 			EndDate:     getStringOpt(opts, "end_date"),
-			OwnerId:     getUintOpt(opts, "owner_id"),
+			OwnerId:     ownerID,
 			NoteTypeId:  getUintOpt(opts, "note_type_id"),
 			Tags:        getUintSliceOpt(opts, "tags"),
 			Groups:      getUintSliceOpt(opts, "groups"),

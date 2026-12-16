@@ -1,8 +1,10 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"sort"
 
 	"gorm.io/gorm"
@@ -182,9 +184,43 @@ func lockIDs(db *gorm.DB, model any, ids []uint) ([]uint, error) {
 // target upsert omitted, a delete that wins the race can at most leave a join
 // row whose far row is gone (a preload fetches far rows by id and skips it),
 // and nothing comes back to life.
+//
+// GORM's many2many Append also saves the carrier's WHOLE association slice, not
+// only rows, so a carrier preloaded before a concurrent unlink would re-insert
+// that link (a scoped edit keeps unseen links in the slice; clearLinks deletes
+// only the visible ones). The write therefore goes through a copy of the
+// carrier that holds only its primary key, and the rows it appended are then
+// added to the caller's slice, as Append would have.
+//
+// The app's own migrations create no join-table foreign keys (Postgres migrates
+// with DisableForeignKeyConstraintWhenMigrating), but a database can carry
+// them. There a target deleted after it was validated fails the join insert,
+// and that is reported as ErrLinkTargetGone rather than as a server fault.
 func appendLinks(tx *gorm.DB, carrier any, assoc string, rows any) error {
-	return tx.Model(carrier).Omit(assoc + ".*").Association(assoc).Append(rows)
+	src := reflect.ValueOf(carrier)
+	if src.Kind() != reflect.Pointer || src.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("appendLinks: carrier must be a pointer to a struct, got %T", carrier)
+	}
+	idOnly := reflect.New(src.Elem().Type())
+	idField := idOnly.Elem().FieldByName("ID")
+	if !idField.IsValid() {
+		return fmt.Errorf("appendLinks: %T has no ID field", carrier)
+	}
+	idField.Set(src.Elem().FieldByName("ID"))
+	if err := tx.Model(idOnly.Interface()).Omit(assoc + ".*").Association(assoc).Append(rows); err != nil {
+		if isForeignKeyError(err) {
+			return fmt.Errorf("%w: %v", ErrLinkTargetGone, err)
+		}
+		return err
+	}
+	dst := src.Elem().FieldByName(assoc)
+	dst.Set(reflect.AppendSlice(dst, idOnly.Elem().FieldByName(assoc)))
+	return nil
 }
+
+// ErrLinkTargetGone reports a link to an entity that was deleted after the
+// request validated it (see appendLinks).
+var ErrLinkTargetGone = errors.New("a linked entity no longer exists")
 
 // BuildAssociationSlice converts a slice of IDs to a slice of model structs.
 // The factory function creates a model instance from an ID.

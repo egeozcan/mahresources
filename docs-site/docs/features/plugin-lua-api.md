@@ -953,6 +953,8 @@ local ok, err = mah.db.delete_group(group.id)
 
 All create/update/patch functions return a table on success or `nil, error_string` on failure. Delete returns `true` on success or `nil, error_string` on failure.
 
+A full update with no `owner_id` removes the owner. A user limited to a group cannot remove an owner, so for that user `update_group` and `update_note` keep the current owner when `owner_id` is left out.
+
 ### Note CRUD
 
 ```lua

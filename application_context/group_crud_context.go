@@ -241,47 +241,64 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 	// See CreateGroup: db.Transaction so this path savepoint-nests inside a
 	// transaction the caller already opened.
 	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Serialise re-parents against every other re-parent (the mass edit's
-		// owner op included): the cycle walk below reads an ancestor CHAIN that
-		// a concurrent re-parent could extend between the walk and the write,
-		// and row locks cannot freeze a chain. Clearing the owner is a re-parent
-		// to the root, so it takes the lock too. First operation in the
-		// transaction, before any group row is read or locked — see
-		// group_tree_lock.go.
-		if err := ctx.lockGroupTreeMutation(tx); err != nil {
-			return err
-		}
 		// The check before the hook read the request's allow-list, a snapshot
 		// that can predate an admin moving this group out of the subtree. Ask
-		// the current tree, after the lock, and run everything below against
-		// it. The explicit refusal matters: on a stale target the UPDATE would
-		// merely match no row, while the id-keyed tag and relation writes
-		// after it would still run. The account itself is re-read for every
-		// principal: one bound while unscoped and confined since must not
-		// write unconfined.
-		var err error
-		if tx, err = ctx.rescopeTx(tx); err != nil {
-			return err
-		}
-		if ctx.isScopedPrincipal() {
-			var n int64
-			if err := tx.Model(&models.Group{}).Where("id = ?", groupQuery.ID).Limit(1).Count(&n).Error; err != nil {
-				return err
-			}
-			if n == 0 {
-				return gorm.ErrRecordNotFound
-			}
-		}
-		// The stored owner, read without the scope filter: the scope root's
+		// the current tree and run everything below against it. The explicit
+		// refusal matters: on a stale target the UPDATE would merely match no
+		// row, while the id-keyed tag and relation writes after it would still
+		// run. The account itself is re-read for every principal: one bound
+		// while unscoped and confined since must not write unconfined.
+		//
+		// The stored owner is read without the scope filter: the scope root's
 		// parent is outside the subtree, so a scoped read of it fails, and a
 		// save that leaves the owner as it is must not need to see it (#104).
 		// An unchanged owner is neither validated nor written.
+		base := tx
 		var current struct{ OwnerId *uint }
-		if err := tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error; err != nil {
+		readState := func() error {
+			var err error
+			if tx, err = ctx.rescopeTx(base); err != nil {
+				return err
+			}
+			if ctx.isScopedPrincipal() {
+				var n int64
+				if err := tx.Model(&models.Group{}).Where("id = ?", groupQuery.ID).Limit(1).Count(&n).Error; err != nil {
+					return err
+				}
+				if n == 0 {
+					return gorm.ErrRecordNotFound
+				}
+			}
+			current.OwnerId = nil
+			return tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error
+		}
+		sameOwner := func() bool {
+			return (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
+				(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
+		}
+		if err := readState(); err != nil {
 			return err
 		}
-		ownerUnchanged := (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
-			(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
+		ownerUnchanged := sameOwner()
+		if !ownerUnchanged {
+			// A re-parent (clearing the owner is one, to the root) serialises
+			// against every other re-parent: the cycle walk below reads an
+			// ancestor CHAIN that a concurrent re-parent could extend between
+			// the walk and the write, and row locks cannot freeze a chain. The
+			// reads above took no row lock, so the advisory lock still comes
+			// before any row lock (see group_tree_lock.go). A save that keeps
+			// the owner writes no owner column and takes no tree lock, so a
+			// rename never queues behind a long delete or merge, and the wait
+			// for a move is bounded (ErrGroupTreeBusy). The state is read again
+			// under the lock: the tree may have changed while this waited.
+			if err := ctx.lockGroupTreeMutationBounded(base); err != nil {
+				return err
+			}
+			if err := readState(); err != nil {
+				return err
+			}
+			ownerUnchanged = sameOwner()
+		}
 		if ownerUnchanged {
 			if current.OwnerId != nil {
 				owner := *current.OwnerId

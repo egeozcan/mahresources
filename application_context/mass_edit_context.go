@@ -430,9 +430,10 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 		// (shared with UpdateGroup's re-parent branch) serialises them. First
 		// operation in the transaction — an advisory lock taken after row
 		// locks could invert against a transaction holding it and waiting for
-		// those rows.
+		// those rows. The wait is bounded (ErrGroupTreeBusy): a group delete
+		// or merge holds the lock for its whole transaction.
 		if spec.entity == "group" && q.OwnerOp != "" {
-			if err := txCtx.lockGroupTreeMutation(txCtx.db); err != nil {
+			if err := txCtx.lockGroupTreeMutationBounded(txCtx.db); err != nil {
 				return err
 			}
 		}
