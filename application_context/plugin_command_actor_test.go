@@ -189,3 +189,55 @@ func TestAuthOffCommandExchangeSeesRootOwnedScheduleRuns(t *testing.T) {
 		require.NotEqual(t, "root-run", run.ID)
 	}
 }
+
+// mah.fs.create_resource imports an exchange file as a new resource, so it is
+// refused at submit time for an actor that cannot write, as mah.commands.run
+// and the discards are: a guest, and a disabled or deleted account, get the
+// refusal before any import is recorded, not later from the worker.
+func TestSubmitCommandImportRequiresAWriteRole(t *testing.T) {
+	ctx := newPluginCommandStoreTestContext(t)
+	settings := commandDisableSettings{root: t.TempDir()}
+	dispatcher := plugin_commands.NewDispatcher(plugin_commands.Dependencies{
+		Store: ctx, Jobs: commandDisableJobs{}, Executor: commandDisableExecutor{},
+		Settings: settings, Leases: plugin_commands.NewLeaseManager(),
+	})
+	installPluginCommandActiveForTest(ctx, dispatcher, plugin_commands.NewExchange(ctx, settings), nil)
+
+	guest := &models.User{Username: "import-guest", Role: models.RoleGuest}
+	disabled := &models.User{Username: "import-off", Role: models.RoleEditor}
+	require.NoError(t, ctx.db.Create(guest).Error)
+	require.NoError(t, ctx.db.Create(disabled).Error)
+	seedFinishedCommandRun(t, ctx, settings.root, "guest-run", &guest.ID, false)
+	seedFinishedCommandRun(t, ctx, settings.root, "off-run", &disabled.ID, false)
+	require.NoError(t, ctx.db.Model(&models.User{}).Where("id = ?", disabled.ID).Update("disabled", true).Error)
+	deleted := uint(4243)
+
+	importCount := func() int64 {
+		var n int64
+		require.NoError(t, ctx.db.Model(&models.PluginCommandImport{}).Count(&n).Error)
+		return n
+	}
+	for name, c := range map[string]struct {
+		run   string
+		actor *uint
+	}{
+		"guest":    {"guest-run", &guest.ID},
+		"disabled": {"off-run", &disabled.ID},
+		"deleted":  {"guest-run", &deleted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := importCount()
+			_, err := ctx.SubmitCommandImport(plugin_commands.ImportSubmission{
+				Access:      plugin_commands.Access{PluginName: "worker", ActorUserID: c.actor},
+				RunID:       c.run,
+				Name:        "out.bin",
+				ActorUserID: c.actor,
+			})
+			require.Error(t, err)
+			if name == "guest" {
+				require.ErrorIs(t, err, ErrRoleCapability)
+			}
+			require.Equal(t, before, importCount(), "the refused import was recorded")
+		})
+	}
+}

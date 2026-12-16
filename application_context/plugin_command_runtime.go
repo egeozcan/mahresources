@@ -660,6 +660,15 @@ func (ctx *MahresourcesContext) SubmitCommandImport(submission plugin_commands.I
 		submission.ActorUserID = &actor
 		accessActor := actor
 		submission.Access.ActorUserID = &accessActor
+	} else {
+		// An import creates a resource as the actor, so it carries the same
+		// floor as the discards: refused here, before anything is recorded,
+		// for a guest and for a deleted or disabled account.
+		access := submission.Access
+		access.ActorUserID = submission.ActorUserID
+		if _, err := ctx.commandExchangeAccess(access, true, "import a plugin command file"); err != nil {
+			return plugin_commands.ImportSubmitResult{}, err
+		}
 	}
 	return active.dispatcher.SubmitImport(submission)
 }

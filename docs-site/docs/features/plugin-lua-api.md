@@ -249,8 +249,10 @@ mah.fs.create_resource(run_id, name, fields [, on_import])
 (numeric ID array), `meta` (table), `series_id` and `series_slug`. When both
 series fields are present, a positive `series_id` wins. It does not accept an owner or a
 path.
-The import is attributed to the user who submitted it and that user's current
-role and subtree scope are checked again when a worker starts. If that user was
+The import is attributed to the user who submitted it. That account is read
+again when the call is made: a guest, or a deleted or disabled account, gets
+`nil, error` and no import is recorded. Its current role and subtree scope are
+checked again when a worker starts. If that user was
 deleted, access and pending work fail closed. A run deliberately submitted with
 no actor is distinct: the current caller supplies and is checked as the import
 actor.
@@ -1123,8 +1125,12 @@ once its `busy_timeout` expires.
 On PostgreSQL the transaction also takes the locks that group updates, merges,
 deletes and account changes take, as its first statements, so a group update
 inside it cannot deadlock against a concurrent merge. Those operations wait
-for your transaction to finish, and your transaction waits for any of them
-already running before its callback starts. Sign-ins, API token creation and
+for your transaction to finish. Your transaction waits up to 5 seconds for any
+of them already running; if they are still running then, `mah.db.transaction`
+returns `nil` and an error starting `plugin transaction not started: a group
+or account change is in progress`, your callback does not run, and nothing is
+written, so you can try again later. The limit applies only to these locks, not
+to the statements inside your callback. Sign-ins, API token creation and
 user edits take the same account lock: a sign-in waits at most 2 seconds for
 it and then fails with an error the user can retry, so keep transactions
 short, especially in a hook that runs on every save.
