@@ -24,7 +24,7 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | `userAgent` | string | Client user agent |
 | `ipAddress` | string | Client IP address |
 | `userId` | uint | ID of the account that acted. Omitted when no account acted |
-| `username` | string | Username of that account, copied when the entry is written, so it still reads after the account is renamed or deleted. Omitted when no account acted |
+| `username` | string | Username of that account, copied when the entry is written, so it still reads after the account is renamed or deleted. Work an account started that writes after the account was deleted, such as a plugin run, carries `userId` with no `username`. Omitted when no account acted |
 
 ## Log Levels
 
