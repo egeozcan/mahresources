@@ -48,23 +48,23 @@ func PreserveSQLiteSequences(db *gorm.DB, migrate func() error) error {
 	if restoreErr != nil {
 		return restoreErr
 	}
-	if err := db.Exec("DELETE FROM " + sequenceJournalTable).Error; err != nil {
+	if err := db.Exec("DELETE FROM " + SequenceJournalTable).Error; err != nil {
 		return fmt.Errorf("models: clear the sequence journal: %w", err)
 	}
 	return nil
 }
 
-// sequenceJournalTable is deliberately not a GORM model: AutoMigrate never
+// SequenceJournalTable (SQLite only) is deliberately not a GORM model: AutoMigrate never
 // rebuilds or drops it.
-const sequenceJournalTable = "mahresources_sequence_marks"
+const SequenceJournalTable = "mahresources_sequence_marks"
 
 func journalSQLiteSequences(db *gorm.DB, marks map[string]int64) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("CREATE TABLE IF NOT EXISTS " + sequenceJournalTable + " (name TEXT PRIMARY KEY, seq INTEGER NOT NULL)").Error; err != nil {
+		if err := tx.Exec("CREATE TABLE IF NOT EXISTS " + SequenceJournalTable + " (name TEXT PRIMARY KEY, seq INTEGER NOT NULL)").Error; err != nil {
 			return fmt.Errorf("models: create the sequence journal: %w", err)
 		}
 		for name, seq := range marks {
-			if err := tx.Exec("INSERT INTO "+sequenceJournalTable+" (name, seq) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET seq = MAX(seq, excluded.seq)", name, seq).Error; err != nil {
+			if err := tx.Exec("INSERT INTO "+SequenceJournalTable+" (name, seq) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET seq = MAX(seq, excluded.seq)", name, seq).Error; err != nil {
 				return fmt.Errorf("models: journal the sequence of %s: %w", name, err)
 			}
 		}
@@ -77,7 +77,7 @@ func readSequenceJournal(db *gorm.DB) (map[string]int64, error) {
 		Name string
 		Seq  int64
 	}
-	if err := db.Raw("SELECT name, seq FROM " + sequenceJournalTable).Scan(&rows).Error; err != nil {
+	if err := db.Raw("SELECT name, seq FROM " + SequenceJournalTable).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("models: read the sequence journal: %w", err)
 	}
 	out := make(map[string]int64, len(rows))

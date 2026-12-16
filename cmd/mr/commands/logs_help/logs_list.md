@@ -9,7 +9,7 @@ relatedCmds: log get, log entity, admin
 List log entries across the whole system, optionally filtered. Filter
 flags combine with AND. `--level` accepts `info`, `warning`, or
 `error`; `--action` accepts `create`, `update`, `delete`, `system`,
-`reset`, `plugin`, `progress`, `login`, or `logout`.
+`reset`, `plugin`, `progress`, `login`, `logout`, or `error`.
 `--entity-type` and `--entity-id` scope results to a single entity
 kind or row, while `--message` does a substring match.
 `--user-id` and `--username` keep the entries an account made (the

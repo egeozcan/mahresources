@@ -392,6 +392,12 @@ func accountMatches(db *gorm.DB, userID uint, role models.Role, scope *uint) err
 		return ErrAccountChanged
 	}
 	stored := rows[0]
+	// Compare the scope the account carries as a principal (auth.FromUser keeps
+	// one only for roles that can be group-limited), so an admin or editor row
+	// with a stray scope group is not refused as changed.
+	if !stored.Role.AllowsScopeGroup() {
+		stored.ScopeGroupId = nil
+	}
 	sameScope := (stored.ScopeGroupId == nil) == (scope == nil) &&
 		(stored.ScopeGroupId == nil || *stored.ScopeGroupId == *scope)
 	if stored.Disabled || stored.Role != role || !sameScope {

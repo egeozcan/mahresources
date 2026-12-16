@@ -224,7 +224,7 @@ func newLogsListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Co
 	}
 
 	cmd.Flags().StringVar(&level, "level", "", "Filter by level (info/warning/error)")
-	cmd.Flags().StringVar(&action, "action", "", "Filter by action (create/update/delete/reset/system/progress/plugin/login/logout)")
+	cmd.Flags().StringVar(&action, "action", "", "Filter by action (create/update/delete/reset/system/progress/plugin/login/logout/error)")
 	cmd.Flags().StringVar(&entityType, "entity-type", "", "Filter by entity type")
 	cmd.Flags().UintVar(&entityID, "entity-id", 0, "Filter by entity ID")
 	cmd.Flags().UintVar(&userID, "user-id", 0, "Filter by the acting account's ID")

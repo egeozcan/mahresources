@@ -217,7 +217,7 @@ The generated spec works with Swagger UI, Postman, or code generators. Its serve
 
 The spec also describes authentication for servers run with `-auth`:
 
-- `components.securitySchemes` defines `bearerAuth` (`Authorization: Bearer <token>`) and `cookieAuth` (the `mr_session` session cookie, renamed by `-session-cookie-name`). The document-level `security` accepts either one.
+- `components.securitySchemes` defines `bearerAuth` (`Authorization: Bearer <token>`) and `cookieAuth` (the `mr_session` session cookie). The document-level `security` accepts either one.
 - `POST /v1/auth/login` overrides that with an empty `security` list, since it is how a client gets a credential. It documents 200 (the account), 401, 413, 429, 500 and 503, the last with a `Retry-After` header.
 - `GET /v1/auth/me` returns `AuthMeResponse`, whose `csrfToken` a cookie-authenticated client sends as `X-CSRF-Token` on every state-changing request. Bearer requests need no CSRF token.
 - Every other operation declares the shared `Unauthorized` (401) and `Forbidden` (403) responses unless it documents its own.

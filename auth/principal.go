@@ -31,6 +31,10 @@ func SystemPrincipal() *Principal {
 // reader of everything. The request middleware refuses such an account outright
 // (ValidAccountRole); this covers the other callers (plugin actors, Job command
 // actors, note-app sharers, replayed deletes).
+//
+// A scope group is kept only for the roles that can be group-limited (user,
+// guest). Admins and editors are never confined, so one stored on their row is
+// ignored rather than turned into a confinement.
 func FromUser(u *models.User) *Principal {
 	if u == nil {
 		return nil
@@ -43,6 +47,8 @@ func FromUser(u *models.User) *Principal {
 	}
 	if !u.Role.IsValid() {
 		p.Role = models.RoleGuest
+		p.ScopeGroupID = nil
+	} else if !u.Role.AllowsScopeGroup() {
 		p.ScopeGroupID = nil
 	}
 	return p

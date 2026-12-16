@@ -37,11 +37,19 @@ func startSession(appCtx *application_context.MahresourcesContext, w http.Respon
 // logLoginRejected records a refused credential. The attempted username is
 // recorded as typed (cleaned so any database stores it), with no account
 // attributed: nobody was authenticated.
-func logLoginRejected(appCtx *application_context.MahresourcesContext, r *http.Request, username string) {
+//
+// Writing is bounded independently of login throttling: audit decides which
+// refusals become rows (see rejectedLoginAudit).
+func logLoginRejected(appCtx *application_context.MahresourcesContext, audit *rejectedLoginAudit, r *http.Request, username string) {
 	name := strings.ReplaceAll(strings.ToValidUTF8(username, "\uFFFD"), "\x00", "")
+	d := audit.decide(clientIP(r, appCtx.TrustProxyHeaders()), name)
+	if !d.Write {
+		return
+	}
+	message, details := rejectedLoginRow(d)
 	// The public login route can be reached with a principal already attached
 	// (a live cookie or token); nobody was authenticated by this attempt.
-	appCtx.LogFromRequest(r).WithoutActor().Warning(models.LogActionLogin, "user", nil, name, "Rejected login", nil)
+	appCtx.LogFromRequest(r).WithoutActor().Warning(models.LogActionLogin, "user", nil, name, message, details)
 }
 
 // revokeAndLogLogout revokes the session named by the request's cookie and,
@@ -145,7 +153,7 @@ func logLoginFailure(appCtx *application_context.MahresourcesContext, r *http.Re
 }
 
 // LoginSubmitHandler handles the browser login form POST.
-func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter *loginRateLimiter) http.HandlerFunc {
+func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter *loginRateLimiter, audit *rejectedLoginAudit) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limitLoginBody(w, r)
 		if err := r.ParseForm(); err != nil && errors.As(err, new(*http.MaxBytesError)) {
@@ -170,7 +178,7 @@ func LoginSubmitHandler(appCtx *application_context.MahresourcesContext, limiter
 		case loginAuthenticated:
 			http.Redirect(w, r, next, http.StatusFound)
 		case loginRejected:
-			logLoginRejected(appCtx, r, username)
+			logLoginRejected(appCtx, audit, r, username)
 			http.Redirect(w, r, "/login?error=1&next="+url.QueryEscape(next), http.StatusFound)
 		case loginUnavailable:
 			http.Redirect(w, r, "/login?error=busy&next="+url.QueryEscape(next), http.StatusFound)
@@ -194,7 +202,7 @@ func LogoutHandler(appCtx *application_context.MahresourcesContext) http.Handler
 }
 
 // APILoginHandler authenticates via JSON or form body and returns the user.
-func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *loginRateLimiter) http.HandlerFunc {
+func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *loginRateLimiter, audit *rejectedLoginAudit) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		username, password, readErr := readCredentials(w, r)
 		if readErr != nil {
@@ -220,7 +228,7 @@ func APILoginHandler(appCtx *application_context.MahresourcesContext, limiter *l
 		case loginAuthenticated:
 			writeAuthJSON(w, http.StatusOK, user)
 		case loginRejected:
-			logLoginRejected(appCtx, r, username)
+			logLoginRejected(appCtx, audit, r, username)
 			writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
 		case loginUnavailable:
 			w.Header().Set("Retry-After", "1")

@@ -9,7 +9,7 @@ sidebar_label: list
 List log entries across the whole system, optionally filtered. Filter
 flags combine with AND. `--level` accepts `info`, `warning`, or
 `error`; `--action` accepts `create`, `update`, `delete`, `system`,
-`reset`, `plugin`, `progress`, `login`, or `logout`.
+`reset`, `plugin`, `progress`, `login`, `logout`, or `error`.
 `--entity-type` and `--entity-id` scope results to a single entity
 kind or row, while `--message` does a substring match.
 `--user-id` and `--username` keep the entries an account made (the
@@ -62,7 +62,7 @@ mr logs list --entity-type group --created-after 2026-01-01T00:00:00Z --json
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--level` | string | `` | Filter by level (info/warning/error) |
-| `--action` | string | `` | Filter by action (create/update/delete/reset/system/progress/plugin/login/logout) |
+| `--action` | string | `` | Filter by action (create/update/delete/reset/system/progress/plugin/login/logout/error) |
 | `--entity-type` | string | `` | Filter by entity type |
 | `--entity-id` | uint | `0` | Filter by entity ID |
 | `--user-id` | uint | `0` | Filter by the acting account's ID |

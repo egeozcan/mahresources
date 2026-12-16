@@ -245,6 +245,12 @@ func (ctx *MahresourcesContext) SetPluginCommandDispatcher(dispatcher *plugin_co
 	controller.mu.Unlock()
 }
 
+// ErrPluginDisabledCleanupIncomplete wraps an error returned by a disable that
+// DID take effect (the VM is revoked, the state row written) but whose command
+// work could not be fully revoked afterwards. Callers use it to tell that apart
+// from a refusal, after which the plugin is exactly as it was.
+var ErrPluginDisabledCleanupIncomplete = errors.New("plugin disabled, but its cleanup is incomplete")
+
 func (ctx *MahresourcesContext) SetPluginEnabled(pluginName string, enabled bool) error {
 	return ctx.SetPluginEnabledWithOptions(pluginName, enabled, PluginEnableOptions{})
 }
@@ -387,13 +393,13 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 		if activeErr != nil {
 			ctx.Logger().Error("system", "plugin", nil, pluginName,
 				"plugin was disabled but its command work could not be revoked while the command runtime is quarantined", map[string]interface{}{"error": activeErr.Error()})
-			return activeErr
+			return fmt.Errorf("%w: %w", ErrPluginDisabledCleanupIncomplete, activeErr)
 		}
 		if active.dispatcher != nil {
 			if err := active.dispatcher.DisablePlugin(pluginName, "plugin disabled"); err != nil {
 				ctx.Logger().Error("system", "plugin", nil, pluginName,
 					"plugin was disabled but its command work could not be fully revoked", map[string]interface{}{"error": err.Error()})
-				return err
+				return fmt.Errorf("%w: %w", ErrPluginDisabledCleanupIncomplete, err)
 			}
 		}
 	}

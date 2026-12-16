@@ -167,7 +167,7 @@ func (l *Logger) log(level, action, entityType string, entityID *uint, entityNam
 				username = u.Username
 			}
 		}
-		entry.Username = truncateString(username, 128)
+		entry.Username = username
 	}
 
 	// Save to database (fire-and-forget, errors logged to stdout)

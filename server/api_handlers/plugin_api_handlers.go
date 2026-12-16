@@ -149,6 +149,9 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 
 func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -162,6 +165,9 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			ConfirmCommands:     isTruthyFormValue(r.FormValue("confirm_commands")),
 			CommandsFingerprint: strings.TrimSpace(r.FormValue("commands_fingerprint")),
 			GrantsFingerprint:   strings.TrimSpace(r.FormValue("grants_fingerprint")),
+		}
+		if !accountStillValid(w, r) {
+			return
 		}
 		if err := ctx.SetPluginEnabledWithOptions(name, true, opts); err != nil {
 			var confirmation *plugin_system.CommandConfirmationError
@@ -215,6 +221,9 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 // operator makes that call plugin by plugin.
 func GetPluginScopedAccessHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -229,6 +238,9 @@ func GetPluginScopedAccessHandler(ctx PluginAPIContext) func(http.ResponseWriter
 		// it was" would make the box impossible to clear.
 		allowed := isTruthyFormValue(r.FormValue("allowed"))
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.SetPluginScopedAccess(name, allowed); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
 			return
@@ -450,6 +462,9 @@ func isTruthyFormValue(v string) bool {
 
 func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(
@@ -459,11 +474,16 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.SetPluginEnabled(name, false); err != nil {
-			// The plugin can be disabled while a later step (revoking its queued
-			// command work) fails. The change happened, so it is audited with the
-			// error in the details before the error is reported.
-			if pm := ctx.PluginManager(); pm != nil && !pm.IsEnabled(name) {
+			// The disable itself can complete while a later step (revoking the
+			// plugin's queued command work) fails. That outcome is carried by the
+			// error, not inferred from the plugin's current state: a refusal (an
+			// enable still in flight, a dependent plugin) changed nothing and is
+			// not audited as a disable.
+			if errors.Is(err, application_context.ErrPluginDisabledCleanupIncomplete) {
 				auditPluginChange(ctx, r, name, "Disabled plugin", map[string]any{"enabled": false, "error": err.Error()})
 			}
 			http_utils.HandleError(err, w, r, http.StatusBadRequest)
@@ -483,6 +503,9 @@ func GetPluginDisableHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 // GetPluginPurgeDataHandler deletes all KV data for a disabled plugin.
 func GetPluginPurgeDataHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !parseRequestForm(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
 			http_utils.HandleError(fmt.Errorf("missing plugin name"), w, r, http.StatusBadRequest)
@@ -495,6 +518,9 @@ func GetPluginPurgeDataHandler(ctx PluginAPIContext) func(http.ResponseWriter, *
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		if err := ctx.PluginKVPurge(name); err != nil {
 			http_utils.HandleError(err, w, r, http.StatusInternalServerError)
 			return
@@ -512,6 +538,9 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
 		if name == "" {
+			if !parseRequestForm(w, r) {
+				return
+			}
 			name = strings.TrimSpace(r.FormValue("name"))
 		}
 		if name == "" {
@@ -529,6 +558,9 @@ func GetPluginSettingsHandler(ctx PluginAPIContext) func(http.ResponseWriter, *h
 			return
 		}
 
+		if !accountStillValid(w, r) {
+			return
+		}
 		validationErrors, err := ctx.SavePluginSettings(name, values)
 		if err != nil {
 			http_utils.HandleError(err, w, r, http.StatusInternalServerError)

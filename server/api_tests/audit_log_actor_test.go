@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/models/query_models"
+	"mahresources/server"
 )
 
 // lastLog returns the newest log entry matching the filter, failing when none
@@ -249,4 +251,81 @@ func TestRejectedLoginAndLogoutNameTheRightAccount(t *testing.T) {
 	var sessions int64
 	require.NoError(t, tc.DB.Model(&models.Session{}).Where("user_id = ?", carolID).Count(&sessions).Error)
 	require.Zero(t, sessions)
+}
+
+func rejectedLoginRows(t *testing.T, tc *TestContext) []models.LogEntry {
+	t.Helper()
+	var rows []models.LogEntry
+	require.NoError(t, tc.DB.Where("action = ? AND level = ?", models.LogActionLogin, models.LogLevelWarning).Order("id asc").Find(&rows).Error)
+	return rows
+}
+
+func rejectLogin(t *testing.T, tc *TestContext, username string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"username":%q,"password":"wrong-password"}`, username)
+	rr := doReq(tc, http.MethodPost, "/v1/auth/login", map[string]string{"Content-Type": "application/json"}, nil, strings.NewReader(body))
+	require.Equal(t, http.StatusUnauthorized, rr.Code)
+}
+
+// With the default configuration (login throttling off) repeated refusals of
+// one username from one address write one row per minute, and the next row
+// reports how many were folded in (#110).
+func TestRejectedLoginAuditIsBoundedByDefault(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	prev := server.RejectedLoginClock
+	server.RejectedLoginClock = func() time.Time { return now }
+	t.Cleanup(func() { server.RejectedLoginClock = prev })
+
+	tc := setupAuthEnv(t)
+	before := len(rejectedLoginRows(t, tc))
+	for i := 0; i < 50; i++ {
+		rejectLogin(t, tc, "mallory")
+	}
+	rows := rejectedLoginRows(t, tc)
+	require.Len(t, rows, before+1)
+	require.Equal(t, "mallory", rows[before].EntityName)
+
+	now = now.Add(61 * time.Second)
+	rejectLogin(t, tc, "mallory")
+	rows = rejectedLoginRows(t, tc)
+	require.Len(t, rows, before+2)
+	require.JSONEq(t, `{"suppressedSinceLastEntry":49}`, string(rows[before+1].Details))
+	require.Contains(t, rows[before+1].Message, "49")
+}
+
+func TestRejectedLoginAuditGlobalCap(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	prev := server.RejectedLoginClock
+	server.RejectedLoginClock = func() time.Time { return now }
+	t.Cleanup(func() { server.RejectedLoginClock = prev })
+
+	tc := setupAuthEnv(t)
+	before := len(rejectedLoginRows(t, tc))
+	for i := 0; i < 70; i++ {
+		rejectLogin(t, tc, fmt.Sprintf("probe%d", i))
+	}
+	require.Len(t, rejectedLoginRows(t, tc), before+60)
+
+	now = now.Add(61 * time.Second)
+	rejectLogin(t, tc, "probe-after")
+	rows := rejectedLoginRows(t, tc)
+	require.Len(t, rows, before+61)
+	require.JSONEq(t, `{"suppressedOtherAttempts":10}`, string(rows[before+60].Details))
+}
+
+// SQLite does not enforce users.username's size, so a long name can exist; the
+// audit rows keep it whole and the exact username filter finds them (R2-13).
+func TestAuditKeepsAFullLengthUsername(t *testing.T) {
+	tc := setupAuthEnv(t)
+	long := strings.Repeat("u", 150)
+	require.NoError(t, tc.DB.Create(&models.User{Username: long, PasswordHash: "x", Role: models.RoleAdmin}).Error)
+	bearer := roleBearerNamed(t, tc, long)
+	rr := doReq(tc, http.MethodPost, "/v1/tag", map[string]string{
+		"Accept": "application/json", "Content-Type": "application/json", "Authorization": bearer,
+	}, nil, strings.NewReader(`{"name":"long-name-audit"}`))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	rr = doReq(tc, http.MethodGet, "/v1/logs?username="+long, map[string]string{"Accept": "application/json", "Authorization": bearer}, nil, nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "long-name-audit")
 }

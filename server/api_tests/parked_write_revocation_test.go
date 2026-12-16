@@ -112,17 +112,19 @@ func TestParkedWritesSurviveAnUnrelatedAccountChange(t *testing.T) {
 // A multipart upload streams past the pre-read, so its writes are re-checked on
 // the request's handle instead (#162).
 func TestParkedUploadIsRefusedAfterTheAccountIsDisabled(t *testing.T) {
-	// With the re-check interval shortened the late body read itself is refused;
-	// at its default the bytes are accepted and the write callback refuses the
-	// insert, after the file was stored, so the file must be removed again.
+	// With the re-check interval shortened the late body read itself is refused
+	// and nothing reaches storage. At its default the bytes are accepted and the
+	// write callback refuses the insert after the content-addressed file was
+	// stored; that file is left unreferenced, as after any failed insert, because
+	// unlinking it is not safe against another instance about to reuse the blob.
 	t.Run("body read refused", func(t *testing.T) {
 		shortenRecheckInterval(t)
-		parkedUploadIsRefused(t)
+		parkedUploadIsRefused(t, true)
 	})
-	t.Run("insert refused", parkedUploadIsRefused)
+	t.Run("insert refused", func(t *testing.T) { parkedUploadIsRefused(t, false) })
 }
 
-func parkedUploadIsRefused(t *testing.T) {
+func parkedUploadIsRefused(t *testing.T, storageUntouched bool) {
 	tc := setupAuthEnv(t)
 	unpinConnections(t, tc)
 	filesBefore := listFiles(t, tc.Fs)
@@ -146,5 +148,7 @@ func parkedUploadIsRefused(t *testing.T) {
 
 	require.GreaterOrEqual(t, rec.Code, 400, "parked upload: %s", rec.Body.String())
 	require.Equal(t, int64(0), countRows(t, tc, &models.Resource{}, "name = ?", "parked-upload"))
-	require.Equal(t, filesBefore, listFiles(t, tc.Fs), "a refused upload left bytes in storage")
+	if storageUntouched {
+		require.Equal(t, filesBefore, listFiles(t, tc.Fs), "a refused upload left bytes in storage")
+	}
 }

@@ -25,6 +25,10 @@ type SchemaGenerator struct {
 
 	// DefaultPartialFields are included in partial schemas when no specific config exists.
 	DefaultPartialFields []string
+
+	// FullInLists names leaf types (no relations to recurse into) whose list
+	// items keep their full schema instead of a partial one.
+	FullInLists map[string]bool
 }
 
 // NewSchemaGenerator creates a new schema generator.
@@ -48,6 +52,10 @@ func NewSchemaGenerator() *SchemaGenerator {
 			"GroupRelationType": {"ID", "Name"},
 			// A related Job names itself and how it is related
 			"JobLineageEntryResponse": {"ID", "Relation"},
+		},
+		FullInLists: map[string]bool{
+			// A log list is the entries themselves, account fields included.
+			"LogEntry": true,
 		},
 	}
 }
@@ -223,7 +231,7 @@ func (g *SchemaGenerator) generateStructSchema(t reflect.Type, asPartial bool, d
 
 	// For partial schemas (used in arrays to avoid deep nesting and circular refs)
 	// depth > 0 means this is a nested type (e.g., array item or nested struct field)
-	if asPartial && depth > 0 {
+	if asPartial && depth > 0 && !g.FullInLists[schemaName] {
 		partialName := schemaName + "Partial"
 		if _, exists := g.Schemas[partialName]; !exists {
 			g.generatePartialSchema(t, partialName)

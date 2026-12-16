@@ -134,6 +134,12 @@ func GetImportParseHandler(ctx GroupImporter, maxSize func() int64) func(http.Re
 			return
 		}
 
+		// The multipart body can outlive the account that authorized the request;
+		// settle that before anything is staged or submitted.
+		if !accountStillValid(w, r) {
+			return
+		}
+
 		file, header, err := r.FormFile("file")
 		if err != nil {
 			http.Error(w, "missing file field: "+err.Error(), http.StatusBadRequest)
@@ -356,6 +362,12 @@ func GetImportApplyHandler(ctx GroupImporter) func(http.ResponseWriter, *http.Re
 		var decisions application_context.ImportDecisions
 		if err := json.NewDecoder(r.Body).Decode(&decisions); err != nil {
 			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		// The body can outlive the account that authorized the request; settle that
+		// before the plan is validated and consumed.
+		if !accountStillValid(w, r) {
 			return
 		}
 

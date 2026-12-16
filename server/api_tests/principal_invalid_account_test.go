@@ -120,3 +120,21 @@ func TestInvalidRoleAccountCannotLogIn(t *testing.T) {
 	require.NoError(t, f.tc.DB.Model(&models.LogEntry{}).Where("message = ?", "Signed in").Count(&signedIn).Error)
 	require.Zero(t, signedIn)
 }
+
+// An editor or admin row carrying a scope group (zero included) is not
+// group-limited: it reads the whole library through MRQL like any editor, and its
+// writes are not refused as an account change.
+func TestStoredScopeDoesNotConfineUnscopedRoles(t *testing.T) {
+	for _, role := range []models.Role{models.RoleEditor, models.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			f := newInvalidAccountFixture(t, role)
+			rawUserUpdate(t, f.tc, "UPDATE users SET scope_group_id = 0 WHERE id = ?", f.user.ID)
+			body, _ := json.Marshal(map[string]any{"query": `type = "note"`})
+			rr := doReq(f.tc, http.MethodPost, "/v1/mrql", f.headers, nil, bytes.NewReader(body))
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			require.Contains(t, rr.Body.String(), "secret-outside-note")
+			rr = doReq(f.tc, http.MethodPost, "/v1/tag", f.headers, nil, bytes.NewReader([]byte(`{"Name":"stored-scope-tag"}`)))
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		})
+	}
+}

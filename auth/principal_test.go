@@ -104,3 +104,21 @@ func TestFromUserInvalidRoleIsDenyAll(t *testing.T) {
 		}
 	}
 }
+
+// Admins and editors are never group-limited: a scope group stored on such a
+// row (a restore, a direct SQL edit, a legacy row) must not confine them.
+func TestFromUserIgnoresScopeOnUnscopedRoles(t *testing.T) {
+	zero, five := uint(0), uint(5)
+	for _, role := range []models.Role{models.RoleAdmin, models.RoleEditor} {
+		for _, scope := range []*uint{&zero, &five} {
+			p := FromUser(&models.User{ID: 1, Role: role, ScopeGroupId: scope})
+			if p.ScopeGroupID != nil || p.IsScoped() {
+				t.Fatalf("%s with stored scope %d built a scoped principal", role, *scope)
+			}
+		}
+	}
+	p := FromUser(&models.User{ID: 1, Role: models.RoleUser, ScopeGroupId: &five})
+	if p.ScopeGroupID == nil || *p.ScopeGroupID != five {
+		t.Fatal("a user keeps its stored scope group")
+	}
+}

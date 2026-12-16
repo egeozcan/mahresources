@@ -57,6 +57,8 @@ var savedSQLTables = map[string]bool{
 	// Admin-only system state.
 	"runtime_settings": false,
 	"log_entries":      false, // the audit log
+	// SQLite only: AUTOINCREMENT high-water marks kept across table rebuilds.
+	SequenceJournalTable: false,
 	// Another account's private data.
 	"user_settings":       false,
 	"saved_searches":      false,

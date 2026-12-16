@@ -3,6 +3,7 @@ package api_tests
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -127,4 +128,25 @@ func TestOpenAPILogRoutesDescribeTheWrapper(t *testing.T) {
 	logoutSchema := spec.Paths.Find("/v1/auth/logout").Post.Responses.Value("200").Value.Content.Get("application/json").Schema
 	require.NotNil(t, logoutSchema)
 	require.Contains(t, schemaProperties(spec, logoutSchema), "ok")
+}
+
+// The log list routes return whole entries, so their item schema must carry the
+// account fields generated clients need (#110).
+func TestOpenAPILogListItemsAreFullEntries(t *testing.T) {
+	raw, err := os.ReadFile("../../openapi.yaml")
+	require.NoError(t, err)
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData(raw)
+	require.NoError(t, err)
+	for _, path := range []string{"/v1/logs", "/v1/logs/entity"} {
+		item := doc.Paths.Find(path)
+		require.NotNil(t, item, path)
+		schema := item.Get.Responses.Status(200).Value.Content.Get("application/json").Schema.Value
+		logs := schema.Properties["logs"]
+		require.NotNil(t, logs, path)
+		props := logs.Value.Items.Value.Properties
+		for _, field := range []string{"id", "level", "action", "userId", "username", "message"} {
+			require.Contains(t, props, field, "%s item schema", path)
+		}
+	}
 }

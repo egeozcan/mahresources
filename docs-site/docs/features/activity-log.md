@@ -45,7 +45,7 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | `progress` | Long-running operation progress updates |
 | `plugin` | Plugin hook or action execution events |
 | `reset` | A runtime setting was reset to its default |
-| `login` | A sign-in: `info` when it succeeded, `warning` when the credential was refused |
+| `login` | A sign-in: `info` when it succeeded, `warning` when the credential was refused (see [Refused sign-ins are aggregated](#refused-sign-ins-are-aggregated)) |
 | `logout` | A sign-out |
 | `error` | An error condition (e.g., emitted by the background hash worker) |
 
@@ -58,7 +58,7 @@ Account and administration events are recorded as well:
 | Event | `action` | `entityType` | Notes |
 |-------|----------|--------------|-------|
 | Sign-in | `login` | `user` | `entityId` and the actor are the account that signed in |
-| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed. No account is named and the password is never recorded |
+| Refused sign-in | `login` (level `warning`) | `user` | `entityName` is the username as typed, cut to 255 characters. No account is named and the password is never recorded. Repeats are folded into one row, see below |
 | Sign-out | `logout` | `user` | Through `POST /logout` or `POST /v1/auth/logout` |
 | Account created or deleted | `create`, `delete` | `user` | `details` holds the username, display name, role, scope group and disabled flag |
 | Account updated | `update` | `user` | `details.changes` lists each changed field as `{"from": ..., "to": ...}`; `details.passwordChanged` is `true` when the password was replaced. The password and its hash are never recorded |
@@ -68,6 +68,15 @@ Account and administration events are recorded as well:
 | Plugin access for group-limited accounts changed | `update` | `plugin` | `details.allowScopedPrincipals` |
 | Plugin settings saved | `update` | `plugin` | `details.settingKeys` names the submitted keys; the values are not recorded because they can be secrets |
 | Runtime setting changed or reset | `update`, `reset` | `runtime_setting` | Existing entry; it now names the account too |
+
+### Refused sign-ins are aggregated
+
+Unauthenticated traffic cannot grow the log without bound, whatever `-login-max-attempts` is set to (it is off by default). A refused sign-in writes a row as follows:
+
+- The first refusal of a client IP and username pair writes a row at once. Further refusals of the same pair within the next minute write nothing; they are counted.
+- The first refusal of that pair after the minute writes a row whose `details` hold `suppressedSinceLastEntry`, the number of refusals folded in since the pair's previous row. The message says the same, for example `Rejected login (49 more for this username and address folded in)`.
+- All pairs together write at most 60 rows per minute. Refusals over that cap, and refusals of new pairs while 10000 pairs are already tracked, are counted, and the next row written reports them in `details.suppressedOtherAttempts`.
+- The counters live in the server's memory, so a restart starts them afresh. The sign-in response and the login rate limiter are not affected.
 
 ## Viewing Logs
 

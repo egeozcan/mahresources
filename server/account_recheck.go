@@ -55,6 +55,16 @@ func withAccountRecheckAfterBody(appCtx *application_context.MahresourcesContext
 			next.ServeHTTP(w, r)
 			return
 		}
+		r = r.WithContext(auth.WithAccountRecheck(r.Context(), func() error {
+			fresh, _, _ := resolvePrincipal(appCtx, r)
+			switch {
+			case fresh == nil:
+				return auth.ErrUnauthenticated
+			case !samePrincipalAccount(p, fresh):
+				return application_context.ErrAccountChanged
+			}
+			return nil
+		}))
 		if isMultipartBody(r) {
 			r.Body = newRecheckingBody(appCtx, r, p, r.Body)
 			next.ServeHTTP(w, r)

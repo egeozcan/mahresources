@@ -354,7 +354,7 @@ func registerAuthRoutes(r *openapi.Registry) {
 		Path:                 "/v1/auth/login",
 		OperationID:          "login",
 		Summary:              "Authenticate and start a session",
-		Description:          "Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. Attempts are rate limited per client and per username.",
+		Description:          "Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. When -login-max-attempts is set, refused attempts are rate limited per client and per username (429).",
 		Tags:                 []string{"auth"},
 		Public:               true,
 		RequestType:          authLoginRequestType,

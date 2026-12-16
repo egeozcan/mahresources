@@ -388,7 +388,7 @@ const (
 	cookieAuthScheme     = "cookieAuth"
 	unauthorizedResponse = "Unauthorized"
 	forbiddenResponse    = "Forbidden"
-	// sessionCookieName is the default session cookie name (-session-cookie-name).
+	// sessionCookieName is the session cookie name the server sets.
 	sessionCookieName = "mr_session"
 )
 
@@ -406,7 +406,7 @@ func securitySchemes() openapi3.SecuritySchemes {
 			Type:        "apiKey",
 			In:          "cookie",
 			Name:        sessionCookieName,
-			Description: "The browser session cookie set by POST /v1/auth/login (its name is configurable with -session-cookie-name). A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken." + optIn,
+			Description: "The browser session cookie (mr_session) set by POST /v1/auth/login. A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken." + optIn,
 		}},
 	}
 }

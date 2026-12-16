@@ -1510,7 +1510,7 @@ components:
             properties:
                 logs:
                     items:
-                        $ref: '#/components/schemas/LogEntryPartial'
+                        $ref: '#/components/schemas/LogEntry'
                     type: array
                 page:
                     type: integer
@@ -1556,11 +1556,6 @@ components:
                     type: integer
                 username:
                     type: string
-            type: object
-        LogEntryPartial:
-            properties:
-                id:
-                    type: integer
             type: object
         LogEntryQuery:
             properties:
@@ -3844,7 +3839,7 @@ components:
             scheme: bearer
             type: http
         cookieAuth:
-            description: The browser session cookie set by POST /v1/auth/login (its name is configurable with -session-cookie-name). A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken. Authentication is opt-in (-auth); with it off every request runs as an administrator and no credential is needed.
+            description: The browser session cookie (mr_session) set by POST /v1/auth/login. A cookie-authenticated state-changing request must send the session's CSRF token in the X-CSRF-Token header; GET /v1/auth/me returns it as csrfToken. Authentication is opt-in (-auth); with it off every request runs as an administrator and no credential is needed.
             in: cookie
             name: mr_session
             type: apiKey
@@ -4446,7 +4441,7 @@ paths:
                 - admin
     /v1/auth/login:
         post:
-            description: Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. Attempts are rate limited per client and per username.
+            description: Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. When -login-max-attempts is set, refused attempts are rate limited per client and per username (429).
             operationId: login
             requestBody:
                 content:

@@ -824,7 +824,7 @@ func (a *contextAuditor) Audit(action, entityType, entityName, message string, d
 	if actor.UserID != 0 {
 		id := actor.UserID
 		entry.UserID = &id
-		entry.Username = truncateString(actor.Username, 128)
+		entry.Username = actor.Username
 	}
 	// Logging failures never propagate — mirrors the existing Logger behavior.
 	if err := a.ctx.db.Create(&entry).Error; err != nil {
