@@ -40,10 +40,10 @@ func TestPasswordPTYHelper(t *testing.T) {
 			os.Exit(1)
 		}
 	}
-	if mode == "flush-probe" {
-		// R6-1: after the abort restore, make any surviving partial line
+	if mode == "flush-probe" || mode == "flush-probe-single" {
+		// R6-1, R7-1: after the restore, on any exit path, make any surviving partial line
 		// readable (non-canonical, VMIN 0) and report how many bytes remain.
-		passwordAfterAbortRestore = func(fd int) {
+		passwordAfterRestore = func(fd int) {
 			tio, err := unix.IoctlGetTermios(fd, ioctlGetTermios)
 			if err == nil {
 				tio.Lflag &^= unix.ICANON
@@ -525,5 +525,63 @@ func TestPasswordPromptTypedAheadIsNotEchoed(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "secret") {
 		t.Fatalf("typed-ahead input was echoed: %q", out.String())
+	}
+}
+
+// R7-1: every exit path flushes unread input, not only signal aborts. Each
+// case queues bytes past what the prompt consumes; none may survive.
+func TestPasswordPromptFlushesQueuedInputOnEveryExit(t *testing.T) {
+	cases := []struct {
+		name, in string
+		wantErr  bool
+	}{
+		{"rejected first entry with confirmation queued", "a\x01b\rsecond-secret\r", true},
+		{"mismatch", "one-secret\rtwo-secret\rextra-secret\r", true},
+		{"success with extra input", "same-secret\rsame-secret\rextra-secret\r", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, p := startPTYHelper(t, "flush-probe")
+			var out bytes.Buffer
+			p.readUntil(t, &out, "Password: ")
+			if _, err := p.master.WriteString(tc.in); err != nil {
+				t.Fatal(err)
+			}
+			p.readUntil(t, &out, "QUEUED:")
+			p.readUntil(t, &out, "\r\n")
+			if tc.wantErr {
+				p.readUntil(t, &out, "ERR:")
+			} else {
+				p.readUntil(t, &out, "LEN:11")
+			}
+			err := p.wait(t)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("exit = %v, wantErr %v (%q)", err, tc.wantErr, out.String())
+			}
+			if !strings.Contains(out.String(), "QUEUED:0\r") {
+				t.Fatalf("queued input survived: %q", out.String())
+			}
+			if strings.Contains(out.String(), "secret") {
+				t.Fatalf("input was echoed: %q", out.String())
+			}
+		})
+	}
+}
+
+// R7-5: a literal CR (quoted with Ctrl-V) reaches the reader; it must be
+// rejected as a control character, not silently dropped.
+func TestPasswordPromptRejectsLiteralTrailingCR(t *testing.T) {
+	_, p := startPTYHelper(t, "single")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("abc\x16\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "ERR:password contains control characters")
+	if err := p.wait(t); err == nil {
+		t.Fatal("helper should exit non-zero")
+	}
+	if strings.Contains(out.String(), "HEX:") {
+		t.Fatalf("a password was returned: %q", out.String())
 	}
 }

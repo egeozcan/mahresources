@@ -446,22 +446,16 @@ func GetQueryParameter(request *http.Request, paramName string, defVal string) s
 }
 
 // IsURLEncodedForm reports whether a Content-Type header value names
-// application/x-www-form-urlencoded. It parses the media type the way
-// net/http's ParseForm does: the type is case-insensitive, parameters such as
-// charset are ignored, and a type that merely starts with the form type does
-// not match.
+// application/x-www-form-urlencoded, exactly as net/http's ParseForm decides
+// it: the type is case-insensitive, parameters such as charset are ignored
+// (a malformed optional parameter included: ParseForm still parses the body,
+// and mime.ParseMediaType still returns the type with
+// ErrInvalidMediaParameter), and a type that merely starts with the form type
+// does not match.
 func IsURLEncodedForm(contentType string) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
-	return err == nil && mt == "application/x-www-form-urlencoded"
-}
-
-// MayBeURLEncodedForm is the broader test for redaction: it also matches a
-// form type whose optional parameters do not parse, so a credential field is
-// never handed on merely because a charset parameter is malformed.
-func MayBeURLEncodedForm(contentType string) bool {
-	if IsURLEncodedForm(contentType) {
-		return true
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return false
 	}
-	mt, _, _ := strings.Cut(contentType, ";")
-	return strings.EqualFold(strings.TrimSpace(mt), "application/x-www-form-urlencoded")
+	return mt == "application/x-www-form-urlencoded"
 }

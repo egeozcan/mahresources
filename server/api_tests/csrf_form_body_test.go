@@ -197,28 +197,47 @@ func TestPluginFormMixedCaseContentType(t *testing.T) {
 	}
 }
 
-// A form type whose optional parameter does not parse yields no body token
-// (403), and with a header token the plugin still never sees a csrf_token pair.
-func TestPluginFormMalformedParameterStillRedacted(t *testing.T) {
+// A form type whose optional parameter does not parse is still a form to
+// net/http (ParseForm parses the body; mime.ParseMediaType returns the type
+// with ErrInvalidMediaParameter), so, as on master, its body token is honoured.
+// Either way the plugin gets the form fields and never the token.
+func TestPluginFormMalformedParameterIsStillAForm(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 	const malformed = "application/x-www-form-urlencoded; charset"
 
-	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
-		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": malformed},
-			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token))
-		if rr.Code != http.StatusForbidden {
-			t.Errorf("POST %s with only a body token: want 403, got %d", path, rr.Code)
-		}
+	rr := doReq(tc, http.MethodPost, "/plugins/formecho/echo", map[string]string{"Content-Type": malformed},
+		[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("plugin page with a body token: want 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if out := rr.Body.String(); !strings.Contains(out, "forget=42|token=nil|body=forget=42</p>") {
+		t.Errorf("plugin page with a body token: got %s", out)
+	}
 
-		rr = doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": malformed, "X-CSRF-Token": token},
-			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token=stray&keep=1"))
-		if rr.Code != http.StatusOK {
-			t.Fatalf("POST %s with a header token: want 200, got %d: %s", path, rr.Code, rr.Body.String())
+	rr = doReq(tc, http.MethodPost, "/plugins/formecho/echo", map[string]string{"Content-Type": malformed, "X-CSRF-Token": token},
+		[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token=stray"))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("plugin page with a header token: want 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if out := rr.Body.String(); !strings.Contains(out, "forget=42|token=nil|body=forget=42</p>") {
+		t.Errorf("plugin page with a header token: got %s", out)
+	}
+
+	for _, hdr := range []map[string]string{
+		{"Content-Type": malformed},
+		{"Content-Type": malformed, "X-CSRF-Token": token},
+	} {
+		body := "forget=42&csrf_token=" + token
+		if hdr["X-CSRF-Token"] != "" {
+			body = "forget=42&csrf_token=stray"
 		}
-		out := strings.ReplaceAll(rr.Body.String(), `\u0026`, "&")
-		if strings.Contains(out, "stray") {
-			t.Errorf("POST %s: plugin saw the credential field: %s", path, out)
+		rr = doReq(tc, http.MethodPost, "/v1/plugins/formecho/echo", hdr, []*http.Cookie{cookie}, strings.NewReader(body))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("mah.api %v: want 200, got %d: %s", hdr, rr.Code, rr.Body.String())
+		}
+		if out := rr.Body.String(); !strings.Contains(out, `"body":"forget=42"`) {
+			t.Errorf("mah.api %v: plugin body %s", hdr, out)
 		}
 	}
 }

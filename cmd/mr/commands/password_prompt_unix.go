@@ -49,14 +49,21 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 		return nil, fmt.Errorf("read password: disable terminal echo: %w", err)
 	}
 	var once sync.Once
-	restore := func() { once.Do(func() { _ = unix.IoctlSetTermios(fd, termSetReq, saved) }) }
-	// abort discards unread input while restoring: a plain set keeps the
-	// canonical queue, and the parent shell would read what was typed.
+	// restore is the one way out of the quiet terminal, on every path
+	// (success, rejected or failed read, signal). It flushes unread input while
+	// restoring: a plain set keeps the canonical queue, so a second pasted line
+	// left over after a rejected first one, or anything typed past the expected
+	// lines, would be read (and echoed or recorded) by the parent shell.
+	restore := func() {
+		once.Do(func() {
+			_ = unix.IoctlSetTermios(fd, termSetFlushReq, saved)
+			if passwordAfterRestore != nil {
+				passwordAfterRestore(fd)
+			}
+		})
+	}
 	abort := func() {
-		once.Do(func() { _ = unix.IoctlSetTermios(fd, termSetFlushReq, saved) })
-		if passwordAfterAbortRestore != nil {
-			passwordAfterAbortRestore(fd)
-		}
+		restore()
 		fmt.Fprintln(stderr)
 		os.Exit(130)
 	}
@@ -125,9 +132,9 @@ func promptPasswords(cmd *cobra.Command, f *os.File, labels ...string) ([]string
 // exactly that interval.
 var passwordBeforeFinalCheck func(sigs <-chan os.Signal)
 
-// passwordAfterAbortRestore is a test seam: it runs on the abort path right
-// after the terminal is restored, so a test can inspect what input survived.
-var passwordAfterAbortRestore func(fd int)
+// passwordAfterRestore is a test seam: it runs on every exit path right after
+// the terminal is restored, so a test can inspect what input survived.
+var passwordAfterRestore func(fd int)
 
 // readTerminalLine reads one canonical-mode line. The kernel hands back at
 // most one line per read, so a single bounded read is the whole line; a read
@@ -135,7 +142,7 @@ var passwordAfterAbortRestore func(fd int)
 // a zero-byte read is Ctrl-D on an empty line. A line over maxPasswordLine is
 // rejected, not truncated.
 func readTerminalLine(r io.Reader) ([]byte, error) {
-	buf := make([]byte, maxPasswordLine+3) // limit + CRLF + one byte to detect overflow
+	buf := make([]byte, maxPasswordLine+2) // limit + LF + one byte to detect overflow
 	n, err := r.Read(buf)
 	if n == 0 {
 		if err == nil {
@@ -147,9 +154,9 @@ func readTerminalLine(r io.Reader) ([]byte, error) {
 	if line[len(line)-1] == '\n' {
 		line = line[:len(line)-1]
 	}
-	if len(line) > 0 && line[len(line)-1] == '\r' {
-		line = line[:len(line)-1]
-	}
+	// Canonical mode already turned Enter's CR into the LF stripped above, so
+	// a CR still present is a literal one (quoted with Ctrl-V). Leave it for
+	// checkPasswordLine to reject rather than silently dropping it.
 	if len(line) > maxPasswordLine {
 		return nil, fmt.Errorf("password is too long (limit %d bytes)", maxPasswordLine)
 	}

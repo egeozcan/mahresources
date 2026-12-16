@@ -208,20 +208,15 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 				body = string(bodyBytes)
 				// Parse URL-encoded form data into params
 				ct := request.Header.Get("Content-Type")
-				if http_utils.MayBeURLEncodedForm(ct) {
-					body = plugin_system.StripCredentialFormFields(body)
-				}
 				if http_utils.IsURLEncodedForm(ct) || (ct == "" && len(bodyBytes) > 0) {
-					// The plugin never sees the session's CSRF token, whichever
-					// way the request authenticated.
 					// Params come from the original bytes, so Go's field-count
-					// limit applies to the form as sent; the credential pairs
-					// are dropped from the parsed map (StripCredentialParams
-					// below) and from the raw body separately.
-					formValues, parseErr := url.ParseQuery(string(bodyBytes))
-					if !http_utils.MayBeURLEncodedForm(ct) {
-						body = plugin_system.StripCredentialFormFields(body)
-					}
+					// limit applies to the form as sent; the plugin never sees
+					// the session's CSRF token, whichever way the request
+					// authenticated: the credential pairs are dropped from the
+					// parsed map (StripCredentialParams below) and from the raw
+					// body separately.
+					formValues, parseErr := url.ParseQuery(body)
+					body = plugin_system.StripCredentialFormFields(body)
 					if parseErr == nil {
 						for k, v := range formValues {
 							if len(v) == 1 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mahresources/auth"
@@ -146,7 +147,17 @@ func (ctx *MahresourcesContext) AuthenticateAndCreateSession(username, password 
 		if !session.ExpiresAt.After(now) {
 			return ErrLoginUnavailable
 		}
-		return evictSessionsOverCap(tx, user.ID, session.ID, now)
+		if err := evictSessionsOverCap(tx, sessionTextOrderExact(ctx.db), user.ID, session.ID, now); err != nil {
+			return err
+		}
+		// The cap DELETE can outlast a short ttl (a row-lock wait on PostgreSQL),
+		// and it has already pushed a live session out for this replacement. Judge
+		// the replacement again before committing: if it died meanwhile, roll back
+		// both the insert and the eviction (R7-3).
+		if !session.ExpiresAt.After(sessionNow().UTC()) {
+			return ErrLoginUnavailable
+		}
+		return nil
 	})
 	if err != nil {
 		if isLockContentionError(err) {
@@ -252,7 +263,7 @@ func (ctx *MahresourcesContext) RevokeUserSessions(userID uint) error {
 func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Session, error) {
 	var sessions []models.Session
 	err := ctx.db.Where("user_id = ? AND "+instantExpr(ctx.db, "expires_at")+" > "+instantExpr(ctx.db, "?"), userID, time.Now().UTC()).
-		Order(recencyOrder(ctx.db, "DESC", false)).Find(&sessions).Error
+		Order(recencyOrder(ctx.db, sessionTextOrderExact(ctx.db), "DESC", false)).Find(&sessions).Error
 	return sessions, err
 }
 
@@ -266,13 +277,13 @@ func (ctx *MahresourcesContext) GetSessionsForUser(userID uint) ([]models.Sessio
 // Only unexpired rows compete for the kept slots: an expired row is dead
 // whatever its last_seen_at, so it must not displace a live session (a shortened
 // TTL leaves a newer row expired while an older one is still valid).
-func evictSessionsOverCap(tx *gorm.DB, userID, keepID uint, now time.Time) error {
+func evictSessionsOverCap(tx *gorm.DB, exact bool, userID, keepID uint, now time.Time) error {
 	// Per-user, so the set is small and an expression on the columns costs no
 	// index. instantExpr compares instants, not stored text, because rows
 	// written before timestamps were normalised to UTC carry other offsets.
 	keep := tx.Model(&models.Session{}).Select("id").
 		Where("user_id = ? AND id <> ? AND "+instantExpr(tx, "expires_at")+" > "+instantExpr(tx, "?"), userID, keepID, now).
-		Order(recencyOrder(tx, "DESC", true)).
+		Order(recencyOrder(tx, exact, "DESC", true)).
 		Limit(maxSessionsPerUser - 1)
 	return tx.Where("user_id = ? AND id <> ? AND id NOT IN (?)", userID, keepID, keep).
 		Delete(&models.Session{}).Error
@@ -291,20 +302,26 @@ func instantExpr(db *gorm.DB, operand string) string {
 }
 
 // recencyOrder orders sessions by last_seen_at, newest first when dir is DESC.
-// On SQLite it sorts the stored text itself. Every row the app writes ends in
-// "+00:00", and StartExpiredSessionSweep rewrites legacy rows the same way
-// before the server serves (R6-8), so text order is instant order at full
-// precision: for equal-offset text a shorter fraction sorts before a longer one
-// that extends it because '+' sorts below every digit. (julianday() would be
-// exact only to the millisecond, and a mixed-offset tie within one would fall
-// back to raw text that disagrees with the instants.) withID adds the id as the
-// final tie-breaker. The expires_at > now filters stay on julianday: a row
-// within a millisecond of now is either outcome of a clock read taken a moment
-// apart, so no exactness is owed there.
-func recencyOrder(db *gorm.DB, dir string, withID bool) string {
+// On SQLite, exact says normalizeSessionTimestampsOnce has succeeded for this
+// database (see sessionTextOrderExact): every stored value then ends in
+// "+00:00", so sorting the text itself is instant order at full precision (for
+// equal-offset text a shorter fraction sorts before a longer one that extends it
+// because '+' sorts below every digit). Until then rows may still carry legacy
+// offsets, so it orders by julianday(), which parses the offset (exact to the
+// millisecond), falling back to the raw text and then the id. withID adds the id
+// as the final tie-breaker. The expires_at > now filters stay on julianday: a
+// row within a millisecond of now is either outcome of a clock read taken a
+// moment apart, so no exactness is owed there.
+func recencyOrder(db *gorm.DB, exact bool, dir string, withID bool) string {
 	o := "last_seen_at " + dir
 	if db.Dialector.Name() == "sqlite" {
 		o = "CAST(last_seen_at AS TEXT) " + dir
+		if !exact {
+			o = "julianday(last_seen_at) " + dir + ", " + o
+		}
+		if !withID {
+			return o
+		}
 	}
 	if withID {
 		o += ", id " + dir
@@ -312,14 +329,37 @@ func recencyOrder(db *gorm.DB, dir string, withID bool) string {
 	return o
 }
 
+// sessionTextOrderExact reports whether last_seen_at text order equals instant
+// order for db: true off SQLite (timestamptz), and on SQLite only once
+// normalizeSessionTimestampsOnce has succeeded for this handle. A failed or
+// not-yet-run normalisation leaves legacy offsets in place, so the text order
+// must not be trusted (R7-4).
+func sessionTextOrderExact(db *gorm.DB) bool {
+	if db.Dialector.Name() != "sqlite" {
+		return true
+	}
+	v, ok := sessionNormalizers.Load(db)
+	if !ok {
+		return false
+	}
+	return v.(*sessionNormalizer).done.Load()
+}
+
 // sessionNormalizer records, per database handle, that the one-time legacy
 // timestamp rewrite has finished in this process.
 type sessionNormalizer struct {
-	mu   sync.Mutex
-	done bool
+	mu sync.Mutex
+	// done is atomic so sessionTextOrderExact can read it without waiting on mu,
+	// which the rewrite holds while it waits for SQLite's writer lock (a login
+	// transaction that held that lock and waited on mu would deadlock with it).
+	done atomic.Bool
 }
 
 var sessionNormalizers sync.Map // *gorm.DB -> *sessionNormalizer
+
+// normalizeSessionTimestampsFn is the rewrite normalizeSessionTimestampsOnce
+// runs. A variable so tests can make it fail.
+var normalizeSessionTimestampsFn = normalizeSessionTimestamps
 
 // normalizeSessionTimestampsOnce runs normalizeSessionTimestamps the first time
 // it is called for a database handle in this process and never again after it
@@ -332,13 +372,13 @@ func normalizeSessionTimestampsOnce(c context.Context, db *gorm.DB) error {
 	n := v.(*sessionNormalizer)
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.done {
+	if n.done.Load() {
 		return nil
 	}
-	if err := normalizeSessionTimestamps(c, db); err != nil {
+	if err := normalizeSessionTimestampsFn(c, db); err != nil {
 		return err
 	}
-	n.done = true
+	n.done.Store(true)
 	return nil
 }
 
