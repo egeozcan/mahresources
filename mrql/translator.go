@@ -1056,7 +1056,7 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	fieldName := expr.Field.Name()
 
 	// `shared` is a note-only derived boolean backed by share_token presence.
-	if fieldName == "shared" && tc.entityType == EntityNote {
+	if tc.isSharedField(fieldName) {
 		lit, ok := expr.Value.(*BooleanLiteral)
 		if !ok || (expr.Operator.Type != TokenEq && expr.Operator.Type != TokenNeq) {
 			return nil, &TranslateError{Message: "shared only supports = or != with true or false", Pos: expr.Pos()}
@@ -1065,10 +1065,7 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 		if expr.Operator.Type == TokenNeq {
 			isShared = !isShared
 		}
-		if isShared {
-			return db.Where(tc.qualifiedColumn("share_token") + " IS NOT NULL"), nil
-		}
-		return db.Where(tc.qualifiedColumn("share_token") + " IS NULL"), nil
+		return db.Where(tc.shareTokenPresence(isShared)), nil
 	}
 
 	// Regex match (~* / !~*) is PostgreSQL-only. SQLite has no native regex, so
@@ -1570,6 +1567,11 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 		}
 	}
 
+	// #167: IN compared the raw share token, an oracle for guessed tokens.
+	if tc.isSharedField(fieldName) {
+		return nil, &TranslateError{Message: "shared only supports = or != with true or false", Pos: expr.Pos()}
+	}
+
 	values := make([]interface{}, len(expr.Values))
 	for i, v := range expr.Values {
 		resolved, err := tc.resolveValue(v, fd)
@@ -1695,6 +1697,11 @@ func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB
 			Message: fmt.Sprintf("unknown field %q for entity type %s", fieldName, tc.entityType),
 			Pos:     expr.Pos(),
 		}
+	}
+
+	// IS NULL, IS EMPTY and their negations all test presence for `shared`.
+	if tc.isSharedField(fieldName) {
+		return db.Where(tc.shareTokenPresence(expr.Negated)), nil
 	}
 
 	if expr.IsNull {
@@ -1961,8 +1968,34 @@ func (tc *translateContext) likeOperator() string {
 }
 
 // qualifiedColumn returns the fully qualified column name (table.column).
+//
+// The note's share_token column is the one exception: it is a bearer
+// credential (#107, #167), so every generic path that turns a field into SQL
+// (comparisons, IN, aggregates, keys, ORDER BY) gets the presence expression
+// instead, 1 when the note is shared and 0 otherwise. Only shareTokenPresence
+// names the raw column.
 func (tc *translateContext) qualifiedColumn(column string) string {
+	if column == shareTokenColumn && tc.entityType == EntityNote {
+		return "(CASE WHEN " + tc.tableName + "." + shareTokenColumn + " IS NOT NULL THEN 1 ELSE 0 END)"
+	}
 	return tc.tableName + "." + column
+}
+
+// shareTokenColumn backs the note-only `shared` field.
+const shareTokenColumn = "share_token"
+
+// isSharedField reports whether fieldName is the note-only `shared` field.
+func (tc *translateContext) isSharedField(fieldName string) bool {
+	return fieldName == "shared" && tc.entityType == EntityNote
+}
+
+// shareTokenPresence is the WHERE condition "the note is shared" (or, with
+// shared false, "is not shared").
+func (tc *translateContext) shareTokenPresence(shared bool) string {
+	if shared {
+		return tc.tableName + "." + shareTokenColumn + " IS NOT NULL"
+	}
+	return tc.tableName + "." + shareTokenColumn + " IS NULL"
 }
 
 // relationCountExpr returns the correlated COUNT(*) subquery for a countable
@@ -2556,10 +2589,10 @@ func (tc *translateContext) groupByFieldExprs(fieldName string) (string, string)
 // raw column must never be selected. 1 when the note is shared, 0 otherwise,
 // on both dialects; the presence test matches translateComparisonExpr's.
 func (tc *translateContext) sharedPresenceExpr(fieldName string) (string, bool) {
-	if fieldName != "shared" || tc.entityType != EntityNote {
+	if !tc.isSharedField(fieldName) {
 		return "", false
 	}
-	return "(CASE WHEN " + tc.qualifiedColumn("share_token") + " IS NOT NULL THEN 1 ELSE 0 END)", true
+	return tc.qualifiedColumn(shareTokenColumn), true
 }
 
 // dateBucketFieldExpr returns the bucket expression for a dotted field name
