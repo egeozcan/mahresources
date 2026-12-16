@@ -115,25 +115,27 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 			return errors.New("a group cannot be its own owner")
 		}
 
-		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
-				return err
-			}
-			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
-
-			if createTagsErr := tx.Model(&group).Association("Tags").Append(&tags); createTagsErr != nil {
-				return createTagsErr
-			}
-		}
-
+		// Related groups before tags: the association lock order is groups,
+		// notes, resources, tags (see ValidateAndLockAssociationIDs).
 		if len(groupQuery.Groups) > 0 {
-			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
+			if err := ValidateAndLockAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 			groups := BuildAssociationSlice(groupQuery.Groups, GroupFromID)
 
 			if createGroupsErr := tx.Model(&group).Association("RelatedGroups").Append(&groups); createGroupsErr != nil {
 				return createGroupsErr
+			}
+		}
+
+		if len(groupQuery.Tags) > 0 {
+			if err := ValidateAndLockAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+				return err
+			}
+			tags := BuildAssociationSlice(groupQuery.Tags, TagFromID)
+
+			if createTagsErr := tx.Model(&group).Association("Tags").Append(&tags); createTagsErr != nil {
+				return createTagsErr
 			}
 		}
 
@@ -394,14 +396,17 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 		}
 
-		if len(groupQuery.Tags) > 0 {
-			if err := ValidateAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
+		// Locked, groups before tags, so a concurrent delete cannot commit
+		// between the check and the association write that would recreate
+		// the row as a blank stub (#124).
+		if len(groupQuery.Groups) > 0 {
+			if err := ValidateAndLockAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
 				return err
 			}
 		}
 
-		if len(groupQuery.Groups) > 0 {
-			if err := ValidateAssociationIDs[models.Group](tx, groupQuery.Groups, "groups"); err != nil {
+		if len(groupQuery.Tags) > 0 {
+			if err := ValidateAndLockAssociationIDs[models.Tag](tx, groupQuery.Tags, "tags"); err != nil {
 				return err
 			}
 		}

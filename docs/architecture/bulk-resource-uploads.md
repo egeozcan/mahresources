@@ -171,7 +171,16 @@ on the rows it validated, so the deleter waits for the transaction to end. The
 clause is Postgres-only — SQLite serializes writers already and rejects the
 syntax, which also means **SQLite cannot exhibit this bug and cannot test it**:
 `TestDeleteRacingAValidatedGroupIsRefusedPG` is a Postgres test, and it
-resurrects a blank group the moment the lock clause is removed.
+resurrects a blank group the moment the lock clause is removed. Every other
+writer that validates ids and then appends or replaces them uses the same
+helper, in the same group, note, resource, tag order: `EditResource`,
+`CreateOrUpdateNote`, `CreateGroup`, `UpdateGroup` and `AddTagsToNote`,
+`AddGroupsToNote` and `AddResourcesToNote`, which now run in a transaction so
+the lock lasts until the append (#124,
+`TestAssociationWritersHoldValidatedRows_Postgres`). The plain
+`ValidateAssociationIDs` is left for checks no association write follows, such
+as the plugin command import's preflight; its import then goes through the
+upload path (`addResourceWithOptions`), which locks.
 
 **Phase 3 holds the writer lock from its `Begin()`** (see [SQLite transactions take the writer lock at
 BEGIN](sqlite-transactions.md)), so a read inside it can no longer be

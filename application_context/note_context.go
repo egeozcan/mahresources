@@ -172,7 +172,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Groups) > 0 {
-			if err := ValidateAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
+			if err := ValidateAndLockAssociationIDs[models.Group](tx, noteQuery.Groups, "groups"); err != nil {
 				return err
 			}
 			groups := BuildAssociationSlice(noteQuery.Groups, GroupFromID)
@@ -183,7 +183,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Resources) > 0 {
-			if err := ValidateAssociationIDs[models.Resource](tx, noteQuery.Resources, "resources"); err != nil {
+			if err := ValidateAndLockAssociationIDs[models.Resource](tx, noteQuery.Resources, "resources"); err != nil {
 				return err
 			}
 			resources := BuildAssociationSlice(noteQuery.Resources, ResourceFromID)
@@ -194,7 +194,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		}
 
 		if len(noteQuery.Tags) > 0 {
-			if err := ValidateAssociationIDs[models.Tag](tx, noteQuery.Tags, "tags"); err != nil {
+			if err := ValidateAndLockAssociationIDs[models.Tag](tx, noteQuery.Tags, "tags"); err != nil {
 				return err
 			}
 			tags := BuildAssociationSlice(noteQuery.Tags, TagFromID)
@@ -759,12 +759,16 @@ func (ctx *MahresourcesContext) AddTagsToNote(noteId uint, tagIds []uint) error 
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Tag](ctx.db, tagIds, "tags"); err != nil {
-		return err
-	}
+	// One transaction, so the validated tags stay locked until the append
+	// lands (#124); a nested call savepoints inside the caller's.
 	note := models.Note{ID: noteId}
 	tags := BuildAssociationSlice(tagIds, TagFromID)
-	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Model(&note).Association("Tags").Append(&tags))
+	return ctx.invalidateAfterTagAssociation(EntityTypeNote, ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAndLockAssociationIDs[models.Tag](tx, tagIds, "tags"); err != nil {
+			return err
+		}
+		return tx.Model(&note).Association("Tags").Append(&tags)
+	}))
 }
 
 // RemoveTagsFromNote removes tags from a note by ID.
@@ -782,12 +786,14 @@ func (ctx *MahresourcesContext) AddGroupsToNote(noteId uint, groupIds []uint) er
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Group](ctx.db, groupIds, "groups"); err != nil {
-		return err
-	}
 	note := models.Note{ID: noteId}
 	groups := BuildAssociationSlice(groupIds, GroupFromID)
-	return ctx.db.Model(&note).Association("Groups").Append(&groups)
+	return ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAndLockAssociationIDs[models.Group](tx, groupIds, "groups"); err != nil {
+			return err
+		}
+		return tx.Model(&note).Association("Groups").Append(&groups)
+	})
 }
 
 // RemoveGroupsFromNote removes groups from a note by ID.
@@ -805,12 +811,14 @@ func (ctx *MahresourcesContext) AddResourcesToNote(noteId uint, resourceIds []ui
 	if err := ctx.requireNoteInScope(noteId); err != nil {
 		return err
 	}
-	if err := ValidateAssociationIDs[models.Resource](ctx.db, resourceIds, "resources"); err != nil {
-		return err
-	}
 	note := models.Note{ID: noteId}
 	resources := BuildAssociationSlice(resourceIds, ResourceFromID)
-	return ctx.db.Model(&note).Association("Resources").Append(&resources)
+	return ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAndLockAssociationIDs[models.Resource](tx, resourceIds, "resources"); err != nil {
+			return err
+		}
+		return tx.Model(&note).Association("Resources").Append(&resources)
+	})
 }
 
 // RemoveResourcesFromNote removes resources from a note by ID.

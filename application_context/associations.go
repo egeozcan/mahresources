@@ -69,7 +69,10 @@ func trimStringBytes(value string, limit int) string {
 }
 
 // ValidateAssociationIDs checks that all given IDs exist in the database for the model type T.
-// This prevents phantom entity creation via GORM's many-to-many Association().Append/Replace.
+// It locks nothing, so it suits only a check that no association write follows in
+// the same transaction. A writer that goes on to Append or Replace the ids must use
+// ValidateAndLockAssociationIDs: GORM upserts the target, and on Postgres a delete
+// committing in between is recreated as a blank stub (#124).
 func ValidateAssociationIDs[T any](db *gorm.DB, ids []uint, entityName string) error {
 	if len(ids) == 0 {
 		return nil
