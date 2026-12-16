@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"mahresources/application_context"
@@ -113,16 +114,34 @@ func resolvePrincipal(appCtx *application_context.MahresourcesContext, r *http.R
 	return nil, "", ""
 }
 
+// refusedAccountLogInterval is how often the refusal of one invalid account is
+// logged: every request it makes is refused, and logging each would flood the
+// log.
+const refusedAccountLogInterval = 10 * time.Minute
+
+var (
+	// refusedAccountLogged maps an account id to when its refusal was last
+	// logged. It holds at most one entry per stored account.
+	refusedAccountLogged   sync.Map
+	refusedAccountLogClock = time.Now
+)
+
 // acceptAccountRole refuses an account whose stored role is not a known one.
 // No write path stores such a role; a restore or a direct SQL edit can, and the
 // account is then treated as unauthenticated rather than as a reader of
-// whatever a role-less principal happens to reach.
+// whatever a role-less principal happens to reach. The refusal is logged at
+// most once per account per refusedAccountLogInterval.
 func acceptAccountRole(user *models.User) bool {
 	if auth.ValidAccountRole(user) {
 		return true
 	}
 	if user != nil {
-		log.Printf("auth: refusing account %d (%q): stored role %q or a zero scope group is not a valid account", user.ID, user.Username, user.Role)
+		now := refusedAccountLogClock()
+		last, seen := refusedAccountLogged.Load(user.ID)
+		if !seen || now.Sub(last.(time.Time)) >= refusedAccountLogInterval {
+			refusedAccountLogged.Store(user.ID, now)
+			log.Printf("auth: refusing account %d (%q): stored role %q or a zero scope group is not a valid account", user.ID, user.Username, user.Role)
+		}
 	}
 	return false
 }
