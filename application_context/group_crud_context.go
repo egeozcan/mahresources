@@ -273,12 +273,22 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			return tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error
 		}
 		// A group-limited principal can neither see nor move its scope root's
-		// placement: the root's owner is outside the subtree, GetGroup presents
-		// it as null, and a partial update therefore carries no OwnerId. Its
-		// stored owner is kept whatever the request says, and not echoed.
+		// placement: GetGroup presents the root as ownerless, so a partial
+		// update carries no OwnerId. The scope root's stored owner is kept
+		// whatever the request says, and not echoed, decided by the root's id
+		// alone: branching on the stored owner would answer differently for a
+		// root with a hidden parent and a truly ownerless one. Any other group
+		// whose stored owner lies outside the subtree (the snapshot predates a
+		// re-parent) is kept too.
 		ownerHidden := func() bool {
 			sf := scopeFromContext(tx.Statement.Context)
-			return sf != nil && current.OwnerId != nil && !sf.containsGroup(*current.OwnerId)
+			if sf == nil {
+				return false
+			}
+			if scopeRoot, forced, _ := ctx.principalForcedScope(); forced && groupQuery.ID == scopeRoot {
+				return true
+			}
+			return current.OwnerId != nil && !sf.containsGroup(*current.OwnerId)
 		}
 		sameOwner := func() bool {
 			return ownerHidden() ||

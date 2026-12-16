@@ -3,13 +3,17 @@ package application_context
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"mahresources/auth"
 	"mahresources/jobs"
 	"mahresources/models"
+
+	"gorm.io/gorm"
 )
 
 // This file drives the queue-backed Kind whose work is a domain operation rather than
@@ -600,5 +604,42 @@ func TestAQueuedOwnersRunFailsWhenTheOwnerIsDisabledBeforeItStarts(t *testing.T)
 	}
 	if !strings.Contains(row.ComputeError, "disabled") {
 		t.Fatalf("the recorded error %q does not say the owner is disabled", row.ComputeError)
+	}
+}
+
+// TestTheOwnerBindingBindsTheAccountItAccepted injects a disable between the
+// owner check's read of the account and anything after it. The binding must
+// either refuse the owner or bind the account it read: a second read that saw
+// the disable bound a deny-all principal without an error, and the run then
+// replaced the plan with one that had no candidates.
+func TestTheOwnerBindingBindsTheAccountItAccepted(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	reviewer, mine, _ := scopedReviewerForTest(t, ctx, "disabled-mid-binding")
+
+	var once sync.Once
+	if err := ctx.db.Callback().Query().After("gorm:query").Register("test:disable-after-account-read", func(db *gorm.DB) {
+		if db.Statement.Table != "users" {
+			return
+		}
+		once.Do(func() {
+			if err := db.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, reviewer.ID).Error; err != nil {
+				t.Errorf("disable the owner: %v", err)
+			}
+		})
+	}); err != nil {
+		t.Fatalf("register the interleave: %v", err)
+	}
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove("test:disable-after-account-read") })
+
+	bound, err := ctx.boundToReductionOwner(&reviewer.ID, true)
+	if err != nil {
+		if !errors.Is(err, ErrReductionOwnerUnavailable) {
+			t.Fatalf("binding failed with %v, want ErrReductionOwnerUnavailable or the owner's binding", err)
+		}
+		return
+	}
+	p := bound.principal
+	if p == nil || p.UserID != reviewer.ID || !p.IsScoped() || *p.ScopeGroupID != mine {
+		t.Fatalf("binding answered no error with principal %+v, want the owner's scoped account (scope %d)", p, mine)
 	}
 }

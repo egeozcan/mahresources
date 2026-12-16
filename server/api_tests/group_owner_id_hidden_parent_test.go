@@ -254,6 +254,7 @@ func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
 		"picker resolve":          "/v1/entity-picker/resolve?entity=group&id=" + q(mine.ID) + "&id=" + q(kid1.ID),
 		"/v1/groups sort":         "/v1/groups?SortBy=owner_id",
 		"/v1/groups sort desc":    "/v1/groups?SortBy=owner_id%20desc",
+		"/v1/groups sort tab":     "/v1/groups?SortBy=owner_id%09desc",
 	}
 	for who, bearer := range principals {
 		for name, path := range paths {
@@ -272,7 +273,28 @@ func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
 
 		// The scope root sorts as ownerless: first or last, never between the
 		// visible owners it would fall among by its hidden parent's id.
-		for _, dir := range []string{"", "%20desc"} {
+		// /group/tree.json carries the rows as a JSON string inside the JSON
+		// response, where the leak pattern above cannot see an escaped key:
+		// decode both layers and check the rows themselves.
+		var treePage struct {
+			TreeRowsJSON string `json:"treeRowsJSON"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(get(bearer, paths["/group/tree.json"])), &treePage), who)
+		var treeRows []query_models.GroupTreeRow
+		require.NoError(t, json.Unmarshal([]byte(treePage.TreeRowsJSON), &treeRows), "%s tree rows: %q", who, treePage.TreeRowsJSON)
+		treeOwners := map[uint]*uint{}
+		for _, r := range treeRows {
+			treeOwners[r.ID] = r.OwnerID
+		}
+		rootOwner, ok := treeOwners[mine.ID]
+		require.True(t, ok, "%s: the scope root is missing from the tree rows", who)
+		assert.Nil(t, rootOwner, "%s: the scope root's tree row carries an owner", who)
+		kidOwner, ok := treeOwners[kid1.ID]
+		require.True(t, ok, "%s: a child is missing from the tree rows", who)
+		require.NotNil(t, kidOwner, "%s: a child's tree row lost its visible owner", who)
+		assert.Equal(t, mine.ID, *kidOwner, who)
+
+		for _, dir := range []string{"", "%20desc", "%09desc"} {
 			var rows []struct {
 				ID uint
 			}
@@ -313,6 +335,48 @@ func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
 	assert.Equal(t, "NMine again", stored.Name)
 	require.NotNil(t, stored.OwnerId)
 	assert.Equal(t, parent.ID, *stored.OwnerId)
+
+	// A scope root with a hidden parent and a truly ownerless one answer an
+	// owner change identically, so the response says nothing about which one
+	// the caller's root is, and neither moves.
+	lone, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NLone"})
+	require.NoError(t, err)
+	loneKid, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "NLoneKid", OwnerId: lone.ID})
+	require.NoError(t, err)
+	loneUser, err := ctx.CreateUser(&application_context.UserInput{
+		Username: "lone-user", Password: "password1", Role: models.RoleUser, ScopeGroupId: &lone.ID,
+	})
+	require.NoError(t, err)
+	loneRaw, _, err := ctx.CreateApiToken(loneUser.ID, "t", nil)
+	require.NoError(t, err)
+	edit := func(bearer string, id uint, owner string) int {
+		form := url.Values{"ID": {q(id)}, "Name": {"renamed root"}}
+		if owner != "" {
+			form["OwnerId"] = []string{owner}
+		}
+		rr := doReq(tc, http.MethodPost, "/v1/group",
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Authorization": bearer},
+			nil, strings.NewReader(form.Encode()))
+		return rr.Code
+	}
+	for _, c := range []struct{ label, hidden, ownerless string }{
+		{"none", "", ""},
+		{"zero", "0", "0"},
+		{"own child", q(kid1.ID), q(loneKid.ID)},
+		{"itself", q(mine.ID), q(lone.ID)},
+		{"missing group", "99999999", "99999999"},
+		{"outside group", q(parent.ID), q(parent.ID)},
+	} {
+		hiddenCode := edit(user, mine.ID, c.hidden)
+		ownerlessCode := edit("Bearer "+loneRaw, lone.ID, c.ownerless)
+		assert.Equal(t, hiddenCode, ownerlessCode, "OwnerId %s: a root with a hidden parent answers %d, an ownerless root %d", c.label, hiddenCode, ownerlessCode)
+	}
+	require.NoError(t, tc.DB.First(&stored, mine.ID).Error)
+	require.NotNil(t, stored.OwnerId)
+	assert.Equal(t, parent.ID, *stored.OwnerId, "the root with a hidden parent moved")
+	var loneRow models.Group
+	require.NoError(t, tc.DB.First(&loneRow, lone.ID).Error)
+	assert.Nil(t, loneRow.OwnerId, "the ownerless root moved")
 
 	// A visible child keeps its owner.
 	var kidRow models.Group

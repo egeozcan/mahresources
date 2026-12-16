@@ -796,15 +796,14 @@ func (ctx *MahresourcesContext) boundToReductionOwner(owner *uint, checkOwner bo
 	if !checkOwner || owner == nil || *owner == 0 {
 		return ctx, nil
 	}
-	var user models.User
-	if err := ctx.db.Where("id = ?", *owner).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrReductionOwnerUnavailable
+	// One read both decides whether the owner may run and supplies the
+	// principal bound: a second read could see a disable the first missed and
+	// bind a deny-all principal without an error, so the run would go on and
+	// replace the plan with an empty one.
+	return ctx.dispatchBindingAccount(*owner, func(user *models.User) error {
+		if user == nil || user.Disabled {
+			return ErrReductionOwnerUnavailable
 		}
-		return nil, err
-	}
-	if user.Disabled {
-		return nil, ErrReductionOwnerUnavailable
-	}
-	return ctx.dispatchBinding(user.ID)
+		return nil
+	})
 }

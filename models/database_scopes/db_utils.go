@@ -586,8 +586,10 @@ func applySortColumns(db *gorm.DB, sortBy []string, tablePrefix, defaultSort str
 			}
 			db = db.Order(sort)
 		} else if tablePrefix != "" {
-			// Regular column: add table prefix
-			parts := strings.SplitN(sort, " ", 2)
+			// Regular column: add table prefix. SortColumnMatcher accepts any
+			// whitespace before the direction, so split on any whitespace: a
+			// tab must not hide the column from rewrite.
+			parts := strings.Fields(sort)
 			prefixedSort := tablePrefix + parts[0]
 			if rewrite != nil {
 				if expr, ok := rewrite(parts[0]); ok {
