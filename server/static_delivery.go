@@ -5,6 +5,7 @@ import (
 	"io"
 	"mahresources/storedfile"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -371,4 +372,27 @@ func (w *storedFileSafetyWriter) ReadFrom(src io.Reader) (int64, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return readFrom(w.ResponseWriter, src)
+}
+
+// publicAssetFileServer serves the static asset tree under root (both servers
+// mount it at /public/). Every file is world-readable, but a directory answers
+// 404: http.FileServer would otherwise list it, or redirect a slashless
+// directory URL to the listing, and let anyone enumerate the asset tree.
+func publicAssetFileServer(root string) http.Handler {
+	return http.FileServer(noDirectoryFS{http.Dir(root)})
+}
+
+type noDirectoryFS struct{ fs http.FileSystem }
+
+func (n noDirectoryFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		f.Close()
+		return nil, os.ErrNotExist
+	}
+	return f, nil
 }

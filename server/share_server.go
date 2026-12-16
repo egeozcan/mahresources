@@ -296,7 +296,7 @@ func (s *ShareServer) registerShareRoutes(router *mux.Router) {
 	s.registerNoteAppRoutes(router)
 
 	// Static assets
-	router.PathPrefix("/public/").Handler(compressStatic(cacheHashedBuildAssets(http.StripPrefix("/public/", mimeTypeHandler(http.FileServer(http.Dir("public")))))))
+	router.PathPrefix("/public/").Handler(compressStatic(cacheHashedBuildAssets(http.StripPrefix("/public/", mimeTypeHandler(publicAssetFileServer("public"))))))
 }
 
 // handleSharedNote serves a shared note by its token
