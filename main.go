@@ -596,7 +596,7 @@ func main() {
 		db.Exec("PRAGMA foreign_keys = OFF")
 	}
 
-	if err := migrateModels(db); err != nil {
+	if err := migrateModelsPreservingSequences(db); err != nil {
 		fail("failed to migrate: %v", err)
 		return
 	}
@@ -638,7 +638,7 @@ func main() {
 	// subsequent start preflights against, and keeping the two together is what
 	// makes "the tables exist" and "the epoch is recorded" one fact rather than
 	// two that can drift.
-	if err := migrateJobCore(db, context.Config.DbDsn); err != nil {
+	if err := models.PreserveSQLiteSequences(db, func() error { return migrateJobCore(db, context.Config.DbDsn) }); err != nil {
 		fail("failed to migrate the job core: %v", err)
 		return
 	}
@@ -1276,6 +1276,20 @@ func migrateModels(db *gorm.DB) error {
 		&models.NoteAppCheck{},
 		&models.AppEntry{}, // FK to NoteAppGrant and Note
 	)
+}
+
+// migrateModelsPreservingSequences is the startup's model migration:
+// migrateModels, then the users scope constraint AutoMigrate never converges
+// (models.EnsureUserScopeGroupConstraint), all inside
+// models.PreserveSQLiteSequences so a table either step rebuilds on SQLite keeps
+// its AUTOINCREMENT high-water mark and never reissues a deleted row's id.
+func migrateModelsPreservingSequences(db *gorm.DB) error {
+	return models.PreserveSQLiteSequences(db, func() error {
+		if err := migrateModels(db); err != nil {
+			return err
+		}
+		return models.EnsureUserScopeGroupConstraint(db)
+	})
 }
 
 // migrateJobCore creates the durable job tables and seeds the writer epoch.
