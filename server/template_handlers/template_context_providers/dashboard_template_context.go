@@ -9,6 +9,7 @@ import (
 	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/models/query_models"
+	"mahresources/server/http_utils"
 )
 
 const dashboardItemsPerSection = 6
@@ -80,6 +81,14 @@ func DashboardContextProvider(context DashboardPageContext) func(request *http.R
 		}()
 
 		wg.Wait()
+
+		// A subtree that could not be read fails the page: the sections would
+		// otherwise look empty, as if the principal could see nothing.
+		for _, err := range []error{resErr, notesErr, groupsErr, tagsErr, actErr} {
+			if http_utils.IsScopeUnavailable(err) {
+				return addErrContext(err, baseContext)
+			}
+		}
 
 		// Surface error to template only if all queries failed
 		if resErr != nil && notesErr != nil && groupsErr != nil && tagsErr != nil && actErr != nil {

@@ -134,7 +134,14 @@ func TestUnreadableSubtreeFailsScopedReads(t *testing.T) {
 		t.Fatalf("create note: %v", err)
 	}
 	defer func(old int) { maxSubtreeGroupIDs = old }(maxSubtreeGroupIDs)
+
+	// Bound while the subtree was readable, then its live lookup fails: the
+	// group detail read fails rather than show the group without its edges.
+	bound := ctx.WithPrincipal(scopedGuest(root.ID))
 	maxSubtreeGroupIDs = 2
+	if g, err := bound.GetGroup(root.ID); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("GetGroup after a failed live lookup = %v, %v; want errSubtreeTooLarge", g, err)
+	}
 
 	scoped := ctx.WithPrincipal(scopedGuest(root.ID))
 	if notes, err := scoped.GetNotes(0, 10, &query_models.NoteQuery{}); !errors.Is(err, errSubtreeTooLarge) {

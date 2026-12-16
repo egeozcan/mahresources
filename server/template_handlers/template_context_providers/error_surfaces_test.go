@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/flosch/pongo2/v8"
 )
 
 func TestRecoveryLinksRejectBackslashTargets(t *testing.T) {
@@ -52,5 +54,22 @@ func TestPartialContextProviderAllowList(t *testing.T) {
 	}
 	if _, ok := ctx["partial"].(string); ok {
 		t.Errorf("partial overwritten")
+	}
+}
+
+type scopeUnavailableForTest struct{ cause string }
+
+func (e scopeUnavailableForTest) Error() string          { return e.cause }
+func (e scopeUnavailableForTest) ScopeUnavailable() bool { return true }
+
+// A subtree lookup failure on a template route is a generic 500 whatever its
+// cause says: not a 400 "invalid sort column" for a cause that contains "does
+// not exist", and not the cause itself.
+func TestAddErrContextScopeUnavailableIsAGeneric500(t *testing.T) {
+	for _, cause := range []string{"relation \"x\" does not exist", "record not found", "disk I/O error"} {
+		ctx := addErrContext(scopeUnavailableForTest{cause: cause}, pongo2.Context{"url": "/group?id=1"})
+		if ctx["_statusCode"] != 500 || ctx["errorMessage"] == cause || strings.Contains(ctx["errorMessage"].(string), cause) {
+			t.Errorf("cause %q: status %v, message %q; want 500 and the generic message", cause, ctx["_statusCode"], ctx["errorMessage"])
+		}
 	}
 }

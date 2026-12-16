@@ -96,7 +96,9 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 // a hash semi-join that rebuilds the visible-resource hash for every candidate
 // tag (seconds for ten tags over a broad subtree). The scalar form leaves both
 // planners to start at the junction's tag_id index and look up only that tag's
-// rows, with the subtree read once.
+// rows. Postgres still builds the subtree's hash once per candidate tag; past
+// work_mem (a subtree of hundreds of thousands of groups) that hash spills and
+// the sort takes seconds. Such a subtree could not be read at all before #112.
 func tagUsageVisible(vis Visibility, entity string) string {
 	if entity == "group" {
 		// The unary plus keeps SQLite from using group_id's index for the IN,

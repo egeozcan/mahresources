@@ -503,8 +503,12 @@ func (ctx *MahresourcesContext) GetGroup(id uint) (*models.Group, error) {
 	// group_relations is not an owner-scoped table, so a group-limited principal
 	// viewing an in-scope group could otherwise read its relations to (and the
 	// IDs of) out-of-subtree groups. Confine each preloaded relation's far
-	// endpoint to the subtree; fail-closed when the subtree is unresolvable.
-	ids, scoped, deny := ctx.subtreeScopeIDs()
+	// endpoint to the subtree. A subtree that could not be read is an error, not
+	// a group shown without its edges; a principal that sees nothing gets none.
+	ids, scoped, deny, scopeErr := ctx.subtreeScopeIDsChecked()
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	relCond := func(farCol string) func(*gorm.DB) *gorm.DB {
 		return func(tx *gorm.DB) *gorm.DB {
 			switch {

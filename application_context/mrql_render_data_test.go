@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	"gorm.io/driver/sqlite"
@@ -230,4 +231,43 @@ func runMRQLRenderScopesStopAtTheScopeRoot(t *testing.T, ctx *MahresourcesContex
 func TestMRQLRenderScopesStopAtTheScopeRoot(t *testing.T) {
 	ctx, _ := setupMRQLRenderDataTest(t)
 	runMRQLRenderScopesStopAtTheScopeRoot(t, ctx)
+}
+
+// A batch of ids deep in one long chain shares the chain's walk: rendering the
+// deepest 500 of a 20,000-group chain reads the chain once, not once per id.
+// Carrying each id through its own walk read 500 x 20,000 rows and missed the
+// deadline (R12-1).
+func TestScopedMRQLScopesShareADeepChain(t *testing.T) {
+	ctx, db := setupMRQLRenderDataTest(t)
+	const depth, batch = 20000, 500
+	root := &models.Group{Name: "chain-root"}
+	if err := db.Create(root).Error; err != nil {
+		t.Fatal(err)
+	}
+	base := root.ID + 1
+	chain := make([]models.Group, depth)
+	for i := range chain {
+		owner := base + uint(i) - 1
+		chain[i] = models.Group{ID: base + uint(i), Name: fmt.Sprintf("chain-%d", i), OwnerId: &owner}
+	}
+	if err := db.CreateInBatches(chain, 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]uint, batch)
+	for i := range ids {
+		ids[i] = base + uint(depth-batch+i)
+	}
+	scoped := ctx.WithPrincipal(&auth.Principal{Role: models.RoleGuest, ScopeGroupID: &root.ID})
+	reqCtx, cancel := context.WithTimeout(WithMRQLRenderDataCache(context.Background()), 3*time.Second)
+	defer cancel()
+	data, err := scoped.LoadMRQLRenderData(reqCtx, nil, nil, nil, ids)
+	if err != nil {
+		t.Fatalf("deep batch: %v", err)
+	}
+	for _, id := range ids {
+		s := data.Scopes[id]
+		if s.RootGroupID != root.ID || s.ParentGroupID != id-1 || s.ParentGroupName != fmt.Sprintf("chain-%d", int(id-1-base)) {
+			t.Fatalf("id %d: %+v; want root %d, parent %d", id, s, root.ID, id-1)
+		}
+	}
 }
