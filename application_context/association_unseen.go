@@ -26,6 +26,7 @@ var (
 	noteResourcesLink  = joinLink{"resource_notes", "note_id", "resource_id", "resources", &models.Resource{}, resourceEntities}
 	resourceGroupsLink = joinLink{"groups_related_resources", "resource_id", "group_id", "groups", &models.Group{}, groupEntities}
 	resourceNotesLink  = joinLink{"resource_notes", "resource_id", "note_id", "notes", &models.Note{}, noteEntities}
+	groupRelatedLink   = joinLink{"group_related_groups", "group_id", "related_group_id", "groups", &models.Group{}, groupEntities}
 )
 
 // linkChunk bounds the link IDs one statement binds.

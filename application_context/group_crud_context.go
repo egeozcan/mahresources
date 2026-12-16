@@ -382,8 +382,15 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			return err
 		}
 
-		if err := tx.Model(group).Association("RelatedGroups").Replace(groups); err != nil {
+		// The list comes from the caller's scoped view, so related groups it
+		// cannot see keep their links (see clearLinks).
+		if err := ctx.clearLinks(tx, group, "RelatedGroups", groupRelatedLink, group.ID); err != nil {
 			return err
+		}
+		if len(groups) > 0 {
+			if err := tx.Model(group).Association("RelatedGroups").Append(groups); err != nil {
+				return err
+			}
 		}
 
 		return nil
