@@ -646,7 +646,14 @@ Categories, Resource Categories, and Note Types can define a `sectionConfig` JSO
 
 When a category has a `sectionConfig` set, its entities show or hide the corresponding built-in sections. Any section not mentioned in the config defaults to visible. An empty config (or no config) shows all sections.
 
-A save is refused with HTTP 400 when the value is not valid JSON, is not a JSON object (or `null`), or contains a `__proto__` key at any depth. Restoring a revision with such a value is refused too, and group import clears the field with a warning.
+A value is valid when it is empty, JSON `null`, or a JSON object with no `__proto__` key at any depth. Anything else (text that is not JSON, an array, a string, a number, or an object containing `__proto__`) is refused. What the caller sees depends on the surface:
+
+- **JSON API:** the create or update request returns HTTP 400 with an error that names the section config, and nothing is saved.
+- **Browser forms:** the Category, Resource Category, and Note Type forms redirect back to the form with the error in the `error` query parameter instead of returning 400.
+- **Revision restore:** a restore that would write an invalid `SectionConfig` is refused and records nothing. A single-slot restore of another slot leaves `SectionConfig` as it is and is not checked against it.
+- **Group import:** an archive definition whose `section_config` is not a JSON object (an array, a string, a number) fails to decode, which fails the import. A decoded object that the validator refuses, such as one containing `__proto__`, is cleared with a warning and the rest of the definition is imported.
+
+An update that omits `sectionConfig`, or sends it empty, keeps the stored value and does not validate it. A row saved before this validation existed can therefore keep an invalid value until someone sends a new one, and edits to its other fields still succeed.
 
 The same controls apply to matching sections on list cards:
 

@@ -25,4 +25,30 @@ describe('templateBundle.setSectionConfig', () => {
     expect(config.ownEntities).toEqual({ state: 'x' });
     expect(config.l).toEqual([{}]);
   });
+
+  function applyTo(config: Record<string, unknown>, json: string) {
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    vi.stubGlobal('window', { Alpine: { $data: () => ({ config }) } });
+    templateBundle({ carrier: 'category' }).setSectionConfig(json);
+  }
+
+  it('keeps a section object when the bundle carries null for it', () => {
+    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true } };
+    applyTo(config, '{"ownEntities":null}');
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
+  });
+
+  it('keeps nested defaults when the bundle carries a partial section', () => {
+    const config: Record<string, unknown> = { ownEntities: { state: 'default', ownNotes: true } };
+    applyTo(config, '{"ownEntities":{"state":"open"}}');
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true });
+  });
+
+  it('keeps ordinary constructor/prototype keys and leaves absent keys alone', () => {
+    const config: Record<string, unknown> = { tags: true, timestamps: false };
+    applyTo(config, '{"future":{"prototype":"compact","constructor":1}}');
+    expect(config.future).toEqual({ prototype: 'compact', constructor: 1 });
+    expect(config.tags).toBe(true);
+    expect(config.timestamps).toBe(false);
+  });
 });

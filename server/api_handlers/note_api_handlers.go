@@ -379,9 +379,6 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					if _, sent := raw["MetaSchema"]; !sent {
 						editor.MetaSchema = existing.MetaSchema
 					}
-					if _, sent := raw["SectionConfig"]; !sent {
-						editor.SectionConfig = string(existing.SectionConfig)
-					}
 				}
 			}
 		} else {
@@ -500,9 +497,6 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					}
 					if editor.MetaSchema == "" && !formHasField(request, "MetaSchema") {
 						editor.MetaSchema = existing.MetaSchema
-					}
-					if editor.SectionConfig == "" && !formHasField(request, "SectionConfig") {
-						editor.SectionConfig = string(existing.SectionConfig)
 					}
 				}
 			}

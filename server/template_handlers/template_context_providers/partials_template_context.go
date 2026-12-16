@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"unicode"
 
 	"github.com/flosch/pongo2/v8"
@@ -22,14 +21,14 @@ var partialContextKeys = []string{
 
 // The template places these keys inside JS strings in Alpine expressions
 // (issue #163), where HTML autoescape does not protect them. The template
-// escapes them for that context (|escapejs), so any value is already safe
-// there. The checks below are defence in depth. entity, usage, min and max are
-// identifiers and integers. id and elName are accepted as long as they are not
-// empty and carry no character that is significant to the JS or HTML contexts
-// they land in (quotes, backslash, angle brackets, ampersand, control
-// characters, and for id also whitespace, which an HTML id cannot contain).
-// Colons, dots, brackets and non-ASCII letters are real ids and field names
-// and are kept.
+// escapes them for that context (|escapejs) and for HTML attributes
+// (autoescape), so any value is already safe where it lands. The checks below
+// are defence in depth, limited to what the values must be as data: entity,
+// usage, min and max are identifiers and integers; id is an HTML id, which is
+// non-empty and holds no ASCII whitespace; elName is a form field name, which
+// is non-empty. Neither may hold a control character. Quotes, backslashes,
+// ampersands, colons, brackets and non-ASCII letters are real ids and field
+// names ("R&D", "tags[0].name") and are kept as data.
 var (
 	partialIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 	partialKeyFormats = map[string]func(string) bool{
@@ -49,10 +48,10 @@ func isPartialToken(s string, allowSpace bool) bool {
 		return false
 	}
 	for _, r := range s {
-		switch {
-		case strings.ContainsRune("'\"`\\<>&", r), unicode.IsControl(r):
+		if unicode.IsControl(r) {
 			return false
-		case unicode.IsSpace(r) && !(allowSpace && r == ' '):
+		}
+		if !allowSpace && (r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r') {
 			return false
 		}
 	}

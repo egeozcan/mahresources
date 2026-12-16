@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -28,7 +28,9 @@ describe('sectionConfigForm', () => {
     expect(config.ownEntities.polluted).toBeUndefined();
     expect(config.ownEntities.state).toBe('collapsed');
     expect(config.ownEntities.ownNotes).toBe(true);
-    expect(Object.hasOwn(config, 'constructor')).toBe(false);
+    // "constructor" is ordinary data once __proto__ is dropped, so it is kept.
+    expect(config.constructor).toEqual({ prototype: { polluted: 'yes' } });
+    expect(Object.getPrototypeOf(config)).toBe(Object.prototype);
   });
 
   it('keeps an unknown key so a save does not drop it', () => {
@@ -46,17 +48,16 @@ describe('sectionConfigForm', () => {
 });
 
 describe('sectionConfigForm: deep unsafe keys and non-object sections', () => {
-  it('removes __proto__/constructor/prototype at every depth, including in arrays', () => {
+  it('removes __proto__ at every depth, keeping constructor/prototype as data, including in arrays', () => {
     const { config } = sectionConfigForm(
       '{"future":{"a":{"__proto__":{"x":1},"keep":2},"list":[{"__proto__":{"y":1},"ok":true}]},"ownEntities":{"state":"open","deep":{"prototype":{"z":1},"k":1}}}',
       'group',
     );
     const json = JSON.stringify(config);
     expect(json).not.toContain('__proto__');
-    expect(json).not.toContain('"prototype"');
     expect(config.future.a).toEqual({ keep: 2 });
     expect(config.future.list).toEqual([{ ok: true }]);
-    expect(config.ownEntities.deep).toEqual({ k: 1 });
+    expect(config.ownEntities.deep).toEqual({ prototype: { z: 1 }, k: 1 });
     expect(config.ownEntities.state).toBe('open');
   });
 
@@ -70,10 +71,59 @@ describe('sectionConfigForm: deep unsafe keys and non-object sections', () => {
   });
 });
 
+describe('sectionConfigForm: round trip keeps accepted data', () => {
+  afterEach(() => {
+    delete (Object.prototype as Record<string, unknown>).polluted;
+  });
+
+  it('preserves ordinary constructor and prototype keys through a save', () => {
+    const { config } = sectionConfigForm(
+      '{"future":{"prototype":"compact","constructor":1},"tags":false}',
+      'group',
+    );
+    const saved = JSON.parse(JSON.stringify(config));
+    expect(saved.future.prototype).toBe('compact');
+    expect(saved.future.constructor).toBe(1);
+    expect(saved.tags).toBe(false);
+  });
+
+  it('stays safe for a __proto__ payload at every depth', () => {
+    sectionConfigForm(
+      '{"__proto__":{"polluted":1},"future":{"__proto__":{"polluted":2},"a":[{"__proto__":{"polluted":3}}]},"ownEntities":{"__proto__":{"polluted":4}}}',
+      'group',
+    );
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
 describe('stripUnsafeKeys', () => {
   it('leaves primitives and clean structures alone', () => {
     expect(stripUnsafeKeys(null)).toBeNull();
     expect(stripUnsafeKeys(3)).toBe(3);
     expect(stripUnsafeKeys({ a: [1, { b: 2 }] })).toEqual({ a: [1, { b: 2 }] });
+  });
+});
+
+describe('mergeSectionConfig', () => {
+  it('keeps a section object when the incoming value is null or not an object', () => {
+    const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true }, tags: true };
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":null,"tags":false}'));
+    expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
+    expect(config.tags).toBe(false);
+  });
+
+  it('merges a partial section over the current one', () => {
+    const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true } };
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'));
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true });
+  });
+
+  it('does not treat an inherited property as a section', () => {
+    const config: Record<string, any> = {};
+    mergeSectionConfig(config, JSON.parse('{"constructor":{"a":1},"toString":2}'));
+    expect(Object.hasOwn(config, 'constructor')).toBe(true);
+    expect(config.constructor).toEqual({ a: 1 });
+    expect(config.toString).toBe(2);
+    expect(({} as any).a).toBeUndefined();
   });
 });

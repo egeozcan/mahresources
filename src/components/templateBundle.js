@@ -11,7 +11,7 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
-import { stripUnsafeKeys } from './sectionConfigForm.js';
+import { mergeSectionConfig } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
@@ -346,11 +346,11 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       } catch {
         return;
       }
-      if (!parsed || typeof parsed !== 'object') return;
       const data = window.Alpine.$data(el);
       if (data && data.config) {
-        // Merge so any keys absent from the source keep their defaults.
-        Object.assign(data.config, stripUnsafeKeys(parsed));
+        // Same shape-aware merge as the form load: keys absent from the source
+        // keep their current value and a section stays an object.
+        mergeSectionConfig(data.config, parsed);
       }
     },
 
@@ -755,7 +755,6 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         this.announceRevision('The revision\'s section layout could not be read, so it was left as it is.', 'warn');
         return;
       }
-      if (!parsed || typeof parsed !== 'object') return;
       const data = window.Alpine.$data(el);
       if (data) data.config = parsed;
     },

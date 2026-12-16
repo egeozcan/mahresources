@@ -142,6 +142,11 @@ func validateCarrierFields(carrierType string, snap models.TemplateSnapshot) err
 	return nil
 }
 
+func mustString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
 func carrierName(carrier any) string {
 	return reflect.ValueOf(carrier).Elem().FieldByName("Name").String()
 }
@@ -408,7 +413,18 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 			models.ApplyTemplateSlot(carrier, slotDef, target, includeCSS)
 		}
 		after := models.NewTemplateSnapshot(carrierType, carrier)
-		if err := validateCarrierTemplates(carrierType, after); err != nil {
+		// A restore that leaves SectionConfig as it was (a one-slot restore of
+		// another slot) must not fail on a legacy value the validator now
+		// refuses; only a restore that changes it is held to the validator.
+		toValidate := after
+		if beforeSC, _ := before["SectionConfig"].(string); beforeSC == mustString(after["SectionConfig"]) {
+			toValidate = models.TemplateSnapshot{}
+			for k, v := range after {
+				toValidate[k] = v
+			}
+			delete(toValidate, "SectionConfig")
+		}
+		if err := validateCarrierTemplates(carrierType, toValidate); err != nil {
 			return fmt.Errorf("cannot restore revision #%d: %w", number, err)
 		}
 		if err := tx.Save(carrier).Error; err != nil {

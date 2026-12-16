@@ -54,13 +54,28 @@ local function json_value(val)
     return "null"
 end
 
---- A numeric shortcode attribute as a number, or the default when it is not
---- one. The result goes into Alpine expressions as JavaScript source, so the
+--- A numeric shortcode attribute as a finite number, or the default when it is
+--- not one. The result goes into Alpine expressions as JavaScript source, so the
 --- attribute text itself never may: html_escape cannot help where no quote has
---- to be broken out of (issue #169).
+--- to be broken out of (issue #169). Only a plain decimal is a number here:
+--- optional sign, digits with an optional fraction, optional exponent
+--- ("1e-2", "2.5E3", ".5"). Hex, "inf", "nan" and anything else take the
+--- default. The mantissa is normalised to carry a '.', because GopherLua's
+--- tonumber rejects "1e-2" but accepts "1.0e-2".
 local function num_attr(str, default)
-    local n = tonumber(str)
+    if type(str) ~= "string" then return default end
+    local s = str:match("^%s*(.-)%s*$")
+    local sign, rest = s:match("^([+-]?)(.+)$")
+    if not rest then return default end
+    local mant, exp = rest:match("^([%d%.]+)[eE]([+-]?%d+)$")
+    if not mant then mant = rest:match("^([%d%.]+)$") end
+    if not mant then return default end
+    if not (mant:match("^%d+%.?%d*$") or mant:match("^%.%d+$")) then return default end
+    if not mant:find(".", 1, true) then mant = mant .. ".0"
+    elseif mant:sub(-1) == "." then mant = mant .. "0" end
+    local n = tonumber(exp and (mant .. "e" .. exp) or mant)
     if n == nil or n ~= n or n == math.huge or n == -math.huge then return default end
+    if sign == "-" then n = -n end
     return n
 end
 

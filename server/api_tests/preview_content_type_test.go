@@ -58,27 +58,74 @@ func TestPreviewServesOnlyRasterImageRows(t *testing.T) {
 	}
 }
 
-// A pre-fix ETag may name a cached HTML/SVG body; it must not earn a 304.
+func previewGet(tc *TestContext, url, ifNoneMatch string) *httptest.ResponseRecorder {
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	if ifNoneMatch != "" {
+		req.Header.Set("If-None-Match", ifNoneMatch)
+	}
+	rr := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr, req)
+	return rr
+}
+
+// A pre-fix ETag may name a cached HTML/SVG body; it must not earn a 304. For
+// a row that may not be served the answer is the placeholder redirect with no
+// ETag; for a raster row the current ETag still earns its 304 while the
+// pre-fix format does not.
 func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 	tc := SetupTestEnv(t)
-	res := &models.Resource{Name: "pvetag", Hash: "pvetaghash", ContentType: "application/x-foo"}
-	if err := tc.DB.Create(res).Error; err != nil {
-		t.Fatal(err)
-	}
-	row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "text/html", Data: []byte("<script>1</script>")}
-	if err := tc.DB.Create(row).Error; err != nil {
-		t.Fatal(err)
-	}
-	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
-	var old string
-	for _, v := range []string{"0", strconv.Itoa(int(row.ID))} {
-		old = `"pvetaghash-100-100-` + v + `"`
-		req, _ := http.NewRequest(http.MethodGet, url, nil)
-		req.Header.Set("If-None-Match", old)
-		rr := httptest.NewRecorder()
-		tc.Router.ServeHTTP(rr, req)
-		if rr.Code == http.StatusNotModified {
-			t.Errorf("old-format ETag %s got 304", old)
+
+	t.Run("ineligible row", func(t *testing.T) {
+		res := &models.Resource{Name: "pvetag", Hash: "pvetaghash", ContentType: "application/x-foo"}
+		if err := tc.DB.Create(res).Error; err != nil {
+			t.Fatal(err)
 		}
-	}
+		row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "text/html", Data: []byte("<script>1</script>")}
+		if err := tc.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+		for _, v := range []string{"0", strconv.Itoa(int(row.ID))} {
+			old := `"pvetaghash-100-100-` + v + `"`
+			rr := previewGet(tc, url, old)
+			if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
+				t.Errorf("old-format ETag %s: %d %q, want 307 to the placeholder", old, rr.Code, rr.Header().Get("Location"))
+			}
+			if got := rr.Header().Get("Etag"); got != "" {
+				t.Errorf("old-format ETag %s: placeholder carries ETag %q", old, got)
+			}
+		}
+	})
+
+	t.Run("raster row", func(t *testing.T) {
+		res := &models.Resource{Name: "pvetagok", Hash: "pvetagokhash", ContentType: "application/x-foo"}
+		if err := tc.DB.Create(res).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+		if err := tc.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+
+		first := previewGet(tc, url, "")
+		etag := first.Header().Get("Etag")
+		if first.Code != http.StatusOK || etag == "" {
+			t.Fatalf("first request: %d, ETag %q, want 200 with an ETag", first.Code, etag)
+		}
+		if want := `"v2-pvetagokhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
+			t.Errorf("ETag %q, want %q", etag, want)
+		}
+		if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
+			t.Errorf("current ETag %s: %d, want 304", etag, rr.Code)
+		}
+		for _, v := range []string{"0", strconv.Itoa(int(row.ID))} {
+			old := `"pvetagokhash-100-100-` + v + `"`
+			if rr := previewGet(tc, url, old); rr.Code == http.StatusNotModified {
+				t.Errorf("old-format ETag %s got 304", old)
+			} else if rr.Code != http.StatusOK {
+				t.Errorf("old-format ETag %s: %d, want 200 with the body", old, rr.Code)
+			}
+		}
+	})
 }

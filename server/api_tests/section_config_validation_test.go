@@ -3,6 +3,8 @@ package api_tests
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,4 +102,78 @@ func sectionConfigOf(t *testing.T, tc *TestContext, carrier, name string) string
 		t.Fatalf("reload %s %q: %v", carrier, name, err)
 	}
 	return string(raw)
+}
+
+// A row stored before SectionConfig was validated can hold a value the
+// validator now refuses. A partial edit that leaves SectionConfig out must not
+// send that stored value back through the validator: the writers already read
+// an empty SectionConfig as "keep the current one". Sending an invalid value
+// explicitly is still a 400, and it leaves the legacy value alone.
+func TestPartialEditOmittingSectionConfigKeepsLegacyInvalidValue(t *testing.T) {
+	carriers := []struct {
+		name       string
+		updatePath string
+		create     func(tc *TestContext, name, legacy string) uint
+	}{
+		{"category", "/v1/category", func(tc *TestContext, name, legacy string) uint {
+			row := models.Category{Name: name, SectionConfig: []byte(legacy)}
+			if err := tc.DB.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.ID
+		}},
+		{"resourceCategory", "/v1/resourceCategory", func(tc *TestContext, name, legacy string) uint {
+			row := models.ResourceCategory{Name: name, SectionConfig: []byte(legacy)}
+			if err := tc.DB.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.ID
+		}},
+		{"noteType", "/v1/note/noteType/edit", func(tc *TestContext, name, legacy string) uint {
+			row := models.NoteType{Name: name, SectionConfig: []byte(legacy)}
+			if err := tc.DB.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			return row.ID
+		}},
+	}
+
+	for _, c := range carriers {
+		for _, legacy := range []string{`[]`, `not json`} {
+			t.Run(c.name+"/"+legacy, func(t *testing.T) {
+				tc := SetupTestEnv(t)
+				name := "legacy-" + c.name
+				id := c.create(tc, name, legacy)
+
+				// JSON body without SectionConfig.
+				js := tc.MakeRequest(http.MethodPost, c.updatePath, map[string]any{"ID": id, "Name": name, "Description": "json edit"})
+				if js.Code != http.StatusOK {
+					t.Fatalf("JSON partial edit returned %d, want 200: %s", js.Code, js.Body.String())
+				}
+				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
+					t.Errorf("after JSON edit SectionConfig = %q, want %q", got, legacy)
+				}
+
+				// Form body without SectionConfig.
+				fm := tc.MakeFormRequest(http.MethodPost, c.updatePath, url.Values{
+					"ID": {strconv.Itoa(int(id))}, "Name": {name}, "Description": {"form edit"},
+				})
+				if fm.Code != http.StatusOK {
+					t.Fatalf("form partial edit returned %d, want 200: %s", fm.Code, fm.Body.String())
+				}
+				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
+					t.Errorf("after form edit SectionConfig = %q, want %q", got, legacy)
+				}
+
+				// Explicit invalid input is still refused.
+				bad := tc.MakeRequest(http.MethodPost, c.updatePath, map[string]any{"ID": id, "Name": name, "SectionConfig": `[1]`})
+				if bad.Code != http.StatusBadRequest {
+					t.Errorf("explicit invalid SectionConfig returned %d, want 400: %s", bad.Code, bad.Body.String())
+				}
+				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
+					t.Errorf("after refused edit SectionConfig = %q, want %q", got, legacy)
+				}
+			})
+		}
+	}
 }

@@ -3,6 +3,9 @@ package plugin_system
 import (
 	"context"
 	"encoding/json"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,4 +114,56 @@ func TestMetaEditorsPlaceholderStaysInsideItsString(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "no input with x-model=input in: %s", out)
+}
+
+// A step written in exponent notation is a valid number, and a shortcode that
+// used one before the fix must keep it. GopherLua's tonumber accepts "1.0e-2"
+// but not "1e-2", so the helper must parse the decimal form itself. The
+// emitted value must be a finite JavaScript number literal.
+func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
+	pm := enableAllBundledPlugins(t)
+	numLiteral := regexp.MustCompile(`^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+	stepRe := regexp.MustCompile(`step: ([^,}\s]+)`)
+
+	cases := []struct {
+		step string
+		want float64
+	}{
+		{"1e-2", 0.01},
+		{"1.0e-2", 0.01},
+		{"2.5E3", 2500},
+		{"2E+1", 20},
+		{".5", 0.5},
+		{"5.", 5},
+		{"-1e-7", -1e-7},
+		{"1e-7", 1e-7},
+		{"0.5", 0.5},
+		{" 3 ", 3},
+		// not numbers, or not finite: the default
+		{"1e999", 1},
+		{"-1e999", 1},
+		{"0x10", 1},
+		{"alert(1)", 1},
+		{"1e", 1},
+		{"e5", 1},
+		{"1e5x", 1},
+		{"1 2", 1},
+		{"inf", 1},
+		{"nan", 1},
+		{"", 1},
+	}
+	for _, c := range cases {
+		t.Run(c.step, func(t *testing.T) {
+			exprs := strings.Join(metaEditorsAlpine(t, pm,
+				`[plugin:meta-editors:stepper path="p" step="`+c.step+`"]`), "\n")
+			assert.NotContains(t, exprs, "alert(")
+			m := stepRe.FindStringSubmatch(exprs)
+			require.NotNil(t, m, "no step in: %s", exprs)
+			assert.Regexp(t, numLiteral, m[1], "step is not a JavaScript number literal")
+			got, err := strconv.ParseFloat(m[1], 64)
+			require.NoError(t, err)
+			assert.False(t, math.IsInf(got, 0) || math.IsNaN(got))
+			assert.InDelta(t, c.want, got, math.Abs(c.want)*1e-9)
+		})
+	}
 }

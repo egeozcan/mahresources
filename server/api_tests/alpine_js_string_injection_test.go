@@ -145,7 +145,8 @@ func TestAutocompleterKeepsLegitimateRequestValues(t *testing.T) {
 	}
 }
 
-// Ids and field names are validated against what HTML and forms allow, not
+// Ids and field names are validated against what HTML and forms allow (an id
+// is non-empty with no whitespace; neither carries control characters), not
 // against the spellings the built-in callers use: a colon-bearing id and a
 // Unicode or spaced field name are legitimate and must survive.
 func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
@@ -155,6 +156,13 @@ func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
 		{"i1", "Gr\u00f6\u00dfe"},
 		{"i2", "a b"},
 		{"i3", "tags[0].name"},
+		// escapejs and HTML autoescape encode each value for its context, so
+		// these survive as data instead of being dropped (review round 2).
+		{"i4", "R&D"},
+		{"R&D", "e"},
+		{"i5", "it's \"q\" \\ <b>"},
+		{"a'b\"c\\d<i>&amp;", "e"},
+		{"x'+alert(1)+'", "x'+alert(1)+'"},
 	}
 	for _, c := range cases {
 		rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&id="+url.QueryEscape(c.id)+"&elName="+url.QueryEscape(c.name), nil, nil, nil)
@@ -188,6 +196,45 @@ func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
 		}
 		if !field || !hidden || !inputID {
 			t.Errorf("id=%q name=%q: data-selector-field=%v hidden name=%v input id=%v", c.id, c.name, field, hidden, inputID)
+		}
+	}
+}
+
+// An id or field name HTML or forms cannot carry is dropped rather than
+// rendered: whitespace in an id, a control character in
+// either. Non-ASCII whitespace is not HTML whitespace and is kept.
+func TestAutocompleterDropsUnusableIdsAndNames(t *testing.T) {
+	tc := SetupTestEnv(t)
+	cases := []struct {
+		id, name string
+		badID    bool
+	}{
+		{"a b", "e", true},
+		{"a\tb", "e", true},
+		{"a\x01b", "e", true},
+		{"i1", "a\x01b", false},
+		{"i2", "a\nb", false},
+	}
+	for _, c := range cases {
+		rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&id="+url.QueryEscape(c.id)+"&elName="+url.QueryEscape(c.name), nil, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Errorf("id=%q name=%q: status %d", c.id, c.name, rr.Code)
+			continue
+		}
+		bad, key := c.name, "name"
+		if c.badID {
+			bad, key = c.id, "id"
+		}
+		z := html.NewTokenizer(strings.NewReader(rr.Body.String()))
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+				continue
+			}
+			for _, a := range z.Token().Attr {
+				if a.Key == key && a.Val == bad {
+					t.Errorf("id=%q name=%q: unusable value rendered as %s=%q", c.id, c.name, a.Key, a.Val)
+				}
+			}
 		}
 	}
 }
