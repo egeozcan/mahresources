@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"mahresources/auth"
@@ -296,4 +297,50 @@ func runScopedDeleteAndMergeKeepContentInTheSubtree(t *testing.T, newF func(t *t
 			t.Fatalf("owner of G = %d, want none", *got)
 		}
 	})
+}
+
+// #185: the mass edit's parse-time bind budget subtracts the request-bound
+// allow-list, and the transaction re-derives the allow-list (#113). A subtree
+// that grows between binding and the transaction must not push a statement the
+// budget admitted past the engine's bind ceiling: the confirmed submit would
+// die with a driver error (500) after its DryRun passed.
+func TestMassEditSubtreeGrowthAfterBindingStaysInBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a 23,700-group subtree")
+	}
+	f := newMassScopedFixture(t, "bindgrow", 1, 0)
+	addChildren := func(n int, prefix string) []uint {
+		t.Helper()
+		groups := make([]models.Group, n)
+		for i := range groups {
+			owner := f.scopeGroup.ID
+			groups[i] = models.Group{Name: fmt.Sprintf("%s-%d", prefix, i), OwnerId: &owner}
+		}
+		if err := f.ctx.db.CreateInBatches(groups, 1000).Error; err != nil {
+			t.Fatalf("create %s children: %v", prefix, err)
+		}
+		ids := make([]uint, n)
+		for i := range groups {
+			ids[i] = groups[i].ID
+		}
+		return ids
+	}
+	// 21,700 children leave a scoped replace's far budget at
+	// 32766 - 512 - 21701 - 516 = 10037 on SQLite.
+	original := addChildren(21_700, "orig")
+	scoped := scopedMassEditContext(f.ctx, f.scopeGroup)
+	// More growth after binding than the margin absorbs.
+	addChildren(2_000, "late")
+
+	q := &query_models.MassEditQuery{ID: []uint{f.inside[0].ID}, GroupsOp: "replace", GroupIds: original[:10_000]}
+	if _, err := scoped.MassEditResources(q); err != nil {
+		t.Fatalf("a mass edit the parse-time budget admitted failed at apply time: %v", err)
+	}
+	var n int64
+	if err := f.ctx.db.Table("groups_related_resources").Where("resource_id = ?", f.inside[0].ID).Count(&n).Error; err != nil {
+		t.Fatalf("count links: %v", err)
+	}
+	if n != 10_000 {
+		t.Fatalf("resource has %d group links, want 10000", n)
+	}
 }

@@ -221,11 +221,11 @@ func replaceRelationRows(txCtx *MahresourcesContext, cfg relationOpConfig, uniqu
 			deleted += res.RowsAffected
 		}
 	} else {
-		// The allow-list is read from the REQUEST-BOUND scope snapshot
-		// (scopeFilter.allowed, computed when the principal was bound), the
-		// very values the scope callback appends to every other statement of
-		// this transaction — NOT re-resolved from the tree, which a concurrent
-		// re-parent may already have moved.
+		// The allow-list is the transaction's: re-derived from the tree after
+		// the tree lock and narrowed to the request-bound snapshot
+		// (narrowToBoundAllowList), the very values the scope callback appends
+		// to every other statement of this transaction. Being no longer than
+		// the snapshot, it fits the budget the parse computed from it.
 		//
 		// The visibility branch is per model: a group's scope column is its id,
 		// a note or resource is visible through its OWNER's subtree, and a deny

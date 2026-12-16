@@ -71,7 +71,12 @@ bulk bar's per-page, per-op shape.
   `ErrMassEditTooLarge` — at parse, so a DryRun and the confirmed submit fail
   identically instead of the submit dying with a driver error. (NOT IN
   semantics do not survive chunking, which is why the far set cannot simply be
-  split like the targets can.)
+  split like the targets can.) The budget subtracts the request-bound
+  allow-list, so the list the transaction re-derives is narrowed to the ids that
+  snapshot also holds (`narrowToBoundAllowList`): a subtree that grew after the
+  request was bound would otherwise push a statement the budget admitted past
+  the engine's ceiling (#185). Groups added to the subtree after binding are not
+  in the edit's view; groups moved out of it are still refused.
 
 - **The materialized id set is authoritative.** Count and Pluck are two
   queries; anything that moves the set between them (insert, delete, re-parent)
