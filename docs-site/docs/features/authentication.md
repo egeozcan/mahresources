@@ -20,7 +20,7 @@ With auth off, Mahresources has no login and no permission checks: anyone who ca
 
 ## Enabling authentication
 
-Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`:
+Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`. `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` accept `1`, `t` or `true` to turn on and `0`, `f` or `false` to turn off, in any letter case; any other value (`yes`, `on`, a trailing space) stops startup with an error naming the variable instead of quietly leaving the switch off. Startup logs `authentication: ENABLED` or `authentication: DISABLED`, and notes when `-create-admin-user` is given while auth is off.
 
 ```bash
 ./mahresources \

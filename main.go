@@ -124,6 +124,62 @@ func parseUint64Env(envVar string, defaultVal uint64) uint64 {
 	return v
 }
 
+// parseBoolEnv reads a boolean environment variable with strconv.ParseBool
+// (1, t, true, 0, f, false in any case). Unset or empty is false. Any other
+// value is an error naming the variable.
+func parseBoolEnv(name string) (bool, error) {
+	val := os.Getenv(name)
+	if val == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(val)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s=%q: use 1/true or 0/false", name, val)
+	}
+	return b, nil
+}
+
+// envBool is parseBoolEnv's value; an invalid value reads as false, and
+// invalidSecurityBoolEnv refuses to start on one.
+func envBool(name string) bool {
+	b, _ := parseBoolEnv(name)
+	return b
+}
+
+// securityBoolEnvs are the boolean switches whose misread value fails open:
+// AUTH_ENABLED=yes once read as false and served every request as an
+// administrator, with nothing in the log to say so.
+var securityBoolEnvs = []struct{ flag, env string }{
+	{"auth", "AUTH_ENABLED"},
+	{"session-cookie-secure", "SESSION_COOKIE_SECURE"},
+	{"trust-proxy-headers", "TRUST_PROXY_HEADERS"},
+}
+
+// invalidSecurityBoolEnv reports an unrecognised value in a security switch's
+// variable, skipping switches whose flag fs was given (the flag wins, so the
+// variable is not used).
+func invalidSecurityBoolEnv(fs *flag.FlagSet) error {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for _, s := range securityBoolEnvs {
+		if given[s.flag] {
+			continue
+		}
+		if _, err := parseBoolEnv(s.env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// authModeLine is the startup log line that says which auth mode runs.
+func authModeLine(enabled bool) string {
+	if enabled {
+		return "authentication: ENABLED"
+	}
+	return "authentication: DISABLED (every request runs as an administrator)"
+}
+
 // getEnvOrDefault returns the value of the environment variable or a default if not set
 func getEnvOrDefault(envVar string, defaultVal string) string {
 	val := os.Getenv(envVar)
@@ -296,17 +352,21 @@ func main() {
 
 	// Authentication options (opt-in). When disabled (default) every request runs
 	// as an implicit administrator, matching the historical no-auth deployment.
-	authEnabled := flag.Bool("auth", os.Getenv("AUTH_ENABLED") == "1", "Enable user accounts + RBAC (env: AUTH_ENABLED=1)")
+	authEnabled := flag.Bool("auth", envBool("AUTH_ENABLED"), "Enable user accounts + RBAC (env: AUTH_ENABLED=1)")
 	sessionTTL := flag.Duration("session-ttl", parseDurationEnv("SESSION_TTL", 30*24*time.Hour), "How long a browser login session stays valid (env: SESSION_TTL)")
-	sessionCookieSecure := flag.Bool("session-cookie-secure", os.Getenv("SESSION_COOKIE_SECURE") == "1", "Mark the session cookie Secure (HTTPS-only) (env: SESSION_COOKIE_SECURE=1)")
+	sessionCookieSecure := flag.Bool("session-cookie-secure", envBool("SESSION_COOKIE_SECURE"), "Mark the session cookie Secure (HTTPS-only) (env: SESSION_COOKIE_SECURE=1)")
 	createAdminUser := flag.String("create-admin-user", os.Getenv("CREATE_ADMIN_USER"), "Bootstrap: create or reset this admin username at startup (env: CREATE_ADMIN_USER)")
 	createAdminPassword := flag.String("create-admin-password", os.Getenv("CREATE_ADMIN_PASSWORD"), "Bootstrap: password for -create-admin-user (env: CREATE_ADMIN_PASSWORD)")
 	loginMaxAttempts := flag.Int("login-max-attempts", parseIntEnv("LOGIN_MAX_ATTEMPTS", 0), "Max failed login or current-password attempts per client IP and per account within -login-attempt-window before throttling with HTTP 429; 0 disables (env: LOGIN_MAX_ATTEMPTS)")
 	loginAttemptWindow := flag.Duration("login-attempt-window", parseDurationEnv("LOGIN_ATTEMPT_WINDOW", 15*time.Minute), "Sliding window for -login-max-attempts and the lockout duration once it is hit (env: LOGIN_ATTEMPT_WINDOW)")
 	printReadOnlyRoleSQL := flag.String("print-readonly-role-sql", "", "Print the PostgreSQL SQL that creates a read-only role with this name for DB_READONLY_DSN, restricted to the tables saved SQL queries may read, and exit")
-	trustProxyHeaders := flag.Bool("trust-proxy-headers", os.Getenv("TRUST_PROXY_HEADERS") == "1", "Trust the rightmost X-Forwarded-For entry (appended by the proxy in front of this server) for the client IP (login rate-limiting, audit-log IP, AI-generation limiter keys); enable only behind a trusted reverse proxy (env: TRUST_PROXY_HEADERS=1)")
+	trustProxyHeaders := flag.Bool("trust-proxy-headers", envBool("TRUST_PROXY_HEADERS"), "Trust the rightmost X-Forwarded-For entry (appended by the proxy in front of this server) for the client IP (login rate-limiting, audit-log IP, AI-generation limiter keys); enable only behind a trusted reverse proxy (env: TRUST_PROXY_HEADERS=1)")
 
 	flag.Parse()
+	if err := invalidSecurityBoolEnv(flag.CommandLine); err != nil {
+		fail("%v", err)
+		return
+	}
 	if *printReadOnlyRoleSQL != "" {
 		script, err := models.PostgresReadOnlyRoleSQL(*printReadOnlyRoleSQL)
 		if err != nil {
@@ -793,6 +853,11 @@ func main() {
 		return
 	} else if rootUser != nil && rootUser.PasswordAutoGenerated {
 		log.Printf("auto-created root administrator %q (id=%d) with a random password", rootUser.Username, rootUser.ID)
+	}
+
+	log.Println(authModeLine(context.Config.AuthEnabled))
+	if cfg.CreateAdminUser != "" && !context.Config.AuthEnabled {
+		log.Printf("admin user %q bootstrapped, but -auth is off; credentials are not enforced", cfg.CreateAdminUser)
 	}
 
 	// Lockout guard: under -auth, if every enabled admin has an auto-generated
