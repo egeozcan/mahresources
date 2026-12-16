@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 )
 
 // ValidateSectionConfig checks a carrier's Section Config before it is stored
@@ -14,41 +16,81 @@ import (
 // SectionConfig == "", so whitespace-only must not pass as one): it is valid
 // and means "keep the current one" on update and "defaults" on create; so is
 // JSON null. Anything else must be a JSON object with no "__proto__" key at
-// any depth.
+// any depth. The check walks the JSON tokens instead of decoding into a value:
+// decoding collapses duplicate member names before they can be checked (a
+// "__proto__" inside a superseded member would stay in the stored text) and
+// rejects number literals outside float64 range that the stored text may carry
+// in extension fields. The value must be exactly one JSON value.
 func ValidateSectionConfig(raw string) error {
 	if raw == "" {
 		return nil
 	}
-	var v any
-	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	first, err := dec.Token()
+	if err != nil {
 		return fmt.Errorf("section config is not valid JSON: %w", err)
 	}
-	if v == nil {
-		return nil
+	if first == nil {
+		return requireEndOfSectionConfig(dec)
 	}
-	if _, ok := v.(map[string]any); !ok {
+	if d, ok := first.(json.Delim); !ok || d != '{' {
 		return errors.New("section config must be a JSON object")
 	}
-	if hasProtoKey(v) {
-		return errors.New(`section config may not contain a "__proto__" key`)
+	// expectKey[i] is true while frame i is an object waiting for a member name.
+	isObject := []bool{true}
+	expectKey := []bool{true}
+	for len(isObject) > 0 {
+		tok, err := dec.Token()
+		if err != nil {
+			return fmt.Errorf("section config is not valid JSON: %w", err)
+		}
+		top := len(isObject) - 1
+		if isObject[top] && expectKey[top] {
+			if d, ok := tok.(json.Delim); ok && d == '}' {
+				isObject, expectKey = isObject[:top], expectKey[:top]
+				markValueDone(isObject, expectKey)
+				continue
+			}
+			if key, ok := tok.(string); ok {
+				if key == "__proto__" {
+					return errors.New(`section config may not contain a "__proto__" key`)
+				}
+				expectKey[top] = false
+			}
+			continue
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				isObject = append(isObject, d == '{')
+				expectKey = append(expectKey, d == '{')
+				continue
+			case '}', ']':
+				isObject, expectKey = isObject[:top], expectKey[:top]
+				markValueDone(isObject, expectKey)
+				continue
+			}
+		}
+		markValueDone(isObject, expectKey)
 	}
-	return nil
+	return requireEndOfSectionConfig(dec)
 }
 
-func hasProtoKey(v any) bool {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, child := range t {
-			if k == "__proto__" || hasProtoKey(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range t {
-			if hasProtoKey(child) {
-				return true
-			}
-		}
+// markValueDone records that the innermost frame finished a value: an object
+// frame then waits for its next member name.
+func markValueDone(isObject, expectKey []bool) {
+	if n := len(isObject); n > 0 && isObject[n-1] {
+		expectKey[n-1] = true
 	}
-	return false
+}
+
+func requireEndOfSectionConfig(dec *json.Decoder) error {
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return errors.New("section config must be a single JSON value")
+		}
+		return fmt.Errorf("section config is not valid JSON: %w", err)
+	}
+	return nil
 }

@@ -123,6 +123,47 @@ func TestAutocompleterRequestValuesStayInsideTheirStrings(t *testing.T) {
 	}
 }
 
+// The listbox is named by a static aria-label, never by a bound expression, so
+// the title reaches a screen reader as plain decoded text.
+func TestAutocompleterListboxAccessibleName(t *testing.T) {
+	tc := SetupTestEnv(t)
+	cases := []struct{ name, query, want string }{
+		{"supplied title", "&title=" + url.QueryEscape(`Pick 'a' "tag" <b>&`), `Pick 'a' "tag" <b>&`},
+		// An empty title is the only way to reach the default: a request with
+		// no title parameter inherits the site-wide "mahresources" title.
+		{"default (empty title)", "&title=", "Select an option"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&id=i8&elName=e"+c.query, nil, nil, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status %d", rr.Code)
+			}
+			var labels []string
+			z := html.NewTokenizer(strings.NewReader(rr.Body.String()))
+			for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+				if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+					continue
+				}
+				tok := z.Token()
+				attrs := map[string]string{}
+				for _, a := range tok.Attr {
+					attrs[a.Key] = a.Val
+				}
+				if attrs["role"] == "listbox" {
+					if _, bound := attrs[":aria-label"]; bound {
+						t.Errorf("the listbox name is a bound expression: %q", attrs[":aria-label"])
+					}
+					labels = append(labels, attrs["aria-label"])
+				}
+			}
+			if len(labels) != 1 || labels[0] != c.want {
+				t.Errorf("role=listbox aria-label values %q, want exactly [%q]", labels, c.want)
+			}
+		})
+	}
+}
+
 // The legitimate values the two first-party fetchers send must survive the
 // validation: bulkSelection.js sends a Math.random() id and elName=editedId,
 // mountEntitySelector.js an entity name and a generated id.

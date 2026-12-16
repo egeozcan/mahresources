@@ -11,7 +11,7 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
-import { mergeSectionConfig } from './sectionConfigForm.js';
+import { mergeSectionConfig, sectionConfigDefaults } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
@@ -350,7 +350,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (data && data.config) {
         // Same shape-aware merge as the form load: keys absent from the source
         // keep their current value and a section stays an object.
-        mergeSectionConfig(data.config, parsed);
+        mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type));
       }
     },
 

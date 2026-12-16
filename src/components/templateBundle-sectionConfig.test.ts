@@ -12,7 +12,7 @@ describe('templateBundle.setSectionConfig', () => {
   it('drops unsafe keys at every depth before merging into the form config', () => {
     const config: Record<string, unknown> = { tags: true };
     vi.stubGlobal('document', { querySelector: () => ({}) });
-    vi.stubGlobal('window', { Alpine: { $data: () => ({ config }) } });
+    vi.stubGlobal('window', { Alpine: { $data: () => ({ config, type: 'group' }) } });
 
     const b = templateBundle({ carrier: 'category' });
     b.setSectionConfig(
@@ -28,7 +28,7 @@ describe('templateBundle.setSectionConfig', () => {
 
   function applyTo(config: Record<string, unknown>, json: string) {
     vi.stubGlobal('document', { querySelector: () => ({}) });
-    vi.stubGlobal('window', { Alpine: { $data: () => ({ config }) } });
+    vi.stubGlobal('window', { Alpine: { $data: () => ({ config, type: 'group' }) } });
     templateBundle({ carrier: 'category' }).setSectionConfig(json);
   }
 
@@ -50,5 +50,36 @@ describe('templateBundle.setSectionConfig', () => {
     expect(config.future).toEqual({ prototype: 'compact', constructor: 1 });
     expect(config.tags).toBe(true);
     expect(config.timestamps).toBe(false);
+  });
+
+  // A populated draft: built-in sections plus extension keys the target already has.
+  function populated(): Record<string, unknown> {
+    return {
+      ownEntities: { state: 'default', ownNotes: true, ownGroups: true, ownResources: true },
+      tags: true,
+      future: { compact: true, old: 1 },
+      list: [1, 2],
+    };
+  }
+
+  it('replaces a populated extension object with null from the bundle', () => {
+    const config = populated();
+    applyTo(config, '{"future":null}');
+    expect(config.future).toBeNull();
+  });
+
+  it('replaces a populated extension object without keeping the target-only keys', () => {
+    const config = populated();
+    applyTo(config, '{"future":{"fresh":2},"list":{"a":1}}');
+    expect(config.future).toEqual({ fresh: 2 });
+    expect(config.list).toEqual({ a: 1 });
+  });
+
+  it('still preserves built-in section shape on the same populated draft', () => {
+    const config = populated();
+    applyTo(config, '{"ownEntities":{"state":"open"},"future":null}');
+    expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true, ownGroups: true, ownResources: true });
+    applyTo(config, '{"ownEntities":null}');
+    expect((config.ownEntities as Record<string, unknown>).state).toBe('open');
   });
 });

@@ -1056,6 +1056,103 @@ func TestImport_SectionConfigOnlyCarriersAreStrippedBelowTheEditRole(t *testing.
 	}
 }
 
+// An importer who may author carrier templates still cannot import a
+// SectionConfig the save path refuses: the field is cleared from the carrier
+// row and from revision #1 with a warning that names it, and the carrier's
+// valid sibling fields survive.
+func TestImport_AuthorizedImporterGetsInvalidSectionConfigCleared(t *testing.T) {
+	const bad = `{"tags":{"nested":[{"__proto__":{"polluted":"yes"}}]}}`
+	for _, who := range []struct {
+		name      string
+		principal *auth.Principal
+	}{
+		{"admin", &auth.Principal{UserID: 801, Role: models.RoleAdmin}},
+		{"no_principal", nil},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			src := createFacadeContext(t, "sc_bad_src_"+who.name)
+			sc := types.JSON(bad)
+			cat := &models.Category{Name: "BadScCat", CustomHeader: "<h1>cat</h1>", SectionConfig: sc}
+			nt := &models.NoteType{Name: "BadScNoteType", CustomSidebar: "<b>nt</b>", SectionConfig: sc}
+			rc := &models.ResourceCategory{Name: "BadScRC", CustomHeader: "<h1>rc</h1>", SectionConfig: sc}
+			for _, m := range []any{cat, nt, rc} {
+				mustCreateFacade(t, src, m)
+			}
+			root := &models.Group{Name: "bad-sc-root", CategoryId: &cat.ID}
+			mustCreateFacade(t, src, root)
+			mustCreateFacade(t, src, &models.Note{Name: "bad-sc-note", OwnerId: &root.ID, NoteTypeId: &nt.ID})
+			mustCreateFacade(t, src, &models.Resource{Name: "bad-sc-res", OwnerId: &root.ID, Hash: "cafe010200000000000000000000000000000000",
+				FileSize: 3, ResourceCategoryId: rc.ID})
+			var buf bytes.Buffer
+			if err := src.StreamExport(context.Background(), &ExportRequest{
+				RootGroupIDs: []uint{root.ID},
+				Scope:        archive.ExportScope{Subtree: true, OwnedResources: true, OwnedNotes: true},
+				SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true},
+			}, &buf, func(ev ProgressEvent) {}); err != nil {
+				t.Fatalf("export: %v", err)
+			}
+
+			dst := createFacadeContext(t, "sc_bad_dst_"+who.name)
+			importer := dst
+			if who.principal != nil {
+				importer = dst.WithPrincipal(who.principal)
+			}
+			result, err := importFacadeArchive(t, importer, "sc-bad-"+who.name, buf.Bytes())
+			if err != nil {
+				t.Fatalf("ApplyImport: %v", err)
+			}
+
+			for _, c := range []struct {
+				carrierType, name, table, siblingColumn, sibling, siblingField string
+			}{
+				{models.TemplateCarrierCategory, "BadScCat", "categories", "custom_header", "<h1>cat</h1>", "CustomHeader"},
+				{models.TemplateCarrierNoteType, "BadScNoteType", "note_types", "custom_sidebar", "<b>nt</b>", "CustomSidebar"},
+				{models.TemplateCarrierResourceCategory, "BadScRC", "resource_categories", "custom_header", "<h1>rc</h1>", "CustomHeader"},
+			} {
+				var row struct {
+					ID            uint
+					SectionConfig *string
+					Sibling       string
+				}
+				if err := dst.db.Table(c.table).Select("id, section_config, "+c.siblingColumn+" AS sibling").
+					Where("name = ?", c.name).Take(&row).Error; err != nil {
+					t.Fatalf("%s row was not created: %v", c.name, err)
+				}
+				if row.SectionConfig != nil && *row.SectionConfig != "" {
+					t.Errorf("%s.SectionConfig = %q, want empty: the save path refuses it", c.name, *row.SectionConfig)
+				}
+				if row.Sibling != c.sibling {
+					t.Errorf("%s.%s = %q, want %q: only the invalid field is cleared", c.name, c.siblingField, row.Sibling, c.sibling)
+				}
+				var revs []models.TemplateRevision
+				dst.db.Where("carrier_type = ? AND carrier_id = ?", c.carrierType, row.ID).Find(&revs)
+				if len(revs) != 1 {
+					t.Fatalf("%s has %d revisions, want the import revision #1", c.name, len(revs))
+				}
+				revSnap, err := models.ParseTemplateSnapshot(revs[0].Snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v, _ := revSnap["SectionConfig"].(string); v != "" {
+					t.Errorf("%s revision #1 SectionConfig = %q, want empty: the refused value must not reach history", c.name, v)
+				}
+				if v, _ := revSnap[c.siblingField].(string); v != c.sibling {
+					t.Errorf("%s revision #1 %s = %q, want %q", c.name, c.siblingField, v, c.sibling)
+				}
+				warned := false
+				for _, w := range result.Warnings {
+					if strings.Contains(w, c.name) && strings.Contains(w, "SectionConfig") {
+						warned = true
+					}
+				}
+				if !warned {
+					t.Errorf("no warning names %s and SectionConfig; warnings = %v", c.name, result.Warnings)
+				}
+			}
+		})
+	}
+}
+
 // (4) Begin() inherits the derived context. apply_import.go opens its batch
 // transactions with s.ctx.db.Begin() rather than WithTransaction, so if Begin
 // dropped the scope filter or the acting user, every batched write would run

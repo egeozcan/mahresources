@@ -142,6 +142,8 @@ The upload body is bounded by the per-upload size limit:
 | `DELETE` | `/v1/resource/preview?id={resourceId}` | Clear stored thumbnails so the next request regenerates from source |
 | `POST` | `/v1/resource/preview/clear?id={resourceId}` | Alias of the DELETE above, for form clients that cannot issue DELETE |
 
+`GET /v1/resource/preview` serves a stored preview only when its content type is a raster image type (`image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/bmp`, `image/tiff`, `image/heic`, `image/heif`, or `image/avif`). It sends the `Content-Type` header as that base media type, with any parameters removed, and an `ETag` of the form `"v2-<hash>-<width>-<height>-<previewVersion>"`. When the stored preview is not a raster image, or no thumbnail can be produced, the endpoint answers `307` with a redirect to `/public/placeholders/file.jpg`, sends no `ETag`, and sets `Cache-Control: no-cache`, so a client does not cache the placeholder as the preview. Previews the application generates are always JPEG; a non-raster preview can only come from an older import.
+
 Uploading a custom thumbnail does not create a new resource version -- it only changes the stored preview.
 
 The reverse does not hold: a custom thumbnail is cleared whenever the resource's file changes, that is by a new version upload, a version restore, or an in-place rotate, crop, or trim. Re-upload it afterwards.

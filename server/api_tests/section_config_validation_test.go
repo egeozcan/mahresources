@@ -104,6 +104,30 @@ func sectionConfigOf(t *testing.T, tc *TestContext, carrier, name string) string
 	return string(raw)
 }
 
+func descriptionOf(t *testing.T, tc *TestContext, carrier, name string) string {
+	t.Helper()
+	var err error
+	var desc string
+	switch carrier {
+	case "category":
+		var row models.Category
+		err = tc.DB.Where("name = ?", name).First(&row).Error
+		desc = row.Description
+	case "resourceCategory":
+		var row models.ResourceCategory
+		err = tc.DB.Where("name = ?", name).First(&row).Error
+		desc = row.Description
+	case "noteType":
+		var row models.NoteType
+		err = tc.DB.Where("name = ?", name).First(&row).Error
+		desc = row.Description
+	}
+	if err != nil {
+		t.Fatalf("reload %s %q: %v", carrier, name, err)
+	}
+	return desc
+}
+
 // A row stored before SectionConfig was validated can hold a value the
 // validator now refuses. A partial edit that leaves SectionConfig out must not
 // send that stored value back through the validator: the writers already read
@@ -150,6 +174,9 @@ func TestPartialEditOmittingSectionConfigKeepsLegacyInvalidValue(t *testing.T) {
 				if js.Code != http.StatusOK {
 					t.Fatalf("JSON partial edit returned %d, want 200: %s", js.Code, js.Body.String())
 				}
+				if got := descriptionOf(t, tc, c.name, name); got != "json edit" {
+					t.Errorf("after JSON edit Description = %q, want the edit applied", got)
+				}
 				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
 					t.Errorf("after JSON edit SectionConfig = %q, want %q", got, legacy)
 				}
@@ -161,6 +188,9 @@ func TestPartialEditOmittingSectionConfigKeepsLegacyInvalidValue(t *testing.T) {
 				if fm.Code != http.StatusOK {
 					t.Fatalf("form partial edit returned %d, want 200: %s", fm.Code, fm.Body.String())
 				}
+				if got := descriptionOf(t, tc, c.name, name); got != "form edit" {
+					t.Errorf("after form edit Description = %q, want the edit applied", got)
+				}
 				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
 					t.Errorf("after form edit SectionConfig = %q, want %q", got, legacy)
 				}
@@ -169,6 +199,9 @@ func TestPartialEditOmittingSectionConfigKeepsLegacyInvalidValue(t *testing.T) {
 				bad := tc.MakeRequest(http.MethodPost, c.updatePath, map[string]any{"ID": id, "Name": name, "SectionConfig": `[1]`})
 				if bad.Code != http.StatusBadRequest {
 					t.Errorf("explicit invalid SectionConfig returned %d, want 400: %s", bad.Code, bad.Body.String())
+				}
+				if got := descriptionOf(t, tc, c.name, name); got != "form edit" {
+					t.Errorf("after refused edit Description = %q, want it left at %q", got, "form edit")
 				}
 				if got := sectionConfigOf(t, tc, c.name, name); got != legacy {
 					t.Errorf("after refused edit SectionConfig = %q, want %q", got, legacy)

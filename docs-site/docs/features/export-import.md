@@ -309,7 +309,7 @@ Each schema type is written as a single JSON array file under `schemas/` (for ex
 
 Entity JSON files use export IDs (e.g. `g0001`, `r0042`) for all internal cross-references instead of database IDs. This makes the archive portable across instances.
 
-There is no separate `versions/` directory. Version file bytes are content-addressed into the same `blobs/<sha1_hash>` directory as current-file bytes (identical content is stored once regardless of how many resources or versions reference it), and each version's own metadata travels inside its resource's JSON payload. Preview files are named `<resource_export_id>-p<NNNN>`.
+There is no separate `versions/` directory. Version file bytes are content-addressed into the same `blobs/<sha1_hash>` directory as current-file bytes (identical content is stored once regardless of how many resources or versions reference it), and each version's own metadata travels inside its resource's JSON payload. Preview files are named `<resource_export_id>-p<NNNN>`. On import, a preview whose content type is not a raster image type (see [Thumbnail Generation](./thumbnail-generation.md)) is dropped and the apply result lists a warning for it. A kept preview is stored with its base media type, without parameters.
 
 ### Manifest Contract
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -107,23 +107,86 @@ describe('stripUnsafeKeys', () => {
 describe('mergeSectionConfig', () => {
   it('keeps a section object when the incoming value is null or not an object', () => {
     const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true }, tags: true };
-    mergeSectionConfig(config, JSON.parse('{"ownEntities":null,"tags":false}'));
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":null,"tags":false}'), sectionConfigDefaults('group'));
     expect(config.ownEntities).toEqual({ state: 'default', ownNotes: true });
     expect(config.tags).toBe(false);
   });
 
   it('merges a partial section over the current one', () => {
     const config: Record<string, any> = { ownEntities: { state: 'default', ownNotes: true } };
-    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'));
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), sectionConfigDefaults('group'));
     expect(config.ownEntities).toEqual({ state: 'open', ownNotes: true });
   });
 
   it('does not treat an inherited property as a section', () => {
     const config: Record<string, any> = {};
-    mergeSectionConfig(config, JSON.parse('{"constructor":{"a":1},"toString":2}'));
+    mergeSectionConfig(config, JSON.parse('{"constructor":{"a":1},"toString":2}'), sectionConfigDefaults('group'));
     expect(Object.hasOwn(config, 'constructor')).toBe(true);
     expect(config.constructor).toEqual({ a: 1 });
     expect(config.toString).toBe(2);
     expect(({} as any).a).toBeUndefined();
+  });
+});
+
+describe('extension keys are replaced, built-in sections keep their shape', () => {
+  it('form init: an extension null or object replaces nothing stale and is kept as supplied', () => {
+    const { config } = sectionConfigForm('{"future":null,"other":{"a":1}}', 'group');
+    expect(config.future).toBeNull();
+    expect(config.other).toEqual({ a: 1 });
+  });
+
+  it('replaces a populated extension value with null, a scalar or a smaller object', () => {
+    const config: Record<string, any> = { ...sectionConfigForm('{}', 'group').config, future: { compact: true }, wide: { a: 1, b: 2 } };
+    mergeSectionConfig(config, JSON.parse('{"future":null,"wide":{"a":9}}'), sectionConfigDefaults('group'));
+    expect(config.future).toBeNull();
+    expect(config.wide).toEqual({ a: 9 });
+    expect(config.ownEntities.state).toBe('default');
+  });
+
+  it('only keys whose default is a plain object are shape-preserving', () => {
+    const defaults = sectionConfigDefaults('note');
+    const config: Record<string, any> = JSON.parse(JSON.stringify(defaults));
+    mergeSectionConfig(config, JSON.parse('{"content":{"x":1},"tags":null}'), defaults);
+    expect(config.content).toEqual({ x: 1 });
+    expect(config.tags).toBeNull();
+  });
+
+  it('does not mutate the defaults it is given', () => {
+    const defaults = sectionConfigDefaults('group');
+    const snap = JSON.stringify(defaults);
+    const config: Record<string, any> = JSON.parse(snap);
+    mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), defaults);
+    expect(JSON.stringify(defaults)).toBe(snap);
+  });
+});
+
+describe('stripUnsafeKeys: deep nesting', () => {
+  function deepArray(n: number): string {
+    return '['.repeat(n) + '1' + ']'.repeat(n);
+  }
+  function deepObject(n: number): string {
+    return '{"a":'.repeat(n) + '1' + '}'.repeat(n);
+  }
+
+  it('walks 5000-deep arrays and objects without a stack overflow, keeping the data', () => {
+    for (const raw of [deepArray(5000), deepObject(5000)]) {
+      const parsed = JSON.parse(raw);
+      expect(() => stripUnsafeKeys(parsed)).not.toThrow();
+      expect(JSON.stringify(stripUnsafeKeys(parsed))).toBe(raw);
+    }
+  });
+
+  it('drops __proto__ deep inside the nesting', () => {
+    const raw = '{"x":' + deepObject(3000).replace('1}', '1,"__proto__":{"p":1}}') + '}';
+    const out = stripUnsafeKeys(JSON.parse(raw));
+    expect(JSON.stringify(out)).not.toContain('__proto__');
+    expect(JSON.stringify(out)).toBe('{"x":' + deepObject(3000) + '}');
+  });
+
+  it('initializes the form with a deeply nested extension value and serializes it intact', () => {
+    const ext = deepArray(2500);
+    const { config } = sectionConfigForm(`{"future":${ext},"tags":false}`, 'group');
+    expect(config.tags).toBe(false);
+    expect(JSON.stringify(config.future)).toBe(ext);
   });
 });

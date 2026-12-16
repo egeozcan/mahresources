@@ -49,30 +49,68 @@ func metaEditorsAlpine(t *testing.T, pm *PluginManager, code string) []string {
 	}
 }
 
+// numericBound returns the decoded value of one numeric bound as the browser
+// hands it to Alpine, as a whole token. The slider binds each bound in its own
+// attribute (:min="0"); the stepper and the star rating keep them as fields of
+// the x-data object ({ ..., min: 0, max: 100, step: 1, ... }). It fails the
+// test unless exactly one such value exists, so "1000" never stands in for "100".
+func numericBound(t *testing.T, exprs []string, widget, field string) float64 {
+	t.Helper()
+	var raw []string
+	if widget == "slider" {
+		for _, e := range exprs {
+			if v, ok := strings.CutPrefix(e, ":"+field+"="); ok {
+				raw = append(raw, v)
+			}
+		}
+	} else {
+		re := regexp.MustCompile(`[{,]\s*` + field + `:\s*([^,}\s]+)\s*[,}]`)
+		for _, e := range exprs {
+			if v, ok := strings.CutPrefix(e, "x-data="); ok {
+				for _, m := range re.FindAllStringSubmatch(v, -1) {
+					raw = append(raw, m[1])
+				}
+			}
+		}
+	}
+	require.Len(t, raw, 1, "%s: want exactly one %s value in %q", widget, field, exprs)
+	n, err := strconv.ParseFloat(raw[0], 64)
+	require.NoError(t, err, "%s: %s is not a number literal: %q", widget, field, raw[0])
+	return n
+}
+
 func TestMetaEditorsNumericAttrsAreNotJavaScript(t *testing.T) {
 	pm := enableAllBundledPlugins(t)
 
+	// Each widget's bounds and steps, by field. star-rating has only max.
 	cases := []struct {
 		name     string
-		defaults []string
+		defaults map[string]float64
+		accepted map[string]float64
 	}{
-		{"slider", []string{`:min=0`, `:max=100`, `:step=1`}},
-		{"stepper", []string{`min: 0, max: 100, step: 1`}},
-		{"star-rating", []string{`max: 5`}},
+		{"slider", map[string]float64{"min": 0, "max": 100, "step": 1}, map[string]float64{"min": 2, "max": 8.5, "step": 0.5}},
+		{"stepper", map[string]float64{"min": 0, "max": 100, "step": 1}, map[string]float64{"min": 2, "max": 8.5, "step": 0.5}},
+		{"star-rating", map[string]float64{"max": 5}, map[string]float64{"max": 8.5}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exprs := strings.Join(metaEditorsAlpine(t, pm,
-				`[plugin:meta-editors:`+c.name+` path="p" min="alert(1)" max="alert(1)" step="alert(1)"]`), "\n")
-			assert.NotContains(t, exprs, "alert(", "an attribute ran as JavaScript")
-			// A fix that drops the widget would also pass the line above.
-			for _, d := range c.defaults {
-				assert.Contains(t, exprs, d, "the numeric default was not used")
+			expr := func(attrs string) []string {
+				return metaEditorsAlpine(t, pm, `[plugin:meta-editors:`+c.name+` path="p" `+attrs+`]`)
 			}
 
-			exprs = strings.Join(metaEditorsAlpine(t, pm,
-				`[plugin:meta-editors:`+c.name+` path="p" min="2" max="8.5" step="0.5"]`), "\n")
-			assert.Contains(t, exprs, "8.5", "a numeric attribute was lost")
+			// A fix that drops the widget would also pass the alert check, so
+			// every field must still carry its exact default.
+			hostile := expr(`min="alert(1)" max="alert(1)" step="alert(1)"`)
+			assert.NotContains(t, strings.Join(hostile, "\n"), "alert(", "an attribute ran as JavaScript")
+			for field, want := range c.defaults {
+				assert.Equal(t, want, numericBound(t, hostile, c.name, field), "%s fallback", field)
+			}
+
+			// Input the helper accepts must come out as the exact value given.
+			ok := expr(`min="2" max="8.5" step="0.5"`)
+			for field, want := range c.accepted {
+				assert.Equal(t, want, numericBound(t, ok, c.name, field), "%s accepted value", field)
+			}
 		})
 	}
 }
