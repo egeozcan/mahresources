@@ -127,6 +127,11 @@ func validateCarrierFields(carrierType string, snap models.TemplateSnapshot) err
 			return fmt.Errorf("MetaSchema is invalid: %v", err)
 		}
 	}
+	if s, _ := snap["SectionConfig"].(string); s != "" {
+		if err := ValidateSectionConfig(s); err != nil {
+			return fmt.Errorf("SectionConfig is invalid: %v", err)
+		}
+	}
 	if carrierType == models.TemplateCarrierResourceCategory {
 		if s, _ := snap["AutoDetectRules"].(string); s != "" {
 			if err := ValidateAutoDetectRules(s); err != nil {

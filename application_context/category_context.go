@@ -69,6 +69,9 @@ func (ctx *MahresourcesContext) CreateCategory(categoryQuery *query_models.Categ
 	if err := ValidateMetaSchema(categoryQuery.MetaSchema); err != nil {
 		return nil, err
 	}
+	if err := ValidateSectionConfig(categoryQuery.SectionConfig); err != nil {
+		return nil, err
+	}
 
 	hookData := map[string]any{
 		"id":          float64(0),
@@ -166,6 +169,9 @@ func (ctx *MahresourcesContext) UpdateCategory(categoryQuery *query_models.Categ
 		return nil, err
 	}
 	if err := ValidateMetaSchema(categoryQuery.MetaSchema); err != nil {
+		return nil, err
+	}
+	if err := ValidateSectionConfig(categoryQuery.SectionConfig); err != nil {
 		return nil, err
 	}
 

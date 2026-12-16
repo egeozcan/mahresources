@@ -595,6 +595,9 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 	if err := ValidateMetaSchema(query.MetaSchema); err != nil {
 		return nil, err
 	}
+	if err := ValidateSectionConfig(query.SectionConfig); err != nil {
+		return nil, err
+	}
 
 	isNew := query.ID == 0
 	if isNew && strings.TrimSpace(query.Name) == "" {

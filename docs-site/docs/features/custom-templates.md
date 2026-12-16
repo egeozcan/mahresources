@@ -646,6 +646,8 @@ Categories, Resource Categories, and Note Types can define a `sectionConfig` JSO
 
 When a category has a `sectionConfig` set, its entities show or hide the corresponding built-in sections. Any section not mentioned in the config defaults to visible. An empty config (or no config) shows all sections.
 
+A save is refused with HTTP 400 when the value is not valid JSON, is not a JSON object (or `null`), or contains a `__proto__` key at any depth. Restoring a revision with such a value is refused too, and group import clears the field with a warning.
+
 The same controls apply to matching sections on list cards:
 
 | Card | Controls |
