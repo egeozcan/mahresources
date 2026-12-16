@@ -5,8 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 )
+
+// maxSectionConfigDepth is the deepest nesting of objects and arrays a Section
+// Config may have, counting the top-level object as depth 1. The edit page
+// serializes the stored value with JSON.stringify, which throws a RangeError
+// on nesting in the thousands.
+const maxSectionConfigDepth = 64
 
 // ValidateSectionConfig checks a carrier's Section Config before it is stored
 // (issue #154). It was stored exactly as submitted, and the edit page's
@@ -20,7 +28,10 @@ import (
 // decoding collapses duplicate member names before they can be checked (a
 // "__proto__" inside a superseded member would stay in the stored text) and
 // rejects number literals outside float64 range that the stored text may carry
-// in extension fields. The value must be exactly one JSON value.
+// in extension fields. The value must be exactly one JSON value. Number
+// literals that do not parse to a finite float64 (1e400) are refused, because
+// the browser serializes them as null and group export cannot decode them, and
+// nesting deeper than maxSectionConfigDepth is refused.
 func ValidateSectionConfig(raw string) error {
 	if raw == "" {
 		return nil
@@ -63,6 +74,9 @@ func ValidateSectionConfig(raw string) error {
 		if d, ok := tok.(json.Delim); ok {
 			switch d {
 			case '{', '[':
+				if len(isObject) >= maxSectionConfigDepth {
+					return fmt.Errorf("section config is nested deeper than %d levels", maxSectionConfigDepth)
+				}
 				isObject = append(isObject, d == '{')
 				expectKey = append(expectKey, d == '{')
 				continue
@@ -70,6 +84,11 @@ func ValidateSectionConfig(raw string) error {
 				isObject, expectKey = isObject[:top], expectKey[:top]
 				markValueDone(isObject, expectKey)
 				continue
+			}
+		}
+		if n, ok := tok.(json.Number); ok {
+			if f, err := strconv.ParseFloat(n.String(), 64); err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+				return fmt.Errorf("section config contains a number outside the finite float64 range: %s", n)
 			}
 		}
 		markValueDone(isObject, expectKey)

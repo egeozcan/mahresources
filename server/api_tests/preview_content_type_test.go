@@ -97,6 +97,28 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 		}
 	})
 
+	t.Run("ineligible row, current-format ETag", func(t *testing.T) {
+		res := &models.Resource{Name: "pvetagcur", Hash: "pvetagcurhash", ContentType: "application/x-foo"}
+		if err := tc.DB.Create(res).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "text/html", Data: []byte("<script>1</script>")}
+		if err := tc.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+		cur := `"v2-pvetagcurhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+		for _, inm := range []string{cur, "W/" + cur, `"x", ` + cur, "*"} {
+			rr := previewGet(tc, url, inm)
+			if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
+				t.Errorf("If-None-Match %s: %d %q, want 307 to the placeholder", inm, rr.Code, rr.Header().Get("Location"))
+			}
+			if got := rr.Header().Get("Etag"); got != "" {
+				t.Errorf("If-None-Match %s: placeholder carries ETag %q", inm, got)
+			}
+		}
+	})
+
 	t.Run("raster row", func(t *testing.T) {
 		res := &models.Resource{Name: "pvetagok", Hash: "pvetagokhash", ContentType: "application/x-foo"}
 		if err := tc.DB.Create(res).Error; err != nil {
@@ -118,6 +140,12 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 		}
 		if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
 			t.Errorf("current ETag %s: %d, want 304", etag, rr.Code)
+		}
+		if rr := previewGet(tc, url, `"x", W/`+etag); rr.Code != http.StatusNotModified {
+			t.Errorf("weak/list ETag: %d, want 304", rr.Code)
+		}
+		if rr := previewGet(tc, url, `"v2-pvetagokhash-100-100-0"`); rr.Code == http.StatusNotModified {
+			t.Errorf("different tag earned 304")
 		}
 		for _, v := range []string{"0", strconv.Itoa(int(row.ID))} {
 			old := `"pvetagokhash-100-100-` + v + `"`

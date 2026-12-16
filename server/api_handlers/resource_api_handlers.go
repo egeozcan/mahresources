@@ -645,12 +645,9 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		writer.Header().Set("Etag", e)
 		writer.Header().Set("Cache-Control", "max-age=2592000")
 
-		if match := request.Header.Get("If-None-Match"); match != "" {
-			if strings.Contains(match, e) {
-				writer.WriteHeader(http.StatusNotModified)
-				return
-			}
-		}
+		// A matching condition earns a 304 only once the stored row passes
+		// the eligibility gate below; an ineligible row is never "not modified".
+		notModified := ifNoneMatchHits(request.Header.Values("If-None-Match"), e)
 
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
@@ -670,6 +667,11 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			writer.Header().Del("Etag")
 			writer.Header().Set("Cache-Control", "no-cache")
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
+			return
+		}
+
+		if notModified {
+			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
 
@@ -1282,4 +1284,23 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 			_ = json.NewEncoder(writer).Encode(result)
 		}
 	}
+}
+
+// ifNoneMatchHits reports whether an If-None-Match header (possibly several
+// header lines, each a comma-separated list) names the entity tag etag. Tags
+// are compared whole, weakly (a W/ prefix is ignored, as RFC 9110 requires for
+// If-None-Match), and "*" matches any current representation.
+func ifNoneMatchHits(values []string, etag string) bool {
+	for _, v := range values {
+		for _, tag := range strings.Split(v, ",") {
+			tag = strings.TrimSpace(tag)
+			if tag == "*" {
+				return true
+			}
+			if strings.TrimPrefix(tag, "W/") == etag {
+				return true
+			}
+		}
+	}
+	return false
 }

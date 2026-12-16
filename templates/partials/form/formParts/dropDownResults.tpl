@@ -16,7 +16,7 @@
             <template x-for="(result, index) in results" :key="index">
                     <div
                         role="option"
-                        :id="'{{ id|escapejs }}-result-' + index"
+                        :id="{{ id|json }} + '-result-' + index"
                         :aria-selected="index === selectedIndex"
                         class="cursor-pointer p-2 flex block w-full rounded text-stone-900"
                         :class="{'bg-amber-700 !text-white': index === selectedIndex}"
@@ -37,7 +37,7 @@
             <template x-if="createCandidate">
                     <div
                         role="option"
-                        :id="'{{ id|escapejs }}-result-' + results.length"
+                        :id="{{ id|json }} + '-result-' + results.length"
                         :aria-selected="selectedIndex === results.length"
                         class="cursor-pointer p-2 flex block w-full rounded text-stone-900 border-t border-stone-200"
                         :class="{'bg-amber-700 !text-white': selectedIndex === results.length}"

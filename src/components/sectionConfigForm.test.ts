@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults } from './sectionConfigForm.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -188,5 +188,49 @@ describe('stripUnsafeKeys: deep nesting', () => {
     const { config } = sectionConfigForm(`{"future":${ext},"tags":false}`, 'group');
     expect(config.tags).toBe(false);
     expect(JSON.stringify(config.future)).toBe(ext);
+  });
+});
+
+describe('sectionConfigForm: submission is gated on an edit', () => {
+  it('submits nothing until the layout is edited, then the merged config', () => {
+    const form = sectionConfigForm('{"ownEntities":false,"tags":false}', 'group');
+    expect(form.dirty).toBe(false);
+    expect(form.serialized()).toBe('');
+    form.dirty = true;
+    expect(JSON.parse(form.serialized())).toEqual(form.config);
+  });
+
+  it('keeps the stored text out of the submission on an untouched save of an escaped newline', () => {
+    const stored = '{"future":"a\\nb","tags":false}';
+    const form = sectionConfigForm(stored, 'group');
+    expect(form.config.future).toBe('a\nb');
+    expect(form.config.tags).toBe(false);
+    expect(form.serialized()).toBe('');
+  });
+
+  it('answers empty instead of throwing for a config JSON.stringify cannot serialize', () => {
+    const form = sectionConfigForm('{}', 'group');
+    // JSON.stringify throws on a BigInt (and a RangeError on a nesting past the
+    // engine's stack); both must come back as '' rather than break the form.
+    form.config.future = { n: 10n };
+    form.dirty = true;
+    expect(form.serialized()).toBe('');
+  });
+});
+
+describe('currentSectionConfigJson', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads the form layout whether or not it was edited', () => {
+    const form = sectionConfigForm('{"tags":false}', 'note');
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    vi.stubGlobal('window', { Alpine: { $data: () => form } });
+    expect(JSON.parse(currentSectionConfigJson()).tags).toBe(false);
+  });
+
+  it('is empty without a form on the page', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    vi.stubGlobal('window', {});
+    expect(currentSectionConfigJson()).toBe('');
   });
 });

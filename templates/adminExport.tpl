@@ -1,6 +1,6 @@
 {% extends "/layouts/base.tpl" %}
 {% block body %}
-<div x-data="adminExport({ preselectedIds: '{{ preselectedGroupIds|escapejs }}' })" class="space-y-6">
+<div x-data="adminExport({ preselectedIds: {{ preselectedGroupIds|json }} })" class="space-y-6">
   {% if docsLinksEnabled %}
   <p class="text-sm text-stone-500">
     <a href="{{ docsURL("guides/export-import-guide") }}" target="_blank" rel="noopener" class="text-amber-700 hover:text-amber-900 underline">Export/import guide</a>

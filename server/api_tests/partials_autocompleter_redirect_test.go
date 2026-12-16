@@ -49,7 +49,7 @@ func TestAutocompleterNonRegression(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("code %d", rr.Code)
 	}
-	for _, s := range []string{`data-selector-profile="tag"`, `data-selector-field="editedId"`, `id="t1"`, `usage: 'group'`} {
+	for _, s := range []string{`data-selector-profile="tag"`, `data-selector-field="editedId"`, `id="t1"`, `usage: &quot;group&quot;`} {
 		if !strings.Contains(rr.Body.String(), s) {
 			t.Errorf("missing %s", s)
 		}

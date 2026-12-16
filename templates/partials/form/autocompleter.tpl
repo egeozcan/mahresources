@@ -3,14 +3,14 @@
 {# controls, ids and ARIA relationships. #}
 <div
         x-data="{% if profile == 'single' %}singleEntitySelector{% elif profile == 'multi' %}multiEntitySelector{% elif profile == 'creatable' %}creatableEntitySelector{% elif profile == 'tag' %}tagFieldSelector{% elif profile == 'tagEditor' %}tagEditorSelector{% endif %}({
-        {% if entity %}entity: '{{ entity|escapejs }}',{% endif %}
-        {% if usage %}{% if profile == 'tag' or profile == 'tagEditor' %}usage: '{{ usage|escapejs }}',{% else %}tagSuggestions: { usage: '{{ usage|escapejs }}' },{% endif %}{% endif %}
+        {% if entity %}entity: {{ entity|json }},{% endif %}
+        {% if usage %}{% if profile == 'tag' or profile == 'tagEditor' %}usage: {{ usage|json }},{% else %}tagSuggestions: { usage: {{ usage|json }} },{% endif %}{% endif %}
         selected: {{ selectedItems|json }} || [],
         {# The tag editor persists each association immediately, so it needs the endpoints #}
         {# and the owning entity rather than a form to submit. #}
         {% if profile == 'tagEditor' %}addUrl: '{{ addUrl }}', removeUrl: '{{ removeUrl }}', entityId: {{ entityId }},{% endif %}
-        {% if not standalone %}form: { name: '{{ elName|escapejs }}', minimum: parseInt('{{ min|escapejs }}') || 0 },{% endif %}
-        {% if max %}maximum: parseInt('{{ max|escapejs }}') || 0,{% endif %}
+        {% if not standalone %}form: { name: {{ elName|json }}, minimum: parseInt({{ min|json }}) || 0 },{% endif %}
+        {% if max %}maximum: parseInt({{ max|json }}) || 0,{% endif %}
         {% if categoryDecoration %}categoryDecoration: true,{% endif %}
         {% if parameters %}parameters: () => ({{ parameters }}),{% endif %}
         {# Finding 94: a merge form offered the entity being merged *into* as one of #}
@@ -69,10 +69,10 @@
                     :aria-invalid="errorMessage ? 'true' : null"
                     {# A caller with `help` gets the error id, the Required id and the help id, in that order; #}
                     {# every other caller keeps the single-id expression below. #}
-                    {% if help %}:aria-describedby="[errorMessage ? '{{ id|escapejs }}-error' : null, {% if isRequired %}'{{ id|escapejs }}-required'{% else %}null{% endif %}, '{{ id|escapejs }}-help'].filter(Boolean).join(' ')"
-                    {% else %}:aria-describedby="errorMessage ? '{{ id|escapejs }}-error' : {% if isRequired %}'{{ id|escapejs }}-required'{% elif describedBy %}'{{ describedBy|escapejs }}'{% else %}null{% endif %}"{% endif %}
+                    {% if help %}:aria-describedby="[errorMessage ? {{ id|json }} + '-error' : null, {% if isRequired %}{{ id|json }} + '-required'{% else %}null{% endif %}, {{ id|json }} + '-help'].filter(Boolean).join(' ')"
+                    {% else %}:aria-describedby="errorMessage ? {{ id|json }} + '-error' : {% if isRequired %}{{ id|json }} + '-required'{% elif describedBy %}{{ describedBy|json }}{% else %}null{% endif %}"{% endif %}
                     aria-owns="{{ id }}-listbox"
-                    :aria-activedescendant="selectedIndex >= 0 ? '{{ id|escapejs }}-result-' + selectedIndex : null"
+                    :aria-activedescendant="selectedIndex >= 0 ? {{ id|json }} + '-result-' + selectedIndex : null"
             >
             {% include "/partials/form/entityBrowseButton.tpl" %}
             </div>

@@ -39,8 +39,8 @@ func TestValidateSectionConfigRefusesWhitespaceOnly(t *testing.T) {
 	}
 }
 
-// The check walks member names before duplicates collapse, accepts number
-// literals outside float64 range, and requires exactly one JSON value.
+// The check walks member names before duplicates collapse, refuses numbers outside
+// float64 range and nesting past 64 levels, and requires exactly one JSON value.
 func TestValidateSectionConfigTokenWalk(t *testing.T) {
 	refused := []string{
 		`{"a":{"__proto__":{}},"a":{}}`,
@@ -56,6 +56,11 @@ func TestValidateSectionConfigTokenWalk(t *testing.T) {
 		`"x"`,
 		`5`,
 		`true`,
+		`{"n":1e400}`,
+		`{"n":-1e400}`,
+		`{"a":[1,{"b":2e999}]}`,
+		`{"x":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}`,
+		nestedConfig(65),
 	}
 	for _, raw := range refused {
 		if err := ValidateSectionConfig(raw); err == nil {
@@ -65,7 +70,10 @@ func TestValidateSectionConfigTokenWalk(t *testing.T) {
 		}
 	}
 	accepted := []string{
-		`{"n":1e400}`,
+		`{"n":1e308}`,
+		`{"n":-1e308}`,
+		`{"n":9007199254740993}`,
+		nestedConfig(64),
 		`{"a":{"b":[1,2,{"c":"__proto__"}]},"__proto__x":1,"proto":{}}`,
 		`{"tags":false}`,
 		`null`,
@@ -77,4 +85,10 @@ func TestValidateSectionConfigTokenWalk(t *testing.T) {
 			t.Errorf("%s refused: %v", raw, err)
 		}
 	}
+}
+
+// nestedConfig returns an object of exactly depth levels of nesting, counting
+// the top-level object as depth 1 (each deeper level is an array).
+func nestedConfig(depth int) string {
+	return `{"x":` + strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1) + `}`
 }

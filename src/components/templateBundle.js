@@ -11,7 +11,7 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
-import { mergeSectionConfig, sectionConfigDefaults } from './sectionConfigForm.js';
+import { mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
@@ -329,6 +329,9 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     },
 
     getEditor(name) {
+      // The hidden SectionConfig input is empty until the layout is edited; the
+      // preview, generator and bundle code want the layout the page shows.
+      if (name === 'SectionConfig') return currentSectionConfigJson();
       const input = document.querySelector(`[name="${name}"]`);
       return input ? input.value : '';
     },
@@ -351,6 +354,8 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         // Same shape-aware merge as the form load: keys absent from the source
         // keep their current value and a section stays an object.
         mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type));
+        // A fill is an edit: the hidden input starts submitting the layout.
+        data.dirty = true;
       }
     },
 
@@ -756,7 +761,10 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         return;
       }
       const data = window.Alpine.$data(el);
-      if (data) data.config = parsed;
+      if (data) {
+        data.config = parsed;
+        data.dirty = true;
+      }
     },
 
     editorsReady(fields) {

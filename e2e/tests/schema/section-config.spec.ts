@@ -284,9 +284,10 @@ test.describe.serial('Section Config Edit Form', () => {
     const fieldset = page.locator('fieldset:has(legend:text-is("Section Visibility"))');
     await expect(fieldset).toBeVisible();
 
-    // The hidden input is populated by Alpine - wait for it to have a value
+    // The hidden input submits nothing until the layout is edited, so a save of
+    // another field keeps the stored config.
     const hiddenInput = fieldset.locator('input[name="SectionConfig"]');
-    await expect(hiddenInput).toHaveAttribute('value', /.+/);
+    await expect(hiddenInput).toHaveValue('');
 
     // Find the Tags checkbox and verify it starts checked (default)
     const tagsCheckbox = fieldset.locator('label:has-text("Tags") input[type="checkbox"]').first();
@@ -295,6 +296,7 @@ test.describe.serial('Section Config Edit Form', () => {
     // Uncheck it
     await tagsCheckbox.uncheck();
     await expect(tagsCheckbox).not.toBeChecked();
+    await expect(hiddenInput).toHaveValue(/"tags":false/);
 
     // Save the form - click the submit button
     await page.locator('#template-editor-form').locator('button[type="submit"], input[type="submit"]').first().click();
@@ -307,8 +309,6 @@ test.describe.serial('Section Config Edit Form', () => {
     // Wait for Alpine.js to initialize again
     const fieldsetAfter = page.locator('fieldset:has(legend:text-is("Section Visibility"))');
     await expect(fieldsetAfter).toBeVisible();
-    const hiddenInputAfter = fieldsetAfter.locator('input[name="SectionConfig"]');
-    await expect(hiddenInputAfter).toHaveAttribute('value', /.+/);
 
     // Verify Tags checkbox is still unchecked (value persisted)
     const tagsCheckboxAfter = fieldsetAfter.locator('label:has-text("Tags") input[type="checkbox"]').first();

@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/html"
+
+	"mahresources/models"
 )
 
 // Issues #151 and #163: a request value placed inside a single-quoted JS string
@@ -39,34 +42,36 @@ func alpineExpressions(t *testing.T, body string) []string {
 	}
 }
 
+// jsonStringLiteral matches a complete double-quoted JS/JSON string literal.
+var jsonStringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
 // assertNoBreakout fails when a decoded Alpine expression carries the payload
-// with a live quote in front of it, i.e. the value closed its string literal.
+// outside a double-quoted string literal, i.e. the value escaped the literal
+// the |json filter wrapped it in. Inside one it is only data, quotes included.
 func assertNoBreakout(t *testing.T, body, breakout string) {
 	t.Helper()
 	for _, e := range alpineExpressions(t, body) {
-		if strings.Contains(e, breakout) {
-			t.Errorf("a request value closed a JS string literal in an Alpine expression: %s", e)
+		if strings.Contains(jsonStringLiteral.ReplaceAllString(e, `""`), breakout) {
+			t.Errorf("a request value escaped its JS string literal in an Alpine expression: %s", e)
 		}
 	}
 }
 
-var jsUnicodeEscape = regexp.MustCompile(`\\u[0-9A-Fa-f]{4}`)
-
-// jsUnescape decodes the \uXXXX escapes escapejs writes, giving the string
-// value a JS string literal holds. Only for positive comparisons: a decoded
-// \u0027 is a quote character inside the literal, not one that closes it.
-func jsUnescape(s string) string {
-	return jsUnicodeEscape.ReplaceAllStringFunc(s, func(m string) string {
-		r, _ := strconv.ParseUint(m[2:], 16, 32)
-		return string(rune(r))
-	})
+// jsonLit is the JS expression the |json filter renders for a string.
+func jsonLit(t *testing.T, v string) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func adminExportXData(t *testing.T, body string) string {
 	t.Helper()
 	for _, e := range alpineExpressions(t, body) {
 		if strings.HasPrefix(e, "x-data=adminExport(") {
-			return jsUnescape(strings.TrimPrefix(e, "x-data="))
+			return strings.TrimPrefix(e, "x-data=")
 		}
 	}
 	t.Fatalf("no adminExport x-data in the page")
@@ -79,12 +84,12 @@ func TestAdminExportPreselectedGroupsAreOnlyIDs(t *testing.T) {
 		groups string
 		want   string
 	}{
-		{"1,2,3", "adminExport({ preselectedIds: '1,2,3' })"},
-		{"'+alert(document.domain)+'", "adminExport({ preselectedIds: '' })"},
-		{"'});window.__xss=1;({a:'", "adminExport({ preselectedIds: '' })"},
-		{"5,'x',7", "adminExport({ preselectedIds: '5,7' })"},
-		{" 8 , 0, -1, 9x, 10", "adminExport({ preselectedIds: '8,10' })"},
-		{"", "adminExport({ preselectedIds: '' })"},
+		{"1,2,3", `adminExport({ preselectedIds: "1,2,3" })`},
+		{"'+alert(document.domain)+'", `adminExport({ preselectedIds: "" })`},
+		{"'});window.__xss=1;({a:'", `adminExport({ preselectedIds: "" })`},
+		{"5,'x',7", `adminExport({ preselectedIds: "5,7" })`},
+		{" 8 , 0, -1, 9x, 10", `adminExport({ preselectedIds: "8,10" })`},
+		{"", `adminExport({ preselectedIds: "" })`},
 	}
 	for _, c := range cases {
 		code, body := tc.getHTML(t, "/admin/export?groups="+url.QueryEscape(c.groups))
@@ -173,15 +178,15 @@ func TestAutocompleterKeepsLegitimateRequestValues(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("code %d", rr.Code)
 	}
-	exprs := jsUnescape(strings.Join(alpineExpressions(t, rr.Body.String()), "\n"))
-	for _, want := range []string{"usage: 'group'", "name: 'editedId'", "parseInt('1')", "parseInt('3')", "'tagEditor_0.123456-result-'"} {
+	exprs := strings.Join(alpineExpressions(t, rr.Body.String()), "\n")
+	for _, want := range []string{`usage: "group"`, `name: "editedId"`, `parseInt("1")`, `parseInt("3")`, `"tagEditor_0.123456" + '-result-'`} {
 		if !strings.Contains(exprs, want) {
 			t.Errorf("missing %q in the Alpine expressions:\n%s", want, exprs)
 		}
 	}
 
 	rr = doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&entity=resourceCategory&title=Category&id=entity-selector-3&standalone=true", nil, nil, nil)
-	if !strings.Contains(jsUnescape(strings.Join(alpineExpressions(t, rr.Body.String()), "\n")), "entity: 'resourceCategory'") {
+	if !strings.Contains(strings.Join(alpineExpressions(t, rr.Body.String()), "\n"), `entity: "resourceCategory"`) {
 		t.Errorf("entity name was dropped")
 	}
 }
@@ -197,7 +202,7 @@ func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
 		{"i1", "Gr\u00f6\u00dfe"},
 		{"i2", "a b"},
 		{"i3", "tags[0].name"},
-		// escapejs and HTML autoescape encode each value for its context, so
+		// |json and HTML autoescape encode each value for its context, so
 		// these survive as data instead of being dropped (review round 2).
 		{"i4", "R&D"},
 		{"R&D", "e"},
@@ -212,8 +217,8 @@ func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
 			continue
 		}
 		body := rr.Body.String()
-		exprs := jsUnescape(strings.Join(alpineExpressions(t, body), "\n"))
-		for _, want := range []string{"name: '" + c.name + "'", "'" + c.id + "-result-'"} {
+		exprs := strings.Join(alpineExpressions(t, body), "\n")
+		for _, want := range []string{"name: " + jsonLit(t, c.name), jsonLit(t, c.id) + " + '-result-'"} {
 			if !strings.Contains(exprs, want) {
 				t.Errorf("id=%q name=%q: missing %q in:\n%s", c.id, c.name, want, exprs)
 			}
@@ -278,4 +283,89 @@ func TestAutocompleterDropsUnusableIdsAndNames(t *testing.T) {
 			}
 		}
 	}
+}
+
+// sectionConfigFormArg decodes the first argument of the page's
+// sectionConfigForm(...) x-data call the way the browser evaluates it: the
+// attribute is HTML-decoded, then the argument is a JS string literal.
+func sectionConfigFormArg(t *testing.T, body string) string {
+	t.Helper()
+	for _, e := range alpineExpressions(t, body) {
+		rest, ok := strings.CutPrefix(e, "x-data=sectionConfigForm(")
+		if !ok {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var got string
+		if err := dec.Decode(&got); err != nil {
+			t.Fatalf("the sectionConfigForm argument is not a string literal that decodes: %v\n%s", err, e)
+		}
+		return got
+	}
+	t.Fatalf("no sectionConfigForm x-data in the page")
+	return ""
+}
+
+// R4-1: pongo2's escapejs rewrites a backslash followed by n into a real
+// newline, so a stored extension value holding the two characters \n reached
+// the browser as a line break inside the JSON string, JSON.parse failed and the
+// form fell back to defaults. The argument must decode to the exact stored text.
+func TestSectionConfigFormReceivesTheStoredJSONExactly(t *testing.T) {
+	stored := []string{
+		`{"future":"a\nb","tags":false}`,
+		`{"future":"x\ry\\n","note":"quote \" and 'single' </script> &amp; \u2028"}`,
+		`{"tags":false,"ownEntities":false}`,
+	}
+	for _, raw := range stored {
+		tc := SetupTestEnv(t)
+		cat := models.Category{Name: "sc-render-cat", SectionConfig: []byte(raw)}
+		rc := models.ResourceCategory{Name: "sc-render-rc", SectionConfig: []byte(raw)}
+		nt := models.NoteType{Name: "sc-render-nt", SectionConfig: []byte(raw)}
+		for _, row := range []any{&cat, &rc, &nt} {
+			if err := tc.DB.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		pages := map[string]string{
+			"category":         "/category/edit?id=" + strconv.FormatUint(uint64(cat.ID), 10),
+			"resourceCategory": "/resourceCategory/edit?id=" + strconv.FormatUint(uint64(rc.ID), 10),
+			"noteType":         "/noteType/edit?id=" + strconv.FormatUint(uint64(nt.ID), 10),
+		}
+		for name, path := range pages {
+			code, body := tc.getHTML(t, path)
+			if code != http.StatusOK {
+				t.Fatalf("%s: status %d", name, code)
+			}
+			if got := sectionConfigFormArg(t, body); got != raw {
+				t.Errorf("%s: sectionConfigForm received %q, want the stored %q", name, got, raw)
+			}
+		}
+	}
+}
+
+// R4-1: the hidden SectionConfig input submits nothing until the layout is
+// edited, so a save of another field keeps the stored column.
+func TestSectionConfigHiddenInputStartsEmpty(t *testing.T) {
+	tc := SetupTestEnv(t)
+	code, body := tc.getHTML(t, "/category/new")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	z := html.NewTokenizer(strings.NewReader(body))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		attrs := map[string]string{}
+		for _, a := range z.Token().Attr {
+			attrs[a.Key] = a.Val
+		}
+		if attrs["name"] == "SectionConfig" {
+			if attrs["value"] != "" || attrs[":value"] != "serialized()" {
+				t.Errorf("SectionConfig input: value=%q :value=%q, want empty value and :value=serialized()", attrs["value"], attrs[":value"])
+			}
+			return
+		}
+	}
+	t.Errorf("no SectionConfig input on /category/new")
 }

@@ -32,7 +32,37 @@ export function sectionConfigForm(initialJson, type) {
     // at every depth (the server rejects it too); other keys are kept as data.
     const config = JSON.parse(JSON.stringify(defaults));
     mergeSectionConfig(config, parsed, defaults);
-    return { config, type };
+    return {
+        config,
+        type,
+        // dirty: the author changed the layout (a control, a template bundle or a
+        // revision). Until then the form submits nothing for SectionConfig, so a
+        // save of an unrelated field keeps the stored column byte for byte: the
+        // form's merged view (defaults filled in, a bad section repaired) is for
+        // display and never written back by accident.
+        dirty: false,
+        // serialized is the hidden input's value: '' (the server keeps the stored
+        // config) until the layout is edited. A config that cannot be stringified
+        // (JSON.stringify throws RangeError on a pathologically nested value)
+        // also yields '', which keeps the stored config rather than failing the form.
+        serialized() {
+            return this.dirty ? stringifyConfig(this.config) : '';
+        },
+    };
+}
+
+// stringifyConfig is JSON.stringify that answers '' instead of throwing.
+export function stringifyConfig(config) {
+    try { return JSON.stringify(config) ?? ''; } catch { return ''; }
+}
+
+// currentSectionConfigJson is the form's effective layout as JSON, whether or
+// not it was edited: what a draft preview, a template bundle or the generator
+// should see. '' when the page has no section-config form.
+export function currentSectionConfigJson() {
+    const el = document.querySelector('[x-data^="sectionConfigForm"]');
+    const data = el && window.Alpine ? window.Alpine.$data(el) : null;
+    return data && data.config ? stringifyConfig(data.config) : '';
 }
 
 function isPlainObject(v) {

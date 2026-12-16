@@ -59,14 +59,24 @@ end
 --- attribute text itself never may: html_escape cannot help where no quote has
 --- to be broken out of (issue #169). Only a plain decimal is a number here:
 --- optional sign, digits with an optional fraction, optional exponent
---- ("1e-2", "2.5E3", ".5"). Hex, "inf", "nan" and anything else take the
---- default. The mantissa is normalised to carry a '.', because GopherLua's
+--- ("1e-2", "2.5E3", ".5"), or a hexadecimal integer literal (optional sign,
+--- 0x or 0X, hex digits only: "0x10" is 16, "-0x2" is -2); the converted
+--- number is emitted, never the source text. "inf", "nan" and anything else
+--- take the default. The mantissa is normalised to carry a '.', because GopherLua's
 --- tonumber rejects "1e-2" but accepts "1.0e-2".
 local function num_attr(str, default)
     if type(str) ~= "string" then return default end
     local s = str:match("^%s*(.-)%s*$")
     local sign, rest = s:match("^([+-]?)(.+)$")
     if not rest then return default end
+    local hex = rest:match("^0[xX](%x+)$")
+    if hex then
+        if #hex > 13 then return default end -- beyond 2^52: not exactly representable
+        local h = tonumber(hex, 16)
+        if h == nil then return default end
+        if sign == "-" then h = -h end
+        return h
+    end
     local mant, exp = rest:match("^([%d%.]+)[eE]([+-]?%d+)$")
     if not mant then mant = rest:match("^([%d%.]+)$") end
     if not mant then return default end

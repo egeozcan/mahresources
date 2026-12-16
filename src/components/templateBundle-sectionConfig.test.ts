@@ -83,3 +83,24 @@ describe('templateBundle.setSectionConfig', () => {
     expect((config.ownEntities as Record<string, unknown>).state).toBe('open');
   });
 });
+
+describe('templateBundle: filling the layout marks the form dirty', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('setSectionConfig and replaceSectionConfig start the hidden input submitting', () => {
+    const data: Record<string, unknown> = { config: { tags: true }, type: 'group', dirty: false };
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    vi.stubGlobal('window', { Alpine: { $data: () => data } });
+    const b = templateBundle({ carrier: 'category' });
+    b.setSectionConfig('');
+    expect(data.dirty).toBe(false);
+    b.setSectionConfig('{"tags":false}');
+    expect(data.dirty).toBe(true);
+    data.dirty = false;
+    b.replaceSectionConfig('{"tags":false}');
+    expect(data.dirty).toBe(true);
+    data.dirty = false;
+    b.replaceSectionConfig('not json');
+    expect(data.dirty).toBe(false);
+  });
+});

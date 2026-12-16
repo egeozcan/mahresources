@@ -5,6 +5,7 @@ import { runHost } from './templateRun.js';
 import { withheldFields } from './privacyLegend.js';
 import { changedSince, changeSummary, diffRows, draftSegments, draftWarnings, notAppliedSummary } from './templateDraftReview.js';
 import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNotice.js';
+import { currentSectionConfigJson } from './sectionConfigForm.js';
 
 // The CodeMirror view behind a field's editor container, or a promise of it: the editor
 // mounts from a lazy import, and a prompt can be submitted before that lands. Settles null
@@ -200,7 +201,7 @@ export function templateGeneration({ fieldName = '', mode = 'html' } = {}) {
         // the slots this request writes.
         name: form?.querySelector('[name="name"]')?.value || '',
         description: form?.querySelector('[name="Description"]')?.value || '',
-        sectionConfig: form?.querySelector('[name="SectionConfig"]')?.value || '',
+        sectionConfig: currentSectionConfigJson(),
         siblingSlots: JSON.stringify(Object.fromEntries(
           [...(form?.querySelectorAll('input[name^="Custom"]') || [])].map((input) => [input.name, input.value]),
         )),
