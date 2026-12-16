@@ -40,8 +40,10 @@ const (
 	noteAppSmallBodyLimit = 16 << 10
 	// pluginBodyLimit covers the /v1/plugins/ endpoints except the batch block
 	// render: a plugin API endpoint reads at most 1 MiB of body
-	// (pluginAPIMaxBodySize) and the display render 64 KiB.
-	pluginBodyLimit = 1 << 20
+	// (pluginAPIMaxBodySize) and the display render 64 KiB. It is one byte over,
+	// so the plugin API handler's own read of max+1 bytes still sees an
+	// oversized body and answers 413 rather than a read error.
+	pluginBodyLimit = 1<<20 + 1
 )
 
 // routeBodyLimit is the byte limit for a request path, or 0 for none.
