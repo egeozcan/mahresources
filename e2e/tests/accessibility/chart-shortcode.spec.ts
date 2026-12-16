@@ -64,6 +64,26 @@ test.describe('[chart] in a template', () => {
     await checkComponentA11y('.chart-report');
   });
 
+  test('fits wide glyphs beside the axis and reads the full team name', async ({ apiClient, page }) => {
+    const team = '软件工程师团队共同开发工具集项目';
+    const note = await apiClient.createNote({
+      name: 'Chart typography', ownerId: groupId, meta: JSON.stringify({ team, hours: 2 }),
+    });
+    try {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await page.goto(`/group?id=${groupId}`);
+      const teams = page.getByRole('region', { name: 'Tasks by team' });
+      const label = teams.locator('.mrql-chart__key-label').filter({ hasText: '软件' });
+      await expect(label).toBeVisible();
+      const bounds = await label.evaluate(el => (el as SVGTextElement).getBBox().x);
+      expect(bounds).toBeGreaterThan(20);
+      await teams.getByRole('group', { name: /Bar chart/ }).press('End');
+      await expect(teams.getByRole('status')).toHaveText(team + ': 1');
+    } finally {
+      await apiClient.deleteNote(note.ID);
+    }
+  });
+
   test('keeps dense data and focus inside a narrow panel after deferred insertion', async ({ page, checkComponentA11y }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`/group?id=${groupId}`);

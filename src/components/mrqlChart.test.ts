@@ -47,6 +47,7 @@ const monthly = {
 describe('formatBytesCompact', () => {
   it.each([
     [0, '0 B'],
+    [0.15, '0.15 B'],
     [512, '512 B'],
     [1023, '1023 B'],
     [1024, '1 KB'],

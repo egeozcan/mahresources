@@ -21,7 +21,7 @@ export function formatBytesCompact(n) {
   for (const [unit, size] of BYTE_UNITS) {
     if (n >= size) return (n / size).toFixed(1).replace(/\.0$/, '') + ' ' + unit;
   }
-  return `${n < 0.1 ? formatNumber(n) : +Number(n).toFixed(1)} B`;
+  return `${n < 1 ? formatNumber(n) : +Number(n).toFixed(1)} B`;
 }
 
 function formatNumber(v) {
@@ -408,10 +408,21 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   // axes
   if (horizontal) {
     svg.append(el('line', { x1: r2(zero), x2: r2(zero), y1: T, y2: T + ph, class: 'mrql-chart__axis' }));
-    model.points.forEach((p, i) => {
-      const text = p.label.length > maxChars ? p.label.slice(0, Math.max(1, maxChars - 1)) + '…' : p.label;
-      svg.append(el('text', { x: L - 8, y: r2(center(i) + 4), 'text-anchor': 'end', class: 'mrql-chart__key-label' }, text));
+    const labels = model.points.map((p, i) => {
+      const text = p.label.length > maxChars ? p.label.slice(0, maxChars - 1) + '…' : p.label;
+      const label = el('text', { x: L - 8, y: r2(center(i) + 4), 'text-anchor': 'end', class: 'mrql-chart__key-label' }, text);
+      svg.append(label);
+      return label;
     });
+    // The character estimate can be too short for wide glyphs. Read all
+    // widths before writing, so a pointer move only needs one SVG layout.
+    const fitted = labels.map(label => {
+      if (!(label.getComputedTextLength?.() > L - 32)) return null;
+      let end = label.getNumberOfChars();
+      while (end && label.getSubStringLength(0, end) > L - 44) end--;
+      return label.textContent.slice(0, end) + '…';
+    });
+    fitted.forEach((text, i) => { if (text) labels[i].textContent = text; });
     if (model.valueTitle.length * CHAR_PX <= pw) svg.append(el('text', { x: L + pw / 2, y: H - 8, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.valueTitle));
     if (model.keyTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
   } else {
