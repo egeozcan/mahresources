@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"mahresources/application_context"
 	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/download_queue"
@@ -369,6 +370,18 @@ func restartScopeDeniedForJob(ctx DownloadJobControl, request *http.Request, can
 	return restartScopeDeniedForCreator(ctx, request, creator)
 }
 
+// restartsADownload reports whether a legacy Resume or Retry of projection
+// restarts a download: a queue entry with no Job behind it, or a Job of a download
+// Kind. Only a download's stored input is a download submission to re-check, and
+// only a download fetches a URL another transfer may be fetching. Every other
+// queue-backed Kind (export, import, reduction, similarity) goes to the Job's own
+// command, whose Kind facts decide it as the canonical route does (#184).
+func restartsADownload(projection download_queue.DownloadProjection) bool {
+	return projection.CanonicalJobID == "" ||
+		projection.CanonicalKind == application_context.JobKindRemoteDownload ||
+		projection.CanonicalKind == application_context.JobKindDeferredDownload
+}
+
 // projectOrNotFound resolves one legacy id, answering 404 for an id that resolves
 // to nothing visible — the same answer a job that is not there gets, so an id
 // cannot be used to learn that somebody else's work exists.
@@ -561,9 +574,11 @@ func GetDownloadResumeHandler(ctx DownloadJobControl) func(writer http.ResponseW
 			// The stored payload is a record of what was once asked for, not a standing
 			// permission, so the same bar the submission cleared is cleared again —
 			// against the principal doing the resuming.
-			if err := restartScopeDeniedForJob(ctx, request, projection.CanonicalJobID); err != nil {
-				http_utils.HandleError(err, writer, request, http.StatusForbidden)
-				return
+			if restartsADownload(projection) {
+				if err := restartScopeDeniedForJob(ctx, request, projection.CanonicalJobID); err != nil {
+					http_utils.HandleError(err, writer, request, http.StatusForbidden)
+					return
+				}
 			}
 			result, err := ctx.ExecuteJobCommand(request.Context(), jobs.CommandRequest{
 				JobID:           projection.CanonicalJobID,
@@ -622,9 +637,11 @@ func GetDownloadRetryHandler(ctx DownloadJobControl) func(writer http.ResponseWr
 		}
 
 		if projection.CanonicalJobID != "" {
-			if err := restartScopeDeniedForJob(ctx, request, projection.CanonicalJobID); err != nil {
-				http_utils.HandleError(err, writer, request, http.StatusForbidden)
-				return
+			if restartsADownload(projection) {
+				if err := restartScopeDeniedForJob(ctx, request, projection.CanonicalJobID); err != nil {
+					http_utils.HandleError(err, writer, request, http.StatusForbidden)
+					return
+				}
 			}
 			commandRequest := jobs.CommandRequest{
 				JobID:           projection.CanonicalJobID,
@@ -649,7 +666,7 @@ func GetDownloadRetryHandler(ctx DownloadJobControl) func(writer http.ResponseWr
 
 		// The same anti-fork rule the /downloads page applies: a second job already
 		// fetching this URL means running this one too would transfer it twice.
-		if projection.Entry != nil {
+		if projection.Entry != nil && restartsADownload(projection) {
 			if live, running := download_queue.ActiveDownloadForURL(ctx.DownloadManager(), projection.Entry.GetURL()); running {
 				http_utils.HandleError(&download_queue.URLActiveError{JobID: live}, writer, request, http.StatusConflict)
 				return

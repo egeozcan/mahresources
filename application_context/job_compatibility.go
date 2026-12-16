@@ -261,6 +261,7 @@ func (ctx *MahresourcesContext) ProjectDownloadJobForRetry(id string) (download_
 		projection.CanonicalJobID = canonical.ID
 		projection.CanonicalVersion = canonical.Version
 		projection.CanonicalState = string(canonical.State)
+		projection.CanonicalKind = canonical.Kind
 		projection.LegacyNamespace = legacyNamespace
 		if entry, ok := ctx.downloadManager.GetJobByCanonicalJobID(canonical.ID); ok {
 			projection.Entry = entry

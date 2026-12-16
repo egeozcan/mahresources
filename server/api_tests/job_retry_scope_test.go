@@ -88,3 +88,97 @@ func TestRetryOfADownloadWhoseTargetLeftTheAskersScopeIsRefusedWithTheReason(t *
 		t.Fatalf("the refused retry created %d successors", successors)
 	}
 }
+
+// Issue #184. The legacy retry routes resolve every queue-backed handle to its
+// Job, and used to re-read every Job's stored input as a download's, so a failed
+// import parse was refused with a 403 blaming a download for every caller. A
+// non-download Job goes straight to the Job's own Retry, which applies the Kind's
+// command facts: the owner gets a successor, and a confined owner is still
+// refused (#126) with no successor.
+func TestLegacyRetryRetriesAFailedImportParse(t *testing.T) {
+	tc := setupAuthEnv(t)
+	installJobControlPlane(t, tc)
+	f := buildScopingFixture(t, tc)
+	bearer, userID := plainUserBearer(t, tc, "legacy-retry-import-user")
+	as := map[string]string{"Accept": "application/json", "Authorization": bearer}
+
+	failedParse := func() (handle, canonicalID string) {
+		t.Helper()
+		handle, canonicalID = submitImportParseForTest(t, tc, map[string]string{"Authorization": bearer})
+		if parsed := waitForCanonicalState(t, tc, canonicalID, "the parse to finish", func(s jobs.Snapshot) bool {
+			return s.State.Terminal()
+		}); parsed.State != jobs.StateSucceeded {
+			t.Fatalf("the parse ended %s (%+v)", parsed.State, parsed.Failure)
+		}
+		if err := tc.DB.Model(&models.Job{}).Where("id = ?", canonicalID).Updates(map[string]any{
+			"state": jobs.StateFailed, "failure_code": "import-parse-failed", "failure_class": jobs.FailureClassInternal,
+		}).Error; err != nil {
+			t.Fatalf("fail the parse: %v", err)
+		}
+		return handle, canonicalID
+	}
+	successors := func(canonicalID string) int64 {
+		t.Helper()
+		var n int64
+		if err := tc.DB.Model(&models.JobLink{}).Where("to_job_id = ? AND type = ?", canonicalID, models.JobLinkRetryOf).Count(&n).Error; err != nil {
+			t.Fatalf("count successors: %v", err)
+		}
+		return n
+	}
+
+	handle, canonicalID := failedParse()
+	res := postJSON(tc, "/v1/jobs/retry", fmt.Sprintf(`{"id":%q}`, handle), as)
+	if res.Code != http.StatusOK {
+		t.Fatalf("the owner's legacy Retry of a failed import parse answered %d: %s", res.Code, res.Body.String())
+	}
+	var body struct {
+		CanonicalJobID string `json:"canonicalJobId"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %s: %v", res.Body.String(), err)
+	}
+	if body.CanonicalJobID == "" || body.CanonicalJobID == canonicalID || successors(canonicalID) != 1 {
+		t.Fatalf("the Retry answered canonicalJobId %q with %d successors of %s, want one new successor",
+			body.CanonicalJobID, successors(canonicalID), canonicalID)
+	}
+
+	// A failed group export takes the same route.
+	exported := postJSON(tc, "/v1/groups/export", fmt.Sprintf(`{"rootGroupIds":[%d],"scope":{"subtree":true}}`, f.rootID), as)
+	if exported.Code != http.StatusAccepted {
+		t.Fatalf("export submit answered %d: %s", exported.Code, exported.Body.String())
+	}
+	var export struct {
+		JobID          string `json:"jobId"`
+		CanonicalJobID string `json:"canonicalJobId"`
+	}
+	if err := json.Unmarshal(exported.Body.Bytes(), &export); err != nil {
+		t.Fatalf("decode %s: %v", exported.Body.String(), err)
+	}
+	waitForCanonicalState(t, tc, export.CanonicalJobID, "the export to finish", func(s jobs.Snapshot) bool { return s.State.Terminal() })
+	if err := tc.DB.Model(&models.Job{}).Where("id = ?", export.CanonicalJobID).Updates(map[string]any{
+		"state": jobs.StateFailed, "failure_code": "export-failed", "failure_class": jobs.FailureClassInternal,
+	}).Error; err != nil {
+		t.Fatalf("fail the export: %v", err)
+	}
+	if res := postJSON(tc, "/v1/download/retry", fmt.Sprintf(`{"id":%q}`, export.JobID), as); res.Code != http.StatusOK || successors(export.CanonicalJobID) != 1 {
+		t.Fatalf("the owner's legacy Retry of a failed export answered %d: %s, with %d successors",
+			res.Code, res.Body.String(), successors(export.CanonicalJobID))
+	}
+
+	handle, canonicalID = failedParse()
+	if _, err := tc.AppCtx.UpdateUser(userID, &application_context.UserUpdate{
+		ScopeGroupID: application_context.UserField[*uint]{Set: true, Value: &f.rootID},
+	}); err != nil {
+		t.Fatalf("confine the owner: %v", err)
+	}
+	for _, route := range []string{"/v1/jobs/retry", "/v1/download/retry"} {
+		res := postJSON(tc, route, fmt.Sprintf(`{"id":%q}`, handle), as)
+		if res.Code == http.StatusOK || strings.Contains(res.Body.String(), "download") {
+			t.Errorf("a confined owner's legacy Retry through %s answered %d: %s, want a refusal that does not blame a download",
+				route, res.Code, res.Body.String())
+		}
+	}
+	if n := successors(canonicalID); n != 0 {
+		t.Fatalf("the refused Retries created %d successors", n)
+	}
+}

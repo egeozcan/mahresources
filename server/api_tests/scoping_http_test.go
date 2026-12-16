@@ -346,8 +346,8 @@ func TestScopedUser_ImportRoutesDenied(t *testing.T) {
 // /v1/jobs/{id}/outputs while /v1/imports/{id}/plan answered 403, and a Retry was
 // offered and run.
 //
-// The legacy POST /v1/jobs/retry is not asserted here: for an import Job it
-// already refuses everybody, because it re-reads the Job's input as a download's.
+// The legacy POST /v1/jobs/retry reaches the same Retry for an import Job; its
+// refusal of a confined owner is asserted in TestLegacyRetryRetriesAFailedImportParse.
 func TestScopedUser_ImportJobPlaneDenied(t *testing.T) {
 	tc := setupAuthEnv(t)
 	installJobControlPlane(t, tc)

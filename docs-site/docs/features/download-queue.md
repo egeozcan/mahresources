@@ -467,6 +467,11 @@ to an ancestor's id acts on the ancestor, and a Retry of an ancestor that
 already has a successor is refused. Either id resolves only to a Job the caller
 can see, and answers 404 otherwise.
 
+Resume and Retry check a download's stored submission against the caller's
+current scope before they act. A Job of another Kind goes to that Job's own
+command, with the checks the Job Center applies to it, so a failed import
+parse retries here as it does through `POST /v1/jobs/{id}/commands/retry`.
+
 A row for a transfer this process's queue no longer holds is projected from the
 durable Job, which keeps no plaintext URL: its `url` is the scheme and host only
 and it has no `name`. The same holds for download history rows once legacy
@@ -479,7 +484,7 @@ plaintext inputs are retired.
 | `POST` | `/v1/jobs/cancel` | Cancel a download |
 | `POST` | `/v1/jobs/pause` | Pause a download |
 | `POST` | `/v1/jobs/resume` | Resume a download |
-| `POST` | `/v1/jobs/retry` | Retry a download |
+| `POST` | `/v1/jobs/retry` | Retry a failed or cancelled Job of any Kind listed above |
 | `GET` | `/v1/jobs/get` | Return one job snapshot by id |
 | `POST` | `/v1/jobs/clearCompleted` | Clear every finished job (completed, failed, cancelled) from the legacy queue; canonical Jobs are not dismissed |
 | `GET` | `/v1/jobs/events` | SSE event stream (all job types) |
