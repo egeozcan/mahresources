@@ -1,6 +1,7 @@
 package groupio
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1700,8 +1701,8 @@ func (ctx *opCtx) loadNotePayload(id uint, plan *exportPlan) (*archive.NotePaylo
 			SourceID: uint64(b.ID),
 			Type:     b.Type,
 			Position: b.Position,
-			Content:  jsonToMap(b.Content),
-			State:    jsonToMap(b.State),
+			Content:  jsonToExactMap(b.Content),
+			State:    jsonToExactMap(b.State),
 		})
 	}
 
@@ -2247,6 +2248,22 @@ func jsonToMap(j types.JSON) map[string]any {
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(j), &m); err != nil || m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// jsonToExactMap is jsonToMap that keeps every number as its literal text
+// (json.Number), so a block's content and state are written to the archive as
+// stored: a float64 cannot hold every JSON number exactly (#194).
+func jsonToExactMap(j types.JSON) map[string]any {
+	if len(j) == 0 {
+		return map[string]any{}
+	}
+	dec := json.NewDecoder(bytes.NewReader(j))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil || m == nil {
 		return map[string]any{}
 	}
 	return m

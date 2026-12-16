@@ -417,3 +417,61 @@ func TestApplyImport_SpreadsheetBlockRoundTrips(t *testing.T) {
 		t.Errorf(`cell 6:0 rawValue = %#v, want the string "12345678901234567890"`, rich2.Sheets[0].Cells["6:0"].RawValue)
 	}
 }
+
+type anyObjectBlockType struct{}
+
+func (anyObjectBlockType) Type() string { return "test:any-object" }
+func (anyObjectBlockType) ValidateContent(c json.RawMessage) error {
+	var v map[string]any
+	return json.Unmarshal(c, &v)
+}
+func (anyObjectBlockType) ValidateState(s json.RawMessage) error {
+	var v map[string]any
+	return json.Unmarshal(s, &v)
+}
+func (anyObjectBlockType) DefaultContent() json.RawMessage { return json.RawMessage(`{}`) }
+func (anyObjectBlockType) DefaultState() json.RawMessage   { return json.RawMessage(`{}`) }
+
+// decodeExact decodes JSON keeping every number as its literal text, so a
+// comparison of two decodings never goes through float64.
+func decodeExact(t *testing.T, raw []byte) any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return v
+}
+
+// A block's content and state cross export and import as the stored JSON:
+// numbers a float64 cannot hold exactly come back unchanged (#194).
+func TestApplyImport_BlockNumbersRoundTripExactly(t *testing.T) {
+	block_types.RegisterBlockType(anyObjectBlockType{})
+	t.Cleanup(func() { block_types.UnregisterBlockType("test:any-object") })
+
+	content := `{"big":9007199254740993,"dec":0.1000000000000000055511151231257827,"nested":{"list":[12345678901234567890,-9007199254740995]}}`
+	state := `{"cursor":9007199254740993,"ratio":3.14159265358979323846264338327950288}`
+	f := newBlockFixture(t, "blocks_numbers_src", []models.NoteBlock{
+		{Type: "test:any-object", Position: "a", Content: types.JSON(content), State: types.JSON(state)},
+	})
+
+	check := func(label string, dst *opCtx, policy string) {
+		if _, err := importBlockArchive(t, dst, f.tar, policy, label); err != nil {
+			t.Fatalf("%s apply: %v", label, err)
+		}
+		got := blocksOf(t, dst)
+		if len(got) != 1 {
+			t.Fatalf("%s: want 1 block, got %+v", label, got)
+		}
+		if !reflect.DeepEqual(decodeExact(t, got[0].Content), decodeExact(t, []byte(content))) {
+			t.Errorf("%s: content changed:\n got %s\nwant %s", label, got[0].Content, content)
+		}
+		if !reflect.DeepEqual(decodeExact(t, got[0].State), decodeExact(t, []byte(state))) {
+			t.Errorf("%s: state changed:\n got %s\nwant %s", label, got[0].State, state)
+		}
+	}
+	check("blocks-numbers-create", createGUIDIsolatedContext(t, "blocks_numbers_dst"), "")
+	check("blocks-numbers-replace", f.ctx, "replace")
+}
