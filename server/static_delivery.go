@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"mahresources/server/http_utils"
 )
 
 // How static files reach the browser: compressed when they are text, and
@@ -316,6 +318,56 @@ func (w *cacheOnSuccessWriter) Write(b []byte) (int, error) {
 
 // ReadFrom keeps net/http's sendfile path for the stored file behind it.
 func (w *cacheOnSuccessWriter) ReadFrom(src io.Reader) (int64, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return readFrom(w.ResponseWriter, src)
+}
+
+// protectStoredFiles keeps an uploaded file from running in the primary origin.
+// http.FileServer types a file by its extension, so a stored .html or .svg is
+// served as text/html or image/svg+xml, inline, same-origin with the app. The
+// response's own Content-Type decides: anything outside the inline allow-list
+// gets a sandbox CSP and, for a file, Content-Disposition: attachment. A
+// trailing-slash path is a directory (its listing, or its index.html), which
+// has no filename to download as, so it gets the sandbox alone.
+func protectStoredFiles(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&storedFileSafetyWriter{
+			ResponseWriter: w,
+			filename:       path.Base(r.URL.Path),
+			asDownload:     !strings.HasSuffix(r.URL.Path, "/"),
+		}, r)
+	})
+}
+
+type storedFileSafetyWriter struct {
+	http.ResponseWriter
+	filename    string
+	asDownload  bool
+	wroteHeader bool
+}
+
+func (w *storedFileSafetyWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		h := w.Header()
+		// Only a file served as such is a download; an error body is not.
+		download := w.asDownload && (code == http.StatusOK || code == http.StatusPartialContent)
+		http_utils.ApplyStoredFileSafety(h, h.Get("Content-Type"), w.filename, download)
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *storedFileSafetyWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// ReadFrom keeps net/http's sendfile path for the stored file behind it.
+func (w *storedFileSafetyWriter) ReadFrom(src io.Reader) (int64, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}

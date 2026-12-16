@@ -57,7 +57,7 @@ func BuildPrimaryRouter(appContext *application_context.MahresourcesContext, fs 
 	// denied for every principal, including administrators.
 	router.PathPrefix(filePathPrefix).Handler(cacheStoredFiles(filePathPrefix, appContext.AuthEnabled(),
 		guardedFileServer(appContext, filePathPrefix, "", mainStorageRoot,
-			http.StripPrefix(filePathPrefix, http.FileServer(afero.NewHttpFs(fs).Dir("/"))))))
+			protectStoredFiles(http.StripPrefix(filePathPrefix, http.FileServer(afero.NewHttpFs(fs).Dir("/")))))))
 	// /public/ assets are served with a wildcard CORS header: the template
 	// live-preview pane loads the app bundle as a module script from a
 	// sandboxed (opaque-origin) iframe, and module fetches are CORS-gated.
@@ -71,7 +71,7 @@ func BuildPrimaryRouter(appContext *application_context.MahresourcesContext, fs 
 		pathKey := fmt.Sprintf("/%v/", key)
 		router.PathPrefix(pathKey).Handler(cacheStoredFiles(pathKey, appContext.AuthEnabled(),
 			guardedFileServer(appContext, pathKey, key, systemName,
-				http.StripPrefix(pathKey, http.FileServer(afero.NewHttpFs(system).Dir("/"))))))
+				protectStoredFiles(http.StripPrefix(pathKey, http.FileServer(afero.NewHttpFs(system).Dir("/")))))))
 	}
 
 	return router
