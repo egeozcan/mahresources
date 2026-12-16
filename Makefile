@@ -12,7 +12,7 @@ DEFAULT_BUILD_TAGS := json1 fts5
 
 .PHONY: help bootstrap bootstrap-e2e build build-css build-js build-server cli \
 	install install-server install-cli docs docs-cli docs-lint docs-site docs-serve \
-	docs-fresh test test-go test-go-sharded test-ui test-e2e test-cli-e2e test-cli-doctest \
+	docs-fresh test test-go test-go-sharded test-go-postgres test-ui test-e2e test-cli-e2e test-cli-doctest \
 	test-a11y test-e2e-all lint ci openapi openapi-validate dev clean
 
 help:
@@ -40,6 +40,7 @@ help:
 		'  test               Run the fast local checks (Go tests + frontend unit tests)' \
 		'  test-go            Run Go tests with BUILD_TAGS' \
 		'  test-go-sharded    Run Go tests as GO_TEST_SHARDS concurrent shards (faster on many cores)' \
+		'  test-go-postgres   Run the postgres-tagged Go tests (needs Docker)' \
 		'  test-ui            Run frontend unit tests' \
 		'  test-e2e           Run browser e2e tests against an ephemeral server' \
 		'  test-cli-e2e       Run CLI e2e tests against an ephemeral server' \
@@ -167,8 +168,10 @@ test:
 	$(MAKE) test-go; \
 	$(MAKE) test-ui
 
+# -timeout: go test's 10-minute default per package is within reach of
+# application_context and server/api_tests on a loaded machine.
 test-go:
-	go test --tags '$(BUILD_TAGS)' ./...
+	go test --tags '$(BUILD_TAGS)' -timeout 30m ./...
 
 # The CI shards (scripts/go-test-shard.sh), all at once on this machine, sharing
 # its cores. `go test ./...` is bounded by its slowest package however many cores
@@ -185,6 +188,11 @@ test-go-sharded:
 	status=0; \
 	for p in $$pids; do wait $$p || status=1; done; \
 	exit $$status
+
+# Only the tests the postgres tag adds (the SQLite ones are test-go's), against
+# a testcontainers Postgres per package. The CI postgres job runs the same set.
+test-go-postgres:
+	GO_TEST_TAGS='$(BUILD_TAGS) postgres' GO_TEST_BASE_TAGS='$(BUILD_TAGS)' scripts/go-test-shard.sh 1 1
 
 test-ui:
 	npm run test:unit
@@ -206,12 +214,14 @@ test-e2e-all:
 
 lint:
 	@if command -v staticcheck >/dev/null 2>&1; then \
-		staticcheck ./...; \
+		staticcheck -tags '$(BUILD_TAGS)' ./...; \
 	else \
 		echo "staticcheck is required for 'make lint'."; \
-		echo "Install it with: go install honnef.co/go/tools/cmd/staticcheck@latest"; \
+		echo "Install the version CI pins: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2"; \
 		exit 1; \
 	fi
+	@unformatted=$$(git ls-files '*.go' | xargs gofmt -l); \
+	if [ -n "$$unformatted" ]; then echo "Not gofmt-clean:"; echo "$$unformatted"; exit 1; fi
 
 ci:
 	@set -e; \

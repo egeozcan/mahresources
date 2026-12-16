@@ -21,6 +21,16 @@
 # it does not compile.
 #
 # GO_TEST_TAGS sets the build tags (default: json1 fts5).
+#
+# GO_TEST_BASE_TAGS, when set, narrows the shard to the tests GO_TEST_TAGS adds:
+# a test that `go test -list` also finds under the base tags is left out. The
+# Postgres job runs GO_TEST_TAGS='json1 fts5 postgres' over a base of 'json1 fts5',
+# so it runs every postgres-tagged test and none of the SQLite tests the other
+# job already ran, and still compiles every package under the postgres tag.
+#
+# GO_TEST_TIMEOUT is each test binary's -timeout (default: 30m). go test's own
+# default is 10 minutes, which a slow package on a loaded machine can pass with
+# no code defect behind it, and then fails with a panic that reads like a hang.
 set -euo pipefail
 
 usage="usage: $0 <index> <total>"
@@ -32,6 +42,8 @@ if ! [[ $index =~ ^[1-9][0-9]*$ && $total =~ ^[1-9][0-9]*$ ]] || (( index > tota
 fi
 
 export GO_TEST_TAGS=${GO_TEST_TAGS:-json1 fts5}
+export GO_TEST_TIMEOUT=${GO_TEST_TIMEOUT:-30m}
+base_tags=${GO_TEST_BASE_TAGS:-}
 jobs=${GO_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 
 work=$(mktemp -d)
@@ -41,19 +53,32 @@ if ! go test -tags "$GO_TEST_TAGS" -list . ./... > "$work/list"; then
 	cat "$work/list"
 	exit 1
 fi
+: > "$work/base"
+if [[ -n $base_tags ]] && ! go test -tags "$base_tags" -list . ./... > "$work/base"; then
+	cat "$work/base"
+	exit 1
+fi
 
 # One line per package this shard has tests in: "<count>\t<package>\t<regex>".
+# The base listing (empty without GO_TEST_BASE_TAGS) is read first, and each of
+# its tests is skipped in the main listing.
 awk -v shard="$index" -v total="$total" '
 	/^(Test|Example|Fuzz)/ { names[n++] = $1; next }
 	/^ok[ \t]/ {
+		if (FILENAME == base) {
+			for (i = 0; i < n; i++) { known[$2 "\t" names[i]] = 1 }
+			n = 0
+			next
+		}
 		re = ""; count = 0
 		for (i = 0; i < n; i++) {
+			if (($2 "\t" names[i]) in known) { continue }
 			if (deal++ % total == shard - 1) { re = re (count++ ? "|" : "") names[i] }
 		}
 		if (count) printf "%d\t%s\t^(%s)$\n", count, $2, re
 		n = 0
 	}
-' "$work/list" | sort -t "$(printf '\t')" -k1,1nr > "$work/plan"
+' base="$work/base" "$work/base" "$work/list" | sort -t "$(printf '\t')" -k1,1nr > "$work/plan"
 
 echo "shard $index/$total: $(awk -F '\t' '{ s += $1 } END { print s + 0 }' "$work/plan") tests in $(wc -l < "$work/plan" | tr -d ' ') packages, $jobs at a time"
 
@@ -63,7 +88,7 @@ split -l 1 -a 4 "$work/plan" "$work/pkg."
 # shellcheck disable=SC2016 # expanded by the inner sh, not here
 if ! ls "$work"/pkg.* | xargs -P "$jobs" -n 1 sh -c '
 	IFS="$(printf "\t")" read -r _ pkg re < "$1"
-	go test -tags "$GO_TEST_TAGS" -count=1 -run "$re" "$pkg" > "$1.out" 2>&1
+	go test -tags "$GO_TEST_TAGS" -count=1 -timeout "$GO_TEST_TIMEOUT" -run "$re" "$pkg" > "$1.out" 2>&1
 	status=$?
 	cat "$1.out"
 	exit "$status"

@@ -240,17 +240,20 @@ The `test:with-server` scripts automatically find an available port, start an ep
 ### Postgres Tests (requires Docker)
 
 ```bash
-# Run Go tests against Postgres (MRQL + API)
-go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1
+# Run every postgres-tagged Go test, in every package (what the CI Postgres job runs)
+make test-go-postgres
+
+# One package's Postgres tests, e.g. while working on it
+go test --tags 'json1 fts5 postgres' ./application_context/... -run 'Postgres|PG' -count=1 -timeout 40m
 
 # Run E2E tests against Postgres
 cd e2e && npm run test:with-server:postgres
 
 # Run all Postgres tests (Go + E2E)
-go test --tags 'json1 fts5 postgres' ./mrql/... ./server/api_tests/... -count=1 && cd e2e && npm run test:with-server:postgres
+make test-go-postgres && cd e2e && npm run test:with-server:postgres
 ```
 
-**Note:** Postgres tests should be run when finishing features or bugfixes, alongside regular SQLite tests. They require Docker to be running.
+**Note:** Postgres tests should be run when finishing features or bugfixes, alongside regular SQLite tests. They require Docker to be running. `make test-go-postgres` runs only the tests that the `postgres` tag adds, across `application_context`, `jobs`, `mrql`, `server/api_tests` and the root package; the SQLite tests in those packages are `make test-go`'s.
 
 **Manual server management** (if you need more control):
 
