@@ -105,16 +105,6 @@ func (a *pluginDBAdapter) RunInTransaction(inv *plugin_system.Invocation, body f
 	return a.runBoundTransaction(bound, inv, func(txInv *plugin_system.Invocation, _ *pluginDBAdapter) error { return body(txInv) })
 }
 
-// runInTransaction is RunInTransaction with the transaction-bound adapter
-// handed to the body as well, which is how a Go test reaches it without Lua.
-func (a *pluginDBAdapter) runInTransaction(inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
-	bound := a.boundContext(inv)
-	if err := bound.requireWriteRole("open a plugin transaction"); err != nil {
-		return err
-	}
-	return a.runBoundTransaction(bound, inv, body)
-}
-
 // runBoundTransaction opens the transaction for a context that has already
 // been bound to the invocation's principal and passed the write-role guard.
 func (a *pluginDBAdapter) runBoundTransaction(bound *MahresourcesContext, inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {

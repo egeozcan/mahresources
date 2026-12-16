@@ -233,3 +233,13 @@ func TestPluginTransactionPG_GroupUpdateAfterARowWriteDoesNotDeadlockAMerge(t *t
 		})
 	}
 }
+
+// runInTransaction is RunInTransaction with the transaction-bound adapter
+// handed to the body as well, which is how a Go test reaches it without Lua.
+func (a *pluginDBAdapter) runInTransaction(inv *plugin_system.Invocation, body func(*plugin_system.Invocation, *pluginDBAdapter) error) error {
+	bound := a.boundContext(inv)
+	if err := bound.requireWriteRole("open a plugin transaction"); err != nil {
+		return err
+	}
+	return a.runBoundTransaction(bound, inv, body)
+}

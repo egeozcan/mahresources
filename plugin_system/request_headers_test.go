@@ -3,6 +3,7 @@ package plugin_system
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -208,5 +209,19 @@ func TestUnparseableMultipartBodyIsWithheld(t *testing.T) {
 		if got := RedactCredentialBody(ct, body); got != "" {
 			t.Errorf("%s: body not withheld: %q", name, got)
 		}
+	}
+}
+
+// A Referer repeats the previous page's query string, so a csrf_token a stale
+// client put in a URL is stripped from it too; the rest of the URL is kept.
+func TestSafeRequestHeadersStripTheCSRFTokenFromReferer(t *testing.T) {
+	header := http.Header{}
+	header.Set("Referer", "https://mah.example/plugins/p/page?a=1&csrf_token=SECRET&b=2")
+	got, _ := SafeRequestHeaders(header)["referer"].(string)
+	if strings.Contains(got, "SECRET") || strings.Contains(got, "csrf_token") {
+		t.Fatalf("referer still carries the token: %q", got)
+	}
+	if got != "https://mah.example/plugins/p/page?a=1&b=2" {
+		t.Fatalf("referer changed beyond the token: %q", got)
 	}
 }

@@ -54,6 +54,15 @@ func SafeRequestHeaders(header http.Header) map[string]any {
 		if credentialHeaders[lower] {
 			continue
 		}
+		if lower == "referer" {
+			// A Referer repeats the previous page's URL, query string and
+			// all, so a csrf_token a stale client put there would reach the
+			// plugin through this header.
+			values = redactRefererValues(values)
+			if len(values) == 0 {
+				continue
+			}
+		}
 		if len(values) == 1 {
 			out[lower] = values[0]
 			continue
@@ -63,6 +72,20 @@ func SafeRequestHeaders(header http.Header) map[string]any {
 			items[i] = v
 		}
 		out[lower] = items
+	}
+	return out
+}
+
+// redactRefererValues strips credential query pairs from Referer values. A
+// value that does not parse as a URL is dropped rather than passed on.
+func redactRefererValues(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		u, err := url.Parse(v)
+		if err != nil {
+			continue
+		}
+		out = append(out, RedactedRequestURL(u))
 	}
 	return out
 }
