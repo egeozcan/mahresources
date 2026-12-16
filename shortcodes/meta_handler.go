@@ -54,7 +54,8 @@ type MetaShortcodeContext struct {
 	// is never checked; raw="true" ([property], [meta inline], [item]) is
 	// therefore ignored and the value escaped. It carries to every context the
 	// render derives (an [mrql] or [using] result, a deferred body's token), so
-	// an admin template reached from user content is escaped too.
+	// an admin template reached from user content is escaped too. Such a render
+	// also runs no plugin shortcode and no query (processWithDepth, #106).
 	UntrustedSource bool
 	// outer is the context a [using] block switched away from, nil at the top
 	// of a render and on every MRQL result. Nothing reads it yet; it is carried

@@ -227,6 +227,22 @@ func Process(reqCtx context.Context, input string, ctx MetaShortcodeContext, ren
 }
 
 func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	// Untrusted content (a Description or note text block under -auth) runs no
+	// plugin and no query, whoever views it. Any account that may write the
+	// entity can author it, a group-limited one included, while every access
+	// decision at this seam (plugin reach, MRQL scope, the plugin's mah.db
+	// identity) is the viewer's: the author would choose a plugin's inputs and
+	// a query, and an administrator viewing the page would supply the
+	// authority (#106). Nothing records who wrote the text, and who may write
+	// the entity now says nothing about who wrote it then, so there is no
+	// narrower rule to apply. Template slots, written by admins and editors,
+	// are where plugin output and queries belong. Every expansion passes
+	// through here, so a [lazy] body, a partial or a plugin's own output gets
+	// the same answer.
+	if ctx.UntrustedSource {
+		renderer = nil
+		executor = unavailableForUntrustedSource
+	}
 	// Admit the source before anything copies or parses it. Every partial,
 	// plugin output and re-processed branch passes through here, so repetition
 	// is what the parsed-source budget measures.
@@ -453,4 +469,11 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 	b.WriteString(input[lastEnd:])
 
 	return b.String()
+}
+
+// unavailableForUntrustedSource is the query executor of an untrusted render:
+// every query is refused with ErrQueryUnavailable, which the query-running
+// handlers render as an inert comment.
+func unavailableForUntrustedSource(context.Context, string, QueryOptions) (*QueryResult, error) {
+	return nil, ErrQueryUnavailable
 }
