@@ -369,3 +369,29 @@ func TestSectionConfigHiddenInputStartsEmpty(t *testing.T) {
 	}
 	t.Errorf("no SectionConfig input on /category/new")
 }
+
+// The client parsed min and max with parseInt, which accepts surrounding
+// whitespace. A padded value must still make the field required and cap the
+// selection, and the template gets the trimmed number.
+func TestAutocompleterKeepsPaddedMinAndMax(t *testing.T) {
+	tc := SetupTestEnv(t)
+	rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=tag&usage=group&id=pad1&elName=f&min="+url.QueryEscape(" 1 ")+"&max="+url.QueryEscape(" 3 "), nil, nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d", rr.Code)
+	}
+	exprs := strings.Join(alpineExpressions(t, rr.Body.String()), "\n")
+	for _, want := range []string{`minimum: parseInt("1")`, `maximum: parseInt("3")`} {
+		if !strings.Contains(exprs, want) {
+			t.Errorf("missing %q in:\n%s", want, exprs)
+		}
+	}
+	if !strings.Contains(rr.Body.String(), `id="pad1-required"`) {
+		t.Errorf("a padded min=1 did not mark the field required")
+	}
+	for _, bad := range []string{"1x", "1 2", "", "  "} {
+		rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=tag&usage=group&id=pad2&elName=f&min="+url.QueryEscape(bad)+"&max="+url.QueryEscape(bad), nil, nil, nil)
+		if strings.Contains(rr.Body.String(), `id="pad2-required"`) || strings.Contains(rr.Body.String(), "maximum:") {
+			t.Errorf("min/max %q was accepted", bad)
+		}
+	}
+}

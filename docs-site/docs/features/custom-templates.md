@@ -646,15 +646,31 @@ Categories, Resource Categories, and Note Types can define a `sectionConfig` JSO
 
 When a category has a `sectionConfig` set, its entities show or hide the corresponding built-in sections. Any section not mentioned in the config defaults to visible. An empty config (or no config) shows all sections.
 
-A value is valid when it is empty, JSON `null`, or a single JSON object with no `__proto__` key at any depth. The key is refused wherever it appears in the text, including inside a member that a later duplicate member name overrides. Two more limits apply to the whole text: every number must parse to a finite 64-bit float (`1e400` and `-1e400` are refused, `1e308` is accepted; integers that round when parsed, such as `9007199254740993`, are accepted), and objects and arrays may nest at most 64 levels deep, counting the top-level object as level 1. Anything else (text that is not JSON, an array, a string, a number, more than one JSON value, an object containing `__proto__`, a number outside the float64 range, or nesting deeper than 64 levels) is refused. What the caller sees depends on the surface:
+A value is valid when it is empty, the text `null`, or a single JSON object with no `__proto__` key at any depth. The text must be valid UTF-8; bytes that are not are refused with a "section config is not valid UTF-8" error before the JSON is read. The key is refused wherever it appears in the text, including inside a member that a later duplicate member name overrides. Two more limits apply to the whole text: every number must parse to a finite 64-bit float (`1e400` and `-1e400` are refused, `1e308` is accepted; integers that round when parsed, such as `9007199254740993`, are accepted), and objects and arrays may nest at most 64 levels deep, counting the top-level object as level 1. Anything else (text that is not valid UTF-8, text that is not JSON, an array, a string, a number, more than one JSON value, an object containing `__proto__`, a number outside the float64 range, or nesting deeper than 64 levels) is refused. What the caller sees depends on the surface:
 
 - **JSON API:** the create or update request returns HTTP 400 with an error that names the section config, and nothing is saved.
-- **Browser forms, Category and Note Type:** the form redirects back to its create or edit page with the submitted values and the error in the `error` query parameter.
+- **Browser forms, Category and Note Type:** the form redirects back to its create or edit page with every submitted field in the query string and the error in the `error` query parameter. The page restores only the **Name** and **Description** fields from that query string. Every other field, the Section Visibility layout included, is reloaded from the stored record (empty on the create page), so the rejected layout is not shown again and has to be re-entered.
 - **Browser form, Resource Category:** the form does not redirect. It renders the app's HTTP 400 error page with the error message, and the typed values are not carried back.
-- **Revision restore:** a restore that would write an invalid `SectionConfig` is refused and records nothing. A single-slot restore of another slot leaves `SectionConfig` as it is and is not checked against it.
+- **Revision restore:** a restore that would write an invalid `SectionConfig` is refused and records nothing. A whole-revision restore and a restore of the `SectionConfig` slot are always checked, even when the revision's value is identical to the current invalid one. Only a single-slot restore of a different slot leaves `SectionConfig` as it is and skips the check.
 - **Group import:** an archive definition whose `section_config` is not a JSON object (an array, a string, a number) fails to decode, which fails the import. A decoded object that the validator refuses, such as one containing `__proto__`, is cleared with a warning and the rest of the definition is imported.
 
-An update that omits `sectionConfig`, or sends it empty, keeps the stored value and does not validate it. A row saved before this validation existed can therefore keep an invalid value until someone sends a new one, and edits to its other fields still succeed.
+An update that omits `sectionConfig`, or sends it as an empty string, keeps the stored value and does not validate it. A row saved before this validation existed can therefore keep an invalid value until someone sends a new one, and edits to its other fields still succeed.
+
+In a JSON request body, a bare JSON `null` and the string `"null"` are different inputs. A bare `null` leaves the field empty, so the stored value is kept. The string `"null"` is a value: it is valid, is stored as the text `null`, and shows every section, which resets the layout to the defaults.
+
+```json
+{"ID": 5, "Name": "Project", "SectionConfig": null}
+```
+
+Keeps the stored layout.
+
+```json
+{"ID": 5, "Name": "Project", "SectionConfig": "null"}
+```
+
+Resets the layout to the defaults.
+
+The Section Visibility form on the edit pages submits an empty `SectionConfig` until the layout is edited, so saving other fields leaves the stored layout alone. After any change to the layout, the form submits the full JSON.
 
 The same controls apply to matching sections on list cards:
 

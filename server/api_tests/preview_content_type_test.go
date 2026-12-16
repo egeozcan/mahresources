@@ -157,3 +157,58 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 		}
 	})
 }
+
+// An opaque entity tag may contain commas and asterisks; none of it is a list
+// separator or a wildcard. "*" counts only as the whole field value.
+func TestPreviewIfNoneMatchQuotedTagIsOpaque(t *testing.T) {
+	tc := SetupTestEnv(t)
+	res := &models.Resource{Name: "pvopaque", Hash: "pvopaquehash", ContentType: "application/x-foo"}
+	if err := tc.DB.Create(res).Error; err != nil {
+		t.Fatal(err)
+	}
+	row := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	if err := tc.DB.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+	cur := `"v2-pvopaquehash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+
+	for _, inm := range []string{`"other,*,tag"`, `W/"a,*"`, `"a, *"`, `"x", *`, `"a,` + cur} {
+		if rr := previewGet(tc, url, inm); rr.Code != http.StatusOK {
+			t.Errorf("If-None-Match %s: %d, want 200", inm, rr.Code)
+		}
+	}
+	for _, inm := range []string{"*", " * ", cur, `"a,*", ` + cur, `W/"a,b",W/` + cur} {
+		if rr := previewGet(tc, url, inm); rr.Code != http.StatusNotModified {
+			t.Errorf("If-None-Match %s: %d, want 304", inm, rr.Code)
+		}
+	}
+}
+
+// The 304 shortcut reads only metadata, so it must still refuse when any
+// stored preview row of the resource is not a servable raster.
+func TestPreview304ShortcutRespectsIneligibleSiblingRows(t *testing.T) {
+	tc := SetupTestEnv(t)
+	res := &models.Resource{Name: "pvsib", Hash: "pvsibhash", ContentType: "application/x-foo"}
+	if err := tc.DB.Create(res).Error; err != nil {
+		t.Fatal(err)
+	}
+	good := &models.Preview{ResourceId: &res.ID, Width: 100, Height: 100, ContentType: "image/jpeg", Data: []byte("jpegbytes")}
+	bad := &models.Preview{ResourceId: &res.ID, Width: 50, Height: 50, ContentType: "text/html", Data: []byte("<b>")}
+	for _, p := range []*models.Preview{good, bad} {
+		if err := tc.DB.Create(p).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
+	cur := `"v2-pvsibhash-100-100-` + strconv.Itoa(int(bad.ID)) + `"`
+	// The shortcut declines, the full path still serves the raster row.
+	if rr := previewGet(tc, url, cur); rr.Code != http.StatusNotModified {
+		t.Errorf("served raster row with matching ETag: %d, want 304 via the full path", rr.Code)
+	}
+	badURL := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=50&height=50"
+	badTag := `"v2-pvsibhash-50-50-` + strconv.Itoa(int(bad.ID)) + `"`
+	if rr := previewGet(tc, badURL, badTag); rr.Code != http.StatusTemporaryRedirect {
+		t.Errorf("ineligible row with matching ETag: %d, want 307", rr.Code)
+	}
+}

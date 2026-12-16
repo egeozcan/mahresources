@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -208,13 +208,13 @@ describe('sectionConfigForm: submission is gated on an edit', () => {
     expect(form.serialized()).toBe('');
   });
 
-  it('answers empty instead of throwing for a config JSON.stringify cannot serialize', () => {
+  it('answers the refused marker instead of throwing for an edited config JSON.stringify cannot serialize', () => {
     const form = sectionConfigForm('{}', 'group');
     // JSON.stringify throws on a BigInt (and a RangeError on a nesting past the
     // engine's stack); both must come back as '' rather than break the form.
     form.config.future = { n: 10n };
     form.dirty = true;
-    expect(form.serialized()).toBe('');
+    expect(form.serialized()).toBe(UNSERIALIZABLE);
   });
 });
 
@@ -232,5 +232,75 @@ describe('currentSectionConfigJson', () => {
     vi.stubGlobal('document', { querySelector: () => null });
     vi.stubGlobal('window', {});
     expect(currentSectionConfigJson()).toBe('');
+  });
+});
+
+describe('serialized: untouched vs failed (R5-1)', () => {
+  // JSON.stringify throws on a BigInt (and a RangeError on extreme nesting).
+  function nest(_n: number): any {
+    return { n: 10n };
+  }
+
+  it('is empty while untouched and the JSON once dirty', () => {
+    const f = sectionConfigForm('{}', 'note');
+    expect(f.serialized()).toBe('');
+    expect(f.serializeError()).toBe('');
+    f.dirty = true;
+    expect(JSON.parse(f.serialized()).tags).toBe(true);
+    expect(f.serializeError()).toBe('');
+  });
+
+  it('a dirty layout that cannot be stringified submits the marker, not the empty keep-value', () => {
+    const f = sectionConfigForm('{}', 'note');
+    f.config.future = nest(200000);
+    f.dirty = true;
+    expect(f.serialized()).toBe(UNSERIALIZABLE);
+    expect(f.serialized()).not.toBe('');
+    expect(() => JSON.parse(f.serialized())).toThrow();
+    expect(f.serializeError()).toMatch(/too deeply nested/);
+  });
+
+  it('an untouched deep legacy value stays quiet and keeps the stored column', () => {
+    const f = sectionConfigForm('{}', 'note');
+    f.config.future = nest(200000);
+    expect(f.serialized()).toBe('');
+    expect(f.serializeError()).toBe('');
+  });
+
+  it('blockSubmit cancels the submit of the form holding the fieldset only on failure', () => {
+    const f = sectionConfigForm('{}', 'note');
+    const el = {};
+    const mk = () => ({ target: { contains: (x: unknown) => x === el }, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    let ev = mk();
+    f.blockSubmit(ev, el);
+    expect(ev.preventDefault).not.toHaveBeenCalled();
+    f.config.future = nest(200000);
+    f.dirty = true;
+    ev = mk();
+    f.blockSubmit(ev, el);
+    expect(ev.preventDefault).toHaveBeenCalled();
+    ev = { ...mk(), target: { contains: () => false } };
+    f.blockSubmit(ev, el);
+    expect(ev.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe('mergeSectionConfig reports whether it changed anything (R5-3)', () => {
+  it('false for {} and for identical values, true for a real change', () => {
+    const d = sectionConfigDefaults('group');
+    const config: Record<string, any> = JSON.parse(JSON.stringify(d));
+    config.future = { a: [1, { b: 2 }] };
+    expect(mergeSectionConfig(config, {}, d)).toBe(false);
+    expect(mergeSectionConfig(config, JSON.parse('{"tags":true,"ownEntities":{"state":"default"},"future":{"a":[1,{"b":2}]}}'), d)).toBe(false);
+    expect(mergeSectionConfig(config, JSON.parse('{"ownEntities":{"state":"open"}}'), d)).toBe(true);
+    expect(mergeSectionConfig(config, JSON.parse('{"future":{"a":[1,{"b":3}]}}'), d)).toBe(true);
+    expect(mergeSectionConfig(config, JSON.parse('{"brandNew":null}'), d)).toBe(true);
+    expect(mergeSectionConfig(config, null, d)).toBe(false);
+  });
+
+  it('compares 5000-deep values without throwing', () => {
+    const raw = '['.repeat(5000) + '1' + ']'.repeat(5000);
+    const config: Record<string, any> = { future: JSON.parse(raw) };
+    expect(mergeSectionConfig(config, { future: JSON.parse(raw) }, {})).toBe(false);
   });
 });

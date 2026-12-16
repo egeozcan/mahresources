@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxSectionConfigDepth is the deepest nesting of objects and arrays a Section
@@ -31,10 +32,15 @@ const maxSectionConfigDepth = 64
 // in extension fields. The value must be exactly one JSON value. Number
 // literals that do not parse to a finite float64 (1e400) are refused, because
 // the browser serializes them as null and group export cannot decode them, and
-// nesting deeper than maxSectionConfigDepth is refused.
+// nesting deeper than maxSectionConfigDepth is refused. Text that is not valid
+// UTF-8 is refused first: the decoder would replace the bad bytes with U+FFFD
+// while the original bytes were stored.
 func ValidateSectionConfig(raw string) error {
 	if raw == "" {
 		return nil
+	}
+	if !utf8.ValidString(raw) {
+		return errors.New("section config is not valid UTF-8")
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()

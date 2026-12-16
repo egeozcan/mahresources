@@ -92,3 +92,15 @@ func TestValidateSectionConfigTokenWalk(t *testing.T) {
 func nestedConfig(depth int) string {
 	return `{"x":` + strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1) + `}`
 }
+
+func TestValidateSectionConfigRefusesInvalidUTF8(t *testing.T) {
+	for _, raw := range []string{"{\"a\":\"\xff\"}", "{\"\xc3\":1}", "\xff", "{\"a\":\"\xed\xa0\x80\"}"} {
+		err := ValidateSectionConfig(raw)
+		if err == nil || !strings.HasPrefix(err.Error(), "section config") {
+			t.Errorf("%q: err = %v, want a section config error", raw, err)
+		}
+	}
+	if err := ValidateSectionConfig("{\"a\":\"é日本\"}"); err != nil {
+		t.Errorf("valid UTF-8 refused: %v", err)
+	}
+}

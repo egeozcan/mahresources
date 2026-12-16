@@ -42,14 +42,37 @@ export function sectionConfigForm(initialJson, type) {
         // display and never written back by accident.
         dirty: false,
         // serialized is the hidden input's value: '' (the server keeps the stored
-        // config) until the layout is edited. A config that cannot be stringified
-        // (JSON.stringify throws RangeError on a pathologically nested value)
-        // also yields '', which keeps the stored config rather than failing the form.
+        // config) only while the layout is untouched. Once it is edited, a config
+        // that cannot be stringified (JSON.stringify throws RangeError on a
+        // pathologically nested legacy or bundle value) yields UNSERIALIZABLE, which
+        // the server refuses as invalid JSON, so a failed layout edit can never be
+        // saved as "keep the stored layout". serializeError and blockSubmit stop the
+        // submit on the client first. Both are pure reads of this.config.
         serialized() {
-            return this.dirty ? stringifyConfig(this.config) : '';
+            if (!this.dirty) return '';
+            const json = stringifyConfig(this.config);
+            return json === '' ? UNSERIALIZABLE : json;
+        },
+        // serializeError is the visible message, '' when there is nothing wrong.
+        serializeError() {
+            if (!this.dirty || stringifyConfig(this.config) !== '') return '';
+            return 'The section layout is too deeply nested to be saved. Remove the nested extension values or reset the layout, then save again.';
+        },
+        // blockSubmit cancels the submit of the form that holds this fieldset
+        // while the edited layout cannot be serialized.
+        blockSubmit(event, el) {
+            if (this.serializeError() === '') return;
+            if (event && event.target && el && event.target.contains && event.target.contains(el)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
         },
     };
 }
+
+// UNSERIALIZABLE is submitted for an edited layout that cannot be stringified.
+// It is not JSON, so the server's ValidateSectionConfig refuses it.
+export const UNSERIALIZABLE = '!unserializable';
 
 // stringifyConfig is JSON.stringify that answers '' instead of throwing.
 export function stringifyConfig(config) {
@@ -106,18 +129,50 @@ export function stripUnsafeKeys(value) {
 // value to the defaults and the template reads config.<section>.state. Every
 // other key (booleans, extension keys) is replaced by the sanitized incoming
 // value, null and objects included. Keys absent from parsed keep their value.
+// Returns true when any value actually changed (structural comparison), so a
+// caller can leave the form clean after a no-op fill.
 export function mergeSectionConfig(config, parsed, defaults) {
-    if (!isPlainObject(parsed)) return;
+    if (!isPlainObject(parsed)) return false;
     stripUnsafeKeys(parsed);
+    let changed = false;
     for (const [k, v] of Object.entries(parsed)) {
         const isSection = defaults && Object.hasOwn(defaults, k) && isPlainObject(defaults[k])
             && Object.hasOwn(config, k) && isPlainObject(config[k]);
         if (isSection) {
             if (isPlainObject(v)) {
-                for (const [sk, sv] of Object.entries(v)) config[k][sk] = sv;
+                for (const [sk, sv] of Object.entries(v)) {
+                    if (!Object.hasOwn(config[k], sk) || !sameValue(config[k][sk], sv)) changed = true;
+                    config[k][sk] = sv;
+                }
             }
         } else {
+            if (!Object.hasOwn(config, k) || !sameValue(config[k], v)) changed = true;
             config[k] = v;
         }
     }
+    return changed;
+}
+
+// sameValue is a structural JSON equality that walks with an explicit stack, so
+// deeply nested values cannot throw a RangeError.
+function sameValue(a, b) {
+    const stack = [[a, b]];
+    while (stack.length) {
+        const [x, y] = stack.pop();
+        if (x === y) continue;
+        if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null) return false;
+        if (Array.isArray(x) !== Array.isArray(y)) return false;
+        if (Array.isArray(x)) {
+            if (x.length !== y.length) return false;
+            for (let i = 0; i < x.length; i++) stack.push([x[i], y[i]]);
+        } else {
+            const kx = Object.keys(x);
+            if (kx.length !== Object.keys(y).length) return false;
+            for (const k of kx) {
+                if (!Object.hasOwn(y, k)) return false;
+                stack.push([x[k], y[k]]);
+            }
+        }
+    }
+    return true;
 }

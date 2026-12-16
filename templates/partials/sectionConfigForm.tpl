@@ -1,10 +1,12 @@
 <fieldset class="sv-root"
          x-data="sectionConfigForm({{ sectionConfigValue.String|json }}, '{{ sectionConfigType }}')"
-         @change="dirty = true">
+         @change="dirty = true"
+         @submit.window="blockSubmit($event, $el)">
     {# The section's visible name is the h2 around this partial; the legend names the group for assistive tech. #}
     <legend class="sr-only">Section Visibility</legend>
 
     <input type="hidden" name="SectionConfig" :value="serialized()">
+    <p class="text-sm text-red-700 mb-2" role="alert" x-show="serializeError() !== ''" x-text="serializeError()"></p>
 
     {# Laid out like the detail page it controls (header, main column, sidebar, in page order), with the list card beside it. Keep the order in step with displayGroup.tpl, displayResource.tpl, displayNote.tpl and the card partials. #}
     <p class="text-sm text-stone-600 mb-2">

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/flosch/pongo2/v8"
@@ -31,13 +32,13 @@ var partialContextKeys = []string{
 // names ("R&D", "tags[0].name") and are kept as data.
 var (
 	partialIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	partialKeyFormats = map[string]func(string) bool{
-		"entity": partialIdentifier.MatchString,
-		"usage":  partialIdentifier.MatchString,
-		"id":     func(s string) bool { return isPartialToken(s, false) },
-		"elName": func(s string) bool { return isPartialToken(s, true) },
-		"min":    isPartialInt,
-		"max":    isPartialInt,
+	partialKeyFormats = map[string]func(string) (string, bool){
+		"entity": keepIf(partialIdentifier.MatchString),
+		"usage":  keepIf(partialIdentifier.MatchString),
+		"id":     keepIf(func(s string) bool { return isPartialToken(s, false) }),
+		"elName": keepIf(func(s string) bool { return isPartialToken(s, true) }),
+		"min":    normalizePartialInt,
+		"max":    normalizePartialInt,
 	}
 )
 
@@ -58,9 +59,18 @@ func isPartialToken(s string, allowSpace bool) bool {
 	return true
 }
 
-func isPartialInt(s string) bool {
+// keepIf adapts a predicate to a format check that keeps the value as given.
+func keepIf(valid func(string) bool) func(string) (string, bool) {
+	return func(s string) (string, bool) { return s, valid(s) }
+}
+
+// normalizePartialInt trims surrounding whitespace (the template's parseInt
+// accepted " 1 ") and requires the rest to be one whole decimal integer. The
+// trimmed value is what reaches the template.
+func normalizePartialInt(s string) (string, bool) {
+	s = strings.TrimSpace(s)
 	_, err := strconv.Atoi(s)
-	return err == nil
+	return s, err == nil
 }
 
 func PartialContextProvider(_ any) func(request *http.Request) pongo2.Context {
@@ -74,8 +84,15 @@ func PartialContextProvider(_ any) func(request *http.Request) pongo2.Context {
 
 		for _, key := range partialContextKeys {
 			values := request.Form[key]
-			if valid, ok := partialKeyFormats[key]; ok && (len(values) != 1 || !valid(values[0])) {
-				continue
+			if format, ok := partialKeyFormats[key]; ok {
+				if len(values) != 1 {
+					continue
+				}
+				normalized, valid := format(values[0])
+				if !valid {
+					continue
+				}
+				values = []string{normalized}
 			}
 			switch len(values) {
 			case 0:

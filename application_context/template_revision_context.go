@@ -413,11 +413,13 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 			models.ApplyTemplateSlot(carrier, slotDef, target, includeCSS)
 		}
 		after := models.NewTemplateSnapshot(carrierType, carrier)
-		// A restore that leaves SectionConfig as it was (a one-slot restore of
-		// another slot) must not fail on a legacy value the validator now
-		// refuses; only a restore that changes it is held to the validator.
+		// A single-slot restore of another slot must not fail on a legacy
+		// SectionConfig the validator now refuses, so the untouched value is
+		// not validated. A whole restore, or a restore of the SectionConfig
+		// slot, is always held to the validator, even when the target is
+		// byte-identical to the current invalid value.
 		toValidate := after
-		if beforeSC, _ := before["SectionConfig"].(string); beforeSC == mustString(after["SectionConfig"]) {
+		if slot != nil && slotDef.Name != "SectionConfig" {
 			toValidate = models.TemplateSnapshot{}
 			for k, v := range after {
 				toValidate[k] = v

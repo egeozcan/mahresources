@@ -125,6 +125,9 @@ type ResourceThumbnailLoader interface {
 	ResourceReader
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
 	LatestPreviewVersion(ctx context.Context, resourceId uint) uint
+	// PreviewContentTypes returns the content type of every stored preview row
+	// of the resource, reading no blob data.
+	PreviewContentTypes(ctx context.Context, resourceId uint) ([]string, error)
 }
 
 // ResourceThumbnailWriter handles custom-thumbnail uploads and reset.

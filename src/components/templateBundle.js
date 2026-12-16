@@ -353,9 +353,11 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (data && data.config) {
         // Same shape-aware merge as the form load: keys absent from the source
         // keep their current value and a section stays an object.
-        mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type));
-        // A fill is an edit: the hidden input starts submitting the layout.
-        data.dirty = true;
+        const changed = mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type));
+        // A fill that changed the layout is an edit: the hidden input starts
+        // submitting it. A no-op fill (null, {}, same values) leaves it clean so a
+        // stored legacy value is not rewritten with the normalized one.
+        if (changed) data.dirty = true;
       }
     },
 

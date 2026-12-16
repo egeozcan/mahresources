@@ -649,6 +649,26 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// the eligibility gate below; an ineligible row is never "not modified".
 		notModified := ifNoneMatchHits(request.Header.Values("If-None-Match"), e)
 
+		// Metadata-only shortcut: when the condition matches and every stored
+		// preview row of the resource is a servable raster (none carries the
+		// bytes into memory), answer 304 without taking the generation lock or
+		// reading a blob. Anything else takes the full path below.
+		if notModified && previewVersion > 0 {
+			if types, terr := ctx.PreviewContentTypes(request.Context(), query.ID); terr == nil && len(types) > 0 {
+				allRaster := true
+				for _, ct := range types {
+					if !models.IsRasterImageContentType(ct) {
+						allRaster = false
+						break
+					}
+				}
+				if allRaster {
+					writer.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
+		}
+
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
 		// The app only writes JPEG previews, but group import stored an
@@ -1287,19 +1307,45 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 }
 
 // ifNoneMatchHits reports whether an If-None-Match header (possibly several
-// header lines, each a comma-separated list) names the entity tag etag. Tags
-// are compared whole, weakly (a W/ prefix is ignored, as RFC 9110 requires for
-// If-None-Match), and "*" matches any current representation.
+// header lines) names the entity tag etag. The field value is scanned for
+// complete entity tags (RFC 9110: an optional W/ prefix and a quoted opaque
+// tag, which may itself contain commas and asterisks), so a comma inside a
+// quoted tag never splits it. Tags are compared weakly (the W/ prefix is
+// ignored, as If-None-Match requires), and "*" matches any current
+// representation only as the entire field value.
 func ifNoneMatchHits(values []string, etag string) bool {
 	for _, v := range values {
-		for _, tag := range strings.Split(v, ",") {
-			tag = strings.TrimSpace(tag)
-			if tag == "*" {
+		if strings.TrimSpace(v) == "*" {
+			return true
+		}
+		for i := 0; i < len(v); {
+			switch v[i] {
+			case ' ', '\t', ',':
+				i++
+				continue
+			}
+			j := i
+			if strings.HasPrefix(v[j:], "W/") {
+				j += 2
+			}
+			if j >= len(v) || v[j] != '"' {
+				// Not an entity tag: skip to the next list element.
+				k := strings.IndexByte(v[i:], ',')
+				if k < 0 {
+					break
+				}
+				i += k + 1
+				continue
+			}
+			end := strings.IndexByte(v[j+1:], '"')
+			if end < 0 {
+				break
+			}
+			tag := v[j : j+1+end+1]
+			if tag == etag {
 				return true
 			}
-			if strings.TrimPrefix(tag, "W/") == etag {
-				return true
-			}
+			i = j + end + 2
 		}
 	}
 	return false

@@ -71,8 +71,9 @@ local function num_attr(str, default)
     if not rest then return default end
     local hex = rest:match("^0[xX](%x+)$")
     if hex then
+        hex = hex:gsub("^0+", "") -- leading zeroes carry no magnitude
         if #hex > 13 then return default end -- beyond 2^52: not exactly representable
-        local h = tonumber(hex, 16)
+        local h = hex == "" and 0 or tonumber(hex, 16)
         if h == nil then return default end
         if sign == "-" then h = -h end
         return h

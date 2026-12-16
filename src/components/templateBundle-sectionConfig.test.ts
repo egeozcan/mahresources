@@ -104,3 +104,32 @@ describe('templateBundle: filling the layout marks the form dirty', () => {
     expect(data.dirty).toBe(false);
   });
 });
+
+describe('templateBundle.setSectionConfig dirty flag (R5-3)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function run(data: Record<string, any>, json: string) {
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    vi.stubGlobal('window', { Alpine: { $data: () => data } });
+    templateBundle({ carrier: 'category' }).setSectionConfig(json);
+  }
+
+  it('a no-op fill (null, {}, same values) leaves the form clean and the hidden input empty', () => {
+    for (const json of ['null', '{}', '{"tags":true}']) {
+      const data: Record<string, any> = {
+        config: { tags: true }, type: 'group', dirty: false,
+        serialized() { return this.dirty ? JSON.stringify(this.config) : ''; },
+      };
+      run(data, json);
+      expect(data.dirty).toBe(false);
+      expect(data.serialized()).toBe('');
+    }
+  });
+
+  it('a fill that changes the layout marks it dirty', () => {
+    const data: Record<string, any> = { config: { tags: true }, type: 'group', dirty: false };
+    run(data, '{"tags":false}');
+    expect(data.dirty).toBe(true);
+    expect(data.config.tags).toBe(false);
+  });
+});
