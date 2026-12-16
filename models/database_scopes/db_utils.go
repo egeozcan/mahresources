@@ -55,11 +55,11 @@ func GetLikeOperator(db *gorm.DB) string {
 // A credential column (models.IsCredentialColumnName) is refused: ordering by
 // it would let a lister compare share tokens it cannot read (#165).
 func ValidateSortColumn(sort string) bool {
-	if sort == "" || !SortColumnMatcher.MatchString(sort) {
+	match := SortColumnMatcher.FindStringSubmatch(sort)
+	if sort == "" || match == nil {
 		return false
 	}
-	column, _, _ := strings.Cut(sort, " ")
-	return !models.IsCredentialColumnName(column)
+	return !models.IsCredentialColumnName(match[1])
 }
 
 // convertMetaSortForSQLite converts meta->>'key' to json_extract(meta, '$.key') for SQLite.

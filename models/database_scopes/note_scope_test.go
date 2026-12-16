@@ -86,7 +86,7 @@ func TestNoteScope_SortByShareTokenIsIgnored(t *testing.T) {
 	// SQLite's CURRENT_TIMESTAMP resolution can tie: order ties by id instead.
 	db.Exec("UPDATE notes SET created_at = datetime('2026-01-01', '+' || id || ' minutes')")
 
-	for _, sort := range []string{"share_token", "share_token desc", "share_token asc"} {
+	for _, sort := range []string{"share_token", "share_token desc", "share_token asc", "share_token\tdesc", "share_token\nasc"} {
 		var got []models.Note
 		stmt := db.Session(&gorm.Session{DryRun: true}).Model(&models.Note{}).
 			Scopes(NoteQuery(&query_models.NoteQuery{SortBy: []string{sort}}, false, db, Visibility{})).
