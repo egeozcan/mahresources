@@ -90,6 +90,8 @@ func relationScopeFixture(t *testing.T, ctx *MahresourcesContext) (principal *au
 	// No stored editor account is ever confined (auth.FromUser drops the scope),
 	// so the account is a confined user, and the principal gets an editor's
 	// capabilities: the scope guard, not the role gate, must be what refuses.
+	// A write that re-reads the account (rescopeTx) refuses this principal as
+	// changed; a test of such a write sets the role back to the stored one.
 	scoped.Role = models.RoleEditor
 	return scoped, outside, inside, mixed
 }
@@ -483,6 +485,9 @@ func TestUpdateGroup_ConfinedPrincipalCannotCascadeIntoAGroupItCannotSee(t *test
 func TestUpdateGroup_CategoryChangeSparesAnEdgeReachingOutsideTheSubtree(t *testing.T) {
 	ctx := createTestContextWithPlugins(t, t.TempDir())
 	principal, _, inside, mixed := relationScopeFixture(t, ctx)
+	// A containment write re-reads the account (rescopeTx), so the principal must
+	// match the stored row: the confined user the fixture created.
+	principal.Role = models.RoleUser
 
 	// insideA is the from-endpoint of both edges, and is inside the subtree.
 	insideA := *inside.FromGroupId
