@@ -434,9 +434,9 @@ func (run *reductionStream) withAssociations(cands []clusterCandidate) error {
 	for i, c := range cands {
 		ids[i] = c.Resource.ID
 	}
-	// The store's query binds the principal's subtree once; the context's counts go
-	// through the scope callback, which binds a subtree of up to 1000 Groups as one
-	// parameter each and a larger one as a single JSON array parameter (idSetCondition).
+	// The store's query confines notes and groups with the live subtree CTE,
+	// which binds only the scope root (reductionStore.with), so it costs one
+	// parameter at any subtree size.
 	counts, err := run.s.associationKinds(ids)
 	if err != nil {
 		return err

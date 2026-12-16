@@ -187,10 +187,15 @@ func runScopeReadsPastTheBindCeiling(t *testing.T, ctx *MahresourcesContext, chi
 	if err != nil {
 		t.Fatalf("NoteMetaKeys: %v", err)
 	}
+	sawInsideKey := false
 	for _, k := range keys {
 		if k.Key == "outnotekey" {
 			t.Fatal("NoteMetaKeys returned a key only the outside note has")
 		}
+		sawInsideKey = sawInsideKey || k.Key == "innotekey"
+	}
+	if !sawInsideKey {
+		t.Fatalf("NoteMetaKeys = %v, want the inside note's key", keys)
 	}
 
 	activity, err := s.GetRecentActivity(100)

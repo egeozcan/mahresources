@@ -3,6 +3,8 @@ package application_context
 import (
 	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 func idRange(n int) []uint {
@@ -35,11 +37,38 @@ func TestScopeSetInlinesWithinTheBudget(t *testing.T) {
 		}
 	}
 	sf := &scopeFilter{allowed: idRange(sqliteInlineIDBudget)}
-	if cond, _ := sf.condition(db, "owner_id"); cond != "owner_id IN ?" {
+	if cond, _ := sf.condition(db, "owner_id", 1); cond != "owner_id IN ?" {
 		t.Errorf("allow-list within the budget: %q, want inline", cond)
 	}
 	sf = &scopeFilter{allowed: idRange(sqliteInlineIDBudget + 1)}
-	if cond, _ := sf.condition(db, "owner_id"); !strings.Contains(cond, "json_each") {
+	if cond, _ := sf.condition(db, "owner_id", 1); !strings.Contains(cond, "json_each") {
 		t.Errorf("allow-list past the budget: %q, want one JSON parameter", cond)
+	}
+}
+
+// postgresNamed reports the postgres dialect over another dialector, enough
+// for the inline/JSON choice, which reads only the dialect name.
+type postgresNamed struct{ gorm.Dialector }
+
+func (postgresNamed) Name() string { return "postgres" }
+
+// Postgres has its own, larger inline budget, divided by uses the same way.
+func TestScopeSetInlinesWithinThePostgresBudget(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, "")
+	db := &gorm.DB{Config: &gorm.Config{Dialector: postgresNamed{ctx.db.Dialector}}}
+	for _, c := range []struct {
+		n, uses int
+		inline  bool
+	}{
+		{postgresInlineIDBudget, 1, true},
+		{postgresInlineIDBudget + 1, 1, false},
+		{postgresInlineIDBudget / 4, 4, true},
+		{postgresInlineIDBudget/4 + 1, 4, false},
+	} {
+		cond, arg := idSetCondition(db, "owner_id", idRange(c.n), c.uses)
+		_, isList := arg.([]uint)
+		if isList != c.inline || strings.Contains(cond, "jsonb_array_elements_text") == c.inline {
+			t.Errorf("%d ids used %d times: %q (inline %v), want inline %v", c.n, c.uses, cond, isList, c.inline)
+		}
 	}
 }

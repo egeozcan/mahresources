@@ -133,7 +133,7 @@ func (ctx *MahresourcesContext) getSimilarResourcesLimited(id uint, limit int) (
 		if len(sf.allowed) == 0 {
 			query += " AND 1 = 0"
 		} else {
-			cond, arg := sf.condition(ctx.db, "resources.owner_id")
+			cond, arg := sf.condition(ctx.db, "resources.owner_id", 1)
 			query += " AND " + cond
 			queryArgs = append(queryArgs, arg)
 		}

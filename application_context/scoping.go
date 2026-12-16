@@ -635,21 +635,23 @@ func scopeReadCallback(db *gorm.DB) {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col))
+	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col), 1)
 	db.Where(cond, arg)
 }
 
 // Inline id budgets: how many ids one statement may bind as one parameter each,
-// across every use of the set in that statement. They leave half of SQLite's
-// 32766 and Postgres's 65535 parameter ceilings to the statement's other
-// parameters. Up to the budget the set stays inline, so the engines keep the
+// across every use of the set in that statement. They are a quarter of SQLite's
+// 32766 and Postgres's 65535 parameter ceilings: the scope callback also runs
+// on each scoped subquery GORM builds into a statement and cannot count them,
+// so a set at the budget still fits a statement that binds it up to four times
+// beside its other parameters. Up to the budget the set stays inline, so the engines keep the
 // plans they choose for an id list they can count (a JSON list hides its size
 // from SQLite's planner, which then drives a broad page through the owner index
 // and sorts every visible row). Past it the set is bound as a single JSON array
 // parameter, so a subtree of any size costs one bind instead of failing (#112).
 const (
-	sqliteInlineIDBudget   = 16000
-	postgresInlineIDBudget = 32000
+	sqliteInlineIDBudget   = 8000
+	postgresInlineIDBudget = 16000
 )
 
 // maxInlinedScopeIDs is how many ids a statement that binds the set uses times
@@ -678,11 +680,10 @@ func idSetCondition(db *gorm.DB, col string, ids []uint, uses int) (string, any)
 	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
 }
 
-// condition is idSetCondition over the allow-list snapshot for a statement
-// that binds it once, reusing its JSON encoding across the statements of one
-// request.
-func (sf *scopeFilter) condition(db *gorm.DB, col string) (string, any) {
-	if len(sf.allowed) <= maxInlinedScopeIDs(db, 1) {
+// condition is idSetCondition over the allow-list snapshot, reusing its JSON
+// encoding across the statements of one request. uses is as for idSetCondition.
+func (sf *scopeFilter) condition(db *gorm.DB, col string, uses int) (string, any) {
+	if len(sf.allowed) <= maxInlinedScopeIDs(db, uses) {
 		return col + " IN ?", sf.allowed
 	}
 	return col + " IN (" + scopeIDsSubquery(db) + ")", sf.relationScopeJSON()
