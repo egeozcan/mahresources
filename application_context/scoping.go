@@ -862,3 +862,21 @@ func (ctx *MahresourcesContext) refuseGlobalCascadeWhenScoped(op string) error {
 // worth a failing test rather than a comment. See
 // TestScanBypassesTheSubtreeScopeCallback. Not for production use.
 func (ctx *MahresourcesContext) DBForProbe() *gorm.DB { return ctx.db }
+
+// storedOwnerID reads a group's or note's owner_id without the scope filter
+// (0 when it has none). The scope root's owner is outside the subtree, so a
+// scoped read of it fails; callers use it only to keep an owner they will not
+// change, never to show it.
+func (ctx *MahresourcesContext) storedOwnerID(table string, id uint) (uint, error) {
+	if table != "groups" && table != "notes" {
+		return 0, fmt.Errorf("storedOwnerID: unsupported table %q", table)
+	}
+	var current struct{ OwnerId *uint }
+	if err := ctx.db.Raw("SELECT owner_id FROM "+table+" WHERE id = ?", id).Scan(&current).Error; err != nil {
+		return 0, err
+	}
+	if current.OwnerId == nil {
+		return 0, nil
+	}
+	return *current.OwnerId, nil
+}

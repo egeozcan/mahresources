@@ -950,11 +950,7 @@ func (a *pluginDBAdapter) fullUpdateOwner(opts map[string]any, table string, id 
 	if _, given := opts["owner_id"]; given || !a.ctx.isScopedPrincipal() {
 		return getUintOpt(opts, "owner_id"), nil
 	}
-	var current struct{ OwnerId *uint }
-	if err := a.ctx.db.Raw("SELECT owner_id FROM "+table+" WHERE id = ?", id).Scan(&current).Error; err != nil {
-		return 0, err
-	}
-	return uintPtrVal(current.OwnerId), nil
+	return a.ctx.storedOwnerID(table, id)
 }
 
 func getUintOpt(opts map[string]any, key string) uint {
