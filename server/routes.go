@@ -503,6 +503,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		if strings.TrimSpace(raw) == "" {
 			return ""
 		}
+		if principal := auth.PrincipalFromContext(slotCtx); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 		if strings.HasSuffix(slot, "Description") {
 			return processSlot(raw, metaCtx)
 		}
@@ -604,6 +607,7 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			n.NoteType.CustomDetailFooter = processSlot(n.NoteType.CustomDetailFooter, metaCtx)
 			n.NoteType.CustomHoverCard = processSlot(n.NoteType.CustomHoverCard, metaCtx)
 			n.NoteType.CustomPanelSummary = processSlot(n.NoteType.CustomPanelSummary, metaCtx)
+			metaCtx.MetaSchema = n.NoteType.MetaSchema
 			n.NoteType.CustomDetailTitle = processReplacement("CustomDetailTitle", n.NoteType.CustomDetailTitle, metaCtx)
 			n.NoteType.CustomDetailDescription = processReplacement("CustomDetailDescription", n.NoteType.CustomDetailDescription, metaCtx)
 			n.NoteType.CustomCardTitle = processReplacement("CustomCardTitle", n.NoteType.CustomCardTitle, metaCtx)

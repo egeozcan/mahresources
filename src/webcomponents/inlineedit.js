@@ -308,7 +308,7 @@ class InlineEdit extends HTMLElement {
     }
 
     enterEditMode() {
-        if (this.isEditing) return;
+        if (this.isEditing || this.editButton.hasAttribute('aria-disabled')) return;
         this.clearError();
         this.isEditing = true;
         this._borrowHostLayout();
@@ -425,6 +425,9 @@ class InlineEdit extends HTMLElement {
             const formData = new FormData();
             formData.append(this.name, newValue);
 
+            // Serialize heading saves without moving keyboard focus off the pencil.
+            const customTitle = this.hasAttribute('data-raw-name');
+            if (customTitle) this.editButton.setAttribute('aria-disabled', 'true');
             fetch(this.postUrl, {
                 method: 'POST',
                 body: formData,
@@ -454,9 +457,7 @@ class InlineEdit extends HTMLElement {
                         }
                     }
                 }
-                if (this.hasAttribute('data-raw-name') && this._value === newValue) {
-                    this.refreshTitle(newValue);
-                }
+                if (customTitle) this.refreshTitle(newValue);
                 // Flash success indicator
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#d1fae5';
@@ -484,6 +485,8 @@ class InlineEdit extends HTMLElement {
                 this.showError(message, newValue);
                 // Announce the failure assertively (the red flash alone is color-only). WCAG 4.1.3.
                 window.mahAnnounce?.(message, { assertive: true });
+            }).finally(() => {
+                if (customTitle) this.editButton.removeAttribute('aria-disabled');
             });
         }
     }

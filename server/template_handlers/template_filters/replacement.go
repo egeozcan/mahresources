@@ -58,6 +58,11 @@ func validReplacement(markup string, preview bool) bool {
 			// A truncated tag leaves its unfinished bytes on the EOF token.
 			return z.Err() == io.EOF && len(z.Raw()) == 0 && len(stack) == 0 && content
 		case html.CommentToken:
+			// The editor and read-only views omit action buttons. Reject their
+			// placeholder just as we reject the button a writer would receive.
+			if bytes.Equal(z.Text(), []byte(" mr:"+shortcodes.ErrActionUnavailable.Error()+" ")) {
+				return false
+			}
 			if !bytes.HasPrefix(z.Raw(), []byte("<!--")) || !bytes.HasSuffix(z.Raw(), []byte("-->")) {
 				return false
 			}
@@ -104,7 +109,8 @@ func validReplacement(markup string, preview bool) bool {
 			if !allowed {
 				return false
 			}
-			if name == "defs" || name == "title" || name == "desc" {
+			switch name {
+			case "defs", "title", "desc", "clippath", "mask":
 				hidden = true
 			}
 			if preview && !hidden && hiddenAt == 0 && previewArtwork(tok) {

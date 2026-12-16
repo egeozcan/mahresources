@@ -28,6 +28,8 @@ func TestReplacementContent(t *testing.T) {
 		{`<svg><polygon points=" "/></svg>`, false, false},
 		{`<svg><rect width="" height="20"/></svg>`, false, false},
 		{`<svg><circle r="4"/></svg>`, false, true},
+		{`<svg><clipPath id="crop"><circle r="4"/></clipPath></svg>`, false, false},
+		{`<svg><mask><rect width="8" height="8"/></mask></svg>`, false, false},
 		{`<svg></svg>`, false, false},
 		{`<img src="/cover" aria-hidden="true">`, false, true},
 		{`<span aria-hidden="true"><i>star</i></span>`, false, true},

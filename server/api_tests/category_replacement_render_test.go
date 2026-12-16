@@ -22,6 +22,9 @@ func TestReplacementPreviewDiagnostics(t *testing.T) {
 		{"CustomDetailTitle", `[autorefresh]<em>Draft</em>[/autorefresh]`, false},
 		{"CustomCardPreview", `[lazy]Cover[/lazy]`, false},
 		{"CustomDetailPreview", `<svg><path d="[meta path='wave' inline='true']"/></svg>`, true},
+		{"CustomCardTitle", `[inspect]<em>[property path="Name"]</em>`, false},
+		{"CustomDetailPreview", `[inspect]`, true},
+		{"CustomCardTitle", `Draft [action plugin="example" name="publish"]`, true},
 		{"CustomCardTitle", `<em>[property path="Name"]</em>`, false},
 		{"CustomDetailTitle", `[meta path="unknown" inline="true" default="Title"]`, false},
 		{"CustomDetailTitle", `[meta path="unknown" inline="true" hide-empty="true" default="Title"]`, true},
@@ -38,6 +41,15 @@ func TestReplacementPreviewDiagnostics(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
 		require.Equal(t, tt.fallback, countPreviewIssues(resp.Issues, "built-in") > 0, "%s %s: %+v", tt.slot, tt.source, resp)
 	}
+}
+
+func TestReplacementNoteTypeSummary(t *testing.T) {
+	tc := SetupTestEnv(t)
+	nt := &models.NoteType{Name: "Recording", CustomCardTitle: "Track"}
+	require.NoError(t, tc.DB.Create(nt).Error)
+	page := getHTML(t, tc, "", fmt.Sprintf("/noteType?id=%d", nt.ID))
+	require.Contains(t, page, "Custom templates")
+	require.Contains(t, page, "Card title")
 }
 
 func TestReplacementPages(t *testing.T) {
@@ -85,6 +97,28 @@ func TestReplacementPages(t *testing.T) {
 			require.NotContains(t, list, `<img height="300"`)
 		}
 	}
+}
+
+func TestReplacementJSONForGuest(t *testing.T) {
+	tc := setupAuthEnv(t)
+	f := buildAdjacentFixture(t, tc)
+	guest := scopedRoleBearer(t, tc, models.RoleGuest, f.s.ID, "replacement-json-guest")
+	require.NoError(t, tc.DB.Model(f.noteType).Updates(map[string]any{
+		"meta_schema":               `{"type":"object","properties":{"rating":{"type":"number","title":"Review score"}}}`,
+		"custom_detail_description": `[meta path="rating" editable="true"]`,
+	}).Error)
+	path := fmt.Sprintf("/note.json?id=%d", f.notes[0].ID)
+	rr := doReq(tc, http.MethodGet, path, map[string]string{"Accept": "application/json", "Authorization": guest}, nil, nil)
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body struct {
+		Note struct {
+			NoteType struct{ CustomDetailDescription string }
+		}
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	widget := body.Note.NoteType.CustomDetailDescription
+	require.Contains(t, widget, `data-editable="false"`)
+	require.Contains(t, widget, "Review score")
 }
 
 func TestReplacementShare(t *testing.T) {
