@@ -943,13 +943,13 @@ keeps no plaintext URL, so that row's `url` is the scheme and host only
 | `POST /v1/jobs/cancel?id={job_id}` | Cancel a job that has not finished -- pending, downloading, processing or paused. A finished job answers `409 Conflict`; an unknown id answers `404`. |
 | `POST /v1/jobs/pause?id={job_id}` | Pause a download job. Answers once the Job records the pause; a pause not recorded within five seconds, or a job in a state that cannot be paused, answers `409 Conflict`. Pausing a download already paused answers `paused`. |
 | `POST /v1/jobs/resume?id={job_id}` | Resume a paused download (restarts from the beginning) |
-| `POST /v1/jobs/retry?id={job_id}` | Retry a failed or cancelled download |
+| `POST /v1/jobs/retry?id={job_id}` | Run the Retry the resolved Job advertises: for a download, group export, group import parse or apply, Resource Reduction computation or similarity recompute, while it is failed, cancelled or interrupted and the Kind's own conditions hold. A download is re-checked against the caller's scope and answers `409 Conflict` while another download of its URL is running; any other Kind goes to its own Retry with its own checks, so a group-limited account's retry of an import answers `409 Conflict`. |
 | `GET /v1/jobs/get?id={job_id}` | Return one job snapshot by id. Answers `404` for an unknown id or a job the caller may not see. No legacy alias. |
 | `POST /v1/jobs/clearCompleted` | Clear every finished job the caller can see from the legacy queue and the plugin action list; active and paused jobs are kept. It does not dismiss canonical Jobs: the Jobs panel and `/jobs` keep listing them until they are dismissed there or through the `dismiss` command. Answers `{"cleared": N, "ids": ["<job id>", ...]}`, naming the jobs that were removed -- which rows are finished is decided when the request is handled, so a caller cannot work it out from its own earlier view of the queue. |
 
 Downloads can fail due to network errors, connection timeouts (default 30s), idle timeouts (default 60s), or exceeding the overall timeout (default 30m). Configure these with the `-remote-connect-timeout`, `-remote-idle-timeout`, and `-remote-overall-timeout` flags.
 
-Legacy aliases remain available under `/v1/download/cancel`, `/v1/download/pause`, `/v1/download/resume`, and `/v1/download/retry`.
+Legacy aliases remain available under `/v1/download/cancel`, `/v1/download/pause`, `/v1/download/resume`, and `/v1/download/retry`. `/v1/download/retry` dispatches the same Retry as `/v1/jobs/retry`.
 
 ### Download Events (SSE)
 

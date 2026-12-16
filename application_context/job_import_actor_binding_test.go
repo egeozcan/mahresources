@@ -250,8 +250,34 @@ func TestAnOwnedImportApplyWaitingOnTheQueueIsRefusedWhenItsActorChanges(t *test
 			if imported != 0 {
 				t.Fatalf("a refused apply created %d groups", imported)
 			}
-			if exists, _ := afero.Exists(ctx.GetDefaultFs(), importConsumedPlanPathFor(handle, apply.QueueJobID)); !exists {
-				t.Fatalf("a refused apply lost the plan it never read")
+			if exists, _ := afero.Exists(ctx.GetDefaultFs(), importPlanPathFor(handle)); !exists {
+				t.Fatalf("a refused apply did not hand the plan it never read back to its review path")
+			}
+			if exists, _ := afero.Exists(ctx.GetDefaultFs(), importConsumedPlanPathFor(handle, apply.QueueJobID)); exists {
+				t.Fatalf("a refused apply left the plan at its consumed path")
+			}
+
+			// Once the owner's authority is back, the same review can be applied.
+			restore := &UserUpdate{ScopeGroupID: UserField[*uint]{Set: true, Value: nil}}
+			if tc.demote {
+				restore.Role = UserField[models.Role]{Set: true, Value: models.RoleUser}
+			}
+			if _, err := ctx.UpdateUser(actor.ID, restore); err != nil {
+				t.Fatalf("restore the actor: %v", err)
+			}
+			again := actorCtx.SubmitImportApply(handle, emptyImportDecisions(nil), "api")
+			if again.Err != nil {
+				t.Fatalf("reapplying the same review after restoring the actor: %v", again.Err)
+			}
+			done := waitForSnapshot(t, ctx, again.CanonicalJobID, "the reapply to finish", func(s jobs.Snapshot) bool {
+				return s.State.Terminal() || s.State == jobs.StateBlocked
+			})
+			if done.State != jobs.StateSucceeded {
+				t.Fatalf("the reapply ended %s (%+v)", done.State, done.Failure)
+			}
+			ctx.db.Model(&models.Group{}).Where("name = ?", "Imported").Count(&imported)
+			if imported == 0 {
+				t.Fatalf("the reapply created no group")
 			}
 		})
 	}
@@ -294,5 +320,154 @@ func TestAnOwnedImportParseWaitingOnTheQueueIsRefusedWhenItsActorIsConfined(t *t
 	}
 	if exists, _ := afero.Exists(ctx.GetDefaultFs(), importPlanPathFor(handle)); exists {
 		t.Fatalf("a refused parse wrote its plan")
+	}
+}
+
+// An account deleted while an Owned apply waits is refused like any other change
+// of authority, and the untouched review is handed back.
+func TestAnOwnedImportApplyWaitingOnTheQueueRestoresItsPlanWhenItsActorIsDeleted(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	actor, err := ctx.CreateUser(&UserInput{Username: "owned-apply-deleted", Password: "correct-horse-battery", Role: models.RoleUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorCtx := ctx.WithPrincipal(auth.FromUser(actor))
+	handle := "imp-owned-apply-deleted"
+	parse := actorCtx.SubmitImportParse(handle, writeImportArchiveForTest(t, ctx, handle), "", "api")
+	if parse.Err != nil {
+		t.Fatal(parse.Err)
+	}
+	waitForSnapshot(t, ctx, parse.CanonicalJobID, "the parse to finish", func(s jobs.Snapshot) bool { return s.State.Terminal() })
+
+	unblock := holdQueueSemaphoreForTest(t, ctx, queueSemaphoreSlots)
+	apply := actorCtx.SubmitImportApply(handle, emptyImportDecisions(nil), "api")
+	if apply.Err != nil {
+		t.Fatal(apply.Err)
+	}
+	if _, found := ctx.queueEntryFor(apply.CanonicalJobID); !found {
+		t.Fatalf("setup: the apply was not admitted Owned")
+	}
+	if err := ctx.DeleteUser(actor.ID); err != nil {
+		t.Fatalf("delete the actor: %v", err)
+	}
+	unblock()
+
+	decided := waitForSnapshot(t, ctx, apply.CanonicalJobID, "the apply to be decided", func(s jobs.Snapshot) bool {
+		return s.State.Terminal() || s.State == jobs.StateBlocked
+	})
+	if decided.State == jobs.StateSucceeded {
+		t.Fatalf("an apply whose actor was deleted succeeded")
+	}
+	var imported int64
+	ctx.db.Model(&models.Group{}).Where("name = ?", "Imported").Count(&imported)
+	if imported != 0 {
+		t.Fatalf("the apply of a deleted actor created %d groups", imported)
+	}
+	if exists, _ := afero.Exists(ctx.GetDefaultFs(), importPlanPathFor(handle)); !exists {
+		t.Fatalf("the plan was not handed back to its review path")
+	}
+}
+
+// An auth-off submission is ownerless: its principal is a super-user that only
+// carries the root attribution account's ID. That account changing while the
+// Owned apply waits must not refuse the apply.
+func TestAnOwnerlessImportApplyIgnoresItsRootAttributionAccount(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	rootA, err := ctx.CreateUser(&UserInput{Username: "ownerless-root-a", Password: "correct-horse-battery", Role: models.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.CreateUser(&UserInput{Username: "ownerless-root-b", Password: "correct-horse-battery", Role: models.RoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	hostCtx := ctx.WithPrincipal(&auth.Principal{UserID: rootA.ID, Username: rootA.Username, Role: models.RoleAdmin, SuperUser: true})
+	handle := "imp-ownerless-apply"
+	parse := hostCtx.SubmitImportParse(handle, writeImportArchiveForTest(t, ctx, handle), "", "api")
+	if parse.Err != nil {
+		t.Fatal(parse.Err)
+	}
+	waitForSnapshot(t, ctx, parse.CanonicalJobID, "the parse to finish", func(s jobs.Snapshot) bool { return s.State.Terminal() })
+
+	unblock := holdQueueSemaphoreForTest(t, ctx, queueSemaphoreSlots)
+	apply := hostCtx.SubmitImportApply(handle, emptyImportDecisions(nil), "api")
+	if apply.Err != nil {
+		t.Fatal(apply.Err)
+	}
+	if _, found := ctx.queueEntryFor(apply.CanonicalJobID); !found {
+		t.Fatalf("setup: the apply was not admitted Owned")
+	}
+	if err := ctx.DeleteUser(rootA.ID); err != nil {
+		t.Fatalf("delete the attribution account: %v", err)
+	}
+	unblock()
+
+	decided := waitForSnapshot(t, ctx, apply.CanonicalJobID, "the apply to be decided", func(s jobs.Snapshot) bool {
+		return s.State.Terminal() || s.State == jobs.StateBlocked
+	})
+	if decided.State != jobs.StateSucceeded {
+		t.Fatalf("the ownerless apply ended %s (%+v)", decided.State, decided.Failure)
+	}
+}
+
+// The refusal tests prove a changed account is refused; this one proves the apply
+// that runs does so under the authority it reads when it starts.
+func TestAnOwnedImportApplyRunsAsTheActorsDemotedRole(t *testing.T) {
+	tar := exportCategoryCarrierForTest(t, "owned_demoted_carrier_src")
+	ctx := newJobHarnessContext(t, false)
+	actor, err := ctx.CreateUser(&UserInput{Username: "owned-demoted-admin", Password: "correct-horse-battery", Role: models.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.CreateUser(&UserInput{Username: "owned-demoted-other-admin", Password: "correct-horse-battery", Role: models.RoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	actorCtx := ctx.WithPrincipal(auth.FromUser(actor))
+	handle := "imp-owned-demoted"
+	staging := filepath.Join("_imports", "staging-"+handle)
+	if err := ctx.GetDefaultFs().MkdirAll("_imports", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := afero.WriteFile(ctx.GetDefaultFs(), staging, tar, 0644); err != nil {
+		t.Fatal(err)
+	}
+	parse := actorCtx.SubmitImportParse(handle, staging, "", "api")
+	if parse.Err != nil {
+		t.Fatal(parse.Err)
+	}
+	if parsed := waitForSnapshot(t, ctx, parse.CanonicalJobID, "the parse to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	}); parsed.State != jobs.StateSucceeded {
+		t.Fatalf("the parse ended %s (%+v)", parsed.State, parsed.Failure)
+	}
+	plan, err := ctx.LoadImportPlan(handle)
+	if err != nil {
+		t.Fatalf("load the plan: %v", err)
+	}
+
+	unblock := holdQueueSemaphoreForTest(t, ctx, queueSemaphoreSlots)
+	apply := actorCtx.SubmitImportApply(handle, facadeDecisions(plan), "api")
+	if apply.Err != nil {
+		t.Fatal(apply.Err)
+	}
+	if _, found := ctx.queueEntryFor(apply.CanonicalJobID); !found {
+		t.Fatalf("setup: the apply was not admitted Owned")
+	}
+	if _, err := ctx.UpdateUser(actor.ID, &UserUpdate{Role: UserField[models.Role]{Set: true, Value: models.RoleUser}}); err != nil {
+		t.Fatalf("demote the actor: %v", err)
+	}
+	unblock()
+
+	decided := waitForSnapshot(t, ctx, apply.CanonicalJobID, "the apply to be decided", func(s jobs.Snapshot) bool {
+		return s.State.Terminal() || s.State == jobs.StateBlocked
+	})
+	if decided.State != jobs.StateSucceeded {
+		t.Fatalf("the apply ended %s (%+v)", decided.State, decided.Failure)
+	}
+	var cat models.Category
+	if err := ctx.db.Where("name = ?", "GateCat").Take(&cat).Error; err != nil {
+		t.Fatalf("GateCat was not created: %v", err)
+	}
+	if cat.CustomHeader != "" || cat.MetaSchema != "" {
+		t.Errorf("an apply of a demoted admin kept GateCat's CustomHeader %q and MetaSchema %q", cat.CustomHeader, cat.MetaSchema)
 	}
 }

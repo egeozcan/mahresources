@@ -771,7 +771,7 @@ func (a *importParseAdapter) start(bound *MahresourcesContext, execution jobs.Ex
 		},
 		handle,
 		jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken},
-		bound.buildImportParseRunFn(input, jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken}),
+		bound.buildImportParseRunFn(input, jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken}, execution.Access.UserID),
 	)
 }
 
@@ -1165,7 +1165,7 @@ func (a *importApplyAdapter) start(bound *MahresourcesContext, execution jobs.Ex
 		handle,
 		jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken},
 		bound.buildImportApplyRunFn(input.ParseHandle, plan, &input.Decisions, execution.JobID,
-			jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken}),
+			jobs.ExecutionRef{JobID: execution.JobID, ExecutionToken: execution.ExecutionToken}, execution.Access.UserID),
 	)
 }
 
@@ -1426,9 +1426,9 @@ func (a *importApplyAdapter) ExecuteCommand(_ context.Context, execution jobs.Co
 	return jobs.CommandOutcome{Status: jobs.CommandStatusSucceeded, Message: "cancelling"}, nil
 }
 
-func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput, execution jobs.ExecutionRef) download_queue.JobRunFn {
+func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput, execution jobs.ExecutionRef, actorID uint) download_queue.JobRunFn {
 	return func(jobCtx context.Context, j *download_queue.DownloadJob, sink download_queue.ProgressSink) error {
-		bound, err := ctx.importRunBinding(execution, "parse an import")
+		bound, err := ctx.importRunBinding(execution, actorID, "parse an import")
 		if err != nil {
 			return err
 		}
@@ -1445,16 +1445,18 @@ func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput
 // account confined or demoted during that wait would otherwise have its import
 // run with the principal it had at submission (#172). The run therefore reads
 // the account again here and acts as what it reads. A refused run blocks its Job
-// with the reason Dispatch records, before it reads the plan or touches a row;
-// an apply's plan stays at the path this Job consumed it to, as it does after a
-// refusal at dispatch. A failed read fails the run rather than running it as the
+// with the reason Dispatch records, before it reads the plan or touches a row.
+// An apply's run function hands its untouched plan back to the review path when
+// this refuses or fails, so the review stays usable once authority is restored. A failed read fails the run rather than running it as the
 // submission's principal.
-func (ctx *MahresourcesContext) importRunBinding(execution jobs.ExecutionRef, op string) (*MahresourcesContext, error) {
-	var userID uint
-	if ctx.principal != nil {
-		userID = ctx.principal.UserID
-	}
-	bound, err := ctx.detachedFromRequest().dispatchBinding(userID)
+//
+// actorID is the Job's stored actor (the Job's ActorUserID, which Dispatch reads
+// as execution.Access.UserID), never the request principal's ID: an auth-off
+// submission is deliberately ownerless and its principal only carries the root
+// attribution account's ID, which is not an authenticated actor. Actor 0 runs as
+// the host, as dispatchBinding answers it.
+func (ctx *MahresourcesContext) importRunBinding(execution jobs.ExecutionRef, actorID uint, op string) (*MahresourcesContext, error) {
+	bound, err := ctx.detachedFromRequest().dispatchBinding(actorID)
 	if err != nil {
 		return nil, fmt.Errorf("could not read the account to %s as: %w", op, err)
 	}
@@ -1512,10 +1514,14 @@ func (ctx *MahresourcesContext) runImportParseJob(jobCtx context.Context, j *dow
 
 // buildImportApplyRunFn is the apply executor's body.
 // It runs as the account importRunBinding reads when the run starts.
-func (ctx *MahresourcesContext) buildImportApplyRunFn(parseHandle, consumedPlanPath string, decisions *ImportDecisions, producerJobID string, execution jobs.ExecutionRef) download_queue.JobRunFn {
+func (ctx *MahresourcesContext) buildImportApplyRunFn(parseHandle, consumedPlanPath string, decisions *ImportDecisions, producerJobID string, execution jobs.ExecutionRef, actorID uint) download_queue.JobRunFn {
 	return func(jobCtx context.Context, j *download_queue.DownloadJob, sink download_queue.ProgressSink) error {
-		bound, err := ctx.importRunBinding(execution, "apply an import")
+		bound, err := ctx.importRunBinding(execution, actorID, "apply an import")
 		if err != nil {
+			// The plan was never read, so the review is still whole: hand it back
+			// to its review path while this attempt owns it. A blocked apply offers
+			// only Cancel, and Retry and a fresh apply both need the plan there.
+			ctx.restoreImportPlan(consumedPlanPath, parseHandle)
 			return err
 		}
 		return bound.runImportApplyJob(jobCtx, sink, parseHandle, consumedPlanPath, decisions, producerJobID)
@@ -1602,7 +1608,7 @@ func (ctx *MahresourcesContext) SubmitImportParse(handle, stagingTarPath, fileNa
 	if service == nil {
 		job, err := ctx.downloadManager.SubmitJobWithOptions(opts, ctx.buildImportParseRunFn(&importParseJobInput{
 			Handle: handle, Archive: archivePath,
-		}, jobs.ExecutionRef{}))
+		}, jobs.ExecutionRef{}, ownerID(owner)))
 		if err != nil {
 			result.Err = err
 			return result
@@ -1641,7 +1647,7 @@ func (ctx *MahresourcesContext) SubmitImportParse(handle, stagingTarPath, fileNa
 	parseInput := &importParseJobInput{Handle: handle, Archive: archivePath, FileName: fileName}
 	entry, err := ctx.submitQueueJob(opts, handle,
 		jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken},
-		ctx.buildImportParseRunFn(parseInput, jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken}))
+		ctx.buildImportParseRunFn(parseInput, jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken}, ownerID(owner)))
 	if err != nil {
 		ctx.failUndispatchedQueueJob(admission, err)
 		result.Err = err
@@ -1691,7 +1697,7 @@ func (ctx *MahresourcesContext) SubmitImportApply(parseHandle string, decisions 
 			return result
 		}
 		job, err := ctx.downloadManager.SubmitJobWithOptions(opts,
-			ctx.buildImportApplyRunFn(parseHandle, consumedPath, decisions, "", jobs.ExecutionRef{}))
+			ctx.buildImportApplyRunFn(parseHandle, consumedPath, decisions, "", jobs.ExecutionRef{}, ownerID(owner)))
 		if err != nil {
 			_ = ctx.GetDefaultFs().Rename(consumedPath, importPlanPathFor(parseHandle))
 			result.Err = err
@@ -1773,7 +1779,7 @@ func (ctx *MahresourcesContext) SubmitImportApply(parseHandle string, decisions 
 	entry, err := ctx.submitQueueJob(opts, legacyID,
 		jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken},
 		ctx.buildImportApplyRunFn(parseHandle, consumedPath, decisions, admission.Execution.JobID,
-			jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken}))
+			jobs.ExecutionRef{JobID: admission.Execution.JobID, ExecutionToken: admission.Execution.ExecutionToken}, ownerID(owner)))
 	if err != nil {
 		ctx.failUndispatchedQueueJob(admission, err)
 		result.Err = err
@@ -1784,6 +1790,15 @@ func (ctx *MahresourcesContext) SubmitImportApply(parseHandle string, decisions 
 		return (&importApplyAdapter{ctx: owner, kind: JobKindGroupImportApply}).publishOutcome(admission.Execution, applyInput, snap)
 	})
 	return result
+}
+
+// ownerID is the stored actor a submission's owner names: nil is an ownerless
+// (auth-off or host) submission, which runs as the host.
+func ownerID(owner *uint) uint {
+	if owner == nil {
+		return 0
+	}
+	return *owner
 }
 
 // restoreImportPlan hands a consumed plan back to its review path after an admission

@@ -173,9 +173,13 @@ func TestLegacyRetryRetriesAFailedImportParse(t *testing.T) {
 	}
 	for _, route := range []string{"/v1/jobs/retry", "/v1/download/retry"} {
 		res := postJSON(tc, route, fmt.Sprintf(`{"id":%q}`, handle), as)
-		if res.Code == http.StatusOK || strings.Contains(res.Body.String(), "download") {
-			t.Errorf("a confined owner's legacy Retry through %s answered %d: %s, want a refusal that does not blame a download",
-				route, res.Code, res.Body.String())
+		// The import Kind's command facts withdraw Retry from a confined asker, so
+		// the dispatch is refused as an unoffered command: HTTP 409, and the
+		// message names the Job and the command, not a download.
+		if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "does not offer retry") ||
+			strings.Contains(res.Body.String(), "download") {
+			t.Errorf("a confined owner's legacy Retry through %s answered %d: %s, want 409 with %q and no mention of a download",
+				route, res.Code, res.Body.String(), "does not offer retry")
 		}
 	}
 	if n := successors(canonicalID); n != 0 {

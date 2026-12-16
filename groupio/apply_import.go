@@ -2185,6 +2185,16 @@ func (s *applyState) applyM2MLinks() error {
 			if rel.ToRef == "" {
 				continue // dangling — handled by applyDanglingDecisions
 			}
+			// idMap also holds notes, resources and schema definitions, so a
+			// ref that resolves there is not necessarily a group. Require an
+			// actual group payload from the archive.
+			toGroup, isGroup := s.collector.groups[rel.ToRef]
+			if !isGroup || toGroup == nil {
+				s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+					"skipped the %q relation from group %q: its target %q is not a group in the archive",
+					rel.TypeName, gp.Name, rel.ToRef))
+				continue
+			}
 			toID, ok := s.idMap[rel.ToRef]
 			if !ok {
 				continue // target not created
@@ -2193,7 +2203,7 @@ func (s *applyState) applyM2MLinks() error {
 			if grtID == 0 {
 				continue // relation type not resolved
 			}
-			if s.relationEdgeRefused(destID, toID, grtID, rel.TypeName, gp.Name, s.collector.groups[rel.ToRef].Name) {
+			if s.relationEdgeRefused(destID, toID, grtID, rel.TypeName, gp.Name, toGroup.Name) {
 				continue
 			}
 			gr := models.GroupRelation{
@@ -2404,8 +2414,8 @@ func (s *applyState) applyDanglingDecisions() error {
 
 // relationEdgeRefused reports whether the acting principal may not create the
 // relation edge from -> to of type grtID: creating one is editor-only, as
-// AddRelation is (#171). A refused edge is skipped, with a warning unless the
-// same edge already exists here, so the rest of the archive still imports.
+// AddRelation is (#171). A refused edge is skipped, always with a warning, so
+// the rest of the archive still imports.
 func (s *applyState) relationEdgeRefused(from, to, grtID uint, typeName, fromName, toName string) bool {
 	if s.ctx.relations == nil {
 		return false
@@ -2414,14 +2424,9 @@ func (s *applyState) relationEdgeRefused(from, to, grtID uint, typeName, fromNam
 	if err == nil {
 		return false
 	}
-	var existing int64
-	if cerr := s.ctx.db.Model(&models.GroupRelation{}).
-		Where("from_group_id = ? AND to_group_id = ? AND relation_type_id = ?", from, to, grtID).
-		Count(&existing).Error; cerr != nil || existing == 0 {
-		s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
-			"skipped the %q relation from group %q to group %s: your role may not create relations",
-			typeName, fromName, quoteGroupName(toName)))
-	}
+	s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+		"skipped the %q relation from group %q to group %s: your role may not create relations",
+		typeName, fromName, quoteGroupName(toName)))
 	return true
 }
 

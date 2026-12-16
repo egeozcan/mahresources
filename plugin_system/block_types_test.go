@@ -556,3 +556,28 @@ func TestNewPluginBlockType_RefusesExternalSchemaRefs(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestPluginBlockType_SchemaValidationKeepsExactNumbers(t *testing.T) {
+	schema := `{"type":"object","properties":{"n":{"const":9007199254740993}}}`
+	bt, err := NewPluginBlockType(PluginBlockTypeConfig{
+		PluginName:    "testplugin",
+		TypeName:      "plugin:testplugin:exact",
+		Label:         "Exact",
+		ContentSchema: schema,
+		StateSchema:   schema,
+	})
+	require.NoError(t, err)
+
+	checks := map[string]func(json.RawMessage) error{
+		"content": bt.ValidateContent,
+		"state":   bt.ValidateState,
+	}
+	for name, validate := range checks {
+		t.Run(name, func(t *testing.T) {
+			assert.NoError(t, validate(json.RawMessage(`{"n":9007199254740993}`)))
+			assert.Error(t, validate(json.RawMessage(`{"n":9007199254740992}`)))
+			assert.Error(t, validate(json.RawMessage(`{"n":9007199254740993} trailing`)))
+			assert.Error(t, validate(json.RawMessage(`{"n":9007199254740993}{}`)))
+		})
+	}
+}

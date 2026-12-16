@@ -1,6 +1,7 @@
 package plugin_system
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -215,8 +216,10 @@ func (bt *PluginBlockType) validateAgainstSchema(schema *jsonschema.Schema, data
 		return nil
 	}
 
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
+	// The library's decoder keeps numbers as json.Number, so integers beyond
+	// 2^53 are compared exactly; it also rejects trailing data after the value.
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 
