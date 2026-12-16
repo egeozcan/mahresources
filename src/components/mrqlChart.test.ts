@@ -47,6 +47,7 @@ const monthly = {
 describe('formatBytesCompact', () => {
   it.each([
     [0, '0 B'],
+    [0.15, '0.15 B'],
     [512, '512 B'],
     [1023, '1023 B'],
     [1024, '1 KB'],
@@ -152,6 +153,20 @@ describe('buildChartModel: the two success-sign charts', () => {
 });
 
 describe('buildChartModel: histogram bins', () => {
+  it('keeps neighbouring byte ranges distinct above a larger unit boundary', () => {
+    const rows = [1025, 1030].map(mb => ({ bin_fileSize: mb * MB, count: 1 }));
+    const m = buildChartModel({ ...histogram, rows });
+    expect(m.points.map(p => p.label)).toEqual(['1025 MB–1030 MB', '1030 MB–1035 MB']);
+  });
+
+  it('distinguishes tiny nonzero shares from zero on inspection and the axis', () => {
+    const columnInfo = [histInfo[0], { ...countCol, measure: 'percent_if', unit: 'percent' }];
+    const rows = [{ bin_fileSize: 0, count: 0 }, { bin_fileSize: 5 * MB, count: 0.000099 }];
+    const m = buildChartModel({ columnInfo, rows });
+    expect(m.points.map(p => p.valueText)).toEqual(['0%', '0.000099%']);
+    expect(new Set(m.ticks.map(m.fmtVal)).size).toBe(m.ticks.length);
+  });
+
   it('fills missing bins with zero for a count measure', () => {
     const m = buildChartModel({ ...histogram, rows: [{ bin_fileSize: 0, count: 2 }, { bin_fileSize: 15 * MB, count: 1 }] });
     expect(m.points.map(p => p.value)).toEqual([2, 0, 0, 1]);
@@ -204,7 +219,7 @@ describe('buildChartModel: histogram bins', () => {
     const rows = Array.from({ length: 500 }, (_, i) => ({ bin_fileSize: i * 5 * MB, count: i + 1 }));
     const m = buildChartModel({ ...histogram, rows });
     expect(m.points).toHaveLength(500);
-    expect(m.points[499].label).toBe(`${formatBytesCompact(499 * 5 * MB)}–${formatBytesCompact(500 * 5 * MB)}`);
+    expect(m.points[499].label).toBe('2495 MB–2500 MB');
   });
 
   it('plots only the returned bins and says so when the span exceeds 500 slots', () => {
@@ -215,6 +230,15 @@ describe('buildChartModel: histogram bins', () => {
 });
 
 describe('buildChartModel: time series', () => {
+  it('does not fill an undefined percentage or report a null bucket as zero', () => {
+    const columnInfo = [monthInfo[0], { ...countCol, name: 'share', measure: 'percent', unit: 'percent' }];
+    const rows = ['2026-01', '2026-03', null].map(month => ({ 'created.month': month, share: null }));
+    const m = buildChartModel({ columnInfo, rows });
+    expect(m.points.map(p => p.value)).toEqual([null, null, null]);
+    expect(m.notes.join(' ')).toContain('no data');
+    expect(m.notes.join(' ')).not.toContain('0%');
+  });
+
   it('leaves missing periods blank for PERCENT_IF', () => {
     const info = [monthInfo[0], { name: 'png_pct', role: 'aggregate', kind: 'number', measure: 'percent_if', unit: 'percent' }];
     const m = buildChartModel({ mode: 'aggregated', columnInfo: info, rows: [{ 'created.month': '2026-01', png_pct: 10 }, { 'created.month': '2026-03', png_pct: 30 }] });
@@ -333,6 +357,7 @@ describe('buildChartModel: measures and formatting', () => {
   });
 
   it('shows the condition behind a PERCENT_IF alias in the value title', () => {
+    expect(buildChartModel(res, 'png_pct').caption).toContain('contentType = "image/png"');
     expect(buildChartModel(res, 'png_pct').valueTitle).toBe('png_pct (contentType = "image/png")');
   });
 
@@ -402,7 +427,7 @@ describe('thinIndices', () => {
     expect(idx[0]).toBe(0);
     expect(idx[idx.length - 1]).toBe(59);
     const band = 700 / 60;
-    for (let i = 1; i < idx.length; i++) expect((idx[i] - idx[i - 1]) * band).toBeGreaterThanOrEqual(80 - band);
+    for (let i = 1; i < idx.length; i++) expect((idx[i] - idx[i - 1]) * band).toBeGreaterThanOrEqual(80);
     expect(idx.length).toBeLessThanOrEqual(12);
   });
   it('keeps the first and last even at a tiny width', () => {
@@ -470,6 +495,27 @@ describe('renderChartSVG', () => {
     expect(Number(svg.getAttribute('viewBox')!.split(' ')[2])).toBe(343);
   });
 
+  it('keeps byte ticks apart and omits titles that cannot fit a short axis', () => {
+    const key = 'meta.a_really_long_grouping_field';
+    const columnInfo = [{ role: 'key', name: key }, { ...countCol, measure: 'value', unit: 'bytes' }];
+    const svg = draw(buildChartModel({ columnInfo, rows: [{ [key]: 'a very long category', count: 15 * MB }] }), -1, { width: 240 });
+    expect(texts(svg, 'mrql-chart__axis-title')).not.toContain(key);
+    const x = [...svg.querySelectorAll('text.mrql-chart__tick')].map(t => Number(t.getAttribute('x')));
+    expect(x.length).toBeGreaterThanOrEqual(2);
+    expect(x.slice(1).every((v, i) => v - x[i] >= 45)).toBe(true);
+  });
+
+  it.each([2, 7, 20])('keeps both ends of a narrow %i-bin histogram legible', n => {
+    const rows = Array.from({ length: n }, (_, i) => ({ bin_fileSize: (1025 + i * 5) * MB, count: 1 }));
+    const svg = draw(buildChartModel({ ...histogram, rows }), -1, { width: 240 });
+    const labels = [...svg.querySelectorAll('text.mrql-chart__key-label')];
+    expect(labels.length).toBeGreaterThanOrEqual(2);
+    const x = labels.map(el => Number(el.getAttribute('x')));
+    expect(x.slice(1).every((v, i) => v - x[i] >= 100)).toBe(true);
+    const last = svg.querySelectorAll('rect')[n - 1];
+    expect(x.at(-1)).toBeGreaterThanOrEqual(Number(last.getAttribute('x')));
+  });
+
   it('renders 500 bins as 500 rects, labels only the thinned ones, and widens the canvas', () => {
     const rows = Array.from({ length: 500 }, (_, i) => ({ bin_fileSize: i * 5 * MB, count: i % 7 }));
     const svg = draw(buildChartModel({ ...histogram, rows }), -1, { width: 800 });
@@ -477,7 +523,7 @@ describe('renderChartSVG', () => {
     const labels = texts(svg, 'mrql-chart__key-label');
     expect(labels.length).toBeLessThanOrEqual(30);
     expect(labels[0]).toBe('0 B–5 MB');
-    expect(labels[labels.length - 1]).toBe(`${formatBytesCompact(499 * 5 * MB)}–${formatBytesCompact(500 * 5 * MB)}`);
+    expect(labels[labels.length - 1]).toBe('2495 MB–2500 MB');
     expect(Number(svg.getAttribute('width'))).toBeGreaterThan(800);
   });
 

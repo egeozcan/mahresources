@@ -363,6 +363,18 @@
 [pivot query="type = note" rows="meta.status" cols="created.month" value="sum" field="meta.hours" scope="parent"]</code></pre>
                     </div>
                     <div>
+                        <code class="bg-stone-100 px-1 rounded">[chart]</code>
+                        &mdash; plot grouped MRQL results as bars, a line for date buckets or a histogram for BIN. Use CustomHeader or CustomSidebar. Hover, tap or use the arrow keys to inspect values. Choose another aggregate under Measure or open Data table for every returned row.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">query</b>="inline MRQL with one GROUP BY key and at least one numeric aggregate" (required)
+                            &middot; <b class="text-stone-500">title</b>="plain text" (Chart)
+                            &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|ID" (entity)
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[chart title="Notes by type" query="type = note GROUP BY noteType COUNT() PERCENT() ORDER BY count DESC, noteType ASC"]
+[chart title="Notes created" query="type = note GROUP BY created.month COUNT() ORDER BY created.month"]
+[chart title="Tags per note" query="type = note GROUP BY BIN(tags.count, 2) COUNT() ORDER BY bin_tags.count"]</code></pre>
+                    </div>
+                    <div>
                         <code class="bg-stone-100 px-1 rounded">[reload]</code>
                         &mdash; a button that re-renders content in place, without navigating. It refreshes the innermost [lazy], [details] or [autorefresh] block around it, or the whole custom-content slot when it sits outside both. Self-closing renders a circular-arrow icon; wrap a body to use that as the button face instead.
                         <br><span class="text-stone-600 ml-4">

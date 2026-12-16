@@ -15,7 +15,7 @@ The pieces:
 - `AS` names an aggregate's output column.
 - `BIN(field, width)` is a `GROUP BY` key that makes a histogram.
 - `<relation>.count` (for example `tags.count`) works as an aggregate argument and as a `GROUP BY` key.
-- Aggregated results get a chart above the table on `/mrql`, and the API describes every column in `columnInfo`.
+- Grouped results with one key and a numeric aggregate can be charted on `/mrql` or in a template with [`[chart]`](./shortcodes.md#chart----interactive-charts). The API describes every column in `columnInfo`.
 
 ## Summaries
 
@@ -250,11 +250,11 @@ type = group GROUP BY category COUNT() MEDIAN(children.count) HAVING MEDIAN(chil
 
 ## The chart
 
-On `/mrql`, an aggregated result gets a chart card above the table. The table is always there too, and keeps the raw numbers; the chart shows byte values as `5 MB` and percentages as `12.5%`. The chart is drawn only on the `/mrql` page. `[mrql]` shortcodes, the CLI and exports show or return the table or data only.
+On `/mrql`, the chart appears above the results table. To put the same graphic in a template, use [`[chart]`](./shortcodes.md#chart----interactive-charts) and open **Data table** for the raw numbers. Both charts show byte values as `5 MB` and percentages as `12.5%`. The `[mrql]` shortcode, CLI and exports still return the table or data alone.
 
 ### Which chart appears
 
-The chart is chosen from `columnInfo` alone:
+The `/mrql` page chooses the chart from `columnInfo`. The `[chart]` shortcode accepts the first three shapes below and shows “No results.” when the query returns no rows.
 
 | Result shape | Chart |
 |---|---|
@@ -269,16 +269,17 @@ The chart is chosen from `columnInfo` alone:
 Rules:
 
 - With several numeric aggregates, a **Measure** list chooses which one is drawn. The first is the default.
-- Missing periods between the first and last date, and missing bins between the lowest and highest bin, are drawn as 0 only when a missing row really means zero: the measure is a count or `PERCENT` (a share of the whole; `PERCENT_IF` and every other measure are gaps, since a bin with no rows has no in-group share), the query text has no `HAVING`, and the result is not truncated. Otherwise they are left blank, and a note says why ("Periods removed by HAVING are left blank."). Beyond 500 periods or bins only the rows that exist are drawn, with a note.
-- A NULL measure is a gap, not a zero. A NULL key on a date or bin axis has no position, so it is left off and a note reports it ("1 bucket with no value (count 7) is in the table"). On a bar chart a NULL key is a bar labelled `(null)`.
+- `ORDER BY` and `LIMIT` choose which groups the query returns. The chart then plots the returned dates in chronological order and bins in numeric order.
+- Missing periods or bins between the first and last are drawn as 0 only for counts and whole-result `PERCENT` shares with a defined denominator, and only without `HAVING` or truncation. For example, when the total file size is zero, `PERCENT(fileSize)` is undefined even in a missing month. `PERCENT_IF` also leaves a gap for a group with no rows. Beyond 500 periods or bins only the rows that exist are drawn, with a note.
+- A NULL measure leaves a gap. A NULL key on a date or bin axis has no position, so a note directs readers to its table row. On a bar chart a NULL key is a bar labelled `(null)`.
 - Bar charts show the first 50 rows ("Showing 50 of N").
 - A `noteType` or `category` key is drawn with the name as well as the ID (`Meeting (#2)`). The table and CSV keep the ID.
-- When `truncated` is true the card says "Showing the first N rows; more exist. Raise LIMIT to include them." For a time series it adds a hint to add `ORDER BY` on the date key to choose which periods are kept.
-- A chart with more than about 120 slots scrolls sideways inside its own box. The page itself does not.
+- When `truncated` is true the card reports how many rows the query returned and that more groups matched. Raise `LIMIT` or narrow the filter to include the groups you need.
+- Wide plots scroll sideways within the chart.
 
 ### Dark chart and keyboard
 
-The app has no dark theme. The **Dark chart** button switches the chart card (and only the card) to a dark palette. It is a toggle button (`aria-pressed`), and the choice is remembered in this browser (local storage key `mrql-chart-dark`).
+On `/mrql` the **Dark chart** button switches the chart card to a dark palette. It is a toggle button (`aria-pressed`), and the choice is remembered in this browser (local storage key `mrql-chart-dark`). Embedded `[chart]` graphics follow the app's styles and have no separate theme button.
 
 The chart is one tab stop: Tab moves focus to it. It is a labelled group, and each datum is read out through a live region as you move.
 
@@ -289,7 +290,7 @@ The chart is one tab stop: Tab moves focus to it. It is a labelled group, and ea
 | Home, End | First datum, last datum |
 | Escape | Clear the selection and close the tooltip |
 
-A datum's tooltip also opens on hover or tap. It stays open while the pointer is over the datum or the tooltip, until the pointer leaves, focus leaves the chart, or Escape is pressed.
+Hover or tap to inspect a value. On `/mrql` it appears in a tooltip. The shortcode displays the selected label and value below the plot.
 
 ## `columnInfo` and `truncated`
 
@@ -335,6 +336,8 @@ An aggregated response (a `GROUP BY` with aggregates, or a summary) from `POST /
 Numbers in `rows` are JSON numbers: `COUNT` forms and `SUM` over integer columns are integers on both databases, and every other aggregate is a floating-point number. A PostgreSQL `SUM(fileSize)` is an integer, not `3.5841e+06`.
 
 ## Shortcodes and plugins
+
+For an interactive plot in a header or sidebar, see the [`[chart]` examples](./shortcodes.md#chart----interactive-charts). Supply the grouped query inline. The shortcode defaults to 100 groups and accepts `LIMIT` from 1 to 500. Use `scope=` to select a subtree. The chart includes the aggregate names and omits the condition text from `columnInfo.label`, so use meaningful `AS` names for `COUNT_IF` and `PERCENT_IF`.
 
 A `[mrql]` shortcode runs a summary or a statistics query and renders the one-row or grouped table, with an empty cell for NULL. A summary that `HAVING` or `LIMIT 0` left without a row renders "No results."
 

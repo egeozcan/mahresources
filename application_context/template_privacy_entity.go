@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -287,6 +288,9 @@ func (p *TemplatePrivacy) QueryResult(ctx context.Context, r *shortcodes.QueryRe
 	out := &shortcodes.QueryResult{
 		EntityType: r.EntityType, Mode: r.Mode, SavedID: r.SavedID,
 		EffectiveQuery: p.Keep(r.EffectiveQuery),
+		// The masked preview keeps the table order and limit notice. Leave
+		// out chart metadata, which can carry unmasked taxonomy labels.
+		Columns: slices.Clone(r.Columns), Truncated: r.Truncated,
 	}
 	if r.Total != nil {
 		total := *r.Total

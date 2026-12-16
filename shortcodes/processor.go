@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"mahresources/mrql"
 )
 
 // PluginRenderer is a callback that renders a plugin shortcode.
@@ -50,8 +52,10 @@ type QueryResult struct {
 	Rows       []map[string]any
 	// Columns is an aggregated result's column names in query order; the
 	// table is drawn in this order. Empty when the executor did not supply it.
-	Columns []string
-	Groups  []QueryResultGroup
+	Columns    []string
+	ColumnInfo []mrql.ColumnInfo // Shared read-only, including taxonomy labels.
+	Truncated  bool
+	Groups     []QueryResultGroup
 
 	// EffectiveQuery is the MRQL text actually executed (resolved from a saved
 	// query when SavedName was used). Empty for a bare/failed execution.
@@ -358,6 +362,8 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 				// context without one (share pages) leaves a comment.
 				replacement = shortcodeComment("calendar unavailable in this context")
 			}
+		case sc.Name == "chart":
+			replacement = renderChartShortcode(renderCtx, sc, ctx, executor)
 		case sc.Name == "pivot":
 			if executor != nil {
 				replacement = RenderPivotShortcode(renderCtx, sc, ctx, executor)

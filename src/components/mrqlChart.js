@@ -1,4 +1,4 @@
-// The chart above an aggregated result on /mrql.
+// Charts for aggregated results on /mrql and in [chart] shortcodes.
 //
 // Two halves. The pure half (formatBytesCompact, niceTicks, fillDatePeriods,
 // chartDecision, buildChartModel, thinIndices) turns a response's `columnInfo`
@@ -21,10 +21,11 @@ export function formatBytesCompact(n) {
   for (const [unit, size] of BYTE_UNITS) {
     if (n >= size) return (n / size).toFixed(1).replace(/\.0$/, '') + ' ' + unit;
   }
-  return `${+Number(n).toFixed(1)} B`;
+  return `${n < 1 ? formatNumber(n) : +Number(n).toFixed(1)} B`;
 }
 
 function formatNumber(v) {
+  if (v !== 0 && Math.abs(v) < 0.01) return String(+v.toPrecision(3));
   return Number(v).toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
@@ -41,7 +42,7 @@ export function niceTicks(max, integer, min = 0) {
   const first = Math.floor(lo / step + 1e-9);
   const last = Math.ceil(hi / step - 1e-9);
   const ticks = [];
-  for (let i = first; i <= last; i++) ticks.push(+(i * step).toFixed(10));
+  for (let i = first; i <= last; i++) ticks.push(+(i * step).toPrecision(12));
   return ticks;
 }
 
@@ -124,7 +125,7 @@ function numberOrNull(v) {
 //   measureName which numeric aggregate to plot; the first when absent or unknown
 //   hasHaving   the query has HAVING, so a missing bin or period may have been
 //               filtered out rather than empty
-export function buildChartModel(result, measureName, { hasHaving = false } = {}) {
+export function buildChartModel(result, measureName, { hasHaving = false, truncationShown = false } = {}) {
   const info = result.columnInfo;
   if (!Array.isArray(info)) return { type: 'none', reason: 'no-column-info', message: '' };
   const decision = chartDecision(info);
@@ -147,7 +148,9 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
   // count, or PERCENT's share of the whole; PERCENT_IF is a share within the
   // group, undefined for a group with no rows), and only when nothing could
   // have removed or cut the slot.
-  const zeroFill = (measureCol.measure === 'count' || measureCol.measure === 'percent') && !hasHaving && !truncated;
+  // A zero denominator makes the whole series undefined, including gaps.
+  const share = measureCol.measure === 'percent' && rows.some(row => valueOf(row) !== null);
+  const zeroFill = (measureCol.measure === 'count' || share) && !hasHaving && !truncated;
 
   let points = [];
   let keyTitle = key.field || key.name;
@@ -156,8 +159,13 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
   if (decision.type === 'histogram') {
     const width = key.binWidth;
     const dec = key.binDecimals ?? 0;
-    const fmtEdge = key.unit === 'bytes' ? formatBytesCompact : v => v.toFixed(dec);
-    keyTitle = `${key.field} (${key.unit === 'bytes' ? formatBytesCompact(width) : width} bins)`;
+    // A compact 1 GB label can hide both edges of a 5 MB bin. Choose the
+    // largest exact unit for the width and use it for the entire axis.
+    const [unit, scale] = BYTE_UNITS.find(([, size]) => width % size === 0) || ['B', 1];
+    const fmtEdge = key.unit === 'bytes'
+      ? v => v === 0 ? '0 B' : `${v / scale} ${unit}`
+      : v => v.toFixed(dec);
+    keyTitle = `${key.field} (${key.unit === 'bytes' ? fmtEdge(width) : width} bins)`;
     const bins = [];
     for (const row of rows) {
       const lo = numberOrNull(row[key.name]);
@@ -211,13 +219,15 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
     if (all.length > MAX_BARS) notes.push(`Showing ${MAX_BARS} of ${all.length}.`);
   }
 
-  if (truncated) {
+  if (truncated && !truncationShown) {
     const hint = decision.type === 'timeseries' ? ` Add ORDER BY ${key.name} to choose which rows are kept.` : '';
     notes.unshift(`Showing the first ${rows.length} rows; more exist. Raise LIMIT to include them.${hint}`);
   }
   if (nullRows.length) {
-    const total = nullRows.reduce((sum, r) => sum + (valueOf(r) ?? 0), 0);
-    notes.push(`${nullRows.length} ${nullRows.length === 1 ? 'bucket' : 'buckets'} with no value (${measureCol.name} ${fmtVal(total)}) ${nullRows.length === 1 ? 'is' : 'are'} in the table`);
+    const value = valueOf(nullRows[0]);
+    notes.push(nullRows.length === 1
+      ? `1 bucket with no value (${measureCol.name} ${value === null ? 'no data' : fmtVal(value)}) is in the table`
+      : `${nullRows.length} buckets with no value are in the table`);
   }
 
   for (const p of points) p.valueText = fmtVal(p.value);
@@ -233,9 +243,11 @@ export function buildChartModel(result, measureName, { hasHaving = false } = {})
 
   const kindWord = { histogram: 'Histogram', timeseries: 'Time series', bars: 'Bar chart' }[decision.type];
   const unitWord = decision.type === 'histogram' ? ['bin', 'bins'] : decision.type === 'timeseries' ? [key.period, key.period + 's'] : ['category', 'categories'];
-  const title = `${kindWord} of ${measureCol.name} by ${keyTitle}`;
+  // Only the editor supplies a condition. Keep it readable in the caption
+  // even when the value axis has too little room for its title.
+  const title = `${kindWord} of ${measureCol.label ? valueTitle : measureCol.name} by ${keyTitle}`;
   let summary;
-  if (points.length === 0) {
+  if (values.length === 0) {
     summary = 'no data';
   } else {
     let hi = null;
@@ -271,7 +283,8 @@ export function queryHasHaving(query) {
 export function thinIndices(n, plotWidth, spacing) {
   if (n <= 1) return n === 1 ? [0] : [];
   const band = plotWidth / n;
-  let m = Math.min(n, Math.floor(((n - 1) * band) / spacing) + 1, MAX_KEY_LABELS);
+  const stride = Math.max(1, Math.ceil(spacing / band));
+  let m = Math.min(Math.floor((n - 1) / stride) + 1, MAX_KEY_LABELS);
   if (m >= n) return Array.from({ length: n }, (_, i) => i);
   m = Math.max(2, m);
   const out = [];
@@ -304,7 +317,9 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   const tickMax = model.ticks[model.ticks.length - 1];
   const span = tickMax - tickMin || 1;
   const T = 12;
-  const R = 24;
+  const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
+  const keySpacing = Math.max(...model.points.map(p => p.label.length), 1) * 7 + 8;
+  let R;
   let W;
   let H;
   let L;
@@ -313,20 +328,25 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   let band;
   let maxChars = 0;
   if (horizontal) {
-    const labelPx = Math.min(Math.max(...model.points.map(p => p.label.length), 1) * CHAR_PX, Math.min(200, availW * 0.4));
+    // Give even a short category code room for wide glyphs before eliding it.
+    const labelPx = Math.max(64, Math.min(keySpacing, 200, availW * 0.4));
+    R = Math.max(24, Math.ceil(tickPx / 2) + 4);
     L = Math.round(labelPx + 34);
     maxChars = Math.max(4, Math.floor(labelPx / CHAR_PX));
     band = Math.max(16, Math.min(28, Math.floor(224 / Math.max(n, 1))));
-    W = availW;
+    W = Math.max(availW, L + tickPx + 12 + R);
     pw = W - L - R;
     ph = band * n;
     H = T + ph + 50;
   } else {
-    const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
-    L = Math.round(Math.max(44, tickPx + 34));
-    const minBand = model.type === 'histogram' ? 6 : 8;
-    pw = Math.max(availW - L - R, n * minBand);
-    W = L + pw + R;
+    // Keep endpoint labels over their own bins. Their centers must be at
+    // least one label apart, with enough room outside the plot for the rest.
+    const minBand = Math.max(model.type === 'histogram' ? 6 : 8, keySpacing / Math.max(1, n - 1));
+    const margin = Math.ceil((keySpacing - minBand) / 2);
+    L = Math.round(Math.max(44, tickPx + 34, margin));
+    R = Math.max(24, margin);
+    W = Math.max(availW, L + Math.ceil(n * minBand) + R);
+    pw = W - L - R;
     H = 272;
     ph = H - T - 56;
     band = pw / Math.max(n, 1);
@@ -341,7 +361,12 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     : v => T + ph - ((v - tickMin) / span) * ph;
   const zero = vpos(0);
 
-  for (const t of model.ticks) {
+  // The caption also names both axes. Skip titles that would be clipped
+  // on a short axis and keep the endpoints when value labels crowd together.
+  const ticks = horizontal
+    ? thinIndices(model.ticks.length, pw, tickPx + 12).map(i => model.ticks[i])
+    : model.ticks;
+  for (const t of ticks) {
     const p = vpos(t);
     if (horizontal) {
       svg.append(el('line', { x1: r2(p), x2: r2(p), y1: T, y2: T + ph, class: 'mrql-chart__grid' }));
@@ -391,26 +416,38 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   // axes
   if (horizontal) {
     svg.append(el('line', { x1: r2(zero), x2: r2(zero), y1: T, y2: T + ph, class: 'mrql-chart__axis' }));
-    model.points.forEach((p, i) => {
-      const text = p.label.length > maxChars ? p.label.slice(0, Math.max(1, maxChars - 1)) + '…' : p.label;
-      svg.append(el('text', { x: L - 8, y: r2(center(i) + 4), 'text-anchor': 'end', class: 'mrql-chart__key-label' }, text));
+    const labels = model.points.map((p, i) => {
+      const text = p.label.length > maxChars ? p.label.slice(0, maxChars - 1) + '…' : p.label;
+      const label = el('text', { x: L - 8, y: r2(center(i) + 4), 'text-anchor': 'end', class: 'mrql-chart__key-label' }, text);
+      svg.append(label);
+      return label;
     });
-    svg.append(el('text', { x: L + pw / 2, y: H - 8, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.valueTitle));
-    svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
+    // The character estimate can be too short for wide glyphs. Read all
+    // widths before writing, so a pointer move only needs one SVG layout.
+    const fitted = labels.map(label => {
+      if (!(label.getComputedTextLength?.() > L - 32)) return null;
+      let end = label.getNumberOfChars();
+      while (end && label.getSubStringLength(0, end) > L - 44) end--;
+      return label.textContent.slice(0, end) + '…';
+    });
+    fitted.forEach((text, i) => { if (text) labels[i].textContent = text; });
   } else {
     svg.append(el('line', { x1: L, x2: L + pw, y1: r2(zero), y2: r2(zero), class: 'mrql-chart__axis' }));
-    const labelPx = Math.max(...model.points.map(p => p.label.length), 1) * CHAR_PX;
-    for (const i of thinIndices(n, pw, labelPx + 8)) {
-      const cx = center(i);
-      let anchor = 'middle';
-      let x = cx;
-      if (cx - labelPx / 2 < 2) { anchor = 'start'; x = 2; }
-      else if (cx + labelPx / 2 > W - 2) { anchor = 'end'; x = W - 2; }
-      svg.append(el('text', { x: r2(x), y: T + ph + 18, 'text-anchor': anchor, class: 'mrql-chart__key-label' }, model.points[i].label));
+    for (const i of thinIndices(n, pw, keySpacing)) {
+      svg.append(el('text', { x: r2(center(i)), y: T + ph + 18, 'text-anchor': 'middle', class: 'mrql-chart__key-label' }, model.points[i].label));
     }
-    svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
-    svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));
   }
+
+  const bottomWidth = Math.min(pw, availW - L - R);
+  const bottom = el('text', { x: L + bottomWidth / 2, y: H - (horizontal ? 8 : 10), 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, horizontal ? model.valueTitle : model.keyTitle);
+  const side = el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, horizontal ? model.keyTitle : model.valueTitle);
+  svg.append(bottom, side);
+  // A hidden or detached chart has no text metrics until its first resize.
+  const titleWidth = node => node.getComputedTextLength?.() || node.textContent.length * CHAR_PX;
+  const bottomFits = titleWidth(bottom) <= bottomWidth;
+  const sideFits = titleWidth(side) <= ph;
+  if (!bottomFits) bottom.remove();
+  if (!sideFits) side.remove();
 
   const anchor = i => {
     const v = model.points[i].value ?? 0;
@@ -444,6 +481,7 @@ function writeDark(on) {
 // here: an undeclared `this.x =` in a nested x-data would land on the
 // outermost scope. DOM nodes and the layout live in the closure.
 export function mrqlChart() {
+  let embedded = null;
   let root = null;
   let svg = null;
   let plot = null;
@@ -466,9 +504,21 @@ export function mrqlChart() {
       root = this.$el;
       svg = root.querySelector('svg');
       plot = root.querySelector('[data-chart-plot]');
-      this.darkChart = readDark();
-      this.draw();
-      this.$watch('pageResult', () => this.draw());
+      // A shortcode owns its data even inside a custom result in the editor.
+      if (root.hasAttribute('data-chart-result')) {
+        embedded = JSON.parse(root.dataset.chartResult);
+        // x-html initializes its children inside its own reactive effect.
+        // Reading activeIndex or measureName here would make each interaction
+        // replace the entire panel, losing the chart and its keyboard focus.
+        const model = buildChartModel(embedded, undefined, { hasHaving: embedded.hasHaving, truncationShown: true });
+        this.model = model;
+        this.measureName = model.measure;
+        queueMicrotask(() => this.paint());
+      } else {
+        this.darkChart = readDark();
+        this.draw();
+        this.$watch('pageResult', () => this.draw());
+      }
       if (typeof ResizeObserver !== 'undefined' && plot) {
         observer = new ResizeObserver(() => {
           const w = Math.round(plot.clientWidth);
@@ -486,10 +536,10 @@ export function mrqlChart() {
     // $watch fires before x-if tears the card down, so a flat result can
     // arrive here with no columnInfo: do nothing then.
     draw() {
-      const r = this.pageResult;
-      if (!r || r.mode !== 'aggregated' || !r.columnInfo) return;
-      const query = (this.executedQuery && this.executedQuery.query) || '';
-      this.model = buildChartModel(r, this.measureName || undefined, { hasHaving: queryHasHaving(query) });
+      const r = embedded || this.pageResult;
+      if (!embedded && (!r || r.mode !== 'aggregated' || !r.columnInfo)) return;
+      const hasHaving = embedded ? r.hasHaving : queryHasHaving(this.executedQuery?.query);
+      this.model = buildChartModel(r, this.measureName, { hasHaving, truncationShown: !!embedded });
       if (this.model.type !== 'none') this.measureName = this.model.measure;
       this.activeIndex = -1;
       this.tooltipOpen = false;
@@ -500,7 +550,7 @@ export function mrqlChart() {
     paint() {
       if (!svg || !this.model || this.model.type === 'none') return;
       layout = renderChartSVG(svg, this.model, this.activeIndex, { width: plot ? plot.clientWidth : 0 });
-      this.placeTooltip();
+      if (!embedded) this.placeTooltip();
     },
 
     setMeasure() {
@@ -521,7 +571,6 @@ export function mrqlChart() {
       this.tooltipOpen = true;
       if (announce) this.liveText = this.tooltipText;
       this.paint();
-      this.scrollToActive();
     },
 
     clear() {
@@ -542,12 +591,20 @@ export function mrqlChart() {
         case 'Home': next = 0; break;
         case 'End': next = n - 1; break;
         case 'Escape':
-          if (at >= 0 || this.tooltipOpen) { e.preventDefault(); this.clear(); }
+          if (at >= 0 || this.tooltipOpen) {
+            e.preventDefault();
+            if (embedded) e.stopPropagation();
+            this.clear();
+          }
           return;
         default: return;
       }
       e.preventDefault();
+      if (embedded) e.stopPropagation();
       this.activate(next);
+      // Scrolling during pointer selection can move a different mark under
+      // the synthetic click that follows a tap.
+      this.scrollToActive();
     },
 
     // Pointer hover and tap select the datum under the pointer. The tooltip is

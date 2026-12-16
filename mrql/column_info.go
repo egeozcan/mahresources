@@ -67,8 +67,6 @@ func keyColumnInfo(entity EntityType, f *FieldExpr) ColumnInfo {
 		ci.Kind = "date"
 		ci.Field = f.Parts[0].Value
 		ci.Period = f.Parts[1].Value
-	case isCountPseudo(f):
-		ci.Kind = "number"
 	default:
 		ci.Kind = fieldKind(entity, f)
 		if ci.Kind == "number" && f.Name() == "fileSize" {
@@ -85,6 +83,9 @@ func keyColumnInfo(entity EntityType, f *FieldExpr) ColumnInfo {
 
 // fieldKind is the column kind of the values a field holds.
 func fieldKind(entity EntityType, f *FieldExpr) string {
+	if isCountPseudo(f) {
+		return "number"
+	}
 	fd, ok := LookupField(entity, f.Name())
 	if !ok {
 		return "text"

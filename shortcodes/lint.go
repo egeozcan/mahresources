@@ -140,7 +140,7 @@ func KnownFromBuiltins() KnownShortcodes {
 var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
-var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "relations"}
+var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
 
 // looseBracketPattern finds bracket expressions that lead with an identifier,
 // used to detect shortcode-looking brackets that did not parse as real
@@ -466,6 +466,20 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			}
 		case "calendar":
 			lintCalendar(tk, reloadSpans, add)
+		case "chart":
+			if insideSpans(tk.start, reloadSpans) {
+				add(tk.start, tk.end, SeverityError, chartReloadError)
+			}
+			if strings.TrimSpace(tk.attrs["query"]) != "" {
+				start, end := attrOffsetW(w, tk, "query")
+				if plan, err := parseChart(tk.attrs); err != nil {
+					add(start, end, SeverityError, err.Error())
+				} else if opts.ValidateMRQL != nil {
+					if err := opts.ValidateMRQL(tk.attrs["query"], MRQLCheckOptions{Limit: plan.limit}); err != nil {
+						add(start, end, SeverityError, "MRQL error in query: "+err.Error())
+					}
+				}
+			}
 		case "pivot":
 			lintPivot(w, tk, reloadSpans, add)
 		case "action":
