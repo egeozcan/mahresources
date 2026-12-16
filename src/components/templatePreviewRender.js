@@ -40,6 +40,18 @@ const SLOTS = [
   { name: 'CustomMRQLResultCSS', label: 'MRQL Result CSS' },
   { name: 'CustomEntityPickerResult', label: 'Entity Picker Result' },
   { name: 'CustomEntityPickerResultCSS', label: 'Entity Picker Result CSS' },
+  { name: 'CustomDetailTitle', label: 'Detail Title' },
+  { name: 'CustomDetailTitleCSS', label: 'Detail Title CSS' },
+  { name: 'CustomDetailDescription', label: 'Detail Description' },
+  { name: 'CustomDetailDescriptionCSS', label: 'Detail Description CSS' },
+  { name: 'CustomCardTitle', label: 'Card Title' },
+  { name: 'CustomCardTitleCSS', label: 'Card Title CSS' },
+  { name: 'CustomCardDescription', label: 'Card Description' },
+  { name: 'CustomCardDescriptionCSS', label: 'Card Description CSS' },
+  { name: 'CustomDetailPreview', label: 'Detail Preview', only: 'resource' },
+  { name: 'CustomDetailPreviewCSS', label: 'Detail Preview CSS', only: 'resource' },
+  { name: 'CustomCardPreview', label: 'Card Preview', only: 'resource' },
+  { name: 'CustomCardPreviewCSS', label: 'Card Preview CSS', only: 'resource' },
   { name: 'CustomCSS', label: 'CSS' },
 ];
 

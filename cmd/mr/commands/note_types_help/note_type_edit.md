@@ -1,5 +1,5 @@
 ---
-outputShape: Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+outputShape: Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: note-type edit-name, note-type edit-description, note-type get
 ---
@@ -27,6 +27,11 @@ Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually
 exclusive with its corresponding inline flag; an empty file clears the slot.
 Files are read before any HTTP request.
+
+Change the displayed title or description with `--custom-detail-title`,
+`--custom-detail-description`, `--custom-card-title` or
+`--custom-card-description`. The stored note name and description stay intact.
+Clear the matching `-css` flag separately to remove its page-wide styles.
 
 # Example
 

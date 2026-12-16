@@ -49,6 +49,13 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 		CustomHeader:       `<p>header [property path="Name"]</p>`,
 		CustomSummary:      `<p>summary [property path="Name"]</p>`,
 		CustomCSS:          `.lb-slot-css { color: red; }`,
+
+		CustomDetailTitle:       `[autorefresh]detail [property path="Name"][/autorefresh]`,
+		CustomDetailDescription: `detail description [property path="Name"]`,
+		CustomCardTitle:         `card [property path="Name"]`,
+		CustomCardDescription:   `card description [property path="Name"]`,
+		CustomDetailPreview:     `detail preview [property path="Name"]`,
+		CustomCardPreview:       `card preview [property path="Name"]`,
 	}
 	mkSim(t, tc, rc)
 	r := &models.Resource{Name: "lbslot-res", ResourceCategoryId: rc.ID, Hash: "h-lbslot", Location: "lbslot.jpg"}
@@ -74,6 +81,14 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 	if !strings.Contains(got, "<lazy-shortcode") || strings.Contains(got, "lazy-lb-marker") {
 		t.Errorf("[lazy] in the lightbox slot should defer: %q", got)
 	}
+	for _, slot := range []string{"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomDetailPreview", "CustomCardPreview"} {
+		if got, _ := full[slot].(string); !strings.Contains(got, "lbslot-res") {
+			t.Errorf("%s not expanded: %q", slot, got)
+		}
+		if v := lb[slot]; v != "" {
+			t.Errorf("%s should be empty for slots=lightbox, got %q", slot, v)
+		}
+	}
 	for _, slot := range []string{"CustomSidebar", "CustomDetailFooter", "CustomHeader", "CustomSummary"} {
 		if v := lb[slot]; v != "" {
 			t.Errorf("%s should be empty for slots=lightbox, got %q", slot, v)
@@ -90,6 +105,16 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 	}
 	if _, ok := body["versions"]; !ok {
 		t.Errorf("slots=lightbox must keep versions, which the version panel reads")
+	}
+
+	// Consumers of the expanded JSON also need fallback when markup would
+	// insert another control into a link.
+	if err := tc.DB.Model(rc).Update("custom_card_title", `<a href="/">Nested</a>`).Error; err != nil {
+		t.Fatal(err)
+	}
+	full = resourceCategoryOf(t, getResourceJSON(t, tc, fmt.Sprintf("/resource.json?id=%d", r.ID)))
+	if got := full["CustomCardTitle"]; got != "" {
+		t.Errorf("invalid replacement title should be empty, got %q", got)
 	}
 
 	// With no CustomLightbox, or one that renders nothing, the sidebar is what

@@ -92,8 +92,20 @@ func (ctx *MahresourcesContext) CreateResourceCategory(query *query_models.Resou
 		CustomHoverCardCSS:          query.CustomHoverCardCSS,
 		CustomPanelSummary:          query.CustomPanelSummary,
 		CustomPanelSummaryCSS:       query.CustomPanelSummaryCSS,
+		CustomDetailTitle:           query.CustomDetailTitle,
+		CustomDetailTitleCSS:        query.CustomDetailTitleCSS,
+		CustomDetailDescription:     query.CustomDetailDescription,
+		CustomDetailDescriptionCSS:  query.CustomDetailDescriptionCSS,
+		CustomCardTitle:             query.CustomCardTitle,
+		CustomCardTitleCSS:          query.CustomCardTitleCSS,
+		CustomCardDescription:       query.CustomCardDescription,
+		CustomCardDescriptionCSS:    query.CustomCardDescriptionCSS,
 		CustomPreview:               query.CustomPreview,
 		CustomPreviewCSS:            query.CustomPreviewCSS,
+		CustomDetailPreview:         query.CustomDetailPreview,
+		CustomDetailPreviewCSS:      query.CustomDetailPreviewCSS,
+		CustomCardPreview:           query.CustomCardPreview,
+		CustomCardPreviewCSS:        query.CustomCardPreviewCSS,
 		CustomLightbox:              query.CustomLightbox,
 		CustomLightboxCSS:           query.CustomLightboxCSS,
 		CustomCell:                  query.CustomCell,
@@ -196,8 +208,20 @@ func applyResourceCategoryEditor(resourceCategory *models.ResourceCategory, quer
 	resourceCategory.CustomHoverCardCSS = query.CustomHoverCardCSS
 	resourceCategory.CustomPanelSummary = query.CustomPanelSummary
 	resourceCategory.CustomPanelSummaryCSS = query.CustomPanelSummaryCSS
+	resourceCategory.CustomDetailTitle = query.CustomDetailTitle
+	resourceCategory.CustomDetailTitleCSS = query.CustomDetailTitleCSS
+	resourceCategory.CustomDetailDescription = query.CustomDetailDescription
+	resourceCategory.CustomDetailDescriptionCSS = query.CustomDetailDescriptionCSS
+	resourceCategory.CustomCardTitle = query.CustomCardTitle
+	resourceCategory.CustomCardTitleCSS = query.CustomCardTitleCSS
+	resourceCategory.CustomCardDescription = query.CustomCardDescription
+	resourceCategory.CustomCardDescriptionCSS = query.CustomCardDescriptionCSS
 	resourceCategory.CustomPreview = query.CustomPreview
 	resourceCategory.CustomPreviewCSS = query.CustomPreviewCSS
+	resourceCategory.CustomDetailPreview = query.CustomDetailPreview
+	resourceCategory.CustomDetailPreviewCSS = query.CustomDetailPreviewCSS
+	resourceCategory.CustomCardPreview = query.CustomCardPreview
+	resourceCategory.CustomCardPreviewCSS = query.CustomCardPreviewCSS
 	resourceCategory.CustomLightbox = query.CustomLightbox
 	resourceCategory.CustomLightboxCSS = query.CustomLightboxCSS
 	resourceCategory.CustomCell = query.CustomCell

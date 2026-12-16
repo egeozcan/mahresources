@@ -411,6 +411,21 @@ func TestImport_StampsActingUserOnCreatedRows(t *testing.T) {
 	assertStamped(&models.Note{}, "notes")
 }
 
+// Distinct values check both directions of the archive and the role gate on the
+// imported carrier and its first revision.
+func replacementFields(kind string) models.TemplateSnapshot {
+	slots := []string{"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription"}
+	if kind == models.TemplateCarrierResourceCategory {
+		slots = append(slots, "CustomDetailPreview", "CustomCardPreview")
+	}
+	fields := models.TemplateSnapshot{}
+	for _, slot := range slots {
+		fields[slot] = "<span>" + kind + slot + "</span>"
+		fields[slot+"CSS"] = "." + kind + slot + " { color: red }"
+	}
+	return fields
+}
+
 // exportTemplateCarriers exports a tree that references one Category, one Note
 // Type and one Resource Category, each carrying template payload, and returns
 // the archive. The carriers are inserted with db.Create so the save validation
@@ -419,8 +434,6 @@ func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []
 	t.Helper()
 	src := createFacadeContext(t, name+"_src")
 
-	// CustomPanelSummary is set on each so the newest archived slot is covered
-	// by the gate, not only the ones that predate it.
 	cat := &models.Category{Name: "GateCat", Description: "cat desc", CustomHeader: "<h1>x</h1>",
 		CustomPanelSummary: "<p>cat panel</p>",
 		CustomCSS:          "body{}", MetaSchema: categorySchema, MetadataIndexes: `[{"key":"score","kind":"numeric"}]`}
@@ -430,7 +443,14 @@ func exportTemplateCarriers(t *testing.T, name, categorySchema, rules string) []
 	rc := &models.ResourceCategory{Name: "GateRC", Description: "rc desc", CustomHeader: "<h1>rc</h1>",
 		CustomPanelSummary: "<p>rc panel</p>",
 		CustomCSS:          "body{}", AutoDetectRules: rules}
-	for _, m := range []any{cat, nt, rc} {
+	for kind, m := range map[string]any{
+		models.TemplateCarrierCategory: cat, models.TemplateCarrierNoteType: nt, models.TemplateCarrierResourceCategory: rc,
+	} {
+		snap := models.NewTemplateSnapshot(kind, m)
+		for field, value := range replacementFields(kind) {
+			snap[field] = value
+		}
+		models.ApplyTemplateSnapshot(kind, m, snap)
 		mustCreateFacade(t, src, m)
 	}
 	root := &models.Group{Name: "gate-root", CategoryId: &cat.ID}
@@ -535,6 +555,11 @@ func TestImport_CarrierTemplatesNeedTheCarriersEditRole(t *testing.T) {
 				}
 				snap := models.NewTemplateSnapshot(carrierType, carrier)
 				if keep {
+					for field, value := range replacementFields(carrierType) {
+						if snap[field] != value || revSnap[field] != value {
+							t.Errorf("%s.%s import = %v, revision = %v, want %v", name, field, snap[field], revSnap[field], value)
+						}
+					}
 					if models.TemplateSnapshotsEqual(carrierType, snap, models.TemplateSnapshot{}) {
 						t.Errorf("%s lost its templates although this role may author them", name)
 					}

@@ -18,6 +18,13 @@ Use `--custom-entity-picker-result-file` or
 Each file flag is mutually exclusive with its corresponding inline flag;
 an empty file clears the slot. Files are read before any HTTP request.
 
+Change the displayed title or description with `--custom-detail-title`,
+`--custom-detail-description`, `--custom-card-title` or
+`--custom-card-description`. The stored resource name and description stay intact.
+Use `--custom-detail-preview` or `--custom-card-preview` to change the
+artwork inside the corresponding preview link.
+Clear the matching `-css` flag separately to remove its page-wide styles.
+
 # Example
 
   # mr-doctest: edit and clear a resource category picker template
@@ -34,4 +41,10 @@ an empty file clears the slot. Files are read before any HTTP request.
   mr resource-category edit --id "$ID" --custom-entity-picker-result-file "$FILE"
   mr resource-category get "$ID" --json | jq -e '.CustomEntityPickerResult == "<b>From file</b>"'
   rm "$FILE"
+  mr resource-category delete "$ID"
+
+  # mr-doctest: replace a card preview and clear it without losing the detail title
+  ID=$(mr resource-category create --name "album-$$-$RANDOM" --custom-detail-title '<em>[property path="Name"]</em>' --json | jq -r .ID)
+  mr resource-category edit --id "$ID" --custom-card-preview '<span>Play</span>' --json | jq -e '.CustomCardPreview == "<span>Play</span>"'
+  mr resource-category edit --id "$ID" --custom-card-preview '' --json | jq -e '.CustomCardPreview == "" and (.CustomDetailTitle | startswith("<em>"))'
   mr resource-category delete "$ID"

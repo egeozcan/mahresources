@@ -28,6 +28,14 @@ type CategoryCreator struct {
 	CustomMRQLResultCSS         string
 	CustomEntityPickerResult    string
 	CustomEntityPickerResultCSS string
+	CustomDetailTitle           string
+	CustomDetailTitleCSS        string
+	CustomDetailDescription     string
+	CustomDetailDescriptionCSS  string
+	CustomCardTitle             string
+	CustomCardTitleCSS          string
+	CustomCardDescription       string
+	CustomCardDescriptionCSS    string
 	CustomCSS                   string
 	MetaSchema                  string
 	MetadataIndexes             *string

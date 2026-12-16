@@ -50,12 +50,13 @@ type Case struct {
 // The harness cannot import that unexported list; keep the two in step.
 var sharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
-	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomCSS",
+	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
+	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomCSS",
 }
 
 var carrierSlots = map[string][]string{
 	"group":    {"CustomOwnEntities"},
-	"resource": {"CustomPreview", "CustomLightbox", "CustomCell"},
+	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
 	"note":     nil,
 }
 
@@ -85,6 +86,9 @@ var browserBundleFields = []string{
 	"CustomCell", "CustomCellCSS", "CustomOwnEntities", "CustomOwnEntitiesCSS",
 	"CustomListHeader", "CustomListHeaderCSS", "CustomListFooter", "CustomListFooterCSS",
 	"CustomMRQLResult", "CustomMRQLResultCSS", "CustomEntityPickerResult", "CustomEntityPickerResultCSS",
+	"CustomDetailTitle", "CustomDetailTitleCSS", "CustomDetailDescription", "CustomDetailDescriptionCSS",
+	"CustomCardTitle", "CustomCardTitleCSS", "CustomCardDescription", "CustomCardDescriptionCSS",
+	"CustomDetailPreview", "CustomDetailPreviewCSS", "CustomCardPreview", "CustomCardPreviewCSS",
 	"CustomCSS",
 }
 

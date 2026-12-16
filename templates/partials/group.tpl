@@ -30,7 +30,8 @@
                 {# relation description on the second half so it is not printed  #}
                 {# twice. #}
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
-                    <a href="/group?id={{ entity.ID }}" title="{{ entity.GetName() }}">{{ entity.GetName() }}</a>
+                    {% process_shortcodes entity.Category.CustomCardTitle entity as cardTitle %}
+                    <a href="/group?id={{ entity.ID }}" title="{{ entity.GetName() }}">{% if cardTitle|validReplacement:"title" %}{{ cardTitle|safe }}{% else %}{{ entity.GetName() }}{% endif %}</a>
                 </h{{ cardHeadingLevel|default:2 }}>
 
                 {% if relation and not noRelationBadge %}
@@ -77,7 +78,7 @@
 
         {% if !noDescription && cardSc.Description %}
             <div class="card-description">
-                {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity preview=!fullText %}
+                {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity customDescription=entity.Category.CustomCardDescription onCard=true preview=!fullText %}
             </div>
         {% endif %}
 

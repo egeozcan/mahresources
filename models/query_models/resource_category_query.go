@@ -32,6 +32,18 @@ type ResourceCategoryCreator struct {
 	CustomMRQLResultCSS         string
 	CustomEntityPickerResult    string
 	CustomEntityPickerResultCSS string
+	CustomDetailTitle           string
+	CustomDetailTitleCSS        string
+	CustomDetailDescription     string
+	CustomDetailDescriptionCSS  string
+	CustomCardTitle             string
+	CustomCardTitleCSS          string
+	CustomCardDescription       string
+	CustomCardDescriptionCSS    string
+	CustomDetailPreview         string
+	CustomDetailPreviewCSS      string
+	CustomCardPreview           string
+	CustomCardPreviewCSS        string
 	CustomCSS                   string
 	MetaSchema                  string
 	MetadataIndexes             *string

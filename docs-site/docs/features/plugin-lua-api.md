@@ -472,7 +472,8 @@ editor role, matching the HTTP series surface.
 #### Category Fields
 
 `id` (number), `name` (string), `description` (string), `custom_header`,
-`custom_detail_footer`, `custom_sidebar`, `custom_summary`, `custom_avatar`,
+`custom_detail_title`, `custom_detail_description`, `custom_card_title`,
+`custom_card_description`, `custom_detail_footer`, `custom_sidebar`, `custom_summary`, `custom_avatar`,
 `custom_hover_card`, `custom_panel_summary`, `custom_own_entities`, `custom_list_header`,
 `custom_list_footer`, `custom_mrql_result`, `custom_css`, `meta_schema` and
 `section_config` (all strings; `section_config` is JSON-encoded). Section
@@ -488,7 +489,9 @@ opts the note type's safe template subset into public shares.
 #### Resource Category Fields
 
 The Category fields above except `custom_own_entities`, plus `custom_preview`,
-`custom_lightbox`, `custom_cell` and `auto_detect_rules` (all strings).
+`custom_detail_preview`, `custom_card_preview`, `custom_lightbox`, `custom_cell`
+and `auto_detect_rules` (all strings). Each replacement accepts a companion
+stylesheet field ending in `_css`, such as `custom_card_preview_css`.
 
 ### Taxonomy Listing
 

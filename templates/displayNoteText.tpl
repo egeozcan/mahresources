@@ -8,7 +8,9 @@
     <a class="text-amber-700" href="/note?id={{ note.ID }}">Go back to the note</a>
     {% if sc.Content %}
     {# Show the description unless a text block already mirrors it (keeps it visible for notes that have only non-text blocks). #}
-    {% if !note.HasTextBlock %}
+    {% if note.NoteType.CustomDetailDescription|wordcount %}
+    {% include "/partials/description.tpl" with descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription %}
+    {% elif !note.HasTextBlock %}
     {% autoescape off %}
         <div class="prose lg:prose-xl max-w-full font-sans">
         {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}

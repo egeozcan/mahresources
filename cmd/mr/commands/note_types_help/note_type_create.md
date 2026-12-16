@@ -1,5 +1,5 @@
 ---
-outputShape: Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+outputShape: Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: note-type get, note-type edit, note-types list
 ---
@@ -24,6 +24,12 @@ description of where each renders.
 
 On success prints a confirmation line with the new ID; pass the global
 `--json` flag to emit the full created record for scripting.
+
+Use `--custom-detail-title` and `--custom-detail-description` for the
+detail page, and `--custom-card-title` and `--custom-card-description`
+for list and panel cards. Titles need visible text and static inline
+markup. For metadata, use `[meta path="status" inline="true"]`.
+Add `-css` to any of these flags for its page-wide stylesheet.
 
 Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually

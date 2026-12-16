@@ -23,6 +23,12 @@ controlling structured metadata and which sections render on group
 detail pages. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
 
+Use `--custom-detail-title` and `--custom-detail-description` for the
+detail page, and `--custom-card-title` and `--custom-card-description`
+for list and panel cards. Titles need visible text and static inline
+markup. For metadata, use `[meta path="status" inline="true"]`.
+Add `-css` to any of these flags for its page-wide stylesheet.
+
 Use `--custom-entity-picker-result-file` and
 `--custom-entity-picker-result-css-file` for UTF-8 file input. Each is mutually
 exclusive with its corresponding inline flag. Use `category edit --id` to
@@ -57,6 +63,14 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--description` | string | `` | Category description |
 | `--meta-schema` | string | `` | Meta schema JSON |
 | `--section-config` | string | `` | JSON controlling which sections are visible on group detail pages for this category |
+| `--custom-detail-title` | string | `` | Replace the group detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the group description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the group card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the group description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the group detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the group detail page, below every built-in section |
@@ -95,7 +109,7 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

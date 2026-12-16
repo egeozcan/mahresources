@@ -1,4 +1,9 @@
-{% if description or descriptionEditUrl %}
+{% if customDescription|wordcount %}
+<div class="description flex-1 relative" {% if not onCard %}x-data="{ entity: {{ descriptionEntity|json }} }"{% endif %}
+     x-show="$store.savedSetting.localSettings.showDescriptions ?? true">
+    {% process_shortcodes customDescription descriptionEntity %}
+</div>
+{% elif description or descriptionEditUrl %}
 <div x-data="descriptionEditor({ url: '{{ descriptionEditUrl }}{% if descriptionEditId %}?id={{ descriptionEditId }}{% endif %}' })"
     x-show="$store.savedSetting.localSettings.showDescriptions ?? true"
     class="description flex-1 relative"

@@ -900,6 +900,7 @@ var templateRunSlotNames = func() map[string]bool {
 		"CustomHeader", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard",
 		"CustomPanelSummary", "CustomPreview", "CustomLightbox", "CustomCell", "CustomOwnEntities", "CustomListHeader", "CustomListFooter",
 		"CustomMRQLResult", "CustomEntityPickerResult",
+		"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomDetailPreview", "CustomCardPreview",
 	} {
 		m[slot], m[slot+"CSS"] = true, true
 	}

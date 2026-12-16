@@ -28,6 +28,11 @@ Use `--custom-entity-picker-result-file` and
 exclusive with its corresponding inline flag; an empty file clears the slot.
 Files are read before any HTTP request.
 
+Change the displayed title or description with `--custom-detail-title`,
+`--custom-detail-description`, `--custom-card-title` or
+`--custom-card-description`. The stored note name and description stay intact.
+Clear the matching `-css` flag separately to remove its page-wide styles.
+
 ## Usage
 
 ```bash
@@ -60,6 +65,14 @@ mr note-types list --json | jq '.[] | select(.ID == 1).CustomSummary'
 | `--description` | string | `` | Note type description |
 | `--meta-schema` | string | `` | JSON Schema defining the metadata structure for notes of this type |
 | `--section-config` | string | `` | JSON controlling which sections are visible on note detail pages |
+| `--custom-detail-title` | string | `` | Replace the note detail heading text with static inline markup |
+| `--custom-detail-title-css` | string | `` | Global CSS for CustomDetailTitle |
+| `--custom-detail-description` | string | `` | Replace the note description on detail pages |
+| `--custom-detail-description-css` | string | `` | Global CSS for CustomDetailDescription |
+| `--custom-card-title` | string | `` | Replace the note card title inside its link with static inline markup |
+| `--custom-card-title-css` | string | `` | Global CSS for CustomCardTitle |
+| `--custom-card-description` | string | `` | Replace the note description on list and panel cards |
+| `--custom-card-description-css` | string | `` | Global CSS for CustomCardDescription |
 | `--custom-header` | string | `` | Rendered at the top of the note detail page |
 | `--custom-header-css` | string | `` | Global CSS for CustomHeader |
 | `--custom-detail-footer` | string | `` | Rendered at the bottom of the note detail page, below every built-in section |
@@ -96,7 +109,7 @@ mr note-types list --json | jq '.[] | select(.ID == 1).CustomSummary'
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomHeader/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

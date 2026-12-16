@@ -1207,6 +1207,10 @@ POST /v1/note/noteType
 |-----------|------|-------------|
 | `Name` | string | Note type name |
 | `Description` | string | Description |
+| `CustomDetailTitle` | string | Static inline content for the detail heading |
+| `CustomDetailDescription` | string | Replaces the detail description |
+| `CustomCardTitle` | string | Static inline content for the card title link |
+| `CustomCardDescription` | string | Replaces the description on list and panel cards |
 | `CustomHeader` | string | Custom header template |
 | `CustomSidebar` | string | Custom sidebar template |
 | `CustomSummary` | string | Custom summary template |
@@ -1221,6 +1225,8 @@ POST /v1/note/noteType
 | `CustomCSS` | string | Custom CSS injected on note type pages |
 | `MetaSchema` | string | JSON schema for metadata validation |
 | `SectionConfig` | string | JSON section layout configuration |
+
+Each [replacement](../features/custom-templates.md#replacing-titles-descriptions-and-previews) has a page-wide CSS field such as `CustomCardTitleCSS`. On update, omit a field to keep its value or send an empty string to clear it.
 
 ### Example
 

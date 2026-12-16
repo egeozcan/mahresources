@@ -9,9 +9,9 @@ import (
 // templatePromptSlots are the HTML slots each carrier can generate, mirroring
 // the handler's slot lists (server/api_handlers/template_generation_api_handlers.go).
 var templatePromptSlots = map[string][]string{
-	"group":    {"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities"},
-	"resource": {"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell"},
-	"note":     {"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult"},
+	"group":    {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities"},
+	"resource": {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
+	"note":     {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult"},
 }
 
 const promptSentinel = "SENTINEL-7f3a"
@@ -264,5 +264,18 @@ func TestTemplateGeneratorTeachesItsOwnDialect(t *testing.T) {
 	}
 	if !strings.Contains(sectionText(pg.Sections, "mrql"), mrqlRegexReferenceLine) {
 		t.Error("a PostgreSQL generator did not teach regex")
+	}
+}
+
+func TestReplacementSlotPromptsPreserveHostControls(t *testing.T) {
+	cases := promptCases()
+	for _, slot := range []string{"CustomDetailTitle", "CustomCardTitle", "CustomDetailPreview", "CustomCardPreview"} {
+		in := cases["resource/pair/"+slot]
+		_, user := buildTemplateGenerationPrompt(in, "show the artist")
+		for _, want := range []string{slot + " replaces", `inline="true"`, "no links", "no Alpine"} {
+			if !strings.Contains(user, want) {
+				t.Errorf("%s instructions omit %q", slot, want)
+			}
+		}
 	}
 }

@@ -26,9 +26,24 @@ type processShortcodesNode struct {
 	// (the page's authEnabled), and only an explicit false leaves the render
 	// trusted, as with sanitize_under_auth (#92).
 	untrustedExpr pongo2.IEvaluator
+	capture       string
 }
 
 func (node *processShortcodesNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
+	// Capture lets a host check the expanded result and choose its fallback
+	// without running the shortcode (and any queries) twice.
+	if node.capture != "" {
+		var rendered strings.Builder
+		if err := node.render(ctx, &rendered); err != nil {
+			return err
+		}
+		ctx.Private[node.capture] = rendered.String()
+		return nil
+	}
+	return node.render(ctx, writer)
+}
+
+func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer pongo2.TemplateWriter) error {
 	contentVal, err := node.contentExpr.Evaluate(ctx)
 	if err != nil {
 		return err
@@ -132,6 +147,10 @@ func (node *processShortcodesNode) Execute(ctx *pongo2.ExecutionContext, writer 
 		return auth.PrincipalFromContext(reqCtx).CanWrite() && access(plugin)
 	}
 	renderCtx := shortcodes.WithActionResolver(reqCtx, BuildActionResolver(actionPM, actionAccess))
+	// The "as" form captures static output for a title or preview.
+	if node.capture != "" {
+		renderCtx = StaticReplacementContext(renderCtx)
+	}
 	result := shortcodes.Process(renderCtx, content, *metaCtx, pluginRenderer, executor)
 	result = WrapReloadableRegion(renderCtx, result, content, *metaCtx, appCtx)
 	if _, writeErr := writer.WriteString(result); writeErr != nil {
@@ -493,8 +512,16 @@ func processShortcodesTagParser(doc *pongo2.Parser, start *pongo2.Token, argumen
 		}
 	}
 
+	if arguments.Match(pongo2.TokenKeyword, "as") != nil {
+		name := arguments.MatchType(pongo2.TokenIdentifier)
+		if name == nil {
+			return nil, arguments.Error("process_shortcodes: expected a variable name after as", nil)
+		}
+		node.capture = name.Val
+	}
+
 	if arguments.Remaining() > 0 {
-		return nil, arguments.Error("process_shortcodes tag takes content, entity and an optional untrusted=<expr>", nil)
+		return nil, arguments.Error("process_shortcodes tag takes content, entity and optional untrusted=<expr> and as <name>", nil)
 	}
 
 	return node, nil

@@ -29,6 +29,14 @@ type customSlotFlag struct {
 
 // customSlotOrder mirrors the order the slots appear on the edit forms.
 var sharedCustomSlots = []customSlotFlag{
+	{"custom-detail-title", "CustomDetailTitle", "Replace the {member} detail heading text with static inline markup"},
+	{"custom-detail-title-css", "CustomDetailTitleCSS", "Global CSS for CustomDetailTitle"},
+	{"custom-detail-description", "CustomDetailDescription", "Replace the {member} description on detail pages"},
+	{"custom-detail-description-css", "CustomDetailDescriptionCSS", "Global CSS for CustomDetailDescription"},
+	{"custom-card-title", "CustomCardTitle", "Replace the {member} card title inside its link with static inline markup"},
+	{"custom-card-title-css", "CustomCardTitleCSS", "Global CSS for CustomCardTitle"},
+	{"custom-card-description", "CustomCardDescription", "Replace the {member} description on list and panel cards"},
+	{"custom-card-description-css", "CustomCardDescriptionCSS", "Global CSS for CustomCardDescription"},
 	{"custom-header", "CustomHeader", "Rendered at the top of the {member} detail page"},
 	{"custom-header-css", "CustomHeaderCSS", "Global CSS for CustomHeader"},
 	{"custom-detail-footer", "CustomDetailFooter", "Rendered at the bottom of the {member} detail page, below every built-in section"},
@@ -62,6 +70,10 @@ var carrierOnlyCustomSlots = map[string][]customSlotFlag{
 		{"custom-own-entities-css", "CustomOwnEntitiesCSS", "Global CSS for CustomOwnEntities"},
 	},
 	"resource": {
+		{"custom-detail-preview", "CustomDetailPreview", "Replace the image inside the detail preview link with static markup"},
+		{"custom-detail-preview-css", "CustomDetailPreviewCSS", "Global CSS for CustomDetailPreview"},
+		{"custom-card-preview", "CustomCardPreview", "Replace the thumbnail inside the card preview link with static markup"},
+		{"custom-card-preview-css", "CustomCardPreviewCSS", "Global CSS for CustomCardPreview"},
 		{"custom-preview", "CustomPreview", "Rendered above the built-in preview image, for file types it cannot show"},
 		{"custom-preview-css", "CustomPreviewCSS", "Global CSS for CustomPreview"},
 		{"custom-lightbox", "CustomLightbox", "Rendered in the lightbox details panel; falls back to --custom-sidebar when unset"},

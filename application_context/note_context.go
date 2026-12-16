@@ -666,6 +666,14 @@ func applyNoteTypeEditor(noteType *models.NoteType, query *query_models.NoteType
 	noteType.CustomHoverCardCSS = query.CustomHoverCardCSS
 	noteType.CustomPanelSummary = query.CustomPanelSummary
 	noteType.CustomPanelSummaryCSS = query.CustomPanelSummaryCSS
+	noteType.CustomDetailTitle = query.CustomDetailTitle
+	noteType.CustomDetailTitleCSS = query.CustomDetailTitleCSS
+	noteType.CustomDetailDescription = query.CustomDetailDescription
+	noteType.CustomDetailDescriptionCSS = query.CustomDetailDescriptionCSS
+	noteType.CustomCardTitle = query.CustomCardTitle
+	noteType.CustomCardTitleCSS = query.CustomCardTitleCSS
+	noteType.CustomCardDescription = query.CustomCardDescription
+	noteType.CustomCardDescriptionCSS = query.CustomCardDescriptionCSS
 	noteType.ApplyTemplatesToShares = query.ApplyTemplatesToShares
 	noteType.CustomMRQLResult = query.CustomMRQLResult
 	noteType.CustomMRQLResultCSS = query.CustomMRQLResultCSS

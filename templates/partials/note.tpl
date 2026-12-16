@@ -17,7 +17,8 @@
             </div>
             <div class="card-title-section">
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
-                    <a href="/note?id={{ entity.ID }}">{{ entity.Name }}</a>
+                    {% process_shortcodes entity.NoteType.CustomCardTitle entity as cardTitle %}
+                    <a href="/note?id={{ entity.ID }}">{% if cardTitle|validReplacement:"title" %}{{ cardTitle|safe }}{% else %}{{ entity.Name }}{% endif %}</a>
                 </h{{ cardHeadingLevel|default:2 }}>
                 {# cardInDetailPanel is set by the detail-page panels (seeAll.tpl, the series and similar-resource panels); there CustomPanelSummary wins when set, everywhere else CustomSummary renders. #}
                 {% if cardInDetailPanel && entity.NoteType.CustomPanelSummary %}{% process_shortcodes entity.NoteType.CustomPanelSummary entity %}{% else %}{% process_shortcodes entity.NoteType.CustomSummary entity %}{% endif %}
@@ -26,7 +27,7 @@
 
         {% if cardSc.Content %}
         <div class="card-description">
-            {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity descriptionEditUrl="/v1/note/editDescription" descriptionEditId=entity.ID preview=true %}
+            {% include "partials/description.tpl" with description=entity.Description descriptionEntity=entity customDescription=entity.NoteType.CustomCardDescription onCard=true descriptionEditUrl="/v1/note/editDescription" descriptionEditId=entity.ID preview=true %}
         </div>
         {% endif %}
 

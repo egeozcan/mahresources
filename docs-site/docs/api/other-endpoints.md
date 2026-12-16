@@ -298,6 +298,10 @@ POST /v1/category
 | `ID` | integer | Category ID (include to update) |
 | `Name` | string | Category name |
 | `Description` | string | Description |
+| `CustomDetailTitle` | string | Static inline content for the detail heading |
+| `CustomDetailDescription` | string | Replaces the detail description |
+| `CustomCardTitle` | string | Static inline content for the card title link |
+| `CustomCardDescription` | string | Replaces the description on list and panel cards |
 | `CustomHeader` | string | Custom header template |
 | `CustomSidebar` | string | Custom sidebar template |
 | `CustomSummary` | string | Custom summary template |
@@ -312,6 +316,8 @@ POST /v1/category
 | `CustomCSS` | string | Custom CSS injected on category pages |
 | `SectionConfig` | string | JSON section layout configuration |
 | `MetaSchema` | string | JSON schema for metadata validation |
+
+Each [replacement](../features/custom-templates.md#replacing-titles-descriptions-and-previews) has a page-wide CSS field such as `CustomCardTitleCSS`. On update, omit a field to keep its value or send an empty string to clear it.
 
 #### Example
 
@@ -394,6 +400,10 @@ POST /v1/resourceCategory
 | `ID` | integer | Resource category ID (include to update) |
 | `Name` | string | Resource category name |
 | `Description` | string | Description |
+| `CustomDetailTitle` | string | Static inline content for the detail heading |
+| `CustomDetailDescription` | string | Replaces the detail description |
+| `CustomCardTitle` | string | Static inline content for the card title link |
+| `CustomCardDescription` | string | Replaces the description on list and panel cards |
 | `CustomHeader` | string | Custom header template |
 | `CustomSidebar` | string | Custom sidebar template |
 | `CustomSummary` | string | Custom summary template |
@@ -403,7 +413,9 @@ POST /v1/resourceCategory
 | `CustomListFooter` | string | Custom list-page footer template (carrier-bound, like `CustomListHeader`) |
 | `CustomHoverCard` | string | Hover-card template; falls back to `CustomSummary` when empty |
 | `CustomPanelSummary` | string | Replaces `CustomSummary` on cards inside another entity's detail page panels; falls back to `CustomSummary` when empty |
-| `CustomPreview` | string | Template rendered above the built-in preview image |
+| `CustomDetailPreview` | string | Static content inside the detail preview link |
+| `CustomCardPreview` | string | Static content inside the card thumbnail link |
+| `CustomPreview` | string | Template rendered above the linked detail preview |
 | `CustomLightbox` | string | Lightbox details-panel template; falls back to `CustomSidebar` when empty |
 | `CustomCell` | string | Extra table-cell template for the resources details table |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
@@ -411,6 +423,8 @@ POST /v1/resourceCategory
 | `SectionConfig` | string | JSON section layout configuration |
 | `AutoDetectRules` | string | JSON rules for auto-assigning this category to resources |
 | `MetaSchema` | string | JSON schema for metadata validation |
+
+Each [replacement](../features/custom-templates.md#replacing-titles-descriptions-and-previews) has a page-wide CSS field such as `CustomCardTitleCSS`. On update, omit a field to keep its value or send an empty string to clear it.
 
 #### Example
 

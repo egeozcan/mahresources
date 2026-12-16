@@ -22,10 +22,10 @@
         <span class="meta-strip-label">Sections</span>
         <span class="meta-strip-value">{% if noteType.SectionConfig %}Custom{% else %}Default{% endif %}</span>
     </div>
-    {% if noteType.CustomHeader or noteType.CustomSidebar or noteType.CustomSummary or noteType.CustomAvatar or noteType.CustomMRQLResult or noteType.CustomCSS %}
+    {% if noteType.CustomHeader or noteType.CustomSidebar or noteType.CustomSummary or noteType.CustomAvatar or noteType.CustomMRQLResult or noteType.CustomCSS or noteType.CustomDetailTitle or noteType.CustomDetailDescription or noteType.CustomCardTitle or noteType.CustomCardDescription %}
     <div class="meta-strip-item">
         <span class="meta-strip-label">Custom templates</span>
-        <span class="meta-strip-value">{% if noteType.CustomHeader %}Header {% endif %}{% if noteType.CustomSidebar %}Sidebar {% endif %}{% if noteType.CustomSummary %}Summary {% endif %}{% if noteType.CustomAvatar %}Avatar {% endif %}{% if noteType.CustomMRQLResult %}MRQL {% endif %}{% if noteType.CustomCSS %}CSS{% endif %}</span>
+        <span class="meta-strip-value">{% if noteType.CustomHeader %}Header {% endif %}{% if noteType.CustomSidebar %}Sidebar {% endif %}{% if noteType.CustomSummary %}Summary {% endif %}{% if noteType.CustomAvatar %}Avatar {% endif %}{% if noteType.CustomMRQLResult %}MRQL {% endif %}{% if noteType.CustomDetailTitle %}Detail title {% endif %}{% if noteType.CustomDetailDescription %}Detail description {% endif %}{% if noteType.CustomCardTitle %}Card title {% endif %}{% if noteType.CustomCardDescription %}Card description {% endif %}{% if noteType.CustomCSS %}CSS{% endif %}</span>
     </div>
     {% endif %}
 </div>

@@ -192,6 +192,7 @@ export function diffRows(before, after, context = 3) {
 // previews get a shorter frame.
 const SMALL_RENDER_SLOTS = new Set([
   'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary',
+  'CustomDetailTitle', 'CustomCardTitle', 'CustomCardDescription', 'CustomCardPreview',
   'CustomCell', 'CustomMRQLResult', 'CustomEntityPickerResult',
 ]);
 

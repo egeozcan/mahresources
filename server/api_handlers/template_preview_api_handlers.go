@@ -6,6 +6,7 @@ import (
 	"errors"
 	"mahresources/auth"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"mahresources/constants"
@@ -59,6 +60,11 @@ type templatePreviewResponse struct {
 	Issues    []shortcodes.LintIssue `json:"issues"`
 	CSSIssues []shortcodes.LintIssue `json:"cssIssues"`
 }
+
+// Only the editor renders [inspect]. Its panel has no nested details and
+// escapes all data. Keep it in the draft but omit it from the live slot check
+// without executing user queries twice.
+var inspectPanel = regexp.MustCompile(`(?s)<details class="inspect-shortcode">.*?</details>|<p class="inspect-shortcode__note">Further &#91;inspect].*?</p>`)
 
 // GetPreviewTemplateHandler handles POST /v1/{category|resourceCategory|noteType}/previewTemplate.
 // entityType selects the carrier ("group", "resource", or "note"). It renders a
@@ -153,6 +159,15 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
 		issues := shortcodes.Lint(req.Content, lintOpts)
+		if strings.TrimSpace(req.Content) != "" {
+			live := html
+			if strings.Contains(html, "inspect-shortcode") {
+				live = inspectPanel.ReplaceAllString(html, "")
+			}
+			if warning := template_filters.ReplacementWarning(req.Slot, live); warning != "" {
+				issues = append(issues, shortcodes.LintIssue{Severity: shortcodes.SeverityWarning, Message: warning})
+			}
+		}
 
 		// The css buffer is a second document needing its own pass as a
 		// stylesheet — unless it is the document just linted, which is what the
