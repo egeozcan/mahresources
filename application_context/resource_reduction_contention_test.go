@@ -2,13 +2,18 @@ package application_context
 
 import (
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/jmoiron/sqlx"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -148,4 +153,39 @@ func TestAGroupSelectionIsReadFromOneSnapshot(t *testing.T) {
 	extent, err := ctx.ExtentForTest(created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []uint{moved.ID}, extent.ResourceIDs)
+}
+
+// TestOverwritingAPlanIsNotRefusedByACommitBeforeItsWrite pins issue #207. The api
+// tests open SQLite through a driver whose BEGIN is deferred, and each Cluster's
+// insertion reads its members' Resources before it writes, so a commit landing in
+// between made the transaction's snapshot stale: SQLITE_BUSY_SNAPSHOT, which
+// busy_timeout never waits out, failed the test seam with "database is locked".
+func TestOverwritingAPlanIsNotRefusedByACommitBeforeItsWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deferred.db")
+	db, err := gorm.Open(sqlite.Open("file:"+path+"?_journal_mode=WAL&_busy_timeout=10000"), &gorm.Config{})
+	require.NoError(t, err)
+	migrateWALTestSchema(t, db)
+	require.NoError(t, db.AutoMigrate(reductionTables...))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.Create(&models.ResourceCategory{ID: 1, Name: "Default"}).Error)
+	ctx := withSettings(NewMahresourcesContext(afero.NewMemMapFs(), db, sqlx.NewDb(sqlDB, "sqlite3"), &MahresourcesConfig{DbType: constants.DbTypeSqlite}))
+
+	for _, name := range []string{"winner", "loser"} {
+		require.NoError(t, db.Create(&models.Resource{Name: name}).Error)
+	}
+	reduction := &models.ResourceReduction{Name: "overwritten under load", Status: models.ReductionStatusReady, PlanSchema: 1}
+	require.NoError(t, db.Create(reduction).Error)
+
+	fired := commitBeforeEveryWriteTo(t, ctx, "reduction_clusters")
+	require.NoError(t, ctx.OverwritePlanForTest(reduction.ID, reduction.Version, models.ResourceReductionPlan{Clusters: []*models.ReductionCluster{{
+		ID: "c1", Tier: "identical", WinnerID: 1, State: models.ReductionClusterOpen,
+		Members: []*models.ReductionMember{{ResourceID: 1, InExtent: true}, {ResourceID: 2, InExtent: true}},
+	}}}))
+	require.NotZero(t, fired.Load(), "the overwrite wrote no Cluster, so the interleave never happened")
+
+	plan, err := ctx.PlanForTest(reduction.ID)
+	require.NoError(t, err)
+	require.Len(t, plan.Clusters, 1)
 }

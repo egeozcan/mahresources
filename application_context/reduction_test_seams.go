@@ -21,8 +21,18 @@ func (ctx *MahresourcesContext) OverwritePlanForTest(reductionID, version uint, 
 	r := &models.ResourceReduction{ID: reductionID}
 	var base int64
 	for i, planned := range plan.Clusters {
-		err := s.db.Transaction(func(tx *gorm.DB) error {
-			return s.in(tx).insertOneFresh(r, generation, planned, base+1+int64(i))
+		// Write first: insertOneFresh reads the members' Resources before it inserts,
+		// and under a deferred BEGIN (the api tests' driver) a commit landing between
+		// that read and the insert fails the transaction with SQLITE_BUSY_SNAPSHOT,
+		// which busy_timeout never waits out (#207). A no-op write takes the writer
+		// lock up front; the retry covers what the ordering does not.
+		err := retryOnLockContention(4, func() error {
+			return s.db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(`UPDATE resource_reductions SET version = version WHERE id = ?`, reductionID).Error; err != nil {
+					return err
+				}
+				return s.in(tx).insertOneFresh(r, generation, planned, base+1+int64(i))
+			})
 		})
 		if err != nil {
 			return err
