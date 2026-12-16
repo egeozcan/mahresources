@@ -1,7 +1,6 @@
 package api_tests
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,14 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"mahresources/jobs"
 	"mahresources/models"
 )
 
 // #113, the parse counterpart of TestImportApply_ParkedRequestCannotOutliveConfinement:
 // POST /v1/groups/import/parse binds its principal before it reads the upload.
 // An account confined while the body was parked must have its parse refused by
-// the job-start account re-read, not run on the stale, unconfined binding.
+// the request's account re-check, not run on the stale, unconfined binding.
 func TestImportParse_ParkedRequestCannotOutliveConfinement(t *testing.T) {
 	tc := setupAuthEnv(t)
 	installJobControlPlane(t, tc)
@@ -69,19 +67,9 @@ func TestImportParse_ParkedRequestCannotOutliveConfinement(t *testing.T) {
 		t.Fatal("the parked parse never completed")
 	}
 
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("the parked parse answered %d, want 202 (owned admission): %s", rec.Code, rec.Body.String())
-	}
-	var submitted struct {
-		CanonicalJobID string `json:"canonicalJobId"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &submitted); err != nil || submitted.CanonicalJobID == "" {
-		t.Fatalf("decode %s: %v", rec.Body.String(), err)
-	}
-	snap := waitForCanonicalState(t, tc, submitted.CanonicalJobID, "the parse to settle", func(s jobs.Snapshot) bool {
-		return s.State.Terminal() || s.State == jobs.StateBlocked
-	})
-	if snap.State != jobs.StateFailed || snap.Failure == nil || snap.Failure.Code != "import-account-refused" {
-		t.Fatalf("the parse must fail on the job-start account check, got state %s failure %+v", snap.State, snap.Failure)
+	// The request's account re-check (#162) refuses the parked write before
+	// the handler admits it, so no parse Job runs on the stale binding.
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("the parked parse answered %d, want 403: %s", rec.Code, rec.Body.String())
 	}
 }

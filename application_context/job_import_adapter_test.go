@@ -1159,7 +1159,9 @@ func TestAQueuedImportApplyIsRefusedWhenItsActorLosesTheAuthorityToWrite(t *test
 	if imported != 0 {
 		t.Fatalf("a refused apply created %d groups from its archive", imported)
 	}
-	assertRefusedApplyPlanRestored(t, other, handle, apply.QueueJobID)
+	if exists, _ := afero.Exists(other.GetDefaultFs(), importConsumedPlanPathFor(handle, apply.QueueJobID)); !exists {
+		t.Fatalf("a refused apply consumed the plan it was told not to read")
+	}
 }
 
 // TestAQueuedImportApplyIsRefusedWhenItsActorIsConfinedToAGroup is the same rule for
@@ -1253,7 +1255,9 @@ func TestAQueuedImportApplyIsRefusedWhenItsActorIsConfinedToAGroup(t *testing.T)
 	if imported != 0 {
 		t.Fatalf("a refused apply created %d groups from its archive", imported)
 	}
-	assertRefusedApplyPlanRestored(t, other, handle, apply.QueueJobID)
+	if exists, _ := afero.Exists(other.GetDefaultFs(), importConsumedPlanPathFor(handle, apply.QueueJobID)); !exists {
+		t.Fatalf("a refused apply consumed the plan it was told not to read")
+	}
 }
 
 // TestAQueuedImportParseIsRefusedWhenItsActorIsConfinedToAGroup is the parse half,
@@ -1914,19 +1918,5 @@ func TestAnApplyWhoseParseHasNoDurableRecordIsRefused(t *testing.T) {
 	}
 	if len(page.Jobs) != 0 {
 		t.Fatalf("the refusal committed %d apply jobs", len(page.Jobs))
-	}
-}
-
-// assertRefusedApplyPlanRestored checks the #113 R2-7 rule: an apply refused at
-// dispatch ran nothing, so the plan its admission consumed is back under the
-// review name (a fresh apply can take it) and no consumed copy is left behind.
-func assertRefusedApplyPlanRestored(t *testing.T, ctx *MahresourcesContext, handle, legacyID string) {
-	t.Helper()
-	fs := ctx.GetDefaultFs()
-	if exists, _ := afero.Exists(fs, importPlanPathFor(handle)); !exists {
-		t.Fatalf("a refused apply stranded the reviewed plan: it is not back at its review path")
-	}
-	if exists, _ := afero.Exists(fs, importConsumedPlanPathFor(handle, legacyID)); exists {
-		t.Fatalf("a refused apply left its consumed plan behind beside the restored one")
 	}
 }

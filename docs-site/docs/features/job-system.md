@@ -154,13 +154,7 @@ runs as anyone else: when its turn comes it ends failed with the code
 `principal-missing`, and a Job that an earlier release blocked for the same
 reason is not offered Resume. A download, export, import, Job summary export,
 clustering run or similarity recompute whose account is deleted after its turn
-came, before it checks the account, ends failed the same way. A group import
-parse or apply reads its account a second time when its executor starts, for an
-account that is not an administrator. If the account was deleted, disabled,
-demoted or confined to a group in the meantime, the Job ends failed with the
-policy code `import-account-refused`. An apply refused there puts the plan it
-consumed back for a later retry, on a best-effort basis: if that fails, the Job
-carries the warning "could not restore plan for retry". A Job of another
+came, before it checks the account, ends failed the same way. A Job of another
 Kind claimed or accepted in the same moment as the deletion can instead end up
 blocked as `role-refused`; it still never runs.
 Work already running when the account was deleted may still finish. The delete confirmation on `/admin/users` says how
@@ -699,9 +693,6 @@ the Job goes back to `queued` with the event reason `checks-unanswered` and the
 message "Waiting for the account and scope checks", and the server process
 that tried waits 1 second before asking again, doubling after each failure in
 a row up to 30 seconds. Another server process may ask sooner.
-A group import whose account cannot be read when its executor starts is not
-requeued: it ends failed with the dependency code
-`import-account-check-unavailable`, and Retry is offered.
 Bulk requests accept at most 200 Job IDs; each result commits independently, so
 a response can contain both successes and refusals.
 
