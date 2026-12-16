@@ -137,6 +137,12 @@ test.describe('[chart] in a template', () => {
       await expect(chart.getByRole('status')).toHaveText('Design: 3');
       await chart.getByRole('combobox').selectOption('hours');
       await expect(chart.locator('figcaption')).toContainText('highest 10 at Design');
+      const summary = chart.locator('summary');
+      await summary.press('Space');
+      await expect(chart.getByRole('table')).toBeVisible();
+      await summary.press('Enter');
+      await expect(chart.getByRole('table')).toBeHidden();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
       await expect(dialog).toBeVisible();
     } finally {
       for (const id of ids) await apiClient.deleteResource(id);

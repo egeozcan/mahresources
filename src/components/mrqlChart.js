@@ -21,10 +21,11 @@ export function formatBytesCompact(n) {
   for (const [unit, size] of BYTE_UNITS) {
     if (n >= size) return (n / size).toFixed(1).replace(/\.0$/, '') + ' ' + unit;
   }
-  return `${+Number(n).toFixed(1)} B`;
+  return `${n < 0.1 ? formatNumber(n) : +Number(n).toFixed(1)} B`;
 }
 
 function formatNumber(v) {
+  if (v !== 0 && Math.abs(v) < 0.01) return String(+v.toPrecision(3));
   return Number(v).toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
@@ -41,7 +42,7 @@ export function niceTicks(max, integer, min = 0) {
   const first = Math.floor(lo / step + 1e-9);
   const last = Math.ceil(hi / step - 1e-9);
   const ticks = [];
-  for (let i = first; i <= last; i++) ticks.push(+(i * step).toFixed(10));
+  for (let i = first; i <= last; i++) ticks.push(+(i * step).toPrecision(12));
   return ticks;
 }
 
@@ -158,8 +159,13 @@ export function buildChartModel(result, measureName, { hasHaving = false, trunca
   if (decision.type === 'histogram') {
     const width = key.binWidth;
     const dec = key.binDecimals ?? 0;
-    const fmtEdge = key.unit === 'bytes' ? formatBytesCompact : v => v.toFixed(dec);
-    keyTitle = `${key.field} (${key.unit === 'bytes' ? formatBytesCompact(width) : width} bins)`;
+    // A compact 1 GB label can hide both edges of a 5 MB bin. Choose the
+    // largest exact unit for the width and use it for the entire axis.
+    const [unit, scale] = BYTE_UNITS.find(([, size]) => width % size === 0) || ['B', 1];
+    const fmtEdge = key.unit === 'bytes'
+      ? v => v === 0 ? '0 B' : `${v / scale} ${unit}`
+      : v => v.toFixed(dec);
+    keyTitle = `${key.field} (${key.unit === 'bytes' ? fmtEdge(width) : width} bins)`;
     const bins = [];
     for (const row of rows) {
       const lo = numberOrNull(row[key.name]);
@@ -275,7 +281,8 @@ export function queryHasHaving(query) {
 export function thinIndices(n, plotWidth, spacing) {
   if (n <= 1) return n === 1 ? [0] : [];
   const band = plotWidth / n;
-  let m = Math.min(n, Math.floor(((n - 1) * band) / spacing) + 1, MAX_KEY_LABELS);
+  const stride = Math.max(1, Math.ceil(spacing / band));
+  let m = Math.min(Math.floor((n - 1) / stride) + 1, MAX_KEY_LABELS);
   if (m >= n) return Array.from({ length: n }, (_, i) => i);
   m = Math.max(2, m);
   const out = [];
@@ -309,6 +316,7 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   const span = tickMax - tickMin || 1;
   const T = 12;
   const tickPx = Math.max(...model.ticks.map(t => model.fmtVal(t).length), 1) * CHAR_PX;
+  const keySpacing = Math.max(...model.points.map(p => p.label.length), 1) * 7 + 8;
   const R = horizontal ? Math.max(24, Math.ceil(tickPx / 2) + 4) : 24;
   let W;
   let H;
@@ -329,8 +337,8 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
   } else {
     L = Math.round(Math.max(44, tickPx + 34));
     const minBand = model.type === 'histogram' ? 6 : 8;
-    pw = Math.max(availW - L - R, n * minBand);
-    W = L + pw + R;
+    W = Math.max(availW, L + n * minBand + R, Math.min(n, 2) * keySpacing);
+    pw = W - L - R;
     H = 272;
     ph = H - T - 56;
     band = pw / Math.max(n, 1);
@@ -408,14 +416,15 @@ export function renderChartSVG(svg, model, active = -1, opts = {}) {
     if (model.keyTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.keyTitle));
   } else {
     svg.append(el('line', { x1: L, x2: L + pw, y1: r2(zero), y2: r2(zero), class: 'mrql-chart__axis' }));
-    const labelPx = Math.max(...model.points.map(p => p.label.length), 1) * CHAR_PX;
-    for (const i of thinIndices(n, pw, labelPx + 8)) {
-      const cx = center(i);
-      let anchor = 'middle';
-      let x = cx;
-      if (cx - labelPx / 2 < 2) { anchor = 'start'; x = 2; }
-      else if (cx + labelPx / 2 > W - 2) { anchor = 'end'; x = W - 2; }
-      svg.append(el('text', { x: r2(x), y: T + ph + 18, 'text-anchor': anchor, class: 'mrql-chart__key-label' }, model.points[i].label));
+    // Fit the first and last labels inside the canvas, then skip any
+    // interior labels crowded out by moving an endpoint inwards.
+    const half = keySpacing / 2;
+    const lastX = Math.min(Math.max(center(n - 1), n > 1 ? 3 * half : half), W - half);
+    const firstX = n === 1 ? lastX : Math.max(half, Math.min(center(0), lastX - keySpacing));
+    for (const i of thinIndices(n, pw, keySpacing)) {
+      const x = i === 0 ? firstX : i === n - 1 ? lastX : center(i);
+      if (i > 0 && i < n - 1 && (x - firstX < keySpacing || lastX - x < keySpacing)) continue;
+      svg.append(el('text', { x: r2(x), y: T + ph + 18, 'text-anchor': 'middle', class: 'mrql-chart__key-label' }, model.points[i].label));
     }
     if (model.keyTitle.length * CHAR_PX <= availW - L - R) svg.append(el('text', { x: L + Math.min(pw, availW - L - R) / 2, y: H - 10, 'text-anchor': 'middle', class: 'mrql-chart__axis-title' }, model.keyTitle));
     if (model.valueTitle.length * CHAR_PX <= ph) svg.append(el('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${T + ph / 2})`, class: 'mrql-chart__axis-title mrql-chart__axis-title--side' }, model.valueTitle));

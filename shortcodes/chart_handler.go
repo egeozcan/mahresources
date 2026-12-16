@@ -109,6 +109,19 @@ func renderChartShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcod
 	if m.Err() != nil {
 		return ""
 	}
+	notice := ""
+	if result.Truncated {
+		rows := "rows"
+		if len(result.Rows) == 1 {
+			rows = "row"
+		}
+		notice = fmt.Sprintf(`<p class="mrql-chart__notes">Showing the first %d %s. The query matched more groups.</p>`, len(result.Rows), rows)
+	}
+	// Privacy-mode generation previews supply only masked rows for the
+	// model to read. They have no chart metadata or JavaScript renderer.
+	if len(result.ColumnInfo) == 0 {
+		return "<strong>" + title + "</strong>" + notice + table
+	}
 	// A condition label can contain literals from the query. Leave it out of
 	// the page without modifying the cached result shared with other shortcodes.
 	info := slices.Clone(result.ColumnInfo)
@@ -123,14 +136,6 @@ func renderChartShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcod
 	}{result.Rows, info, result.Truncated, plan.hasHaving})
 	if err != nil {
 		return mrqlErrorHTML(err, false)
-	}
-	notice := ""
-	if result.Truncated {
-		rows := "rows"
-		if len(result.Rows) == 1 {
-			rows = "row"
-		}
-		notice = fmt.Sprintf(`<p class="mrql-chart__notes">Showing the first %d %s. The query matched more groups.</p>`, len(result.Rows), rows)
 	}
 	// Alpine morph otherwise retains the old chart model and replaces its
 	// SVG with the empty server placeholder after an in-place page refresh.

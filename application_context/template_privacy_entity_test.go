@@ -12,6 +12,7 @@ import (
 
 	"mahresources/models"
 	"mahresources/models/types"
+	"mahresources/mrql"
 	"mahresources/shortcodes"
 )
 
@@ -248,5 +249,23 @@ func TestQueryResultNeverMutatesItsInput(t *testing.T) {
 	a, _ := json.Marshal(again)
 	if string(a) != string(blob) {
 		t.Error("masking the same input twice must give the same Placeholders")
+	}
+}
+
+func TestPrivacyChartPreviewShowsOnlyMaskedTableAndLimit(t *testing.T) {
+	ctx := context.Background()
+	p := NewTemplatePrivacy("chart")
+	ex := func(ctx context.Context, query string, opts shortcodes.QueryOptions) (*shortcodes.QueryResult, error) {
+		return p.QueryResult(ctx, &shortcodes.QueryResult{
+			Mode: "aggregated", Columns: []string{"name", "count"}, Truncated: true,
+			ColumnInfo: []mrql.ColumnInfo{{Name: "name", Labels: map[string]string{"1": "Private label"}}},
+			Rows:       []map[string]any{{"name": "Private name", "count": 2}},
+		})
+	}
+	out := shortcodes.Process(ctx, `[chart query="type = group GROUP BY name COUNT()"]`, shortcodes.MetaShortcodeContext{}, nil, ex)
+	if strings.Contains(out, "Private") || strings.Contains(out, "data-chart-result") ||
+		!strings.Contains(out, "<table") || !strings.Contains(out, "more groups") ||
+		!strings.Contains(out, ">name</th>") || strings.Index(out, ">name</th>") >= strings.Index(out, ">count</th>") {
+		t.Fatalf("unexpected privacy preview %s", out)
 	}
 }

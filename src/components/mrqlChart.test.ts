@@ -152,6 +152,20 @@ describe('buildChartModel: the two success-sign charts', () => {
 });
 
 describe('buildChartModel: histogram bins', () => {
+  it('keeps neighbouring byte ranges distinct above a larger unit boundary', () => {
+    const rows = [1025, 1030].map(mb => ({ bin_fileSize: mb * MB, count: 1 }));
+    const m = buildChartModel({ ...histogram, rows });
+    expect(m.points.map(p => p.label)).toEqual(['1025 MB–1030 MB', '1030 MB–1035 MB']);
+  });
+
+  it('distinguishes tiny nonzero shares from zero on inspection and the axis', () => {
+    const columnInfo = [histInfo[0], { ...countCol, measure: 'percent_if', unit: 'percent' }];
+    const rows = [{ bin_fileSize: 0, count: 0 }, { bin_fileSize: 5 * MB, count: 0.000099 }];
+    const m = buildChartModel({ columnInfo, rows });
+    expect(m.points.map(p => p.valueText)).toEqual(['0%', '0.000099%']);
+    expect(new Set(m.ticks.map(m.fmtVal)).size).toBe(m.ticks.length);
+  });
+
   it('fills missing bins with zero for a count measure', () => {
     const m = buildChartModel({ ...histogram, rows: [{ bin_fileSize: 0, count: 2 }, { bin_fileSize: 15 * MB, count: 1 }] });
     expect(m.points.map(p => p.value)).toEqual([2, 0, 0, 1]);
@@ -204,7 +218,7 @@ describe('buildChartModel: histogram bins', () => {
     const rows = Array.from({ length: 500 }, (_, i) => ({ bin_fileSize: i * 5 * MB, count: i + 1 }));
     const m = buildChartModel({ ...histogram, rows });
     expect(m.points).toHaveLength(500);
-    expect(m.points[499].label).toBe(`${formatBytesCompact(499 * 5 * MB)}–${formatBytesCompact(500 * 5 * MB)}`);
+    expect(m.points[499].label).toBe('2495 MB–2500 MB');
   });
 
   it('plots only the returned bins and says so when the span exceeds 500 slots', () => {
@@ -411,7 +425,7 @@ describe('thinIndices', () => {
     expect(idx[0]).toBe(0);
     expect(idx[idx.length - 1]).toBe(59);
     const band = 700 / 60;
-    for (let i = 1; i < idx.length; i++) expect((idx[i] - idx[i - 1]) * band).toBeGreaterThanOrEqual(80 - band);
+    for (let i = 1; i < idx.length; i++) expect((idx[i] - idx[i - 1]) * band).toBeGreaterThanOrEqual(80);
     expect(idx.length).toBeLessThanOrEqual(12);
   });
   it('keeps the first and last even at a tiny width', () => {
@@ -489,6 +503,15 @@ describe('renderChartSVG', () => {
     expect(x.slice(1).every((v, i) => v - x[i] >= 45)).toBe(true);
   });
 
+  it.each([2, 7])('keeps both ends of a narrow %i-bin histogram legible', n => {
+    const rows = Array.from({ length: n }, (_, i) => ({ bin_fileSize: (1025 + i * 5) * MB, count: 1 }));
+    const svg = draw(buildChartModel({ ...histogram, rows }), -1, { width: 240 });
+    const labels = [...svg.querySelectorAll('text.mrql-chart__key-label')];
+    expect(labels.length).toBeGreaterThanOrEqual(2);
+    const x = labels.map(el => Number(el.getAttribute('x')));
+    expect(x.slice(1).every((v, i) => v - x[i] >= 100)).toBe(true);
+  });
+
   it('renders 500 bins as 500 rects, labels only the thinned ones, and widens the canvas', () => {
     const rows = Array.from({ length: 500 }, (_, i) => ({ bin_fileSize: i * 5 * MB, count: i % 7 }));
     const svg = draw(buildChartModel({ ...histogram, rows }), -1, { width: 800 });
@@ -496,7 +519,7 @@ describe('renderChartSVG', () => {
     const labels = texts(svg, 'mrql-chart__key-label');
     expect(labels.length).toBeLessThanOrEqual(30);
     expect(labels[0]).toBe('0 B–5 MB');
-    expect(labels[labels.length - 1]).toBe(`${formatBytesCompact(499 * 5 * MB)}–${formatBytesCompact(500 * 5 * MB)}`);
+    expect(labels[labels.length - 1]).toBe('2495 MB–2500 MB');
     expect(Number(svg.getAttribute('width'))).toBeGreaterThan(800);
   });
 
