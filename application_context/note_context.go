@@ -3,6 +3,7 @@ package application_context
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -421,7 +422,7 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 	// reference what that caller cannot see, whoever wrote those blocks. #156:
 	// nor be handed the token of a note someone else already published, which
 	// is the same reach.
-	if err := ctx.noteBlocksInScope(noteId); err != nil {
+	if err := ctx.noteReferencesInScope(noteId); err != nil {
 		return "", err
 	}
 
@@ -449,10 +450,16 @@ func (ctx *MahresourcesContext) ShareNote(noteId uint) (string, error) {
 	return token, nil
 }
 
-// noteBlocksInScope refuses, for a group-limited principal, a note any of whose
-// blocks references something that principal cannot see
-// (checkBlockReferencesInScope). Anyone else passes.
-func (ctx *MahresourcesContext) noteBlocksInScope(noteId uint) error {
+// noteReferencesInScope refuses, for a group-limited principal, a note that
+// reaches anything that principal cannot see through the share server: a block
+// referencing it (checkBlockReferencesInScope), or a resource attached directly
+// to the note, which /s/<token>/resource/<hash> serves too. Anyone else passes.
+//
+// The attachment list is read from the join table unscoped and each resource is
+// then tested against the caller's scoped handle. Preloading Resources through
+// the scoped handle would drop exactly the out-of-scope files that must cause a
+// refusal.
+func (ctx *MahresourcesContext) noteReferencesInScope(noteId uint) error {
 	if !ctx.isScopedPrincipal() {
 		return nil
 	}
@@ -465,6 +472,15 @@ func (ctx *MahresourcesContext) noteBlocksInScope(noteId uint) error {
 			return err
 		}
 	}
+	var resourceIDs []uint
+	if err := ctx.unscopedDB().Table("resource_notes").Where("note_id = ?", noteId).Pluck("resource_id", &resourceIDs).Error; err != nil {
+		return err
+	}
+	for _, id := range resourceIDs {
+		if !ctx.ResourceVisible(id) {
+			return fmt.Errorf("%w: attached resource %d", ErrBlockReferenceOutOfScope, id)
+		}
+	}
 	return nil
 }
 
@@ -472,14 +488,14 @@ func (ctx *MahresourcesContext) noteBlocksInScope(noteId uint) error {
 // handed it, or nil. The caller still requires write capability (#107); this
 // adds the scope rule (#156): the share server resolves block references as the
 // account that shared the note, so a group-limited principal gets the token only
-// when every block of the note stays inside its subtree, the check ShareNote
+// when every block reference and attached file of the note stays inside its subtree, the check ShareNote
 // applies before minting. A note shared by an unscoped account can fail it. A
 // failure to check withholds the token too.
 func (ctx *MahresourcesContext) ShareTokenFor(note *models.Note) *string {
 	if note == nil || note.ShareToken == nil {
 		return nil
 	}
-	if err := ctx.noteBlocksInScope(note.ID); err != nil {
+	if err := ctx.noteReferencesInScope(note.ID); err != nil {
 		return nil
 	}
 	return note.ShareToken

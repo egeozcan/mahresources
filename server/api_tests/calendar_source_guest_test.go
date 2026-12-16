@@ -59,11 +59,17 @@ func TestCalendarSourceIsHiddenFromGuests(t *testing.T) {
 		fmt.Sprintf("/v1/note?id=%d", note.ID),
 		fmt.Sprintf("/note.json?id=%d", note.ID),
 		fmt.Sprintf("/note?id=%d", note.ID),
+		// The edit form's JSON and the hover card embed the note model too.
+		fmt.Sprintf("/note/edit.json?id=%d", note.ID),
+		fmt.Sprintf("/note/edit?id=%d", note.ID),
+		fmt.Sprintf("/hovercard?type=note&id=%d", note.ID),
 	} {
 		body := get(guest, path)
-		require.Contains(t, body, "WorkCal", "%s: the calendar's name is gone for the guest", path)
+		if !strings.HasPrefix(path, "/note/edit?") {
+			require.Contains(t, body, "WorkCal", "%s: the calendar's name is gone for the guest", path)
+		}
 		checked := secrets
-		if !strings.Contains(path, "json") && !strings.HasPrefix(path, "/v1/") {
+		if !strings.Contains(path, "json") && !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/hovercard") {
 			// The HTML page has x-ref="source" of its own; the data is what counts.
 			checked = secrets[:4]
 		}
@@ -78,6 +84,14 @@ func TestCalendarSourceIsHiddenFromGuests(t *testing.T) {
 		}
 	}
 	require.Contains(t, get(editor, fmt.Sprintf("/v1/note/blocks?noteId=%d", note.ID)), "PATHSECRET", "an editor lost the source it edits")
+
+	// Writer controls: the edit JSON and the hover card still carry the source.
+	for _, path := range []string{
+		fmt.Sprintf("/note/edit.json?id=%d", note.ID),
+		fmt.Sprintf("/hovercard?type=note&id=%d", note.ID),
+	} {
+		require.Contains(t, get(editor, path), "PATHSECRET", "%s: an editor lost the source it edits", path)
+	}
 
 	for _, auth := range []string{guest, editor} {
 		body := get(auth, fmt.Sprintf("/v1/note/block/calendar/events?blockId=%d&start=2026-01-01&end=2026-01-31", block.ID))

@@ -288,6 +288,13 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 			return addErrContext(err, tplContext)
 		}
 
+		// A reader who cannot edit still reaches this form (GET is capRead), and
+		// its JSON variant serializes the note: calendar sources and app drafts
+		// are for editors (WithoutEditorContent).
+		if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+			note = models.NoteWithoutEditorContent(note)
+		}
+
 		tplContext["note"] = note
 		tplContext["pageTitle"] = "Edit Note"
 		tplContext["tags"] = &note.Tags

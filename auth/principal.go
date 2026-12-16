@@ -124,6 +124,18 @@ func (p *Principal) RequiresScope() bool {
 	return p != nil && !p.SuperUser && p.Role.RequiresScopeGroup()
 }
 
+// MayRenderCredentialFields reports whether a template render for this principal
+// may resolve a credential field such as a note's share token ([property
+// path="ShareToken"]). It needs the capability that mints a share (CanWrite)
+// and no group limit: the share server resolves a note's references as the
+// account that shared it, so whether a limited principal may hold a given
+// token depends on the note (application_context ShareTokenFor), a rule a
+// shortcode render over the note as loaded cannot apply. A limited writer
+// gets an in-scope token from GET /v1/note and the note page instead.
+func (p *Principal) MayRenderCredentialFields() bool {
+	return p.CanWrite() && !p.IsGroupLimited()
+}
+
 // IsGroupLimited reports whether the principal's data access is confined to a
 // group subtree: a non-admin with a scope group, or with a role that must have one.
 // Operations with no subtree-confined meaning, group import among them, refuse

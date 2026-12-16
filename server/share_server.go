@@ -893,7 +893,17 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 // reader is the sharer-bound context (ShareReaderFor), so a scoped or deny-all
 // sharer meets RunReadOnlyQuery's group-limited deny (issue #89). Rows are read
 // inside RunReadOnlyQuery's callback, i.e. within its read-only transaction.
+//
+// The share server is anonymous whatever -auth says, so unlike the logged-in
+// table endpoint it never runs saved SQL on a read-only handle that is not
+// verified: on PostgreSQL, a DB_READONLY_DSN role that can still SELECT
+// notes.share_token (or any table saved SQL may not read) would publish it to
+// every visitor (#153). The block renders without its query data, as for any
+// other query failure.
 func fetchTableQueryData(reader *application_context.MahresourcesContext, queryId uint, params map[string]any) (map[string]interface{}, error) {
+	if problem := reader.ReadOnlyDBProblem(); problem != "" {
+		return nil, fmt.Errorf("saved SQL is not run for the share page: %s", problem)
+	}
 	var data map[string]interface{}
 	err := reader.RunReadOnlyQuery(queryId, params, func(rows *sqlx.Rows) error {
 		var readErr error

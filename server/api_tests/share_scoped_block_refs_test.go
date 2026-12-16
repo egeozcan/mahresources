@@ -451,3 +451,71 @@ func TestScopedUserIsNotHandedTokenOfOutOfScopeShare(t *testing.T) {
 	assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
 	assert.Contains(t, post.Body.String(), cleanToken)
 }
+
+// #156 review: the token reaches a scoped writer through two more doors than
+// GET /v1/note and the note page. A description preview renders shortcodes on
+// the note as loaded, and [property path="ShareToken"] reads the field by
+// reflection; the resolver's gate answered "may this principal share" (CanWrite)
+// and not the note-specific disclosure rule. A group-limited principal therefore
+// never sees a credential field through a shortcode render at all (the in-scope
+// token still reaches it through ShareTokenFor on the two read surfaces). An
+// unscoped writer is the control.
+func TestScopedWriterCannotRenderShareTokenThroughShortcodes(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	note := &models.Note{Name: "admin-shared-render", OwnerId: &f.root.ID}
+	require.NoError(t, f.tc.DB.Create(note).Error)
+	f.insertOutsideBlocks(t, note.ID)
+	adminToken, err := f.admin().ShareNote(note.ID)
+	require.NoError(t, err)
+
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	editor, err := f.tc.AppCtx.CreateUser(&application_context.UserInput{Username: "share-editor", Password: "password1", Role: models.RoleEditor})
+	require.NoError(t, err)
+	editorRaw, _, err := f.tc.AppCtx.CreateApiToken(editor.ID, "t", nil)
+	require.NoError(t, err)
+
+	const tpl = `PV156:[property path="ShareToken"]:END156`
+	scoped := previewHTML(t, previewDescription(f.tc, "Bearer "+raw, "note", note.ID, tpl))
+	require.Contains(t, scoped, "PV156:", "the preview did not render, so the check proves nothing")
+	assert.NotContains(t, scoped, adminToken, "description preview handed the scoped writer the token")
+
+	unscoped := previewHTML(t, previewDescription(f.tc, "Bearer "+editorRaw, "note", note.ID, tpl))
+	assert.Contains(t, unscoped, "PV156:"+adminToken+":END156", "an unscoped writer lost the token in a render")
+}
+
+// #156 review: a file attached straight to the note (not through a block) is
+// served by the share server too, so it belongs to the scope check.
+func TestScopedUserIsNotHandedTokenOfShareWithOutOfScopeAttachment(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	note := &models.Note{Name: "admin-shared-attached", OwnerId: &f.root.ID, Resources: []*models.Resource{f.outsideRes}}
+	require.NoError(t, f.tc.DB.Create(note).Error)
+	adminToken, err := f.admin().ShareNote(note.ID)
+	require.NoError(t, err)
+
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	headers := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+
+	get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), headers, nil, nil)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	assert.NotContains(t, get.Body.String(), adminToken, "GET /v1/note handed the scoped user the token")
+	post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), headers, nil, nil)
+	assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
+	assert.NotContains(t, post.Body.String(), adminToken)
+	_, err = f.scoped().ShareNote(note.ID)
+	assert.True(t, errors.Is(err, application_context.ErrBlockReferenceOutOfScope), "ShareNote: %v", err)
+
+	// Control: an in-scope attachment passes, and so does the admin.
+	clean := &models.Note{Name: "admin-shared-attached-ok", OwnerId: &f.root.ID, Resources: []*models.Resource{f.insideRes}}
+	require.NoError(t, f.tc.DB.Create(clean).Error)
+	cleanToken, err := f.admin().ShareNote(clean.ID)
+	require.NoError(t, err)
+	get = doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", clean.ID), headers, nil, nil)
+	assert.Contains(t, get.Body.String(), cleanToken)
+	var stored models.Note
+	require.NoError(t, f.tc.DB.First(&stored, note.ID).Error)
+	if got := f.admin().ShareTokenFor(&stored); assert.NotNil(t, got) {
+		assert.Equal(t, adminToken, *got)
+	}
+}

@@ -298,7 +298,7 @@ func TestNoteShareToken_NoteTypeTemplateCannotPrintIt(t *testing.T) {
 		wantToken bool
 	}{
 		"scoped guest": {scopedRoleBearer(t, tc, models.RoleGuest, f.group.ID, "st107_tpl_guest"), false},
-		"scoped user":  {scopedRoleBearer(t, tc, models.RoleUser, f.group.ID, "st107_tpl_user"), true},
+		"scoped user":  {scopedRoleBearer(t, tc, models.RoleUser, f.group.ID, "st107_tpl_user"), false},
 		"editor":       {roleBearer(t, tc, models.RoleEditor), true},
 	}
 	for who, r := range readers {
@@ -322,7 +322,9 @@ func TestNoteShareToken_NoteTypeTemplateCannotPrintIt(t *testing.T) {
 						t.Errorf("GET %s: slot %q printed the share token = %v, want %v", page.path, marker, printed, r.wantToken)
 					}
 				}
-				if !r.wantToken && strings.Contains(body, f.token) {
+				// The scoped user's own sharing panel carries its in-scope token
+				// (ShareTokenFor); only the slots must withhold it from it.
+				if !r.wantToken && who != "scoped user" && strings.Contains(body, f.token) {
 					t.Errorf("GET %s leaks the share token to a reader that may not share", page.path)
 				}
 			})
@@ -358,12 +360,14 @@ type shareTokenReader struct {
 
 // shareTokenReaders are the principals the template tests below render for: a
 // guest may not share the note, so no template may hand it the token; a scoped
-// user and an editor may, and keep seeing what their template prints.
+// editor may and keeps seeing what its template prints. A group-limited user
+// may share but is refused credential fields in a render (#156): it gets an
+// in-scope token from GET /v1/note and the note page instead.
 func shareTokenReaders(t *testing.T, tc *TestContext, f shareTokenFixture, prefix string) map[string]shareTokenReader {
 	t.Helper()
 	return map[string]shareTokenReader{
 		"scoped guest": {scopedRoleBearer(t, tc, models.RoleGuest, f.group.ID, prefix+"_guest"), false},
-		"scoped user":  {scopedRoleBearer(t, tc, models.RoleUser, f.group.ID, prefix+"_user"), true},
+		"scoped user":  {scopedRoleBearer(t, tc, models.RoleUser, f.group.ID, prefix+"_user"), false},
 		"editor":       {roleBearer(t, tc, models.RoleEditor), true},
 	}
 }

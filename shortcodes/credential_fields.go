@@ -21,8 +21,11 @@ type credentialFieldsVisibleKey struct{}
 
 // WithCredentialFieldsVisible returns a context whose renders resolve
 // credential fields when visible is true. The server sets it from the request
-// principal: a reader that may share a note (CanWrite) sees its share token, as
-// GET /v1/note gives it. A context without it withholds them, so a render
+// principal (auth.Principal.MayRenderCredentialFields): a reader that may share
+// a note (CanWrite) and is not group-limited sees its share token. A limited
+// writer is refused here because whether it may hold a given token depends on
+// what the note reaches (#156); it gets an in-scope token from GET /v1/note and
+// the note page instead. A context without the flag withholds them, so a render
 // nobody marked fails closed.
 func WithCredentialFieldsVisible(ctx context.Context, visible bool) context.Context {
 	return context.WithValue(ctx, credentialFieldsVisibleKey{}, visible)

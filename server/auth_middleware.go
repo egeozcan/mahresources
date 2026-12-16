@@ -19,12 +19,15 @@ import (
 
 // withRequestPrincipal stores the principal on ctx, and with it what a template
 // rendered for that principal may print: a credential field such as a note's
-// share token only for a principal that may share (CanWrite), the capability
-// POST /v1/note/share demands (#107). Every template surface renders from this
-// context, so the shortcode resolver answers the same on all of them.
+// share token only for a principal that may share (CanWrite, the capability
+// POST /v1/note/share demands, #107) and is not group-limited (#156: whether a
+// limited principal may hold a token depends on the note's reach, which
+// GET /v1/note and the note page decide through ShareTokenFor). See
+// auth.Principal.MayRenderCredentialFields. Every template surface renders from
+// this context, so the shortcode resolver answers the same on all of them.
 func withRequestPrincipal(ctx context.Context, p *auth.Principal) context.Context {
 	ctx = auth.WithPrincipal(ctx, p)
-	return shortcodes.WithCredentialFieldsVisible(ctx, p.CanWrite())
+	return shortcodes.WithCredentialFieldsVisible(ctx, p.MayRenderCredentialFields())
 }
 
 // withAuthentication resolves the request principal (from a Bearer API token or

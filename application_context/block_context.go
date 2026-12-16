@@ -893,6 +893,23 @@ type calendarFeedUnreachable struct{ cause error }
 func (e calendarFeedUnreachable) Error() string { return "calendar feed unreachable" }
 func (e calendarFeedUnreachable) Unwrap() error { return e.cause }
 
+// logICSFetchFailure writes the operator's copy of a failed calendar fetch. The
+// feed URL is a credential (password, signed path, query token), and a
+// *url.Error repeats it in its text, so the line carries the scheme and host
+// only and the error beneath the *url.Error wrapper.
+func logICSFetchFailure(feedURL string, err error) {
+	where := "(unparseable URL)"
+	if u, perr := neturl.Parse(feedURL); perr == nil && u.Host != "" {
+		where = u.Scheme + "://" + u.Host
+	}
+	var ue *neturl.Error
+	for errors.As(err, &ue) {
+		err = ue.Err
+		ue = nil
+	}
+	log.Printf("Calendar fetch of %s failed: %v", where, err)
+}
+
 // errICSRedirectBlocked refuses a redirect to a scheme other than http(s).
 var errICSRedirectBlocked = errors.New("redirect to non-http(s) URL blocked")
 
@@ -905,7 +922,7 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		// The parse error quotes the URL; see calendarFeedUnreachable.
-		log.Printf("Calendar fetch of %s: %v", url, err)
+		logICSFetchFailure(url, err)
 		return nil, time.Time{}, calendarFeedUnreachable{err}
 	}
 
@@ -1006,7 +1023,7 @@ func (ctx *MahresourcesContext) fetchAndCacheICS(url string, existingEntry *ICSC
 		// A transport error is a *url.Error quoting the request URL: userinfo
 		// name (Go redacts only the password), path and query, which for a
 		// private feed are its secret (#164). The operator's copy is this log.
-		log.Printf("Calendar fetch of %s: %v", url, err)
+		logICSFetchFailure(url, err)
 		return nil, time.Time{}, calendarFeedUnreachable{err}
 	}
 	defer resp.Body.Close()

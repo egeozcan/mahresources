@@ -4,9 +4,11 @@ package api_tests
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -163,6 +165,18 @@ func TestPG_GeneratedReadOnlyRoleHidesSensitiveTables(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), `"resources"`) || strings.Contains(rr.Body.String(), "password_hash") {
 		t.Fatalf("schema should list resources and not users: %s", rr.Body.String())
+	}
+	// #153: the notes columns are listed, minus the credential one.
+	var schema map[string][]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &schema); err != nil {
+		t.Fatalf("decode schema: %v: %s", err, rr.Body.String())
+	}
+	noteCols := map[string]bool{}
+	for _, c := range schema["notes"] {
+		noteCols[c] = true
+	}
+	if !noteCols["share_created_at"] || noteCols["share_token"] {
+		t.Fatalf("schema notes columns = %v, want share_created_at and no share_token: %s", noteCols, rr.Body.String())
 	}
 }
 
@@ -362,5 +376,65 @@ func TestPG_ReadOnlyRoleFailureWithAuthOffOnlyWarns(t *testing.T) {
 	q := createSavedQuery(t, tc, "content", "SELECT count(*) AS n FROM tags")
 	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", q.ID), map[string]any{}); resp.Code != http.StatusOK {
 		t.Fatalf("run with auth off = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+}
+
+// #153 upgrade case: a DB_READONLY_DSN role made before share_token became a
+// credential can SELECT it. With -auth off saved SQL stays enabled for the
+// logged-in UI, but the anonymous share server must not run a table block's
+// query on a handle that is not verified, or the page publishes other notes'
+// share tokens.
+func TestPG_ShareTableBlockRefusesUnverifiedRoleWithAuthOff(t *testing.T) {
+	role := pgRoleName("ro")
+	tc := setupPostgresTestEnvWith(t,
+		func(c *application_context.MahresourcesConfig) {
+			c.SharePort = "18399"
+			c.ShareBindAddress = "127.0.0.1"
+		},
+		func(testDSN string) string {
+			owner := openAsTestOwner(t, testDSN)
+			createScriptRole(t, owner, role)
+			if _, err := owner.Exec(fmt.Sprintf(`GRANT SELECT ON notes TO %q`, role)); err != nil {
+				t.Fatal(err)
+			}
+			return dsnAs(t, testDSN, role)
+		})
+	tc.AppCtx.MarkShareServerListening()
+	if tc.AppCtx.Config.AuthEnabled {
+		t.Fatal("this test is about -auth off")
+	}
+	if tc.AppCtx.ReadOnlyDBProblem() == "" {
+		t.Fatal("a role that can SELECT notes.share_token passed the check")
+	}
+
+	victim := &models.Note{Name: "victim", Description: "victim body"}
+	if err := tc.DB.Create(victim).Error; err != nil {
+		t.Fatal(err)
+	}
+	victimToken := shareNote(t, tc, victim.ID)
+
+	query := createSavedQuery(t, tc, "all-notes", "SELECT * FROM notes")
+	// The logged-in UI keeps working with auth off: the admin can read it all.
+	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", query.ID), map[string]any{}); resp.Code != http.StatusOK {
+		t.Fatalf("admin run with auth off = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+
+	public := &models.Note{Name: "public"}
+	if err := tc.DB.Create(public).Error; err != nil {
+		t.Fatal(err)
+	}
+	createBlock(t, tc, public.ID, "table", "a", []byte(fmt.Sprintf(`{"queryId":%d,"queryParams":{}}`, query.ID)))
+	publicToken := shareNote(t, tc, public.ID)
+
+	rr := httptest.NewRecorder()
+	setupShareServer(t, tc).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/s/"+publicToken, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("share page = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), victimToken) {
+		t.Fatal("the share page published another note's share token")
+	}
+	if strings.Contains(rr.Body.String(), "victim body") {
+		t.Error("the share page ran the query on an unverified handle")
 	}
 }

@@ -5,6 +5,9 @@ import (
 	"strconv"
 
 	"github.com/flosch/pongo2/v8"
+
+	"mahresources/auth"
+	"mahresources/models"
 )
 
 // HoverCardContextProvider backs GET /hovercard?type=<group|resource|note>&id=<n>,
@@ -42,6 +45,11 @@ func HoverCardContextProvider(context HoverCardPageContext) func(request *http.R
 			}
 		case "note":
 			if n, err := context.GetNote(id); err == nil {
+				// The card embeds the model as JSON; calendar sources and app
+				// drafts are for editors (WithoutEditorContent).
+				if !auth.PrincipalFromContext(request.Context()).CanWrite() {
+					n = models.NoteWithoutEditorContent(n)
+				}
 				base["hoverEntity"] = n
 			}
 		}

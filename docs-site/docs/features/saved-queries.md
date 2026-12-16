@@ -394,6 +394,7 @@ While the check fails:
 
 - **with `-auth`**, saved queries and the schema listing are disabled (`503`, naming the failed check), and the Queries pages show a warning;
 - **without `-auth`**, every request already acts as the administrator, so queries keep running; the server logs a warning at startup and the Queries pages show it.
+- **on the share server**, whatever `-auth` says: a shared note's table block does not run its saved query while the role fails the check, because visitors there are anonymous. The block renders without its query rows and the server logs the failed check. This keeps a role made before `share_token` was restricted from publishing share tokens after an upgrade.
 
 ## Security
 
