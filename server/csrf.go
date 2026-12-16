@@ -8,6 +8,8 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"mahresources/application_context"
@@ -41,9 +43,16 @@ func withCSRFProtection(appCtx *application_context.MahresourcesContext, next ht
 			return
 		}
 
+		// A request with no session can never match, so it is refused before
+		// its body is read: an anonymous POST to a public path (/favicon.ico,
+		// /public/*) must not make the server buffer a form for nothing.
 		expected := auth.CSRFTokenFromContext(r.Context())
+		if expected == "" {
+			denyCSRF(appCtx, w, r)
+			return
+		}
 		provided := csrfTokenFromRequest(r)
-		if expected == "" || provided == "" ||
+		if provided == "" ||
 			subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
 			denyCSRF(appCtx, w, r)
 			return
@@ -75,8 +84,9 @@ func csrfExempt(r *http.Request) bool {
 // downstream via http.MaxBytesReader). Resolution order:
 //  1. X-CSRF-Token header — sent by the JS fetch layer for all AJAX requests.
 //  2. csrf_token field of an application/x-www-form-urlencoded body — native
-//     non-upload forms. ParseForm caches the parse, so the handler re-reads it
-//     for free.
+//     non-upload forms. The body is buffered and put back without that field,
+//     so a handler that reads r.Body itself (plugin pages and plugin API
+//     routes) still gets the form, and never the session's token.
 //  3. csrf_token field in a multipart/form-data body. This requires the frontend
 //     to send it as the first part. We peek at the body stream to read it safely.
 func csrfTokenFromRequest(r *http.Request) string {
@@ -88,11 +98,62 @@ func csrfTokenFromRequest(r *http.Request) string {
 	// reads a token from is a body the redactor strips it from (#118).
 	switch kind, _ := plugin_system.CSRFTokenBodyKind(r.Header.Get("Content-Type")); kind {
 	case plugin_system.CSRFBodyURLEncoded:
-		return r.PostFormValue("csrf_token")
+		return takeURLEncodedCSRFToken(r)
 	case plugin_system.CSRFBodyMultipart:
 		return peekMultipartCSRFToken(r)
 	}
 	return ""
+}
+
+// maxURLEncodedCSRFBody is the largest urlencoded body the token is looked for
+// in. It is net/http's own ParseForm limit, so no form a handler could parse
+// is refused here.
+const maxURLEncodedCSRFBody = 10 << 20
+
+// takeURLEncodedCSRFToken reads the csrf_token field of an urlencoded body and
+// replaces r.Body with the same bytes minus every csrf_token field. A body
+// over maxURLEncodedCSRFBody, or one that fails to read, yields no token.
+func takeURLEncodedCSRFToken(r *http.Request) string {
+	if r.Body == nil {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxURLEncodedCSRFBody+1))
+	if err != nil || len(body) > maxURLEncodedCSRFBody {
+		return ""
+	}
+	// ParseQuery reports a malformed pair but still returns the others, as
+	// ParseForm did for PostFormValue.
+	values, _ := url.ParseQuery(string(body))
+	token := values.Get("csrf_token")
+
+	rest := withoutFormField(body, "csrf_token")
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{Reader: bytes.NewReader(rest), Closer: r.Body}
+	r.ContentLength = int64(len(rest))
+	if r.Header.Get("Content-Length") != "" {
+		r.Header.Set("Content-Length", strconv.Itoa(len(rest)))
+	}
+	return token
+}
+
+// withoutFormField drops every name=value pair named name from an urlencoded
+// body, leaving the other pairs byte for byte and in order.
+func withoutFormField(body []byte, name string) []byte {
+	pairs := bytes.Split(body, []byte("&"))
+	kept := pairs[:0]
+	for _, pair := range pairs {
+		key := pair
+		if i := bytes.IndexByte(pair, '='); i >= 0 {
+			key = pair[:i]
+		}
+		if k, err := url.QueryUnescape(string(key)); err == nil && k == name {
+			continue
+		}
+		kept = append(kept, pair)
+	}
+	return bytes.Join(kept, []byte("&"))
 }
 
 // peekMultipartCSRFToken reads the first part of a multipart/form-data request
