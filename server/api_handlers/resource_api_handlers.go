@@ -619,6 +619,46 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 	}
 }
 
+// previewETag is the entity tag of the preview row served for a resource
+// hash and requested size. The row ID changes on every custom upload, clear,
+// or regeneration. The "v2" token versions the format: a pre-fix ETag (issue
+// #152) may belong to a client's cached HTML/SVG body, so it must never match.
+func previewETag(hash string, width, height, previewID uint) string {
+	return fmt.Sprintf(`"v2-%v-%d-%d-%d"`, hash, width, height, previewID)
+}
+
+// maxRevalidatedPreviewTags bounds the metadata lookups one request can cause.
+const maxRevalidatedPreviewTags = 4
+
+// revalidatedPreviewID returns the preview row IDs named by the request's
+// If-None-Match tags of the exact form previewETag builds for this hash and
+// size. A malformed field, "*", and tags for another hash, size or a
+// non-canonical ID yield none.
+func revalidatedPreviewID(values []string, hash string, width, height uint) ([]uint, bool) {
+	star, tags, ok := parseIfNoneMatch(values)
+	if star || !ok {
+		return nil, false
+	}
+	prefix := previewETag(hash, width, height, 0)
+	prefix = prefix[:len(prefix)-2] // drop the `0"` ID and closing quote
+	var ids []uint
+	for _, tag := range tags {
+		if !strings.HasPrefix(tag, prefix) || !strings.HasSuffix(tag, `"`) {
+			continue
+		}
+		digits := tag[len(prefix) : len(tag)-1]
+		id, err := strconv.ParseUint(digits, 10, 32)
+		if err != nil || id == 0 || strconv.FormatUint(id, 10) != digits {
+			continue
+		}
+		ids = append(ids, uint(id))
+		if len(ids) == maxRevalidatedPreviewTags {
+			break
+		}
+	}
+	return ids, len(ids) > 0
+}
+
 func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query = query_models.ResourceThumbnailQuery{}
@@ -628,23 +668,33 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			return
 		}
 
-		resource, err := ctx.GetResource(query.ID)
+		resource, err := ctx.GetResourceByID(query.ID)
 
 		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusNotFound)
 			return
 		}
 
-		// Include the latest preview row ID so custom-thumbnail uploads or
-		// regenerate (clear-thumbnails) actions invalidate any client cache.
-		previewVersion := ctx.LatestPreviewVersion(request.Context(), query.ID)
-		e := fmt.Sprintf(`"%v-%d-%d-%d"`, resource.Hash, query.Width, query.Height, previewVersion)
-
-		writer.Header().Set("Etag", e)
-		writer.Header().Set("Cache-Control", "max-age=2592000")
-
-		if match := request.Header.Get("If-None-Match"); match != "" {
-			if strings.Contains(match, e) {
+		// Cheap revalidation: a client holding the ETag this handler issued for
+		// this exact hash/width/height names the preview row it was served.
+		// Custom-thumbnail upload, clear-thumbnails, regenerate and content
+		// replacement delete the resource's old preview rows (and a new
+		// generation gets a new row ID), and this tag is only ever handed out
+		// for the row served for that hash/size. So while that row still exists,
+		// is this resource's, is a raster image and is stored at the requested
+		// size, the cached body is what the full path would serve. Only its ID,
+		// content type and size are read: no BLOB, no
+		// generation lock, no generation. A forged tag naming another row of the
+		// same resource can only mis-cache that client's own response. Anything
+		// else, and "*", takes the full path below.
+		if previewIDs, ok := revalidatedPreviewID(request.Header.Values("If-None-Match"), resource.Hash, query.Width, query.Height); ok {
+			for _, previewID := range previewIDs {
+				match, lookupErr := ctx.RasterPreviewMatchesRequest(query.ID, previewID, query.Width, query.Height, request.Context())
+				if lookupErr != nil || !match {
+					continue
+				}
+				writer.Header().Set("Etag", previewETag(resource.Hash, query.Width, query.Height, previewID))
+				writer.Header().Set("Cache-Control", "max-age=2592000")
 				writer.WriteHeader(http.StatusNotModified)
 				return
 			}
@@ -652,16 +702,40 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 
 		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
 
+		// The app only writes JPEG previews, but group import stored an
+		// archive's preview content type verbatim, and this response is
+		// served inline on the main origin (issue #152). Serve only a raster
+		// image; anything else gets the placeholder.
+		if err == nil && thumbnail != nil && !models.IsRasterImageContentType(thumbnail.ContentType) {
+			thumbnail = nil
+		}
+
 		if err != nil || thumbnail == nil {
 			if err != nil {
 				fmt.Printf("\n[ERROR]: %v\n", err)
 			}
+			// A fallback is not a preview, so it carries no ETag.
 			writer.Header().Set("Cache-Control", "no-cache")
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
 			return
 		}
 
-		writer.Header().Set("Content-Type", thumbnail.ContentType)
+		// The ETag names the row this response actually serves (its preview
+		// ID changes on every custom upload, clear, or regeneration), so a
+		// replacement between lookup and load can never be revalidated as the
+		// old row. The "v2" token versions the format: a pre-fix ETag
+		// (issue #152) may belong to a client's cached HTML/SVG body, so it
+		// must never match.
+		e := previewETag(resource.Hash, query.Width, query.Height, thumbnail.ID)
+		writer.Header().Set("Etag", e)
+		writer.Header().Set("Cache-Control", "max-age=2592000")
+
+		if ifNoneMatchHits(request.Header.Values("If-None-Match"), e) {
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+
+		writer.Header().Set("Content-Type", models.BaseContentType(thumbnail.ContentType))
 		writer.Header().Set("Content-Length", strconv.Itoa(len(thumbnail.Data)))
 		_, err = writer.Write(thumbnail.Data)
 
@@ -1270,4 +1344,75 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 			_ = json.NewEncoder(writer).Encode(result)
 		}
 	}
+}
+
+// ifNoneMatchHits reports whether an If-None-Match field (possibly split over
+// several header lines) names the entity tag etag. The lines are joined with
+// ", " into one field value. "*" matches only as the entire value, trimmed of
+// SP and HTAB only (other Unicode or control whitespace is not OWS).
+// Otherwise the value must be a well-formed list: each element is an optional
+// W/ prefix and a quoted opaque tag (which may itself contain commas and
+// asterisks), followed by optional whitespace and then a comma or the end of
+// the field. A malformed field matches nothing. Tags compare weakly (the W/
+// prefix is ignored, as If-None-Match requires).
+func ifNoneMatchHits(values []string, etag string) bool {
+	star, tags, ok := parseIfNoneMatch(values)
+	if star {
+		return true
+	}
+	if !ok {
+		return false
+	}
+	for _, tag := range tags {
+		if tag == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// parseIfNoneMatch applies the strict grammar documented on ifNoneMatchHits.
+// star is true when the whole field is "*". Otherwise tags holds each quoted
+// entity tag (quotes included, any W/ prefix removed) and ok is false when the
+// field is malformed, in which case it matches nothing and tags must be ignored.
+func parseIfNoneMatch(values []string) (star bool, tags []string, ok bool) {
+	field := strings.Trim(strings.Join(values, ", "), " \t")
+	if field == "*" {
+		return true, nil, true
+	}
+	for i := 0; i < len(field); {
+		switch field[i] {
+		case ' ', '\t', ',':
+			i++
+			continue
+		}
+		if strings.HasPrefix(field[i:], "W/") {
+			i += 2
+		}
+		if i >= len(field) || field[i] != '"' {
+			return false, nil, false
+		}
+		// The opaque tag is etagc*: %x21 / %x23-7E / obs-text. A space, tab,
+		// control byte, DEL or a nested quote makes the whole field malformed.
+		j := i + 1
+		for j < len(field) && field[j] != '"' {
+			if c := field[j]; c != 0x21 && (c < 0x23 || c == 0x7F) {
+				return false, nil, false
+			}
+			j++
+		}
+		if j >= len(field) {
+			return false, nil, false
+		}
+		tag := field[i : j+1]
+		i = j + 1
+		for i < len(field) && (field[i] == ' ' || field[i] == '\t') {
+			i++
+		}
+		if i < len(field) && field[i] != ',' {
+			return false, nil, false
+		}
+		tags = append(tags, tag)
+	}
+	return false, tags, true
 }

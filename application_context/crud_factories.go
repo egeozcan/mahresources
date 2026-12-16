@@ -86,6 +86,9 @@ func buildCategory(creator *query_models.CategoryCreator) (models.Category, erro
 	if err := ValidateMetaSchema(creator.MetaSchema); err != nil {
 		return models.Category{}, err
 	}
+	if err := ValidateSectionConfig(creator.SectionConfig); err != nil {
+		return models.Category{}, err
+	}
 	return models.Category{
 		MetadataIndexes:             metadataIndexesValue(creator.MetadataIndexes),
 		Name:                        creator.Name,
@@ -156,6 +159,9 @@ func buildResourceCategory(creator *query_models.ResourceCategoryCreator) (model
 	}
 	// Findings 17/93.
 	if err := ValidateMetaSchema(creator.MetaSchema); err != nil {
+		return models.ResourceCategory{}, err
+	}
+	if err := ValidateSectionConfig(creator.SectionConfig); err != nil {
 		return models.ResourceCategory{}, err
 	}
 	return models.ResourceCategory{

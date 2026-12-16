@@ -172,11 +172,58 @@ func BaseContentType(contentType string) string {
 	return strings.ToLower(strings.TrimSpace(contentType))
 }
 
+// SanitizeSniffedContentType normalises a type returned by content detection
+// before it is stored. The base type comes from the detector's own table and
+// is kept, but the detector appends one document-controlled parameter: mimetype
+// copies an HTML <meta charset> or an XML <?xml encoding?> verbatim, quotes and
+// semicolons included (issue #178). So everything after the first semicolon is
+// one untrusted value, never a list of parameters: it survives only when,
+// taken whole, it is exactly `charset=<token>`, and the result carries at most
+// that one charset parameter. Anything else (a second parameter, a charset
+// value that contains a semicolon, a non-token character) leaves the base type
+// alone, so the result is always a well-formed media type.
+func SanitizeSniffedContentType(contentType string) string {
+	base, rest, hasParams := strings.Cut(contentType, ";")
+	base = strings.TrimSpace(base)
+	if !hasParams {
+		return base
+	}
+	name, value, ok := strings.Cut(rest, "=")
+	if ok && strings.EqualFold(strings.TrimSpace(name), "charset") {
+		if value = strings.TrimSpace(value); isSniffedParamToken(value) {
+			return base + "; charset=" + value
+		}
+	}
+	return base
+}
+
+func isSniffedParamToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == '+', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // IsRasterImage reports whether this resource holds pixels the image transform
 // pipeline can decode. Use it — not IsImage — to gate rotate, crop and
 // dimension recalculation.
 func (r Resource) IsRasterImage() bool {
-	_, ok := rasterImageContentTypeSet[BaseContentType(r.ContentType)]
+	return IsRasterImageContentType(r.ContentType)
+}
+
+// IsRasterImageContentType reports whether contentType names one of the
+// raster image types in RasterImageContentTypes, parameters ignored.
+func IsRasterImageContentType(contentType string) bool {
+	_, ok := rasterImageContentTypeSet[BaseContentType(contentType)]
 	return ok
 }
 

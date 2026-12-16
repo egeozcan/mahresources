@@ -147,7 +147,7 @@
 
     {% if group.GUID %}
     <div class="sidebar-group">
-        <button type="button" class="text-xs text-stone-600 break-all cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText('{{ group.GUID }}')">
+        <button type="button" class="text-xs text-stone-600 break-all cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText({{ group.GUID|json }})">
             GUID: {{ group.GUID }}
         </button>
     </div>

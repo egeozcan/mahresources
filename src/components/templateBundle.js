@@ -11,8 +11,9 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
+import { mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, stripUnsafeKeys } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
-import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
+import { announceApplied, REVISION_APPLIED_EVENT, REVISION_DISCARDED_EVENT, entryIsForSlot } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
 import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNotice.js';
 import { withheldFields } from './privacyLegend.js';
@@ -265,6 +266,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         return;
       }
       document.addEventListener(REVISION_APPLIED_EVENT, (event) => this.recordApplied(event.detail.entry));
+      document.addEventListener(REVISION_DISCARDED_EVENT, (event) => this.forgetApplied(event.detail.slot));
       document.addEventListener(REVISION_WRITE_EVENT, (event) => this.writeRevision(event.detail));
       this.loadRevisionFromUrl();
       await Promise.all([this.loadSources(), this.loadPresets()]);
@@ -279,6 +281,12 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // recordApplied remembers one revisionApplied entry for the save.
     recordApplied(entry) {
       if (!this.appliedEntries.includes(entry)) this.appliedEntries = [...this.appliedEntries, entry];
+    },
+
+    // forgetApplied drops the entries that loaded `slot` from a revision, for a
+    // slot whose loaded content was discarded before the save.
+    forgetApplied(slot) {
+      this.appliedEntries = this.appliedEntries.filter((entry) => !entryIsForSlot(entry, slot));
     },
 
     // sectionOptions lists the sections the form can take: the carrier's slot
@@ -328,13 +336,21 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     },
 
     getEditor(name) {
+      // The hidden SectionConfig input is empty until the layout is edited; the
+      // preview, generator and bundle code want the layout the page shows.
+      if (name === 'SectionConfig') return currentSectionConfigJson();
       const input = document.querySelector(`[name="${name}"]`);
       return input ? input.value : '';
     },
 
     // setSectionConfig updates the sectionConfigForm Alpine component's reactive
     // config so its checkboxes and the hidden SectionConfig input update. Shapes
-    // differ per carrier, so this is only called for same-carrier fills.
+    // differ per carrier, so this is only called for same-carrier fills. The
+    // value is sanitized (no "__proto__" members, issue #154), each supplied
+    // top-level value replaces the current one (master's shallow assign), and a
+    // built-in section keeps its current value when the incoming one is not an object.
+    // The form turns dirty only when the config actually changed, so a no-op
+    // fill never rewrites a stored layout.
     setSectionConfig(jsonStr) {
       if (!jsonStr) return;
       const el = document.querySelector('[x-data^="sectionConfigForm"]');
@@ -348,8 +364,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       if (!parsed || typeof parsed !== 'object') return;
       const data = window.Alpine.$data(el);
       if (data && data.config) {
-        // Merge so any keys absent from the source keep their defaults.
-        Object.assign(data.config, parsed);
+        if (mergeSectionConfig(data.config, parsed, sectionConfigDefaults(data.type), true)) data.dirty = true;
       }
     },
 
@@ -755,8 +770,12 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         return;
       }
       if (!parsed || typeof parsed !== 'object') return;
+      stripUnsafeKeys(parsed);
       const data = window.Alpine.$data(el);
-      if (data) data.config = parsed;
+      if (data) {
+        data.config = parsed;
+        data.dirty = true;
+      }
     },
 
     editorsReady(fields) {

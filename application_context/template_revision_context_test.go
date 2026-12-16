@@ -593,3 +593,91 @@ func TestRevision_SurvivesItsAuthorsDeletionWithANullCreator(t *testing.T) {
 		t.Errorf("after the author is deleted the revision must survive with a NULL creator: %+v", revs)
 	}
 }
+
+// Restoring one slot leaves SectionConfig untouched, so a legacy SectionConfig
+// the validator now refuses must not block it. A restore that would write an
+// invalid SectionConfig (whole snapshot, or the SectionConfig slot) still fails.
+func TestRevision_RestoreValidatesSectionConfigOnlyWhenItChanges(t *testing.T) {
+	ctx := createTestContext(t)
+	cat := mustCategory(t, ctx, query_models.CategoryCreator{Name: "c", CustomHeader: "h1"})
+	if err := updateCategory(ctx, cat.ID, func(e *query_models.CategoryEditor) { e.CustomHeader = "h2" }); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy row: SectionConfig stored before validation existed.
+	if err := ctx.db.Model(&models.Category{}).Where("id = ?", cat.ID).Update("section_config", "[]").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	slot := "CustomHeader"
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 1, &slot, false); err != nil {
+		t.Fatalf("a one-slot restore of CustomHeader must not fail on the untouched SectionConfig: %v", err)
+	}
+	got, _ := ctx.GetCategory(cat.ID)
+	if got.CustomHeader != "h1" || string(got.SectionConfig) != "[]" {
+		t.Errorf("header=%q sectionConfig=%q", got.CustomHeader, got.SectionConfig)
+	}
+
+	// A revision whose SectionConfig is invalid still fails, as a whole
+	// restore and as a SectionConfig slot restore.
+	snap := models.TemplateSnapshot{"CustomHeader": "old", "SectionConfig": `{"__proto__":{"x":1}}`}
+	raw, _ := snap.Marshal()
+	if err := ctx.db.Create(&models.TemplateRevision{
+		CarrierType: models.TemplateCarrierCategory, CarrierID: cat.ID, Number: 99, Snapshot: raw, Source: models.RevisionSourceAPI,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 99, nil, true); !errors.Is(err, ErrTemplateRevisionInvalid) || !strings.Contains(err.Error(), "SectionConfig") {
+		t.Errorf("whole restore err = %v, want ErrTemplateRevisionInvalid naming SectionConfig", err)
+	}
+	sc := "SectionConfig"
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 99, &sc, false); !errors.Is(err, ErrTemplateRevisionInvalid) || !strings.Contains(err.Error(), "SectionConfig") {
+		t.Errorf("SectionConfig slot restore err = %v, want ErrTemplateRevisionInvalid naming SectionConfig", err)
+	}
+	got, _ = ctx.GetCategory(cat.ID)
+	if string(got.SectionConfig) != "[]" {
+		t.Errorf("a refused restore changed SectionConfig: %q", got.SectionConfig)
+	}
+}
+
+// Only a single-slot restore of another slot is exempt from validating an
+// untouched SectionConfig. A whole restore and a SectionConfig slot restore
+// are checked even when the target is byte-identical to the current invalid
+// value, and a refused restore records no revision.
+func TestRevision_RestoreOfIdenticalInvalidSectionConfigIsRefused(t *testing.T) {
+	ctx := createTestContext(t)
+	cat := mustCategory(t, ctx, query_models.CategoryCreator{Name: "c", CustomHeader: "h1"})
+	if err := updateCategory(ctx, cat.ID, func(e *query_models.CategoryEditor) { e.CustomHeader = "h2" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.db.Model(&models.Category{}).Where("id = ?", cat.ID).Update("section_config", "[]").Error; err != nil {
+		t.Fatal(err)
+	}
+	snap := models.TemplateSnapshot{"CustomHeader": "old", "SectionConfig": "[]"}
+	raw, _ := snap.Marshal()
+	if err := ctx.db.Create(&models.TemplateRevision{
+		CarrierType: models.TemplateCarrierCategory, CarrierID: cat.ID, Number: 99, Snapshot: raw, Source: models.RevisionSourceAPI,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	ctx.db.Model(&models.TemplateRevision{}).Where("carrier_type = ? AND carrier_id = ?", models.TemplateCarrierCategory, cat.ID).Count(&before)
+
+	sc := "SectionConfig"
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 99, &sc, false); !errors.Is(err, ErrTemplateRevisionInvalid) {
+		t.Errorf("SectionConfig slot restore of an identical invalid value: err = %v", err)
+	}
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 99, nil, true); !errors.Is(err, ErrTemplateRevisionInvalid) {
+		t.Errorf("whole restore of an identical invalid value: err = %v", err)
+	}
+	var after int64
+	ctx.db.Model(&models.TemplateRevision{}).Where("carrier_type = ? AND carrier_id = ?", models.TemplateCarrierCategory, cat.ID).Count(&after)
+	if after != before {
+		t.Errorf("refused restores recorded %d revisions", after-before)
+	}
+
+	// An unrelated single-slot restore still succeeds.
+	slot := "CustomHeader"
+	if _, err := ctx.RestoreTemplateRevision(models.TemplateCarrierCategory, cat.ID, 99, &slot, false); err != nil {
+		t.Errorf("unrelated slot restore refused: %v", err)
+	}
+}

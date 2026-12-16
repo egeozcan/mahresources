@@ -66,6 +66,9 @@ func (ctx *MahresourcesContext) CreateResourceCategory(query *query_models.Resou
 	if err := ValidateMetaSchema(query.MetaSchema); err != nil {
 		return nil, err
 	}
+	if err := ValidateSectionConfig(query.SectionConfig); err != nil {
+		return nil, err
+	}
 
 	if err := ValidateAutoDetectRules(query.AutoDetectRules); err != nil {
 		return nil, err
@@ -150,6 +153,9 @@ func (ctx *MahresourcesContext) UpdateResourceCategory(query *query_models.Resou
 		return nil, err
 	}
 	if err := ValidateMetaSchema(query.MetaSchema); err != nil {
+		return nil, err
+	}
+	if err := ValidateSectionConfig(query.SectionConfig); err != nil {
 		return nil, err
 	}
 

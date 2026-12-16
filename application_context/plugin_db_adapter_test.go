@@ -6,6 +6,9 @@ import (
 	"image/color"
 	"testing"
 	"time"
+
+	"mahresources/models"
+	"mahresources/models/types"
 )
 
 func TestPluginDBAdapter_GroupCRUD(t *testing.T) {
@@ -845,6 +848,49 @@ func TestPluginDBAdapter_CategorySectionsAndNoteContext(t *testing.T) {
 		}
 		if len(item["tags"].([]any)) != 1 {
 			t.Fatalf("tags missing: %v", item)
+		}
+	}
+}
+
+// A patch that does not mention section_config must not re-submit the stored
+// value through the validator: a row holding a legacy invalid config (written
+// before validation existed) stays patchable and its column is untouched.
+func TestPluginDBAdapter_PatchWithoutSectionConfigKeepsInvalidStoredValue(t *testing.T) {
+	ctx := createTestContext(t)
+	adapter := &pluginDBAdapter{ctx: ctx}
+	const legacy = `{"__proto__":{"polluted":"yes"}}`
+
+	cat := &models.Category{Name: "legacy-cat", SectionConfig: types.JSON(legacy)}
+	rc := &models.ResourceCategory{Name: "legacy-rc", SectionConfig: types.JSON(legacy)}
+	nt := &models.NoteType{Name: "legacy-nt", SectionConfig: types.JSON(legacy)}
+	for _, row := range []any{cat, rc, nt} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("insert legacy row: %v", err)
+		}
+	}
+
+	if _, err := adapter.PatchCategory(cat.ID, map[string]any{"description": "d"}); err != nil {
+		t.Fatalf("PatchCategory: %v", err)
+	}
+	if _, err := adapter.PatchResourceCategory(rc.ID, map[string]any{"description": "d"}); err != nil {
+		t.Fatalf("PatchResourceCategory: %v", err)
+	}
+	if _, err := adapter.PatchNoteType(nt.ID, map[string]any{"description": "d"}); err != nil {
+		t.Fatalf("PatchNoteType: %v", err)
+	}
+
+	var gotCat models.Category
+	var gotRC models.ResourceCategory
+	var gotNT models.NoteType
+	ctx.db.First(&gotCat, cat.ID)
+	ctx.db.First(&gotRC, rc.ID)
+	ctx.db.First(&gotNT, nt.ID)
+	if gotCat.Description != "d" || gotRC.Description != "d" || gotNT.Description != "d" {
+		t.Errorf("descriptions not patched: %q %q %q", gotCat.Description, gotRC.Description, gotNT.Description)
+	}
+	for name, got := range map[string]string{"category": string(gotCat.SectionConfig), "resourceCategory": string(gotRC.SectionConfig), "noteType": string(gotNT.SectionConfig)} {
+		if got != legacy {
+			t.Errorf("%s SectionConfig = %q, want it untouched (%q)", name, got, legacy)
 		}
 	}
 }

@@ -922,6 +922,12 @@ func main() {
 		log.Println("Version migration skipped (-skip-version-migration flag or SKIP_VERSION_MIGRATION=1)")
 	}
 
+	// Strip "__proto__" members from stored SectionConfig values and revision
+	// snapshots (issue #154). Idempotent, so it keeps no marker and runs every boot.
+	if _, err := application_context.MigrateStripProtoFromSectionConfigs(db); err != nil {
+		log.Printf("Warning: SectionConfig __proto__ cleanup failed: %v", err)
+	}
+
 	// One-shot cleanup of dangling block references (BH-020 — skip with -skip-block-ref-cleanup flag)
 	if !*skipBlockRefCleanup {
 		go func() {

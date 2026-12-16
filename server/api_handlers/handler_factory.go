@@ -429,9 +429,6 @@ func CreateCategoryHandler(ctx contracts.CategoryCRUDReader) http.HandlerFunc {
 				if !fieldWasSent("MetaSchema") {
 					editor.MetaSchema = existing.MetaSchema
 				}
-				if !fieldWasSent("SectionConfig") {
-					editor.SectionConfig = string(existing.SectionConfig)
-				}
 			}
 			result, err = ctx.UpdateCategory(&editor)
 		} else {
@@ -642,9 +639,6 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 				}
 				if !fieldWasSent("AutoDetectRules") {
 					editor.AutoDetectRules = existing.AutoDetectRules
-				}
-				if !fieldWasSent("SectionConfig") {
-					editor.SectionConfig = string(existing.SectionConfig)
 				}
 			}
 			result, err = writer.UpdateResourceCategory(&editor)

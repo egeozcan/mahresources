@@ -109,7 +109,7 @@
 
     {% if note.GUID %}
     <div class="sidebar-group">
-        <button type="button" class="text-xs text-stone-600 break-all cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText('{{ note.GUID }}')">
+        <button type="button" class="text-xs text-stone-600 break-all cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText({{ note.GUID|json }})">
             GUID: {{ note.GUID }}
         </button>
     </div>

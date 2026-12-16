@@ -127,6 +127,11 @@ func validateCarrierFields(carrierType string, snap models.TemplateSnapshot) err
 			return fmt.Errorf("MetaSchema is invalid: %v", err)
 		}
 	}
+	if s, _ := snap["SectionConfig"].(string); s != "" {
+		if err := ValidateSectionConfig(s); err != nil {
+			return fmt.Errorf("SectionConfig is invalid: %v", err)
+		}
+	}
 	if carrierType == models.TemplateCarrierResourceCategory {
 		if s, _ := snap["AutoDetectRules"].(string); s != "" {
 			if err := ValidateAutoDetectRules(s); err != nil {
@@ -403,7 +408,20 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 			models.ApplyTemplateSlot(carrier, slotDef, target, includeCSS)
 		}
 		after := models.NewTemplateSnapshot(carrierType, carrier)
-		if err := validateCarrierTemplates(carrierType, after); err != nil {
+		// A single-slot restore of another slot must not fail on a legacy
+		// SectionConfig the validator now refuses, so the untouched value is
+		// not validated. A whole restore, or a restore of the SectionConfig
+		// slot, is always held to the validator, even when the target is
+		// byte-identical to the current invalid value.
+		toValidate := after
+		if slot != nil && slotDef.Name != "SectionConfig" {
+			toValidate = models.TemplateSnapshot{}
+			for k, v := range after {
+				toValidate[k] = v
+			}
+			delete(toValidate, "SectionConfig")
+		}
+		if err := validateCarrierTemplates(carrierType, toValidate); err != nil {
 			return fmt.Errorf("cannot restore revision #%d: %w", number, err)
 		}
 		if err := tx.Save(carrier).Error; err != nil {

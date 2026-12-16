@@ -3,14 +3,14 @@
 {# controls, ids and ARIA relationships. #}
 <div
         x-data="{% if profile == 'single' %}singleEntitySelector{% elif profile == 'multi' %}multiEntitySelector{% elif profile == 'creatable' %}creatableEntitySelector{% elif profile == 'tag' %}tagFieldSelector{% elif profile == 'tagEditor' %}tagEditorSelector{% endif %}({
-        {% if entity %}entity: '{{ entity }}',{% endif %}
-        {% if usage %}{% if profile == 'tag' or profile == 'tagEditor' %}usage: '{{ usage }}',{% else %}tagSuggestions: { usage: '{{ usage }}' },{% endif %}{% endif %}
+        {% if entity %}entity: {{ entity|json }},{% endif %}
+        {% if usage %}{% if profile == 'tag' or profile == 'tagEditor' %}usage: {{ usage|json }},{% else %}tagSuggestions: { usage: {{ usage|json }} },{% endif %}{% endif %}
         selected: {{ selectedItems|json }} || [],
         {# The tag editor persists each association immediately, so it needs the endpoints #}
         {# and the owning entity rather than a form to submit. #}
         {% if profile == 'tagEditor' %}addUrl: '{{ addUrl }}', removeUrl: '{{ removeUrl }}', entityId: {{ entityId }},{% endif %}
-        {% if not standalone %}form: { name: '{{ elName }}', minimum: parseInt('{{ min }}') || 0 },{% endif %}
-        {% if max %}maximum: parseInt('{{ max }}') || 0,{% endif %}
+        {% if not standalone %}form: { name: {{ elName|json }}, minimum: parseInt({{ min|json }}) || 0 },{% endif %}
+        {% if max %}maximum: parseInt({{ max|json }}) || 0,{% endif %}
         {% if categoryDecoration %}categoryDecoration: true,{% endif %}
         {% if parameters %}parameters: () => ({{ parameters }}),{% endif %}
         {# Finding 94: a merge form offered the entity being merged *into* as one of #}
@@ -37,7 +37,8 @@
     {# screen-reader user got no warning before submitting and no aria-invalid #}
     {# afterwards. The marker is derived from min rather than a new parameter so #}
     {# every existing call site that already declares a minimum gets it. #}
-    {% with isRequired=min|default:0 %}
+    {# One fallback id for the static ids and the bound ones: with no id (or one the context provider dropped) both would otherwise disagree. #}
+    {% with id=id|default:"autocompleter" isRequired=min|default:0 %}
     {% if title %}
     <label class="block text-xs font-mono font-medium text-stone-600 mt-2" id="{{ id }}-label" for="{{ id }}">{{ title }}{% if isRequired %} <span class="text-red-700" aria-hidden="true">*</span>{% endif %}</label>
     {% endif %}
@@ -69,10 +70,10 @@
                     :aria-invalid="errorMessage ? 'true' : null"
                     {# A caller with `help` gets the error id, the Required id and the help id, in that order; #}
                     {# every other caller keeps the single-id expression below. #}
-                    {% if help %}:aria-describedby="[errorMessage ? '{{ id }}-error' : null, {% if isRequired %}'{{ id }}-required'{% else %}null{% endif %}, '{{ id }}-help'].filter(Boolean).join(' ')"
-                    {% else %}:aria-describedby="errorMessage ? '{{ id }}-error' : {% if isRequired %}'{{ id }}-required'{% elif describedBy %}'{{ describedBy }}'{% else %}null{% endif %}"{% endif %}
+                    {% if help %}:aria-describedby="[errorMessage ? {{ id|json }} + '-error' : null, {% if isRequired %}{{ id|json }} + '-required'{% else %}null{% endif %}, {{ id|json }} + '-help'].filter(Boolean).join(' ')"
+                    {% else %}:aria-describedby="errorMessage ? {{ id|json }} + '-error' : {% if isRequired %}{{ id|json }} + '-required'{% elif describedBy %}{{ describedBy|json }}{% else %}null{% endif %}"{% endif %}
                     aria-owns="{{ id }}-listbox"
-                    :aria-activedescendant="selectedIndex >= 0 ? '{{ id }}-result-' + selectedIndex : null"
+                    :aria-activedescendant="selectedIndex >= 0 ? {{ id|json }} + '-result-' + selectedIndex : null"
             >
             {% include "/partials/form/entityBrowseButton.tpl" %}
             </div>

@@ -54,6 +54,179 @@ local function json_value(val)
     return "null"
 end
 
+--- Longest numeric attribute text considered at all. The longest legal value is
+--- a signed 54-digit binary literal with a separator between every digit pair
+--- (1 + 2 + 54 + 53 = 110 bytes), under this.
+local NUM_ATTR_MAX_LEN = 128
+
+--- Trim ECMAScript WhiteSpace and LineTerminator from both edges in linear
+--- time, on UTF-8 bytes (the shortcode parser decodes &nbsp; to U+00A0, which
+--- the old Alpine expression accepted). A backtracking pattern such as
+--- "^%s*(.-)%s*$" is quadratic on a long run of spaces, and a pattern runs
+--- inside a native function the Lua deadline cannot interrupt.
+--- Returns the byte length of the whitespace character starting at i, or 0.
+local function space_len_at(str, i)
+    local b = str:byte(i)
+    if b == 32 or (b >= 9 and b <= 13) then return 1 end
+    if b == 0xC2 then return str:byte(i + 1) == 0xA0 and 2 or 0 end -- U+00A0
+    if b == 0xE1 then return (str:byte(i + 1) == 0x9A and str:byte(i + 2) == 0x80) and 3 or 0 end -- U+1680
+    if b == 0xE2 then
+        local b2, b3 = str:byte(i + 1), str:byte(i + 2)
+        if b2 == 0x80 and b3 and ((b3 >= 0x80 and b3 <= 0x8A) or b3 == 0xA8 or b3 == 0xA9 or b3 == 0xAF) then
+            return 3 -- U+2000-200A, U+2028, U+2029, U+202F
+        end
+        if b2 == 0x81 and b3 == 0x9F then return 3 end -- U+205F
+        return 0
+    end
+    if b == 0xE3 then return (str:byte(i + 1) == 0x80 and str:byte(i + 2) == 0x80) and 3 or 0 end -- U+3000
+    if b == 0xEF then return (str:byte(i + 1) == 0xBB and str:byte(i + 2) == 0xBF) and 3 or 0 end -- U+FEFF
+    return 0
+end
+
+--- Length of the whitespace character ending at byte i, or 0.
+local function space_len_ending_at(str, i)
+    for n = 1, 3 do
+        local start = i - n + 1
+        if start >= 1 and space_len_at(str, start) == n then return n end
+    end
+    return 0
+end
+
+local function trim_linear(str)
+    local first = 1
+    local n = #str
+    while first <= n do
+        local l = space_len_at(str, first)
+        if l == 0 then break end
+        first = first + l
+    end
+    if first > n then return "" end
+    local last = n
+    while last > first do
+        local l = space_len_ending_at(str, last)
+        if l == 0 then break end
+        last = last - l
+    end
+    return str:sub(first, last)
+end
+
+--- A run of digits (already known to hold only digits of the radix and '_')
+--- with JavaScript numeric separators: each '_' sits between two digits, so the
+--- run neither starts nor ends with one and has no doubled one. Returns the
+--- digits with the separators removed, or nil when the run is malformed.
+local function strip_separators(run)
+    if run == "" or run:sub(1, 1) == "_" or run:sub(-1) == "_" or run:find("__", 1, true) then
+        return nil
+    end
+    return (run:gsub("_", ""))
+end
+
+--- A numeric shortcode attribute as a finite number, or the default when it is
+--- not one. The result goes into Alpine expressions as JavaScript source, so the
+--- attribute text itself never may: html_escape cannot help where no quote has
+--- to be broken out of (issue #169). Only a plain decimal is a number here:
+--- optional sign, digits with an optional fraction, optional exponent
+--- ("1e-2", "2.5E3", ".5"), or a hexadecimal integer literal (optional sign,
+--- 0x or 0X, hex digits only: "0x10" is 16, "-0x2" is -2); the converted
+--- number is emitted, never the source text. Binary and octal integer literals
+--- (0b/0B with [01]+, 0o/0O with [0-7]+, same optional sign) are numbers too,
+--- as in JavaScript. Sloppy-mode legacy literals follow JavaScript too (Alpine
+--- evaluates with new Function): an optional sign, "0" and one or more digits
+--- all in 0-7 is legacy octal ("010" is 8, "012" is 10, "-07" is -7, "00" is 0,
+--- exact to 2^53 like 0o); a zero-prefixed integer with an 8 or 9 is legacy
+--- decimal ("08" is 8, "019" is 19, "08.5" is 8.5). A fraction or exponent after
+--- a legacy-octal-looking prefix ("010.5", "010e1", "010.") is a SyntaxError in
+--- JavaScript and takes the default.
+--- Numeric separators follow the JavaScript rules: one '_' between two digits
+--- of the literal's radix, in the integer part, the fraction or the exponent
+--- digits, and after the 0x/0b/0o prefix only between digits ("1_000" is 1000,
+--- "0x1_0" is 16, "1e1_0" is 1e10). A separator that is leading, trailing,
+--- doubled, next to '.', 'e', a sign or a prefix, or in a leading-zero decimal
+--- ("0_1", "01_0"), takes the default. Separators are removed before conversion.
+--- Every radix form is exact up to 2^53 after leading zeroes are stripped,
+--- checked on the digit text. "inf", "nan" and anything else take the default.
+--- Text longer than NUM_ATTR_MAX_LEN bytes takes the default before any pattern
+--- runs. The mantissa is normalised to carry a '.', because GopherLua's
+--- tonumber rejects "1e-2" but accepts "1.0e-2".
+local function num_attr(str, default)
+    if type(str) ~= "string" or #str > NUM_ATTR_MAX_LEN then return default end
+    local s = trim_linear(str)
+    local sign, rest = s:match("^([+-]?)(.+)$")
+    if not rest then return default end
+    local hex = rest:match("^0[xX]([%x_]+)$")
+    if hex then
+        hex = strip_separators(hex)
+        if not hex then return default end
+        hex = hex:gsub("^0+", "") -- leading zeroes carry no magnitude
+        -- Exact integers reach 2^53 (0x20000000000000, 14 digits). Longer
+        -- strings are rejected before conversion so tonumber never sees a
+        -- value that could wrap or round; at 14 digits the digit text is
+        -- compared (a float would round 2^53+1 down to 2^53 and pass).
+        if #hex > 14 then return default end
+        if #hex == 14 and hex:lower() > "20000000000000" then return default end
+        local h = hex == "" and 0 or tonumber(hex, 16)
+        if h == nil then return default end
+        if sign == "-" then h = -h end
+        return h
+    end
+    local radix_forms = {
+        {"^0[bB]([01_]+)$", 2, 54, "100000000000000000000000000000000000000000000000000000"},
+        {"^0[oO]([0-7_]+)$", 8, 18, "400000000000000000"},
+    }
+    for _, f in ipairs(radix_forms) do
+        local digits = rest:match(f[1])
+        if digits then
+            digits = strip_separators(digits)
+            if not digits then return default end
+            digits = digits:gsub("^0+", "")
+            if #digits > f[3] then return default end
+            if #digits == f[3] and digits > f[4] then return default end
+            local r = digits == "" and 0 or tonumber(digits, f[2])
+            if r == nil then return default end
+            if sign == "-" then r = -r end
+            return r
+        end
+    end
+    local legacy = rest:match("^0([0-7]+)$")
+    if legacy then
+        legacy = legacy:gsub("^0+", "")
+        if #legacy > 18 then return default end
+        if #legacy == 18 and legacy > "400000000000000000" then return default end
+        local o = legacy == "" and 0 or tonumber(legacy, 8)
+        if o == nil then return default end
+        if sign == "-" then o = -o end
+        return o
+    end
+    -- Legacy octal digits followed by a fraction or exponent do not parse.
+    if rest:find("^0[0-7]+[%.eE]") then return default end
+    local mant, exp = rest:match("^([%d_%.]+)[eE]([+-]?[%d_]+)$")
+    if not mant then mant = rest:match("^([%d_%.]+)$") end
+    if not mant then return default end
+    local ip, dot, fp = mant:match("^([%d_]*)(%.?)([%d_]*)$")
+    if not ip or (ip == "" and fp == "") then return default end
+    if ip ~= "" then
+        -- "0_1" and "01_0" are legacy-octal-like and invalid in JavaScript.
+        if ip:find("_", 1, true) and #ip > 1 and ip:sub(1, 1) == "0" then return default end
+        ip = strip_separators(ip)
+        if not ip then return default end
+    end
+    if fp ~= "" then
+        fp = strip_separators(fp)
+        if not fp then return default end
+    end
+    mant = (ip == "" and "0" or ip) .. "." .. (fp == "" and "0" or fp)
+    if exp then
+        local esign, edigits = exp:match("^([+-]?)(.+)$")
+        edigits = strip_separators(edigits)
+        if not edigits then return default end
+        exp = esign .. edigits
+    end
+    local n = tonumber(exp and (mant .. "e" .. exp) or mant)
+    if n == nil or n ~= n or n == math.huge or n == -math.huge then return default end
+    if sign == "-" then n = -n end
+    return n
+end
+
 --- Generate a short random ID for unique element references.
 local function make_id()
     local chars = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -84,10 +257,11 @@ local function build_save_fn(ctx)
     return string.format(
         'async save(v) { '
         .. 'this.saving = true; '
-        .. 'try { await window.__metaEditorsSave(\'%s\', %d, \'%s\', v); this.val = v; this.saved = true; setTimeout(() => this.saved = false, 1500); } '
+        .. 'try { await window.__metaEditorsSave(%s, %d, %s, v); this.val = v; this.saved = true; setTimeout(() => this.saved = false, 1500); } '
         .. 'catch(e) { console.error(e); } '
         .. 'this.saving = false; }',
-        html_escape(ctx.entity_type), ctx.entity_id, html_escape(ctx.attrs.path)
+        -- JS string literals; the caller HTML-escapes the whole x-data once.
+        json_value(ctx.entity_type), ctx.entity_id, json_value(ctx.attrs.path)
     )
 end
 
@@ -149,9 +323,9 @@ local function render_slider(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local min = ctx.attrs.min or "0"
-    local max = ctx.attrs.max or "100"
-    local step = ctx.attrs.step or "1"
+    local min = num_attr(ctx.attrs.min, 0)
+    local max = num_attr(ctx.attrs.max, 100)
+    local step = num_attr(ctx.attrs.step, 1)
     local label = ctx.attrs.label
 
     local xdata = build_xdata(ctx, tonumber(val) or 0)
@@ -164,9 +338,9 @@ local function render_slider(ctx)
     parts[#parts + 1] = '<span x-text="val" class="font-mono font-bold w-8 text-right shrink-0"></span>'
     parts[#parts + 1] = string.format(
         '<input type="range" :min="%s" :max="%s" :step="%s" x-model.number="val" @change="save(val)" class="flex-1 min-w-0 accent-amber-700">',
-        html_escape(min), html_escape(max), html_escape(step)
+        json_value(min), json_value(max), json_value(step)
     )
-    parts[#parts + 1] = string.format('<span class="text-stone-400 text-xs">/ %s</span>', html_escape(max))
+    parts[#parts + 1] = string.format('<span class="text-stone-400 text-xs">/ %s</span>', json_value(max))
     parts[#parts + 1] = save_indicators()
     parts[#parts + 1] = '</div>'
     return table.concat(parts, "\n")
@@ -182,14 +356,14 @@ local function render_stepper(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local min = ctx.attrs.min or "0"
-    local max = ctx.attrs.max or "100"
-    local step = ctx.attrs.step or "1"
+    local min = num_attr(ctx.attrs.min, 0)
+    local max = num_attr(ctx.attrs.max, 100)
+    local step = num_attr(ctx.attrs.step, 1)
 
     local xdata = string.format(
         '{ val: %s, saving: false, saved: false, min: %s, max: %s, step: %s, %s }',
         json_value(tonumber(val) or 0),
-        html_escape(min), html_escape(max), html_escape(step),
+        json_value(min), json_value(max), json_value(step),
         build_save_fn(ctx)
     )
 
@@ -218,11 +392,11 @@ local function render_star_rating(ctx)
 
     local val = get_nested(ctx.value, ctx.attrs.path)
     if val == nil then val = 0 end
-    local max = ctx.attrs.max or "5"
+    local max = num_attr(ctx.attrs.max, 5)
 
     local xdata = string.format(
         '{ val: %s, saving: false, saved: false, hover: 0, max: %s, %s }',
-        json_value(tonumber(val) or 0), html_escape(max),
+        json_value(tonumber(val) or 0), json_value(max),
         build_save_fn(ctx)
     )
 
@@ -415,7 +589,7 @@ local function render_tags_input(ctx)
     parts[#parts + 1] = '</template>'
     parts[#parts + 1] = '</div>'
     parts[#parts + 1] = string.format(
-        '<input type="text" x-model="input" @keydown.enter.prevent="add()" :placeholder="\'%s\'" '
+        '<input type="text" x-model="input" @keydown.enter.prevent="add()" placeholder="%s" '
         .. 'class="px-2 py-1 border border-stone-300 rounded text-sm w-40 focus:outline-hidden focus:ring-1 focus:ring-amber-500">',
         html_escape(placeholder)
     )

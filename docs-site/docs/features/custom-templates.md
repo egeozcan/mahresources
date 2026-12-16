@@ -646,6 +646,46 @@ Categories, Resource Categories, and Note Types can define a `sectionConfig` JSO
 
 When a category has a `sectionConfig` set, its entities show or hide the corresponding built-in sections. Any section not mentioned in the config defaults to visible. An empty config (or no config) shows all sections.
 
+A value is valid when it is empty, the text `null`, or a single JSON object with no `__proto__` key at any depth. The text must be valid UTF-8; bytes that are not are refused with a "section config is not valid UTF-8" error before the JSON is read. A JSON API request body is the exception: Go's JSON decoding replaces invalid UTF-8 inside the request's `sectionConfig` string with U+FFFD before the validator sees it, so the request is accepted and the stored text is valid UTF-8 with the replacement character where the bad bytes were. Browser forms and the other non-JSON paths pass the bytes through unchanged and are refused. The key is refused wherever it appears in the text, including inside a member that a later duplicate member name overrides. Two more limits apply to the whole text: every number must parse to a finite 64-bit float (`1e400` and `-1e400` are refused, `1e308` is accepted; integers that round when parsed, such as `9007199254740993`, are accepted), and objects and arrays may nest at most 64 levels deep, counting the top-level object as level 1. Anything else (text that is not valid UTF-8, text that is not JSON, an array, a string, a number, more than one JSON value, an object containing `__proto__`, a number outside the float64 range, or nesting deeper than 64 levels) is refused. What the caller sees depends on the surface:
+
+- **JSON API:** the create or update request returns HTTP 400 with an error that names the section config, and nothing is saved.
+- **Browser forms, Category and Note Type:** the form redirects back to its create or edit page with every submitted field in the query string and the error in the `error` query parameter. The page restores only the **Name** and **Description** fields from that query string. Every other field, the Section Visibility layout included, is reloaded from the stored record (empty on the create page), so the rejected layout is not shown again and has to be re-entered.
+- **Browser form, Resource Category:** the form does not redirect. It renders the app's HTTP 400 error page with the error message, and the typed values are not carried back.
+- **Revision restore:** a restore that would write an invalid `SectionConfig` is refused and records nothing. A whole-revision restore and a restore of the `SectionConfig` slot are always checked, even when the revision's value is identical to the current invalid one. Only a single-slot restore of a different slot leaves `SectionConfig` as it is and skips the check.
+- **Group import:** an archive definition whose `section_config` is not a JSON object (an array, a string, a number) fails to decode, which fails the import. A decoded object that the validator refuses, such as one containing `__proto__`, is cleared with a warning and the rest of the definition is imported.
+
+At every server start, a migration removes `__proto__` members at any depth from the `SectionConfig` of each Category, Resource Category and Note Type, and from the `SectionConfig` inside each template revision snapshot, so older revisions stay restorable. It logs the carrier type, ID and name of each row it changes, rewrites only rows that held the key, leaves member order and number text as stored (insignificant whitespace in a changed value is dropped), does not touch `UpdatedAt`, and leaves a value that is not valid JSON alone. A second run changes nothing.
+
+An update that omits `sectionConfig`, or sends it as an empty string, keeps the stored value and does not validate it. A row saved before this validation existed can therefore keep an invalid value until someone sends a new one, and edits to its other fields still succeed.
+
+In a JSON request body, a bare JSON `null` and the string `"null"` are different inputs. A bare `null` leaves the field empty, so the stored value is kept. The string `"null"` is a value: it is valid, is stored as the text `null`, and shows every section, which resets the layout to the defaults.
+
+```json
+{"ID": 5, "Name": "Project", "SectionConfig": null}
+```
+
+Keeps the stored layout.
+
+```json
+{"ID": 5, "Name": "Project", "SectionConfig": "null"}
+```
+
+Resets the layout to the defaults.
+
+The Section Visibility form on the edit pages submits an empty `SectionConfig` until the layout is edited, so saving other fields leaves the stored layout alone. After any change to the layout, the form submits the full JSON.
+
+An edited layout that cannot be serialized, that holds data nested more than 64 levels deep, or that holds a number that is not finite (such as `1e400` in a legacy extension value), blocks the whole form: a message with `role="alert"` appears, the submit is cancelled, and edits to other fields cannot be saved either. **Discard layout changes** rebuilds the layout from the stored JSON, clears the edited state and removes the message. The form then submits an empty `SectionConfig` again, so the stored layout is kept and the other edits save. The button appears only while the layout is edited. To save the other fields, discard the layout edit. To store a layout that was refused for its depth or contents, submit a corrected replacement through the API or CLI; those routes enforce the same validation, so the replacement must be valid. A discarded layout also drops a `loaded:<n>:SectionConfig` entry from the revision provenance the next save reports under Applied. Entries for other fields stay.
+
+To replace a stored layout, send the full JSON as `SectionConfig`, or the string `"null"` to reset it to the defaults:
+
+```bash
+mr category edit --id 5 --section-config '{"tags": false}'
+mr resource-category edit --id 5 --section-config '{"tags": false}'
+mr note-type edit --id 5 --section-config '{"share": false}'
+```
+
+The same update is `POST /v1/category`, `POST /v1/resourceCategory` and `POST /v1/note/noteType/edit` with `ID` and `SectionConfig` in the body.
+
 The same controls apply to matching sections on list cards:
 
 | Card | Controls |

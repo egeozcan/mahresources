@@ -221,38 +221,3 @@ func TestClearThumbnails_RestoresAutoForImage(t *testing.T) {
 		t.Errorf("expected red after clear, got %v", c)
 	}
 }
-
-func TestLatestPreviewVersion_ChangesAfterMutation(t *testing.T) {
-	ctx := newThumbnailTestContext(t, "custom_thumb_version_test")
-
-	owner := &models.Group{Name: "owner"}
-	if err := ctx.db.Create(owner).Error; err != nil {
-		t.Fatalf("create owner: %v", err)
-	}
-	res, err := ctx.AddResource(newBytesFile(makeColorJPEG(t, 400, 300, color.RGBA{R: 255, A: 255})), "v.jpg",
-		makeCreator(owner.ID, "v"))
-	if err != nil {
-		t.Fatalf("AddResource: %v", err)
-	}
-
-	v0 := ctx.LatestPreviewVersion(context.Background(), res.ID)
-	if v0 != 0 {
-		t.Fatalf("expected version 0 before any preview; got %d", v0)
-	}
-
-	if _, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 200, 0, context.Background()); err != nil {
-		t.Fatalf("load thumb: %v", err)
-	}
-	v1 := ctx.LatestPreviewVersion(context.Background(), res.ID)
-	if v1 == v0 {
-		t.Fatalf("version did not change after auto thumb generation: %d", v1)
-	}
-
-	if err := ctx.SetCustomThumbnail(context.Background(), res.ID, bytes.NewReader(makeColorJPEG(t, 400, 300, color.RGBA{B: 255, A: 255}))); err != nil {
-		t.Fatalf("SetCustomThumbnail: %v", err)
-	}
-	v2 := ctx.LatestPreviewVersion(context.Background(), res.ID)
-	if v2 == v1 {
-		t.Fatalf("version did not change after custom thumb upload: %d", v2)
-	}
-}

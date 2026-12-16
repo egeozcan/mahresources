@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 
 	"github.com/disintegration/imaging"
 	"gorm.io/gorm"
 
+	"mahresources/constants"
 	"mahresources/models"
 )
 
@@ -152,24 +154,43 @@ func (ctx *MahresourcesContext) ClearThumbnails(
 	return nil
 }
 
-// LatestPreviewVersion returns a monotonically-increasing token that changes
-// whenever the resource's thumbnail set is mutated (set, cleared, or filled
-// on demand). Callers use this in cache headers (ETag) so clients invalidate
-// their cached thumbnails after a SetCustomThumbnail or ClearThumbnails.
+// RasterPreviewMatchesRequest reports whether the preview row previewId
+// belongs to the resource, is a raster image, and has the stored size the
+// request (width, height) asks for. It reads only id, content_type, width and
+// height: no data column, no generation lock, no generation. It backs the
+// cheap If-None-Match path of the preview endpoint.
 //
-// Implementation: max(id) over previews for the resource. New inserts
-// monotonically increase the value; deletions drop it back to 0, which is
-// also distinguishable from any prior populated state.
-func (ctx *MahresourcesContext) LatestPreviewVersion(
+// The size is compared on the axes the request names, after the same clamp the
+// loader applies. An axis left at 0 is derived from the source aspect ratio, so
+// it is not compared, and a request naming neither axis never matches. A row
+// stored at another size is a different rendition, so it does not match and
+// the caller takes the full path.
+func (ctx *MahresourcesContext) RasterPreviewMatchesRequest(
+	resourceId, previewId, width, height uint,
 	httpContext context.Context,
-	resourceID uint,
-) uint {
-	var maxID uint
-	row := ctx.db.WithContext(httpContext).
-		Model(&models.Preview{}).
-		Where("resource_id = ?", resourceID).
-		Select("COALESCE(MAX(id), 0)").
-		Row()
-	_ = row.Scan(&maxID)
-	return maxID
+) (bool, error) {
+	width = uint(math.Min(constants.MaxThumbWidth, float64(width)))
+	height = uint(math.Min(constants.MaxThumbHeight, float64(height)))
+	if width == 0 && height == 0 {
+		return false, nil
+	}
+	var rows []models.Preview
+	err := ctx.db.WithContext(httpContext).
+		Select("id", "content_type", "width", "height").
+		Where("id = ? AND resource_id = ?", previewId, resourceId).
+		Limit(1).
+		Find(&rows).Error
+	if err != nil {
+		return false, fmt.Errorf("error reading preview row: %w", err)
+	}
+	if len(rows) == 0 || !models.IsRasterImageContentType(rows[0].ContentType) {
+		return false, nil
+	}
+	if width > 0 && rows[0].Width != width {
+		return false, nil
+	}
+	if height > 0 && rows[0].Height != height {
+		return false, nil
+	}
+	return true, nil
 }

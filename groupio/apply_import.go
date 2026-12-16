@@ -1493,6 +1493,27 @@ func (s *applyState) applyResources() error {
 	return nil
 }
 
+// dropNonRasterPreviews removes every preview entry that is not a raster image
+// from rp, with a warning each, and canonicalises the type of the rest. It
+// never touches previewData: that map is archive-wide and entries of different
+// resources may share a preview_export_id, so freeing the bytes of a dropped
+// entry could silently starve an accepted reference processed later. The
+// dropped entry leaves rp.Previews, so its bytes are never persisted, and the
+// map is released when the import ends.
+func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.ResourcePayload) {
+	previews := rp.Previews[:0]
+	for _, pp := range rp.Previews {
+		if !models.IsRasterImageContentType(pp.ContentType) {
+			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
+			continue
+		}
+		// Store only the canonical allow-listed type, never the raw header.
+		pp.ContentType = models.BaseContentType(pp.ContentType)
+		previews = append(previews, pp)
+	}
+	rp.Previews = previews
+}
+
 // applyOneResource creates a single resource row plus its versions, wires
 // CurrentVersionID, and creates preview rows — all within the caller's tx.
 func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.ResourcePayload, batch *batchAccumulator) error {
@@ -1508,6 +1529,9 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 			rp.Versions[i].ContentType = ct
 		}
 	}
+	// A preview is served inline as its stored content type, so only a raster
+	// image may be imported (issue #152). The app itself only writes JPEG.
+	s.dropNonRasterPreviews(exportID, rp)
 	// (a0) GUID collision takes precedence over hash collision
 	if rp.GUID != "" {
 		var existing models.Resource
