@@ -2,6 +2,7 @@ package api_tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -493,6 +494,75 @@ func TestAutocompleterWithoutIdKeepsStaticAndBoundIdsInStep(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: no bound aria-describedby", name)
+		}
+	}
+}
+
+// The display pages put an entity's GUID into an onclick handler that copies it
+// to the clipboard. A GUID can arrive from an imported archive, so it is
+// untrusted. The browser decodes the attribute once before running it; the GUID
+// must still be a single JSON string literal argument at that point.
+func TestDisplayPageGUIDCopyHandlerKeepsGUIDInsideItsString(t *testing.T) {
+	tc := SetupTestEnv(t)
+	hostile := []string{
+		`x');alert(1);('`,
+		`</script><svg onload=alert(1)>"`,
+		`a\'b"c` + "`${1}`",
+	}
+	copyHandler := regexp.MustCompile(`^navigator\.clipboard\.writeText\(("(?:[^"\\]|\\.)*")\)$`)
+
+	onclicks := func(body string) []string {
+		var out []string
+		z := html.NewTokenizer(strings.NewReader(body))
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+				continue
+			}
+			for _, a := range z.Token().Attr {
+				if a.Key == "onclick" && strings.Contains(a.Val, "writeText") && strings.Contains(a.Val, "clipboard") {
+					out = append(out, a.Val)
+				}
+			}
+		}
+		return out
+	}
+
+	for i, guid := range hostile {
+		group := tc.CreateDummyGroup("guid-group")
+		note := tc.CreateDummyNote("guid-note")
+		res := tc.CreateDummyResource(t, "guid-resource")
+		for _, tbl := range []struct {
+			table string
+			id    uint
+		}{{"groups", group.ID}, {"notes", note.ID}, {"resources", res.ID}} {
+			if err := tc.DB.Table(tbl.table).Where("id = ?", tbl.id).Update("guid", guid).Error; err != nil {
+				t.Fatalf("set %s guid: %v", tbl.table, err)
+			}
+		}
+		pages := map[string]string{
+			"group":    fmt.Sprintf("/group?id=%d", group.ID),
+			"note":     fmt.Sprintf("/note?id=%d", note.ID),
+			"resource": fmt.Sprintf("/resource?id=%d", res.ID),
+		}
+		for name, path := range pages {
+			t.Run(fmt.Sprintf("%s/%d", name, i), func(t *testing.T) {
+				code, body := tc.getHTML(t, path)
+				if code != http.StatusOK {
+					t.Fatalf("status %d", code)
+				}
+				handlers := onclicks(body)
+				if len(handlers) != 1 {
+					t.Fatalf("want exactly one GUID copy handler, got %q", handlers)
+				}
+				m := copyHandler.FindStringSubmatch(handlers[0])
+				if m == nil {
+					t.Fatalf("the GUID is not a single string literal argument: %s", handlers[0])
+				}
+				var got string
+				if err := json.Unmarshal([]byte(m[1]), &got); err != nil || got != guid {
+					t.Errorf("literal decodes to %q (err %v), want the GUID %q", got, err, guid)
+				}
+			})
 		}
 	}
 }

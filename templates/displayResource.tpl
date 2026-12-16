@@ -640,7 +640,7 @@
 
     {% if resource.GUID %}
     <div class="sidebar-group">
-        <button type="button" class="text-xs text-stone-600 wrap-anywhere cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText('{{ resource.GUID }}')">
+        <button type="button" class="text-xs text-stone-600 wrap-anywhere cursor-pointer text-left bg-transparent border-0 p-0 w-full" title="Click to copy GUID" onclick="navigator.clipboard.writeText({{ resource.GUID|json }})">
             GUID: {{ resource.GUID }}
         </button>
     </div>
