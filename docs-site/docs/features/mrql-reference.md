@@ -76,7 +76,7 @@ Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `children`) mat
 Two derived fields behave differently from the rest:
 
 - `similarImages` is a derived relation over resources sharing an exact DHash. Query it as `similarImages IS [NOT] EMPTY`.
-- `shared` (notes) is a derived boolean backed by share-token presence. As a comparison it accepts only `= true` / `!= false` and their inverses; any other comparison operator, `IN` / `NOT IN`, or a non-boolean value, is an error. `shared IS EMPTY` and `shared IS NULL` mean not shared, and their `NOT` forms mean shared. As a `GROUP BY` key, an `ORDER BY` field or an aggregate argument it is `1` for a shared note and `0` otherwise; the share token itself is never compared or returned.
+- `shared` (notes) is a derived boolean backed by share-token presence. As a comparison it accepts only `= true` / `!= false` and their inverses; any other comparison operator, `IN` / `NOT IN`, or a non-boolean value, is an error. `shared IS EMPTY` and `shared IS NULL` mean not shared, and their `NOT` forms mean shared. As a `GROUP BY` key or an `ORDER BY` field it is `1` for a shared note and `0` otherwise. `COUNT(shared)` counts the shared notes only, and `COUNT(DISTINCT shared)` is `1` when at least one note is shared and `0` when none is, because the distinct tokens are never compared. `MIN` and `MAX` are rejected for `shared`. The share token itself is never compared or returned.
 
 ## Metadata Fields
 

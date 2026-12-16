@@ -346,7 +346,18 @@ func (tc *translateContext) countFieldSQL(f *FieldExpr) string {
 		}
 		return fmt.Sprintf("COUNT(CASE WHEN json_type(%s.meta, '%s') NOT IN ('null') THEN 1 END)", tc.tableName, sqliteMetaPath(segments))
 	}
+	if tc.isSharedField(name) {
+		return "COUNT(" + tc.sharedCountOperand() + ")"
+	}
 	return "COUNT(" + tc.resolveAggregateColumn(name, false) + ")"
+}
+
+// sharedCountOperand is the COUNT argument for the note-only `shared` field:
+// 1 for a shared note and NULL for an unshared one, so COUNT(shared) counts
+// shared notes exactly as COUNT(share_token) did, without reading the token.
+// Counting the 1/0 presence value itself would count every note.
+func (tc *translateContext) sharedCountOperand() string {
+	return "CASE WHEN " + tc.shareTokenPresence(true) + " THEN 1 END"
 }
 
 func sqliteMetaPath(segments []string) string { return "$." + strings.Join(segments, ".") }
@@ -358,6 +369,10 @@ func sqliteMetaPath(segments []string) string { return "$." + strings.Join(segme
 // The number operand has the numeric meta rule's magnitude guard.
 func (tc *translateContext) countDistinctSQL(f *FieldExpr) string {
 	name := f.Name()
+	if tc.isSharedField(name) {
+		// Presence only: 1 when any note in the group is shared, else 0.
+		return "COUNT(DISTINCT " + tc.sharedCountOperand() + ")"
+	}
 	if !strings.HasPrefix(name, "meta.") {
 		return "COUNT(DISTINCT " + tc.resolveAggregateColumn(name, false) + ")"
 	}

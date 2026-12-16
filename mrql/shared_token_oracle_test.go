@@ -94,23 +94,106 @@ func TestSharedNeverExposesShareToken(t *testing.T) {
 		}
 	}
 
-	// Aggregates and keys must not hand back the token itself.
+	// Forms the validator rejects (shared is a string-typed field, so MIN/MAX
+	// are not allowed on it) must keep failing.
 	for _, input := range []string{
 		`type = note MIN(shared)`,
 		`type = note MAX(shared)`,
 		`type = note GROUP BY name MIN(shared) MAX(shared)`,
-		`type = note GROUP BY shared COUNT()`,
-		`type = note GROUP BY shared`,
-		`type = note COUNT(DISTINCT shared)`,
 	} {
-		rows, err := runNoteMRQL(db, input)
-		if err != nil {
-			continue
+		if _, err := runNoteMRQL(db, input); err == nil {
+			t.Errorf("%s: want a validation error, got none", input)
 		}
+	}
+}
+
+// TestSharedAggregatesOnMixedFixture pins the supported aggregate and key forms
+// of `shared` on a fixture with exactly one shared note and several unshared
+// ones: each must succeed with the exact result, and none may return the token.
+func TestSharedAggregatesOnMixedFixture(t *testing.T) {
+	db := setupSharedTokenDB(t)
+	var total int64
+	if err := db.Raw("SELECT COUNT(*) FROM notes").Scan(&total).Error; err != nil {
+		t.Fatal(err)
+	}
+	if total < 2 {
+		t.Fatalf("fixture needs unshared notes, have %d notes", total)
+	}
+	var num func(v any) int64
+	num = func(v any) int64 {
+		switch n := v.(type) {
+		case *any:
+			return num(*n)
+		case int64:
+			return n
+		case int:
+			return int64(n)
+		case float64:
+			return int64(n)
+		}
+		t.Fatalf("not a number: %#v", v)
+		return 0
+	}
+	noToken := func(input string, rows []map[string]any) {
 		if s := fmt.Sprint(rows); strings.Contains(strings.ToLower(s), strings.ToLower(sharedTestToken)) {
 			t.Errorf("%s returned the share token: %s", input, s)
 		}
 	}
+
+	// COUNT(shared) counts shared notes only, as the raw token column did
+	// (COUNT skips NULL), not every row.
+	for _, input := range []string{`type = note COUNT(shared)`, `type = note COUNT(DISTINCT shared)`} {
+		rows, err := runNoteMRQL(db, input)
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if len(rows) != 1 || len(rows[0]) != 1 {
+			t.Fatalf("%s: want one single-value row, got %v", input, rows)
+		}
+		for _, v := range rows[0] {
+			if got := num(v); got != 1 {
+				t.Errorf("%s = %d, want 1 (one shared note of %d)", input, got, total)
+			}
+		}
+		noToken(input, rows)
+	}
+
+	// GROUP BY shared: key 1 holds the one shared note, key 0 the rest.
+	for _, input := range []string{`type = note GROUP BY shared COUNT()`, `type = note GROUP BY shared COUNT(shared)`} {
+		rows, err := runNoteMRQL(db, input)
+		if err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if len(rows) != 2 {
+			t.Fatalf("%s: want two groups, got %v", input, rows)
+		}
+		for _, r := range rows {
+			key := num(r["shared"])
+			var count int64
+			for k, v := range r {
+				if k != "shared" {
+					count = num(v)
+				}
+			}
+			want := map[int64]int64{1: 1, 0: total - 1}[key]
+			if strings.Contains(input, "COUNT(shared)") && key == 0 {
+				want = 0
+			}
+			if count != want {
+				t.Errorf("%s: group %v has count %d, want %d", input, r, count, want)
+			}
+		}
+		noToken(input, rows)
+	}
+
+	rows, err := runNoteMRQL(db, `type = note GROUP BY shared`)
+	if err != nil {
+		t.Fatalf("GROUP BY shared: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Errorf("GROUP BY shared: want two keys, got %v", rows)
+	}
+	noToken("GROUP BY shared", rows)
 }
 
 // TestSharedPresenceFormsStillWork pins the documented boolean forms of
