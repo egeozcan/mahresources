@@ -378,8 +378,8 @@ func convertResultItemsWithData(reqCtx context.Context, result *application_cont
 			item.CustomCSS = shortcodes.JoinCSS(g.Category.TemplateCSSParts()...)
 			item.CategoryID = g.Category.ID
 		}
-		// Parent and root come from the scoped render data, not the row's raw
-		// owner field, which holds a confined viewer's hidden parent.
+		// Parent and root come from the scoped render data, the one source of
+		// presentation ancestry, resolved against the viewer's scope.
 		if scope, ok := data.Scopes[g.ID]; ok {
 			item.ParentGroupID, item.RootGroupID = scope.ParentGroupID, scope.RootGroupID
 			applyResultPresentation(&item, scope)
