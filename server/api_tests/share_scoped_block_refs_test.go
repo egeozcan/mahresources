@@ -519,3 +519,98 @@ func TestScopedUserIsNotHandedTokenOfShareWithOutOfScopeAttachment(t *testing.T)
 		assert.Equal(t, adminToken, *got)
 	}
 }
+
+// #156 round 2: a published note-app grant is reach too. The share server runs a
+// query grant as the sharer (scope "everything", or confined to scopeGroupId) and
+// a collection grant reads and writes entries of its group, so an enabled grant
+// aimed outside a scoped writer's subtree lets the writer hold a link that serves
+// what its scope hides. Every disclosure path withholds the token then, the app
+// owner GET included (it returned shareUrl without the check). A grant aimed
+// inside the subtree, and one that is not enabled, are the controls.
+func TestScopedUserIsNotHandedTokenOfShareWithOutOfScopeAppGrant(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	headers := map[string]string{"Authorization": "Bearer " + raw, "Accept": "application/json"}
+
+	query := func(scope string) string {
+		return `{"mrql":"type = note","params":[],"fields":["id"],` + scope + `,"limit":10}`
+	}
+	collection := func(group uint) string {
+		return fmt.Sprintf(`{"groupId":%d,"titleField":"t","permissions":["create"],"listScope":"own","editScope":"own","fields":[{"name":"t","type":"text"}],"maxEntries":5}`, group)
+	}
+	cases := []struct {
+		name, kind, config, state string
+		withheld                  bool
+	}{
+		{"query outside group", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantEnabled, true},
+		{"query everything", "query", query(`"scope":"everything"`), models.NoteAppGrantEnabled, true},
+		{"collection outside group", "collection", collection(f.outside.ID), models.NoteAppGrantEnabled, true},
+		{"unreadable grant config", "query", `{"mrql":`, models.NoteAppGrantEnabled, true},
+		{"query inside group", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.root.ID)), models.NoteAppGrantEnabled, false},
+		{"collection inside group", "collection", collection(f.root.ID), models.NoteAppGrantEnabled, false},
+		{"outside grant still pending", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantPending, false},
+		{"outside grant disabled", "query", query(fmt.Sprintf(`"scopeGroupId":%d`, f.outside.ID)), models.NoteAppGrantDisabled, false},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			note := &models.Note{Name: fmt.Sprintf("admin-shared-app-%d", i), OwnerId: &f.root.ID}
+			require.NoError(t, f.tc.DB.Create(note).Error)
+			block := &models.NoteBlock{NoteID: note.ID, Type: "app", Position: "a", Content: []byte(`{"title":"A","html":"<p>x</p>"}`), State: []byte("{}")}
+			require.NoError(t, f.tc.DB.Create(block).Error)
+			require.NoError(t, f.tc.DB.Create(&models.NoteAppGrant{BlockID: block.ID, Name: "g", Kind: tc.kind, Label: "g", Config: []byte(tc.config), State: tc.state, Version: 1}).Error)
+			token, err := f.admin().ShareNote(note.ID)
+			require.NoError(t, err)
+
+			get := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note?id=%d", note.ID), headers, nil, nil)
+			require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+			// The owner GET cannot read a grant whose config is garbage (503, no
+			// link in the answer); every other case answers.
+			unreadable := tc.name == "unreadable grant config"
+			app := doReq(f.tc, http.MethodGet, fmt.Sprintf("/v1/note/app?blockId=%d", block.ID), headers, nil, nil)
+			if unreadable {
+				require.Equal(t, http.StatusServiceUnavailable, app.Code, app.Body.String())
+			} else {
+				require.Equal(t, http.StatusOK, app.Code, app.Body.String())
+			}
+			post := doReq(f.tc, http.MethodPost, fmt.Sprintf("/v1/note/share?noteId=%d", note.ID), headers, nil, nil)
+			page := doReq(f.tc, http.MethodGet, fmt.Sprintf("/note?id=%d", note.ID), map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
+			require.Equal(t, http.StatusOK, page.Code)
+			_, shareErr := f.scoped().ShareNote(note.ID)
+
+			if tc.withheld {
+				assert.NotContains(t, get.Body.String(), token, "GET /v1/note")
+				assert.NotContains(t, app.Body.String(), token, "GET /v1/note/app")
+				assert.NotContains(t, post.Body.String(), token, "POST /v1/note/share")
+				assert.Equal(t, http.StatusForbidden, post.Code, post.Body.String())
+				assert.NotContains(t, page.Body.String(), token, "the note page")
+				assert.True(t, errors.Is(shareErr, application_context.ErrBlockReferenceOutOfScope), "ShareNote: %v", shareErr)
+			} else {
+				assert.Contains(t, get.Body.String(), token, "GET /v1/note")
+				assert.Contains(t, app.Body.String(), token, "GET /v1/note/app")
+				assert.Equal(t, http.StatusOK, post.Code, post.Body.String())
+				assert.NoError(t, shareErr)
+			}
+			// The admin always keeps its link.
+			if unreadable {
+				return
+			}
+			adminApp := f.admin()
+			view, e := adminApp.GetNoteApp(block.ID, false)
+			require.Nil(t, e)
+			assert.Equal(t, "/s/"+token, view.ShareURL, "the unscoped sharer lost its link")
+		})
+	}
+}
+
+// #156 round 2: the /admin/shares dashboard lists every token unscoped, so it is
+// closed to group-limited accounts (only users can be group-limited, the page
+// needs an editor).
+func TestScopedUserCannotOpenSharesDashboard(t *testing.T) {
+	f := newScopedRefEnv(t, true)
+	raw, _, err := f.tc.AppCtx.CreateApiToken(f.scopedUser.ID, "t", nil)
+	require.NoError(t, err)
+	page := doReq(f.tc, http.MethodGet, "/admin/shares", map[string]string{"Authorization": "Bearer " + raw}, nil, nil)
+	assert.Equal(t, http.StatusForbidden, page.Code, page.Body.String())
+	assert.False(t, models.RoleEditor.AllowsScopeGroup(), "an editor can be group-limited, so the dashboard needs the disclosure check")
+}

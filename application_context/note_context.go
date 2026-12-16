@@ -481,6 +481,57 @@ func (ctx *MahresourcesContext) noteReferencesInScope(noteId uint) error {
 			return fmt.Errorf("%w: attached resource %d", ErrBlockReferenceOutOfScope, id)
 		}
 	}
+	return ctx.noteAppGrantsInScope(noteId)
+}
+
+// noteAppGrantsInScope refuses a group-limited principal a note whose app blocks
+// carry an enabled grant that reaches past the principal's subtree. The share
+// server runs a published app's grants as the sharer (appPrincipalFor), so a
+// grant aimed outside the caller's subtree serves outside data through a link the
+// caller would hold, whoever approved it (#156).
+//
+// A grant reaches: a query grant's scopeGroupId subtree (a derived guest confined
+// to it) or, for scope "everything", the sharer's whole reach, which no subtree
+// bounds; a collection grant its group's entries. Only the enabled ones can run,
+// a pending or disabled grant needs a human's approval first and that approver
+// becomes the sharer. The check fails closed: a grant whose config cannot be read
+// is refused, and so is one whose group the caller cannot see (the same answer
+// for a group that does not exist).
+func (ctx *MahresourcesContext) noteAppGrantsInScope(noteId uint) error {
+	var blockIDs []uint
+	if err := ctx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteId, "app").Pluck("id", &blockIDs).Error; err != nil {
+		return err
+	}
+	if len(blockIDs) == 0 {
+		return nil
+	}
+	var rows []models.NoteAppGrant
+	if err := ctx.unscopedDB().Where("block_id IN ? AND state = ?", blockIDs, models.NoteAppGrantEnabled).Find(&rows).Error; err != nil {
+		return err
+	}
+	env := ctx.NoteAppGrantEnv()
+	for _, row := range rows {
+		g, err := AppGrantFromStored(row.Name, row.Kind, row.Label, json.RawMessage(row.Config))
+		if err != nil {
+			return fmt.Errorf("%w: unreadable app grant %q", ErrBlockReferenceOutOfScope, row.Name)
+		}
+		var group uint
+		switch {
+		case g.Collection != nil:
+			group = g.Collection.GroupID
+		case g.Query != nil && g.Query.Scope == AppScopeEverything:
+			return fmt.Errorf("%w: app grant %q reads the whole system", ErrBlockReferenceOutOfScope, row.Name)
+		case g.Query != nil:
+			group = g.Query.ScopeGroupID
+		}
+		visible, err := env.CanSeeGroup(group)
+		if err != nil {
+			return err
+		}
+		if group == 0 || !visible {
+			return fmt.Errorf("%w: app grant %q group %d", ErrBlockReferenceOutOfScope, row.Name, group)
+		}
+	}
 	return nil
 }
 
