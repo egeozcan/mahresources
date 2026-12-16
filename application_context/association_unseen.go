@@ -42,7 +42,7 @@ const bindBudget = 32000
 func scopedChunk(tx *gorm.DB) int {
 	n := linkChunk
 	if sf := scopeFromContext(tx.Statement.Context); sf != nil {
-		n = min(n, bindBudget-len(sf.allowed))
+		n = min(n, bindBudget-scopeAllowListBinds(tx, sf))
 	}
 	return max(n, 1)
 }

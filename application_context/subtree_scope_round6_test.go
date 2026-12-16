@@ -238,6 +238,9 @@ func TestUpdateGroupUnchangedOwnerStillReturnsOwner(t *testing.T) {
 		}
 	})
 	t.Run("scoped, on the scope root", func(t *testing.T) {
+		// The scope root's parent is outside the subtree, so the response
+		// carries no owner, as every read of the root does (#158); the stored
+		// parent is kept.
 		f := newOwnerClearFixture(t, createTestContextWithPlugins(t, t.TempDir()))
 		ed := query_models.GroupEditor{}
 		ed.ID = f.r
@@ -247,8 +250,9 @@ func TestUpdateGroupUnchangedOwnerStillReturnsOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Owner == nil || got.Owner.ID != f.p {
-			t.Fatalf("Owner = %+v, want id %d", got.Owner, f.p)
+		if got.Owner != nil || got.OwnerId != nil {
+			t.Fatalf("Owner = %+v, OwnerId = %v; want neither for the scope root", got.Owner, got.OwnerId)
 		}
+		f.wantOwner(t, &models.Group{}, f.r, f.p)
 	})
 }

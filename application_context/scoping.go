@@ -712,6 +712,21 @@ func (e scopeSetExpr) Build(b clause.Builder) {
 	clause.Expr{SQL: sql, Vars: []any{arg}}.Build(b)
 }
 
+// scopeAllowListBinds is the most parameters the scope callback's condition
+// binds for sf in one statement on db's engine: the set's length while it fits
+// the inline budget, and one JSON parameter past it (scopeSetExpr may also
+// choose JSON within the budget, which binds fewer). Bind budgets that make
+// room for the allow-list subtract this, not the set's length.
+func scopeAllowListBinds(db *gorm.DB, sf *scopeFilter) int {
+	if sf == nil {
+		return 0
+	}
+	if len(sf.allowed) <= maxInlinedScopeIDs(db, 1) {
+		return len(sf.allowed)
+	}
+	return 1
+}
+
 // scopeBindCeiling is the most parameters one statement may bind on db's engine.
 func scopeBindCeiling(db *gorm.DB) int {
 	if db.Dialector.Name() == "postgres" {

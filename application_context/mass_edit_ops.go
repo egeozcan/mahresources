@@ -226,8 +226,7 @@ func replaceRelationRows(txCtx *MahresourcesContext, cfg relationOpConfig, uniqu
 		// The allow-list is the transaction's: re-derived from the tree after
 		// the tree lock and narrowed to the request-bound snapshot
 		// (narrowToBoundAllowList), the very values the scope callback appends
-		// to every other statement of this transaction. Being no longer than
-		// the snapshot, it fits the budget the parse computed from it.
+		// to every other statement of this transaction.
 		//
 		// The visibility branch is per model: a group's scope column is its id,
 		// a note or resource is visible through its OWNER's subtree, and a deny
@@ -237,22 +236,27 @@ func replaceRelationRows(txCtx *MahresourcesContext, cfg relationOpConfig, uniqu
 		if sf != nil {
 			allowed = sf.allowed
 		}
+		// The set is bound once, inline while it and the chunk and new far ids
+		// fit the engine's ceiling and as one JSON parameter past it (#112).
 		var visibleCond string
 		args := []any{chunk}
+		otherBinds := len(chunk) + len(uniqueFarIds)
 		switch {
 		case len(allowed) == 0:
 			visibleCond = "1 = 0"
 		case cfg.farKey == "group":
-			visibleCond = fmt.Sprintf("%s.%s IN ?", cfg.joinTable, cfg.farColumn)
-			args = append(args, allowed)
+			cond, arg := idSetConditionCounted(txCtx.db, fmt.Sprintf("%s.%s", cfg.joinTable, cfg.farColumn), allowed, 1, otherBinds)
+			visibleCond = cond
+			args = append(args, arg)
 		default:
 			// Notes and resources: visible when the far row itself is owned by
 			// a group inside the caller's subtree.
+			cond, arg := idSetConditionCounted(txCtx.db, "ft.owner_id", allowed, 1, otherBinds)
 			visibleCond = fmt.Sprintf(
-				"EXISTS (SELECT 1 FROM %s ft WHERE ft.id = %s.%s AND ft.owner_id IN ?)",
-				cfg.farTable, cfg.joinTable, cfg.farColumn,
+				"EXISTS (SELECT 1 FROM %s ft WHERE ft.id = %s.%s AND %s)",
+				cfg.farTable, cfg.joinTable, cfg.farColumn, cond,
 			)
-			args = append(args, allowed)
+			args = append(args, arg)
 		}
 		// Dangling: no row at all in the far table for this edge's far id —
 		// deliberately WITHOUT the owner condition, so an edge whose far row is
