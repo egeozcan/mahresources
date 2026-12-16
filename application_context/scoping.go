@@ -14,6 +14,7 @@ import (
 	"mahresources/models/database_scopes"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Group-subtree data scoping.
@@ -670,20 +671,65 @@ func scopeReadCallback(db *gorm.DB) {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col), 1)
-	db.Where(cond, arg)
+	db.Where(scopeSetExpr{col: fmt.Sprintf("%s.%s", db.Statement.Quote(table), col), sf: sf})
+}
+
+// scopeTrailingBinds is the room a scope condition leaves for parameters bound
+// after it in the same statement: later WHERE terms, ORDER BY and LIMIT/OFFSET.
+const scopeTrailingBinds = 1000
+
+// scopeSetExpr is the scope callback's condition. It chooses inline or JSON
+// when the statement is built, not when the callback runs, because only then
+// is the statement's parameter count known: GORM builds a scoped subquery into
+// the parent statement's parameter list, so each scope condition, the
+// subqueries' and the outer one's, sees every parameter bound before it. It
+// inlines within the inline budget only while that count, the set and
+// scopeTrailingBinds fit the engine's ceiling, so a statement with any number
+// of scoped subqueries stays under it: the first uses inline the set, later
+// ones bind it as one JSON parameter.
+type scopeSetExpr struct {
+	col string
+	sf  *scopeFilter
+}
+
+func (e scopeSetExpr) Build(b clause.Builder) {
+	bound := 0
+	var db *gorm.DB
+	if stmt, ok := b.(*gorm.Statement); ok {
+		bound = len(stmt.Vars)
+		db = stmt.DB
+	}
+	var sql string
+	var arg any
+	if db != nil && len(e.sf.allowed) <= maxInlinedScopeIDs(db, 1) &&
+		bound+len(e.sf.allowed)+scopeTrailingBinds <= scopeBindCeiling(db) {
+		sql, arg = e.col+" IN ?", e.sf.allowed
+	} else if db != nil {
+		sql, arg = e.col+" IN ("+scopeIDsSubquery(db)+")", e.sf.relationScopeJSON()
+	} else {
+		sql, arg = e.col+" IN ?", e.sf.allowed
+	}
+	clause.Expr{SQL: sql, Vars: []any{arg}}.Build(b)
+}
+
+// scopeBindCeiling is the most parameters one statement may bind on db's engine.
+func scopeBindCeiling(db *gorm.DB) int {
+	if db.Dialector.Name() == "postgres" {
+		return 65535
+	}
+	return 32766
 }
 
 // Inline id budgets: how many ids one statement may bind as one parameter each,
 // across every use of the set in that statement. They are a quarter of SQLite's
-// 32766 and Postgres's 65535 parameter ceilings: the scope callback also runs
-// on each scoped subquery GORM builds into a statement and cannot count them,
-// so a set at the budget still fits a statement that binds it up to four times
-// beside its other parameters. Up to the budget the set stays inline, so the engines keep the
-// plans they choose for an id list they can count (a JSON list hides its size
-// from SQLite's planner, which then drives a broad page through the owner index
-// and sorts every visible row). Past it the set is bound as a single JSON array
-// parameter, so a subtree of any size costs one bind instead of failing (#112).
+// 32766 and Postgres's 65535 parameter ceilings, so a raw statement that binds
+// the set a few times (uses) still fits; the scope callback's own condition
+// also checks the statement's running parameter count (scopeSetExpr). Up to the
+// budget the set stays inline, so the engines keep the plans they choose for an
+// id list they can count (a JSON list hides its size from SQLite's planner,
+// which then drives a broad page through the owner index and sorts every
+// visible row). Past it the set is bound as a single JSON array parameter, so a
+// subtree of any size costs one bind instead of failing (#112).
 const (
 	sqliteInlineIDBudget   = 8000
 	postgresInlineIDBudget = 16000
@@ -725,11 +771,7 @@ func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses, otherBinds
 	if uses < 1 {
 		uses = 1
 	}
-	ceiling := 32766
-	if db.Dialector.Name() == "postgres" {
-		ceiling = 65535
-	}
-	if len(ids)*uses+otherBinds <= ceiling {
+	if len(ids)*uses+otherBinds <= scopeBindCeiling(db) {
 		return col + " IN ?", ids
 	}
 	encoded, _ := json.Marshal(ids) // []uint always encodes

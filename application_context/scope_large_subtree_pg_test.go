@@ -14,3 +14,7 @@ func TestScopeReadsPastTheBindCeiling_Postgres(t *testing.T) {
 func TestGlobalSearchTreatsGrammarAsText_Postgres(t *testing.T) {
 	runGlobalSearchTreatsGrammarAsText(t, newMassEditPGContext(t))
 }
+
+func TestScopedSubqueriesStayUnderTheCeiling_Postgres(t *testing.T) {
+	runScopedSubqueriesStayUnderTheCeiling(t, newMassEditPGContext(t), postgresInlineIDBudget, postgresMaxParameters)
+}
