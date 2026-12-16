@@ -643,3 +643,16 @@ func TestTheOwnerBindingBindsTheAccountItAccepted(t *testing.T) {
 		t.Fatalf("binding answered no error with principal %+v, want the owner's scoped account (scope %d)", p, mine)
 	}
 }
+
+// TestTheOwnerBindingEndsWithTheJobsContext pins that the owner binding reads
+// under the job's context: a cancelled run returns a cancellation error instead
+// of waiting out a stalled account read.
+func TestTheOwnerBindingEndsWithTheJobsContext(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	reviewer, _, _ := scopedReviewerForTest(t, ctx, "cancelled-binding")
+	jobCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ctx.boundToReductionOwner(jobCtx, &reviewer.ID, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("binding under a cancelled job context = %v, want context.Canceled", err)
+	}
+}

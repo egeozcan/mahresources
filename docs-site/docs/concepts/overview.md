@@ -102,7 +102,7 @@ Mahresources searches across all entity types:
 Search syntax:
 - `term` -- terms with 3+ characters default to prefix mode (matches words starting with "term")
 - `term*` -- explicit prefix matching
-- `~term` -- fuzzy matching (trigram-based in PostgreSQL, LIKE fallback in SQLite)
+- `~term` -- fuzzy matching (trigram-based in PostgreSQL, LIKE fallback in SQLite, where a term longer than 64 characters is matched as a plain substring)
 - `=term` or `"term"` -- exact matching
 
 ### Response Formats

@@ -206,7 +206,7 @@ Full-text search indexes all searchable entity types: Resource names, descriptio
 |--------|------|----------|
 | `word` | Prefix (default for terms with 3+ characters) | Matches words starting with the term |
 | `word*` | Explicit prefix | Matches words starting with the term |
-| `~word` | Fuzzy | Trigram matching in PostgreSQL, LIKE fallback in SQLite |
+| `~word` | Fuzzy | Trigram matching in PostgreSQL, LIKE fallback in SQLite. In SQLite a term longer than 64 characters is matched as a plain substring, with no fuzziness |
 | `~2word` | Fuzzy with an explicit edit distance | The digit sets the distance, clamped to the range 1 to 3. A bare `~word` uses 1 |
 | `=word` or `"word"` | Exact | Matches the exact term only |
 

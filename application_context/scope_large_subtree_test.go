@@ -147,8 +147,32 @@ func runScopeReadsPastTheBindCeiling(t *testing.T, ctx *MahresourcesContext, chi
 	if len(resources) != 1 || resources[0].ID != f.inResource.ID {
 		t.Fatalf("GetResources = %v, want only the inside resource", resources)
 	}
+	// A closer outside neighbour must be filtered before the LIMIT, or it
+	// takes the only slot and the farther visible neighbour never shows.
+	nearOutside := models.Resource{Name: "large-scope-near-outside", OwnerId: &f.outside.ID, Hash: "large-scope-near-outside"}
+	farInside := models.Resource{Name: "large-scope-far-inside", OwnerId: &f.inChild.ID, Hash: "large-scope-far-inside"}
+	for _, r := range []*models.Resource{&nearOutside, &farInside} {
+		if err := ctx.db.Create(r).Error; err != nil {
+			t.Fatalf("create resource %s: %v", r.Name, err)
+		}
+	}
+	for _, pair := range []struct {
+		other uint
+		dist  uint8
+	}{{nearOutside.ID, 1}, {farInside.ID, 3}} {
+		if err := ctx.db.Create(&models.ResourceSimilarity{ResourceID1: f.inResource.ID, ResourceID2: pair.other, HammingDistance: pair.dist}).Error; err != nil {
+			t.Fatalf("store a similarity pair: %v", err)
+		}
+	}
 	if _, err := s.GetSimilarResources(f.inResource.ID); err != nil {
 		t.Fatalf("GetSimilarResources: %v", err)
+	}
+	similar, err := s.getSimilarResourcesLimited(f.inResource.ID, 1)
+	if err != nil {
+		t.Fatalf("bounded similar lookup: %v", err)
+	}
+	if len(similar) != 1 || similar[0].ID != farInside.ID {
+		t.Fatalf("bounded similar lookup = %v, want the visible neighbour %d only", similar, farInside.ID)
 	}
 
 	relations, err := s.GetRelations(0, 50, &query_models.GroupRelationshipQuery{})

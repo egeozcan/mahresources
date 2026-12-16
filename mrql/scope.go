@@ -56,7 +56,7 @@ func resolveScope(q *Query, db *gorm.DB, allowedRoot uint) (uint, error) {
 		return id, nil
 
 	case *StringLiteral:
-		return resolveScopeByName(v, groups)
+		return resolveScopeByName(v, groups, allowedRoot)
 
 	default:
 		return 0, fmt.Errorf("unexpected scope value type: %T", q.Scope.Value)
@@ -104,7 +104,10 @@ func ScopeContains(db *gorm.DB, allowedRoot, candidate uint) (bool, error) {
 	return count > 0, err
 }
 
-func resolveScopeByName(v *StringLiteral, groups *gorm.DB) (uint, error) {
+// resolveScopeByName resolves a named scope. allowedRoot, when non-zero, is the
+// confined caller's scope root: its parent lies outside the subtree, so the
+// ambiguity diagnostic leaves that one parent out (#158).
+func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint) (uint, error) {
 	type scopeMatch struct {
 		ID         uint
 		Name       string
@@ -139,7 +142,7 @@ func resolveScopeByName(v *StringLiteral, groups *gorm.DB) (uint, error) {
 		if m.CategoryID != nil {
 			line += fmt.Sprintf(", categoryId=%d", *m.CategoryID)
 		}
-		if m.OwnerID != nil {
+		if m.OwnerID != nil && (allowedRoot == 0 || m.ID != allowedRoot) {
 			line += fmt.Sprintf(", parentId=%d", *m.OwnerID)
 		}
 		lines = append(lines, line)

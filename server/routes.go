@@ -909,16 +909,23 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	tagReader, tagWriter := appContext.TagCRUD()
 	tagFactory := api_handlers.NewCRUDHandlerFactory("tag", "tags", tagReader, tagWriter)
 	// Tags are global labels, but the most_used_<entity> ordering counts rows, so
-	// both reads run on the request's principal-bound context and a group-limited
-	// caller's order counts only what it can see. The list reader is rebuilt per
-	// request because it captures the visibility when built.
+	// both reads run on a principal-bound context and a group-limited caller's
+	// order counts only what it can see. They confine through the scope root
+	// alone (listVisibility) and load no scoped rows, so they skip the subtree
+	// allow-list WithPrincipal would materialise on every keystroke. The list
+	// reader is rebuilt per request because it captures the visibility when built.
+	tagsCtx := func(r *http.Request) *application_context.MahresourcesContext {
+		return appContext.WithListVisibilityPrincipal(r.Context(), auth.PrincipalFromContext(r.Context()))
+	}
 	router.Methods(http.MethodGet).Path("/v1/tags").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scopedReader, scopedWriter := scopedCtx(appContext, r).TagCRUD()
+		scopedReader, scopedWriter := tagsCtx(r).TagCRUD()
 		api_handlers.NewCRUDHandlerFactory("tag", "tags", scopedReader, scopedWriter).ListHandler()(w, r)
 	})
 	// Lean typeahead path: same TagQuery scope as /v1/tags but skips the pagination
 	// COUNT (a second full-table scan per keystroke).
-	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(scopedAPI(appContext, api_handlers.GetTagsHandler))
+	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api_handlers.GetTagsHandler(tagsCtx(r))(w, r)
+	})
 	router.Methods(http.MethodPost).Path("/v1/tag").HandlerFunc(api_handlers.CreateTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(api_handlers.GetRemoveTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Tag](basicTagWriter, "tag"))

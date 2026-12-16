@@ -207,6 +207,17 @@ func (ctx *MahresourcesContext) WithMRQLPrincipal(parent context.Context, p *aut
 	return &cp
 }
 
+// WithListVisibilityPrincipal binds the principal, its actor identity and
+// parent's cancellation like WithMRQLPrincipal, without materialising the
+// subtree allow-list. It is for readers that query no scoped table through the
+// ORM and confine their counts through listVisibility, which needs only the
+// scope root: the tag list and tag suggestions. A reader that loads groups,
+// resources or notes through the ORM must use WithPrincipal instead, or those
+// rows go unfiltered.
+func (ctx *MahresourcesContext) WithListVisibilityPrincipal(parent context.Context, p *auth.Principal) *MahresourcesContext {
+	return ctx.WithMRQLPrincipal(parent, p)
+}
+
 // applyPrincipalScope mutates dst.db so that ORM operations carry the request
 // actor (for CreatedByUserId stamping) and, when p is a group-limited principal,
 // are also confined to p's subtree. base is the unscoped source context used to
