@@ -1,8 +1,11 @@
 package application_context
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"mahresources/models"
 
 	"gorm.io/gorm"
 )
@@ -70,5 +73,43 @@ func TestScopeSetInlinesWithinThePostgresBudget(t *testing.T) {
 		if isList != c.inline || strings.Contains(cond, "jsonb_array_elements_text") == c.inline {
 			t.Errorf("%d ids used %d times: %q (inline %v), want inline %v", c.n, c.uses, cond, isList, c.inline)
 		}
+	}
+}
+
+// A counted statement (every use of the set known, few other binds) inlines up
+// to the whole parameter ceiling, as the base commit did, so the dashboard
+// keeps its date-index plan for every subtree it could serve before (#112).
+func TestCountedScopeSetInlinesUpToTheCeiling(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, "")
+	limit := (32766 - countedStatementIDMargin) / 6
+	if _, arg := idSetConditionCounted(ctx.db, "owner_id", idRange(limit), 6); func() bool { _, ok := arg.([]uint); return !ok }() {
+		t.Fatalf("%d ids used 6 times should stay inline on SQLite", limit)
+	}
+	if cond, _ := idSetConditionCounted(ctx.db, "owner_id", idRange(limit+1), 6); !strings.Contains(cond, "json_each") {
+		t.Fatalf("%d ids used 6 times should bind one JSON parameter: %q", limit+1, cond)
+	}
+}
+
+// A subtree past the materialisation ceiling is an error, not a truncated
+// allow-list that answers reads with part of what the principal may see.
+func TestSubtreePastTheCeilingIsAnError(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, "")
+	root := models.Group{Name: "ceiling-root"}
+	if err := ctx.db.Create(&root).Error; err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := ctx.db.Create(&models.Group{Name: "ceiling-child", OwnerId: &root.ID}).Error; err != nil {
+			t.Fatalf("create child: %v", err)
+		}
+	}
+	defer func(old int) { maxSubtreeGroupIDs = old }(maxSubtreeGroupIDs)
+	maxSubtreeGroupIDs = 3
+	if ids, err := ctx.collectSubtreeGroupIDs(root.ID); !errors.Is(err, errSubtreeTooLarge) {
+		t.Fatalf("collectSubtreeGroupIDs = %d ids, %v; want errSubtreeTooLarge", len(ids), err)
+	}
+	maxSubtreeGroupIDs = 4
+	if ids, err := ctx.collectSubtreeGroupIDs(root.ID); err != nil || len(ids) != 4 {
+		t.Fatalf("collectSubtreeGroupIDs at the ceiling = %d ids, %v; want all 4", len(ids), err)
 	}
 }

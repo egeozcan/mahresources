@@ -680,6 +680,32 @@ func idSetCondition(db *gorm.DB, col string, ids []uint, uses int) (string, any)
 	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
 }
 
+// countedStatementIDMargin is the parameters a counted statement keeps free of
+// the set for its own few other binds (limits, a target id).
+const countedStatementIDMargin = 100
+
+// idSetConditionCounted is idSetCondition for a statement whose every use of
+// the set the caller counts in uses and that binds few other parameters and
+// no scoped subquery: a raw statement, or one on a table the scope callback
+// does not confine. It inlines up to the engine's whole parameter ceiling
+// (less countedStatementIDMargin), as the base commit did for every subtree it
+// could serve, so those keep their plans; past the ceiling it binds one JSON
+// parameter where the base commit failed.
+func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses int) (string, any) {
+	if uses < 1 {
+		uses = 1
+	}
+	ceiling := 32766
+	if db.Dialector.Name() == "postgres" {
+		ceiling = 65535
+	}
+	if len(ids)*uses <= ceiling-countedStatementIDMargin {
+		return col + " IN ?", ids
+	}
+	encoded, _ := json.Marshal(ids) // []uint always encodes
+	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
+}
+
 // condition is idSetCondition over the allow-list snapshot, reusing its JSON
 // encoding across the statements of one request. uses is as for idSetCondition.
 func (sf *scopeFilter) condition(db *gorm.DB, col string, uses int) (string, any) {

@@ -4,9 +4,8 @@
 //
 // Migration status:
 //   - Tag, Category, Query, NoteType: Full CRUD (read + write) via factories
-//   - Note, Group: Read-only via factories; writes remain in dedicated context files
-//     due to complex association management and transaction handling
-//   - Resource: Not migrated; file upload handling is too specialized
+//   - Note, Group, Resource: not migrated; their reads and writes live in the
+//     dedicated context files (association management, transactions, uploads)
 //
 // The old methods (GetTags, CreateTag, etc.) are preserved for backward compatibility
 // with template context providers and other code that depends on them.

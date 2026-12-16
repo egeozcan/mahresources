@@ -824,22 +824,26 @@ func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelat
 // groups via the raw from_group_id/to_group_id columns (the preloaded group
 // objects are nil-filtered, but the integer FKs are not). Returns deny=true
 // (fail-closed) when the subtree could not be resolved. No-op for unscoped/admin.
+// relationSeekPairsIDs is the largest scope whose relation predicate keeps the
+// two-column unique_rel seek on SQLite: at most its square (1024) probes.
+const relationSeekPairsIDs = 32
+
 func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool) {
 	ids, isScoped, mustDeny := ctx.subtreeScopeIDs()
 	if mustDeny {
 		return db, true
 	}
 	if isScoped {
-		from, fromArg := idSetCondition(db, "from_group_id", ids, 2)
+		from, fromArg := idSetConditionCounted(db, "from_group_id", ids, 2)
 		// On SQLite two IN lists over unique_rel's leading columns make it probe
 		// every (from, to) pair, the square of the subtree. The unary + keeps
 		// to_group_id a membership check on the rows the from list finds. A
-		// one-group scope has no pairs to multiply and keeps the two-column seek.
+		// small scope has few pairs to multiply and keeps the two-column seek.
 		toCol := "to_group_id"
-		if db.Dialector.Name() != "postgres" && len(ids) > 1 {
+		if db.Dialector.Name() != "postgres" && len(ids) > relationSeekPairsIDs {
 			toCol = "+" + toCol
 		}
-		to, toArg := idSetCondition(db, toCol, ids, 2)
+		to, toArg := idSetConditionCounted(db, toCol, ids, 2)
 		return db.Where(from+" AND "+to, fromArg, toArg), false
 	}
 	return db, false
