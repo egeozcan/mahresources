@@ -77,8 +77,25 @@ jobs:
         with:
           cache: test-postgres
 
+      # Anonymous Docker Hub pulls are rate limited per runner IP, and every
+      # Postgres test package used to pull postgres:16-alpine on its own: the
+      # jobs failed with 429 / "authentication required" before running a test.
+      # Pull the same official image once from the public ECR mirror and tag it
+      # with the name the tests use; testcontainers reuses a local image.
+      - name: Pre-pull the Postgres image
+        run: |
+          for attempt in 1 2 3; do
+            docker pull public.ecr.aws/docker/library/postgres:16-alpine && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
+          docker tag public.ecr.aws/docker/library/postgres:16-alpine postgres:16-alpine
+
       - name: Run Postgres tests
         env:
+          # Ryuk (the reaper) is another Docker Hub pull; the runner is
+          # discarded after the job, so nothing needs reaping.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
           GO_TEST_TAGS: json1 fts5 postgres
           GO_TEST_BASE_TAGS: json1 fts5
         run: scripts/go-test-shard.sh ${{ matrix.shard }} 2
