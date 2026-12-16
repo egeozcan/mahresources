@@ -147,6 +147,10 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 		return auth.PrincipalFromContext(reqCtx).CanWrite() && access(plugin)
 	}
 	renderCtx := shortcodes.WithActionResolver(reqCtx, BuildActionResolver(actionPM, actionAccess))
+	// The "as" form captures static output for a title or preview.
+	if node.capture != "" {
+		renderCtx = StaticReplacementContext(renderCtx)
+	}
 	result := shortcodes.Process(renderCtx, content, *metaCtx, pluginRenderer, executor)
 	result = WrapReloadableRegion(renderCtx, result, content, *metaCtx, appCtx)
 	if _, writeErr := writer.WriteString(result); writeErr != nil {

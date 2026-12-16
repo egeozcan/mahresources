@@ -19,6 +19,9 @@ func TestReplacementPreviewDiagnostics(t *testing.T) {
 		slot, source string
 		fallback     bool
 	}{
+		{"CustomDetailTitle", `[autorefresh]<em>Draft</em>[/autorefresh]`, false},
+		{"CustomCardPreview", `[lazy]Cover[/lazy]`, false},
+		{"CustomDetailPreview", `<svg><path d="[meta path='wave' inline='true']"/></svg>`, true},
 		{"CustomCardTitle", `<em>[property path="Name"]</em>`, false},
 		{"CustomDetailTitle", `[meta path="unknown" inline="true" default="Title"]`, false},
 		{"CustomDetailTitle", `[meta path="unknown" inline="true" hide-empty="true" default="Title"]`, true},
@@ -51,14 +54,14 @@ func TestReplacementPages(t *testing.T) {
 		{"resource", f.series[0].ID, &models.ResourceCategory{ID: f.series[0].ResourceCategoryId}},
 	} {
 		fields := map[string]any{
-			"custom_detail_title":       `<em>Heading [property path="Name"]</em>`,
+			"custom_detail_title":       `[autorefresh]<em>Heading [property path="Name"]</em>[/autorefresh]`,
 			"custom_card_title":         `<strong>Card [property path="Name"]</strong>`,
 			"custom_detail_description": `<p>About [property path="Name"]</p>`,
 			"custom_card_description":   `<i>Brief [property path="Name"]</i>`,
 		}
 		if item.kind == "resource" {
 			fields["custom_detail_preview"] = "<b>Full preview</b>"
-			fields["custom_card_preview"] = "<b>Small preview</b>"
+			fields["custom_card_preview"] = "[lazy]<b>Small preview</b>[/lazy]"
 			fields["custom_preview"] = "<i>Legacy extra</i>"
 		}
 		require.NoError(t, tc.DB.Model(item.carrier).Updates(fields).Error)

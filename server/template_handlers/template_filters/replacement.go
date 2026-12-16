@@ -1,13 +1,23 @@
 package template_filters
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"regexp"
 	"strings"
 
 	"github.com/flosch/pongo2/v8"
 	"golang.org/x/net/html"
+	"mahresources/shortcodes"
 )
+
+// StaticReplacementContext gives titles and previews the editor's eager,
+// non-refreshing expansion. Dynamic hosts cannot live inside these links.
+// Only shadow the signers for this slot, retaining the shared query budget.
+func StaticReplacementContext(ctx context.Context) context.Context {
+	return shortcodes.WithRefreshSigner(shortcodes.WithDeferredSigner(ctx, nil), nil)
+}
 
 // ReplacementWarning is shared by the sample preview and the rendered page.
 // These slots live inside an existing heading or link. Keep controls, including
@@ -45,8 +55,12 @@ func validReplacement(markup string, preview bool) bool {
 	for {
 		switch typ := z.Next(); typ {
 		case html.ErrorToken:
-			return z.Err() == io.EOF && len(stack) == 0 && content
+			// A truncated tag leaves its unfinished bytes on the EOF token.
+			return z.Err() == io.EOF && len(z.Raw()) == 0 && len(stack) == 0 && content
 		case html.CommentToken:
+			if !bytes.HasPrefix(z.Raw(), []byte("<!--")) || !bytes.HasSuffix(z.Raw(), []byte("-->")) {
+				return false
+			}
 		case html.TextToken:
 			if hiddenAt == 0 && strings.TrimSpace(string(z.Text())) != "" {
 				content = true
@@ -150,15 +164,29 @@ func replacementAttributes(attrs []html.Attribute, preview bool) (allowed, hidde
 }
 
 func previewArtwork(tok html.Token) bool {
-	switch tok.Data {
-	case "img":
+	has := func(key string) bool {
 		for _, attr := range tok.Attr {
-			if (attr.Key == "src" || attr.Key == "srcset") && strings.TrimSpace(attr.Val) != "" {
+			if attr.Key == key && strings.TrimSpace(attr.Val) != "" {
 				return true
 			}
 		}
-	case "path", "rect", "circle", "ellipse", "polygon", "polyline", "line":
-		return true
+		return false
+	}
+	switch tok.Data {
+	case "img":
+		return has("src") || has("srcset")
+	case "path":
+		return has("d")
+	case "polygon", "polyline":
+		return has("points")
+	case "rect":
+		return has("width") && has("height")
+	case "circle":
+		return has("r")
+	case "ellipse":
+		return has("rx") || has("ry")
+	case "line":
+		return has("x1") || has("y1") || has("x2") || has("y2")
 	}
 	return false
 }

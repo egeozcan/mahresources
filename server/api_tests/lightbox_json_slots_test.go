@@ -50,7 +50,7 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 		CustomSummary:      `<p>summary [property path="Name"]</p>`,
 		CustomCSS:          `.lb-slot-css { color: red; }`,
 
-		CustomDetailTitle:       `detail [property path="Name"]`,
+		CustomDetailTitle:       `[autorefresh]detail [property path="Name"][/autorefresh]`,
 		CustomDetailDescription: `detail description [property path="Name"]`,
 		CustomCardTitle:         `card [property path="Name"]`,
 		CustomCardDescription:   `card description [property path="Name"]`,

@@ -47,7 +47,8 @@ export function reductionBulkAction({ entity = 'resource', ownerId = 0 } = {}) {
       if (ownerId) {
         // The group's own heading: the page this panel sits on is that group.
         const heading = document.getElementById('page-title');
-        const groupName = (heading?.querySelector('inline-edit')?.textContent || heading?.textContent || '').replace(/\s+/g, ' ').trim();
+        const editor = heading?.querySelector('inline-edit');
+        const groupName = (editor?.dataset.rawName ?? editor?.textContent ?? heading?.textContent ?? '').replace(/\s+/g, ' ').trim();
         return defaultReductionName({ groupName });
       }
       const count = this.selectedIds().length;

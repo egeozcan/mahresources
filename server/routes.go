@@ -503,7 +503,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		if strings.TrimSpace(raw) == "" {
 			return ""
 		}
-		rendered := processSlot(raw, metaCtx)
+		if strings.HasSuffix(slot, "Description") {
+			return processSlot(raw, metaCtx)
+		}
+		rendered := shortcodes.Process(template_filters.StaticReplacementContext(slotCtx), raw, metaCtx, pluginRenderer, executor)
 		if template_filters.ReplacementWarning(slot, rendered) != "" {
 			return ""
 		}
