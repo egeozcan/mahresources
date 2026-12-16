@@ -498,16 +498,79 @@ func (ctx *MahresourcesContext) stopPluginCommandsWithin(timeout time.Duration) 
 }
 
 // SubmitPluginCommand implements plugin_system.CommandSubmitter.
+//
+// A command runs a process as the service account, so a non-zero actor is
+// re-read and must hold a writing role, as for every other side-effecting host
+// call: mah.commands.run is reachable from a page a guest is reading, and from
+// a completion callback whose account has since been disabled or deleted (the
+// deny-all identity). The zero actor (auth off, init) is left as it was.
 func (ctx *MahresourcesContext) SubmitPluginCommand(request plugin_commands.CommandRequest) (string, error) {
 	active, err := ctx.pluginCommandActive()
 	if err != nil {
 		return "", err
 	}
+	if request.ActorUserID != nil && *request.ActorUserID != 0 {
+		bound := ctx.WithPrincipal(ctx.principalForPluginActor(*request.ActorUserID))
+		if err := bound.requireWriteRole("run a plugin command"); err != nil {
+			return "", err
+		}
+	}
 	return active.dispatcher.Submit(request)
+}
+
+// errCommandActorUnavailable refuses exchange access for an account that was
+// deleted or disabled, or could not be read.
+var errCommandActorUnavailable = errors.New("plugin command actor is no longer available")
+
+// commandExchangeAccess resolves the acting account behind a plugin's exchange
+// call before the run-ownership compare in plugin_commands.Access sees it.
+//
+//   - Auth off: every caller is the one implicit administrator, but a page,
+//     action or hook arrives with no actor while a schedule handler acts as the
+//     stored root admin and owns the runs it starts. The missing actor is mapped
+//     to the root admin, as SubmitCommandImport already does, so one plugin sees
+//     one set of runs from every entry point (#139). Actorless runs stay visible:
+//     AllowsRun answers them before it looks at the actor.
+//   - Auth on, a non-zero actor: the account is re-read. A deleted, disabled or
+//     unreadable account reaches nothing. A write (discarding staged files)
+//     needs a writing role; a read does not, so an account demoted to guest can
+//     still read the output of runs it started before (#138).
+func (ctx *MahresourcesContext) commandExchangeAccess(access plugin_commands.Access, write bool, op string) (plugin_commands.Access, error) {
+	if access.Administrator {
+		return access, nil
+	}
+	if access.ActorUserID == nil || *access.ActorUserID == 0 {
+		if ctx.AuthEnabled() {
+			return access, nil
+		}
+		root, err := ctx.RootAdminPrincipal()
+		if err != nil || root == nil || root.UserID == 0 {
+			return access, nil
+		}
+		actor := root.UserID
+		access.ActorUserID = &actor
+		return access, nil
+	}
+	actorID := *access.ActorUserID
+	user, err := ctx.GetUser(actorID)
+	if err != nil || user == nil || user.Disabled {
+		return access, fmt.Errorf("%s: %w", op, errCommandActorUnavailable)
+	}
+	if write {
+		bound := ctx.WithPrincipal(ctx.principalForPluginActor(actorID))
+		if err := bound.requireWriteRole(op); err != nil {
+			return access, err
+		}
+	}
+	return access, nil
 }
 
 func (ctx *MahresourcesContext) CommandRuns(access plugin_commands.Access) ([]plugin_commands.RunView, error) {
 	if _, err := ctx.pluginCommandActive(); err != nil {
+		return nil, err
+	}
+	access, err := ctx.commandExchangeAccess(access, false, "list plugin command runs")
+	if err != nil {
 		return nil, err
 	}
 	// Durable run/import records are the complete recovery surface. File listing
@@ -521,11 +584,19 @@ func (ctx *MahresourcesContext) ListCommandFiles(access plugin_commands.Access, 
 	if err != nil {
 		return plugin_commands.Listing{}, err
 	}
+	access, err = ctx.commandExchangeAccess(access, false, "list plugin command files")
+	if err != nil {
+		return plugin_commands.Listing{}, err
+	}
 	return active.exchange.List(access, runID)
 }
 
 func (ctx *MahresourcesContext) ReadCommandFile(access plugin_commands.Access, runID, name string, maxBytes int64) ([]byte, error) {
 	active, err := ctx.pluginCommandActive()
+	if err != nil {
+		return nil, err
+	}
+	access, err = ctx.commandExchangeAccess(access, false, "read a plugin command file")
 	if err != nil {
 		return nil, err
 	}
@@ -537,6 +608,10 @@ func (ctx *MahresourcesContext) ReadCommandFile(access plugin_commands.Access, r
 // lease. The source remains in the exchange folder for explicit reuse/discard.
 func (ctx *MahresourcesContext) SetCommandResourceThumbnail(callCtx context.Context, access plugin_commands.Access, runID, name string, resourceID uint) error {
 	active, err := ctx.pluginCommandActive()
+	if err != nil {
+		return err
+	}
+	access, err = ctx.commandExchangeAccess(access, true, "set a resource thumbnail")
 	if err != nil {
 		return err
 	}
@@ -594,6 +669,10 @@ func (ctx *MahresourcesContext) DiscardCommandFile(access plugin_commands.Access
 	if err != nil {
 		return err
 	}
+	access, err = ctx.commandExchangeAccess(access, true, "discard a plugin command file")
+	if err != nil {
+		return err
+	}
 	if err := active.exchange.Discard(access, runID, name); err != nil {
 		return err
 	}
@@ -602,6 +681,10 @@ func (ctx *MahresourcesContext) DiscardCommandFile(access plugin_commands.Access
 
 func (ctx *MahresourcesContext) DiscardCommandRun(access plugin_commands.Access, runID string) error {
 	active, err := ctx.pluginCommandActive()
+	if err != nil {
+		return err
+	}
+	access, err = ctx.commandExchangeAccess(access, true, "discard a plugin command run")
 	if err != nil {
 		return err
 	}

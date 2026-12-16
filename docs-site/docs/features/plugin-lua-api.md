@@ -88,6 +88,11 @@ A value replaces one complete argv element; it is never split, quoted or parsed
 by Mahresources. Every placeholder must be supplied and nonempty, and the
 host-filled `exchange_dir` key cannot be overridden.
 
+The acting account needs a role that may write. With authentication on, a call
+made while a guest is viewing a page, shortcode or slot, or from a completion
+callback whose account was since deleted or disabled, returns `nil, error` and
+records no run. With authentication off, and from `init`, there is no such check.
+
 The fourth argument is an optional options table whose only key is `inputs`: a
 string-to-string table of declared input file names to contents. The callback
 stays the third argument, so supplying files without one reads
@@ -189,6 +194,13 @@ mah.fs.discard_run(run_id) -> true | nil, error
     truncated = false,
 }
 ```
+
+Each call re-reads the acting account. A deleted or disabled account gets
+`nil, error` from all five. `discard` and `discard_run` also need a role that may
+write, so an account demoted to guest can still list and read its earlier runs
+but not discard them. With authentication off, every entry point (a schedule
+handler, a page, an action, a hook) acts as the same administrator and sees the
+same runs.
 
 `runs()` returns only this plugin's runs visible to the acting user:
 
