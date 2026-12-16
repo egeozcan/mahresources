@@ -1,3 +1,5 @@
+import { announceDiscarded } from './revisionApplied.js';
+
 // sectionConfigDefaults returns a fresh copy of the carrier's default config
 // ('group', 'note', anything else is a resource).
 export function sectionConfigDefaults(type) {
@@ -114,6 +116,7 @@ export function sectionConfigForm(initialJson, type) {
         discardLayoutChanges(root) {
             this.config = buildInitialConfig(initialJson, defaults);
             this.dirty = false;
+            announceDiscarded('SectionConfig');
             const fieldset = root || (this.$el && this.$el.closest ? this.$el.closest('fieldset') : null);
             const focus = () => {
                 const target = fieldset && fieldset.querySelector('input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled)');

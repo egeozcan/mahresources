@@ -13,7 +13,7 @@
 // Slot key -> hidden-input field name on the form.
 import { mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, stripUnsafeKeys } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
-import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
+import { announceApplied, REVISION_APPLIED_EVENT, REVISION_DISCARDED_EVENT, entryIsForSlot } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
 import { dismissGenerationNotice, noticeGenerationEnd } from './generationEndNotice.js';
 import { withheldFields } from './privacyLegend.js';
@@ -266,6 +266,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
         return;
       }
       document.addEventListener(REVISION_APPLIED_EVENT, (event) => this.recordApplied(event.detail.entry));
+      document.addEventListener(REVISION_DISCARDED_EVENT, (event) => this.forgetApplied(event.detail.slot));
       document.addEventListener(REVISION_WRITE_EVENT, (event) => this.writeRevision(event.detail));
       this.loadRevisionFromUrl();
       await Promise.all([this.loadSources(), this.loadPresets()]);
@@ -280,6 +281,12 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
     // recordApplied remembers one revisionApplied entry for the save.
     recordApplied(entry) {
       if (!this.appliedEntries.includes(entry)) this.appliedEntries = [...this.appliedEntries, entry];
+    },
+
+    // forgetApplied drops the entries that loaded `slot` from a revision, for a
+    // slot whose loaded content was discarded before the save.
+    forgetApplied(slot) {
+      this.appliedEntries = this.appliedEntries.filter((entry) => !entryIsForSlot(entry, slot));
     },
 
     // sectionOptions lists the sections the form can take: the carrier's slot

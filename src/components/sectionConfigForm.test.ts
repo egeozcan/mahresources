@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { templateBundle } from './templateBundle.js';
 import { sectionConfigForm, stripUnsafeKeys, mergeSectionConfig, sectionConfigDefaults, currentSectionConfigJson, UNSERIALIZABLE, exceedsDepth } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
@@ -190,6 +191,37 @@ describe('mergeSectionConfig and form init (master merge semantics)', () => {
     expect(Object.hasOwn(f.config, 'future')).toBe(false);
     expect(f.serializeError()).toBe('');
     expect(f.serialized()).toBe('');
+  });
+
+  it('discardLayoutChanges removes only the SectionConfig provenance the form would report', () => {
+    const listeners: Record<string, (e: any) => void> = {};
+    const doc = {
+      addEventListener: (name: string, fn: (e: any) => void) => { listeners[name] = fn; },
+      dispatchEvent: (e: any) => { listeners[e.type]?.(e); return true; },
+      querySelector: () => null,
+    };
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('CustomEvent', class { type: string; detail: unknown; constructor(t: string, i: any) { this.type = t; this.detail = i.detail; } });
+    try {
+      const tb: any = templateBundle({ carrier: 'category' });
+      tb.sections = [];
+      tb.loadSources = async () => {};
+      tb.loadPresets = async () => {};
+      tb.loadRevisionFromUrl = () => {};
+      tb.$watch = () => {};
+      tb.$root = {};
+      tb.init();
+      tb.recordApplied('loaded:7:SectionConfig');
+      tb.recordApplied('loaded:7:CustomHeader');
+      tb.recordApplied('loaded:8');
+      tb.recordApplied('preset:x');
+      const f = sectionConfigForm('{"tags":false}', 'group');
+      f.dirty = true;
+      f.discardLayoutChanges();
+      expect(tb.appliedEntries).toEqual(['loaded:7:CustomHeader', 'loaded:8', 'preset:x']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('discardLayoutChanges focuses the first enabled checkbox after the next tick', () => {

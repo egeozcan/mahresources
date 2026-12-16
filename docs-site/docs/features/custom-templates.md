@@ -672,6 +672,18 @@ Resets the layout to the defaults.
 
 The Section Visibility form on the edit pages submits an empty `SectionConfig` until the layout is edited, so saving other fields leaves the stored layout alone. After any change to the layout, the form submits the full JSON.
 
+An edited layout that cannot be serialized, or that holds data nested more than 64 levels deep, blocks the whole form: a message with `role="alert"` appears, the submit is cancelled, and edits to other fields cannot be saved either. **Discard layout changes** rebuilds the layout from the stored JSON, clears the edited state and removes the message. The form then submits an empty `SectionConfig` again, so the stored layout is kept and the other edits save. The button appears only while the layout is edited. To get a layout that was refused for its depth or contents into the stored record, replace it through the API or CLI. A discarded layout also drops a `loaded:<n>:SectionConfig` entry from the revision provenance the next save reports under Applied. Entries for other fields stay.
+
+To replace a stored layout, send the full JSON as `SectionConfig`, or the string `"null"` to reset it to the defaults:
+
+```bash
+mr category edit --id 5 --section-config '{"tags": false}'
+mr resource-category edit --id 5 --section-config '{"tags": false}'
+mr note-type edit --id 5 --section-config '{"share": false}'
+```
+
+The same update is `POST /v1/category`, `POST /v1/resourceCategory` and `POST /v1/note/noteType/edit` with `ID` and `SectionConfig` in the body.
+
 The same controls apply to matching sections on list cards:
 
 | Card | Controls |

@@ -55,8 +55,9 @@ local function json_value(val)
 end
 
 --- Longest numeric attribute text considered at all. The longest legal value is
---- a 54-digit binary literal with sign and separators, well under this.
-local NUM_ATTR_MAX_LEN = 64
+--- a signed 54-digit binary literal with a separator between every digit pair
+--- (1 + 2 + 54 + 53 = 110 bytes), under this.
+local NUM_ATTR_MAX_LEN = 128
 
 --- Whether a byte is whitespace in Lua's %s class.
 local function is_space_byte(b)
@@ -94,7 +95,13 @@ end
 --- 0x or 0X, hex digits only: "0x10" is 16, "-0x2" is -2); the converted
 --- number is emitted, never the source text. Binary and octal integer literals
 --- (0b/0B with [01]+, 0o/0O with [0-7]+, same optional sign) are numbers too,
---- as in JavaScript. A legacy octal such as "012" is not: it stays decimal 12.
+--- as in JavaScript. Sloppy-mode legacy literals follow JavaScript too (Alpine
+--- evaluates with new Function): an optional sign, "0" and one or more digits
+--- all in 0-7 is legacy octal ("010" is 8, "012" is 10, "-07" is -7, "00" is 0,
+--- exact to 2^53 like 0o); a zero-prefixed integer with an 8 or 9 is legacy
+--- decimal ("08" is 8, "019" is 19, "08.5" is 8.5). A fraction or exponent after
+--- a legacy-octal-looking prefix ("010.5", "010e1", "010.") is a SyntaxError in
+--- JavaScript and takes the default.
 --- Numeric separators follow the JavaScript rules: one '_' between two digits
 --- of the literal's radix, in the integer part, the fraction or the exponent
 --- digits, and after the 0x/0b/0o prefix only between digits ("1_000" is 1000,
@@ -145,6 +152,18 @@ local function num_attr(str, default)
             return r
         end
     end
+    local legacy = rest:match("^0([0-7]+)$")
+    if legacy then
+        legacy = legacy:gsub("^0+", "")
+        if #legacy > 18 then return default end
+        if #legacy == 18 and legacy > "400000000000000000" then return default end
+        local o = legacy == "" and 0 or tonumber(legacy, 8)
+        if o == nil then return default end
+        if sign == "-" then o = -o end
+        return o
+    end
+    -- Legacy octal digits followed by a fraction or exponent do not parse.
+    if rest:find("^0[0-7]+[%.eE]") then return default end
     local mant, exp = rest:match("^([%d_%.]+)[eE]([+-]?[%d_]+)$")
     if not mant then mant = rest:match("^([%d_%.]+)$") end
     if not mant then return default end

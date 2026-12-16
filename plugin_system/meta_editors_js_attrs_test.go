@@ -248,7 +248,28 @@ func TestMetaEditorsNumericAttrsKeepExponentNotation(t *testing.T) {
 		{"0o8", 1},
 		{"0o1.1", 1},
 		{"0o1_0", 8},
-		{"012", 12}, // legacy octal is not recognised: decimal
+		// sloppy-mode legacy literals, as Alpine's new Function evaluates them
+		{"012", 10},
+		{"010", 8},
+		{"08", 8},
+		{"019", 19},
+		{"-07", -7},
+		{"00", 0},
+		{"0", 0},
+		{"010.5", 1},
+		{"010e1", 1},
+		{"010.", 1},
+		{"08.5", 8.5},
+		{"0_1", 1},
+		{"01_0", 1},
+		{"0" + "400000000000000000", 9007199254740992},
+		{"0" + "400000000000000001", 1},
+		{"0" + "1000000000000000000", 1},
+		// the cap: a signed, fully separated 54-digit binary 2^53 is 110 bytes
+		{"-0b1" + strings.Repeat("_0", 53), -9007199254740992},
+		{"0b1" + strings.Repeat("_0", 53), 9007199254740992},
+		{strings.Repeat(" ", 125) + "0x2", 2}, // exactly 128 bytes: accepted
+		{strings.Repeat(" ", 126) + "0x2", 1}, // 129 bytes: the default
 		{"-0x2", -2},
 		{"+0x2", 2},
 		{"0x", 1},
