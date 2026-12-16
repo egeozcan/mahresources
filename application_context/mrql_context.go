@@ -92,6 +92,9 @@ func (ctx *MahresourcesContext) executeMRQLFind(db *gorm.DB, dest any, parsed *m
 		sql := mrqlSQL(db, func(tx *gorm.DB) *gorm.DB { return tx.Find(dest) })
 		ctx.logMRQLTimeout(db, parsed, phase, sql, started, err)
 	}
+	if groups, ok := dest.(*[]models.Group); ok && err == nil {
+		ctx.maskHiddenOwners(*groups)
+	}
 	return err
 }
 

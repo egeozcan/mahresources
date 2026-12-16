@@ -15,6 +15,9 @@ type GroupTreeReader interface {
 type GroupReader interface {
 	GetGroups(offset, maxResults int, query *query_models.GroupQuery) ([]models.Group, error)
 	GetGroup(id uint) (*models.Group, error)
+	// GetGroupForRead is GetGroup for a response: a confined principal's scope
+	// root comes back without its hidden parent's id. The write path uses GetGroup.
+	GetGroupForRead(id uint) (*models.Group, error)
 	FindParentsOfGroup(id uint) ([]models.Group, error)
 }
 

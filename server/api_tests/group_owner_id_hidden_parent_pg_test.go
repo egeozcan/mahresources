@@ -1,0 +1,21 @@
+//go:build postgres
+
+package api_tests
+
+import (
+	"testing"
+	"time"
+
+	"mahresources/application_context"
+)
+
+func TestGroupOwnerIdHiddenParentOverHTTPPostgres(t *testing.T) {
+	tc := setupPostgresTestEnvWith(t, func(c *application_context.MahresourcesConfig) {
+		c.AuthEnabled = true
+		c.SessionTTL = time.Hour
+	}, nil)
+	if _, err := tc.AppCtx.EnsureAdminUser("admin", "adminpw1"); err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	runGroupOwnerIdHiddenParent(t, tc)
+}

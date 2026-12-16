@@ -52,9 +52,11 @@ func groupsWithMembers(db *gorm.DB, vis Visibility, table, column string, ids []
 // read besides the listed group itself (see Visibility).
 //
 // For a confined caller the parent branches (SearchParentsForName,
-// SearchParentsForTags, parent.* MetaQuery) skip the scope root, whose parent
-// is the one parent outside the subtree, so that parent behaves as if it did
-// not exist, as with MRQL's VisibleRootID. The child branches need no guard: a
+// SearchParentsForTags, parent.* MetaQuery) and the OwnerId filter skip the
+// scope root, whose parent is the one parent outside the subtree, so that
+// parent behaves as if it did not exist, as with MRQL's VisibleRootID. The
+// OwnerId the root's own row carries is masked where a response is built
+// (MahresourcesContext.MaskHiddenOwner), not here. The child branches need no guard: a
 // visible group's children are all visible, since the subtree is closed
 // downward. Do not instead route these subqueries through Model(&Group{}) so
 // the scope callback confines them: it appends `"groups".id IN (...)`, which
@@ -191,7 +193,9 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 		}
 
 		if query.OwnerId != 0 {
-			dbQuery = dbQuery.Where("groups.owner_id = ?", query.OwnerId)
+			// The scope root's owner is outside the subtree, so the filter
+			// must not confirm a guess at its id.
+			dbQuery = dbQuery.Where(and("groups.owner_id = ?", parentGuard), query.OwnerId)
 		}
 
 		if len(query.Categories) != 0 {

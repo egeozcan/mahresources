@@ -57,7 +57,7 @@ func GetGroupsHandler(ctx contracts.GroupReader) func(writer http.ResponseWriter
 func GetGroupHandler(ctx contracts.GroupReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		id := uint(http_utils.GetIntQueryParameter(request, "id", 0))
-		group, err := ctx.GetGroup(id)
+		group, err := ctx.GetGroupForRead(id)
 
 		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusNotFound)

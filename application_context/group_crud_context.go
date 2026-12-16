@@ -555,7 +555,7 @@ func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_m
 		return nil, err
 	}
 
-	return groups, db.Limit(maxResults).
+	err = db.Limit(maxResults).
 		Offset(offset).
 		Preload("Tags").
 		Preload("Category").
@@ -563,6 +563,9 @@ func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_m
 		Preload("Owner.Owner").
 		Preload("Owner.Owner.Category").
 		Find(&groups).Error
+	ctx.maskHiddenOwners(groups)
+
+	return groups, err
 }
 
 func (ctx *MahresourcesContext) GetGroupsWithIds(ids *[]uint) ([]*models.Group, error) {
