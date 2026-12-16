@@ -475,3 +475,115 @@ func TestApplyImport_BlockNumbersRoundTripExactly(t *testing.T) {
 	check("blocks-numbers-create", createGUIDIsolatedContext(t, "blocks_numbers_dst"), "")
 	check("blocks-numbers-replace", f.ctx, "replace")
 }
+
+// filteredBlockType admits only notes of the note types in noteTypeIDs, as a
+// plugin block type with filters.note_type_ids does.
+type filteredBlockType struct {
+	anyObjectBlockType
+	noteTypeIDs []uint
+}
+
+func (filteredBlockType) Type() string { return "test:filtered" }
+func (f filteredBlockType) AllowsNote(noteTypeID, _ *uint) bool {
+	for _, id := range f.noteTypeIDs {
+		if noteTypeID != nil && *noteTypeID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Issue #182. A block whose type's filters refuse the destination note is
+// handled as CreateBlock would refuse it: a created note skips it with a
+// warning. A replace keeps it with a warning, because the live app reaches the
+// same state by retyping a note and a self-restore must not drop the block.
+// A note the filter admits keeps the block without a warning.
+func TestApplyImport_BlockTypeFiltersApplyToTheDestinationNote(t *testing.T) {
+	src := createGUIDIsolatedContext(t, "blocks_filtered_src")
+	srcType := models.NoteType{Name: "Task"}
+	if err := src.db.Create(&srcType).Error; err != nil {
+		t.Fatal(err)
+	}
+	root := mustCreateGroup(t, src, "Root", nil)
+	typed := mustCreateNote(t, src, "Typed", &root.ID)
+	if err := src.db.Model(typed).Update("note_type_id", srcType.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	untyped := mustCreateNote(t, src, "Untyped", &root.ID)
+	for _, n := range []*models.Note{typed, untyped} {
+		if err := src.db.Create(&models.NoteBlock{NoteID: n.ID, Type: "test:filtered", Position: "a",
+			Content: types.JSON(`{}`), State: types.JSON(`{}`)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tarBuf bytes.Buffer
+	if err := src.StreamExport(context.Background(), &ExportRequest{
+		RootGroupIDs: []uint{root.ID},
+		Scope:        archive.ExportScope{Subtree: true, OwnedNotes: true},
+		SchemaDefs:   archive.ExportSchemaDefs{CategoriesAndTypes: true},
+	}, &tarBuf, func(ProgressEvent) {}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	// The destination's Task has another id than the source's: filters name
+	// destination-local ids.
+	dst := createGUIDIsolatedContext(t, "blocks_filtered_dst")
+	for _, name := range []string{"Other", "Task"} {
+		if err := dst.db.Create(&models.NoteType{Name: name}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dstType models.NoteType
+	dst.db.Where("name = ?", "Task").Take(&dstType)
+	if dstType.ID == srcType.ID {
+		t.Fatalf("setup: want different Task ids, both %d", dstType.ID)
+	}
+
+	blocksByNote := func(ctx *opCtx) map[string]int {
+		var rows []struct {
+			Name  string
+			Count int
+		}
+		ctx.db.Table("notes").Select("notes.name AS name, COUNT(note_blocks.id) AS count").
+			Joins("LEFT JOIN note_blocks ON note_blocks.note_id = notes.id").Group("notes.name").Scan(&rows)
+		got := map[string]int{}
+		for _, r := range rows {
+			got[r.Name] = r.Count
+		}
+		return got
+	}
+	warningsFor := func(warnings []string, note string) int {
+		n := 0
+		for _, w := range warnings {
+			if strings.Contains(w, "test:filtered") && strings.Contains(w, fmt.Sprintf("%q", note)) {
+				n++
+			}
+		}
+		return n
+	}
+
+	block_types.RegisterBlockType(filteredBlockType{noteTypeIDs: []uint{dstType.ID}})
+	result, err := importBlockArchive(t, dst, tarBuf.Bytes(), "", "blocks-filtered-create")
+	if err != nil {
+		t.Fatalf("create apply: %v", err)
+	}
+	if got := blocksByNote(dst); got["Typed"] != 1 || got["Untyped"] != 0 {
+		t.Errorf("create: blocks per note = %v, want Typed 1 and Untyped 0", got)
+	}
+	if warningsFor(result.Warnings, "Untyped") != 1 || warningsFor(result.Warnings, "Typed") != 0 {
+		t.Errorf("create: want one warning for Untyped and none for Typed, got %v", result.Warnings)
+	}
+
+	block_types.RegisterBlockType(filteredBlockType{noteTypeIDs: []uint{srcType.ID}})
+	t.Cleanup(func() { block_types.UnregisterBlockType("test:filtered") })
+	result, err = importBlockArchive(t, src, tarBuf.Bytes(), "replace", "blocks-filtered-replace")
+	if err != nil {
+		t.Fatalf("replace apply: %v", err)
+	}
+	if got := blocksByNote(src); got["Typed"] != 1 || got["Untyped"] != 1 {
+		t.Errorf("replace: blocks per note = %v, want both kept", got)
+	}
+	if warningsFor(result.Warnings, "Untyped") != 1 || warningsFor(result.Warnings, "Typed") != 0 {
+		t.Errorf("replace: want one warning for Untyped and none for Typed, got %v", result.Warnings)
+	}
+}

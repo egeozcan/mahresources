@@ -2119,7 +2119,7 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 	batch.createdNoteIDs = append(batch.createdNoteIDs, n.ID)
 
 	// Create NoteBlock rows (validated like every live block writer)
-	blocks, err := s.importedBlocks(n.ID, n.Name, np.Blocks, false)
+	blocks, err := s.importedBlocks(tx, n.ID, n.Name, np.Blocks, false)
 	if err != nil {
 		return err
 	}
@@ -2734,7 +2734,7 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	// Blocks: delete existing, create incoming. The incoming set is built and
 	// validated first, so a block that cannot be stored refuses the replace
 	// before anything is deleted.
-	blocks, err := s.importedBlocks(existing.ID, np.Name, np.Blocks, true)
+	blocks, err := s.importedBlocks(tx, existing.ID, np.Name, np.Blocks, true)
 	if err != nil {
 		return err
 	}
@@ -2816,8 +2816,15 @@ func findGRTDef(defs []archive.GroupRelationTypeDef, exportID string) *archive.G
 //   - creating a note: skipped with a warning. There is nothing to protect, and
 //     failing would stop the apply after groups and resources are committed,
 //     rolling back every other note in the batch.
-func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]importedBlock, error) {
+//
+// A block whose type's filters (block_types.NoteFilter) refuse the note, as
+// CreateBlock would, is skipped with a warning on a created note. A replace
+// keeps it with a warning: retyping or moving a note leaves such blocks in the
+// live app too, and a self-restore must not drop them (#182). The note is
+// judged as it stands in tx, with its destination note type and owner.
+func (s *applyState) importedBlocks(tx *gorm.DB, noteID uint, noteName string, blocks []archive.NoteBlockPayload, replacing bool) ([]importedBlock, error) {
 	rows := make([]importedBlock, 0, len(blocks))
+	var subject *blockFilterSubject
 	for _, bp := range blocks {
 		bt := block_types.GetBlockType(bp.Type)
 		if bt == nil {
@@ -2862,6 +2869,25 @@ func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archi
 				fmt.Sprintf("reset the state of block %q at position %s of note %q to its default: invalid state: %v", bp.Type, bp.Position, noteName, err))
 			state = bt.DefaultState()
 		}
+		if filter, ok := bt.(block_types.NoteFilter); ok {
+			if subject == nil {
+				var err error
+				if subject, err = noteBlockFilterSubject(tx, noteID); err != nil {
+					return nil, fmt.Errorf("check the block type filters of note %q: %w", noteName, err)
+				}
+			}
+			if !filter.AllowsNote(subject.NoteTypeId, subject.OwnerCategoryId) {
+				if !replacing {
+					s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+						"skipped block %q at position %s of note %q: its block type is not available for this note's note type or owner category",
+						bp.Type, bp.Position, noteName))
+					continue
+				}
+				s.result.Warnings = append(s.result.Warnings, fmt.Sprintf(
+					"kept block %q at position %s of note %q, although its block type is not available for this note's note type or owner category",
+					bp.Type, bp.Position, noteName))
+			}
+		}
 		rows = append(rows, importedBlock{payload: bp, row: models.NoteBlock{
 			NoteID:   noteID,
 			Type:     bp.Type,
@@ -2871,6 +2897,25 @@ func (s *applyState) importedBlocks(noteID uint, noteName string, blocks []archi
 		}})
 	}
 	return rows, nil
+}
+
+// blockFilterSubject is what a block type's filters judge a note by: its note
+// type and the category of its owning group.
+type blockFilterSubject struct {
+	NoteTypeId      *uint
+	OwnerCategoryId *uint
+}
+
+// noteBlockFilterSubject reads a note's blockFilterSubject in tx, as
+// MahresourcesContext.BlockTypeFilterSubject does for CreateBlock.
+func noteBlockFilterSubject(tx *gorm.DB, noteID uint) (*blockFilterSubject, error) {
+	var row blockFilterSubject
+	err := tx.Model(&models.Note{}).
+		Select("notes.note_type_id AS note_type_id, groups.category_id AS owner_category_id").
+		Joins("LEFT JOIN groups ON groups.id = notes.owner_id").
+		Where("notes.id = ?", noteID).
+		Take(&row).Error
+	return &row, err
 }
 
 // importedBlock is a block row to insert and the archive block it came from.

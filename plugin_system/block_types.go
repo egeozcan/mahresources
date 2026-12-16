@@ -17,6 +17,10 @@ import (
 // Compile-time check: PluginBlockType implements block_types.BlockType.
 var _ block_types.BlockType = (*PluginBlockType)(nil)
 
+// Compile-time check: group import reads a plugin block type's filters through
+// block_types.NoteFilter.
+var _ block_types.NoteFilter = (*PluginBlockType)(nil)
+
 // BlockTypeFilter restricts which notes/categories can use a plugin block type.
 //
 // NoteTypeIDs matches the note's own type. CategoryIDs matches the Category of
@@ -196,6 +200,12 @@ func (bt *PluginBlockType) DefaultContent() json.RawMessage {
 // DefaultState returns the default state for new blocks of this type.
 func (bt *PluginBlockType) DefaultState() json.RawMessage {
 	return bt.DefState
+}
+
+// AllowsNote reports whether the type's filters admit a note with the given
+// note type and owning group's category (block_types.NoteFilter).
+func (bt *PluginBlockType) AllowsNote(noteTypeID, ownerCategoryID *uint) bool {
+	return bt.Filters.Allows(noteTypeID, ownerCategoryID)
 }
 
 // validateAgainstSchema validates a JSON raw message against a compiled schema.

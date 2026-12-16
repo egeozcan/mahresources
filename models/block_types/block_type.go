@@ -29,3 +29,12 @@ type BlockType interface {
 	// This is used when creating a new block without explicit state.
 	DefaultState() json.RawMessage
 }
+
+// NoteFilter is implemented by a block type that admits only some notes (a
+// plugin block type with filters). AllowsNote reports whether a note with the
+// given note type and owning group's category may carry the block; either may
+// be nil. Writers that do not go through CreateBlock, such as group import, ask
+// it through this interface.
+type NoteFilter interface {
+	AllowsNote(noteTypeID, ownerCategoryID *uint) bool
+}
