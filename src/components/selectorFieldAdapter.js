@@ -193,8 +193,10 @@ export function selectorFieldAdapter({ _profileBridge: profileBridge }) {
                         const selected = [];
                         for (const label of labels) {
                             const separator = lookupUrl.includes('?') ? '&' : '?';
+                            // ExactName, not the substring Name search: a page of
+                            // longer names containing the label would hide it.
                             const response = await fetch(
-                                `${lookupUrl}${separator}Name=${encodeURIComponent(label)}`,
+                                `${lookupUrl}${separator}ExactName=${encodeURIComponent(label)}`,
                             );
                             if (!response.ok) return false;
                             const results = await response.json();

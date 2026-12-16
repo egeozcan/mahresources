@@ -20,6 +20,7 @@ GET /v1/notes
 |-----------|------|-------------|
 | `page` | integer | Page number (default: 1) |
 | `Name` | string | Filter by name (partial match) |
+| `ExactName` | string | Filter by whole name, case-insensitively |
 | `Description` | string | Filter by description (partial match) |
 | `OwnerId` | integer | Filter by owner group ID |
 | `Groups` | integer[] | Filter by associated group IDs |

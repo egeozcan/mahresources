@@ -83,6 +83,10 @@ func NoteQuery(query *query_models.NoteQuery, ignoreSort bool, originalDB *gorm.
 			dbQuery = dbQuery.Where("notes.name "+likeOperator+" ?"+esc, p)
 		}
 
+		if query.ExactName != "" {
+			dbQuery = dbQuery.Where("LOWER(notes.name) = LOWER(?)", query.ExactName)
+		}
+
 		if query.Description != "" {
 			p, esc := LikePattern(query.Description)
 			dbQuery = dbQuery.Where("notes.description "+likeOperator+" ?"+esc, p)

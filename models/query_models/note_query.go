@@ -19,7 +19,11 @@ type NoteEditor struct {
 }
 
 type NoteQuery struct {
-	Name            string
+	Name string
+	// ExactName keeps only rows whose whole name equals it, case-insensitively,
+	// as MRQL compares names. The list-page MRQL bar resolves a quoted name to
+	// its entity through it.
+	ExactName       string
 	Description     string
 	OwnerId         uint
 	Groups          []uint

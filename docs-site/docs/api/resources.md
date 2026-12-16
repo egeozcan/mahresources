@@ -20,6 +20,7 @@ GET /v1/resources
 |-----------|------|-------------|
 | `page` | integer | Page number (default: 1) |
 | `Name` | string | Filter by name (partial match) |
+| `ExactName` | string | Filter by whole name, case-insensitively |
 | `Description` | string | Filter by description (partial match) |
 | `ContentType` | string | Filter by MIME type (partial match, e.g., `image/jpeg`) |
 | `ContentTypes` | string[] | Filter by MIME type (exact match, repeatable) |

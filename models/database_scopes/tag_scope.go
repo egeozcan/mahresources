@@ -60,6 +60,10 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool) func(db *gorm.DB) *
 			dbQuery = dbQuery.Where("name "+likeOperator+" ?"+esc, p)
 		}
 
+		if query.ExactName != "" {
+			dbQuery = dbQuery.Where("LOWER(tags.name) = LOWER(?)", query.ExactName)
+		}
+
 		if query.Description != "" {
 			p, esc := LikePattern(query.Description)
 			dbQuery = dbQuery.Where("description "+likeOperator+" ?"+esc, p)

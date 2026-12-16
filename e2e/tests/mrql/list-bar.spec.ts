@@ -198,6 +198,29 @@ test.describe('MRQL list-page filter bar', () => {
     await expect(form.locator(`button[aria-label="Remove ${tag}"]`)).toHaveCount(0);
   });
 
+  test('resolves an exact owner and tag name hidden by a page of longer matches', async ({ page, apiClient }) => {
+    // Created first, so a newest-first substring search would list every decoy
+    // below before it, and only one page of those is returned.
+    const owner = `lookup-owner-${runId}`;
+    const tag = `lookup-tag-${runId}`;
+    await apiClient.createGroup({ name: owner, categoryId: groupCategoryId });
+    await apiClient.createTag(tag);
+    for (let i = 0; i < 55; i++) {
+      await apiClient.createGroup({ name: `${owner} decoy ${i}`, categoryId: groupCategoryId });
+      await apiClient.createTag(`${tag} decoy ${i}`);
+    }
+
+    const query = `owner = "${owner.toUpperCase()}" AND tags = "${tag}"`;
+    await page.goto('/resources?mrql=' + encodeURIComponent(query));
+    const sidebar = page.locator('form[aria-label="Filter resources"]');
+
+    // The owner chip names the group and its category.
+    await expect(sidebar.locator(`button[aria-label="Remove ${owner} (bar-cat-${runId})"]`)).toBeVisible();
+    await expect(sidebar.locator(`button[aria-label="Remove ${tag}"]`)).toBeVisible();
+    await expect(sidebar).toHaveAttribute('aria-disabled', 'false');
+    await expect(page.locator('.mrql-bar [role="status"]')).toBeHidden();
+  });
+
   test('locks the form for richer MRQL and offers the lossy form reset', async ({ page }) => {
     await page.goto('/resources?Name=keep-me');
     const bar = page.locator('.mrql-bar input[role="combobox"]');

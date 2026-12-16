@@ -470,7 +470,7 @@ describe('profiled autocompleter bridge', () => {
         const handle = selectorRegistry.get(form, 'ownerId')!;
         await expect(handle.resolveExactLabels(['alpha'], { silent: true })).resolves.toBe(true);
 
-        expect(fetch).toHaveBeenCalledWith('/v1/groups?Name=alpha');
+        expect(fetch).toHaveBeenCalledWith('/v1/groups?ExactName=alpha');
         expect(selector.selectedResults).toEqual([{ ID: 7, Name: 'Alpha' }]);
         selector.destroy();
     });
@@ -489,7 +489,7 @@ describe('profiled autocompleter bridge', () => {
         const handle = selectorRegistry.get(form, 'tags')!;
         await expect(handle.resolveExactLabels(['beta'], { silent: true })).resolves.toBe(true);
 
-        expect(fetch).toHaveBeenCalledWith('/v1/tags/suggest?Name=beta');
+        expect(fetch).toHaveBeenCalledWith('/v1/tags/suggest?ExactName=beta');
         expect(selector.selectedResults).toEqual([{ ID: 3, Name: 'Beta' }]);
         selector.destroy();
     });

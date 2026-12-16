@@ -115,6 +115,10 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 			dbQuery = dbQuery.Where("resources.name "+likeOperator+" ?"+esc, p)
 		}
 
+		if query.ExactName != "" {
+			dbQuery = dbQuery.Where("LOWER(resources.name) = LOWER(?)", query.ExactName)
+		}
+
 		if query.Description != "" {
 			p, esc := LikePattern(query.Description)
 			dbQuery = dbQuery.Where("resources.description "+likeOperator+" ?"+esc, p)

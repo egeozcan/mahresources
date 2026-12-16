@@ -121,6 +121,7 @@ GET /v1/tags
 |-----------|------|-------------|
 | `page` | integer | Page number (default: 1) |
 | `Name` | string | Filter by name (partial match) |
+| `ExactName` | string | Filter by whole name, case-insensitively |
 | `Description` | string | Filter by description |
 | `CreatedBefore` | string | Filter by creation date |
 | `CreatedAfter` | string | Filter by creation date |
