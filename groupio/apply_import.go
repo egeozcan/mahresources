@@ -1514,8 +1514,11 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 	for _, pp := range rp.Previews {
 		if !models.IsRasterImageContentType(pp.ContentType) {
 			s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): preview %dx%d with content type %q dropped: not a raster image", exportID, rp.Name, pp.Width, pp.Height, pp.ContentType))
+			delete(s.previewData, pp.PreviewExportID)
 			continue
 		}
+		// Store only the canonical allow-listed type, never the raw header.
+		pp.ContentType = models.BaseContentType(pp.ContentType)
 		previews = append(previews, pp)
 	}
 	rp.Previews = previews

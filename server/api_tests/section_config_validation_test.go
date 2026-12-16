@@ -31,6 +31,10 @@ func TestInvalidSectionConfigIsRejectedOnEveryCarrier(t *testing.T) {
 		`not json`,
 		`[1,2]`,
 		`"text"`,
+		// Whitespace-only is not the empty "keep the current value" sentinel the
+		// writers test for with == "", so it must not pass and overwrite.
+		"   ",
+		"\n",
 	}
 
 	for _, c := range carriers {

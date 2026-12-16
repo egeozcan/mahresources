@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { sectionConfigForm } from './sectionConfigForm.js';
+import { sectionConfigForm, stripUnsafeKeys } from './sectionConfigForm.js';
 
 // Issue #154: JSON.parse makes "__proto__" an ordinary own key, Object.entries
 // returns it, and config['__proto__'] is Object.prototype, so the merge ran
@@ -42,5 +42,38 @@ describe('sectionConfigForm', () => {
       expect(config.content).toBe(true);
       expect(Object.hasOwn(config, '0')).toBe(false);
     }
+  });
+});
+
+describe('sectionConfigForm: deep unsafe keys and non-object sections', () => {
+  it('removes __proto__/constructor/prototype at every depth, including in arrays', () => {
+    const { config } = sectionConfigForm(
+      '{"future":{"a":{"__proto__":{"x":1},"keep":2},"list":[{"__proto__":{"y":1},"ok":true}]},"ownEntities":{"state":"open","deep":{"prototype":{"z":1},"k":1}}}',
+      'group',
+    );
+    const json = JSON.stringify(config);
+    expect(json).not.toContain('__proto__');
+    expect(json).not.toContain('"prototype"');
+    expect(config.future.a).toEqual({ keep: 2 });
+    expect(config.future.list).toEqual([{ ok: true }]);
+    expect(config.ownEntities.deep).toEqual({ k: 1 });
+    expect(config.ownEntities.state).toBe('open');
+  });
+
+  it('keeps the default section object when the stored value is not an object', () => {
+    for (const bad of ['null', '"x"', '5', '[1]', 'true']) {
+      const { config } = sectionConfigForm(`{"ownEntities":${bad},"tags":false}`, 'group');
+      expect(config.ownEntities.state).toBe('default');
+      expect(config.ownEntities.ownNotes).toBe(true);
+      expect(config.tags).toBe(false);
+    }
+  });
+});
+
+describe('stripUnsafeKeys', () => {
+  it('leaves primitives and clean structures alone', () => {
+    expect(stripUnsafeKeys(null)).toBeNull();
+    expect(stripUnsafeKeys(3)).toBe(3);
+    expect(stripUnsafeKeys({ a: [1, { b: 2 }] })).toEqual({ a: [1, { b: 2 }] });
   });
 });

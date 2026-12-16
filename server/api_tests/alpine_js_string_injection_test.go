@@ -144,3 +144,50 @@ func TestAutocompleterKeepsLegitimateRequestValues(t *testing.T) {
 		t.Errorf("entity name was dropped")
 	}
 }
+
+// Ids and field names are validated against what HTML and forms allow, not
+// against the spellings the built-in callers use: a colon-bearing id and a
+// Unicode or spaced field name are legitimate and must survive.
+func TestAutocompleterKeepsUnusualButValidIdsAndNames(t *testing.T) {
+	tc := SetupTestEnv(t)
+	cases := []struct{ id, name string }{
+		{"selector:owner", "owner"},
+		{"i1", "Gr\u00f6\u00dfe"},
+		{"i2", "a b"},
+		{"i3", "tags[0].name"},
+	}
+	for _, c := range cases {
+		rr := doReq(tc, http.MethodGet, "/partials/autocompleter?profile=single&id="+url.QueryEscape(c.id)+"&elName="+url.QueryEscape(c.name), nil, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Errorf("id=%q name=%q: status %d", c.id, c.name, rr.Code)
+			continue
+		}
+		body := rr.Body.String()
+		exprs := jsUnescape(strings.Join(alpineExpressions(t, body), "\n"))
+		for _, want := range []string{"name: '" + c.name + "'", "'" + c.id + "-result-'"} {
+			if !strings.Contains(exprs, want) {
+				t.Errorf("id=%q name=%q: missing %q in:\n%s", c.id, c.name, want, exprs)
+			}
+		}
+		z := html.NewTokenizer(strings.NewReader(body))
+		var field, hidden, inputID bool
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+				continue
+			}
+			for _, a := range z.Token().Attr {
+				switch {
+				case a.Key == "data-selector-field" && a.Val == c.name:
+					field = true
+				case a.Key == "name" && a.Val == c.name:
+					hidden = true
+				case a.Key == "id" && a.Val == c.id:
+					inputID = true
+				}
+			}
+		}
+		if !field || !hidden || !inputID {
+			t.Errorf("id=%q name=%q: data-selector-field=%v hidden name=%v input id=%v", c.id, c.name, field, hidden, inputID)
+		}
+	}
+}

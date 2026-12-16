@@ -3,9 +3,11 @@ package groupio
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/afero"
 	"gorm.io/driver/sqlite"
@@ -28,7 +30,7 @@ func TestApplyImport_DropsNonRasterPreviews(t *testing.T) {
 			for _, p := range []models.Preview{
 				{Width: 100, Height: 100, ContentType: "text/html", Data: []byte("<script>alert(1)</script>")},
 				{Width: 120, Height: 120, ContentType: "image/svg+xml", Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)},
-				{Width: 140, Height: 140, ContentType: "image/jpeg", Data: []byte("JPEG_PREVIEW")},
+				{Width: 140, Height: 140, ContentType: "image/jpeg; x=\"<b>\"", Data: []byte("JPEG_PREVIEW")},
 			} {
 				p.ResourceId = &res.ID
 				if err := srcCtx.db.Create(&p).Error; err != nil {
@@ -51,10 +53,16 @@ func TestApplyImport_DropsNonRasterPreviews(t *testing.T) {
 			// row out of the tests that count rows in the shared one.
 			dstCtx := createTestContext(t)
 			if path == "create" {
-				db, err := gorm.Open(sqlite.Open("file:preview_ct_create?mode=memory&cache=shared"), &gorm.Config{})
+				dsn := fmt.Sprintf("file:preview_ct_create_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), time.Now().UnixNano())
+				db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 				if err != nil {
 					t.Fatal(err)
 				}
+				t.Cleanup(func() {
+					if sqlDB, err := db.DB(); err == nil {
+						sqlDB.Close()
+					}
+				})
 				migrateTestSchema(t, db)
 				dstCtx = newTestCtx(t, db, afero.NewMemMapFs(), nil)
 			}

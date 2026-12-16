@@ -1738,7 +1738,7 @@ func (a *pluginDBAdapter) PatchCategory(id uint, opts map[string]any) (map[strin
 			CustomEntityPickerResult:    patchString(opts, "custom_entity_picker_result", cat.CustomEntityPickerResult),
 			CustomEntityPickerResultCSS: patchString(opts, "custom_entity_picker_result_css", cat.CustomEntityPickerResultCSS),
 			CustomCSS:                   patchString(opts, "custom_css", cat.CustomCSS),
-			SectionConfig:               patchString(opts, "section_config", string(cat.SectionConfig)),
+			SectionConfig:               patchString(opts, "section_config", ""),
 			MetaSchema:                  patchString(opts, "meta_schema", cat.MetaSchema),
 		},
 		ID: id,
@@ -1933,7 +1933,7 @@ func (a *pluginDBAdapter) PatchResourceCategory(id uint, opts map[string]any) (m
 			CustomEntityPickerResult:    patchString(opts, "custom_entity_picker_result", rc.CustomEntityPickerResult),
 			CustomEntityPickerResultCSS: patchString(opts, "custom_entity_picker_result_css", rc.CustomEntityPickerResultCSS),
 			CustomCSS:                   patchString(opts, "custom_css", rc.CustomCSS),
-			SectionConfig:               patchString(opts, "section_config", string(rc.SectionConfig)),
+			SectionConfig:               patchString(opts, "section_config", ""),
 			MetaSchema:                  patchString(opts, "meta_schema", rc.MetaSchema),
 			AutoDetectRules:             patchString(opts, "auto_detect_rules", rc.AutoDetectRules),
 		},
@@ -2100,7 +2100,7 @@ func (a *pluginDBAdapter) PatchNoteType(id uint, opts map[string]any) (map[strin
 		CustomEntityPickerResultCSS: patchString(opts, "custom_entity_picker_result_css", nt.CustomEntityPickerResultCSS),
 		CustomCSS:                   patchString(opts, "custom_css", nt.CustomCSS),
 		MetaSchema:                  patchString(opts, "meta_schema", nt.MetaSchema),
-		SectionConfig:               patchString(opts, "section_config", string(nt.SectionConfig)),
+		SectionConfig:               patchString(opts, "section_config", ""),
 	}
 	result, err := a.ctx.CreateOrUpdateNoteType(editor)
 	if err != nil {

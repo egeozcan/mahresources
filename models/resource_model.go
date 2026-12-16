@@ -174,21 +174,27 @@ func BaseContentType(contentType string) string {
 
 // SanitizeSniffedContentType normalises a type returned by content detection
 // before it is stored. The base type comes from the detector's own table and
-// is kept, but a parameter can be copied from the file: mimetype appends an
-// HTML <meta charset> or an XML <?xml encoding?> verbatim, quotes and all
-// (issue #178). A parameter survives only when its name and value are plain
-// tokens, so the result is always a well-formed media type.
+// is kept, but the detector appends one document-controlled parameter: mimetype
+// copies an HTML <meta charset> or an XML <?xml encoding?> verbatim, quotes and
+// semicolons included (issue #178). So everything after the first semicolon is
+// one untrusted value, never a list of parameters: it survives only when,
+// taken whole, it is exactly `charset=<token>`, and the result carries at most
+// that one charset parameter. Anything else (a second parameter, a charset
+// value that contains a semicolon, a non-token character) leaves the base type
+// alone, so the result is always a well-formed media type.
 func SanitizeSniffedContentType(contentType string) string {
-	parts := strings.Split(contentType, ";")
-	out := strings.TrimSpace(parts[0])
-	for _, param := range parts[1:] {
-		name, value, ok := strings.Cut(param, "=")
-		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-		if ok && isSniffedParamToken(name) && isSniffedParamToken(value) {
-			out += "; " + name + "=" + value
+	base, rest, hasParams := strings.Cut(contentType, ";")
+	base = strings.TrimSpace(base)
+	if !hasParams {
+		return base
+	}
+	name, value, ok := strings.Cut(rest, "=")
+	if ok && strings.EqualFold(strings.TrimSpace(name), "charset") {
+		if value = strings.TrimSpace(value); isSniffedParamToken(value) {
+			return base + "; charset=" + value
 		}
 	}
-	return out
+	return base
 }
 
 func isSniffedParamToken(s string) bool {

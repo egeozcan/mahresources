@@ -17,6 +17,8 @@ var sniffedCharsetCases = []struct {
 	{"html hostile charset", "a.html", `<html><head><meta charset="x');probe('"></head><body>hi</body></html>`, "text/html"},
 	{"xml hostile encoding", "b.xml", `<?xml version="1.0" encoding="x');probe('"?><root/>`, "text/xml"},
 	{"html quoted junk", "c.html", `<html><head><meta charset='a"b<c>d&e'></head><body>hi</body></html>`, "text/html"},
+	{"html charset smuggles a second charset", "e.html", `<html><head><meta charset="utf-8;charset=koi8-r"></head><body>hi</body></html>`, "text/html"},
+	{"html charset smuggles a parameter", "f.html", `<html><head><meta charset="a;b=c"></head><body>hi</body></html>`, "text/html"},
 	{"html benign charset", "d.html", `<html><head><meta charset="utf-8"></head><body>hi</body></html>`, "text/html; charset=utf-8"},
 }
 

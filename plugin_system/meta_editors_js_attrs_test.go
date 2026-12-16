@@ -85,7 +85,30 @@ func TestMetaEditorsPathIsAJSStringLiteral(t *testing.T) {
 
 func TestMetaEditorsPlaceholderStaysInsideItsString(t *testing.T) {
 	pm := enableAllBundledPlugins(t)
-	exprs := strings.Join(metaEditorsAlpine(t, pm,
-		`[plugin:meta-editors:tags-input path="p" placeholder="x'+alert(1)+'"]`), "\n")
+	const payload = `x'+alert(1)+'`
+	code := `[plugin:meta-editors:tags-input path="p" placeholder="x'+alert(1)+'"]`
+	exprs := strings.Join(metaEditorsAlpine(t, pm, code), "\n")
 	assert.NotContains(t, exprs, "'+alert(1)+'", "the placeholder closed its JS string")
+
+	// A fix that deletes the placeholder would pass the check above: the
+	// input must carry it as a plain attribute that decodes to the original.
+	ctx := shortcodes.MetaShortcodeContext{EntityType: "group", EntityID: 7, Meta: json.RawMessage(`{}`)}
+	out := shortcodes.Process(context.Background(), code, ctx, bundledRenderer(pm), nil)
+	var found bool
+	z := html.NewTokenizer(strings.NewReader(out))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		attrs := map[string]string{}
+		for _, a := range z.Token().Attr {
+			attrs[a.Key] = a.Val
+		}
+		if attrs["x-model"] == "input" {
+			found = true
+			assert.Equal(t, payload, attrs["placeholder"], "the input lost or changed its placeholder")
+			assert.NotContains(t, attrs, ":placeholder", "the placeholder is still bound as JavaScript")
+		}
+	}
+	assert.True(t, found, "no input with x-model=input in: %s", out)
 }

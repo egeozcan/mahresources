@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/flosch/pongo2/v8"
 )
@@ -20,20 +22,42 @@ var partialContextKeys = []string{
 
 // The template places these keys inside JS strings in Alpine expressions
 // (issue #163), where HTML autoescape does not protect them. The template
-// escapes them for that context, and a value that is not shaped like what the
-// first-party callers send is dropped here as well.
+// escapes them for that context (|escapejs), so any value is already safe
+// there. The checks below are defence in depth. entity, usage, min and max are
+// identifiers and integers. id and elName are accepted as long as they are not
+// empty and carry no character that is significant to the JS or HTML contexts
+// they land in (quotes, backslash, angle brackets, ampersand, control
+// characters, and for id also whitespace, which an HTML id cannot contain).
+// Colons, dots, brackets and non-ASCII letters are real ids and field names
+// and are kept.
 var (
 	partialIdentifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	partialFieldName  = regexp.MustCompile(`^[A-Za-z0-9_.\-\[\]]+$`)
 	partialKeyFormats = map[string]func(string) bool{
 		"entity": partialIdentifier.MatchString,
 		"usage":  partialIdentifier.MatchString,
-		"id":     partialFieldName.MatchString,
-		"elName": partialFieldName.MatchString,
+		"id":     func(s string) bool { return isPartialToken(s, false) },
+		"elName": func(s string) bool { return isPartialToken(s, true) },
 		"min":    isPartialInt,
 		"max":    isPartialInt,
 	}
 )
+
+// isPartialToken reports whether s is usable as an element id (allowSpace
+// false) or a form field name (allowSpace true).
+func isPartialToken(s string, allowSpace bool) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case strings.ContainsRune("'\"`\\<>&", r), unicode.IsControl(r):
+			return false
+		case unicode.IsSpace(r) && !(allowSpace && r == ' '):
+			return false
+		}
+	}
+	return true
+}
 
 func isPartialInt(s string) bool {
 	_, err := strconv.Atoi(s)

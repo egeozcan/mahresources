@@ -22,11 +22,19 @@ export function sectionConfigForm(initialJson, type) {
     let parsed = {};
     try { parsed = initialJson ? JSON.parse(initialJson) : {}; } catch { parsed = {}; }
     if (!isPlainObject(parsed)) parsed = {};
+    // Drop the unsafe keys at every depth, so none reaches the hidden JSON input
+    // (the server rejects "__proto__" at any depth) and the user need not remove it.
+    parsed = stripUnsafeKeys(parsed);
     // Deep merge: defaults first, then parsed overrides
     const config = JSON.parse(JSON.stringify(defaults));
-    for (const [k, v] of safeEntries(parsed)) {
-        if (isPlainObject(v) && isPlainObject(config[k])) {
-            for (const [sk, sv] of safeEntries(v)) config[k][sk] = sv;
+    for (const [k, v] of Object.entries(parsed)) {
+        if (isPlainObject(config[k])) {
+            // A section object stays an object: a stored null (or any other
+            // non-object) resolves to the defaults on the server, and the
+            // template reads config.<section>.state.
+            if (isPlainObject(v)) {
+                for (const [sk, sv] of Object.entries(v)) config[k][sk] = sv;
+            }
         } else {
             config[k] = v;
         }
@@ -43,6 +51,16 @@ function isPlainObject(v) {
 // keys on save; a value stored before that must still not pollute the page.
 const unsafeKeys = new Set(['__proto__', 'constructor', 'prototype']);
 
-function safeEntries(obj) {
-    return Object.entries(obj).filter(([k]) => !unsafeKeys.has(k));
+// stripUnsafeKeys returns a copy of parsed JSON with the own keys __proto__,
+// constructor and prototype removed at every depth (nested objects and arrays).
+export function stripUnsafeKeys(value) {
+    if (Array.isArray(value)) return value.map(stripUnsafeKeys);
+    if (isPlainObject(value)) {
+        const out = {};
+        for (const [k, v] of Object.entries(value)) {
+            if (!unsafeKeys.has(k)) out[k] = stripUnsafeKeys(v);
+        }
+        return out;
+    }
+    return value;
 }

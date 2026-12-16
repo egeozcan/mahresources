@@ -638,7 +638,9 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// Include the latest preview row ID so custom-thumbnail uploads or
 		// regenerate (clear-thumbnails) actions invalidate any client cache.
 		previewVersion := ctx.LatestPreviewVersion(request.Context(), query.ID)
-		e := fmt.Sprintf(`"%v-%d-%d-%d"`, resource.Hash, query.Width, query.Height, previewVersion)
+		// The "v2" token versions the format: a pre-fix ETag (issue #152) may
+		// belong to a client's cached HTML/SVG body, so it must never match.
+		e := fmt.Sprintf(`"v2-%v-%d-%d-%d"`, resource.Hash, query.Width, query.Height, previewVersion)
 
 		writer.Header().Set("Etag", e)
 		writer.Header().Set("Cache-Control", "max-age=2592000")
@@ -664,12 +666,14 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			if err != nil {
 				fmt.Printf("\n[ERROR]: %v\n", err)
 			}
+			// A fallback is not the preview the ETag names.
+			writer.Header().Del("Etag")
 			writer.Header().Set("Cache-Control", "no-cache")
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
 			return
 		}
 
-		writer.Header().Set("Content-Type", thumbnail.ContentType)
+		writer.Header().Set("Content-Type", models.BaseContentType(thumbnail.ContentType))
 		writer.Header().Set("Content-Length", strconv.Itoa(len(thumbnail.Data)))
 		_, err = writer.Write(thumbnail.Data)
 

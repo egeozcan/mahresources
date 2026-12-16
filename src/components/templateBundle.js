@@ -11,6 +11,7 @@
 //     metaSchema, sectionConfig }
 //
 // Slot key -> hidden-input field name on the form.
+import { stripUnsafeKeys } from './sectionConfigForm.js';
 import { askToConfirm } from './confirmDialog.js';
 import { announceApplied, REVISION_APPLIED_EVENT } from './revisionApplied.js';
 import { changeSummary, diffRows, draftSections, draftSegments, draftWarnings, notAppliedSummary, sectionsOpenOnArrival } from './templateDraftReview.js';
@@ -349,7 +350,7 @@ export function templateBundle({ carrier, role = 'reuse' } = {}) {
       const data = window.Alpine.$data(el);
       if (data && data.config) {
         // Merge so any keys absent from the source keep their defaults.
-        Object.assign(data.config, parsed);
+        Object.assign(data.config, stripUnsafeKeys(parsed));
       }
     },
 

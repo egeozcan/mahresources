@@ -23,3 +23,17 @@ func TestValidateCarrierFieldsRefusesUnsafeSectionConfig(t *testing.T) {
 		}
 	}
 }
+
+// Only the exact empty string means "keep the current value" (the writers skip
+// SectionConfig == ""), so whitespace-only must be refused or an update would
+// store it over the prior layout.
+func TestValidateSectionConfigRefusesWhitespaceOnly(t *testing.T) {
+	for _, raw := range []string{" ", "\n", "\t ", "  \n"} {
+		if err := ValidateSectionConfig(raw); err == nil {
+			t.Errorf("whitespace-only %q was accepted", raw)
+		}
+	}
+	if err := ValidateSectionConfig(""); err != nil {
+		t.Errorf("empty string refused: %v", err)
+	}
+}

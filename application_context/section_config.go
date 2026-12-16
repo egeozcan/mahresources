@@ -4,18 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // ValidateSectionConfig checks a carrier's Section Config before it is stored
 // (issue #154). It was stored exactly as submitted, and the edit page's
 // sectionConfigForm.js merges the stored value into its defaults, where a
 // "__proto__" key reached Object.prototype in the browser of whoever opened
-// the page. An empty value is valid and means "keep the current one" on update
-// and "defaults" on create; so is JSON null. Anything else must be a JSON
-// object with no "__proto__" key at any depth.
+// the page. Only the exact empty string is the empty value (the writers test
+// SectionConfig == "", so whitespace-only must not pass as one): it is valid
+// and means "keep the current one" on update and "defaults" on create; so is
+// JSON null. Anything else must be a JSON object with no "__proto__" key at
+// any depth.
 func ValidateSectionConfig(raw string) error {
-	if strings.TrimSpace(raw) == "" {
+	if raw == "" {
 		return nil
 	}
 	var v any

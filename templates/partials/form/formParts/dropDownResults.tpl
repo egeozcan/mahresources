@@ -11,7 +11,7 @@
             x-ref="list"
             id="{{ id }}-listbox"
             role="listbox"
-            :aria-label="'{{ title|default:"Select an option"|escapejs }}'"
+            aria-label="{{ title|default:"Select an option" }}"
         >
             <template x-for="(result, index) in results" :key="index">
                     <div
