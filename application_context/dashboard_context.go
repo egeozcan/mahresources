@@ -54,10 +54,14 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	resWhere, resAnd := "", ""
 	noteWhere, noteAnd := "", ""
 	grpWhere, grpAnd := "", ""
+	var ownerArg, groupArg any
 	if scoped {
-		resWhere, resAnd = "WHERE owner_id IN ?", "AND owner_id IN ?"
-		noteWhere, noteAnd = "WHERE owner_id IN ?", "AND owner_id IN ?"
-		grpWhere, grpAnd = "WHERE id IN ?", "AND id IN ?"
+		var ownerCond, groupCond string
+		ownerCond, ownerArg = idSetCondition(ctx.db, "owner_id", scopeIDs)
+		groupCond, groupArg = idSetCondition(ctx.db, "id", scopeIDs)
+		resWhere, resAnd = "WHERE "+ownerCond, "AND "+ownerCond
+		noteWhere, noteAnd = "WHERE "+ownerCond, "AND "+ownerCond
+		grpWhere, grpAnd = "WHERE "+groupCond, "AND "+groupCond
 	}
 
 	query := fmt.Sprintf(`
@@ -83,12 +87,15 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	`, updatedFilter, resWhere, resAnd, noteWhere, noteAnd, grpWhere, grpAnd)
 
 	// Build params in placeholder order. The six owner/group sub-selects each take
-	// the scope-id slice (when scoped) before their LIMIT; the two tag sub-selects
-	// and the final LIMIT take only the limit.
+	// the scope argument (when scoped) before their LIMIT: the four resource and
+	// note sub-selects the owner one, the two group sub-selects the group one.
+	// The two tag sub-selects and the final LIMIT take only the limit.
 	params := make([]any, 0, 15)
 	for i := 0; i < 6; i++ {
-		if scoped {
-			params = append(params, scopeIDs)
+		if scoped && i < 4 {
+			params = append(params, ownerArg)
+		} else if scoped {
+			params = append(params, groupArg)
 		}
 		params = append(params, limit)
 	}

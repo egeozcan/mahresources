@@ -830,7 +830,16 @@ func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool)
 		return db, true
 	}
 	if isScoped {
-		return db.Where("from_group_id IN ? AND to_group_id IN ?", ids, ids), false
+		from, fromArg := idSetCondition(db, "from_group_id", ids)
+		// On SQLite two IN lists over unique_rel's leading columns make it probe
+		// every (from, to) pair, the square of the subtree. The unary + keeps
+		// to_group_id a membership check on the rows the from list finds.
+		toCol := "to_group_id"
+		if db.Dialector.Name() != "postgres" {
+			toCol = "+" + toCol
+		}
+		to, toArg := idSetCondition(db, toCol, ids)
+		return db.Where(from+" AND "+to, fromArg, toArg), false
 	}
 	return db, false
 }

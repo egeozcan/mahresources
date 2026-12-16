@@ -1,0 +1,12 @@
+//go:build postgres && json1 && fts5
+
+package application_context
+
+import "testing"
+
+// postgresMaxParameters is the extended protocol's bind ceiling.
+const postgresMaxParameters = 65535
+
+func TestScopeReadsPastTheBindCeiling_Postgres(t *testing.T) {
+	runScopeReadsPastTheBindCeiling(t, newMassEditPGContext(t), postgresMaxParameters+500)
+}

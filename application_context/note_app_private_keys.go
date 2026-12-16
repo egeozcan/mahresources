@@ -198,7 +198,8 @@ func (ctx *MahresourcesContext) noteAppScopedEntryPrivateKeys(scopeGroupID uint,
 		if len(ids) == 0 {
 			return map[string]bool{}, nil
 		}
-		q = q.Where("notes.owner_id IN ?", ids)
+		cond, arg := idSetCondition(q, "notes.owner_id", ids)
+		q = q.Where(cond, arg)
 	}
 	var grantIDs []uint
 	if err := q.Distinct().Pluck("app_entries.grant_id", &grantIDs).Error; err != nil {

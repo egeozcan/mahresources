@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -460,10 +461,10 @@ func (ctx *MahresourcesContext) GroupVisible(id uint) bool {
 //
 // Deliberately neither a `WHERE id IN (?)` query nor a subtreeScopeIDs() call:
 //
-//   - A query would have the scope callback append the whole allow-list as a
-//     second IN clause, so a large relation fan-out over a large subtree could
-//     trip SQLite's SQLITE_MAX_VARIABLE_NUMBER or Postgres's 65535-parameter
-//     ceiling and abort a valid export.
+//   - A query would bind the relation fan-out beside the scope callback's
+//     allow-list, so a large fan-out could trip SQLite's
+//     SQLITE_MAX_VARIABLE_NUMBER or Postgres's 65535-parameter ceiling and
+//     abort a valid export.
 //   - subtreeScopeIDs() re-runs the recursive group-tree CTE on every call, and
 //     callers invoke this once per BFS level with a caller-controlled,
 //     uncapped RelatedDepth — turning a long relation chain into
@@ -621,7 +622,35 @@ func scopeReadCallback(db *gorm.DB) {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	db.Where(fmt.Sprintf("%s.%s IN ?", db.Statement.Quote(table), col), sf.allowed)
+	cond, arg := sf.condition(db, fmt.Sprintf("%s.%s", db.Statement.Quote(table), col))
+	db.Where(cond, arg)
+}
+
+// maxInlinedScopeIDs bounds how many group ids a scoped statement binds as one
+// parameter each. Past it the set is bound as a single JSON array parameter, so
+// a subtree of any size costs one bind instead of running into SQLite's 32766
+// or Postgres's 65535 parameter ceiling (#112). Small sets stay inline to keep
+// the plans the engines already choose for them.
+const maxInlinedScopeIDs = 1000
+
+// idSetCondition returns "col IN ..." confining col to ids, and the single
+// argument it binds. An empty ids matches nothing; callers that mean deny-all
+// usually say "1 = 0" before reaching here.
+func idSetCondition(db *gorm.DB, col string, ids []uint) (string, any) {
+	if len(ids) <= maxInlinedScopeIDs {
+		return col + " IN ?", ids
+	}
+	encoded, _ := json.Marshal(ids) // []uint always encodes
+	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
+}
+
+// condition is idSetCondition over the allow-list snapshot, reusing its JSON
+// encoding across the statements of one request.
+func (sf *scopeFilter) condition(db *gorm.DB, col string) (string, any) {
+	if len(sf.allowed) <= maxInlinedScopeIDs {
+		return idSetCondition(db, col, sf.allowed)
+	}
+	return col + " IN (" + scopeIDsSubquery(db) + ")", sf.relationScopeJSON()
 }
 
 // scopeCreateCallback rejects inserts whose owner falls outside the scoped
@@ -721,11 +750,10 @@ func scopeCreateCallback(db *gorm.DB) {
 // lets the database assign ids and only ever uses {ID: n} as a Model handle).
 //
 // One indexed lookup per referenced row, deliberately not batched into a single
-// IN query over the whole append: the scope callback already appends the full
-// subtree allow-list to this read, so batching would add the append's length to a
-// parameter count that is already the size of the subtree, and a large append
-// over a large subtree is exactly where SQLite's SQLITE_MAX_VARIABLE_NUMBER and
-// Postgres's 65535-parameter ceiling bite. The lookups are local to the caller's
+// IN query over the whole append: the scope callback already binds up to
+// maxInlinedScopeIDs ids on this read, so batching would add the append's length
+// to that, and a large append is exactly where SQLite's SQLITE_MAX_VARIABLE_NUMBER
+// and Postgres's 65535-parameter ceiling bite. The lookups are local to the caller's
 // open transaction and bounded by the association list the caller submitted.
 func rowInScope(db *gorm.DB, table string, id uint) bool {
 	var count int64

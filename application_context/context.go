@@ -1727,7 +1727,8 @@ func metaKeys(ctx *MahresourcesContext, table string) ([]contracts.MetaKey, erro
 			return q.Where("1 = 0")
 		}
 		if scoped {
-			return q.Where(fmt.Sprintf("%v.%v IN ?", table, scopeCol), ids)
+			cond, arg := idSetCondition(q, fmt.Sprintf("%v.%v", table, scopeCol), ids)
+			return q.Where(cond, arg)
 		}
 		return q
 	}
