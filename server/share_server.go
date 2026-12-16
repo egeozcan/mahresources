@@ -669,6 +669,30 @@ func sharedCalendarContent(raw []byte) map[string]interface{} {
 	return map[string]interface{}{"calendars": out}
 }
 
+// sharedTemplateNote is the note a share page's templates render against: a
+// shallow copy whose calendar blocks carry sharedCalendarContent, the same
+// projection the page's own calendar block publishes. [property] walks any
+// field of the note, so against the stored note Blocks.N.Content printed the
+// private feed URLs that projection drops (#160).
+func sharedTemplateNote(note *models.Note) *models.Note {
+	copied := *note
+	copied.Blocks = make([]*models.NoteBlock, len(note.Blocks))
+	for i, block := range note.Blocks {
+		if block == nil || block.Type != "calendar" {
+			copied.Blocks[i] = block
+			continue
+		}
+		projected := *block
+		raw, err := json.Marshal(sharedCalendarContent(block.Content))
+		if err != nil {
+			raw = []byte(`{"calendars":[]}`)
+		}
+		projected.Content = raw
+		copied.Blocks[i] = &projected
+	}
+	return &copied
+}
+
 func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note, shareToken string) {
 	template := pongo2.Must(s.templateSet.FromFile("/shared/displayNote.tpl"))
 
@@ -828,7 +852,8 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 	}
 
 	// Opt-in NoteType templating for the public share page (Phase 6 item 2).
-	shareCustomHeader, shareCustomCSS := s.processShareTemplates(note)
+	// It reads the blocks the page publishes, not the stored ones (#160).
+	shareCustomHeader, shareCustomCSS := s.processShareTemplates(sharedTemplateNote(note))
 
 	ctx := pongo2.Context{
 		"note":            note,

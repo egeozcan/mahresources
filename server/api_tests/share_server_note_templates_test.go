@@ -139,3 +139,33 @@ func assertNotContains(t *testing.T, haystack, needle, msg string) {
 		t.Errorf("%s: expected NOT to find %q", msg, needle)
 	}
 }
+
+// #160: the share page's custom header rendered against the stored note, so
+// [property path="Blocks.N.Content"] printed a calendar block's private ICS
+// feed URL that the page's own calendar projection (#108) leaves out.
+// Templates now render against the same projection the page publishes.
+func TestShareServer_NoteTemplates_HeaderSeesProjectedBlocks(t *testing.T) {
+	tc := SetupTestEnv(t)
+	nt := &models.NoteType{
+		Name:                   "BlockDump",
+		ApplyTemplatesToShares: true,
+		CustomHeader:           `B0=[property path="Blocks.0.Content"]:END EACH=[each path="Blocks"][property path="Content"][/each]:END`,
+	}
+	if err := tc.DB.Create(nt).Error; err != nil {
+		t.Fatalf("create note type: %v", err)
+	}
+	note := &models.Note{Name: "CalendarNote", NoteTypeId: &nt.ID}
+	if err := tc.DB.Create(note).Error; err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	block := &models.NoteBlock{NoteID: note.ID, Type: "calendar", Position: "a", State: []byte("{}"),
+		Content: []byte(`{"calendars":[{"id":"c1","name":"WorkCal","color":"#f00","source":{"type":"url","url":"https://cal.example/private/SECRETFEEDTOKEN/basic.ics"}}]}`)}
+	if err := tc.DB.Create(block).Error; err != nil {
+		t.Fatalf("create block: %v", err)
+	}
+
+	body := renderShare(t, tc, note.ID)
+	assertNotContains(t, body, "SECRETFEEDTOKEN", "share page publishes the calendar feed URL")
+	header := body[strings.Index(body, "B0="):]
+	assertContains(t, header[:strings.Index(header, ":END")], "WorkCal", "the header still reads the calendar's name")
+}
