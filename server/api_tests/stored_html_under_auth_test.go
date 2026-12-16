@@ -318,13 +318,6 @@ func TestStoredHTML_AuthOn_RawShortcodesInUserContentStayEscaped(t *testing.T) {
 					assertNoLiveStoredXSS(t, fmt.Sprintf("%s, deferred body %d", where, i), deferred)
 					rendered += deferred
 				}
-				if strings.HasPrefix(c.text, "[mrql") {
-					// An [mrql] in user content runs no query under auth
-					// (#106), so there is no expansion to check: it renders
-					// the refusal instead.
-					require.Contains(t, rendered, "queries are unavailable", "%s: the [mrql] should be refused", where)
-					continue
-				}
 				// Positive control: the shortcode did expand, escaped. Pongo2's
 				// own escaping writes &quot;, so this form is the shortcode's.
 				require.Contains(t, rendered, html.EscapeString(hostileValue), "%s: the shortcode rendered its value escaped", where)

@@ -36,26 +36,26 @@ func buildExcerptFixture(t *testing.T, tc *TestContext) scopeFixture {
 	return f
 }
 
-func TestExcerptShortcode_TemplateIsScoped(t *testing.T) {
+func TestExcerptShortcode_DescriptionPreviewIsScoped(t *testing.T) {
 	tc := setupAuthEnv(t)
 	f := buildExcerptFixture(t, tc)
 	admin := roleBearer(t, tc, models.RoleAdmin)
 
 	list := `[mrql query="type = note" scope="global"]<p>[excerpt]</p>[/mrql]`
-	html := renderAsTemplate(t, tc, f.bearer, "note", f.nInID, list)
+	html := previewHTML(t, previewDescription(tc, f.bearer, "note", f.nInID, list))
 	if !strings.Contains(html, "in-subtree-text") || strings.Contains(html, "out-subtree-text") {
 		t.Errorf("confined user's [mrql] excerpts: %s", html)
 	}
-	if html := renderAsTemplate(t, tc, admin, "note", f.nInID, list); !strings.Contains(html, "out-subtree-text") {
+	if html := previewHTML(t, previewDescription(tc, admin, "note", f.nInID, list)); !strings.Contains(html, "out-subtree-text") {
 		t.Errorf("control: an admin should see the outside note's excerpt: %s", html)
 	}
 
 	using := `[using query='type = note AND name = "sf-nOut"' scope="global"][excerpt][else]none[/using]`
-	html = renderAsTemplate(t, tc, f.bearer, "note", f.nInID, using)
+	html = previewHTML(t, previewDescription(tc, f.bearer, "note", f.nInID, using))
 	if !strings.Contains(html, "none") || strings.Contains(html, "out-subtree-text") {
 		t.Errorf("confined user's [using] excerpt: %s", html)
 	}
-	if html := renderAsTemplate(t, tc, admin, "note", f.nInID, using); !strings.Contains(html, "out-subtree-text") {
+	if html := previewHTML(t, previewDescription(tc, admin, "note", f.nInID, using)); !strings.Contains(html, "out-subtree-text") {
 		t.Errorf("control: an admin should switch to the outside note: %s", html)
 	}
 }

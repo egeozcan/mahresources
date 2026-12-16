@@ -11,8 +11,8 @@ import (
 
 // [using] loads its target through the shortcode query executor, so the target
 // is confined to the viewer's subtree exactly as an [mrql] result is. These run
-// the real executor through a template slot on the entity's detail page (see
-// renderAsTemplate): a Description runs no query under -auth (#106).
+// the real executor through the description preview, which renders shortcodes
+// against the entity the way its detail page does.
 
 func TestUsingShortcode_ScopedPrincipalCannotReachOutside(t *testing.T) {
 	tc := setupAuthEnv(t)
@@ -27,7 +27,7 @@ func TestUsingShortcode_ScopedPrincipalCannotReachOutside(t *testing.T) {
 
 	preview := func(bearer, text string) string {
 		t.Helper()
-		return renderAsTemplate(t, tc, bearer, "note", f.nInID, text)
+		return previewHTML(t, previewDescription(tc, bearer, "note", f.nInID, text))
 	}
 	const body = `[property path="Name"][else]hidden`
 
@@ -79,8 +79,8 @@ func TestUsingShortcode_BodyRendersAgainstTarget(t *testing.T) {
 		t.Fatalf("set meta: %v", err)
 	}
 
-	html := renderAsTemplate(t, tc, f.bearer, "note", f.nInID,
-		`[using rel="owner"][meta path="status" inline="true"]|[link]|[using rel="owner"][property path="Name"][/using][/using]`)
+	html := previewHTML(t, previewDescription(tc, f.bearer, "note", f.nInID,
+		`[using rel="owner"][meta path="status" inline="true"]|[link]|[using rel="owner"][property path="Name"][/using][/using]`))
 	want := fmt.Sprintf("active|/group?id=%d|sf-root", f.childID)
 	if !strings.Contains(html, want) {
 		t.Errorf("expected %q in %s", want, html)
