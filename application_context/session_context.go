@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"mahresources/auth"
@@ -270,14 +271,46 @@ func instantExpr(db *gorm.DB, operand string) string {
 	return operand
 }
 
+// sessionNormalizer records, per database handle, that the one-time legacy
+// timestamp rewrite has finished in this process.
+type sessionNormalizer struct {
+	mu   sync.Mutex
+	done bool
+}
+
+var sessionNormalizers sync.Map // *gorm.DB -> *sessionNormalizer
+
+// normalizeSessionTimestampsOnce runs normalizeSessionTimestamps the first time
+// it is called for a database handle in this process and never again after it
+// succeeds (a failure is retried by the next sweep). The repo has no
+// versioned data-migration table for this, and rows only ever need rewriting
+// once: everything the app has written since the UTC change is already UTC, so
+// the routine sweep must not scan live sessions under SQLite's writer lock.
+func normalizeSessionTimestampsOnce(c context.Context, db *gorm.DB) error {
+	v, _ := sessionNormalizers.LoadOrStore(db, &sessionNormalizer{})
+	n := v.(*sessionNormalizer)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.done {
+		return nil
+	}
+	if err := normalizeSessionTimestamps(c, db); err != nil {
+		return err
+	}
+	n.done = true
+	return nil
+}
+
 // normalizeSessionTimestamps rewrites SQLite session timestamps that carry a
 // non-UTC offset (rows written before the app stored UTC) to the UTC form the
-// app now writes, in bounded batches. Afterwards every stored value ends in
-// "+00:00", so the text comparison the sweep runs on the expires_at index
-// equals the instant comparison. strftime converts the offset to UTC; its
+// app now writes. Afterwards every stored value ends in "+00:00", so the text
+// comparison the sweep runs on the expires_at index equals the instant
+// comparison. It advances by primary key: each step finds the upper id of the
+// next expiredSessionBatch rows after the last one handled, then updates only
+// that id range, so no statement scans the table or revisits an
+// already-normalized prefix. strftime converts the offset to UTC; its
 // millisecond precision is finer than any session decision needs. Unparseable
-// values (strftime NULL) are left alone and excluded from the batch selector so
-// they cannot keep the loop spinning.
+// values (strftime NULL) are left alone.
 func normalizeSessionTimestamps(c context.Context, db *gorm.DB) error {
 	fix := func(col string) string {
 		return "COALESCE(strftime('%Y-%m-%d %H:%M:%f', " + col + ") || '+00:00', " + col + ")"
@@ -285,17 +318,27 @@ func normalizeSessionTimestamps(c context.Context, db *gorm.DB) error {
 	pending := func(col string) string {
 		return "(" + col + " NOT LIKE '%+00:00' AND strftime('%s', " + col + ") IS NOT NULL)"
 	}
-	query := "UPDATE sessions SET expires_at = " + fix("expires_at") + ", last_seen_at = " + fix("last_seen_at") +
-		" WHERE id IN (SELECT id FROM sessions WHERE " + pending("expires_at") + " OR " + pending("last_seen_at") + " LIMIT ?)"
+	update := "UPDATE sessions SET expires_at = " + fix("expires_at") + ", last_seen_at = " + fix("last_seen_at") +
+		" WHERE id > ? AND id <= ? AND (" + pending("expires_at") + " OR " + pending("last_seen_at") + ")"
+	var after uint
 	for {
 		if err := c.Err(); err != nil {
 			return err
 		}
-		res := db.WithContext(c).Exec(query, expiredSessionBatch)
-		if res.Error != nil {
-			return res.Error
+		var ids []uint
+		if err := db.WithContext(c).Model(&models.Session{}).Where("id > ?", after).
+			Order("id").Limit(expiredSessionBatch).Pluck("id", &ids).Error; err != nil {
+			return err
 		}
-		if res.RowsAffected < expiredSessionBatch {
+		if len(ids) == 0 {
+			return nil
+		}
+		upper := ids[len(ids)-1]
+		if err := db.WithContext(c).Exec(update, after, upper).Error; err != nil {
+			return err
+		}
+		after = upper
+		if len(ids) < expiredSessionBatch {
 			return nil
 		}
 	}
@@ -348,13 +391,13 @@ func (ctx *MahresourcesContext) deleteExpiredSessions(c context.Context) (int64,
 	lock := ""
 	if ctx.Config.DbType == constants.DbTypePosgres {
 		lock = " FOR UPDATE SKIP LOCKED"
-	} else if err := normalizeSessionTimestamps(c, ctx.db); err != nil {
+	} else if err := normalizeSessionTimestampsOnce(c, ctx.db); err != nil {
 		return 0, err
 	}
 	// Expiry order with id as the tie-breaker, so the batch seeks on the
 	// expires_at index and touches only expired rows instead of scanning a live
 	// prefix in id order under SQLite's writer lock. The bound is UTC to match
-	// the UTC text stored (see normalizeSessionTimestamps).
+	// the UTC text stored (see normalizeSessionTimestampsOnce).
 	query := "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at <= ? ORDER BY expires_at, id LIMIT ?" + lock + ")"
 	var total int64
 	for {

@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -133,5 +134,38 @@ func TestAuthenticateAndCreateSessionCapRanksByInstantAcrossOffsets(t *testing.T
 	}
 	if sessionExists(ctx, expiredByInstant) {
 		t.Fatal("an expired session survived the cap")
+	}
+}
+
+// Normalisation runs once per process (R4-5): rows legacy-offset text seeded
+// after the first sweep are not rewritten by later sweeps, so the routine sweep
+// holds no full-table UPDATE, and the one-time step itself advances by id.
+func TestRoutineSweepDoesNotRenormalize(t *testing.T) {
+	ctx, u := newSweepTestContext(t)
+	now := time.Now()
+	west := time.FixedZone("west", -10*3600)
+	if _, err := ctx.DeleteExpiredSessions(); err != nil { // first sweep: the one-time step
+		t.Fatal(err)
+	}
+	id := seedSessionText(t, ctx, u.ID, 1, now.Add(time.Hour), now, west, west)
+	if _, err := ctx.DeleteExpiredSessions(); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	ctx.db.Raw("SELECT expires_at FROM sessions WHERE id = ?", id).Scan(&raw)
+	if strings.HasSuffix(raw, "+00:00") {
+		t.Fatalf("a later sweep rewrote a row (%s); normalisation must not rerun", raw)
+	}
+	// The explicit step still converts it, across more rows than one batch.
+	for i := 2; i < expiredSessionBatch+4; i++ {
+		seedSessionText(t, ctx, u.ID, i, now.Add(time.Hour), now, west, west)
+	}
+	if err := normalizeSessionTimestamps(context.Background(), ctx.db); err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	ctx.db.Raw("SELECT COUNT(*) FROM sessions WHERE expires_at NOT LIKE '%+00:00' OR last_seen_at NOT LIKE '%+00:00'").Scan(&left)
+	if left != 0 {
+		t.Fatalf("%d rows left unnormalised across batches", left)
 	}
 }

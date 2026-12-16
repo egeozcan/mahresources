@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestPasswordPTYHelper(t *testing.T) {
 		fmt.Printf("ERR:%v\r\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("LEN:%d\r\n", len(pw))
+	fmt.Printf("LEN:%d HEX:%x\r\n", len(pw), pw)
 	os.Exit(0)
 }
 
@@ -148,5 +149,124 @@ func TestPasswordPromptCtrlCRestoresEcho(t *testing.T) {
 	}
 	if !echoOn(t, p.master) {
 		t.Fatal("Ctrl-C left the terminal with echo off")
+	}
+}
+
+// R4-2: echo must stay off for the whole exchange, including the interval
+// between the first answer and the second label, and input typed ahead of the
+// confirmation prompt must not be echoed.
+func TestPasswordPromptEchoStaysOffBetweenEntries(t *testing.T) {
+	c, p := startPTYHelper(t, "confirm")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("firstsecret\r"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	buf := make([]byte, 256)
+	for !strings.Contains(out.String(), "Repeat password: ") {
+		if echoOn(t, p.master) {
+			t.Fatalf("echo was on between the two prompts; output %q", out.String())
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out; got %q", out.String())
+		}
+		_ = p.master.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
+		n, _ := p.master.Read(buf)
+		out.Write(buf[:n])
+	}
+	if echoOn(t, p.master) {
+		t.Fatal("echo was on when the confirmation label appeared")
+	}
+	if _, err := p.master.WriteString("secondsecret\r"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "ERR:")
+	if err := c.Wait(); err == nil {
+		t.Fatal("mismatched confirmation should fail")
+	}
+	if strings.Contains(out.String(), "secret") {
+		t.Fatalf("typed-ahead input was echoed: %q", out.String())
+	}
+	if !echoOn(t, p.master) {
+		t.Fatal("echo not restored")
+	}
+}
+
+// R4-8: escape sequences from arrow keys are not password text; the helper
+// reports the exact bytes resolve() returned.
+func TestPasswordPromptStripsEscapeSequences(t *testing.T) {
+	cases := []struct{ name, in, wantHex string }{
+		{"left arrow", "ab\x1b[Dc\r", "616263"},
+		{"up and home", "\x1b[Aab\x1b[1;5Hc\r", "616263"},
+		{"ss3 arrow", "a\x1bOBb\r", "6162"},
+		{"backspace by kernel", "abx\x7fc\r", "616263"},
+		{"plain", "pa ss\r", "7061207373"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p := startPTYHelper(t, "single")
+			var out bytes.Buffer
+			p.readUntil(t, &out, "Password: ")
+			if _, err := p.master.WriteString(tc.in); err != nil {
+				t.Fatal(err)
+			}
+			p.readUntil(t, &out, "HEX:"+tc.wantHex+"\r")
+			if err := c.Wait(); err != nil {
+				t.Fatalf("helper: %v (%q)", err, out.String())
+			}
+		})
+	}
+}
+
+// R4-7: SIGINT and SIGTERM while prompting restore echo and exit 130.
+func TestPasswordPromptSignalRestoresEcho(t *testing.T) {
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			c, p := startPTYHelper(t, "confirm")
+			var out bytes.Buffer
+			p.readUntil(t, &out, "Password: ")
+			if echoOn(t, p.master) {
+				t.Fatal("echo on while prompting")
+			}
+			if err := c.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			p.readUntil(t, &out, "Password: \r\n")
+			waited := make(chan error, 1)
+			go func() { waited <- c.Wait() }()
+			var err error
+			select {
+			case err = <-waited:
+			case <-time.After(10 * time.Second):
+				_ = c.Process.Kill()
+				t.Fatal("helper did not exit after the signal")
+			}
+			ee, ok := err.(*exec.ExitError)
+			if !ok || ee.ExitCode() != 130 {
+				t.Fatalf("exit = %v, want status 130", err)
+			}
+			if !echoOn(t, p.master) {
+				t.Fatal("signal left the terminal with echo off")
+			}
+		})
+	}
+}
+
+// Input typed ahead of the confirmation label sits in the queue while the
+// first answer is processed; none of it may reach the transcript.
+func TestPasswordPromptTypedAheadIsNotEchoed(t *testing.T) {
+	c, p := startPTYHelper(t, "confirm")
+	var out bytes.Buffer
+	p.readUntil(t, &out, "Password: ")
+	if _, err := p.master.WriteString("samesecret\rsamesecret\r"); err != nil {
+		t.Fatal(err)
+	}
+	p.readUntil(t, &out, "LEN:10")
+	if err := c.Wait(); err != nil {
+		t.Fatalf("helper: %v (%q)", err, out.String())
+	}
+	if strings.Contains(out.String(), "secret") {
+		t.Fatalf("typed-ahead input was echoed: %q", out.String())
 	}
 }

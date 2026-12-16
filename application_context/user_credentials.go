@@ -53,7 +53,8 @@ func (ctx *MahresourcesContext) SetUserPassword(id uint, newPassword string) err
 // stored hash with the one that was verified. Holding the user-management lock
 // (on SQLite, the writer lock) across the compare let any account, a guest
 // included, stall every writer by looping wrong guesses. A reset that commits
-// between the check and the lock changes the hash, so the change is refused.
+// between the check and the lock changes the hash, and one that disables the account sets Disabled; either
+// refuses the change.
 func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, newPassword string, keepSessionTokenHash *string) error {
 	hash, err := validatedPasswordHash(newPassword)
 	if err != nil {
@@ -76,6 +77,12 @@ func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, 
 			return err
 		}
 		name = current.Username
+		// An administrator may have disabled the account (revoking its sessions
+		// and tokens, hash untouched) while bcrypt ran unlocked. Login rejects a
+		// disabled account the same way.
+		if current.Disabled {
+			return ErrUserDisabled
+		}
 		// Both operands are server-side values; no constant-time compare needed.
 		if current.PasswordHash != verified.PasswordHash {
 			return ErrInvalidCredentials

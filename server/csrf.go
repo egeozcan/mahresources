@@ -82,8 +82,8 @@ func csrfExempt(r *http.Request) bool {
 // full multipart or JSON body (which would defeat the per-upload size limits applied
 // downstream via http.MaxBytesReader). Resolution order:
 //  1. X-CSRF-Token header — sent by the JS fetch layer for all AJAX requests.
-//  2. csrf_token field of an application/x-www-form-urlencoded body — native
-//     non-upload forms. The body is buffered and put back unchanged, so a
+//  2. csrf_token field of an application/x-www-form-urlencoded body of a POST,
+//     PUT or PATCH (the lowercase type, as ParseForm) — native non-upload forms. The body is buffered and put back unchanged, so a
 //     handler that reads r.Body itself (plugin pages and plugin API routes)
 //     still gets the form; those handlers drop the token before a plugin
 //     sees it.
@@ -98,7 +98,13 @@ func csrfTokenFromRequest(r *http.Request) string {
 	// reads a token from is a body the redactor strips it from (#118).
 	switch kind, _ := plugin_system.CSRFTokenBodyKind(r.Header.Get("Content-Type")); kind {
 	case plugin_system.CSRFBodyURLEncoded:
-		return takeURLEncodedCSRFToken(r)
+		// Only the methods ParseForm reads a body for, as master's
+		// PostFormValue: a DELETE's form body was never read for a token.
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			return takeURLEncodedCSRFToken(r)
+		}
+		return ""
 	case plugin_system.CSRFBodyMultipart:
 		return peekMultipartCSRFToken(r)
 	}

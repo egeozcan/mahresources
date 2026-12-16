@@ -6,11 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"sync"
-	"syscall"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -66,123 +62,44 @@ func (p *passwordInput) resolve(cmd *cobra.Command, confirm bool) (string, error
 	if !isTerminal {
 		return "", errors.New("no password given: pass --password-stdin to read it from standard input, or run in a terminal to be prompted")
 	}
-	pw, err := promptPassword(cmd, f, "Password: ")
+	labels := []string{"Password: "}
+	if confirm && !p.stdin {
+		labels = append(labels, "Repeat password: ")
+	}
+	pws, err := promptPasswords(cmd, f, labels...)
 	if err != nil {
 		return "", err
 	}
-	if confirm && !p.stdin {
-		again, err := promptPassword(cmd, f, "Repeat password: ")
-		if err != nil {
-			return "", err
-		}
-		if again != pw {
-			return "", errors.New("the passwords do not match")
-		}
+	if len(pws) == 2 && pws[0] != pws[1] {
+		return "", errors.New("the passwords do not match")
 	}
-	return pw, nil
+	return pws[0], nil
 }
 
-// promptPassword reads one line from the terminal f with echo off for the
-// whole exchange. Echo is switched off (term.MakeRaw) BEFORE the label is
-// printed: a user or script that answers the instant the prompt appears would
-// otherwise have the password echoed in the window between the label and
-// term.ReadPassword's own echo-off. This function is the single owner of the
-// terminal state: setup, the interrupt/terminate path and restoration all go
-// through one sync.Once-guarded restore.
-//
-// Raw mode also turns off the terminal's own line editing and signal keys, so
-// the line is assembled here: Enter ends it, Backspace/Delete erase a rune,
-// Ctrl-C restores the terminal and exits 130, Ctrl-D on an empty line is an
-// end of input, other control bytes are ignored.
-func promptPassword(cmd *cobra.Command, f *os.File, label string) (string, error) {
-	fd := int(f.Fd())
-	stderr := cmd.ErrOrStderr()
-	state, err := term.MakeRaw(fd)
-	if err != nil {
-		return "", fmt.Errorf("read password: disable terminal echo: %w", err)
-	}
-	var once sync.Once
-	restore := func() { once.Do(func() { _ = term.Restore(fd, state) }) }
-	defer restore()
-
-	sigs := make(chan os.Signal, 1)
-	done := make(chan struct{})
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer func() {
-		signal.Stop(sigs)
-		close(done)
-	}()
-	interrupted := func() {
-		restore()
-		fmt.Fprintln(stderr)
-		os.Exit(130)
-	}
-	go func() {
-		select {
-		case <-sigs:
-			interrupted()
-		case <-done:
-		}
-	}()
-
-	// Raw mode disables output post-processing, so the label has no newline
-	// to translate; the newline after the line is written once restored.
-	fmt.Fprint(stderr, label)
-	pw, rerr := readRawLine(f)
-	if errors.Is(rerr, errInterrupted) {
-		interrupted()
-	}
-	restore()
-	fmt.Fprintln(stderr)
-	if rerr != nil {
-		return "", fmt.Errorf("read password: %w", rerr)
-	}
-	if len(pw) == 0 {
-		return "", errors.New("empty password")
-	}
-	return string(pw), nil
-}
-
-var errInterrupted = errors.New("interrupted")
-
-// readRawLine reads a line from a terminal in raw mode.
-func readRawLine(r io.Reader) ([]byte, error) {
-	var line []byte
-	buf := make([]byte, 1)
-	for {
-		n, err := r.Read(buf)
-		if n == 1 {
-			switch c := buf[0]; {
-			case c == '\r' || c == '\n':
-				return line, nil
-			case c == 0x03:
-				return nil, errInterrupted
-			case c == 0x04:
-				if len(line) == 0 {
-					return nil, io.EOF
+// cleanPasswordLine drops the bytes of a terminal line that are not password
+// text: complete escape sequences (CSI "ESC [ ... final", SS3 "ESC O x", as
+// sent by arrow and function keys), a lone ESC and other control bytes.
+func cleanPasswordLine(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case c == 0x1b:
+			if i+1 < len(raw) && raw[i+1] == '[' {
+				i += 2
+				for i < len(raw) && raw[i] >= 0x20 && raw[i] <= 0x3f {
+					i++
 				}
-				return line, nil
-			case c == 0x7f || c == 0x08:
-				if len(line) > 0 {
-					_, size := utf8.DecodeLastRune(line)
-					line = line[:len(line)-size]
-				}
-			case c < 0x20:
-				// Other control bytes (escape sequences, Tab) are not password text.
-			default:
-				if len(line) >= maxPasswordLine {
-					return nil, fmt.Errorf("password is too long (limit %d bytes)", maxPasswordLine)
-				}
-				line = append(line, c)
+				// raw[i] is the final byte (0x40-0x7e), consumed by the loop's i++.
+			} else if i+1 < len(raw) && raw[i+1] == 'O' {
+				i += 2
 			}
-		}
-		if err != nil {
-			if err == io.EOF && len(line) > 0 {
-				return line, nil
-			}
-			return nil, err
+		case c < 0x20 || c == 0x7f:
+		default:
+			out = append(out, c)
 		}
 	}
+	return out
 }
 
 // readPasswordLine reads the first line of r, without its line ending. A line

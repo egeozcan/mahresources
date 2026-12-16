@@ -162,43 +162,36 @@ func TestPluginBodyNeverCarriesCSRFToken(t *testing.T) {
 	}
 }
 
-// A URL-encoded media type is recognised by parsing it, not by a case-sensitive
-// prefix: a mixed-case type with parameters is a form on both plugin mounts, so
-// a body token is accepted and the plugin never sees it.
+// A mixed-case URL-encoded type is still stripped broadly when the token came
+// as a header: the plugin never sees a stray csrf_token on either mount. A
+// body-only token in such a form is not accepted (master's lowercase prefix).
 func TestPluginFormMixedCaseContentType(t *testing.T) {
 	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
 	cookie, token := loginCookieAndCSRF(t, tc)
 	const mixed = "Application/X-WWW-Form-Urlencoded; charset=UTF-8"
 
-	cases := []struct {
-		name    string
-		headers map[string]string
-		body    string
-	}{
-		{"form field token", nil, "forget=42&csrf_token=" + token + "&keep=x%20y"},
-		{"header token and field", map[string]string{"X-CSRF-Token": token}, "forget=42&csrf_token=stray&keep=x%20y"},
-	}
-	for _, c := range cases {
-		for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
-			h := map[string]string{"Content-Type": mixed}
-			for k, v := range c.headers {
-				h[k] = v
-			}
-			rr := doReq(tc, http.MethodPost, path, h, []*http.Cookie{cookie}, strings.NewReader(c.body))
-			if rr.Code != http.StatusOK {
-				t.Fatalf("%s POST %s: want 200, got %d: %s", c.name, path, rr.Code, rr.Body.String())
-			}
-			out := rr.Body.String()
-			if i := strings.Index(out, "<p>forget="); i >= 0 {
-				out = out[i : i+strings.Index(out[i:], "</p>")]
-			}
-			out = strings.ReplaceAll(out, `\u0026`, "&")
-			if strings.Contains(out, "stray") || strings.Contains(out, token) || strings.Contains(out, "csrf_token=") {
-				t.Errorf("%s POST %s: plugin saw the token: %s", c.name, path, out)
-			}
-			if !strings.Contains(out, "forget=42&keep=x%20y") {
-				t.Errorf("%s POST %s: plugin lost the form: %s", c.name, path, out)
-			}
+	for _, path := range []string{"/plugins/formecho/echo", "/v1/plugins/formecho/echo"} {
+		rr := doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": mixed},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token="+token+"&keep=x%20y"))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("POST %s with only a body token: want 403, got %d", path, rr.Code)
+		}
+
+		rr = doReq(tc, http.MethodPost, path, map[string]string{"Content-Type": mixed, "X-CSRF-Token": token},
+			[]*http.Cookie{cookie}, strings.NewReader("forget=42&csrf_token=stray&keep=x%20y"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("POST %s with a header token: want 200, got %d: %s", path, rr.Code, rr.Body.String())
+		}
+		out := rr.Body.String()
+		if i := strings.Index(out, "<p>forget="); i >= 0 {
+			out = out[i : i+strings.Index(out[i:], "</p>")]
+		}
+		out = strings.ReplaceAll(out, `\u0026`, "&")
+		if strings.Contains(out, "stray") || strings.Contains(out, "csrf_token=") {
+			t.Errorf("POST %s: plugin saw the token: %s", path, out)
+		}
+		if !strings.Contains(out, "forget=42&keep=x%20y") {
+			t.Errorf("POST %s: plugin lost the form: %s", path, out)
 		}
 	}
 }
@@ -272,21 +265,73 @@ func TestPluginAPIBodyLimitAppliesBeforeCSRFRedaction(t *testing.T) {
 	}
 }
 
-// The shared API decoder reads the same media type CSRF accepted: a mixed-case
-// URL-encoded type with a body token is a form, so the body field wins over a
-// conflicting query value instead of the handler silently falling back to the
-// query string.
-func TestCSRF_MixedCaseFormBodyWinsOverQuery(t *testing.T) {
+// The body-token lookup accepts exactly what master did: a mixed-case form
+// type is not searched for a token, so a body-only token is refused and
+// nothing is created. (The handler would decode such a form from the query.)
+func TestCSRF_MixedCaseFormBodyTokenRefused(t *testing.T) {
 	tc := setupAuthEnv(t)
 	cookie, token := loginCookieAndCSRF(t, tc)
 	rr := doReq(tc, http.MethodPost, "/v1/tag?name=from-query",
 		map[string]string{"Content-Type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8", "Accept": "application/json"},
 		[]*http.Cookie{cookie}, strings.NewReader("csrf_token="+token+"&name=from-body"))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("want 403, got %d: %s", rr.Code, rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), "from-body") || strings.Contains(rr.Body.String(), "from-query") {
-		t.Fatalf("the body field must win over the query: %s", rr.Body.String())
+	var n int64
+	if err := tc.DB.Model(&models.Tag{}).Where("name IN ?", []string{"from-query", "from-body"}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("a refused request created %d tags", n)
+	}
+}
+
+// ParseForm reads no body for DELETE, so master never took a CSRF token from a
+// DELETE body; neither may the middleware.
+func TestCSRF_DeleteBodyTokenRefused(t *testing.T) {
+	tc := setupAuthEnv(t)
+	cookie, token := loginCookieAndCSRF(t, tc)
+	rr := doReq(tc, http.MethodDelete, "/v1/tag?id=1",
+		map[string]string{"Content-Type": urlEncoded, "Accept": "application/json"},
+		[]*http.Cookie{cookie}, strings.NewReader("csrf_token="+token+"&id=2"))
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("want 403, got %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+// The plugin page's params come from the form as sent: a form one field over
+// Go's limit gets no params on the header-token path even though dropping its
+// csrf_token pair would bring it under; one at the limit is parsed.
+func TestPluginPageParamsFieldLimitBoundary(t *testing.T) {
+	tc := setupPluginEnv(t, true, writeFormEchoPlugin, "formecho")
+	cookie, token := loginCookieAndCSRF(t, tc)
+	pad := func(n int) string { return strings.Repeat("&a=1", n) }
+	run := func(headers map[string]string, body string) string {
+		h := map[string]string{"Content-Type": urlEncoded}
+		for k, v := range headers {
+			h[k] = v
+		}
+		rr := doReq(tc, http.MethodPost, "/plugins/formecho/echo", h, []*http.Cookie{cookie}, strings.NewReader(body))
+		if rr.Code != http.StatusOK {
+			return "code=" + http.StatusText(rr.Code)
+		}
+		return rr.Body.String()
+	}
+	hdr := map[string]string{"X-CSRF-Token": token}
+	// 10001 pairs including csrf_token: over the limit as sent.
+	if out := run(hdr, "forget=42&csrf_token=x"+pad(9999)); strings.Contains(out, "forget=42|") {
+		t.Errorf("header path, 10001 fields: params must be empty, got a parsed form")
+	}
+	// 10000 pairs including csrf_token: at the limit.
+	if out := run(hdr, "forget=42&csrf_token=x"+pad(9998)); !strings.Contains(out, "forget=42|") {
+		t.Errorf("header path, 10000 fields: params must be parsed")
+	}
+	// Body-token path: 10000 passes, 10001 is refused by CSRF.
+	if out := run(nil, "forget=42&csrf_token="+token+pad(9998)); !strings.Contains(out, "forget=42|") {
+		t.Errorf("body path, 10000 fields: params must be parsed")
+	}
+	if out := run(nil, "forget=42&csrf_token="+token+pad(9999)); !strings.HasPrefix(out, "code=") {
+		t.Errorf("body path, 10001 fields: want refusal")
 	}
 }
 

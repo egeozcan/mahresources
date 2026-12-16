@@ -12,7 +12,6 @@ import (
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models/query_models"
-	"mahresources/server/http_utils"
 )
 
 var decoder = schema.NewDecoder()
@@ -105,9 +104,7 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 		return nil
 	}
 
-	// The same parsed media type the CSRF middleware accepted a body token for,
-	// so a mixed-case form is read from its body and never from the query.
-	if http_utils.IsURLEncodedForm(contentTypeHeader) {
+	if strings.HasPrefix(contentTypeHeader, constants.UrlEncodedForm) {
 		if err := request.ParseForm(); err != nil {
 			return err
 		}
