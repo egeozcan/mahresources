@@ -593,6 +593,15 @@ func validateNode(node Node, entityType EntityType) error {
 		if isCountField(n.Field, entityType) {
 			return countOperatorError(n.Field)
 		}
+		// #167: IN would compare the raw share token. The translator refuses it
+		// at execution; refuse it here so validate and saved-query creation agree.
+		if entityType == EntityNote && len(n.Field.Parts) == 1 && n.Field.Parts[0].Value == "shared" {
+			return &ValidationError{
+				Message: "shared only supports = or != with true or false",
+				Pos:     n.Field.Pos(),
+				Length:  len("shared"),
+			}
+		}
 		// Reject traversal IN (multi-part chains like parent.name, owner.tags, etc.)
 		if len(n.Field.Parts) >= 2 {
 			prefix := n.Field.Parts[0].Value
