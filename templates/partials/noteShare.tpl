@@ -180,8 +180,9 @@
 {% elif note.HasShare %}
 <div class="mt-4 pt-4 border-t border-stone-200">
     {% include "/partials/sideTitle.tpl" with title="Sharing" %}
-    <div class="flex items-center gap-1">
-        <span class="inline-flex items-center px-2 py-0.5 bg-amber-100 text-amber-700 text-xs font-mono font-medium rounded" data-testid="note-shared-badge">
+    {# A co-writer without the token can still stop sharing from the app panel; the panel says so with note-share-changed, and shared (not the token, which this principal never has) drives the badge. #}
+    <div class="flex items-center gap-1" x-data="{ shared: true }" @note-share-changed.window="shared = $event.detail.shared !== undefined ? !!$event.detail.shared : !!$event.detail.token">
+        <span x-show="shared" class="inline-flex items-center px-2 py-0.5 bg-amber-100 text-amber-700 text-xs font-mono font-medium rounded" data-testid="note-shared-badge">
             Shared
         </span>
     </div>

@@ -888,6 +888,10 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		if cursorAtTokenEnd {
 			return fieldSuggestions(entityType)
 		}
+		if entityType == EntityNote && last.Type == TokenIdentifier && last.Value == sharedFieldName &&
+			(len(tokens) < 2 || tokens[len(tokens)-2].Type != TokenDot) {
+			return sharedOperatorSuggestions(operators)
+		}
 		return operators
 	}
 

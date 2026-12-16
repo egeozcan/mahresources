@@ -386,12 +386,14 @@ func TestPG_ReadOnlyRoleFailureWithAuthOffOnlyWarns(t *testing.T) {
 // share tokens.
 func TestPG_ShareTableBlockRefusesUnverifiedRoleWithAuthOff(t *testing.T) {
 	role := pgRoleName("ro")
+	var ownerDSN string
 	tc := setupPostgresTestEnvWith(t,
 		func(c *application_context.MahresourcesConfig) {
 			c.SharePort = "18399"
 			c.ShareBindAddress = "127.0.0.1"
 		},
 		func(testDSN string) string {
+			ownerDSN = testDSN
 			owner := openAsTestOwner(t, testDSN)
 			createScriptRole(t, owner, role)
 			if _, err := owner.Exec(fmt.Sprintf(`GRANT SELECT ON notes TO %q`, role)); err != nil {
@@ -436,5 +438,48 @@ func TestPG_ShareTableBlockRefusesUnverifiedRoleWithAuthOff(t *testing.T) {
 	}
 	if strings.Contains(rr.Body.String(), "victim body") {
 		t.Error("the share page ran the query on an unverified handle")
+	}
+
+	// Recovery: the administrator reapplies the generated script to the same
+	// legacy role and the server refreshes its verdict. The role then passes,
+	// a public table block selecting permitted note columns renders again, and
+	// the credential column stays unreadable.
+	script, err := models.PostgresReadOnlyRoleSQL(role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAsTestOwner(t, ownerDSN).Exec(script); err != nil {
+		t.Fatalf("reapply the generated role script: %v\n%s", err, script)
+	}
+	if err := tc.AppCtx.CheckSavedSQLRole(); err != nil {
+		t.Fatalf("the repaired role still fails the check: %v", err)
+	}
+	if problem := tc.AppCtx.ReadOnlyDBProblem(); problem != "" {
+		t.Fatalf("the repaired role still reports a problem: %s", problem)
+	}
+
+	permitted := createSavedQuery(t, tc, "permitted-note-columns", "SELECT id, name, description FROM notes")
+	recovered := &models.Note{Name: "recovered"}
+	if err := tc.DB.Create(recovered).Error; err != nil {
+		t.Fatal(err)
+	}
+	createBlock(t, tc, recovered.ID, "table", "a", []byte(fmt.Sprintf(`{"queryId":%d,"queryParams":{}}`, permitted.ID)))
+	recoveredToken := shareNote(t, tc, recovered.ID)
+
+	rr = httptest.NewRecorder()
+	setupShareServer(t, tc).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/s/"+recoveredToken, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("share page after repair = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "victim body") {
+		t.Error("the share page did not render the permitted columns after the role was repaired")
+	}
+	if strings.Contains(rr.Body.String(), victimToken) {
+		t.Error("the repaired role's page published another note's share token")
+	}
+
+	credential := createSavedQuery(t, tc, "credential", "SELECT share_token FROM notes")
+	if resp := tc.MakeRequest(http.MethodPost, fmt.Sprintf("/v1/query/run?id=%d", credential.ID), map[string]any{}); resp.Code == http.StatusOK {
+		t.Errorf("SELECT share_token ran after the repair: %s", resp.Body.String())
 	}
 }

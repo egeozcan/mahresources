@@ -1058,8 +1058,8 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	// `shared` is a note-only derived boolean backed by share_token presence.
 	if tc.isSharedField(fieldName) {
 		lit, ok := expr.Value.(*BooleanLiteral)
-		if !ok || (expr.Operator.Type != TokenEq && expr.Operator.Type != TokenNeq) {
-			return nil, &TranslateError{Message: "shared only supports = or != with true or false", Pos: expr.Pos()}
+		if !ok || !sharedComparisonAllowed(expr.Operator, expr.Value) {
+			return nil, &TranslateError{Message: sharedOperatorMessage, Pos: expr.Pos()}
 		}
 		isShared := lit.Value
 		if expr.Operator.Type == TokenNeq {
@@ -1569,7 +1569,7 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 	// #167: IN compared the raw share token, an oracle for guessed tokens.
 	if tc.isSharedField(fieldName) {
-		return nil, &TranslateError{Message: "shared only supports = or != with true or false", Pos: expr.Pos()}
+		return nil, &TranslateError{Message: sharedOperatorMessage, Pos: expr.Pos()}
 	}
 
 	values := make([]interface{}, len(expr.Values))

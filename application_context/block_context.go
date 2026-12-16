@@ -789,9 +789,11 @@ func (ctx *MahresourcesContext) GetCalendarEvents(blockID uint, start, end time.
 		if parseErr != nil {
 			calendarErrors = append(calendarErrors, contracts.CalendarError{
 				CalendarID: cal.ID,
-				Error:      fmt.Sprintf("failed to parse: %v", parseErr),
+				Error:      calendarFeedInvalidMessage,
 			})
-			log.Printf("Calendar %s: failed to parse ICS: %v", cal.ID, parseErr)
+			// The parser's text can quote feed-supplied names, so neither the
+			// guest-visible error nor the operator log carries it.
+			log.Printf("Calendar %s: failed to parse ICS: malformed feed", cal.ID)
 			continue
 		}
 
@@ -923,6 +925,10 @@ func (e calendarFileNotFound) Unwrap() error { return e.cause }
 type icsStatusError struct{ code int }
 
 func (e icsStatusError) Error() string { return fmt.Sprintf("unexpected status code: %d", e.code) }
+
+// calendarFeedInvalidMessage is the fixed guest-visible error for a feed that
+// was fetched but does not parse as iCalendar.
+const calendarFeedInvalidMessage = "calendar feed is invalid"
 
 // classifyICSFetchFailure reduces a fetch error to a fixed reason. It never
 // returns err's text: a *url.Error quotes the request URL, and Go's redirect

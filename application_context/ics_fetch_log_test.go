@@ -224,3 +224,50 @@ func TestICSResourceFailureTextOmitsStoragePath(t *testing.T) {
 		t.Errorf("operator log should keep the path: %s", buf.String())
 	}
 }
+
+// #164: a feed that is fetched but does not parse is reported with a fixed
+// message, and the operator log carries a classification, because the parser's
+// text can quote feed-supplied names. Neither output may carry the parser's
+// own error text or the feed's content.
+func TestMalformedICSFeedErrorAndLogAreFixed(t *testing.T) {
+	const feedSecret = "FEEDSUPPLIEDSECRET"
+	feed := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nEND:%s\r\nEND:VCALENDAR\r\n", feedSecret)
+	_, parserErr := ParseICSEvents([]byte(feed), "c1", time.Now(), time.Now())
+	if parserErr == nil {
+		t.Fatal("fixture must make the parser fail")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/calendar")
+		fmt.Fprint(w, feed)
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx := newHostFetchContext(t, "127.0.0.1", "::1")
+	note := &models.Note{Name: "n"}
+	if err := ctx.db.Create(note).Error; err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf(`{"calendars":[{"id":"c1","name":"Feed","color":"#fff","source":{"type":"url","url":%q}}]}`, srv.URL+"/feed.ics")
+	block := &models.NoteBlock{NoteID: note.ID, Type: "calendar", Position: "a", Content: []byte(content), State: []byte("{}")}
+	if err := ctx.db.Create(block).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	buf := captureStdLog(t)
+	now := time.Now()
+	resp, err := ctx.GetCalendarEvents(block.ID, now.Add(-24*time.Hour), now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Errors) != 1 || resp.Errors[0].Error != "calendar feed is invalid" {
+		t.Fatalf("errors = %+v, want the fixed message", resp.Errors)
+	}
+	for where, out := range map[string]string{"response": resp.Errors[0].Error, "log": buf.String()} {
+		if strings.Contains(out, feedSecret) || strings.Contains(out, parserErr.Error()) {
+			t.Errorf("%s carries feed or parser text: %q", where, out)
+		}
+	}
+	if !strings.Contains(buf.String(), "failed to parse ICS: malformed feed") {
+		t.Errorf("log lacks the classification: %s", buf.String())
+	}
+}

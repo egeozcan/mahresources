@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { sharedCalendar } from './sharedCalendar.js';
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
 });
 
@@ -40,6 +41,11 @@ function eventCalls(fetchMock: any) {
 }
 
 test('navigating a shared calendar fetches events and sends no state write', async () => {
+    // Only Date is faked (promises and timers stay real). A fixed mid-month day
+    // keeps month arithmetic from depending on the day the suite runs: from the
+    // 31st, one month back overflows into the 3rd of the month before.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ events: [], calendars: [], errors: [] }) }));
     vi.stubGlobal('fetch', fetchMock);
 

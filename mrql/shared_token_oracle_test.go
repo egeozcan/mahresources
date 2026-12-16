@@ -156,8 +156,10 @@ func TestSharedAggregatesOnMixedFixture(t *testing.T) {
 	// column did), not every row. COUNT(DISTINCT shared) is 1 when any note in
 	// the group is shared, however many tokens exist.
 	for input, want := range map[string]int64{
-		`type = note COUNT(shared)`:          2,
-		`type = note COUNT(DISTINCT shared)`: 1,
+		`type = note COUNT(shared)`:                                2,
+		`type = note COUNT(DISTINCT shared)`:                       1,
+		`type = note AND name = "unshared" COUNT(shared)`:          0,
+		`type = note AND name = "unshared" COUNT(DISTINCT shared)`: 0,
 	} {
 		rows, err := runNoteMRQL(db, input)
 		if err != nil {
@@ -241,6 +243,115 @@ func TestSharedPresenceFormsStillWork(t *testing.T) {
 	for _, input := range []string{`shared != true`, `shared IS EMPTY`} {
 		if got := ids(input); !reflect.DeepEqual(got, notShared) {
 			t.Errorf("%s = %v, want %v", input, got, notShared)
+		}
+	}
+}
+
+// translateParsedNoteMRQL translates input with an already-parsed AST and no
+// Validate call, so only the translator's own refusal is under test.
+func translateParsedNoteMRQL(t *testing.T, db *gorm.DB, input string) error {
+	t.Helper()
+	q, err := Parse(input)
+	if err != nil {
+		t.Fatalf("parse %q: %v", input, err)
+	}
+	q.EntityType = EntityNote
+	_, err = Translate(q, db)
+	return err
+}
+
+// TestSharedTranslatorRefusesUnsupportedFormsWithoutValidate (#167): the
+// translator refuses IN/NOT IN and every non-boolean or non-equality comparison
+// of `shared` on its own, whatever the validator does.
+func TestSharedTranslatorRefusesUnsupportedFormsWithoutValidate(t *testing.T) {
+	db := setupSharedTokenDB(t)
+	for _, input := range []string{
+		`shared IN (true)`,
+		`shared NOT IN (true, false)`,
+		`shared IN ("` + sharedTestToken + `")`,
+		`shared > true`,
+		`shared = "yes"`,
+		`shared = 1`,
+		`shared ~ "a"`,
+	} {
+		err := translateParsedNoteMRQL(t, db, input)
+		if err == nil || !strings.Contains(err.Error(), sharedOperatorMessage) {
+			t.Errorf("%s: want %q from the translator, got %v", input, sharedOperatorMessage, err)
+		}
+	}
+	for _, input := range []string{`shared = true`, `shared != false`, `shared IS EMPTY`, `shared IS NOT NULL`} {
+		if err := translateParsedNoteMRQL(t, db, input); err != nil {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}
+
+// TestSharedOperatorPolicyAgreesAcrossValidatorAndTranslator (#167): the
+// validator accepts exactly what the translator runs.
+func TestSharedOperatorPolicyAgreesAcrossValidatorAndTranslator(t *testing.T) {
+	db := setupSharedTokenDB(t)
+	for _, input := range []string{
+		`shared = true`, `shared != false`, `shared IS EMPTY`, `shared IS NOT EMPTY`, `shared IS NULL`, `shared IS NOT NULL`,
+		`shared > true`, `shared >= true`, `shared < false`, `shared = "yes"`, `shared != 1`,
+		`shared ~ "x"`, `shared IN (true)`, `shared NOT IN (false)`, `shared BETWEEN false AND true`,
+	} {
+		q, err := Parse(input)
+		if err != nil {
+			t.Fatalf("parse %q: %v", input, err)
+		}
+		q.EntityType = EntityNote
+		verr := Validate(q)
+		_, terr := Translate(q, db)
+		if (verr == nil) != (terr == nil) {
+			t.Errorf("%s: validator %v, translator %v", input, verr, terr)
+		}
+	}
+}
+
+// TestSharedBoundParamMustBeBoolean (#167): a parameter is checked after
+// binding, with the same message. BindParams turns every supplied value into a
+// string or number literal (a Go bool becomes the string "true"), never a
+// BooleanLiteral, so no bound value runs; write the literal true or false.
+func TestSharedBoundParamMustBeBoolean(t *testing.T) {
+	db := setupSharedTokenDB(t)
+	for _, tc := range []struct {
+		val any
+		ok  bool
+	}{{true, false}, {"yes", false}, {float64(1), false}} {
+		q, err := Parse(`type = note AND shared = $s`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Validate(q); err != nil {
+			t.Fatalf("unbound param must validate: %v", err)
+		}
+		if err := BindParams(q, map[string]any{"s": tc.val}); err != nil {
+			t.Fatalf("bind %v: %v", tc.val, err)
+		}
+		_, verr := Translate(q, db)
+		if tc.ok && verr != nil {
+			t.Errorf("%v: %v", tc.val, verr)
+		}
+		if !tc.ok && (verr == nil || !strings.Contains(verr.Error(), sharedOperatorMessage)) {
+			t.Errorf("%v: want %q, got %v", tc.val, sharedOperatorMessage, verr)
+		}
+	}
+}
+
+// TestCompleteSharedOffersOnlySupportedOperators (#167).
+func TestCompleteSharedOffersOnlySupportedOperators(t *testing.T) {
+	got := sharedOperatorSuggestions(operators)
+	var vals []string
+	for _, s := range got {
+		vals = append(vals, s.Value)
+	}
+	if strings.Join(vals, ",") != "=,!=,IS" {
+		t.Errorf("shared operators = %v", vals)
+	}
+	for _, s := range Complete(`type = note AND shared `, len(`type = note AND shared `)) {
+		switch s.Value {
+		case "IN", "NOT IN", ">", "<", ">=", "<=", "~", "!~", "BETWEEN", "~*", "!~*":
+			t.Errorf("completion offers %q for shared", s.Value)
 		}
 	}
 }

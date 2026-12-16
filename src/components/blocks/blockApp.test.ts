@@ -578,3 +578,26 @@ describe('controls that stay focusable while a save runs (aria-disabled)', () =>
     await flush();
   });
 });
+
+describe('share status for a principal who is not given the link (#156)', () => {
+  it('says the link is withheld instead of "Shared publicly at" with no URL', () => {
+    const c = panel(view({ shared: true }));
+    expect(c.statusHeading).toBe('Shared by another account; the link is not shown to you.');
+  });
+
+  it('keeps the plain heading when the link is shown', () => {
+    const c = panel(view({ shared: true, shareUrl: '/s/tok' }));
+    expect(c.statusHeading).toBe('Shared publicly at');
+  });
+
+  it('announces whether the note is shared without needing the token', () => {
+    const c = panel();
+    const seen: any[] = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener('note-share-changed', on);
+    c.announceShare('', false);
+    c.announceShare(undefined, true);
+    window.removeEventListener('note-share-changed', on);
+    expect(seen.map((d) => d.shared)).toEqual([false, true]);
+  });
+});
