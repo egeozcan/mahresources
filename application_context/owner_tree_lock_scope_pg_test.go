@@ -239,6 +239,36 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 		wantOwner(t, cl.name, cl.owner(f, t), f.a.ID)
 	}
 
+	// A mass edit that explicitly sets the owner its targets already have is
+	// an owner change too, unlike a single save that keeps it: it waits and is
+	// refused whole, its meta op with it.
+	setA := query_models.MassEditQuery{OwnerOp: "set", OwnerId: f.a.ID, MetaOp: "merge", Meta: `{"explicitOwnerSet":true}`}
+	for _, me := range []struct {
+		name  string
+		table string
+		id    uint
+		run   func(q query_models.MassEditQuery) error
+		owner func(f *ownerLockFixture, t *testing.T) *uint
+	}{
+		{"note mass edit setting A", "notes", f.note.ID, func(q query_models.MassEditQuery) error { _, err := ctx.MassEditNotes(&q); return err }, (*ownerLockFixture).noteOwner},
+		{"resource mass edit setting A", "resources", f.resource.ID, func(q query_models.MassEditQuery) error { _, err := ctx.MassEditResources(&q); return err }, (*ownerLockFixture).resourceOwner},
+	} {
+		q := setA
+		q.ID = []uint{me.id}
+		err := finishWithin(t, "admin: "+me.name, 5*time.Second, func() error { return me.run(q) })
+		if !errors.Is(err, ErrGroupTreeBusy) {
+			t.Fatalf("admin: %s behind the held tree lock returned %v, want ErrGroupTreeBusy", me.name, err)
+		}
+		wantOwner(t, me.name, me.owner(f, t), f.a.ID)
+		var applied int64
+		if err := ctx.db.Table(me.table).Where("id = ? AND meta ->> 'explicitOwnerSet' IS NOT NULL", me.id).Count(&applied).Error; err != nil {
+			t.Fatalf("%s: read meta: %v", me.name, err)
+		}
+		if applied != 0 {
+			t.Fatalf("%s: the refused mass edit applied its meta op", me.name)
+		}
+	}
+
 	// An unowned note is no placement at all.
 	if err := finishWithin(t, "an unowned note create", 5*time.Second, func() error {
 		_, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: "unowned"}})

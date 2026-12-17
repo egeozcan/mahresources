@@ -124,9 +124,11 @@ func withBoundedLockWait(tx *gorm.DB, wait time.Duration, take func() error) err
 
 // groupTreeLockWait bounds how long an interactive group owner change (an
 // UpdateGroup that moves the group, the mass edit's owner op, a note or
-// resource save that changes the owner) waits for the tree lock. A group delete or merge holds that lock for its whole
-// transaction, which can run for minutes; the request answers
-// ErrGroupTreeBusy instead of hanging. A variable so tests can shorten it.
+// resource save that changes the owner) waits for the tree lock; EditResource
+// waits this long per attempt of withResourceSeriesRetry. A group delete or
+// merge holds that lock for its whole transaction, which can run for minutes;
+// the request answers ErrGroupTreeBusy instead of hanging. A variable so tests
+// can shorten it.
 var groupTreeLockWait = 5 * time.Second
 
 // ErrGroupTreeBusy is returned when an interactive owner change (of a group,
