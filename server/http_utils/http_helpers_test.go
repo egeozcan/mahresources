@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -597,6 +598,24 @@ func TestHandleErrorScopeUnavailableIsAGeneric500(t *testing.T) {
 	HandleError(fmt.Errorf("get group: %w", fakeScopeUnavailable{}), rr, req, http.StatusNotFound)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500", rr.Code)
+	}
+	if body := rr.Body.String(); strings.Contains(body, "disk I/O") || !strings.Contains(body, "group access could not be resolved") {
+		t.Fatalf("body %q: want the generic message without the cause", body)
+	}
+}
+
+// The form path answers a subtree lookup failure the way HandleError does: a
+// browser gets the generic 500, not a redirect carrying the cause in its URL.
+func TestHandleFormErrorScopeUnavailableIsAGeneric500(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/note", nil)
+	req.Header.Set("Accept", "text/html")
+	rr := httptest.NewRecorder()
+	HandleFormError(rr, req, "/note/new", fmt.Errorf("check owner: %w", fakeScopeUnavailable{}), url.Values{"name": {"n"}})
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d (Location %q), want 500", rr.Code, rr.Header().Get("Location"))
+	}
+	if loc := rr.Header().Get("Location"); loc != "" {
+		t.Fatalf("redirected to %q, want no redirect", loc)
 	}
 	if body := rr.Body.String(); strings.Contains(body, "disk I/O") || !strings.Contains(body, "group access could not be resolved") {
 		t.Fatalf("body %q: want the generic message without the cause", body)

@@ -1346,10 +1346,7 @@ func (ctx *MahresourcesContext) RecalculateResourceDimensions(query *query_model
 
 	bounds := img.Bounds()
 
-	resource.Width = uint(bounds.Max.X)
-	resource.Height = uint(bounds.Max.Y)
-
-	return saveExisting(ctx.db, &resource)
+	return ctx.writeResourceDimensions(resource.ID, uint(bounds.Max.X), uint(bounds.Max.Y))
 }
 
 func (ctx *MahresourcesContext) SetResourceDimensions(resourceId uint, width, height uint) error {
@@ -1359,10 +1356,25 @@ func (ctx *MahresourcesContext) SetResourceDimensions(resourceId uint, width, he
 		return err
 	}
 
-	resource.Width = width
-	resource.Height = height
+	return ctx.writeResourceDimensions(resource.ID, width, height)
+}
 
-	return saveExisting(ctx.db, &resource)
+// writeResourceDimensions writes width and height and no other column. The
+// dimension writers read the whole resource first; saving that copy back
+// would undo anything committed in between, a group delete's re-own included,
+// leaving owner_id on a group that no longer exists. A resource deleted, or
+// moved out of the caller's subtree, after that read matches no row here; that
+// answers not found, as the read would have, not a success that stored nothing.
+func (ctx *MahresourcesContext) writeResourceDimensions(id, width, height uint) error {
+	result := ctx.db.Model(&models.Resource{}).Where("id = ?", id).
+		Updates(map[string]any{"width": width, "height": height})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, resourceId uint, degrees int) error {

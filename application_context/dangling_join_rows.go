@@ -154,9 +154,15 @@ func withoutCancellation(err error) error {
 // negative included), which also reaches rows whose key is NULL or not an
 // integer (SQLite tables are not STRICT); such a key points at no row, so the
 // row is dangling. The walk ends at the greatest key (on SQLite, rowid) the
-// table holds when the walk starts it, and an empty table is not walked: a row
-// written later waits for the next sweep, so new dangling rows written ahead
-// of the walk as fast as it removes them cannot keep it from the tables after.
+// table holds when the walk starts it, and an empty table is not walked; a row
+// written later with a greater key waits for the next sweep. On SQLite a new
+// row normally gets a greater rowid, so rows written during the walk wait. On
+// PostgreSQL the key is a pair, and a row written later can sort below the
+// bound and after the cursor (resource_tags is keyed tag_id first, so a new
+// link to a lower tag id does), where the same walk reaches it. A dangling row
+// arises only from a delete that commits while a link to the deleted row is
+// written, so ordinary use does not write them fast enough to keep the walk on
+// one table.
 // Each read examines one window: the next danglingJoinRowWindow rows after the
 // cursor, chosen and checked in the same statement, so no read scans more than
 // that, however few dangling rows the table holds and however many rows are

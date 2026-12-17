@@ -283,6 +283,8 @@ func joinErrors(errs []error) error {
 // answer a write error with: 403 for an owner clear a group-limited account
 // may not make, 503 for an owner change that gave up waiting for the group
 // tree lock (nothing was written, so the client may retry), 400 otherwise.
+// HandleFormErrorWithStatus sends it to JSON clients only; an HTML form post
+// gets the usual redirect back to the form with the message.
 func ownerFormErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, application_context.ErrScopedOwnerClear):
