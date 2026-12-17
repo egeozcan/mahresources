@@ -118,6 +118,8 @@ Mahresources is a CRUD application for personal information management written i
 
 **Postgres check-then-act needs a row lock.** A read inside a READ COMMITTED transaction does not stop a concurrent delete, so a validation that a later write depends on takes `SELECT ... FOR UPDATE` (`ValidateAndLockAssociationIDs`), or the write must not be able to recreate the row (link writers go through `appendLinks`, which never upserts the far row). SQLite serializes writers and cannot reproduce these races, so they need a Postgres test.
 
+**No GORM `Save`.** When its UPDATE matches no row, `Save` inserts the row again, so a row deleted under a writer comes back under its old id. Use `Create` for a new row, `saveExisting` (`application_context/save_existing.go`) for a row read earlier (it returns `gorm.ErrRecordNotFound` when the row is gone), and `Clauses(clause.OnConflict{...}).Create` for an intended upsert. `internal/arch/gorm_save_test.go` enforces it. `saveExisting`, like `Save`, also upserts every association loaded on the struct, so omit the ones the write does not own.
+
 ### Entity Relationships
 
 - **Resource**: Files with metadata, thumbnails, perceptual hashes. Many-to-many with Tags, Notes, Groups.

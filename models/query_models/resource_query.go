@@ -60,6 +60,11 @@ type ResourceEditor struct {
 	// this set are preserved from EditResource's post-lock Resource snapshot.
 	// HTTP/full-update callers leave it nil and retain replace-all semantics.
 	PatchFields map[string]bool `json:"-" schema:"-"`
+	// KeepResourceCategory is set by the HTTP handler when a full update did
+	// not send ResourceCategoryId: the resource keeps the category it has when
+	// EditResource locks it, whatever ResourceCategoryId holds (the handler
+	// copies a preliminary read's value there for the before-hook).
+	KeepResourceCategory bool `json:"-" schema:"-"`
 }
 
 type ResourceSearchQuery struct {

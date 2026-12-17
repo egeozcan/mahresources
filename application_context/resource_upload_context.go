@@ -351,7 +351,7 @@ func (ctx *MahresourcesContext) AddRemoteResource(reqCtx context.Context, resour
 
 				if resourceQuery.GroupCategoryName != "" {
 					if err := ctx.db.Where(&category).First(&category).Error; err != nil {
-						if err := ctx.db.Save(&category).Error; err != nil {
+						if err := ctx.db.Create(&category).Error; err != nil {
 							setError(err)
 							return
 						}
@@ -366,7 +366,7 @@ func (ctx *MahresourcesContext) AddRemoteResource(reqCtx context.Context, resour
 						return
 					}
 					group.Meta = []byte(resourceQuery.GroupMeta)
-					if err := ctx.db.Save(&group).Error; err != nil {
+					if err := ctx.db.Create(&group).Error; err != nil {
 						setError(err)
 						return
 					}
@@ -655,7 +655,7 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		}
 	}()
 
-	if err := tx.Save(res).Error; err != nil {
+	if err := tx.Create(res).Error; err != nil {
 		tx.Rollback()
 		return nil, err
 	}
@@ -835,7 +835,7 @@ func (ctx *MahresourcesContext) insertUploadedResource(res *models.Resource, res
 		}
 	}()
 
-	if err := tx.Save(res).Error; err != nil {
+	if err := tx.Create(res).Error; err != nil {
 		tx.Rollback()
 		return err
 	}

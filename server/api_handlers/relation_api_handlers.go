@@ -94,7 +94,7 @@ func GetEditGroupRelationTypeHandler(ctx contracts.RelationshipWriter) func(writ
 		relationType, err := effectiveCtx.EditRelationTypeWithOptions(&editor, opts)
 
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 
@@ -191,7 +191,14 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 				http.Redirect(writer, request, backUrl, http.StatusSeeOther)
 				return
 			}
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			// Only an edit maps a missing row to 404: the relation was deleted
+			// under it. A create whose group or relation type does not exist
+			// keeps its 400, since those IDs are input the caller sent.
+			status := http.StatusBadRequest
+			if editor.Id != 0 {
+				status = updateErrorStatus(err, status)
+			}
+			http_utils.HandleError(err, writer, request, status)
 			return
 		}
 

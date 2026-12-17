@@ -424,7 +424,7 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 		if err := validateCarrierTemplates(carrierType, toValidate); err != nil {
 			return fmt.Errorf("cannot restore revision #%d: %w", number, err)
 		}
-		if err := tx.Save(carrier).Error; err != nil {
+		if err := saveExisting(tx, carrier); err != nil {
 			return err
 		}
 		restoredFrom := number

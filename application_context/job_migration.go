@@ -173,7 +173,7 @@ func (ctx *MahresourcesContext) refreshChangedDownloadHistoryMapping(tx *gorm.DB
 		}
 		current.SourceHash, current.CopiedAt, current.UpdatedAt = hash, now, now
 		current.BlockerCode = ""
-		if err := tx.Save(&current).Error; err != nil {
+		if err := saveExisting(tx, &current); err != nil {
 			return errors.New("download history source revision could not be stored")
 		}
 		updated = current
@@ -249,7 +249,7 @@ func (ctx *MahresourcesContext) refreshChangedScheduledDownloadMapping(tx *gorm.
 		}
 		current.SourceHash, current.CopiedAt, current.UpdatedAt = hash, now, now
 		current.BlockerCode = ""
-		if err := tx.Save(&current).Error; err != nil {
+		if err := saveExisting(tx, &current); err != nil {
 			return errors.New("scheduled download source revision could not be stored")
 		}
 		updated = current
@@ -285,7 +285,8 @@ func (ctx *MahresourcesContext) recordDualPublishedSourceTx(tx *gorm.DB, kind, s
 	if mapping.Status == models.JobSourceMappingPurged || mapping.PurgedAt != nil {
 		return nil
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	isNew := errors.Is(err, gorm.ErrRecordNotFound)
+	if isNew {
 		mapping = models.JobSourceMapping{SourceKind: kind, SourceID: sourceID, SourceRevision: 1, CreatedAt: now}
 	} else {
 		mapping.SourceRevision++
@@ -303,7 +304,12 @@ func (ctx *MahresourcesContext) recordDualPublishedSourceTx(tx *gorm.DB, kind, s
 	} else {
 		mapping.Status = models.JobSourceMappingCopied
 	}
-	return tx.Save(&mapping).Error
+	if isNew {
+		// A migration copy of the same source can insert it first: the
+		// dual-published values win, as they did when Save fell back to this.
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&mapping).Error
+	}
+	return saveExisting(tx, &mapping)
 }
 
 func (ctx *MahresourcesContext) RunJobMigration(options JobMigrationOptions) (JobMigrationResult, error) {
@@ -581,7 +587,7 @@ func (ctx *MahresourcesContext) ensureJobMigrationCheckpoint(now time.Time) (mod
 
 func (ctx *MahresourcesContext) saveJobMigrationCheckpoint(checkpoint models.JobMigrationCheckpoint, now time.Time) error {
 	checkpoint.UpdatedAt = now
-	return ctx.db.Save(&checkpoint).Error
+	return saveExisting(ctx.db, &checkpoint)
 }
 
 func (ctx *MahresourcesContext) recordJobMigrationError(err error, now time.Time) error {
@@ -595,7 +601,7 @@ func (ctx *MahresourcesContext) recordJobMigrationError(err error, now time.Time
 		checkpoint.LastError = fmt.Sprintf("source %s/%s is quarantined (%s)", blocker.sourceKind, blocker.sourceID, blocker.code)
 	}
 	checkpoint.UpdatedAt = now
-	if saveErr := ctx.db.Save(&checkpoint).Error; saveErr != nil {
+	if saveErr := saveExisting(ctx.db, &checkpoint); saveErr != nil {
 		return errors.New("job migration could not persist its safe diagnostic")
 	}
 	return errors.New(checkpoint.LastError)
@@ -608,7 +614,7 @@ func (ctx *MahresourcesContext) recordSafeSourceBlocker(blocker *jobMigrationBlo
 	}
 	checkpoint.LastError = fmt.Sprintf("source %s/%s is quarantined (%s)", blocker.sourceKind, blocker.sourceID, blocker.code)
 	checkpoint.UpdatedAt = now
-	if err := ctx.db.Save(&checkpoint).Error; err != nil {
+	if err := saveExisting(ctx.db, &checkpoint); err != nil {
 		return errors.New("job migration could not persist safe source diagnostics")
 	}
 	return nil
@@ -728,7 +734,7 @@ func (ctx *MahresourcesContext) reinstateScrubbedDeferredDownloads(now time.Time
 					return nil
 				}
 				mapping.Status, mapping.BlockerCode, mapping.UpdatedAt = models.JobSourceMappingScrubbed, "", now
-				if err := tx.Save(&mapping).Error; err != nil {
+				if err := saveExisting(tx, &mapping); err != nil {
 					return errors.New("job migration scheduled download scrub marker could not be reinstated")
 				}
 				restored = true
@@ -1221,7 +1227,7 @@ func (ctx *MahresourcesContext) copyDownloadHistory(row models.DownloadHistoryEn
 		}
 		saveMapping := func() error {
 			if retryingQuarantine {
-				return tx.Save(&mapping).Error
+				return saveExisting(tx, &mapping)
 			}
 			return tx.Create(&mapping).Error
 		}
@@ -1438,7 +1444,7 @@ func utcTimePtr(value *time.Time) *time.Time {
 func quarantineJobSource(tx *gorm.DB, mapping *models.JobSourceMapping, message string) error {
 	mapping.Status = models.JobSourceMappingQuarantined
 	mapping.UpdatedAt = time.Now().UTC()
-	if err := tx.Save(mapping).Error; err != nil {
+	if err := saveExisting(tx, mapping); err != nil {
 		return errors.Join(fmt.Errorf("job source %s/%s: %s", mapping.SourceKind, mapping.SourceID, message), err)
 	}
 	return fmt.Errorf("job source %s/%s quarantined: %s", mapping.SourceKind, mapping.SourceID, message)
@@ -1499,7 +1505,7 @@ func (ctx *MahresourcesContext) verifyDownloadHistoryBatch(cursor string, limit 
 		mapping.Status = models.JobSourceMappingVerified
 		mapping.VerifiedAt = &now
 		mapping.UpdatedAt = now
-		if err := ctx.db.Save(&mapping).Error; err != nil {
+		if err := saveExisting(ctx.db, &mapping); err != nil {
 			return false, mapping.SourceID, err
 		}
 	}
@@ -1577,7 +1583,7 @@ func (ctx *MahresourcesContext) verifyScheduledDownloadBatch(cursor string, limi
 			return false, mapping.SourceID, quarantineJobSource(ctx.db, &mapping, "canonical replay did not verify")
 		}
 		mapping.Status, mapping.VerifiedAt, mapping.UpdatedAt = models.JobSourceMappingVerified, &now, now
-		if err := ctx.db.Save(&mapping).Error; err != nil {
+		if err := saveExisting(ctx.db, &mapping); err != nil {
 			return false, mapping.SourceID, errors.New("scheduled download verification marker could not be stored")
 		}
 	}
@@ -1668,7 +1674,7 @@ func (ctx *MahresourcesContext) scrubDownloadHistoryBatch(cursor string, limit i
 				current.Status = models.JobSourceMappingScrubbed
 			}
 			current.ScrubbedAt, current.PostScrubHash, current.UpdatedAt = &at, hashRetiredDownloadHistory(scrubbed), now
-			if err := tx.Save(&current).Error; err != nil {
+			if err := saveExisting(tx, &current); err != nil {
 				return errors.New("download history scrub marker could not be stored")
 			}
 			return nil
@@ -1754,7 +1760,7 @@ func (ctx *MahresourcesContext) scrubScheduledDownloadBatch(cursor string, limit
 				current.Status = models.JobSourceMappingScrubbed
 			}
 			current.ScrubbedAt, current.PostScrubHash, current.UpdatedAt = &at, hashRetiredScheduledDownload(scrubbed), now
-			if err := tx.Save(&current).Error; err != nil {
+			if err := saveExisting(tx, &current); err != nil {
 				return errors.New("scheduled download scrub marker could not be stored")
 			}
 			return nil

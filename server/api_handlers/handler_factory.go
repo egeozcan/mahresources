@@ -250,7 +250,7 @@ func CreateTagHandler(writer contracts.TagsWriter) http.HandlerFunc {
 			if creator.ID != 0 {
 				redirectTarget = fmt.Sprintf("/tag/edit?id=%d", creator.ID)
 			}
-			http_utils.HandleFormError(w, r, redirectTarget, err, r.PostForm)
+			http_utils.HandleFormErrorWithStatus(w, r, redirectTarget, err, r.PostForm, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 
@@ -440,7 +440,7 @@ func CreateCategoryHandler(ctx contracts.CategoryCRUDReader) http.HandlerFunc {
 			if editor.ID != 0 {
 				redirectTarget = fmt.Sprintf("/category/edit?id=%d", editor.ID)
 			}
-			http_utils.HandleFormError(w, r, redirectTarget, err, r.PostForm)
+			http_utils.HandleFormErrorWithStatus(w, r, redirectTarget, err, r.PostForm, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 
@@ -647,7 +647,7 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 		}
 
 		if err != nil {
-			http_utils.HandleError(err, w, r, http.StatusBadRequest)
+			http_utils.HandleError(err, w, r, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 
@@ -710,7 +710,7 @@ func CreateQueryHandler(ctx interface {
 		}
 
 		if err != nil {
-			http_utils.HandleError(err, w, r, http.StatusBadRequest)
+			http_utils.HandleError(err, w, r, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

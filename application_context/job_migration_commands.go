@@ -543,7 +543,7 @@ func (ctx *MahresourcesContext) copyPluginCommandImport(row models.PluginCommand
 			mapping.VerifiedAt, mapping.ScrubbedAt, mapping.PostScrubHash = nil, nil, ""
 			mapping.PurgedAt, mapping.PurgeReason = nil, ""
 			mapping.UpdatedAt = now
-			return tx.Save(&mapping).Error
+			return saveExisting(tx, &mapping)
 		}
 		return tx.Create(&mapping).Error
 	})
@@ -698,7 +698,7 @@ func (ctx *MahresourcesContext) copyProvenBlankPluginCommandImport(tx *gorm.DB, 
 		mapping.VerifiedAt, mapping.ScrubbedAt, mapping.PostScrubHash = nil, nil, ""
 		mapping.PurgedAt, mapping.PurgeReason = nil, ""
 		mapping.UpdatedAt = now
-		return tx.Save(mapping).Error
+		return saveExisting(tx, mapping)
 	}
 	return tx.Create(mapping).Error
 }
@@ -1049,7 +1049,7 @@ func (ctx *MahresourcesContext) verifyCommandSourceBatch(kind, cursor string, li
 			}
 		}
 		mapping.Status, mapping.VerifiedAt, mapping.UpdatedAt = models.JobSourceMappingVerified, &now, now
-		if err := ctx.db.Save(&mapping).Error; err != nil {
+		if err := saveExisting(ctx.db, &mapping); err != nil {
 			return false, mapping.SourceID, errors.New("plugin command verification marker could not be stored")
 		}
 	}
@@ -1141,7 +1141,7 @@ func (ctx *MahresourcesContext) scrubCommandSourceBatch(kind, cursor string, lim
 				current.Status = models.JobSourceMappingScrubbed
 			}
 			current.ScrubbedAt, current.PostScrubHash, current.UpdatedAt = &at, afterHash, now
-			if err := tx.Save(&current).Error; err != nil {
+			if err := saveExisting(tx, &current); err != nil {
 				return errors.New("plugin command scrub marker could not be stored")
 			}
 			return nil

@@ -8,6 +8,8 @@ import (
 	"mahresources/application_context"
 	"mahresources/models/database_scopes"
 	"mahresources/plugin_system"
+
+	"gorm.io/gorm"
 )
 
 // isMRQLFilterError reports whether err originates from a bad list-page MRQL
@@ -291,4 +293,20 @@ func ownerFormErrorStatus(err error) int {
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusBadRequest
+}
+
+// updateErrorStatus is the status an update handler answers a write error
+// with: 404 when the row was gone by the time the write reached it
+// (saveExisting returns gorm.ErrRecordNotFound for a row deleted after it was
+// read, rather than inserting it again), and the handler's own status, given
+// as fallback, for anything else. An account changed since the request was
+// bound is 403, matched first: ErrAccountChanged wraps gorm.ErrRecordNotFound.
+func updateErrorStatus(err error, fallback int) int {
+	switch {
+	case errors.Is(err, application_context.ErrAccountChanged):
+		return http.StatusForbidden
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return http.StatusNotFound
+	}
+	return fallback
 }
