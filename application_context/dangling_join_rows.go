@@ -84,7 +84,7 @@ func (ctx *MahresourcesContext) StartDanglingJoinRowSweep(stop context.Context, 
 // link committed after the read is not in the batch at all. On PostgreSQL the
 // delete takes its rows FOR UPDATE SKIP LOCKED: it never waits on a row lock
 // another transaction holds, so it cannot stall behind or deadlock with an
-// unlink. A row the delete skips, locked or no longer dangling, is left for the
+// unlink. A row the delete skips, locked or no longer dangling, is left for a
 // later sweep, and the walk goes on past it. On SQLite each delete waits, up to
 // busy_timeout, for the writer lock like any other write.
 //
