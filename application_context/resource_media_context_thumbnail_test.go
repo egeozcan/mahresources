@@ -3,8 +3,10 @@ package application_context
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"testing"
 
 	"github.com/disintegration/imaging"
@@ -22,8 +24,27 @@ import (
 // Uses a unique DSN so concurrent tests don't share state.
 func newThumbnailTestContext(t *testing.T, name string) *MahresourcesContext {
 	t.Helper()
+	return newThumbnailTestContextWithDSN(t, testSQLiteMemoryDSN(name))
+}
 
-	dsn := testSQLiteMemoryDSN(name)
+// newThumbnailTestContextOnWALFile is for tests that write previews from many goroutines:
+// a shared-cache memory DB answers that contention with SQLITE_LOCKED, which busy_timeout
+// never waits on, while production's file database waits.
+func newThumbnailTestContextOnWALFile(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "thumbnails.db")
+	ctx := newThumbnailTestContextWithDSN(t, fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=10000", path))
+	t.Cleanup(func() {
+		if sqlDB, err := ctx.db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return ctx
+}
+
+func newThumbnailTestContextWithDSN(t *testing.T, dsn string) *MahresourcesContext {
+	t.Helper()
+
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open test db: %v", err)

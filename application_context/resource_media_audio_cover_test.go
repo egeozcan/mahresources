@@ -30,6 +30,11 @@ const (
 // invocation, so a test can count how often the extraction ran.
 func newAudioCoverContext(t *testing.T, name string) (*MahresourcesContext, string) {
 	t.Helper()
+	return newAudioCoverContextFrom(t, func() *MahresourcesContext { return newThumbnailTestContext(t, name) })
+}
+
+func newAudioCoverContextFrom(t *testing.T, newCtx func() *MahresourcesContext) (*MahresourcesContext, string) {
+	t.Helper()
 	real, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		t.Skip("ffmpeg not found in PATH, skipping audio cover test")
@@ -41,7 +46,7 @@ func newAudioCoverContext(t *testing.T, name string) (*MahresourcesContext, stri
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx := newThumbnailTestContext(t, name)
+	ctx := newCtx()
 	ctx.Config.FfmpegPath = wrapper
 	ctx.Config.VideoThumbnailTimeout = 20 * time.Second
 	ctx.Config.VideoThumbnailLockTimeout = 30 * time.Second
@@ -222,7 +227,7 @@ func TestAudioCover_MissCacheIsBoundedOldestFirst(t *testing.T) {
 }
 
 func TestAudioCover_TwentyConcurrentPreviewsAllComplete(t *testing.T) {
-	ctx, _ := newAudioCoverContext(t, "audio_cover_concurrent")
+	ctx, _ := newAudioCoverContextFrom(t, func() *MahresourcesContext { return newThumbnailTestContextOnWALFile(t) })
 	ids := make([]uint, 0, 20)
 	for i := 0; i < 20; i++ {
 		fixture := audioWithCoverFixture
