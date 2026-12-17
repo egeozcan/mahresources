@@ -926,11 +926,21 @@ export function blockEditor(noteId, initialBlocks = []) {
     // itself while it reloads (`loading`) and the keyed reorder moves the card's
     // node, so the element may still be undisplayed on the next tick: retry for
     // up to half a second until focus takes.
-    _focusSoon(getEl, tries = 20) {
+    // Retries while the list re-renders, but never takes focus back from
+    // somewhere the user (or other code) put it in the meantime: a retry only
+    // acts while focus is still where it was when the request was made, or
+    // has fallen to <body> because the focused element was re-rendered away.
+    _focusSoon(getEl, tries = 20, from = document.activeElement) {
       this.$nextTick(() => {
+        const active = document.activeElement;
+        const lost = !active || active === document.body;
+        if (active !== from && !lost) return;
         const el = getEl();
         el?.focus({ preventScroll: true });
-        if (el && document.activeElement !== el && tries > 0) setTimeout(() => this._focusSoon(getEl, tries - 1), 25);
+        if (el && document.activeElement !== el && tries > 0) {
+          const now = document.activeElement;
+          setTimeout(() => this._focusSoon(getEl, tries - 1, now), 25);
+        }
       });
     },
 
