@@ -247,14 +247,27 @@ The block editor appears below the main content area on note detail pages. It le
 
 ### Entering and Exiting Edit Mode
 
-- Click the **Edit Blocks** button in the top-right corner of the block editor to enter edit mode
-- The button changes to **Done** when in edit mode
-- Click **Done** to exit edit mode and return to view mode
-- Changes to block content are saved automatically when you click away from a field
+- Click **Edit Blocks** in the top-right corner of the block editor to enter edit mode.
+- The button changes to **Done**. Click it to return to view mode. Focus goes back to **Edit Blocks**.
+- Changes to block content are saved automatically. See each block type below for when.
+
+On entering edit mode, focus goes to the handle of the block you were looking at, without scrolling. On a note with no blocks, it goes to the **+ Add Block** button.
+
+In edit mode the page shows a sticky bar under the site header, labelled "Note editing". It holds:
+
+- **Editing**, the mode label.
+- A one-line hint from medium screens up, except on touch screens: "Hover between blocks to insert · Ctrl Enter adds a block" (on a Mac, the Command symbol replaces Ctrl). From the 2xl breakpoint up, it starts with "Click a table or other widget to edit it · ". The hint gives way to the block toolbar while the toolbar is docked in the bar (see [The Block Toolbar](#the-block-toolbar)). Where the bar hint is not shown (below medium screens, and on touch screens), the wording for touch shows under **+ Add Block**: "Tap a table or other widget to edit it · Tap Add Block to insert".
+- **Shortcuts**, which opens a list of the block editor's keys.
+- **Always show block handles**, a toggle. Off, a block's handle is drawn only on the block you are working on or hovering. On, every handle is drawn. The setting is stored per account.
+- **Done**.
+
+Below the small breakpoint, **Always show block handles** and **Shortcuts** move into a **More** menu in the bar.
+
+The editor lays out blocks the same way in both modes, so entering edit mode does not move them. Text blocks look like their rendering, and headings, to-dos and widgets keep the view's size and spacing.
 
 ### Block Types
 
-The block editor supports nine built-in block types. Plugins can register additional types.
+The block editor supports ten built-in block types. Plugins can register additional types.
 
 | Block Type | Description |
 |------------|-------------|
@@ -267,32 +280,61 @@ The block editor supports nine built-in block types. Plugins can register additi
 | **Table** | Data table (manual data or driven by a saved Query) |
 | **Calendar** | Calendar view from iCal sources or custom events |
 | **Spreadsheet** | A workbook of one or more sheets whose cells hold values or formulas |
+| **App** | A small web page that can read and write the note's data |
 
 ### Adding Blocks
 
-1. Enter edit mode by clicking **Edit Blocks**
-2. Click the **+ Add Block** button at the bottom of the block list
-3. Select a block type from the dropdown menu
-4. The new block appears at the end of the list
+In edit mode, every gap between blocks is an insertion point, and so are the gap above the first block and the **+ Add Block** button below the last.
+
+- **Hover between two blocks.** A line and an **Add block** button appear. Click anywhere on the gap to open the picker. Next to the block you are working on, a **+** mark in the gutter shows where a gap is, even at rest. On a touch screen the button shows in the two gaps next to the block you tapped.
+- **Click + Add Block** at the bottom of the list to add at the end.
+- **Press Ctrl/Cmd + Enter** in a text, heading or to-do field, or on a block's handle, to insert below that block. **Ctrl/Cmd + Shift + Enter** inserts above it. The block menu's **Insert above...** and **Insert below...** do the same.
+- **Type `/`** in an empty text block. The block you choose replaces the empty text block. Escape closes the picker and types the slash.
+
+All of these open the same picker, a small dialog with a search field ("Type to find a block") over a list of block types in groups: Write, Media & links, Data, Build and Plugins. Focus stays in the search field.
+
+| Key | Action |
+|-----|--------|
+| Type | Filter the list. Matches on the label rank first, then the type name and the description. A filter with no match says so. |
+| Up / Down arrow | Move through the list |
+| Enter | Add the highlighted type |
+| Escape | Close the picker and return focus to what opened it |
+| Tab, Shift + Tab | Close the picker and move focus like Escape |
+
+Clicking outside the picker closes it and adds nothing. The picker lists only the types this note may add.
+
+The new block is added next to the one you chose. For a text, heading or to-do block, focus goes to its field. For any other type, focus goes to the block's handle. A new table, calendar, gallery, references, spreadsheet, plugin or app block opens already in its edit UI.
 
 ### Editing Block Content
 
 Each block type has its own editing interface:
 
-**Text blocks**: A Markdown editor with a formatting toolbar, @-mention and shortcode autocomplete. Changes save 500 ms after you stop typing. See [Editing Descriptions](./editing-descriptions.md#text-blocks).
+**Text blocks**: A Markdown source editor laid out like the block's rendering, with @-mention and shortcode autocomplete and a formatting toolbar ([The block toolbar](#the-block-toolbar)). The editor shows source, so shortcodes and images appear as text until you click **Done**. Changes save 500 ms after you stop typing. See [Editing Descriptions](./editing-descriptions.md#text-blocks).
 
-**Heading blocks**: A dropdown to select the heading level (H1-H6) and a text input for the heading text.
+**Heading blocks**: A text field in the heading's own size, so it is as tall as when it is read. Set the level (H1-H6) from the block menu's **Heading level** items, from the block toolbar, or with the chip that shows the current level (for example **H2**) in the sheet's right margin beside the heading you are working on. The chip opens the block menu at the level items. It is hidden on screens narrower than the small breakpoint. A heading holds one line: pasted line breaks become spaces. While it has text, a heading field is exposed to screen readers as a heading, so heading navigation works in edit mode too. An empty one exposes none.
 
 **Divider blocks**: No content to edit - displays as a horizontal line.
+
+**Widgets** (table, calendar, gallery, references, plugin and app blocks): In edit mode a widget shows its view, the same as outside edit mode, until you work on it. Click it, or focus its **Edit** button and press Enter. The button reads "Edit" plus the block type, for example **Edit table**, and its accessible name adds the position, for example "Edit table block 3". It is drawn above the block while the block is active, hovered or focused, or when **Always show block handles** is on, and is visually hidden otherwise. The block menu's **Edit block** does the same. Activating a widget shows its edit UI and keeps the block's top where it was on screen. Clicks on links, buttons and fields inside the view do not activate it.
+
+A **spreadsheet** is the exception: its grid is editable as soon as edit mode starts. Activating it adds its toolbar and linking controls.
+
+- A widget you are not working on goes back to its view when another block becomes the one you are working on, unless it has a change that is unsaved or failing to save. Then it stays open.
+- A plugin block or an app block stays in its edit UI once activated, until you click **Done**. Their edit UIs hold drafts the editor cannot see, so they are never closed for you.
+- Hovering a plugin block loads its edit UI ahead of time, so activating it does not show a loading state.
+- A block you just added is already active.
 
 **Gallery blocks**: Click the add button to open the entity picker, then browse or search for resources to include. Selected resources display as thumbnails.
 
 **References blocks**: Click the add button to open the entity picker, then browse or search for groups to reference. Selected groups display as linked cards.
 
 **Todos blocks**:
-- Edit item labels in text inputs
-- Click **+ Add item** to add new todo items
-- Click the **x** button to remove items
+- Edit item labels in place. Items keep the view's checkbox and spacing.
+- **Enter** splits the item at the caret into a new, unchecked item below. On an empty last item, Enter leaves the list and adds a text block below.
+- Pasting several lines into an item makes an item of each line.
+- **Backspace** in an empty item removes it and puts the caret at the end of the item before. In the first item of a longer list it does nothing. In a list with one empty item it deletes the block, if the note has other blocks.
+- **+ Add item** and the remove (**x**) buttons show on the block you are working on or hovering. They are pointer shortcuts and are not tab stops: use Enter and Backspace from the keyboard.
+- Items left blank are dropped when you click **Done**.
 
 **Table blocks**:
 - Add/remove columns with labels
@@ -320,26 +362,82 @@ When the page loads, the spreadsheet waits up to 3 seconds for its query rows, s
 
 Deleting the sheet's tab removes the link, and the table is offered again. Deleting the table empties the sheet, and the list says "The table linked as ‘Expenses’ is no longer in this note." Adding a link cannot be undone with Ctrl+Z; delete the tab instead. Frozen panes and column widths set on a linked sheet last only until the page reloads.
 
+### The Block Handle and Menu
+
+Each block has a handle, a six-dot button in the gutter to its left. It is drawn in full on the block you are working on, on the block you hover, and on every block when **Always show block handles** is on. Otherwise it is visually hidden but still focusable and named for screen readers ("Actions for block 2, Heading"), so every block can be reached from the keyboard. All handles share one tab stop, which follows focus and clicks. A divider has its own, because it has nothing else to focus. On a touch screen, tap a block to show its handle.
+
+Click the handle, or press Enter, Space, Down arrow (first item) or Up arrow (last item) on it, to open the block menu. Shift+F10 or the ContextMenu key opens it from the handle, from a heading or to-do field, or from a text block's editor. It does not open from inside a widget's body.
+
+| Menu item | Action |
+|-----------|--------|
+| **Move up**, **Move down** | Move the block one place. The menu stays open, so repeating moves the block further. The first block's **Move up** and the last block's **Move down** are dimmed and do nothing. |
+| **Insert above...**, **Insert below...** | Open the [picker](#adding-blocks) for a new block next to this one |
+| **Edit block** | Activate a widget and move focus into its edit UI. For a text, heading or to-do block, move focus to its content. |
+| **Formatting toolbar** | Text blocks only. Move focus to the block's formatting toolbar. |
+| **H1** to **H6** (group **Heading level**) | Headings only. Set the level. The current level is checked. |
+| **Delete block** | Ask for confirmation, then delete the block |
+
+In the menu, Up and Down arrow move between items, Home and End go to the first and last, Escape closes it and returns focus to the handle, and Tab closes it and continues from the handle.
+
 ### Reordering Blocks
 
-In edit mode, each block displays control buttons in its header:
-
-- Click the **up arrow** to move the block up one position
-- Click the **down arrow** to move the block down one position
-- The up arrow is disabled for the first block
-- The down arrow is disabled for the last block
+- Use **Move up** and **Move down** in the block menu, or
+- press **Alt+Up** or **Alt+Down** in a block's field or on its handle. The block moves and keeps focus. Alt+Shift+Up and Alt+Shift+Down are left to the browser in every field. On ChromeOS, where Alt+Arrow is taken, use the menu.
 
 ### Deleting Blocks
 
-1. Enter edit mode
-2. Click the **trash icon** on the block you want to delete
-3. Confirm the deletion in the dialog that appears
+1. Enter edit mode.
+2. Open the block's menu and choose **Delete block**, or press **Backspace** in an empty heading or text block.
+3. For **Delete block**, confirm in the dialog that appears.
+
+After **Delete block**, focus goes to the handle of the block now in that position, or of the last block if the deleted one was last, or to **+ Add Block** if no block remains.
+
+Backspace in an empty heading or text block deletes it with no dialog and puts the caret at the end of the block before, or at the start of the next block if the deleted block was first. A held key deletes one block, and a note's only block stays.
 
 :::warning
 
-Block deletion is immediate and cannot be undone.
+A deletion cannot be undone once it is made.
 
 :::
+
+### The Block Toolbar
+
+The block toolbar appears for the block you are working on when it is a text or heading block. It floats in the gap above the block and moves no block.
+
+- **Text blocks**: **Bold**, **Italic**, **Link**, **Heading**, **Bulleted list**, **Numbered list** and **Code**, with the same effect as in [Editing Descriptions](./editing-descriptions.md#toolbar). The buttons format the block's editor and leave focus in it.
+- **Heading blocks**: a group of **H1** to **H6** buttons that sets the level.
+
+When a tall block is scrolled so its top edge is under the sticky bar, the toolbar docks in the bar and returns to the block when you scroll back.
+
+The toolbar is one tab stop. Tab from a block's handle goes to the toolbar first, then to the editor. **Alt+F10** in a text block moves focus to its toolbar, or to the level buttons in a heading, and **Escape** returns focus to where it was. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), use **Formatting toolbar** in the block menu.
+
+### Keyboard Reference
+
+The **Shortcuts** button in the sticky bar lists the same keys. **Ctrl/Cmd** is Command on a Mac.
+
+| Key | Where | Action |
+|-----|-------|--------|
+| Shift+Tab | In a block's editor | Move back one stop at a time, through the block's toolbar (or a to-do's checkbox), to the block's handle. Enter there opens the block's menu. |
+| Escape | In a heading, a to-do item or a text editor | Move to the block's handle. In a text block with selected text, or with an autocomplete open, press it twice. |
+| Shift+F10, ContextMenu | On a handle, in a heading or to-do field, or in a text editor | Open the block menu. Escape returns focus to the field. |
+| Ctrl/Cmd + Enter | In a text, heading or to-do field, or on a handle | Open the picker to insert below |
+| Ctrl/Cmd + Shift + Enter | The same | Open the picker to insert above |
+| Enter | In a heading | Add a text block below, with the caret in it, wherever the caret was |
+| Enter | In a to-do item | Split the item at the caret. On an empty last item, leave the list for a text block below. |
+| Backspace | In an empty heading, text block or to-do item | Delete it and put the caret at the end of the block or item before |
+| `/` | In an empty text block | Open the picker; the type you choose replaces the block |
+| Alt+Up, Alt+Down | In a field or on a handle | Move the block |
+| Alt+F10 | In a text block or heading | Move to the block toolbar |
+
+In a spreadsheet cell, the grid's own keys apply and Ctrl/Cmd + Enter opens no picker.
+
+Arrow keys cross from one block's editor to the next, including into a text block whose editor is not yet created, and a to-do or heading field walks wrapped lines before leaving.
+
+### Text Blocks and the Rendering
+
+In edit mode a text block keeps its rendering on screen until its editor is ready, and the editor is created only for blocks near the viewport (about 1000 px). A text block whose source would be noticeably taller than its rendering (more than a few pixels) stays rendered, so the page does not jump. An empty block always shows its editor. Click a held block to open its editor with the caret where you clicked. Focusing it with Tab, the arrow keys or the block menu opens it too. These keys also reach a block whose editor does not exist yet, and create it. While a text block waits, links inside its rendering are inert.
+
+When the source is much shorter than the rendering it replaced (more than 48 px), the block keeps the rendering's height while you type and shows the caption "Rendered output (shortcodes, images) shows after Done". When focus leaves the block, it gives up the extra height if that is more than one line (28 px).
 
 ### Interactive Features (View Mode)
 

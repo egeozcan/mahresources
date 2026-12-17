@@ -30,6 +30,8 @@ Blocks separate what you author from what changes during use:
 
 This separation means users can interact with blocks (checking items, sorting tables) without entering edit mode.
 
+For how edit mode works in the editor (handles, the block menu, the block toolbar, inserting and keys), see [Using the Block Editor](../user-guide/managing-notes.md#using-the-block-editor).
+
 ## Block Types
 
 Ten built-in block types ship with Mahresources. Plugins can register additional types using `mah.block_type()` -- these appear with the prefix `plugin:<plugin-name>:<type>`.

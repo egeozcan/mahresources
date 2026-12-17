@@ -19,6 +19,8 @@ Block types define how different types of content (text, headings, images, table
 - `todos` - Checklist items with interactive checkboxes
 - `table` - Tabular data (manual or query-driven)
 - `calendar` - Calendar with iCal sources and custom events
+- `spreadsheet` - Workbook of sheets whose cells hold values or formulas
+- `app` - A small web page that can read and write the note's data
 
 Plugins can register additional block types via `mah.block_type()` (see [Plugin Lua API Reference](./plugin-lua-api.md#mahblock_type----plugin-block-types)). Plugin block types use the naming convention `plugin:<plugin-name>:<type>`.
 
@@ -56,6 +58,12 @@ curl "http://localhost:8181/v1/plugins/my-plugin/block/render?blockId=42&mode=vi
 # Render in edit mode
 curl "http://localhost:8181/v1/plugins/my-plugin/block/render?blockId=42&mode=edit"
 ```
+
+### When a Plugin Block Is in Edit Mode
+
+Edit mode is per block. A plugin block's `editMode` is true only while that block is activated, not for the whole note. In the block editor's edit mode, a plugin block shows its `render_view` HTML until the user clicks it, focuses its **Edit** button and presses Enter, or chooses **Edit block** from its menu. Then the block fetches its `render_edit` HTML. Hovering the block fetches that HTML ahead of time. A block you just added is already active.
+
+Once activated, a plugin block stays active until the user clicks **Done**. Activating another block does not return it to its view, so drafts held in its edit HTML survive. See [Managing Notes](../user-guide/managing-notes.md#editing-block-content).
 
 ### Calling Back from Plugin Block HTML
 
