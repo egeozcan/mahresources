@@ -281,12 +281,13 @@ Edit mode shows every block's save state in the sticky bar and in the block's gu
 |------|---------|
 | Editing | Nothing has been saved since you entered edit mode |
 | Saving… | A block has had unsaved or unanswered changes for more than 0.4 s |
+| 1 block not submitted | A block has a field you typed into or changed but have not submitted yet (see Not submitted fields below). Failures and saves in progress take precedence. |
 | All changes saved · 14:32 | Every save has finished. The time is when the last one did. |
 | Couldn't save 2 blocks | One or more blocks failed to save. The text is a button that scrolls to the first failed block and focuses its **Retry**. A **Retry** button beside it retries every failed block. |
 
 **In the gutter**, under the block's handle: an amber dot once the block's changes have waited more than 0.4 s to be saved, a check for 2 s after a save lands, a hollow dot when the block is "Not submitted" (see below), and a red rule while the block's last save failed. A state save, such as ticking a to-do or sorting a table, shows a failure on the block in view mode too.
 
-**Retries.** A save that fails with a network error, a 408, a 429 or a 5xx response is tried again on its own after 2 s, and once more after 10 s (a 429 with a `Retry-After` header waits that long). The block shows "Retrying…" meanwhile. Any other failure shows at once. A failed block is also retried when the browser comes back online and when the tab becomes visible again. **Done** does not wait for a scheduled retry: it retries failed blocks once at once.
+**Retries.** A save that fails with a network error, a 408, a 429 or a 5xx response is tried again on its own after 2 s, and once more after 10 s (a 429 with a `Retry-After` header waits that long, up to 60 s; a longer wait shows the failure at once). The block shows "Retrying…" meanwhile. Any other failure shows at once. A failed block is also retried when the browser comes back online and when the tab becomes visible again. **Done** does not wait for a scheduled retry: it retries failed blocks once at once.
 
 **A failed block** shows a red line, "Not saved." and the reason, with these buttons:
 
@@ -300,7 +301,7 @@ A failure to add, move or delete a block shows in a banner above the blocks inst
 
 **Local drafts.** Text typed into a text, heading or to-do block is also kept as a draft in this browser's local storage while it is unsaved (written 500 ms after the first unsaved edit, and when the page is hidden or closed). A draft over 256 KiB is not kept. If you reload or the page crashes before the save lands, the block shows "Unsaved text from your last visit" with **Restore**, **Copy text** and **Dismiss** the next time you open the note. If the block changed on the server in the meantime, **Restore** is not offered, so it cannot overwrite the newer version; copy the text instead. A draft is removed when its save succeeds, when you discard or dismiss it, and when you log out. Drafts older than 30 days, or belonging to another account, are removed when a note opens. Anyone using the same browser profile while you are logged in can read a draft, so on a shared machine log out when you finish.
 
-**Not submitted fields.** Table, calendar and plugin blocks hold some fields that are sent only when you submit them, such as a new calendar event. In a plugin block every `input`, `textarea`, `select` and editable element counts. In a table or calendar a field counts when it is inside a form or has a name. A field marked `data-no-unsaved`, or inside an element marked so, never counts. Once you type into or change such a field, the block shows a hollow dot ("Not submitted") until it next saves. The first **Done** stays in edit mode and moves focus to the field, and a second **Done** leaves without it. These fields are not drafted, so a crash loses them.
+**Not submitted fields.** Table, calendar and plugin blocks hold some fields that are sent only when you submit them, such as a new calendar event. In a plugin block every `input`, `textarea`, `select` and editable element counts. In a table or calendar a field counts when it is inside a form or has a name. A field marked `data-no-unsaved`, or inside an element marked so, never counts. Once you type into or change such a field while the block is open for editing, the block shows a hollow dot ("Not submitted") until it next saves. The first **Done** stays in edit mode and moves focus to the field, and a second **Done** leaves without it. These fields are not drafted, so a crash loses them.
 
 **Leaving the page.** When you close, reload or leave the page, edits that have not been sent yet are sent as it goes. The browser asks you to confirm leaving only while one of these holds:
 
