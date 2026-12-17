@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"mahresources/constants"
 	"mahresources/models"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/spf13/afero"
 )
 
 // The join-row sweep removes link rows whose resource, note, group or tag is
@@ -28,36 +32,82 @@ type danglingJoinFixture struct {
 }
 
 // liveJoinRefIDs creates two rows in every table a join column points at and
-// returns their ids by table.
+// returns their ids by table. Each table gets its own id range, so a join
+// column checked against the wrong table finds no row there.
 func liveJoinRefIDs(t *testing.T, ctx *MahresourcesContext, tag string) map[string][2]uint {
 	t.Helper()
+	base := map[string]uint{"resources": 1001, "notes": 2001, "groups": 3001, "tags": 4001}
 	ids := map[string][2]uint{}
-	for i := 0; i < 2; i++ {
-		name := fmt.Sprintf("%s-%d", tag, i)
-		r := &models.Resource{Name: name}
-		n := &models.Note{Name: name}
-		g := &models.Group{Name: name}
-		tg := &models.Tag{Name: name}
-		for _, row := range []any{r, n, g, tg} {
+	for table, first := range base {
+		for i := uint(0); i < 2; i++ {
+			id, name := first+i, fmt.Sprintf("%s-%d", tag, i)
+			row := map[string]any{
+				"resources": &models.Resource{ID: id, Name: name},
+				"notes":     &models.Note{ID: id, Name: name},
+				"groups":    &models.Group{ID: id, Name: name},
+				"tags":      &models.Tag{ID: id, Name: name},
+			}[table]
 			if err := ctx.db.Create(row).Error; err != nil {
 				t.Fatalf("create %T: %v", row, err)
 			}
 		}
-		for table, id := range map[string]uint{"resources": r.ID, "notes": n.ID, "groups": g.ID, "tags": tg.ID} {
-			pair := ids[table]
-			pair[i] = id
-			ids[table] = pair
+		ids[table] = [2]uint{first, first + 1}
+	}
+	if ctx.Config.DbType == constants.DbTypePosgres {
+		// An explicit id leaves the sequence behind it.
+		for table := range ids {
+			if err := ctx.db.Exec(fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', 'id'), (SELECT MAX(id) FROM %s))", table, table)).Error; err != nil {
+				t.Fatalf("advance the %s sequence: %v", table, err)
+			}
 		}
 	}
 	return ids
 }
 
+// seedJoinRows runs a statement that writes join rows, which may point at
+// rows that do not exist. On SQLite it runs on one pinned connection with
+// foreign keys off for that statement only, then puts the setting back: the
+// server's driver turns them on and its join tables cascade, so a dangling row
+// there comes only from data written with them off. The connections the sweep
+// runs on keep the driver's settings.
+func seedJoinRows(t *testing.T, ctx *MahresourcesContext, sql string, args ...any) {
+	t.Helper()
+	if ctx.Config.DbType == constants.DbTypePosgres {
+		if err := ctx.db.Exec(sql, args...).Error; err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return
+	}
+	sqlDB, err := ctx.db.DB()
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	bg := context.Background()
+	conn, err := sqlDB.Conn(bg)
+	if err != nil {
+		t.Fatalf("pin a connection: %v", err)
+	}
+	defer conn.Close()
+	var fk int
+	if err := conn.QueryRowContext(bg, "PRAGMA foreign_keys").Scan(&fk); err != nil {
+		t.Fatalf("read foreign_keys: %v", err)
+	}
+	if _, err := conn.ExecContext(bg, "PRAGMA foreign_keys = OFF"); err != nil {
+		t.Fatalf("foreign_keys off: %v", err)
+	}
+	defer func() {
+		if _, err := conn.ExecContext(bg, fmt.Sprintf("PRAGMA foreign_keys = %d", fk)); err != nil {
+			t.Errorf("restore foreign_keys: %v", err)
+		}
+	}()
+	if _, err := conn.ExecContext(bg, sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
 func insertJoinRow(t *testing.T, ctx *MahresourcesContext, jt models.JoinTable, left, right uint) {
 	t.Helper()
-	sql := fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", jt.Name, jt.Columns[0].Column, jt.Columns[1].Column)
-	if err := ctx.db.Exec(sql, left, right).Error; err != nil {
-		t.Fatalf("insert into %s: %v", jt.Name, err)
-	}
+	seedJoinRows(t, ctx, fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", jt.Name, jt.Columns[0].Column, jt.Columns[1].Column), left, right)
 }
 
 func joinRowExists(t *testing.T, ctx *MahresourcesContext, jt models.JoinTable, left, right uint) bool {
@@ -85,9 +135,7 @@ func countDanglingSweepRows(t *testing.T, ctx *MahresourcesContext, sql string, 
 func insertDanglingResourceTags(t *testing.T, ctx *MahresourcesContext, tag uint, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
-		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID+i, tag).Error; err != nil {
-			t.Fatalf("insert: %v", err)
-		}
+		seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID+i, tag)
 	}
 }
 
@@ -330,9 +378,7 @@ func testDanglingJoinRowRecheckedAtDelete(t *testing.T, ctx *MahresourcesContext
 	if err := ctx.db.Create(tag).Error; err != nil {
 		t.Fatalf("create tag: %v", err)
 	}
-	if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID).Error; err != nil {
-		t.Fatalf("insert: %v", err)
-	}
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID)
 	hooked := false
 	danglingJoinRowsBeforeDelete = func(table string) {
 		if table != "resource_tags" || hooked {
@@ -434,27 +480,124 @@ func TestDanglingJoinRowRecheckedAtDelete(t *testing.T) {
 	testDanglingJoinRowRecheckedAtDelete(t, createTestContext(t))
 }
 
-// SQLite lets a composite primary key column hold NULL. A NULL key points at
-// no row, so the row is dangling and is removed.
-func TestDanglingJoinRowWithNullKeyRemoved(t *testing.T) {
-	ctx := createTestContext(t)
+// testDanglingJoinRowsWithNullKeysRemovedInBatches: SQLite lets a composite
+// primary key column hold NULL, and a NULL key points at no row, so the row is
+// dangling. Such rows go in the same bounded batches as any other: no delete
+// removes more than danglingJoinRowBatch rows.
+func testDanglingJoinRowsWithNullKeysRemovedInBatches(t *testing.T, ctx *MahresourcesContext) {
 	tag := &models.Tag{Name: "join-sweep-null"}
 	if err := ctx.db.Create(tag).Error; err != nil {
 		t.Fatalf("create tag: %v", err)
 	}
-	if err := ctx.db.Exec("INSERT INTO resource_tags (tag_id, resource_id) VALUES (?, NULL)", tag.ID).Error; err != nil {
-		t.Fatalf("insert: %v", err)
+	total := danglingJoinRowBatch*2 + 7
+	seedJoinRows(t, ctx, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO resource_tags (resource_id, tag_id) SELECT NULL, ? FROM n", total, tag.ID)
+	var before []int64
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			before = append(before, countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"))
+		}
 	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
 	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
 	if err != nil {
 		t.Fatalf("DeleteDanglingJoinRows: %v", err)
 	}
-	if got := removed["resource_tags"]; got != 1 {
-		t.Errorf("removed %d, want 1", got)
+	if got := removed["resource_tags"]; got != int64(total) {
+		t.Errorf("removed %d, want %d", got, total)
+	}
+	want := []int64{int64(total), int64(total - danglingJoinRowBatch), int64(total - 2*danglingJoinRowBatch)}
+	if fmt.Sprint(before) != fmt.Sprint(want) {
+		t.Errorf("rows left before each delete: %v, want %v (one delete of at most %d rows a batch)", before, want, danglingJoinRowBatch)
 	}
 	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 0 {
 		t.Errorf("%d rows left, want 0", n)
 	}
+}
+
+// testDanglingJoinRowWithMalformedKeyRemoved: SQLite join tables are not
+// STRICT, so a key column can hold text. A key that is no id points at no row:
+// that row is removed with the table's other dangling rows, and the live row
+// stays.
+func testDanglingJoinRowWithMalformedKeyRemoved(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-malformed"}
+	res := &models.Resource{Name: "join-sweep-malformed"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES ('bad', ?)", tag.ID)
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID)
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", res.ID, tag.ID)
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 2 {
+		t.Errorf("removed %d, want 2", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 1 {
+		t.Errorf("%d rows left, want only the live one", n)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID); n != 1 {
+		t.Error("the live row was deleted")
+	}
+}
+
+func TestDanglingJoinRowsWithNullKeysRemovedInBatches(t *testing.T) {
+	testDanglingJoinRowsWithNullKeysRemovedInBatches(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowWithMalformedKeyRemoved(t *testing.T) {
+	testDanglingJoinRowWithMalformedKeyRemoved(t, createTestContext(t))
+}
+
+// newProductionSQLiteJoinSweepContext builds a context on the server's own
+// SQLite driver (openProductionSQLiteFile: a WAL file, foreign_keys on,
+// busy_timeout, transactions that begin IMMEDIATE), whose join tables carry
+// cascading foreign keys. createTestContext opens the plain driver instead.
+func newProductionSQLiteJoinSweepContext(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	db, _ := openProductionSQLiteFile(t)
+	if err := db.AutoMigrate(
+		&models.Resource{}, &models.Note{}, &models.Tag{}, &models.Group{},
+		&models.Category{}, &models.NoteType{}, &models.TemplateRevision{},
+		&models.ResourceCategory{}, &models.Series{}, &models.LogEntry{},
+	); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var fk int
+	if err := db.Raw("PRAGMA foreign_keys").Scan(&fk).Error; err != nil || fk != 1 {
+		t.Fatalf("foreign_keys = %d (%v), want the driver's 1", fk, err)
+	}
+	if err := db.Create(&models.ResourceCategory{ID: 1, Name: "Default"}).Error; err != nil {
+		t.Fatalf("create the default resource category: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	ctx := NewMahresourcesContext(afero.NewMemMapFs(), db, sqlx.NewDb(sqlDB, "sqlite3"), &MahresourcesConfig{DbType: constants.DbTypeSqlite})
+	cleanupMahresourcesTestContext(t, ctx)
+	return ctx
+}
+
+func TestDanglingJoinRowsRemovedEverywhere_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsRemovedEverywhere(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+func TestDanglingJoinRowRecheckedAtDelete_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowRecheckedAtDelete(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+func TestDanglingJoinRowsWithNullKeysRemovedInBatches_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsWithNullKeysRemovedInBatches(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+func TestDanglingJoinRowWithMalformedKeyRemoved_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowWithMalformedKeyRemoved(t, newProductionSQLiteJoinSweepContext(t))
 }
 
 func TestDanglingJoinRowSweepRunsPeriodically(t *testing.T) {

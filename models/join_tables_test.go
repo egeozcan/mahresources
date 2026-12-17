@@ -90,38 +90,31 @@ func TestManyToManyJoinTablesCoversEveryDeclaredJoinTable(t *testing.T) {
 }
 
 // Each join table names the column on each side and the row it points at,
-// including a table that joins a model to itself.
+// including a table that joins a model to itself. The expectations are written
+// by hand from the many2many tags in group_model.go, note_model.go,
+// resource_model.go and tag_model.go (none overrides joinForeignKey or
+// joinReferences, so each column is GORM's default <model>_id), not read back
+// from the function under test: a wrong mapping would let the sweep delete
+// live links.
 func TestManyToManyJoinTablesNamesBothSides(t *testing.T) {
 	tables, err := ManyToManyJoinTables(openJoinTablesTestDB(t))
 	if err != nil {
 		t.Fatalf("ManyToManyJoinTables: %v", err)
 	}
-	byName := map[string]JoinTable{}
-	for _, jt := range tables {
-		byName[jt.Name] = jt
+	groups := func(col string) JoinColumn { return JoinColumn{Column: col, RefTable: "groups", RefColumn: "id"} }
+	notes := JoinColumn{Column: "note_id", RefTable: "notes", RefColumn: "id"}
+	resources := JoinColumn{Column: "resource_id", RefTable: "resources", RefColumn: "id"}
+	tags := JoinColumn{Column: "tag_id", RefTable: "tags", RefColumn: "id"}
+	want := []JoinTable{
+		{Name: "group_related_groups", Columns: [2]JoinColumn{groups("group_id"), groups("related_group_id")}},
+		{Name: "group_tags", Columns: [2]JoinColumn{groups("group_id"), tags}},
+		{Name: "groups_related_notes", Columns: [2]JoinColumn{groups("group_id"), notes}},
+		{Name: "groups_related_resources", Columns: [2]JoinColumn{groups("group_id"), resources}},
+		{Name: "note_tags", Columns: [2]JoinColumn{notes, tags}},
+		{Name: "resource_notes", Columns: [2]JoinColumn{notes, resources}},
+		{Name: "resource_tags", Columns: [2]JoinColumn{resources, tags}},
 	}
-	cases := map[string][2]JoinColumn{
-		"group_related_groups": {
-			{Column: "group_id", RefTable: "groups", RefColumn: "id"},
-			{Column: "related_group_id", RefTable: "groups", RefColumn: "id"},
-		},
-		"resource_notes": {
-			{Column: "note_id", RefTable: "notes", RefColumn: "id"},
-			{Column: "resource_id", RefTable: "resources", RefColumn: "id"},
-		},
-		"resource_tags": {
-			{Column: "resource_id", RefTable: "resources", RefColumn: "id"},
-			{Column: "tag_id", RefTable: "tags", RefColumn: "id"},
-		},
-	}
-	for name, want := range cases {
-		jt, ok := byName[name]
-		if !ok {
-			t.Errorf("%s not enumerated", name)
-			continue
-		}
-		if jt.Columns != want {
-			t.Errorf("%s columns = %+v, want %+v", name, jt.Columns, want)
-		}
+	if !reflect.DeepEqual(tables, want) {
+		t.Errorf("ManyToManyJoinTables =\n%+v\nwant\n%+v", tables, want)
 	}
 }

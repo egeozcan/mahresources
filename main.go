@@ -1201,8 +1201,9 @@ func main() {
 	// A manifest row that comes due later (a failed file step's backoff) or whose drain
 	// died is retried here, not only at the next start.
 	manifestReplayDone := context.StartResourceManifestReplay(serverCtx, application_context.ResourceManifestReplayInterval)
-	// Link rows left pointing at a deleted row: the join tables carry no foreign
-	// keys, so a delete that wins the race against a link insert leaves one.
+	// Link rows left pointing at a deleted row: on Postgres the join tables carry
+	// no foreign keys (SQLite's, created by GORM, have ON DELETE CASCADE ones), so
+	// a delete that wins the race against a link insert leaves one.
 	joinRowSweepDone := context.StartDanglingJoinRowSweep(serverCtx, *joinRowSweepInterval)
 	srv.BaseContext = func(_ net.Listener) gocontext.Context {
 		return serverCtx
