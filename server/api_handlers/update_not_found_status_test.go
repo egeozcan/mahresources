@@ -332,3 +332,38 @@ func TestUpdateHandlersAnswerDeletedRowNotFound(t *testing.T) {
 		})
 	}
 }
+
+func (s relationUpdateRefusal) AddRelation(uint, uint, uint, string, string) (*models.GroupRelation, error) {
+	return nil, s.err
+}
+
+// GetAddRelationHandler creates when no Id is sent. A create's missing group or
+// relation type is the caller's input and stays 400; only the edit branch maps
+// a missing row to 404.
+func TestAddRelationHandlerCreateKeepsBadRequestForMissingReference(t *testing.T) {
+	for _, err := range []error{gorm.ErrRecordNotFound, fmt.Errorf("group 9: %w", gorm.ErrRecordNotFound)} {
+		for _, c := range []struct{ contentType, body string }{
+			{"application/json", `{"FromGroupId":1,"ToGroupId":9,"GroupRelationTypeId":3}`},
+			{"application/x-www-form-urlencoded", "FromGroupId=1&ToGroupId=9&GroupRelationTypeId=3"},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/v1/relation", strings.NewReader(c.body))
+			req.Header.Set("Content-Type", c.contentType)
+			req.Header.Set("Accept", "application/json")
+			rec := httptest.NewRecorder()
+			GetAddRelationHandler(relationUpdateRefusal{err: err})(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%v, %s create: status = %d, want 400; body %s", err, c.contentType, rec.Code, rec.Body)
+			}
+		}
+	}
+
+	// The same error on a JSON edit is the relation gone under the write.
+	req := httptest.NewRequest(http.MethodPost, "/v1/relation", strings.NewReader(`{"Id":5,"Name":"r"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	GetAddRelationHandler(relationUpdateRefusal{err: gorm.ErrRecordNotFound})(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("JSON edit: status = %d, want 404; body %s", rec.Code, rec.Body)
+	}
+}

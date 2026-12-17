@@ -17,6 +17,7 @@ import (
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
 	"mahresources/noteapplint"
+	"mahresources/plugin_system"
 )
 
 // The owner surface of note apps (docs/plans/2026-12-14-note-apps.md, "Owner
@@ -938,7 +939,7 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 //
 // The steps fire plugin hooks (before_note_create, the dedicated groups'
 // before_group_create) while the transaction is open, so the transaction is
-// set up the way a plugin's mah.db.transaction is (runBoundTransaction): a
+// the one a plugin's mah.db.transaction opens (runBoundTransaction): a
 // hook's own mah.db writes join it rather than opening a second connection,
 // which would wait on this transaction's locks (on SQLite its writer lock, on
 // PostgreSQL the group tree lock the note's placement takes) until it gave up;
@@ -946,7 +947,8 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 // exclusively, so a hook's group move, merge or delete finds them already
 // held, and so does the note's placement; and after-hooks wait for the commit
 // (deferredPluginHooks) and are dropped on a rollback, so no plugin hears of a
-// note or group that was never committed.
+// note or group that was never committed; the search cache is cleared after the
+// commit.
 func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNoteAppResult, *NoteAppOwnerError) {
 	if !ctx.AuthEnabled() || ctx.principal != nil {
 		if p := ctx.principal; p != nil && !p.CanWrite() {
@@ -967,20 +969,8 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 
 	var result *CreateNoteAppResult
 	var refusal *NoteAppOwnerError
-	var afterHooks *deferredPluginHooks
-	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
-		if err := tx.lockAheadOfNestedGroupMutations(tx.db); err != nil {
-			if errors.Is(err, ErrPluginTransactionBusy) {
-				refusal = ownerErr(http.StatusServiceUnavailable, errNoteAppCreateBusy.Error(), "")
-				return errNoteAppRefusal
-			}
-			return err
-		}
-		if tx.deferredHooks == nil {
-			afterHooks = &deferredPluginHooks{}
-			tx.deferredHooks = afterHooks
-		}
-		tx.pluginInvocation = tx.hookInvocation().BoundToTransaction(&pluginDBAdapter{ctx: tx})
+	txErr := (&pluginDBAdapter{ctx: ctx}).runBoundTransaction(ctx, ctx.hookInvocation(), func(_ *plugin_system.Invocation, txAdapter *pluginDBAdapter) error {
+		tx := txAdapter.ctx
 		noteID := in.NoteID
 		var note models.Note
 		var grants []AppGrant
@@ -1051,6 +1041,15 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			refusal = ownerCreateError(err)
 			return errNoteAppRefusal
 		}
+		// The hooks above ran inside this transaction, and their mah.db writes
+		// with it: a before_group_create hook may have deleted the note (and the
+		// block with it) or a group a grant names. No hook runs after this.
+		if gone, err := noteAppCreatedRowsGone(tx.unscopedDB(), noteID, block.ID, grants); err != nil {
+			return err
+		} else if gone != "" {
+			refusal = ownerErr(http.StatusConflict, gone+" was removed by a plugin hook while the app was being created", "")
+			return errNoteAppRefusal
+		}
 		if len(grants) > 0 {
 			if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
 				return err
@@ -1085,10 +1084,14 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	if refusal != nil {
 		return nil, refusal
 	}
-	if txErr != nil {
+	switch {
+	case errors.Is(txErr, ErrPluginTransactionBusy):
+		return nil, ownerErr(http.StatusServiceUnavailable, errNoteAppCreateBusy.Error(), "")
+	case errors.Is(txErr, ErrAccountChanged):
+		return nil, ownerErr(http.StatusForbidden, txErr.Error(), "")
+	case txErr != nil:
 		return nil, ownerInternal(txErr)
 	}
-	afterHooks.drain(ctx)
 	d := map[string]interface{}{"blockId": result.BlockID, "contentHash": result.ContentHash, "grants": grantNamesOf(result.Grants)}
 	id := result.NoteID
 	ctx.Logger().Info(models.LogActionCreate, "note", &id, "", "Created a note app", d)
@@ -1098,6 +1101,30 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 // errNoteAppRefusal rolls a transaction back when the refusal is already held in
 // a closure variable.
 var errNoteAppRefusal = errors.New("note app refusal")
+
+// noteAppCreatedRowsGone names the first of the note, its new app block and the
+// groups the grants name that no longer exists, or returns "" when all do.
+func noteAppCreatedRowsGone(db *gorm.DB, noteID, blockID uint, grants []AppGrant) (string, error) {
+	var n int64
+	if err := db.Model(&models.NoteBlock{}).Where("id = ? AND note_id = ?", blockID, noteID).Count(&n).Error; err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "the note or its app block", nil
+	}
+	for _, g := range grants {
+		if g.Collection == nil {
+			continue
+		}
+		if err := db.Model(&models.Group{}).Where("id = ?", g.Collection.GroupID).Count(&n).Error; err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return fmt.Sprintf("the group of grant %q", g.Name), nil
+		}
+	}
+	return "", nil
+}
 
 // errNoteAppCreateBusy is the 503 a note app creation answers when the locks it
 // takes up front stayed held past pluginTransactionLockWait.
@@ -1190,15 +1217,18 @@ var noteAppCreateErrors = map[string]bool{
 // of a grant: 422 with its own words when the caller can fix it (anything in the
 // chain is one of noteAppCreateErrors), 403 and 404 for a reference outside
 // their scope or a missing row, 503 for an owner change that gave up waiting
-// for the group tree lock (ErrGroupTreeBusy), and otherwise the generic 500, the cause only in
-// the server log: a driver error can carry a DSN fragment or another caller's data.
+// for the group tree lock (ErrGroupTreeBusy) and for a before-hook whose plugin
+// VM stayed busy past its bound (plugin_system.ErrHookVMBusy: the creation
+// holds its transaction's locks, so it does not wait on a VM unbounded), and
+// otherwise the generic 500, the cause only in the server log: a driver error
+// can carry a DSN fragment or another caller's data.
 func ownerCreateError(err error) *NoteAppOwnerError {
 	switch {
 	case errors.Is(err, ErrBlockReferenceOutOfScope):
 		return ownerErr(http.StatusForbidden, err.Error(), "")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return ownerNotFound()
-	case errors.Is(err, ErrGroupTreeBusy):
+	case errors.Is(err, ErrGroupTreeBusy), errors.Is(err, plugin_system.ErrHookVMBusy):
 		return ownerErr(http.StatusServiceUnavailable, err.Error(), "")
 	}
 	for e := err; e != nil; e = errors.Unwrap(e) {

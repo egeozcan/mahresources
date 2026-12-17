@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"mahresources/models"
 	"mahresources/server"
@@ -271,4 +272,35 @@ func TestShareBlockState_AcceptsBodyUnderCap(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rr.Code, "body=%s", rr.Body.String())
 	assert.JSONEq(t, `{"checked":["b"]}`, storedBlockState(t, tc, blockID))
+}
+
+// A todos block deleted after the share handler found it on the note, but
+// before its state write, is answered 404 like the block missing from the note
+// to begin with, not 400 as if the visitor had sent a bad body. A GORM
+// callback deletes the row just before the UPDATE, which is that window.
+func TestShareBlockState_BlockDeletedBeforeWriteIsNotFound(t *testing.T) {
+	tc := setupShareEnabledTestEnv(t)
+	shareRouter := setupShareServer(t, tc)
+	token, blockID := createSharedTodosBlock(t, tc, "deleted-before-write")
+
+	fired := false
+	name := "test:delete-block-before-share-state-write"
+	require.NoError(t, tc.DB.Callback().Update().Before("gorm:update").Register(name, func(db *gorm.DB) {
+		if fired || db.Statement.Table != "note_blocks" {
+			return
+		}
+		fired = true
+		if err := tc.DB.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM note_blocks WHERE id = ?", blockID).Error; err != nil {
+			t.Errorf("delete block %d: %v", blockID, err)
+		}
+	}))
+	t.Cleanup(func() { _ = tc.DB.Callback().Update().Remove(name) })
+
+	rr := postShareBlockState(shareRouter, token, blockID, "application/json", []byte(`{"checked":["a"]}`))
+
+	require.True(t, fired, "the block was never deleted between the lookup and the write")
+	assert.Equal(t, http.StatusNotFound, rr.Code, "body=%s", rr.Body.String())
+	var count int64
+	require.NoError(t, tc.DB.Model(&models.NoteBlock{}).Where("id = ?", blockID).Count(&count).Error)
+	assert.Zero(t, count, "the deleted block must not be written back")
 }

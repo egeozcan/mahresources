@@ -283,15 +283,37 @@ func (pm *PluginManager) warnHookSkipped(inv *Invocation, pluginName, event, rea
 	log.Printf("[plugin] warning: plugin %q: %s", pluginName, msg)
 }
 
-// ErrHookVMBusy is returned by RunBeforeHooks when a nested dispatch could not
-// take a hook's VM lock in time.
+// ErrHookVMBusy is returned by RunBeforeHooks when a dispatch whose wait is
+// bounded (a nested one, or one bound to an open transaction) could not take a
+// hook's VM lock in time. Nothing has been written when it is returned, so the
+// caller may retry.
 //
 // It exists so contention cannot silently bypass a veto: see lockVMForHook.
 var ErrHookVMBusy = errors.New("plugin hook could not run: its VM was busy")
 
-// lockVMForHook takes hook's VM lock, bounding the wait only when this goroutine
-// already holds one — the sole condition under which it can be half of a lock
-// cycle. It also gives the wait up whenever reqCtx ends.
+// lockVMForHook takes hook's VM lock, bounding the wait (by hookLockWait) only
+// when the caller already holds a lock another goroutine may be waiting for —
+// the sole condition under which it can be half of a lock cycle. It also gives
+// the wait up whenever reqCtx ends.
+//
+// Two things mean the caller holds such a lock, and either one is enough:
+//
+//   - a non-empty VM chain: this goroutine holds those plugins' VM locks;
+//   - a transaction binding: the caller has an open transaction, and with it
+//     that transaction's row locks and, on PostgreSQL, the user-management and
+//     group tree advisory locks runBoundTransaction takes up front. That holds
+//     with an empty chain too, which is what a note app's creation dispatches
+//     with (an HTTP request's invocation, bound to the transaction it opened).
+//     The goroutine holding the hook's VM may be inside mah.db.delete_group,
+//     waiting for one of those advisory locks; an unbounded wait here would
+//     close a cycle that PostgreSQL cannot see, because one edge of it is this
+//     Go mutex.
+//
+// So a bound invocation's hook dispatch never waits on a VM without bound,
+// chain or no chain. A before-hook that runs out of it fails the write
+// (ErrHookVMBusy), and the transaction rolls back and releases its locks. An
+// after-hook raised inside a transaction is deferred until the commit and
+// dispatched DetachedFromTransaction, so this rule does not reach it.
 //
 // reqCtx belongs to whoever made the write that raised the event, and only a
 // before-hook has one. RunAfterHooks passes Background, and the argument for
@@ -312,15 +334,15 @@ var ErrHookVMBusy = errors.New("plugin hook could not run: its VM was busy")
 // dispatch whose budget had run out fall into the unbounded branch and block
 // forever — the opposite of the fix.
 //
-// Unbounded is right for a before-hook: its reqCtx carries the request's own
-// deadline, and the hook may be the one that would veto, so giving up early
-// would bypass a guard. An after-hook has neither property. It describes a write
-// that already committed, and RunAfterHooks deliberately passes
-// context.Background(), because the request that opened a plugin transaction may
-// be gone by the time the drain runs. Unbounded plus deadline-less meant a
-// committed write could park a user's request on another goroutine's busy VM for
-// as long as that VM stayed busy, which mah.http's sync path alone can make
-// minutes.
+// Unbounded is right for a top-level before-hook outside a transaction: its
+// reqCtx carries the request's own deadline, and the hook may be the one that
+// would veto, so giving up early would bypass a guard. An after-hook has neither
+// property. It describes a write that already committed, and RunAfterHooks
+// deliberately passes context.Background(), because the request that opened a
+// plugin transaction may be gone by the time the drain runs. Unbounded plus
+// deadline-less meant a committed write could park a user's request on another
+// goroutine's busy VM for as long as that VM stayed busy, which mah.http's sync
+// path alone can make minutes.
 //
 // When bounded, a non-positive remainder is passed through as-is:
 // TryLockVMWithin reads that as one non-blocking attempt, so a hook whose VM is
@@ -330,9 +352,10 @@ func (pm *PluginManager) lockVMForHook(reqCtx context.Context, inv *Invocation, 
 		mu   *vmMutex
 		busy bool
 	)
-	if inv == nil || len(inv.states) == 0 {
-		// Top-level dispatch: holds no VM lock, so it cannot deadlock against
-		// another goroutine's hook dispatch.
+	if inv == nil || (len(inv.states) == 0 && !inv.InTransaction()) {
+		// Top-level dispatch outside a transaction: holds no lock another
+		// goroutine's hook dispatch could be waiting for, so it cannot deadlock
+		// against one.
 		if boundTopLevel {
 			mu, busy = pm.TryLockVMWithin(reqCtx, hook.state, topLevelWait)
 		} else {
