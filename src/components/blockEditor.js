@@ -2645,8 +2645,13 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // The first control of a widget's edit UI. A plugin block's edit HTML is rendered
     // on the server, so it is waited for.
-    _focusEditUi(block, tries = 40) {
-      const body = this._blockCard(block.id)?.querySelector('.block-body');
+    // Retries until the edit UI is ready, but gives up once the user has put
+    // focus somewhere else outside this block in the meantime.
+    _focusEditUi(block, tries = 40, from = null) {
+      const card = this._blockCard(block.id);
+      const active = document.activeElement;
+      if (from && active !== from && active && active !== document.body && !card?.contains(active)) return;
+      const body = card?.querySelector('.block-body');
       let ready = !!body;
       if (body && block.type.startsWith('plugin:')) {
         const data = window.Alpine?.$data?.(body.querySelector('[x-data^="blockPlugin"]'));
@@ -2657,7 +2662,10 @@ export function blockEditor(noteId, initialBlocks = []) {
         target.focus({ preventScroll: true });
         return;
       }
-      if (tries > 0) setTimeout(() => this._focusEditUi(block, tries - 1), 40);
+      if (tries > 0) {
+        const now = document.activeElement;
+        setTimeout(() => this._focusEditUi(block, tries - 1, now), 40);
+      }
     },
 
     // A plugin block fetches its edit render ahead of the click that needs it, once

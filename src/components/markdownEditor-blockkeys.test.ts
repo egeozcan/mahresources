@@ -60,3 +60,16 @@ describe('empty-block keys in a compact editor', () => {
     expect(onSlash).not.toHaveBeenCalled();
   });
 });
+
+describe('Alt+Arrow in a compact editor', () => {
+  test('always consumes the key, whatever the move hook returns, so CodeMirror never swaps lines', () => {
+    const onMoveBlock = vi.fn(() => Promise.resolve());
+    const editor: any = markdownEditor({ compact: true, onMoveBlock });
+    const keys = editor._blockKeys(() => null);
+    const run = (key: string) => keys.find((k: any) => k.key === key).run({});
+    expect(run('Alt-ArrowUp')).toBe(true);
+    expect(run('Alt-ArrowDown')).toBe(true);
+    expect(onMoveBlock).toHaveBeenNthCalledWith(1, {}, 'up');
+    expect(onMoveBlock).toHaveBeenNthCalledWith(2, {}, 'down');
+  });
+});

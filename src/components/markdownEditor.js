@@ -300,7 +300,13 @@ export function markdownEditor({
         }
         return stuck && onCrossEdge?.(view, forward ? 'down' : 'up') === true;
       };
-      const moveBlock = (direction) => (view) => onMoveBlock?.(view, direction) === true;
+      // Alt+Arrow always belongs to the block (the move is a no-op at the first
+      // or last block): CodeMirror's own moveLineUp/Down never runs here.
+      const moveBlock = (direction) => (view) => {
+        if (!onMoveBlock) return false;
+        onMoveBlock(view, direction);
+        return true;
+      };
       // CodeMirror's own Mod-Enter is dropped (DROPPED_DEFAULT_KEYS), and nothing binds
       // Mod-Shift-Enter; an open completion keeps both keys to itself.
       const insertBlock = (where) => (view) => completionStatus(view.state) === null && onInsertBlock?.(view, where) === true;

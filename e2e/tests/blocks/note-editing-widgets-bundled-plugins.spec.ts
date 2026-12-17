@@ -42,3 +42,33 @@ test('example-blocks: typing in an activated block survives activating another, 
     await apiClient.deleteNote(note.ID);
   }
 });
+
+test('example-blocks: a slow edit render does not pull focus back once the user has moved on', async ({ page, apiClient }) => {
+  await apiClient.enablePlugin('example-blocks');
+  const note = await apiClient.createNote({ name: `Example blocks slow ${Date.now()}` });
+  const counter = await apiClient.createBlock(note.ID, 'plugin:example-blocks:counter', 'a', { label: 'Count me' });
+  await apiClient.createBlock(note.ID, 'text', 'b', { text: 'Another block.' });
+  try {
+    await page.route('**/v1/plugins/block/render-batch', async (route) => {
+      if ((route.request().postData() ?? '').includes('"edit"')) await new Promise((r) => setTimeout(r, 800));
+      await route.continue();
+    });
+    await page.goto(`/note?id=${note.ID}`);
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    const card = page.locator(`.block-card[data-block-id="${counter.id}"]`);
+    const pill = card.locator('[data-block-edit-pill]');
+    await expect(pill).toBeVisible();
+    await pill.focus();
+    await page.keyboard.press('Enter');
+    // The user moves on before the edit render arrives.
+    const other = page.locator('.block-card[data-block-type="text"] .cm-content').first();
+    await other.click();
+    await expect(other).toBeFocused();
+    await expect(card.locator('input[type="text"]')).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(other).toBeFocused();
+  } finally {
+    await page.unroute('**/v1/plugins/block/render-batch');
+    await apiClient.deleteNote(note.ID);
+  }
+});

@@ -532,6 +532,36 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await expect(endHint).toBeVisible();
     await expect(endHint).toHaveText('Tap a table or other widget to edit it \u00b7 Tap Add Block to insert');
   });
+
+  test('Alt+Arrow in a multi-line text block moves the block once and leaves its lines in order', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient, [
+      ['heading', { text: 'Top', level: 2 }],
+      ['text', { text: 'one\ntwo\nthree' }],
+      ['heading', { text: 'End', level: 2 }],
+      ['heading', { text: 'Last', level: 2 }],
+    ]);
+    const order = async () => (await blocksOnServer(apiClient, noteId)).map((b) => b.content?.text);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await focusText(page, 2);
+    // The caret on the middle line: CodeMirror's own Alt+Arrow would swap it with a neighbour.
+    await card(page, 2).locator('[data-markdown-editor]').evaluate((el: any) => {
+      const view = el._cmView;
+      view.dispatch({ selection: { anchor: view.state.doc.line(2).from + 1 } });
+    });
+
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect.poll(order).toEqual(['Top', 'End', 'one\ntwo\nthree', 'Last']);
+    await expect(card(page, 3).locator('.cm-content')).toBeFocused();
+    expect(await docOf(page, 3)).toBe('one\ntwo\nthree');
+
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect.poll(order).toEqual(['Top', 'one\ntwo\nthree', 'End', 'Last']);
+    expect(await docOf(page, 2)).toBe('one\ntwo\nthree');
+    // Nothing else is in flight: the block moved once per press.
+    await page.waitForTimeout(300);
+    expect(await order()).toEqual(['Top', 'one\ntwo\nthree', 'End', 'Last']);
+  });
 });
 
 test.describe('The one-line hint on a touch screen', () => {
