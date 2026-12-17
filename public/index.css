@@ -8145,6 +8145,20 @@ html.no-field-sizing .block-field {
     padding-bottom: max(1.5rem, 24px);
 }
 
+/* A note with no Description: the placeholder is a small muted line, still
+   double-clickable to add one, not a lead-sized italic with a lead's gap below it. */
+.note-sheet .note-sheet-description-empty {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    font-style: normal;
+    color: #57534e;
+}
+
+.note-sheet-lead:has(.note-sheet-description-empty) {
+    padding-bottom: 0.5rem;
+}
+
 .block-gap {
     position: absolute;
     left: 0;

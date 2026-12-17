@@ -519,7 +519,7 @@ Some blocks have interactive features available in view mode:
 The note's Description is drawn as the first section of the sheet, above the blocks, when the note has no text block. This is the lead. It is the same text the first text block shows once there is one.
 
 - On the note detail page the lead is editable in place: double-click it to open the Description editor, as in [Editing Descriptions](./editing-descriptions.md#editing-in-place). The wide display page shows it in larger type and does not edit it.
-- A note with no Description and no blocks shows no lead, only the [empty note](#empty-notes) line. A note with no Description and only non-text blocks shows the lead as an italic "No description".
+- A note with no Description shows the lead as a small, muted "No description" line, above the [empty note](#empty-notes) line when it has no blocks. Double-click it to add a Description.
 - If the note's type has a custom description template, that template renders above the blocks and there is no lead.
 - The **Show Descriptions** preference in the settings menu hides the lead on the detail page.
 - Once the note has a text block, the lead is gone. When you add the first text block in edit mode, the lead stays on screen while its own editor is open and goes when that editor closes. An open lead editor is saved before the block is added, so the new block starts with what you typed. If that save fails, the editor stays open with its message and the block is still added.

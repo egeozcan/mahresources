@@ -231,6 +231,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     _inFlight: new Set(),
     // Blocks whose most recent save failed; cleared by a later successful save.
     _failedSaves: new Set(),
+    _discardFailed: new Set(),
     // The same for state PATCHes and for leave hooks (a spreadsheet's flush on
     // Done). A block's status is `error` exactly when it is in one of the three.
     _statePatchFailed: new Set(),
@@ -271,6 +272,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // the block. _draftBase is the stored content a block's unsaved run started from.
     drafts: {},
     _userId: 0,
+    _draftsOff: false,
     _draftBase: {},
     _draftDirty: {},
     // Blocks whose own form fields hold a value no save has sent (set by the card's
@@ -321,6 +323,9 @@ export function blockEditor(noteId, initialBlocks = []) {
       // Same trap as descriptionEditor.js and adminExport.js in docs/lessons.md.
       this._root = this.$el;
       this._userId = Number(this._root.dataset?.userId) || 0;
+      // With accounts on, a draft keyed to user 0 would be shared by every account on this browser and
+      // the cross-account sweep could not tell them apart: write and offer none.
+      this._draftsOff = this._root.dataset?.authEnabled !== undefined && !this._userId;
       this._setupModeBar();
       this._setupActiveBlock();
       this._setupFieldSizing();
@@ -1613,7 +1618,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         // with nothing on screen would look like a dead button.
         for (const blockId of [...this._failedSaves]) {
           const content = this._pendingUpdates[blockId];
-          if (content !== undefined) this.updateBlockContent(blockId, content);
+          if (this._discardFailed.has(blockId)) this._track(this._discardFetch(blockId));
+          else if (content !== undefined) this.updateBlockContent(blockId, content);
           else if (appHandlers.has(String(blockId))) this._track(Promise.resolve(appHandlers.get(String(blockId)).retry()));
         }
         for (const blockId of [...this._statePatchFailed]) {
@@ -3063,7 +3069,10 @@ export function blockEditor(noteId, initialBlocks = []) {
      * new block (see _focusNewBlock).
      */
     addBlock(type, afterPosition = null, { atStart = false } = {}) {
-      return this._track(this._addBlock(type, afterPosition, atStart)).catch(() => undefined).finally(() => this._releaseKeys());
+      // The hold the caller started for this add (or none): only that one is released when it ends,
+      // never one a different add started in the meantime.
+      const hold = this._keyHold;
+      return this._track(this._addBlock(type, afterPosition, atStart, hold)).catch(() => undefined).finally(() => this._releaseKeys(hold));
     },
 
     // Keys typed while a key-driven add is in flight. The picker closing, an Enter in a
@@ -3107,10 +3116,11 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._keyHold = hold;
     },
 
-    // Stop holding keys and return what was held.
-    _releaseKeys() {
+    // Stop holding keys and return what was held. With an argument (a hold, or null for
+    // "none") only that hold is released: a different hold, started by another add, stays.
+    _releaseKeys(expected) {
       const hold = this._keyHold;
-      if (!hold) return '';
+      if (!hold || (arguments.length > 0 && hold !== expected)) return '';
       this._keyHold = null;
       hold.off();
       return hold.text;
@@ -3118,8 +3128,8 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Type the held keys into the field that has focus inside the new block's card; a
     // block with no field to type in (its handle has focus) drops them.
-    _replayKeys(id) {
-      const text = this._releaseKeys();
+    _replayKeys(id, hold) {
+      const text = this._releaseKeys(hold);
       if (!text) return;
       const active = document.activeElement;
       if (!active || !this._blockCard(id)?.contains(active)) return;
@@ -3132,7 +3142,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
-    async _addBlock(type, afterPosition, atStart = false) {
+    async _addBlock(type, afterPosition, atStart = false, hold = null) {
       this.dismissError();
       // Where focus is as the add starts: if the user has put it on another field by the time
       // the block exists, the new block does not take it back (_focusNewBlock).
@@ -3201,7 +3211,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.announce(at >= 0
           ? `${this.getBlockTypeLabel(type)} block added, block ${at + 1} of ${this.blocks.length}`
           : `${this.getBlockTypeLabel(type)} block added`);
-        if (at >= 0 && this.editMode) await this._focusNewBlock(id, type, startFocus);
+        if (at >= 0 && this.editMode) await this._focusNewBlock(id, type, startFocus, hold);
         return id;
       } catch (err) {
         // The banner names the add and offers Try again. If a new block of this type sits
@@ -3220,7 +3230,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._structuralEpoch++;
         const at = this.blocks.findIndex((b) => b.id === landedId);
         this.announce(`${label} block added, block ${at + 1} of ${this.blocks.length}`);
-        if (this.editMode) await this._focusNewBlock(landedId, type, startFocus);
+        if (this.editMode) await this._focusNewBlock(landedId, type, startFocus, hold);
         return landedId;
       }
     },
@@ -3239,7 +3249,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // first), a heading's or to-do's field, and for every other type the block's handle
     // (a widget is already active). The new card mounts after the reload, so this waits
     // for the field to be on screen.
-    async _focusNewBlock(id, type, startedFrom = document.activeElement) {
+    async _focusNewBlock(id, type, startedFrom = document.activeElement, hold = null) {
       let from = startedFrom;
       for (let tries = 0; tries < 60; tries++) {
         await this.$nextTick();
@@ -3248,7 +3258,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         // taken back (the same rule as _focusEditUi). Focus on nothing, or in the block, is fair game.
         const now = document.activeElement;
         if (now !== from && now && now !== document.body && !card?.contains(now)) {
-          this._releaseKeys();
+          this._releaseKeys(hold);
           return;
         }
         from = now;
@@ -3258,7 +3268,7 @@ export function blockEditor(noteId, initialBlocks = []) {
             // The editor can still be parked (measuring) when this first succeeds, and a
             // hidden element takes no focus: only stop once focus is really in the card.
             if (await this.focusTextEditor(id, 'down') && card.contains(document.activeElement)) {
-              this._replayKeys(id);
+              this._replayKeys(id, hold);
               return;
             }
           } else {
@@ -3267,7 +3277,7 @@ export function blockEditor(noteId, initialBlocks = []) {
             if (shown(target)) {
               target.focus({ preventScroll: false });
               if (document.activeElement === target) {
-                this._replayKeys(id);
+                this._replayKeys(id, hold);
                 return;
               }
             }
@@ -3276,15 +3286,17 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         await new Promise((resolve) => raf(resolve));
       }
-      this._releaseKeys();
+      this._releaseKeys(hold);
     },
 
     // Enter in a heading, and Enter on an empty last to-do item: a text block directly
     // below the block, with the cursor in it (_addBlock focuses it). A second press
-    // while the add is in flight does nothing.
+    // while the add is in flight is ignored (the field already swallows the Enter): the
+    // keys held for the first add stay held and land in its block.
     addTextBelow(blockId) {
+      if (this._keyAdding) return Promise.resolve(undefined);
       const block = this.blocks.find((b) => String(b.id) === String(blockId));
-      if (!block || !this.editMode || this._keyAdding) {
+      if (!block || !this.editMode) {
         this._releaseKeys();
         return Promise.resolve(undefined);
       }
@@ -3434,6 +3446,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         // Whatever typed field this save sent is sent now.
         if (!newerLocalEdit && this.unsubmitted[blockId]) this._clearUnsubmitted(blockId);
         this._failedSaves.delete(blockId);
+        this._discardFailed.delete(blockId);
         delete this.saveError[blockId];
         this._bumpRevision(blockId);
         // A widget kept open while this save was unsettled may leave now.
@@ -3600,6 +3613,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     _flushDrafts() {
       clearTimeout(draftTimer);
       draftTimer = null;
+      if (this._draftsOff) { this._draftDirty = {}; return; }
       const storage = getStorage();
       for (const id of Object.keys(this._draftDirty)) {
         delete this._draftDirty[id];
@@ -3626,7 +3640,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // stored content is offered for Copy and Dismiss only, so it never overwrites a newer save.
     _loadDrafts() {
       const storage = getStorage();
-      if (!storage) return;
+      if (!storage || this._draftsOff) return;
       sweepDrafts(storage, this._userId, this._now());
       const offers = {};
       for (const { blockId, key, entry } of readNoteDrafts(storage, this._userId, this.noteId)) {
@@ -3741,6 +3755,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       delete this._prevContent[id];
       delete this._statePatchPending[id];
       this._failedSaves.delete(id);
+      this._discardFailed.delete(id);
       this._statePatchFailed.delete(id);
       this._failedHooks.delete(id);
       delete this.saveError[id];
@@ -3788,6 +3803,13 @@ export function blockEditor(noteId, initialBlocks = []) {
         },
       );
       if (!ok) return false;
+      return this._discardFetch(id);
+    },
+
+    // The confirmed half of a discard: quiet the block's saves, fetch it, reset it. A failed
+    // fetch leaves it in `error` with `_discardFailed` set, so Retry re-runs this and not a
+    // save (a block with nothing typed has no content or state save to retry).
+    async _discardFetch(id) {
       const app = appHandlers.get(String(id));
       if (app) {
         await app.discard();
@@ -3818,6 +3840,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       } catch (err) {
         this.saveError[id] = `Couldn't load the saved version: ${err.message}`;
         this._failedSaves.add(id);
+        this._discardFailed.add(id);
         this._syncStatus(id);
         this.$nextTick(() => this._blockCard(id)?.querySelector('[data-block-save-retry]')?.focus());
         return false;
@@ -4184,6 +4207,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     // Retry one failed block: its newest content, its newest state, or the leave
     // hook that failed.
     retrySave(blockId) {
+      // A discard whose fetch failed: the retry is the discard's fetch (the user already confirmed it).
+      if (this._discardFailed.has(blockId)) return Promise.all([this._track(this._discardFetch(blockId))]);
       const jobs = [];
       if (this._failedSaves.has(blockId) && this._pendingUpdates[blockId] !== undefined) {
         jobs.push(this.updateBlockContent(blockId, this._pendingUpdates[blockId]));

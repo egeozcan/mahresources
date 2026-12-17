@@ -80,5 +80,5 @@ test('after a 409, Load current code clears the block failure and Done leaves ed
 
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
-  await expect(page.getByTestId('note-bar-retry')).toHaveCount(0);
+  await expect(page.getByTestId('note-bar-retry')).toBeHidden();
 });

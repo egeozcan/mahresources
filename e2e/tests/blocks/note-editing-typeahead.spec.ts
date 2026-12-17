@@ -85,6 +85,29 @@ test.describe('Type-ahead after a key-driven add on a slow server', () => {
     await expect(heading).toHaveValue('Title');
   });
 
+  test('a second Enter before the new block mounts is ignored, and the keys held for the first add are all kept', async ({ page, apiClient }) => {
+    // Behaviour for the second Enter: it does nothing (the heading swallows it, no second block
+    // is added, no newline lands in the heading), and the hold the first Enter started keeps
+    // collecting keys, so text typed before and after it all reaches the one new block.
+    const noteId = await makeNote(apiClient, [['heading', { text: 'Title', level: 2 }]]);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    const heading = card(page, 1).locator('textarea[data-block-input]');
+    await heading.click();
+    await page.keyboard.press('End');
+    await slowBlockWrites(page);
+
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('abc');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('def');
+    await expect(card(page, 2)).toHaveAttribute('data-block-type', 'text');
+    await expect(card(page, 2).locator('.cm-content')).toBeFocused();
+    await expect.poll(() => docOf(page, 2)).toBe('abcdef');
+    await expect(heading).toHaveValue('Title');
+    await expect(page.locator('.block-card')).toHaveCount(2);
+  });
+
   test('keys typed right after Enter on an empty last to-do item reach the new text block', async ({ page, apiClient }) => {
     const noteId = await makeNote(apiClient, [['todos', { items: [{ id: 't1', label: 'milk' }, { id: 't2', label: '' }] }]]);
     await page.goto(`/note?id=${noteId}`);

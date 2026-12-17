@@ -359,4 +359,33 @@ describe('blockEditor save queue', () => {
     await flush();
     expect(heard).toEqual([7]);
   });
+
+  it('Retry after a failed discard re-runs the discard fetch, and the block ends idle', async () => {
+    // A to-do tick whose state PATCH failed: nothing typed, so no content save to retry.
+    const ed = editor([{ id: 7, type: 'todos', content: { items: [] }, state: {} }]);
+    ed.focusBlockControls = () => {};
+    ed._failedSaves.add(7);
+    ed.saveError[7] = 'tick failed';
+
+    const first = ed._discardFetch(7);
+    await flush();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].url).toContain('/v1/note/block?id=7');
+    pending[0].resolve(jsonResponse(500, { error: 'down' }));
+    expect(await first).toBe(false);
+    expect(ed._failedSaves.has(7)).toBe(true);
+    expect(ed.saveError[7]).toContain("Couldn't load the saved version");
+
+    const retried = ed.retrySave(7);
+    await flush();
+    expect(pending).toHaveLength(2);
+    expect(pending[1].url).toContain('/v1/note/block?id=7');
+    pending[1].resolve(jsonResponse(200, { id: 7, type: 'todos', content: { items: [] }, state: {} }));
+    await retried;
+    await flush();
+    expect(ed._failedSaves.has(7)).toBe(false);
+    expect(ed._discardFailed.has(7)).toBe(false);
+    expect(ed.saveError[7]).toBeUndefined();
+    expect(ed.saveStatus[7]).toBe('idle');
+  });
 });

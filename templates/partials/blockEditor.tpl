@@ -1,5 +1,5 @@
 {# with noteId= blocks= note= [leadDescription=true | leadDescriptionWide=true]. leadDescription renders the note's own Description as the sheet's first section (so a note with no text block shows one surface, not two); leadDescriptionWide does the same with the wide display page's larger prose. A note type's CustomDetailDescription template is never moved: the page renders it above the sheet, as before. #}
-<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }" data-user-id="{% if currentUser %}{{ currentUser.ID }}{% else %}0{% endif %}">
+<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }" data-user-id="{% if currentUser %}{{ currentUser.UserID }}{% else %}0{% endif %}"{% if authEnabled %} data-auth-enabled{% endif %}>
     {# Text blocks rendered on the server for display; blockEditor.js reads them on init and refetches them after edits. #}
     <div hidden data-rendered-text-blocks>{% include "/partials/renderedTextBlocks.tpl" with note=note blocks=blocks %}</div>
     {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
@@ -178,12 +178,12 @@
     {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
     <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
         {% if leadDescription %}
-        <div class="note-sheet-lead" data-testid="note-sheet-description" x-show="!leadRetired{% if not note.Description %} && blocks.length > 0{% endif %}">
+        <div class="note-sheet-lead" data-testid="note-sheet-description" x-show="!leadRetired">
             {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false inSheet=true %}
         </div>
         {% elif leadDescriptionWide %}
         {% autoescape off %}
-        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans" data-testid="note-sheet-description" x-show="!leadRetired{% if not note.Description %} && blocks.length > 0{% endif %}">
+        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans" data-testid="note-sheet-description" x-show="!leadRetired">
         {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
         </div>
         {% endautoescape %}

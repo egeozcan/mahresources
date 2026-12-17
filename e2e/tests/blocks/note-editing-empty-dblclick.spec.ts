@@ -24,8 +24,24 @@ test.describe('Empty note', () => {
 
     const empty = page.getByTestId('note-empty-state');
     await expect(empty).toContainText('This note has no content yet.');
-    // No "No description" placeholder above it: the empty state is the one message.
-    await expect(page.getByTestId('note-sheet-description')).toBeHidden();
+    // The "No description" placeholder stays (double-click it to add one) but is a small, muted,
+    // upright line, not a lead-sized italic with a lead's gap above the empty state.
+    const placeholder = page.getByTestId('note-sheet-description').locator('[data-description-display]');
+    await expect(placeholder).toHaveText('No description');
+    await expect(placeholder).toHaveAttribute('title', 'Double-click to edit');
+    const look = await placeholder.locator('p').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { size: parseFloat(cs.fontSize), italic: cs.fontStyle === 'italic' };
+    });
+    expect(look.size).toBeLessThanOrEqual(14);
+    expect(look.italic).toBe(false);
+    const line = (await placeholder.locator('p').boundingBox())!;
+    const gap = (await empty.boundingBox())!.y - (line.y + line.height);
+    expect(gap).toBeLessThan(32);
+    await placeholder.dblclick();
+    await expect(page.locator('[data-description-editor] .cm-content')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-description-editor]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Start writing' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Start writing' }).click();
