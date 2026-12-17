@@ -111,7 +111,7 @@ test.describe('Block editor inputs autosave while typing', () => {
 
     // Entry focus lands on the anchor's handle; type only after it has, or it would take focus back.
     await expect(page.locator('[data-block-control="menu"]').first()).toBeFocused();
-    const item = page.locator('.block-editor input[type="text"]').first();
+    const item = page.locator('.block-editor textarea[data-block-input]').first();
     await expect(item).toHaveValue('Original item');
     await item.fill('Buy milk');
 

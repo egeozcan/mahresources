@@ -289,7 +289,7 @@ test.describe('Note editing sheet (milestone 1a)', () => {
     // Entering edit mode focuses the anchor block's handle, so the first block alone is active.
     expect(await style(0)).toMatchObject({ bg: 'rgb(250, 250, 249)', rule: '2px', active: true });
     expect(await style(1)).toMatchObject({ bg: 'rgba(0, 0, 0, 0)', active: false });
-    await cards.nth(2).locator('input[type="text"]').first().focus();
+    await cards.nth(2).locator('textarea[data-block-input]').first().focus();
     expect(await style(2)).toMatchObject({ bg: 'rgb(250, 250, 249)', rule: '2px', active: true });
     expect(await style(0)).toMatchObject({ bg: 'rgba(0, 0, 0, 0)', active: false });
     // Hover shows the same highlight only while no block holds focus.
@@ -308,7 +308,7 @@ test.describe('Note editing sheet (milestone 1a)', () => {
     await page.emulateMedia({ forcedColors: 'active' });
     await expect(page.getByTestId('note-handles-hint')).toBeVisible();
     await expect(page.getByTestId('note-handles-hint')).toContainText('turn on Always show block handles');
-    await page.locator('.block-card').nth(2).locator('input[type="text"]').first().focus();
+    await page.locator('.block-card').nth(2).locator('textarea[data-block-input]').first().focus();
     const outline = await page.locator('.block-card').nth(2).evaluate((el) => getComputedStyle(el).outlineStyle);
     expect(outline).toBe('solid');
   });

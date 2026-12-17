@@ -326,6 +326,8 @@ test('finding 48 — every block-editor remove control meets the minimum target 
   // item row — and its "×" — only exists after "+ Add item".
   await addBlock(page, /todos/i);
   await addBlock(page, /table/i);
+  // Add item shows on the active block: point at the to-do block first.
+  await page.locator('.block-card[data-block-type="todos"]').hover();
   await page.locator('button', { hasText: '+ Add item' }).first().click();
   await expect(page.locator('.block-editor textarea[x-model="item.label"]').first()).toBeVisible();
 

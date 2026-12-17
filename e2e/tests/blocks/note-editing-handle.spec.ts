@@ -55,10 +55,13 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await page.goto(`/note?id=${noteId}`);
     await enterEdit(page);
 
-    // Entry focus is on the first block's handle; Tab goes straight into its content.
+    // Entry focus is on the first block's handle; Tab goes into its content (a to-do row's checkbox, then its label).
     await expect(handle(page, 1)).toBeFocused();
     await page.keyboard.press('Tab');
+    await expect(card(page, 1).getByRole('checkbox').first()).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('textbox', { name: 'To-do item 1' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(handle(page, 1)).toBeFocused();
 
@@ -127,7 +130,7 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     // The menu's only children are menu items and a separator, named by the block.
     await page.keyboard.press('Enter');
     await expect(menu(page, 1)).toHaveAccessibleName(handleName!);
-    const roles = await menu(page, 1).evaluate((m) => [...m.children].map((c) => c.getAttribute('role')));
+    const roles = await menu(page, 1).evaluate((m) => [...m.children].filter((c) => c.tagName !== 'TEMPLATE').map((c) => c.getAttribute('role')));
     expect(roles).toEqual(['menuitem', 'menuitem', 'menuitem', 'separator', 'menuitem']);
     for (const name of [/^Move up, block 1$/, /^Move down, block 1$/, /^Edit block 1$/, /^Delete block 1$/]) {
       await expect(item(page, 1, name)).toBeVisible();
@@ -138,7 +141,7 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     // Tab closes the menu and moves on from the handle, into the block.
     await page.keyboard.press('Tab');
     await expect(menu(page, 1)).toBeHidden();
-    await expect(page.getByRole('textbox', { name: 'To-do item 1' })).toBeFocused();
+    await expect(card(page, 1).getByRole('checkbox').first()).toBeFocused();
 
     // A click outside closes it.
     await card(page, 2).hover();
@@ -280,15 +283,14 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await card(page, 2).locator('[data-block-input]').focus();
     expect(await tabbable()).toEqual([2, 4]);
     await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Shift+Tab');
     await expect(handle(page, 2)).toBeFocused();
 
-    // A click on empty space inside a card does too (here, right of block 1's Add item button).
+    // A click on empty space inside a card does too (here, the block body's padding at its right edge).
     await card(page, 3).locator('.cm-content').focus();
     expect(await tabbable()).toEqual([3, 4]);
-    const area = card(page, 1).locator('.space-y-2');
+    const area = card(page, 1).locator('.block-body');
     const box = (await area.boundingBox())!;
-    await page.mouse.click(box.x + box.width - 8, box.y + box.height - 3);
+    await page.mouse.click(box.x + box.width - 2, box.y + box.height / 2);
     expect(await tabbable()).toEqual([1, 4]);
     await page.keyboard.press('Shift+Tab');
     await expect(handle(page, 1)).toBeFocused();
