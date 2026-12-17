@@ -574,10 +574,13 @@ deferred. A link row another transaction is changing is skipped without waiting
 and left for a later sweep too, but it is not counted as deferred. On SQLite each
 delete, like any write, waits for the database's write lock, up to the busy
 timeout. Either way, a write to the linked tables or to the same link waits for
-at most one batch's delete; on PostgreSQL a batch's delete is stopped after 2
+at most one batch. On PostgreSQL a batch's delete statement is stopped after 2
 seconds, then tried again and left for a later sweep like a batch whose locks
-were refused. On PostgreSQL the sweep turns row-level security off for its own
-queries: if a row-level security policy would hide rows of a table it checks
+were refused, and if the sweep stalls for 2 seconds between a batch's
+statements, PostgreSQL ends its connection, which releases the locks, and the
+link table is reported as failed. The 2 seconds limit the delete statement,
+not how long a write waits in all. On PostgreSQL the sweep turns row-level
+security off for its own queries: if a row-level security policy would hide rows of a table it checks
 from the database user, that table fails and is reported in the server log,
 rather than the hidden rows being taken for deleted ones. When it removes rows, it logs how many
 per table to the server log and, unless the sweep was cut short by shutdown, to

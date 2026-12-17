@@ -75,13 +75,19 @@ counts can be off. Nothing removes it.
        and a later sweep reaches it. None of the locks the batch takes
        explicitly waits, so the sweep does not queue behind a writer's table
        or row lock and cannot deadlock with one; a writer to the parent tables
-       waits for at most one batch's delete. `lock_timeout` bounds lock waits
+       waits for at most one batch. `lock_timeout` bounds lock waits
        only, so the batch also runs with `statement_timeout` 2 s and `jit`
        off: a delete the timeout cancels (57014, while the caller's context is
        not done) is rolled back, retried and deferred like a refused lock, and
        a cancellation of the caller's context ends the sweep. The app creates
        no partitioned join tables (where a JIT-compiled delete over a hundred
        partitions took seconds), but the bound holds whatever the plan.
+       `statement_timeout` bounds each statement, not the transaction, and
+       the parent locks stay held between statements, so the batch also sets
+       `idle_in_transaction_session_timeout` 2 s: a sweep that stalls between
+       statements has its session ended by the server, which releases the
+       locks, and the table fails. 2 s bounds the delete statement, not a
+       competing write's whole wait.
      - Postgres, both transactions: `SET LOCAL row_security = off`. The
        existence checks see only the rows the role may see, so a parent a
        row-level security policy hides would look missing and its live links
@@ -98,9 +104,11 @@ counts can be off. Nothing removes it.
   (`WithTransaction`), where GORM's `Transaction` would only open a savepoint
   with the outer isolation and snapshot, it returns an error and touches
   nothing.
-- A join row whose two rows both exist is never deleted (a row is deleted only
-  if its position still holds the key read there and that key is dangling at
-  delete time): an uncommitted link
+- A join row whose two rows both exist is never deleted: a row is deleted only
+  if it is dangling at delete time. On PostgreSQL it must also still be at the
+  ctid read and hold the key read there; on SQLite the delete selects by rowid
+  alone and checks afresh that the row now at that rowid is dangling. An
+  uncommitted link
   is invisible to the read, a parent that appears between the read and the
   delete, or a live link at a reused SQLite rowid, is seen by the delete's
   check, and on Postgres a parent written by a still open transaction defers
@@ -145,6 +153,10 @@ counts can be off. Nothing removes it.
   the same key at the same ctid is deleted; a delete past its statement
   timeout is retried and deferred while parent writes wait at most one
   timeout, and a cancellation during it ends the sweep without a retry; a
+  batch idle with its locks held is ended by the server within the idle
+  timeout, the waiting parent write goes through, the table fails and the next
+  sweep removes its rows; the SQLSTATE is read from the error, not its message;
+  the `pg_locks` watch sees a `LOCK TABLE` that waits; a
   cancellation at the last refused lock of a short batch starts no later
   table; a non-superuser sweep under a row-level security policy that hides
   a tag fails the table, at the read or at the delete's recheck, and keeps

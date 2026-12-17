@@ -885,35 +885,61 @@ func TestDanglingJoinRowRelinkedWhileTheDeleteWaitsIsKept_Postgres(t *testing.T)
 	assertJoinRowDeletesRecorded(t, ctx, missingJoinRefID+1)
 }
 
+// sweepLockWatch is what a watchForWaitingSweepLocks watch saw: how many polls
+// succeeded, how many of those saw a LOCK TABLE waiting, and the first error a
+// poll returned.
+type sweepLockWatch struct {
+	polls, waits int
+	err          error
+}
+
 // watchForWaitingSweepLocks polls pg_locks until the returned stop is called
 // for a LOCK TABLE statement in this database that is waiting for its lock,
-// and stop returns how many polls saw one. The sweep's LOCK TABLE statements
-// are NOWAIT and never wait; without NOWAIT each would wait up to the batch's
-// one-second lock_timeout, which a poll every 10 ms sees.
-func watchForWaitingSweepLocks(t *testing.T, ctx *MahresourcesContext) (stop func() int) {
+// and stop returns what the polls saw. The first poll runs before it returns,
+// and fails the test if it fails, so the watch is known to work before what
+// it watches starts. The sweep's LOCK TABLE statements are NOWAIT and never
+// wait; without NOWAIT each would wait up to the batch's one-second
+// lock_timeout, which a poll every 10 ms sees
+// (TestDanglingJoinRowLockWatchSeesAWaitingLockTable_Postgres).
+func watchForWaitingSweepLocks(t *testing.T, ctx *MahresourcesContext) (stop func() sweepLockWatch) {
 	t.Helper()
+	var w sweepLockWatch
+	poll := func() {
+		var n int64
+		err := ctx.db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE a.datname = current_database() AND NOT l.granted AND a.query LIKE 'LOCK TABLE%'`).Scan(&n).Error
+		switch {
+		case err != nil:
+			if w.err == nil {
+				w.err = err
+			}
+		case n > 0:
+			w.polls++
+			w.waits++
+		default:
+			w.polls++
+		}
+	}
+	poll()
+	if w.err != nil {
+		t.Fatalf("poll pg_locks: %v", w.err)
+	}
 	quit := make(chan struct{})
-	result := make(chan int, 1)
+	result := make(chan sweepLockWatch, 1)
 	go func() {
-		seen := 0
 		for {
 			select {
 			case <-quit:
-				result <- seen
+				result <- w
 				return
 			case <-time.After(10 * time.Millisecond):
 			}
-			var n int64
-			err := ctx.db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-				WHERE a.datname = current_database() AND NOT l.granted AND a.query LIKE 'LOCK TABLE%'`).Scan(&n).Error
-			if err == nil && n > 0 {
-				seen++
-			}
+			poll()
 		}
 	}()
 	var once sync.Once
-	var seen int
-	stop = func() int {
+	var seen sweepLockWatch
+	stop = func() sweepLockWatch {
 		once.Do(func() { close(quit); seen = <-result })
 		return seen
 	}
@@ -922,11 +948,71 @@ func watchForWaitingSweepLocks(t *testing.T, ctx *MahresourcesContext) (stop fun
 }
 
 // assertSweepNeverWaitedForATableLock stops a watchForWaitingSweepLocks watch
-// and fails the test if it saw a LOCK TABLE waiting.
-func assertSweepNeverWaitedForATableLock(t *testing.T, stop func() int) {
+// and fails the test if a poll failed or saw a LOCK TABLE waiting.
+func assertSweepNeverWaitedForATableLock(t *testing.T, stop func() sweepLockWatch) {
 	t.Helper()
-	if n := stop(); n > 0 {
-		t.Errorf("a LOCK TABLE waited for its lock (%d polls saw it): the sweep's table locks must not wait", n)
+	w := stop()
+	if w.err != nil {
+		t.Errorf("watching pg_locks failed after %d polls: %v", w.polls, w.err)
+	}
+	if w.waits > 0 {
+		t.Errorf("a LOCK TABLE waited for its lock (%d of %d polls saw it): the sweep's table locks must not wait", w.waits, w.polls)
+	}
+}
+
+// The watch the deferral tests rely on sees a LOCK TABLE that waits: one
+// session holds tags in ACCESS EXCLUSIVE mode, and another's LOCK TABLE
+// without NOWAIT waits for it until its lock_timeout, which comes back as
+// lock_not_available.
+func TestDanglingJoinRowLockWatchSeesAWaitingLockTable_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	holder := ctx.db.Begin()
+	if holder.Error != nil {
+		t.Fatalf("begin: %v", holder.Error)
+	}
+	t.Cleanup(func() { holder.Rollback() })
+	if err := holder.Exec("LOCK TABLE tags IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	stop := watchForWaitingSweepLocks(t, ctx)
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
+			return err
+		}
+		return tx.Exec("LOCK TABLE tags IN SHARE MODE").Error
+	})
+	if got := pgSQLState(err); got != sqlStateLockNotAvailable {
+		t.Fatalf("the waiting LOCK TABLE returned %v (SQLSTATE %q), want %s", err, got, sqlStateLockNotAvailable)
+	}
+	w := stop()
+	if w.err != nil {
+		t.Fatalf("watching pg_locks failed after %d polls: %v", w.polls, w.err)
+	}
+	if w.waits == 0 {
+		t.Fatalf("none of %d polls saw the LOCK TABLE waiting", w.polls)
+	}
+}
+
+// pgSQLState reads the code of the PostgreSQL error GORM returns, through
+// what wraps it, and never the message: an error that quotes 57014 is not a
+// statement timeout.
+func TestDanglingJoinRowSQLStateOfAGormError_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	timeout := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL statement_timeout = 50").Error; err != nil {
+			return err
+		}
+		return tx.Exec("SELECT pg_sleep(5)").Error
+	})
+	if got := pgSQLState(fmt.Errorf("resource_tags: %w", timeout)); got != sqlStateQueryCanceled {
+		t.Errorf("a statement timeout (%v) has SQLSTATE %q, want %s", timeout, got, sqlStateQueryCanceled)
+	}
+	quoting := ctx.db.Exec("SELECT CAST('57014x' AS BIGINT)").Error
+	if !strings.Contains(fmt.Sprint(quoting), sqlStateQueryCanceled) {
+		t.Fatalf("the error %v does not quote %s", quoting, sqlStateQueryCanceled)
+	}
+	if got := pgSQLState(quoting); got != "22P02" {
+		t.Errorf("an error quoting 57014 (%v) has SQLSTATE %q, want 22P02", quoting, got)
 	}
 }
 
@@ -1089,7 +1175,7 @@ func TestDanglingJoinRowSweepFailsABatchWhoseParentReturnsHidden_Postgres(t *tes
 // drops the trigger. The trigger changes no setting, so only the
 // statement_timeout of the statement that fired it ends the sleep. Each
 // firing takes a value of the sequence join_sweep_slow_calls, which a rollback
-// does not give back.
+// does not give back (slowJoinRowDeleteCalls).
 func slowJoinRowDeletes(t *testing.T, ctx *MahresourcesContext) (drop func()) {
 	t.Helper()
 	for _, sql := range []string{
@@ -1105,6 +1191,29 @@ func slowJoinRowDeletes(t *testing.T, ctx *MahresourcesContext) (drop func()) {
 	return func() {
 		if err := ctx.db.Exec("DROP TRIGGER join_sweep_slow ON resource_tags").Error; err != nil {
 			t.Fatalf("drop the trigger: %v", err)
+		}
+	}
+}
+
+// slowJoinRowDeleteCalls returns how many times the slowJoinRowDeletes trigger
+// has fired. A sequence no nextval has called yet still reads last_value 1, so
+// is_called tells that apart from one call.
+func slowJoinRowDeleteCalls(t *testing.T, ctx *MahresourcesContext) int64 {
+	t.Helper()
+	var calls int64
+	if err := ctx.db.Raw("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM join_sweep_slow_calls").Scan(&calls).Error; err != nil {
+		t.Fatalf("read join_sweep_slow_calls: %v", err)
+	}
+	return calls
+}
+
+// waitForSlowJoinRowDelete waits until a delete has fired the
+// slowJoinRowDeletes trigger, and so is running, asleep in it.
+func waitForSlowJoinRowDelete(t *testing.T, ctx *MahresourcesContext) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); slowJoinRowDeleteCalls(t, ctx) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no delete ever reached the slow trigger")
 		}
 	}
 }
@@ -1143,9 +1252,11 @@ func TestDanglingJoinRowSweepDefersADeletePastItsStatementTimeout_Postgres(t *te
 		removed, deferred, err := ctx.deleteDanglingJoinRows(c)
 		sweep <- result{removed, deferred, err, time.Since(start)}
 	}()
-	// Until the sweep returns, keep writing to resources, each write allowed to
+	// From the first delete's start, which no write has refused its locks,
+	// until the sweep returns, keep writing to resources, each write allowed to
 	// wait five seconds for its lock: more than one timeout, far less than the
 	// trigger's sleep.
+	waitForSlowJoinRowDelete(t, ctx)
 	var r result
 	for done := false; !done; {
 		select {
@@ -1170,10 +1281,7 @@ func TestDanglingJoinRowSweepDefersADeletePastItsStatementTimeout_Postgres(t *te
 	// An attempt can also be refused its lock by one of the writes above, so
 	// not every attempt need reach the delete; each that does runs one
 	// timeout.
-	var calls int64
-	if err := ctx.db.Raw("SELECT last_value FROM join_sweep_slow_calls").Scan(&calls).Error; err != nil {
-		t.Fatalf("read join_sweep_slow_calls: %v", err)
-	}
+	calls := slowJoinRowDeleteCalls(t, ctx)
 	if calls < 1 || calls > danglingJoinRowLockAttempts {
 		t.Errorf("the delete started %d times, want 1 to %d", calls, danglingJoinRowLockAttempts)
 	}
@@ -1214,9 +1322,12 @@ func TestDanglingJoinRowSweepDefersADeletePastItsStatementTimeout_Postgres(t *te
 	}
 }
 
-// A cancellation of the caller's context during a slow delete ends the sweep
-// with the cancellation at once: it is not a statement timeout, so the batch
-// is neither tried again nor deferred.
+// A cancellation of the caller's context while a slow delete runs ends the
+// sweep with the cancellation at once: it is not a statement timeout, so the
+// batch is neither tried again nor deferred, and nothing is deleted. The
+// cancellation comes once the delete has fired the slow trigger, and the
+// statement timeout is raised far past the wait for the sweep to end, so only
+// the cancellation can end the delete in time.
 func TestDanglingJoinRowSweepEndsOnCancelDuringASlowDelete_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	tag := &models.Tag{Name: "join-sweep-cancel-slow-delete"}
@@ -1225,31 +1336,113 @@ func TestDanglingJoinRowSweepEndsOnCancelDuringASlowDelete_Postgres(t *testing.T
 	}
 	insertDanglingResourceTags(t, ctx, tag.ID, 1)
 	slowJoinRowDeletes(t, ctx)
-	c, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	danglingJoinRowsBeforeDelete = func(table string) {
-		if table == "resource_tags" {
-			time.AfterFunc(300*time.Millisecond, cancel)
-		}
-	}
+	prevTimeout := danglingJoinRowDeleteTimeout
+	danglingJoinRowDeleteTimeout = 20 * time.Second
 	var refusals []string
 	danglingJoinRowLockRefused = func(table string) { refusals = append(refusals, table) }
-	t.Cleanup(func() { danglingJoinRowsBeforeDelete, danglingJoinRowLockRefused = nil, nil })
+	t.Cleanup(func() { danglingJoinRowDeleteTimeout, danglingJoinRowLockRefused = prevTimeout, nil })
 
-	start := time.Now()
-	_, deferred, err := ctx.deleteDanglingJoinRows(c)
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("error %v, want the cancellation", err)
+	c, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		deferred map[string]int64
+		err      error
 	}
-	if elapsed >= danglingJoinRowDeleteTimeout {
-		t.Errorf("the sweep took %v, want it to end at the cancellation", elapsed)
+	sweep := make(chan result, 1)
+	go func() {
+		_, deferred, err := ctx.deleteDanglingJoinRows(c)
+		sweep <- result{deferred, err}
+	}()
+	waitForSlowJoinRowDelete(t, ctx)
+	cancelled := time.Now()
+	cancel()
+	var r result
+	select {
+	case r = <-sweep:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not end at the cancellation")
 	}
-	if len(refusals) != 0 || len(deferred) != 0 {
-		t.Errorf("batches given up %v and deferred %v, want neither on a cancellation", refusals, deferred)
+	if elapsed := time.Since(cancelled); elapsed > time.Second {
+		t.Errorf("the sweep ended %v after the cancellation, want at once", elapsed)
+	}
+	if !errors.Is(r.err, context.Canceled) {
+		t.Errorf("error %v, want the cancellation", r.err)
+	}
+	if calls := slowJoinRowDeleteCalls(t, ctx); calls != 1 {
+		t.Errorf("the delete started %d times, want once", calls)
+	}
+	if len(refusals) != 0 || len(r.deferred) != 0 {
+		t.Errorf("batches given up %v and deferred %v, want neither on a cancellation", refusals, r.deferred)
 	}
 	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 1 {
 		t.Errorf("%d resource_tags rows left, want 1", n)
+	}
+}
+
+// statement_timeout does not run between a batch's statements, while it holds
+// the parent tables in SHARE mode. Here the batch stalls once its locks are
+// granted, and meanwhile a write to resources waits on them: the server ends
+// the idle session after danglingJoinRowIdleTimeout, which releases the locks
+// and lets the write through. The table fails, nothing was deleted, and the
+// next sweep, on the same pool, removes the rows.
+func TestDanglingJoinRowSweepEndsABatchIdleWithItsLocksHeld_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-idle-batch"}
+	res := &models.Resource{Name: "join-sweep-idle-batch"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 3)
+	stalled := false
+	var waited time.Duration
+	var writeErr error
+	danglingJoinRowsAfterLock = func(table string) {
+		if table != "resource_tags" || stalled {
+			return
+		}
+		stalled = true
+		start := time.Now()
+		writeErr = ctx.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '10s'").Error; err != nil {
+				return err
+			}
+			return tx.Exec("UPDATE resources SET name = name WHERE id = ?", res.ID).Error
+		})
+		waited = time.Since(start)
+	}
+	t.Cleanup(func() { danglingJoinRowsAfterLock = nil })
+
+	c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	removed, deferred, err := ctx.deleteDanglingJoinRows(c)
+	if !stalled {
+		t.Fatal("no batch reached its delete")
+	}
+	if writeErr != nil {
+		t.Fatalf("the write to resources (after %v): %v", waited, writeErr)
+	}
+	if waited < danglingJoinRowIdleTimeout*3/4 || waited > danglingJoinRowIdleTimeout+3*time.Second {
+		t.Errorf("the write waited %v, want about the idle timeout (%v)", waited, danglingJoinRowIdleTimeout)
+	}
+	if err == nil || !strings.Contains(err.Error(), "resource_tags") {
+		t.Errorf("error %v, want resource_tags failed", err)
+	}
+	t.Logf("the idle batch failed with: %v", err)
+	if len(removed) != 0 || len(deferred) != 0 {
+		t.Errorf("removed %v and deferred %v, want neither", removed, deferred)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 3 {
+		t.Errorf("%d resource_tags rows left, want 3", n)
+	}
+
+	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 3 {
+		t.Errorf("the next sweep removed %d, want 3", got)
 	}
 }
 

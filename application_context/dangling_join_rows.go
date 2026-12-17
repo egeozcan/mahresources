@@ -42,6 +42,10 @@ var danglingJoinRowsTableStart func(table string)
 // on a context bound to a transaction.
 var errDanglingJoinRowSweepInTransaction = errors.New("the dangling join row sweep runs its own transactions and cannot run inside one")
 
+// danglingJoinRowsAfterLock, when set, runs in a PostgreSQL batch's
+// transaction once its table locks are granted, before its delete.
+var danglingJoinRowsAfterLock func(table string)
+
 // danglingJoinRowLockRefused, when set, runs each time a PostgreSQL batch's
 // table lock is refused or its delete runs past danglingJoinRowDeleteTimeout,
 // after its transaction has rolled back and before the batch is tried again or
@@ -200,9 +204,15 @@ func withoutCancellation(err error) error {
 // like a refused lock, while a cancellation of c ends the sweep. The app
 // creates no partitioned join tables, where planning alone (JIT compiling a
 // delete over a hundred partitions) has taken seconds, but the bound holds
-// whatever the plan. A write to the parent tables waits for at most one
-// batch's delete, so at most danglingJoinRowDeleteTimeout, and only for a
-// batch that held dangling rows when it was read.
+// whatever the plan. statement_timeout bounds each statement, not the
+// transaction, and the parent locks stay held between statements, so the batch
+// also sets idle_in_transaction_session_timeout (danglingJoinRowIdleTimeout):
+// a client that stalls between statements has its session ended by the
+// server, which releases the locks, and the table fails. A write to the parent
+// tables waits for at most one batch, and only for a batch that held dangling
+// rows when it was read. danglingJoinRowDeleteTimeout bounds that batch's
+// delete statement, not the write's wait, which also spans the batch's other
+// statements and the gaps between them.
 //
 // A table that fails is reported in the returned error and the sweep goes on
 // to the next; only cancellation of c ends it early. Either way the counts of
@@ -352,10 +362,18 @@ const (
 // scan itself.
 const danglingJoinRowReadLockTimeout = "5s"
 
-// danglingJoinRowDeleteTimeout is the statement_timeout of a PostgreSQL batch,
-// and so bounds how long a batch holds the parent tables whatever its plan. A
-// variable only so tests that hold a delete at a gate can raise it.
+// danglingJoinRowDeleteTimeout is the statement_timeout of a PostgreSQL batch:
+// it bounds each of the batch's statements, its delete among them, whatever
+// the plan. A variable only so tests that hold a delete at a gate can raise it.
 var danglingJoinRowDeleteTimeout = 2 * time.Second
+
+// danglingJoinRowIdleTimeout is the idle_in_transaction_session_timeout of a
+// PostgreSQL batch. statement_timeout does not run between statements, while
+// the batch still holds its locks, so a client that stalls there (a paused
+// process, a lost network) would hold the parent tables without bound. Past
+// this the server ends the session, which releases them, and the batch's next
+// statement fails: the table is reported as failed.
+const danglingJoinRowIdleTimeout = 2 * time.Second
 
 // readJoinRowsPostgres runs read in a READ ONLY transaction whose lock_timeout
 // is danglingJoinRowReadLockTimeout, so its locks last no longer than the read
@@ -375,11 +393,24 @@ func readJoinRowsPostgres(db *gorm.DB, read func(tx *gorm.DB) error) error {
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
 }
 
-// isStatementTimeoutError reports a statement PostgreSQL cancelled (SQLSTATE
-// 57014). That is also how a cancellation of the caller's context can end a
-// statement, so the caller checks its context too.
-func isStatementTimeoutError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "57014")
+// PostgreSQL error codes a batch handles: a lock it was refused or waited
+// lock_timeout for, and a statement cancelled, by statement_timeout or (the
+// same code) by a cancellation of the caller's context, which the caller
+// therefore checks too.
+const (
+	sqlStateLockNotAvailable = "55P03"
+	sqlStateQueryCanceled    = "57014"
+)
+
+// pgSQLState returns the SQLSTATE of the PostgreSQL error in err's chain, or ""
+// if there is none. Only the code is compared, never the message, which can
+// quote anything.
+func pgSQLState(err error) string {
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) {
+		return pgErr.SQLState()
+	}
+	return ""
 }
 
 // joinRowPosition is a Postgres join row as a batch's read found it: its ctid
@@ -475,10 +506,13 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 				// while it holds the parents (the delete's own, implicit
 				// ones): a timeout is lock_not_available too, so it is retried
 				// and deferred like a refused LOCK TABLE. statement_timeout
-				// bounds the rest (planning, execution), and JIT, whose
-				// compilation can take seconds, is not worth it for a batch.
+				// bounds the rest of each statement (planning, execution),
+				// idle_in_transaction_session_timeout the time between them
+				// (see danglingJoinRowIdleTimeout), and JIT, whose compilation
+				// can take seconds, is not worth it for a batch.
 				// row_security: see readJoinRowsPostgres.
 				for _, set := range []string{
+					fmt.Sprintf("SET LOCAL idle_in_transaction_session_timeout = %d", danglingJoinRowIdleTimeout.Milliseconds()),
 					"SET LOCAL lock_timeout = '1s'",
 					fmt.Sprintf("SET LOCAL statement_timeout = %d", danglingJoinRowDeleteTimeout.Milliseconds()),
 					"SET LOCAL jit = off",
@@ -492,14 +526,17 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 					if err := tx.Exec(lock).Error; err != nil {
 						// lock_not_available: another transaction holds the
 						// table in a conflicting mode.
-						if isLockContentionError(err) {
+						if pgSQLState(err) == sqlStateLockNotAvailable {
 							return errJoinRowBatchDeferred
 						}
 						return err
 					}
 				}
+				if danglingJoinRowsAfterLock != nil {
+					danglingJoinRowsAfterLock(jt.Name)
+				}
 				res := tx.Exec(del, args...)
-				if isLockContentionError(res.Error) || (isStatementTimeoutError(res.Error) && c.Err() == nil) {
+				if code := pgSQLState(res.Error); code == sqlStateLockNotAvailable || (code == sqlStateQueryCanceled && c.Err() == nil) {
 					return errJoinRowBatchDeferred
 				}
 				n = res.RowsAffected
