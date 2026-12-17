@@ -113,6 +113,20 @@ func noteAppWriteOffenders(t *testing.T, name, src string) []string {
 			if !ok {
 				return true
 			}
+			// saveExisting(db, value) (application_context/save_existing.go)
+			// is the update path of Save as a plain function: its second
+			// argument is the row it writes.
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "saveExisting" {
+				if len(call.Args) >= 2 {
+					a := call.Args[1]
+					if m := modelNameOf(a); m != "" {
+						out = append(out, name+": "+fd.Name.Name+" calls saveExisting on models."+m)
+					} else if v, ok := unwrapAddr(a).(*ast.Ident); ok && typed[v.Name] != "" {
+						out = append(out, name+": "+fd.Name.Name+" calls saveExisting on a models."+typed[v.Name]+" value")
+					}
+				}
+				return true
+			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
 			if !ok || !noteAppWriteVerbs[sel.Sel.Name] {
 				return true
@@ -221,6 +235,10 @@ func f(db D) { db.Table("note_app_controls").Where("a").Delete(nil) }`,
 func f(db D) { db.Exec("DELETE FROM app_entries WHERE note_id = ?", 1) }`,
 		"slice param": `package p
 func f(db D, rows []models.NoteAppHealth) { db.Create(rows) }`,
+		"saveExisting typed var": `package p
+func f(tx D) error { var g models.NoteAppGrant; return saveExisting(tx, &g) }`,
+		"saveExisting literal": `package p
+func f(tx D) error { return saveExisting(tx, &models.NoteAppControl{ID: 1}) }`,
 	}
 	for name, src := range bad {
 		t.Run("flags "+name, func(t *testing.T) {
@@ -236,6 +254,8 @@ func f(db D) { var g []models.NoteAppGrant; db.Where("a").Find(&g); db.Model(&mo
 func f(db D) { db.Exec("DELETE FROM notes WHERE id = ?", 1); db.Create(&models.Note{}) }`,
 		"select sql": `package p
 func f(db D) { db.Raw("SELECT * FROM note_app_grants").Scan(&x) }`,
+		"saveExisting other model": `package p
+func f(tx D, g models.NoteAppGrant) error { var n models.Note; _ = g; return saveExisting(tx, &n) }`,
 	}
 	for name, src := range good {
 		t.Run("passes "+name, func(t *testing.T) {

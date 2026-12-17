@@ -1,6 +1,7 @@
 package api_tests
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -148,6 +149,59 @@ func TestResourceEditHandlerKeepsTheCategoryTheEditLocks(t *testing.T) {
 				require.Equal(t, "renamed", got.Name)
 				require.Equal(t, f.a.ID, got.ResourceCategoryId, "the category the edit named was not written")
 			})
+		})
+	}
+}
+
+// failPreliminaryRead makes the next read of the resource with its
+// associations preloaded outside a transaction (the edit handler's
+// GetResource, see afterPreliminaryRead) fail once, before it reaches the
+// database. The edit that follows runs normally.
+func (f *keepCategoryFixture) failPreliminaryRead(t *testing.T) *atomic.Bool {
+	t.Helper()
+	var fired atomic.Bool
+	name := "test:fail-preliminary-resource-read-" + t.Name()
+	require.NoError(t, f.tc.DB.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Error != nil || tx.Statement.Table != "resources" || len(tx.Statement.Preloads) == 0 {
+			return
+		}
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			return
+		}
+		if fired.CompareAndSwap(false, true) {
+			_ = tx.AddError(errors.New("injected: the preliminary read failed"))
+		}
+	}))
+	return &fired
+}
+
+// R7-3: the handler marked a request that left the category out as keeping it
+// only when its preliminary read succeeded. When that read failed (a transient
+// error) and the edit then succeeded, the editor carried no category and no
+// keep flag, and the rename moved the resource to the default category.
+func TestResourceEditHandlerKeepsTheCategoryWhenThePreliminaryReadFails(t *testing.T) {
+	send := map[string]func(f *keepCategoryFixture, fields map[string]any) int{
+		"form": func(f *keepCategoryFixture, fields map[string]any) int {
+			form := url.Values{}
+			for k, v := range fields {
+				form.Set(k, fmt.Sprint(v))
+			}
+			return f.tc.MakeFormRequest(http.MethodPost, "/v1/resource/edit", form).Code
+		},
+		"json": func(f *keepCategoryFixture, fields map[string]any) int {
+			return f.tc.MakeRequest(http.MethodPost, "/v1/resource/edit", fields).Code
+		},
+	}
+	for encoding, do := range send {
+		t.Run(encoding, func(t *testing.T) {
+			f := newKeepCategoryFixture(t)
+			fired := f.failPreliminaryRead(t)
+			code := do(f, map[string]any{"ID": f.resource.ID, "Name": "renamed"})
+			require.True(t, fired.Load(), "the preliminary read never failed")
+			require.Equal(t, http.StatusOK, code)
+			got := f.stored(t)
+			require.Equal(t, "renamed", got.Name, "the edit did not run")
+			require.Equal(t, f.a.ID, got.ResourceCategoryId, "a rename that named no category moved the resource out of its category")
 		})
 	}
 }

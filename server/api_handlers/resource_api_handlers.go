@@ -536,6 +536,13 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 		// updates don't clear them. For JSON, use sentFields to distinguish
 		// absent vs explicitly empty. For form-encoded, use formHasField.
 		if editor.ID != 0 {
+			// A request that does not name a category keeps the one the
+			// resource has when the edit locks it, also when the read below
+			// fails (the edit then reports it); the copy below only feeds the
+			// before-hook.
+			if editor.ResourceCategoryId == 0 && !formHasField(request, "ResourceCategoryId") {
+				editor.KeepResourceCategory = true
+			}
 			existing, getErr := effectiveCtx.GetResource(editor.ID)
 			if getErr == nil {
 				fieldWasSent := func(field string) bool {
@@ -570,7 +577,6 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 				}
 				if editor.ResourceCategoryId == 0 && existing.ResourceCategoryId != 0 && !formHasField(request, "ResourceCategoryId") {
 					editor.ResourceCategoryId = existing.ResourceCategoryId
-					editor.KeepResourceCategory = true
 				}
 				if editor.SeriesId == 0 && editor.SeriesSlug == "" && existing.SeriesID != nil && !formHasField(request, "SeriesId") {
 					editor.SeriesId = *existing.SeriesID

@@ -553,3 +553,100 @@ func TestNoteAppCreatePG_TheCarrierLockHoldsOffACompetingReOwn(t *testing.T) {
 	require.NotNil(t, got.OwnerId)
 	require.Equal(t, elsewhere.ID, *got.OwnerId, "the competing re-own did not apply after the creation")
 }
+
+// R7-4: the tree lock is the creation transaction's first lock, and the
+// recorded statement order above cannot show it: a SELECT ... FOR UPDATE sent
+// before the advisory lock is neither a Create nor a Raw statement, so it would
+// be missing from that order. Here another session holds the tree lock
+// exclusively while a creation on an existing note queues for it; the
+// creation must hold no row lock while it waits, so a third session can lock
+// the carrier note with FOR UPDATE NOWAIT, and the waiting backend holds no
+// row-level relation lock (FOR UPDATE takes RowShareLock on its table, a write
+// RowExclusiveLock). Once the tree lock is free the creation succeeds.
+func TestNoteAppCreatePG_HoldsNoRowLockWhileQueuedForTheTreeLock(t *testing.T) {
+	ctx, owner, other := newNoteAppLockPGContext(t, map[string]string{"hookcounter": noteAppHookCounterPlugin})
+	withGroupTreeLockWait(t, 30*time.Second)
+	ownerID := owner.ID
+	carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+	require.NoError(t, ctx.db.Create(carrier).Error)
+	before := countNoteAppCreateRows(t, ctx)
+
+	blockerConn, err := other.Connx(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { blockerConn.Close() })
+	_, err = blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", groupTreeAdvisoryLockKey)
+	require.NoError(t, err)
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			_, err := blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", groupTreeAdvisoryLockKey)
+			require.NoError(t, err)
+		})
+	}
+	t.Cleanup(release)
+
+	type outcome struct {
+		res     *CreateNoteAppResult
+		refusal *NoteAppOwnerError
+	}
+	created := make(chan outcome, 1)
+	go func() {
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: noteAppLockTestGrants})
+		created <- outcome{res, refusal}
+	}()
+
+	// The creation's backend is the one waiting on the tree lock.
+	classid, objid := advisoryKeyParts(groupTreeAdvisoryLockKey)
+	var waiter int64
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var pids []int64
+		require.NoError(t, other.Select(&pids, `SELECT pid FROM pg_locks WHERE locktype = 'advisory'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND classid::bigint = $1 AND objid::bigint = $2 AND objsubid = 1 AND NOT granted`, classid, objid))
+		if len(pids) == 1 {
+			waiter = pids[0]
+			break
+		}
+		require.Empty(t, pids, "more than one backend waits on the tree lock")
+		select {
+		case o := <-created:
+			t.Fatalf("the creation did not queue for the tree lock (result %+v, refusal %v)", o.res, o.refusal)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the creation never queued for the tree lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	var rowLocks []string
+	require.NoError(t, other.Select(&rowLocks, `SELECT COALESCE(relation::regclass::text, '?') || ' ' || mode FROM pg_locks
+		WHERE pid = $1 AND granted AND (locktype = 'tuple' OR (locktype = 'relation' AND mode IN ('RowShareLock', 'RowExclusiveLock')))`, waiter))
+	require.Empty(t, rowLocks, "the creation holds row-level locks while it waits for the tree lock")
+
+	probe, err := other.Beginx()
+	require.NoError(t, err)
+	var one int
+	lockErr := probe.Get(&one, "SELECT 1 FROM notes WHERE id = $1 FOR UPDATE NOWAIT", carrier.ID)
+	require.NoError(t, probe.Rollback())
+	require.NoError(t, lockErr, "another session could not lock the carrier note while the creation waited for the tree lock")
+	require.Equal(t, 1, one)
+
+	select {
+	case o := <-created:
+		t.Fatalf("the creation finished while another session held the tree lock (result %+v, refusal %v)", o.res, o.refusal)
+	default:
+	}
+	release()
+	var o outcome
+	select {
+	case o = <-created:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the creation never finished once the tree lock was free")
+	}
+	require.Nil(t, o.refusal, "the creation was refused")
+	require.NotNil(t, o.res)
+	require.Equal(t, noteAppCreateCounts{notes: before.notes, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+		countNoteAppCreateRows(t, ctx))
+}
