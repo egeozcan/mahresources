@@ -131,4 +131,45 @@ test.describe.serial('Lightbox: save video frame', () => {
     await expect.poll(() => page.evaluate(() => (window as any).Alpine.store('lightbox').getCurrentItem().id)).toBe(imageId);
     await expect(lightbox.locator('[data-capture-frame]')).toBeHidden();
   });
+
+  // Closing refreshes the list behind the viewer, which brings in the saved frame's card. That
+  // card has to join the gallery: opened, it steps to the others, and they step back to it.
+  test('the saved frame joins the gallery once the viewer closes', async ({ page }) => {
+    await openVideo(page);
+    await expect(page.locator('[data-capture-frame]')).toBeEnabled();
+    await seek(page, 3);
+    await page.keyboard.press('s');
+    await expect(page.locator('[data-frame-card]')).toHaveAttribute('data-status', 'saved');
+    const frameId = await savedId(page);
+
+    await page.keyboard.press('Escape');
+    await expect(page.locator(LIGHTBOX)).toBeHidden();
+    const frameCard = page.locator(`[data-lightbox-item][data-resource-id="${frameId}"]`);
+    await expect(frameCard).toBeVisible();
+
+    const listed = await page.locator('[data-lightbox-item]').evaluateAll((els) =>
+      els.map((el) => Number((el as HTMLElement).dataset.resourceId)),
+    );
+    const currentId = () => page.evaluate(() => (window as any).Alpine.store('lightbox').getCurrentItem()?.id);
+
+    await frameCard.click();
+    await expect(page.locator(LIGHTBOX)).toBeVisible();
+    await expect.poll(currentId).toBe(frameId);
+    const reached = new Set<number>([frameId]);
+    for (let i = 1; i < listed.length; i++) {
+      await page.keyboard.press('ArrowRight');
+      reached.add(await currentId());
+    }
+    expect([...reached].sort()).toEqual([...listed].sort());
+
+    // And from a card that was there before, the frame is a step away.
+    await page.keyboard.press('Escape');
+    await expect(page.locator(LIGHTBOX)).toBeHidden();
+    const frameIndex = listed.indexOf(frameId);
+    const neighbour = listed[frameIndex === 0 ? 1 : frameIndex - 1];
+    await page.locator(`[data-lightbox-item][data-resource-id="${neighbour}"]`).click();
+    await expect(page.locator(LIGHTBOX)).toBeVisible();
+    await page.keyboard.press(frameIndex === 0 ? 'ArrowLeft' : 'ArrowRight');
+    await expect.poll(currentId).toBe(frameId);
+  });
 });
