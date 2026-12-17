@@ -267,6 +267,29 @@ test.describe('Lightbox: animated images', () => {
     }
   });
 
+  test('once the Worker holds the whole file the hidden img serves the original bytes (Save image as, Copy, drag-out)', async ({ page }) => {
+    for (const key of ['gif', 'apng', 'webp'] as const) {
+      await open(page, key);
+      await opened(page);
+      const img = page.locator(`${LIGHTBOX} [data-lightbox-media] img`);
+      await expect(img).toHaveAttribute('src', /^blob:/);
+      // The blob URL is a different object after the swap: its bytes are the stored file's.
+      // (An upload of a GIF is made unique, so the reference is what the server stores, not the fixture.)
+      const stored = await page.evaluate(async (id) => Array.from(new Uint8Array(await (await fetch(`/v1/resource/view?id=${id}`)).arrayBuffer())), ids[key]);
+      const original = Buffer.from(stored);
+      await expect
+        .poll(async () => {
+          const served = await img.evaluate(async (el: HTMLImageElement) => Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer())));
+          return Buffer.from(served).equals(original);
+        }, { timeout: 5000 })
+        .toBe(true);
+      // The swap is internal: the viewer is still showing the animation, the canvas is still there.
+      await expect(page.locator(`${LIGHTBOX} ${CANVAS}`)).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(page.locator(LIGHTBOX)).toBeHidden();
+    }
+  });
+
   test('reopening the same GIF redraws frame 1 and clears the spinner', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, 'gif');

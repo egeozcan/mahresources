@@ -23,7 +23,7 @@
  */
 import { animDecoderEnabled, openAnimation } from './anim/animClient.js';
 import { createGifParser } from './anim/gifDecoder.js';
-import { frameCacheCapacity } from './anim/guards.js';
+import { MAX_BYTES, frameCacheCapacity } from './anim/guards.js';
 import { sniffAnimated } from './anim/sniff.js';
 import { askToConfirm } from '../confirmDialog.js';
 import { displayedUrl, mediaKind } from './mediaKind.js';
@@ -133,10 +133,57 @@ export async function sniffUrl(url, kind, signal) {
     if (parser.status === 'error') return { verdict: 'unknown', oriented: false };
     if (parser.verdict === 'static') return { verdict: 'static', oriented: false };
     if (parser.verdict === 'animated') return { verdict: 'animated', oriented: false, bytes: whole ? bytes : null };
-    return whole ? { verdict: 'static', oriented: false } : { verdict: null };
+    // A first frame bigger than the window, and no looping extension before it: a still, or a
+    // non-looping animation. Only the whole file can say; the caller confirms after the <img> loaded.
+    return whole ? { verdict: 'static', oriented: false } : { verdict: null, undecided: true };
   }
   const sniff = sniffAnimated(bytes, kind);
   return { verdict: sniff.verdict, oriented: sniff.oriented };
+}
+
+/**
+ * Decides a GIF the 64 KB window left open by reading the whole file (the <img> has just loaded
+ * it, so this is normally an HTTP-cache hit; with auth on it is a cheap revalidation) and stopping
+ * at the first verdict. Resolves 'animated', 'static', 'unknown' (a parse error or a file over
+ * the size guard: it may animate, so it gets pause-only controls) or null (the read failed).
+ */
+export async function confirmGifVerdict(url, signal) {
+  let response;
+  try {
+    response = await fetch(url, { signal, credentials: 'same-origin' });
+  } catch {
+    return null;
+  }
+  if (!response.ok || !response.body) {
+    response.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  const parser = createGifParser();
+  const reader = response.body.getReader();
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        parser.end();
+        break;
+      }
+      total += value.length;
+      if (total > MAX_BYTES) {
+        reader.cancel().catch(() => {});
+        return 'unknown';
+      }
+      parser.push(value);
+      if (parser.status === 'error' || parser.verdict) {
+        reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (parser.status === 'error') return 'unknown';
+  return parser.verdict === 'animated' ? 'animated' : 'static';
 }
 
 /** The one runtime on screen. Never reactive. */
@@ -157,6 +204,9 @@ export const mediaPlaybackState = {
   animFrameReady: false,
   // What the <img> shows instead of the file's URL: the frame-1 blob (decoder mode) or a still (pause-only, paused).
   animImgSrc: '',
+  // The complete original file as a blob URL, swapped onto the hidden <img> in decoder mode once the
+  // Worker holds every byte, so "Save image as", "Copy image" and drag-out yield the real animation.
+  animOriginalSrc: '',
   _animToken: 0,
   _animKey: '',
   _animPreloading: new Set(),
@@ -268,8 +318,9 @@ export const mediaPlaybackMethods = {
       if (token !== this._animToken) return;
       if (rt?.abort === abort) rt.abort = null;
       if (!result.verdict) {
-        // Undecided or unreachable: the plain <img> takes over, with no controls.
+        // Unreachable, or a GIF the window could not decide: the plain <img> takes over.
         this.animPhase = '';
+        if (result.undecided) this._animUndecided(token, key);
         return;
       }
       verdicts.set(key, { verdict: result.verdict, oriented: !!result.oriented });
@@ -278,6 +329,45 @@ export const mediaPlaybackMethods = {
         return;
       }
       this._animStart(item, kind, token, result);
+    });
+  },
+
+  // A GIF whose first frame outgrew the sniff window with no looping extension: it may be a large
+  // still or a non-looping animation. Normal motion lets the <img> paint progressively and
+  // confirms once it has loaded (_animAfterImageLoad); reduced motion must not show motion first,
+  // so the confirming read runs now, with the <img> not yet rendered.
+  _animUndecided(token, key) {
+    if (!rt || rt.token !== token) rt = { token, abort: null };
+    rt.undecided = { key };
+    if (reducedMotionQuery()?.matches) {
+      this.animPhase = 'sniffing';
+      this._animConfirmUndecided(token);
+    }
+  },
+
+  // Called when the plain <img> of the current item is ready (see _markMediaReady).
+  _animAfterImageLoad() {
+    if (rt?.undecided && !rt.undecided.started) this._animConfirmUndecided(rt.token);
+  },
+
+  _animConfirmUndecided(token) {
+    const pending = rt?.undecided;
+    if (!pending || pending.started || token !== this._animToken) return;
+    pending.started = true;
+    const abort = new AbortController();
+    rt.abort = abort;
+    confirmGifVerdict(pending.key, abort.signal).then((verdict) => {
+      if (token !== this._animToken || !rt) return;
+      rt.abort = null;
+      rt.undecided = null;
+      if (!verdict || verdict === 'static') {
+        if (verdict) verdicts.set(pending.key, { verdict: 'static', oriented: false });
+        this.animPhase = '';
+        return;
+      }
+      verdicts.set(pending.key, { verdict, oriented: false });
+      // Animated (or unknown, which may be): the native image keeps playing with Play/Pause.
+      this._animPauseOnly(token, !!reducedMotionQuery()?.matches);
     });
   },
 
@@ -299,7 +389,9 @@ export const mediaPlaybackMethods = {
       if (old.stillImage) old.stillImage.onload = old.stillImage.onerror = null;
       if (old.firstBlobUrl) URL.revokeObjectURL(old.firstBlobUrl);
       if (old.stillUrl) URL.revokeObjectURL(old.stillUrl);
+      if (old.originalUrl) URL.revokeObjectURL(old.originalUrl);
     }
+    this.animOriginalSrc = '';
     this.animPhase = '';
     this.animMode = '';
     this.animPlaying = false;
@@ -346,9 +438,24 @@ export const mediaPlaybackMethods = {
       },
       onCount: (c) => this._animOnCount(token, c),
       onFrame: (f) => this._animOnFrame(token, f),
+      onOriginal: (buffer) => this._animOnOriginal(token, item, buffer),
       onError: (reason) => this._animFallback(token, reason),
     });
     base.ctrl.request(0);
+  },
+
+  // The Worker holds the whole file. The swap is internal: the state stays 'ready', the size is the
+  // same as the frame-1 blob's, and the extra load event only re-confirms it.
+  _animOnOriginal(token, item, buffer) {
+    if (token !== this._animToken || !rt) return;
+    rt.originalBlob = new Blob([buffer], { type: (item.contentType || '').split(';')[0] || 'application/octet-stream' });
+    this._animApplyOriginal();
+  },
+
+  _animApplyOriginal() {
+    if (!rt?.originalBlob || this.animMode !== 'decoder' || rt.originalUrl) return;
+    rt.originalUrl = URL.createObjectURL(rt.originalBlob);
+    this.animOriginalSrc = rt.originalUrl;
   },
 
   _animOnCount(token, { count, delays, final }) {
@@ -466,6 +573,7 @@ export const mediaPlaybackMethods = {
       this.animImgSrc = rt.firstBlobUrl;
       this.animMode = 'decoder';
       this.animPhase = 'ready';
+      this._animApplyOriginal();
       // The tag-and-store order matters: the canvas x-if mounts after this and paints frame 1.
       if (rt.final && !rt.announcedReady) this._animAnnounceReady();
       if (!rt.reduced) this._animPlay(false);
@@ -672,7 +780,9 @@ export const mediaPlaybackMethods = {
       for (const bitmap of old.bitmaps?.values() ?? []) bitmap.close();
       if (old.mq) old.mq.removeEventListener('change', old.onMotionChange);
       if (old.firstBlobUrl) URL.revokeObjectURL(old.firstBlobUrl);
+      if (old.originalUrl) URL.revokeObjectURL(old.originalUrl);
     }
+    this.animOriginalSrc = '';
     this.animMode = '';
     this.animFrameReady = false;
     this.animFrameCount = 0;

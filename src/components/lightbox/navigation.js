@@ -1216,6 +1216,7 @@ export const navigationMethods = {
     const state = this._mediaStateFor(item);
     if (state === 'converted' || state === 'novideo') return;
     this._setMediaState(item, 'ready');
+    this._animAfterImageLoad?.();
   },
 
   _resetMediaState() {

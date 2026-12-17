@@ -12,6 +12,8 @@
  *   {type:'meta', width, height, loop, oriented}
  *   {type:'count', count, delays, final}             again whenever streaming adds frames
  *   {type:'frame', index, seq, bitmap, delay?}       bitmap is null when the request was skipped as stale
+ *   {type:'original', bytes}                         the whole file, once held: the UI hands it to the hidden <img>
+ *                                                    so "Save image as" / "Copy image" / drag-out yield the original animation
  *   {type:'error', reason}
  *
  * Messages run strictly in order through one promise queue, so a frame request never races a
@@ -29,6 +31,12 @@ let ctrl = null;
 let session = null;
 let latestSeq = 0;
 let queue = Promise.resolve();
+/** Hands the UI a copy of the complete file (the parsers keep views into their own buffers). */
+function postOriginal(bytes) {
+  const copy = bytes.slice().buffer;
+  post({ type: 'original', bytes: copy }, [copy]);
+}
+
 const enqueue = (fn) => { queue = queue.then(fn).catch(fail); return queue; };
 
 self.onmessage = (e) => {
@@ -119,12 +127,20 @@ async function openGif(m) {
     for (const req of parked) await frameRequest(req);
   };
   session.announce = announce;
-  const reading = readBody(m, async (chunk) => { parser.push(chunk); await announce(); });
+  const chunks = [];
+  const reading = readBody(m, async (chunk) => { chunks.push(chunk); parser.push(chunk); await announce(); });
   // The first chunk is queued behind this task, so the stream is awaited outside the queue.
   reading.then(() => enqueue(async () => {
     if (session.dead) return;
     parser.end();
     await announce();
+    if (parser.status === 'done') {
+      const whole = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let o = 0;
+      for (const c of chunks) { whole.set(c, o); o += c.length; }
+      chunks.length = 0;
+      post({ type: 'original', bytes: whole.buffer }, [whole.buffer]);
+    }
   })).catch((e) => enqueue(() => fail(e)));
 }
 
@@ -152,6 +168,7 @@ async function openContainer(m) {
   session.canvas = { anim, canvas, ctx, cursor: -1, saved: null, snapshots: new Map() };
   post({ type: 'meta', width: anim.width, height: anim.height, loop: anim.loop, oriented: anim.oriented });
   post({ type: 'count', count: anim.frames.length, delays: anim.frames.map((f) => f.delay), final: true });
+  postOriginal(bytes);
 }
 
 function disposeFrame(st, f) {
@@ -251,6 +268,7 @@ async function openAvif(m) {
   post({ type: 'meta', width, height, loop: rc === Infinity ? Infinity : rc + 1, oriented: false });
   // Delays are only known as frames are decoded (they come with each frame message).
   post({ type: 'count', count: track.frameCount, delays: new Array(track.frameCount).fill(null), final: true });
+  postOriginal(session.avifBytes);
 }
 
 async function avifFrame(m) {

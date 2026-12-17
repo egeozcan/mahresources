@@ -54,6 +54,7 @@ function defaultCreateWorker() {
  * @property {(meta: { width: number, height: number, loop: number, oriented: boolean }) => void} [onMeta]
  * @property {(count: { count: number, delays: Array<number|null>, final: boolean }) => void} [onCount]
  * @property {(frame: { index: number, seq: number, bitmap: ImageBitmap, delay: number|null|undefined, ahead: boolean }) => void} [onFrame]
+ * @property {(bytes: ArrayBuffer) => void} [onOriginal] the complete file, once the Worker holds it
  * @property {(reason: string) => void} [onError]
  */
 
@@ -114,6 +115,7 @@ export function openAnimation(o) {
       case 'verdict': o.onVerdict?.(m.animated); break;
       case 'meta': o.onMeta?.(m); break;
       case 'count': o.onCount?.(m); break;
+      case 'original': o.onOriginal?.(m.bytes); break;
       case 'error': fail(m.reason); break;
       case 'frame': {
         inFlight = Math.max(0, inFlight - 1);
