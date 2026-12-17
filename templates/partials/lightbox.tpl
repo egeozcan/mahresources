@@ -81,11 +81,11 @@
             if ((event.ctrlKey || event.altKey) && !event.getModifierState?.('AltGraph')) return false;
             if (event.repeat && (event.key === 'p' || event.key === 'P')) return false;
             // Active only while the viewer itself has focus (WCAG 2.1.4, 'active only on focus'),
-            // and never inside a field, the edit panel, the confirm UI, or a native player,
-            // whose own keys win.
+            // and never inside a field, the edit panel or the confirm UI. A focused native
+            // player is allowed: no engine's media controls use P , . < >, so they act on it.
             const el = document.activeElement;
             if (!el || !this.$root.contains(el)) return false;
-            if (['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO', 'AUDIO'].includes(el.tagName)) return false;
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false;
             if (el.isContentEditable) return false;
             if (el.closest('[data-edit-panel], [data-tag-confirm-ui]')) return false;
             return true;

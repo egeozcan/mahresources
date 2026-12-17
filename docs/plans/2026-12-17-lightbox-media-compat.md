@@ -323,8 +323,7 @@ animated formats like gif perhaps, and others you see as doable"
   panel, and the quick-tag behavior is unchanged (its existing specs pin it). `handleMediaKeydown` runs its own
   gate first, `canMediaShortcut($event)`, a new predicate next to canPanelShortcut in the template's x-data
   (tpl l.40-60) that shares its element checks but not its modifier rule: false if single-key shortcuts are
-  turned off (see Accessibility), if the focused element is a native VIDEO or AUDIO (their own keys win, the
-  same rule canShortcut applies to Space today), if `isExpanded()`, cropOpen or
+  turned off (see Accessibility), if `isExpanded()`, cropOpen or
   confirmDialog.isOpen; false if the active element is outside the viewer dialog (the 2.1.4 focus gate below), is
   INPUT/TEXTAREA/SELECT or contenteditable, or sits in `[data-edit-panel]`/`[data-tag-confirm-ui]`; false if
   metaKey, or if ctrlKey/altKey are set WITHOUT `getModifierState('AltGraph')` (so browser chords stay browser
@@ -340,7 +339,7 @@ animated formats like gif perhaps, and others you see as doable"
   reports as ctrl+alt), so layouts that need AltGr for '<'/'>' work), never on Alpine's .comma/.period modifiers; rate applies to video and audio. Native controls
   keep their own keys when focused (canShortcut/canNavigate bail on AUDIO/VIDEO, so Space and the arrows stay
   the player's). P , . < > are deliberately NOT blocked while a native control has focus: `handleMediaKeydown`'s
-  gate is `canPanelShortcut`, which does not bail on VIDEO/AUDIO (tpl l.40-60), and no engine's native media
+  gate is `canMediaShortcut`, which does not bail on VIDEO/AUDIO, and no engine's native media
   controls use those keys, so P toggles, `,`/`.` step and `<`/`>` change the rate of the very element that has
   focus. E2E pins it: with the <video> focused, `.` steps one frame and ArrowRight still seeks (not navigates).
 - The speed menu's keydown handler stops propagation of everything except Tab, so P , . < > and Escape act on the
