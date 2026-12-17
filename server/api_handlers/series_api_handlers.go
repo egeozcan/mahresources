@@ -37,7 +37,7 @@ func GetUpdateSeriesHandler(ctx contracts.SeriesWriter) func(writer http.Respons
 
 		series, err := effectiveCtx.UpdateSeries(&editor)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

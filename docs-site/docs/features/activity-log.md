@@ -41,7 +41,7 @@ Most create, update, and delete operations are recorded, and request-driven writ
 | `create` | A new entity was created |
 | `update` | An existing entity was modified |
 | `delete` | An entity was deleted |
-| `system` | System-level events (startup, migration, configuration) |
+| `system` | System-level events (startup, migration, configuration, background cleanup such as the [link sweep](../configuration/advanced.md#link-cleanup)) |
 | `progress` | Long-running operation progress updates |
 | `plugin` | Plugin hook or action execution events |
 | `reset` | A runtime setting was reset to its default |

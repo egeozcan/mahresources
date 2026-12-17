@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 
 	"gorm.io/gorm"
@@ -347,14 +348,85 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// rather than the request's allow-list snapshot, which can predate an
 		// admin moving the resource's group out of the subtree. The account is
 		// re-read for every principal (see rescopeTx).
+		//
+		// An owner change (a clear included) first takes the group tree lock in
+		// shared mode, as CreateOrUpdateNote does, so a group move, merge or
+		// delete in flight commits before the tree is read; the stored owner is
+		// read without a row lock and again under the lock. A save that keeps
+		// the owner takes no lock and writes no owner column (see the Save
+		// below). The wait is bounded (ErrGroupTreeBusy).
+		//
+		// The first read goes through the caller's scope (First runs the
+		// scope callback; Raw does not), so a resource outside its subtree is
+		// not found, as a missing one is, before the clear refusal below can
+		// tell the two apart.
+		ownerChanged := false
 		if fieldProvided("owner_id") {
-			rescoped, err := altCtx.rescopeTx(altCtx.db)
+			base := altCtx.db
+			requested := uintPtrOrNil(resourceQuery.OwnerId)
+			var visible models.Resource
+			err := base.Select("owner_id").First(&visible, resourceQuery.ID).Error
+			if err != nil {
+				return err
+			}
+			stored := visible.OwnerId
+			storedOwner := func() (*uint, error) {
+				var current struct{ OwnerId *uint }
+				err := base.Raw("SELECT owner_id FROM resources WHERE id = ?", resourceQuery.ID).Scan(&current).Error
+				return current.OwnerId, err
+			}
+			ownerChanged = !sameOptionalUint(stored, requested)
+			if ownerChanged && requested == nil && altCtx.isScopedPrincipal() {
+				// Refused below as well; refused here so the 403 does not
+				// wait behind the lock.
+				return ErrScopedOwnerClear
+			}
+			if ownerChanged {
+				if err := altCtx.lockGroupTreeSharedBounded(base); err != nil {
+					return err
+				}
+				if stored, err = storedOwner(); err != nil {
+					return err
+				}
+				ownerChanged = !sameOptionalUint(stored, requested)
+			}
+			rescoped, err := altCtx.rescopeTx(base)
 			if err != nil {
 				return err
 			}
 			altCtx.db = rescoped
 		}
 		tx := altCtx.db
+
+		// A category the edit writes must exist when it commits. PostgreSQL
+		// migrations create no foreign keys, so nothing else stops a
+		// resource_category_id that points at nothing. On PostgreSQL the row is
+		// locked FOR SHARE until commit: a DeleteResourceCategory that already
+		// holds it commits first and this edit finds the category gone, and one
+		// that comes later waits and then reassigns this resource with the rest.
+		// The lock is taken before any Series or Resource lock, the order
+		// DeleteResourceCategory uses (category, then its resources).
+		// A request that did not name a category (KeepResourceCategory) keeps
+		// the one the locked row has: the id it carries is a preliminary read's.
+		var newCategory *models.ResourceCategory
+		if fieldProvided("resource_category_id") && !resourceQuery.KeepResourceCategory {
+			categoryID := ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)
+			if uint64(categoryID) > math.MaxInt64 {
+				return errors.New("resource category not found")
+			}
+			categoryQuery := tx
+			if tx.Dialector.Name() == "postgres" {
+				categoryQuery = categoryQuery.Clauses(clause.Locking{Strength: "SHARE"})
+			}
+			var category models.ResourceCategory
+			if err := categoryQuery.First(&category, categoryID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errors.New("resource category not found")
+				}
+				return err
+			}
+			newCategory = &category
+		}
 
 		if err := tx.Preload(clause.Associations, pageLimit).First(&resource, resourceQuery.ID).Error; err != nil {
 			return err
@@ -523,8 +595,11 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		if fieldProvided("content_category") {
 			resource.ContentCategory = resourceQuery.ContentCategory
 		}
-		if fieldProvided("resource_category_id") {
-			resource.ResourceCategoryId = ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)
+		if newCategory != nil {
+			// Replace the preloaded category too: the caller serializes the
+			// returned resource, and the save below omits the association.
+			resource.ResourceCategoryId = newCategory.ID
+			resource.ResourceCategory = newCategory
 		}
 		if fieldProvided("width") && resourceQuery.Width != 0 {
 			resource.Width = resourceQuery.Width
@@ -540,12 +615,12 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// principal may not clear the owner. No-op for admins / unscoped users /
 		// the auth-off system. Use the transaction's db (tx), never the outer
 		// ctx.db — a non-transaction query here would need a second connection and
-		// deadlock under a single-connection pool.
-		if fieldProvided("owner_id") {
+		// deadlock under a single-connection pool. An unchanged owner is neither
+		// validated nor written.
+		if ownerChanged {
 			if resourceQuery.OwnerId != 0 {
-				var ownerCheck models.Group
-				if err := tx.Select("id").First(&ownerCheck, resourceQuery.OwnerId).Error; err != nil {
-					return errors.New("owner group not found")
+				if err := checkOwnerGroupExists(tx, resourceQuery.OwnerId); err != nil {
+					return err
 				}
 			} else if altCtx.isScopedPrincipal() {
 				return ErrScopedOwnerClear
@@ -589,20 +664,34 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			}
 		}
 
-		// Omit the Owner belongs-to so Save does not upsert the owner group: the
-		// owner_id FK column is written regardless, and upserting the stub group
-		// {ID} would fire the scope create-callback (the stub has a nil owner),
-		// which rejects the edit for a group-limited principal even when the new
-		// owner is inside its subtree. Groups, Notes and Tags were written above
-		// through appendLinks and are omitted whole: Save would otherwise upsert
-		// their rows (#124) and re-insert their join rows.
-		if err := tx.Omit("Owner", "Series", "Groups", "Notes", "Tags").Save(&resource).Error; err != nil {
+		// Every association is omitted, and the foreign key columns
+		// (owner_id, series_id, resource_category_id, current_version_id) are
+		// still written. The preload (clause.Associations above) loads them
+		// all, and saving them would upsert each loaded row: the stub Owner
+		// group would fire the scope create-callback and refuse a group-limited
+		// principal's edit; Groups, Notes and Tags, written above through
+		// appendLinks, would have their rows upserted (#124) and join rows
+		// re-inserted; the preloaded category would write its id back over the
+		// edit's resource_category_id; and previews and versions deleted since
+		// the preload would come back. When the owner does not change, the
+		// owner_id column is omitted too: this save took no tree lock, and
+		// writing back the owner it read would undo a group delete's re-own
+		// that committed while it waited on the row.
+		omit := []string{clause.Associations}
+		if !ownerChanged {
+			omit = append(omit, "OwnerId")
+		}
+		if err := saveExisting(tx.Omit(omit...), &resource); err != nil {
 			return err
 		}
 
 		// Save omits the Series association so it cannot upsert a stale
-		// preloaded Series. Persist membership explicitly alongside OwnMeta;
-		// omitting a belongs-to association also omits its foreign key.
+		// preloaded Series. Omitting it does not omit series_id: the save
+		// above already wrote resource.SeriesID, as it wrote
+		// resource_category_id. This update writes membership and OwnMeta
+		// once more by id, so they do not depend on how Save treats the JSON
+		// column or the omitted association (it began as a guard for OwnMeta,
+		// which Save was once not trusted to write).
 		if resource.SeriesID != nil || seriesChanged {
 			updates := map[string]any{"own_meta": resource.OwnMeta}
 			if seriesChanged {

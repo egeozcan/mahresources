@@ -47,6 +47,13 @@ func createTestContextWithPlugins(t *testing.T, pluginDir string) *MahresourcesC
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
+	return newPluginTestContextOn(t, db, pluginDir)
+}
+
+// newPluginTestContextOn is createTestContextWithPlugins on a SQLite database
+// the caller opened.
+func newPluginTestContextOn(t *testing.T, db *gorm.DB, pluginDir string) *MahresourcesContext {
+	t.Helper()
 	if err := db.AutoMigrate(
 		&models.Resource{},
 		&models.Note{},

@@ -211,7 +211,9 @@ func HandleFormError(w http.ResponseWriter, r *http.Request, redirectURL string,
 // fallback differs, which matters where an error maps to something other than
 // 400 (a duplicate username is a 409, a missing user a 404).
 func HandleFormErrorWithStatus(w http.ResponseWriter, r *http.Request, redirectURL string, err error, form url.Values, statusCode int) {
-	if !RequestAcceptsHTML(r) || strings.HasSuffix(r.URL.Path, ".json") {
+	// A subtree lookup failure is the server's, and its cause must not reach
+	// the redirect URL: HandleError answers it with the generic 500.
+	if IsScopeUnavailable(err) || !RequestAcceptsHTML(r) || strings.HasSuffix(r.URL.Path, ".json") {
 		HandleError(err, w, r, statusCode)
 		return
 	}

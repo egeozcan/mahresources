@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -19,39 +20,53 @@ import (
 )
 
 func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteEditor) (*models.Note, error) {
+	prepared, err := ctx.prepareNoteWrite(noteQuery)
+	if err != nil {
+		return nil, err
+	}
+	return ctx.writeNote(noteQuery, prepared)
+}
+
+// noteWrite is what prepareNoteWrite resolved for writeNote.
+type noteWrite struct{ noteTypeId, ownerId *uint }
+
+// prepareNoteWrite is the part of CreateOrUpdateNote that runs before its
+// transaction: it checks the request and runs before_note_create or
+// before_note_update, applying the hook's changes to noteQuery. writeNote is
+// the rest. A caller that writes the note inside a transaction of its own
+// (CreateNoteApp) runs this first, outside it, so the hook never runs with that
+// transaction open.
+func (ctx *MahresourcesContext) prepareNoteWrite(noteQuery *query_models.NoteEditor) (noteWrite, error) {
 	noteQuery.Name = strings.TrimSpace(noteQuery.Name)
 	if noteQuery.Name == "" {
-		return nil, errors.New("note name needed")
+		return noteWrite{}, errors.New("note name needed")
 	}
 
 	if err := ValidateEntityName(noteQuery.Name, "note"); err != nil {
-		return nil, err
+		return noteWrite{}, err
 	}
-
-	var note models.Note
 
 	if noteQuery.Meta == "" {
 		noteQuery.Meta = "{}"
 	}
 
 	if err := ValidateMeta(noteQuery.Meta); err != nil {
-		return nil, err
+		return noteWrite{}, err
 	}
 
 	var noteTypeId *uint
 	if noteQuery.NoteTypeId != 0 {
 		var ntCheck models.NoteType
 		if err := ctx.db.Select("id").First(&ntCheck, noteQuery.NoteTypeId).Error; err != nil {
-			return nil, errors.New("note type not found")
+			return noteWrite{}, errors.New("note type not found")
 		}
 		noteTypeId = &noteQuery.NoteTypeId
 	}
 
 	var ownerId *uint
 	if noteQuery.OwnerId != 0 {
-		var ownerCheck models.Group
-		if err := ctx.db.Select("id").First(&ownerCheck, noteQuery.OwnerId).Error; err != nil {
-			return nil, errors.New("owner group not found")
+		if err := checkOwnerGroupExists(ctx.db, noteQuery.OwnerId); err != nil {
+			return noteWrite{}, err
 		}
 		ownerId = &noteQuery.OwnerId
 	}
@@ -60,7 +75,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	// subtree, so no owner on an update means clearing it, which would put
 	// the note in nobody's subtree (#104).
 	if noteQuery.ID != 0 && ownerId == nil && ctx.isScopedPrincipal() {
-		return nil, ErrScopedOwnerClear
+		return noteWrite{}, ErrScopedOwnerClear
 	}
 
 	// Determine hook event based on whether an ID was supplied.
@@ -81,7 +96,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	}
 	hookData, hookErr := ctx.RunBeforePluginHooks(hookEvent, hookData)
 	if hookErr != nil {
-		return nil, hookErr
+		return noteWrite{}, hookErr
 	}
 	if name, ok := hookData["name"].(string); ok {
 		noteQuery.Name = name
@@ -92,6 +107,14 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	if hMeta, ok := hookData["meta"].(string); ok {
 		noteQuery.Meta = hMeta
 	}
+	return noteWrite{noteTypeId: noteTypeId, ownerId: ownerId}, nil
+}
+
+// writeNote is the part of CreateOrUpdateNote after its before-hook: the
+// transaction, the log entry and the after-hook.
+func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, prepared noteWrite) (*models.Note, error) {
+	var note models.Note
+	noteTypeId, ownerId := prepared.noteTypeId, prepared.ownerId
 
 	// db.Transaction rather than db.Begin: Begin returns ErrInvalidTransaction on
 	// a handle that is already inside one, while Transaction issues a SAVEPOINT.
@@ -99,22 +122,52 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	// CreateGroup for the one deliberate behaviour change — a panic now
 	// propagates instead of being swallowed into a (nil, nil) return.
 	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Every note write sets the owner, so for a group-limited principal it
-		// is a containment change: judge the note and its owner against the
-		// current tree, not the request's allow-list snapshot, which can predate
-		// an admin moving either out of the subtree. The owner check above ran
-		// on that snapshot, so it is repeated here. The account is re-read for
-		// every principal (see rescopeTx).
-		var err error
-		if tx, err = ctx.rescopeTx(tx); err != nil {
+		// Placing a note in a group (a create with an owner, or an update that
+		// changes or clears it) takes the group tree lock in shared mode, so a
+		// group move, merge or delete in flight commits first and the checks
+		// below see the tree it leaves. The stored owner is read without a row
+		// lock, so the lock still comes before any row lock (see
+		// group_tree_lock.go), and read again under it. A save that keeps the
+		// owner takes no lock and writes no owner column, so it neither queues
+		// behind a long delete or merge nor undoes the re-own one does. The
+		// wait is bounded (ErrGroupTreeBusy).
+		base := tx
+		storedOwner := func() (*uint, error) {
+			if noteQuery.ID == 0 {
+				return nil, nil
+			}
+			var current struct{ OwnerId *uint }
+			err := base.Raw("SELECT owner_id FROM notes WHERE id = ?", noteQuery.ID).Scan(&current).Error
+			return current.OwnerId, err
+		}
+		stored, err := storedOwner()
+		if err != nil {
 			return err
 		}
-		if ctx.isScopedPrincipal() {
-			if ownerId != nil {
-				var ownerCheck models.Group
-				if err := tx.Select("id").First(&ownerCheck, *ownerId).Error; err != nil {
-					return errors.New("owner group not found")
-				}
+		ownerChanged := !sameOptionalUint(stored, ownerId)
+		if ownerChanged {
+			if err := ctx.lockGroupTreeSharedBounded(base); err != nil {
+				return err
+			}
+			if stored, err = storedOwner(); err != nil {
+				return err
+			}
+			ownerChanged = !sameOptionalUint(stored, ownerId)
+		}
+
+		// Judge the note and a new owner against the current tree, not the
+		// request's allow-list snapshot, which can predate an admin moving
+		// either out of the subtree. The owner check above ran on that
+		// snapshot and before the lock, so it is repeated here for every
+		// account: a group deleted while this waited is gone for an admin too,
+		// and Postgres has no foreign key to refuse the dangling owner_id. The
+		// account is re-read for every principal (see rescopeTx).
+		if tx, err = ctx.rescopeTx(base); err != nil {
+			return err
+		}
+		if ownerChanged && ownerId != nil {
+			if err := checkOwnerGroupExists(tx, *ownerId); err != nil {
+				return err
 			}
 		}
 		if noteQuery.ID == 0 {
@@ -144,16 +197,32 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			note.Name = noteQuery.Name
 			note.Description = noteQuery.Description
 			note.Meta = []byte(noteQuery.Meta)
-			note.OwnerId = ownerId
 			note.StartDate = parseHTMLTime(noteQuery.StartDate)
 			note.EndDate = parseHTMLTime(noteQuery.EndDate)
 			note.NoteTypeId = noteTypeId
 
-			if err := tx.Save(&note).Error; err != nil {
+			save := tx
+			if ownerChanged {
+				note.OwnerId = ownerId
+			} else {
+				save = tx.Omit("OwnerId")
+			}
+			if err := saveExisting(save, &note); err != nil {
 				if isForeignKeyError(err) {
 					return errors.New("referenced note type or owner does not exist")
 				}
 				return err
+			}
+			if !ownerChanged {
+				// The owner was read before the save, which may have waited on
+				// the row behind a group delete that re-owned the note. The
+				// save now holds the row, so read the owner it kept: the note
+				// returned and the after-update hook report that one.
+				var kept struct{ OwnerId *uint }
+				if err := tx.Raw("SELECT owner_id FROM notes WHERE id = ?", note.ID).Scan(&kept).Error; err != nil {
+					return err
+				}
+				note.OwnerId = kept.OwnerId
 			}
 
 			// The lists below come from the caller's scoped view, so groups and
@@ -259,6 +328,24 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 
 	ctx.InvalidateSearchCacheByType(EntityTypeNote)
 	return &note, nil
+}
+
+// checkOwnerGroupExists answers "owner group not found" when no group has id,
+// and returns any other failure of the lookup as itself. An id above
+// math.MaxInt64 fits a uint but no BIGINT column, so no group can have it; it
+// is not queried, because Postgres would fail to encode it.
+func checkOwnerGroupExists(db *gorm.DB, id uint) error {
+	if uint64(id) > math.MaxInt64 {
+		return errors.New("owner group not found")
+	}
+	var ownerCheck models.Group
+	if err := db.Select("id").First(&ownerCheck, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("owner group not found")
+		}
+		return err
+	}
+	return nil
 }
 
 func (ctx *MahresourcesContext) GetNote(id uint) (*models.Note, error) {
@@ -669,10 +756,16 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 			before = models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType)
 		}
 		applyNoteTypeEditor(&noteType, query)
-		if err := tx.Save(&noteType).Error; err != nil {
+		var err error
+		if isNew {
+			err = tx.Create(&noteType).Error
+		} else {
+			err = saveExisting(tx, &noteType)
+		}
+		if err != nil {
 			return err
 		}
-		_, err := ctx.recordTemplateRevision(tx, kind, models.TemplateCarrierNoteType, noteType.ID,
+		_, err = ctx.recordTemplateRevision(tx, kind, models.TemplateCarrierNoteType, noteType.ID,
 			before, models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType), query.RevisionApplied)
 		return err
 	})

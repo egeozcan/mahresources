@@ -137,7 +137,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 			ContentType: "image/jpeg",
 			ResourceId:  &resource.ID,
 		}
-		if err := ctx.db.WithContext(httpContext).Save(preview).Error; err != nil {
+		if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
 			return nil, fmt.Errorf("error saving custom thumbnail variant: %w", err)
 		}
 		return preview, nil
@@ -257,7 +257,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 		ResourceId:  &resource.ID,
 	}
 
-	if err := ctx.db.WithContext(httpContext).Save(preview).Error; err != nil {
+	if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
 		return nil, fmt.Errorf("error saving new thumbnail to database: %w", err)
 	}
 
@@ -348,7 +348,7 @@ func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 		}
 
 		// Save the null thumbnail to the database
-		if saveErr := ctx.db.WithContext(httpContext).Save(&nullThumbnail).Error; saveErr != nil {
+		if saveErr := ctx.db.WithContext(httpContext).Create(&nullThumbnail).Error; saveErr != nil {
 			return nullThumbnail, fileBytes, fmt.Errorf("failed to save null thumbnail to database: %w", saveErr)
 		}
 	} else if err != nil {
@@ -842,7 +842,7 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				ResourceId:  &resource.ID,
 			}
 
-			if err := ctx.db.WithContext(httpContext).Save(nullPreview).Error; err != nil {
+			if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
 				log.Printf("Warning: failed to save null thumbnail for resource %d: %v", resource.ID, err)
 				// Continue anyway - we can still resize for this request
 			}
@@ -1346,10 +1346,7 @@ func (ctx *MahresourcesContext) RecalculateResourceDimensions(query *query_model
 
 	bounds := img.Bounds()
 
-	resource.Width = uint(bounds.Max.X)
-	resource.Height = uint(bounds.Max.Y)
-
-	return ctx.db.Save(&resource).Error
+	return ctx.writeResourceDimensions(resource.ID, uint(bounds.Max.X), uint(bounds.Max.Y))
 }
 
 func (ctx *MahresourcesContext) SetResourceDimensions(resourceId uint, width, height uint) error {
@@ -1359,10 +1356,25 @@ func (ctx *MahresourcesContext) SetResourceDimensions(resourceId uint, width, he
 		return err
 	}
 
-	resource.Width = width
-	resource.Height = height
+	return ctx.writeResourceDimensions(resource.ID, width, height)
+}
 
-	return ctx.db.Save(&resource).Error
+// writeResourceDimensions writes width and height and no other column. The
+// dimension writers read the whole resource first; saving that copy back
+// would undo anything committed in between, a group delete's re-own included,
+// leaving owner_id on a group that no longer exists. A resource deleted, or
+// moved out of the caller's subtree, after that read matches no row here; that
+// answers not found, as the read would have, not a success that stored nothing.
+func (ctx *MahresourcesContext) writeResourceDimensions(id, width, height uint) error {
+	result := ctx.db.Model(&models.Resource{}).Where("id = ?", id).
+		Updates(map[string]any{"width": width, "height": height})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, resourceId uint, degrees int) error {

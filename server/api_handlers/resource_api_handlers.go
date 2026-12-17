@@ -536,8 +536,20 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 		// updates don't clear them. For JSON, use sentFields to distinguish
 		// absent vs explicitly empty. For form-encoded, use formHasField.
 		if editor.ID != 0 {
+			// A request that does not name a category keeps the one the
+			// resource has when the edit locks it; the copy below only feeds
+			// the before-hook.
+			if editor.ResourceCategoryId == 0 && !formHasField(request, "ResourceCategoryId") {
+				editor.KeepResourceCategory = true
+			}
+			// Without this read the fields the request omits would be written
+			// empty, so a failed read refuses the edit.
 			existing, getErr := effectiveCtx.GetResource(editor.ID)
-			if getErr == nil {
+			if getErr != nil {
+				http_utils.HandleFormErrorWithStatus(writer, request, fmt.Sprintf("/resource/edit?id=%d", editor.ID), getErr, request.PostForm, errorStatusCode(getErr))
+				return
+			}
+			{
 				fieldWasSent := func(field string) bool {
 					if sentFields != nil {
 						return sentFields[field]
@@ -598,15 +610,11 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 		res, err := effectiveCtx.EditResource(&editor)
 
 		if err != nil {
-			if http_utils.RequestAcceptsHTML(request) {
-				redirectTarget := "/resource/new"
-				if editor.ID != 0 {
-					redirectTarget = fmt.Sprintf("/resource/edit?id=%d", editor.ID)
-				}
-				http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
-			} else {
-				http_utils.HandleError(err, writer, request, errorStatusCode(err))
+			redirectTarget := "/resource/new"
+			if editor.ID != 0 {
+				redirectTarget = fmt.Sprintf("/resource/edit?id=%d", editor.ID)
 			}
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, errorStatusCode(err))
 			return
 		}
 

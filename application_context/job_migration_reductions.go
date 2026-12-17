@@ -106,6 +106,7 @@ func (ctx *MahresourcesContext) copyReduction(row models.ResourceReduction, now 
 	return ctx.db.Transaction(func(tx *gorm.DB) error {
 		var mapping models.JobSourceMapping
 		err := tx.Where("source_kind = ? AND source_id = ?", jobMigrationReduction, id).First(&mapping).Error
+		isNew := errors.Is(err, gorm.ErrRecordNotFound)
 		if err == nil {
 			if mapping.Status == models.JobSourceMappingPurged || mapping.Status == models.JobSourceMappingScrubbed {
 				return nil
@@ -126,7 +127,12 @@ func (ctx *MahresourcesContext) copyReduction(row models.ResourceReduction, now 
 		jobID, err := findPluginCommandJob(tx, ReductionComputeHandleNamespace, row.ComputeJobID, "")
 		if err == nil {
 			mapping.JobID, mapping.Origin = jobID, models.JobSourceOriginDualPublished
-			return tx.Save(&mapping).Error
+			if isNew {
+				// A dual-published record of the same reduction can insert it
+				// first: these values win, as they did when Save fell back to this.
+				return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&mapping).Error
+			}
+			return saveExisting(tx, &mapping)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return errors.New("resource reduction canonical handle lookup failed")
@@ -211,7 +217,7 @@ func (ctx *MahresourcesContext) verifyReductionsBatch(cursor string, limit int, 
 			return false, mapping.SourceID, quarantineJobSource(ctx.db, &mapping, "Resource Reduction Job did not verify")
 		}
 		mapping.Status, mapping.VerifiedAt, mapping.UpdatedAt = models.JobSourceMappingVerified, &now, now
-		if err := ctx.db.Save(&mapping).Error; err != nil {
+		if err := saveExisting(ctx.db, &mapping); err != nil {
 			return false, mapping.SourceID, errors.New("resource reduction verification marker could not be stored")
 		}
 	}
@@ -249,7 +255,7 @@ func (ctx *MahresourcesContext) scrubReductionMappingsBatch(cursor string, limit
 			mapping.Status = models.JobSourceMappingScrubbed
 		}
 		mapping.ScrubbedAt, mapping.PostScrubHash, mapping.UpdatedAt = &at, postHash, now
-		if err := ctx.db.Save(&mapping).Error; err != nil {
+		if err := saveExisting(ctx.db, &mapping); err != nil {
 			return false, mapping.SourceID, errors.New("resource reduction retirement marker could not be stored")
 		}
 	}

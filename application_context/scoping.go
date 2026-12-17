@@ -313,9 +313,9 @@ func (ctx *MahresourcesContext) unscopedDB() *gorm.DB {
 //
 // The lookup runs on tx, never on the outer handle: inside a transaction a
 // second connection waits on the transaction's own SQLite writer lock. It fails
-// closed by returning the error. Once the account checks out, admins, unscoped
-// users, the system principal and a handle with no filter get tx back
-// unchanged.
+// closed by returning the error, marked scopeUnavailable. Once the account
+// checks out, admins, unscoped users, the system principal and a handle with
+// no filter get tx back unchanged.
 func (ctx *MahresourcesContext) rescopeTx(tx *gorm.DB) (*gorm.DB, error) {
 	if tx == nil || tx.Statement == nil {
 		return tx, nil
@@ -336,7 +336,9 @@ func (ctx *MahresourcesContext) rescopeTx(tx *gorm.DB) (*gorm.DB, error) {
 		lookup.db = tx
 		ids, err := lookup.collectSubtreeGroupIDs(scopeID)
 		if err != nil {
-			return nil, err
+			// Marked as request-time resolution marks it, so the HTTP layer
+			// answers the generic 500 and keeps the cause out of a redirect.
+			return nil, scopeUnavailable(err)
 		}
 		allowed = ids
 	default:

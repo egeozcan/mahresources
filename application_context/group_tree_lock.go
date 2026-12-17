@@ -14,8 +14,9 @@ import (
 // transaction lock shared by every mutation that can re-parent a group: the
 // ordinary group update, the mass edit's group owner op (set or clear), group
 // merge, group delete (which re-owns the deleted group's children), and group
-// import's GUID merge and replace (groupio.Deps.LockGroupTree).
-// internal/arch/group_tree_lock_test.go pins that list. A
+// import's GUID merge and replace (groupio.Deps.LockGroupTree). Note and
+// resource owner changes take it in shared mode (lockGroupTreeShared).
+// internal/arch/group_tree_lock_test.go pins both lists. A
 // cycle is not a property of one row but of the whole ancestor CHAIN between
 // the new owner and the target, and row locks cannot freeze a chain that a
 // concurrent re-parent is extending while the walk is still reading it. One
@@ -122,14 +123,18 @@ func withBoundedLockWait(tx *gorm.DB, wait time.Duration, take func() error) err
 }
 
 // groupTreeLockWait bounds how long an interactive group owner change (an
-// UpdateGroup that moves the group, the mass edit's group owner op) waits for
-// the tree lock. A group delete or merge holds that lock for its whole
-// transaction, which can run for minutes; the request answers
-// ErrGroupTreeBusy instead of hanging. A variable so tests can shorten it.
+// UpdateGroup that moves the group, the mass edit's owner op, a note or
+// resource save that changes the owner) waits for the tree lock; EditResource
+// waits this long per attempt of withResourceSeriesRetry. A group delete or
+// merge holds that lock for its whole transaction, which can run for minutes;
+// the request answers ErrGroupTreeBusy instead of hanging. A variable so tests
+// can shorten it.
 var groupTreeLockWait = 5 * time.Second
 
-// ErrGroupTreeBusy is returned when an interactive owner change gave up
-// waiting for the tree lock. Nothing was written, so the caller may retry.
+// ErrGroupTreeBusy is returned when an interactive owner change (of a group,
+// note or resource) gave up waiting for the tree lock. The write itself made no
+// change. A before-hook that already ran is not undone: hooks run outside the
+// write's transaction, as for any other refusal.
 var ErrGroupTreeBusy = errors.New("another group move, merge or delete is in progress; try again")
 
 // lockGroupTreeMutationBounded is lockGroupTreeMutation with the wait bounded
@@ -143,6 +148,36 @@ func (ctx *MahresourcesContext) lockGroupTreeMutationBounded(tx *gorm.DB) error 
 		return nil
 	}
 	err := withBoundedLockWait(tx, groupTreeLockWait, func() error { return ctx.lockGroupTreeMutation(tx) })
+	if isLockContentionError(err) {
+		return fmt.Errorf("%w (waited %v)", ErrGroupTreeBusy, groupTreeLockWait)
+	}
+	return err
+}
+
+// lockGroupTreeShared takes the tree lock in shared mode, for a write that
+// places a note or a resource in a group (an owner set or clear) without
+// changing the tree. Whether the placement is allowed depends on where the
+// group sits, so it must not interleave with a re-parent or a group delete or
+// merge, which hold the lock exclusively. Placements do not conflict with each
+// other, so they do not serialise against one another. The same ordering rule
+// applies: take it before any row lock. internal/arch/group_tree_lock_test.go
+// pins the writers.
+func (ctx *MahresourcesContext) lockGroupTreeShared(tx *gorm.DB) error {
+	if ctx.Config.DbType == constants.DbTypePosgres {
+		return tx.Exec("SELECT pg_advisory_xact_lock_shared(?)", groupTreeAdvisoryLockKey).Error
+	}
+	return nil
+}
+
+// lockGroupTreeSharedBounded is lockGroupTreeShared with the wait bounded by
+// groupTreeLockWait and reported as ErrGroupTreeBusy, for interactive note and
+// resource owner changes. Nested inside a plugin transaction, which took the
+// exclusive lock up front, the request returns at once.
+func (ctx *MahresourcesContext) lockGroupTreeSharedBounded(tx *gorm.DB) error {
+	if ctx.Config.DbType != constants.DbTypePosgres {
+		return nil
+	}
+	err := withBoundedLockWait(tx, groupTreeLockWait, func() error { return ctx.lockGroupTreeShared(tx) })
 	if isLockContentionError(err) {
 		return fmt.Errorf("%w (waited %v)", ErrGroupTreeBusy, groupTreeLockWait)
 	}

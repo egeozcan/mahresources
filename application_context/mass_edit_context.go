@@ -434,9 +434,20 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 		// locks could invert against a transaction holding it and waiting for
 		// those rows. The wait is bounded (ErrGroupTreeBusy): a group delete
 		// or merge holds the lock for its whole transaction.
-		if spec.entity == "group" && q.OwnerOp != "" {
-			if err := txCtx.lockGroupTreeMutationBounded(txCtx.db); err != nil {
-				return err
+		//
+		// A note or resource owner op changes no ancestry, but whether the
+		// placement is allowed depends on where the owner sits, so it takes the
+		// same lock in shared mode: a group move or delete in flight then
+		// commits before the re-derived allow-list below is read.
+		if q.OwnerOp != "" {
+			var lockErr error
+			if spec.entity == "group" {
+				lockErr = txCtx.lockGroupTreeMutationBounded(txCtx.db)
+			} else {
+				lockErr = txCtx.lockGroupTreeSharedBounded(txCtx.db)
+			}
+			if lockErr != nil {
+				return lockErr
 			}
 		}
 

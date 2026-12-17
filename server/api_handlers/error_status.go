@@ -8,6 +8,8 @@ import (
 	"mahresources/application_context"
 	"mahresources/models/database_scopes"
 	"mahresources/plugin_system"
+
+	"gorm.io/gorm"
 )
 
 // isMRQLFilterError reports whether err originates from a bad list-page MRQL
@@ -275,4 +277,36 @@ func joinErrors(errs []error) error {
 	}
 
 	return errors.New(strings.Join(messages, "; "))
+}
+
+// ownerFormErrorStatus is the status the group and note create/edit handlers
+// answer a write error with: 403 for an owner clear a group-limited account
+// may not make, 503 for an owner change that gave up waiting for the group
+// tree lock (nothing was written, so the client may retry), 400 otherwise.
+// HandleFormErrorWithStatus sends it to JSON clients only; an HTML form post
+// gets the usual redirect back to the form with the message.
+func ownerFormErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, application_context.ErrScopedOwnerClear):
+		return http.StatusForbidden
+	case errors.Is(err, application_context.ErrGroupTreeBusy):
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusBadRequest
+}
+
+// updateErrorStatus is the status an update handler answers a write error
+// with: 404 when the row was gone by the time the write reached it
+// (saveExisting returns gorm.ErrRecordNotFound for a row deleted after it was
+// read, rather than inserting it again), and the handler's own status, given
+// as fallback, for anything else. An account changed since the request was
+// bound is 403, matched first: ErrAccountChanged wraps gorm.ErrRecordNotFound.
+func updateErrorStatus(err error, fallback int) int {
+	switch {
+	case errors.Is(err, application_context.ErrAccountChanged):
+		return http.StatusForbidden
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return http.StatusNotFound
+	}
+	return fallback
 }

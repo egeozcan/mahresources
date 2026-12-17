@@ -66,7 +66,13 @@ func (ctx *MahresourcesContext) CreateOrUpdateTemplatePartial(query *query_model
 	partial.Description = query.Description
 	partial.Content = query.Content
 
-	if err := ctx.db.Save(&partial).Error; err != nil {
+	var err error
+	if isNew {
+		err = ctx.db.Create(&partial).Error
+	} else {
+		err = saveExisting(ctx.db, &partial)
+	}
+	if err != nil {
 		// Finding 157, found live while checking the form round trip: a duplicate
 		// name surfaced as the raw `UNIQUE constraint failed:
 		// template_partials.name` in the form's error banner. Every other entity

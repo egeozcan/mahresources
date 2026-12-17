@@ -539,9 +539,11 @@ type MahresourcesContext struct {
 	// authorization input.
 	revisionSource string
 
-	// deferredHooks is set only on a context inside a plugin transaction
-	// (RunInTransaction). While it is set, RunAfterPluginHooks queues rather
-	// than dispatches: an after-hook announces a write, and inside an open
+	// deferredHooks is set on a context inside a plugin transaction
+	// (RunInTransaction) and inside a note app's creation (CreateNoteApp),
+	// which defers notifications only: its hooks are not bound to its
+	// transaction, as a plugin transaction's are. While it is set,
+	// RunAfterPluginHooks queues rather than dispatches: an after-hook announces a write, and inside an open
 	// transaction the write has not happened yet and may never. A pointer, so
 	// every clone this context makes — including the one BindInvocation builds
 	// for another plugin's hook — appends to the same queue.

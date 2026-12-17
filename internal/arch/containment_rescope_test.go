@@ -35,7 +35,8 @@ func TestContainmentWritersRederiveTheirScope(t *testing.T) {
 		"MergeGroups":           true,
 		"massEdit":              true,
 		"EditResource":          true,
-		"CreateOrUpdateNote":    true,
+		"writeNote":             true, // CreateOrUpdateNote's transaction
+		"CreateNoteApp":         true,
 		"MergeResourcesLocking": true,
 		"DeleteGroup":           true,
 		"BulkDeleteGroups":      true,

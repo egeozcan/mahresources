@@ -171,7 +171,7 @@ func (ctx *MahresourcesContext) UpdateResourceCategory(query *query_models.Resou
 		}
 		before := models.NewTemplateSnapshot(models.TemplateCarrierResourceCategory, &resourceCategory)
 		applyResourceCategoryEditor(&resourceCategory, query)
-		if err := tx.Save(&resourceCategory).Error; err != nil {
+		if err := saveExisting(tx, &resourceCategory); err != nil {
 			return friendlyUniqueError("resource category", err)
 		}
 		_, err := ctx.recordTemplateRevision(tx, models.RevisionKindUpdate, models.TemplateCarrierResourceCategory, resourceCategory.ID,

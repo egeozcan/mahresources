@@ -183,12 +183,16 @@ The other association writers (`EditResource`, `CreateOrUpdateNote`,
 (#124). They validate the ids with the plain `ValidateAssociationIDs` and write
 only the join rows through `appendLinks`, which is `Association.Append` with the
 target omitted (`Omit("<Assoc>.*")`); `UpdateGroup`'s tag `Replace` omits its
-targets the same way, and `EditResource`'s final `Save` omits `Groups`, `Notes`
-and `Tags`, and `DuplicateGroup`'s `Save` omits its tags, notes, resources and
-related groups. A delete that commits between the check and the write can then at
-most leave a join row whose far row is gone (the app's migrations create no
-join-table foreign keys, on Postgres or SQLite); a preload fetches the far rows
-by id and so skips it. The deleted row stays deleted
+targets the same way, `EditResource`'s final save (`saveExisting`) omits every
+association it preloads (it writes `Groups`, `Notes` and `Tags` through
+`appendLinks`; saving the others put back previews and versions deleted since
+the preload and wrote the preloaded category's id over the edit's), and
+`DuplicateGroup`'s `Create` omits its tags, notes, resources and related groups. A delete that commits between the check and the write can then at
+most leave a join row whose far row is gone, wherever the join table has no
+foreign key (Postgres migrates without them; a SQLite join table created by
+GORM has `ON DELETE CASCADE` keys); a preload fetches the far rows by id and so
+skips it, and the periodic sweep (`DeleteDanglingJoinRows`,
+`-join-row-sweep-interval`) deletes it later. The deleted row stays deleted
 (`TestAssociationWritersDoNotResurrectADeletedTarget_Postgres`). On a database
 whose join tables do carry foreign keys the join insert fails instead, and
 `appendLinks` reports it as `ErrLinkTargetGone` (409;
@@ -216,5 +220,5 @@ that measured 0 in 4,400 uploads.
 Phase 3 is still retried a bounded number of times on `isLockContentionError`,
 for a `busy_timeout` that expires under a long write elsewhere; that is safe
 because a failed attempt rolled back and the file is already on disk, and
-`res.ID` is reset each attempt or a re-run `Save` would be an UPDATE of a row the
-rollback removed.
+each attempt builds a fresh resource, so the id a rolled-back insert assigned is
+not sent again with the next `Create`.

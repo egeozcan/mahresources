@@ -205,7 +205,7 @@ func (ctx *MahresourcesContext) UpdateQuery(queryQuery *query_models.QueryEditor
 		return nil, errors.New("query text must be non-empty")
 	}
 
-	if err := ctx.db.Save(&query).Error; err != nil {
+	if err := saveExisting(ctx.db, &query); err != nil {
 		return nil, friendlyUniqueError("query", err)
 	}
 

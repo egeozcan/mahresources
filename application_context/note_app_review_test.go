@@ -2,8 +2,10 @@ package application_context
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -157,4 +159,99 @@ func runNoteAppDemoteIsConditionalOnTheVersionItJudged(t *testing.T, newCtx naNe
 
 func TestNoteAppPrivate_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
 	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppWALContext)
+}
+
+// afterCreateCountPlugin reports how many times after_note_create and
+// after_group_create fired, as "notes/groups". Each of the four hooks a note
+// app's creation fires also writes a tag through mah.db, named after the hook
+// and the time it ran ("after_note_create 1"), so a test can see every hook's
+// write land.
+const afterCreateCountPlugin = `plugin = { name = "aftercount", version = "1.0", description = "counts after_note_create and after_group_create" }
+local notes, groups = 0, 0
+local runs = {}
+local function write(hook)
+    runs[hook] = (runs[hook] or 0) + 1
+    pcall(function() mah.db.create_tag({ name = hook .. " " .. runs[hook] }) end)
+end
+function init()
+    mah.on("before_note_create", function(data) write("before_note_create"); return data end)
+    mah.on("before_group_create", function(data) write("before_group_create"); return data end)
+    mah.on("after_note_create", function(data) notes = notes + 1; write("after_note_create"); return data end)
+    mah.on("after_group_create", function(data) groups = groups + 1; write("after_group_create"); return data end)
+    mah.inject("page_top", function(ctx) return notes .. "/" .. groups end)
+end
+`
+
+// hookTagsWritten counts the tags afterCreateCountPlugin's hook wrote.
+func hookTagsWritten(t *testing.T, ctx *MahresourcesContext, hook string) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, ctx.db.Model(&models.Tag{}).Where("name LIKE ?", hook+" %").Count(&n).Error)
+	return n
+}
+
+// A failure inside the creation's transaction, after the note and its
+// dedicated group were inserted (here the grant's INSERT fails), rolls both
+// back, and their after_note_create and after_group_create, which wait for the
+// commit, never fire: no plugin hears of a note or group that never existed.
+// The same creation once it can commit fires each once.
+func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit(t *testing.T) {
+	runNoteAppCreateHoldsAfterHooksUntilTheCommit(t, newTwoPluginContext)
+}
+
+// R8-5: the same on the server's own SQLite driver, where a transaction holds
+// the writer lock from its BEGIN, so a hook run inside it could not write.
+func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit_ProductionSQLite(t *testing.T) {
+	runNoteAppCreateHoldsAfterHooksUntilTheCommit(t, newProductionSQLitePluginContext)
+}
+
+func runNoteAppCreateHoldsAfterHooksUntilTheCommit(t *testing.T, newCtx func(t *testing.T, sources map[string]string) *MahresourcesContext) {
+	ctx := newCtx(t, map[string]string{"aftercount": afterCreateCountPlugin})
+	migrateNoteAppTables(t, ctx.db)
+	owner := naGroup(t, ctx, "owner", nil)
+
+	// Every INSERT into notes and groups is counted; the first INSERT into
+	// note_app_grants fails.
+	var mu sync.Mutex
+	inserts := map[string]int{}
+	failGrant := true
+	require.NoError(t, ctx.db.Callback().Create().Before("gorm:create").Register("test:note_app_fail_grant_insert", func(db *gorm.DB) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch db.Statement.Table {
+		case "notes", "groups":
+			inserts[db.Statement.Table]++
+		case "note_app_grants":
+			if failGrant {
+				failGrant = false
+				db.AddError(errors.New("injected grant insert failure"))
+			}
+		}
+	}))
+	before := countNoteAppCreateRows(t, ctx)
+
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+	in := CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants}
+	res, refusal := ctx.CreateNoteApp(in)
+	mu.Lock()
+	require.False(t, failGrant, "the grant INSERT was never attempted")
+	require.Equal(t, map[string]int{"notes": 1, "groups": 1}, inserts, "the note and the dedicated group were not inserted before the failure")
+	mu.Unlock()
+	require.Nil(t, res, "the creation reported success though its grant INSERT failed")
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusInternalServerError, refusal.Status, "refusal: %v", refusal)
+	require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or group survived the rollback")
+	require.Equal(t, "0/0", runSlot(ctx, "page_top"), "an after-hook fired for a note or group that was rolled back")
+
+	res, refusal = ctx.CreateNoteApp(in)
+	require.Nil(t, refusal)
+	require.NotNil(t, res)
+	require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+		countNoteAppCreateRows(t, ctx))
+	require.Equal(t, "1/1", runSlot(ctx, "page_top"), "after_note_create and after_group_create fire once the creation commits")
+	// The before-hooks ran for both attempts, before either transaction; the
+	// after-hooks only for the one that committed. Each wrote through mah.db.
+	for hook, want := range map[string]int64{"before_note_create": 2, "before_group_create": 2, "after_note_create": 1, "after_group_create": 1} {
+		require.Equal(t, want, hookTagsWritten(t, ctx, hook), "the writes %s made through mah.db", hook)
+	}
 }

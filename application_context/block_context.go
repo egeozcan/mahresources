@@ -289,7 +289,9 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 	// Use transaction to ensure atomicity of content update and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		// Write the content column only: a whole-row Save would put back the
-		// position read above over a reorder that committed since.
+		// position read above over a reorder that committed since. A block
+		// deleted since it was read matches no row and is not re-created: the
+		// read-back below returns gorm.ErrRecordNotFound.
 		if err := tx.Model(&block).Select("Content", "UpdatedAt").Updates(&block).Error; err != nil {
 			return err
 		}
@@ -348,7 +350,9 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	}
 
 	block.State = types.JSON(state)
-	// The state column only, so a concurrent reorder keeps its position.
+	// The state column only, so a concurrent reorder keeps its position. A
+	// block deleted since it was read is not re-created: the read-back returns
+	// gorm.ErrRecordNotFound.
 	if err := ctx.db.Model(&block).Select("State", "UpdatedAt").Updates(&block).Error; err != nil {
 		return nil, err
 	}
