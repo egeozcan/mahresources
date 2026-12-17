@@ -442,3 +442,67 @@ func TestReductionReviewFilterCannotProbeWithheldClusters(t *testing.T) {
 	assert.NotContains(t, string(body), `"tier":"near"`,
 		"its tier is redacted from every serialisation")
 }
+
+// A clustering run is scoped to the Reduction's owner, not to whoever presses
+// Recompute. An administrator's handle is unscoped, so a run that took the
+// administrator's scope found a duplicate outside a confined owner's subtree and
+// stored a Cluster the owner's review could only show as a "Cluster unavailable"
+// stub and count: one bit, that this content exists somewhere they may not look.
+func TestAnAdministratorsRecomputeOfAConfinedOwnersReductionAddsNothingTheOwnerCannotSee(t *testing.T) {
+	assertAdminRecomputeStaysInTheOwnersSubtree(t, SetupTestEnv(t))
+}
+
+func assertAdminRecomputeStaysInTheOwnersSubtree(t *testing.T, tc *TestContext) {
+	t.Helper()
+	owner, restricted := asAdmin()
+
+	mine, err := tc.AppCtx.CreateGroup(&query_models.GroupCreator{Name: "Mine"})
+	require.NoError(t, err)
+	theirs, err := tc.AppCtx.CreateGroup(&query_models.GroupCreator{Name: "Theirs"})
+	require.NoError(t, err)
+
+	// O is older and in the group the owner cannot see; X is theirs. Same hash, so
+	// an unscoped run clusters them and O wins on age.
+	older := addWithHash(t, tc, "older.txt", "older body", "shared-hash")
+	x := addWithHash(t, tc, "x.txt", "x body", "shared-hash")
+	require.NoError(t, tc.DB.Model(&models.Resource{}).Where("id = ?", older.ID).Update("owner_id", theirs.ID).Error)
+	require.NoError(t, tc.DB.Model(&models.Resource{}).Where("id = ?", x.ID).Update("owner_id", mine.ID).Error)
+
+	scoped := scopedTo(t, tc, mine.ID)
+	// Reductions are read under the creator's own owner predicate.
+	creator := scoped.Principal().UserID
+	ownerFilter := &creator
+
+	red, err := scoped.CreateOrExtendResourceReduction(&query_models.ResourceReductionCreator{
+		Name:        "Confined owner",
+		ResourceIds: []uint{x.ID},
+	}, ownerFilter, true)
+	require.NoError(t, err)
+
+	fresh, err := scoped.GetResourceReduction(red.ID, ownerFilter, true)
+	require.NoError(t, err)
+	_, err = scoped.RequestReductionCompute(red.ID, fresh.Version, ownerFilter, true, ownerFilter)
+	require.NoError(t, err)
+	plan := awaitReduction(t, tc, red.ID)
+	require.Empty(t, plan.Clusters, "the owner's own compute finds nothing: O is outside their subtree")
+
+	// The administrator presses Recompute on the unscoped handle.
+	adminFresh, err := tc.AppCtx.GetResourceReduction(red.ID, owner, restricted)
+	require.NoError(t, err)
+	_, err = tc.AppCtx.RequestReductionCompute(red.ID, adminFresh.Version, owner, restricted, nil)
+	require.NoError(t, err)
+	plan = awaitReduction(t, tc, red.ID)
+
+	for _, cluster := range plan.Clusters {
+		assert.NotContains(t, memberIDs(cluster), older.ID,
+			"the stored plan holds a Resource outside the owner's subtree")
+	}
+	assert.Empty(t, plan.Clusters, "the administrator's compute produces the plan the owner would get")
+
+	review, err := scoped.GetReductionReview(red.ID, ownerFilter, true, 1, nil)
+	require.NoError(t, err)
+	assert.Zero(t, review.ClusterCount, "the owner's count must not reveal a duplicate outside their subtree")
+	for _, view := range review.Clusters {
+		assert.Zero(t, view.Withheld, "and no \"Cluster unavailable\" stub")
+	}
+}

@@ -2,6 +2,8 @@ package api_handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models/query_models"
@@ -9,6 +11,9 @@ import (
 	"net/http"
 	"strings"
 )
+
+// errGlobalSearchFailed is what a caller sees when a search query fails.
+var errGlobalSearchFailed = errors.New("search failed")
 
 func GetGlobalSearchHandler(ctx contracts.GlobalSearcher) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
@@ -24,7 +29,11 @@ func GetGlobalSearchHandler(ctx contracts.GlobalSearcher) func(writer http.Respo
 
 		results, err := ctx.GlobalSearch(searchQuery)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+			// A failed type query now surfaces instead of reading as "no
+			// results", and its text names tables and indexes: log it and
+			// answer the caller generically.
+			log.Printf("global search failed: %v", err)
+			http_utils.HandleError(errGlobalSearchFailed, writer, request, http.StatusInternalServerError)
 			return
 		}
 

@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"mahresources/auth"
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
@@ -239,8 +240,14 @@ func (ctx *MahresourcesContext) storeReviewInSnapshot(id uint, ownerUserID *uint
 	}
 	entered, enteredCapped := 0, false
 	if reduction.ComputedAt != nil {
-		if entered, enteredCapped, err = store.enteredSince(reduction, *reduction.ComputedAt); err != nil {
+		arrivals, err := ctx.arrivalStore(reduction, store)
+		if err != nil {
 			return nil, nil, err
+		}
+		if arrivals != nil {
+			if entered, enteredCapped, err = arrivals.enteredSince(reduction, *reduction.ComputedAt); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	// Coverage answers a question about the whole Extent, so only a principal who
@@ -580,4 +587,33 @@ func withDistinctTiers(q *query_models.ResourceReductionReviewQuery) *query_mode
 	cp := *q
 	cp.Tier = tiers
 	return &cp
+}
+
+// arrivalStore is the store the "new since computed" notice counts through: the
+// visibility a Recompute would cluster with, which is the Reduction owner's
+// (boundToReductionOwner), not the reviewer's. Otherwise an administrator
+// reviewing a confined owner's Reduction is told to recompute for uploads the
+// owner's run will never include. reviewer is the reviewer's own store, used
+// when the reviewer is the owner or the Reduction has no owner (a Recompute of
+// an ownerless Reduction runs with the requester's access). It answers nil, and
+// no notice, when the owner's account is gone or disabled, since a Recompute
+// would then fail.
+func (ctx *MahresourcesContext) arrivalStore(r *models.ResourceReduction, reviewer *reductionStore) (*reductionStore, error) {
+	owner := r.CreatedByUserId
+	if owner == nil || *owner == 0 || (ctx.principal != nil && ctx.principal.UserID == *owner) {
+		return reviewer, nil
+	}
+	var user models.User
+	if err := ctx.unscopedDB().Where("id = ?", *owner).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if user.Disabled {
+		return nil, nil
+	}
+	cp := *ctx
+	cp.principal = auth.FromUser(&user)
+	return cp.reductionStore(), nil
 }

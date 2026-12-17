@@ -4,9 +4,8 @@
 //
 // Migration status:
 //   - Tag, Category, Query, NoteType: Full CRUD (read + write) via factories
-//   - Note, Group: Read-only via factories; writes remain in dedicated context files
-//     due to complex association management and transaction handling
-//   - Resource: Not migrated; file upload handling is too specialized
+//   - Note, Group, Resource: not migrated; their reads and writes live in the
+//     dedicated context files (association management, transactions, uploads)
 //
 // The old methods (GetTags, CreateTag, etc.) are preserved for backward compatibility
 // with template context providers and other code that depends on them.
@@ -16,11 +15,12 @@ import (
 	"errors"
 	"strings"
 
-	"gorm.io/gorm"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
+
+	"gorm.io/gorm"
 )
 
 // TagCRUD returns generic CRUD components for tags.
@@ -28,10 +28,18 @@ func (ctx *MahresourcesContext) TagCRUD() (
 	*CRUDReader[models.Tag, *query_models.TagQuery],
 	*CRUDWriter[models.Tag, *query_models.TagCreator],
 ) {
+	// The visibility is read once, so a reader is only as scoped as the context
+	// it is built from: routes serving a principal build it per request from the
+	// request's scoped context.
+	vis := ctx.listVisibility()
 	reader := NewCRUDReader[models.Tag, *query_models.TagQuery](ctx.db, CRUDReaderConfig[*query_models.TagQuery]{
-		ScopeFn:       ScopeWithIgnoreSort(database_scopes.TagQuery),
-		ScopeFnNoSort: ScopeWithIgnoreSortForCount(database_scopes.TagQuery),
-		PreloadAssoc:  true,
+		ScopeFn: func(q *query_models.TagQuery) func(db *gorm.DB) *gorm.DB {
+			return database_scopes.TagQuery(q, false, vis)
+		},
+		ScopeFnNoSort: func(q *query_models.TagQuery) func(db *gorm.DB) *gorm.DB {
+			return database_scopes.TagQuery(q, true, vis)
+		},
+		PreloadAssoc: true,
 	})
 
 	writer := NewCRUDWriter[models.Tag, *query_models.TagCreator](
@@ -353,35 +361,4 @@ func buildSeries(creator *query_models.SeriesCreator) (models.Series, error) {
 		Slug: slug,
 		Meta: types.JSON(meta),
 	}, nil
-}
-
-// NoteCRUDReader returns a read-only CRUD reader for notes.
-// Note writes are complex (associations, transactions) and remain in note_context.go.
-func (ctx *MahresourcesContext) NoteCRUDReader() *CRUDReader[models.Note, *query_models.NoteQuery] {
-	return NewCRUDReader[models.Note, *query_models.NoteQuery](ctx.db, CRUDReaderConfig[*query_models.NoteQuery]{
-		ScopeFn: func(query *query_models.NoteQuery) func(db *gorm.DB) *gorm.DB {
-			return database_scopes.NoteQuery(query, false, ctx.db, ctx.listVisibility())
-		},
-		ScopeFnNoSort: func(query *query_models.NoteQuery) func(db *gorm.DB) *gorm.DB {
-			return database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())
-		},
-		PreloadAssoc:   true,
-		PreloadClauses: []string{"Tags", "NoteType"},
-	})
-}
-
-// GroupCRUDReader returns a read-only CRUD reader for groups.
-// Group writes are complex (hierarchical, associations) and remain in group_crud_context.go.
-func (ctx *MahresourcesContext) GroupCRUDReader() *CRUDReader[models.Group, *query_models.GroupQuery] {
-	// Note: GroupQuery scope requires originalDB parameter and ignoreSort which we handle specially
-	return NewCRUDReader[models.Group, *query_models.GroupQuery](ctx.db, CRUDReaderConfig[*query_models.GroupQuery]{
-		ScopeFn: func(query *query_models.GroupQuery) func(db *gorm.DB) *gorm.DB {
-			return database_scopes.GroupQuery(query, false, ctx.db, ctx.listVisibility())
-		},
-		ScopeFnNoSort: func(query *query_models.GroupQuery) func(db *gorm.DB) *gorm.DB {
-			return database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())
-		},
-		PreloadAssoc:   true,
-		PreloadClauses: []string{"Tags", "Category"},
-	})
 }

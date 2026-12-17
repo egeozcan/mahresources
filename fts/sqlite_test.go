@@ -1,6 +1,8 @@
 package fts
 
 import (
+	"database/sql"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -157,4 +159,130 @@ func setupTestDBResources(t *testing.T) *gorm.DB {
 	}
 	db.Exec("CREATE TABLE resources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, original_name TEXT)")
 	return db
+}
+
+// Every search the parser accepts must reach FTS5 as a valid MATCH expression.
+// A bareword grammar error (a dot, AND, a lone NOT) used to surface as a
+// database error once search stopped swallowing per-type failures.
+func TestSQLiteMatchExpressionIsAlwaysValid(t *testing.T) {
+	provider := NewSQLiteFTS()
+	db := setupTestDB(t)
+	if err := db.Exec(`CREATE VIRTUAL TABLE items_fts USING fts5(name, description, content='items', content_rowid='id')`).Error; err != nil {
+		t.Skipf("fts5 unavailable: %v", err)
+	}
+	names := []string{
+		"Roll.txt", "Rock and Roll", "Rock", "NOT here", "NEAR miss", "Quote \"x\" y",
+		"paren (a) b", "colon c1 d1", "wild star", "two-part name", "OR gate",
+	}
+	for _, n := range names {
+		if err := db.Exec("INSERT INTO items (name, description) VALUES (?, '')", n).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO items_fts(items_fts) VALUES('rebuild')`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		input string
+		want  string // a name that must be among the hits; "" means only "no error"
+	}{
+		{"Roll.txt", "Roll.txt"},
+		{"roll.txt*", "Roll.txt"},
+		{"=Roll.txt", "Roll.txt"},
+		{"Rock AND Roll", "Rock and Roll"},
+		{"Rock OR Roll", ""},
+		{"NOT here", "NOT here"},
+		{"NOT", "NOT here"},
+		{"AND", "Rock and Roll"},
+		{"NEAR miss", "NEAR miss"},
+		{"NEAR", "NEAR miss"},
+		{"OR gate", "OR gate"},
+		{`"Quote "x" y"`, "Quote \"x\" y"},
+		{`Quote "x" y`, "Quote \"x\" y"},
+		{"paren (a) b", "paren (a) b"},
+		{"(paren", "paren (a) b"},
+		{"star* wild", ""},
+		{"wild*", "wild star"},
+		{"colon: c1", "colon c1 d1"},
+		{"name:two", ""},
+		{"c1:d1", ""},
+		{"two-part", "two-part name"},
+		{"-two", "two-part name"},
+		{"two-", "two-part name"},
+		{"it's", ""},
+		{"..", ""},
+		{"_", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			parsed := ParseSearchQuery(tc.input)
+			var got []string
+			err := db.Table("items").
+				Scopes(provider.BuildSearchScope("items", parsed, false)).Pluck("items.name", &got).Error
+			if err != nil {
+				t.Fatalf("unrestricted scope: %v", err)
+			}
+			var gotRestricted []string
+			err = db.Table("items").
+				Scopes(provider.BuildSearchScope("items", parsed, true)).Pluck("items.name", &gotRestricted).Error
+			if err != nil {
+				t.Fatalf("restricted scope: %v", err)
+			}
+			expr, args := provider.GetRankExpr("items", nil, parsed)
+			if expr != "0" {
+				var rank []sql.NullFloat64
+				if err := db.Table("items").Select(expr+" AS rank", args...).Pluck("rank", &rank).Error; err != nil {
+					t.Fatalf("rank expression: %v", err)
+				}
+			}
+			if tc.want == "" {
+				return
+			}
+			for _, g := range [][]string{got, gotRestricted} {
+				found := false
+				for _, n := range g {
+					found = found || n == tc.want
+				}
+				if !found {
+					t.Errorf("hits %q do not include %q", g, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestFtsMatchExpr(t *testing.T) {
+	for _, tc := range []struct {
+		term   string
+		prefix bool
+		want   string
+	}{
+		{"Rock AND Roll", false, `"Rock" "AND" "Roll"`},
+		{"Roll.txt", true, `"Roll.txt"*`},
+		{`a"b`, false, `"a""b"`},
+		{"", false, ""},
+	} {
+		if got := ftsMatchExpr(tc.term, tc.prefix); got != tc.want {
+			t.Errorf("ftsMatchExpr(%q, %v) = %q, want %q", tc.term, tc.prefix, got, tc.want)
+		}
+	}
+}
+
+// A long fuzzy term must not build a predicate past SQLite's expression-depth
+// limit: one OR branch per rune per column used to fail the statement, and the
+// search now reports a failed statement instead of showing no results.
+func TestFuzzyFallbackLongTermStaysAValidStatement(t *testing.T) {
+	db := setupTestDB(t)
+	long := strings.Repeat("abcdefghij", 100)
+	db.Exec("INSERT INTO items (name, description) VALUES (?, '')", "x"+long+"y")
+	db.Exec("INSERT INTO items (name, description) VALUES ('other', '')")
+	ftsProvider := &SQLiteFTS{}
+	var names []string
+	if err := ftsProvider.fuzzyFallback(db.Table("items"), "items", long).Pluck("name", &names).Error; err != nil {
+		t.Fatalf("fuzzy search with a %d-rune term failed: %v", len(long), err)
+	}
+	if len(names) != 1 || names[0] != "x"+long+"y" {
+		t.Fatalf("fuzzy search with a long term = %v, want the row containing it", names)
+	}
 }

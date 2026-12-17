@@ -100,10 +100,7 @@ func (ctx *MahresourcesContext) massEditBindBudget(allowListBound bool, extraBin
 	}
 	budget := ctx.massEditParamLimit() - paramLimitMargin
 	if allowListBound {
-		sf := scopeFromContext(ctx.db.Statement.Context)
-		if sf != nil {
-			budget -= len(sf.allowed)
-		}
+		budget -= scopeAllowListBinds(ctx.db, scopeFromContext(ctx.db.Statement.Context))
 	}
 	budget -= extraBinds
 	if budget < 0 {
@@ -115,12 +112,17 @@ func (ctx *MahresourcesContext) massEditBindBudget(allowListBound bool, extraBin
 // narrowToBoundAllowList returns fresh with its re-derived allow-list cut down
 // to the ids the request-bound snapshot on bound also holds (#185).
 //
-// The parse-time bind budgets (massEditBindBudget) subtract the snapshot's
-// length, and the apply statements bind the transaction's list. A subtree that
-// grew between binding and the transaction would let a statement the budget
-// admitted exceed the engine's ceiling, so the confirmed submit died with a
-// driver error after its DryRun passed. The intersection is never longer than
-// the snapshot, and it is still judged against the current tree, so a row an
+// The parse-time bind budgets (massEditBindBudget) subtract what the
+// snapshot binds (scopeAllowListBinds), and the apply statements bind the
+// transaction's list. A subtree that grew between binding and the transaction
+// would let a statement the budget admitted exceed the engine's ceiling, so the
+// confirmed submit died with a driver error after its DryRun passed. The
+// apply statements also guard the ceiling themselves since #112: the scope
+// condition counts the statement's parameters (scopeSetExpr) and the link
+// purge binds a counted set (idSetConditionCounted), so a shorter list that
+// inlines where the snapshot bound one JSON parameter still fits. The
+// intersection is never longer than the snapshot, and it is still judged
+// against the current tree, so a row an
 // admin moved out stays refused; a group added to the subtree after the request
 // was bound is simply not in this edit's view, as it was not when the request
 // was parsed.

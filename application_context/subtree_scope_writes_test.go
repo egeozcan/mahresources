@@ -200,10 +200,15 @@ func runScopedOwnerClearIsRefused(t *testing.T, newF func(t *testing.T) *ownerCl
 		f.wantOwner(t, &models.Group{}, f.r, f.p)
 	})
 	t.Run("the scope root cannot be detached from its parent", func(t *testing.T) {
+		// The confined principal reads its scope root as owner-less (#158),
+		// so a save that sends no owner reaches UpdateGroup with 0 (the API's
+		// partial-update prefill finds none to copy): here 0 means unchanged.
+		// The root keeps its stored parent and the save goes through. An
+		// owner sent empty is refused by the handler, which can tell the two
+		// apart (TestScopedOwnerClearOverHTTP).
 		f := newF(t)
-		err := f.updateGroup(f.scoped(), f.r, 0, "R")
-		if !errors.Is(err, ErrScopedOwnerClear) {
-			t.Fatalf("err = %v, want ErrScopedOwnerClear", err)
+		if err := f.updateGroup(f.scoped(), f.r, 0, "R"); err != nil {
+			t.Fatalf("save of the scope root with the owner it is shown (none): %v", err)
 		}
 		f.wantOwner(t, &models.Group{}, f.r, f.p)
 	})

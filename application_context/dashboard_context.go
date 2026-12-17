@@ -32,7 +32,12 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	// must not see names/IDs of recently changed resources, notes, or groups
 	// outside its subtree. Tags are global labels and stay visible (consistent
 	// with search and meta-keys). Fail-closed: an unresolved scope returns empty.
-	scopeIDs, scoped, deny := ctx.subtreeScopeIDs()
+	// A subtree that could not be read is an error, not an empty feed; a
+	// principal with no scope group gets the empty feed.
+	scopeIDs, scoped, deny, err := ctx.subtreeScopeIDsChecked()
+	if err != nil {
+		return nil, err
+	}
 	if deny {
 		return []ActivityEntry{}, nil
 	}
@@ -54,10 +59,14 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	resWhere, resAnd := "", ""
 	noteWhere, noteAnd := "", ""
 	grpWhere, grpAnd := "", ""
+	var ownerArg, groupArg any
 	if scoped {
-		resWhere, resAnd = "WHERE owner_id IN ?", "AND owner_id IN ?"
-		noteWhere, noteAnd = "WHERE owner_id IN ?", "AND owner_id IN ?"
-		grpWhere, grpAnd = "WHERE id IN ?", "AND id IN ?"
+		var ownerCond, groupCond string
+		ownerCond, ownerArg = idSetConditionCounted(ctx.db, "owner_id", scopeIDs, 6, dashboardOtherBinds)
+		groupCond, groupArg = idSetConditionCounted(ctx.db, "id", scopeIDs, 6, dashboardOtherBinds)
+		resWhere, resAnd = "WHERE "+ownerCond, "AND "+ownerCond
+		noteWhere, noteAnd = "WHERE "+ownerCond, "AND "+ownerCond
+		grpWhere, grpAnd = "WHERE "+groupCond, "AND "+groupCond
 	}
 
 	query := fmt.Sprintf(`
@@ -83,12 +92,15 @@ func (ctx *MahresourcesContext) GetRecentActivity(limit int) ([]ActivityEntry, e
 	`, updatedFilter, resWhere, resAnd, noteWhere, noteAnd, grpWhere, grpAnd)
 
 	// Build params in placeholder order. The six owner/group sub-selects each take
-	// the scope-id slice (when scoped) before their LIMIT; the two tag sub-selects
-	// and the final LIMIT take only the limit.
-	params := make([]any, 0, 15)
+	// the scope argument (when scoped) before their LIMIT: the four resource and
+	// note sub-selects the owner one, the two group sub-selects the group one.
+	// The two tag sub-selects and the final LIMIT take only the limit.
+	params := make([]any, 0, 6+dashboardOtherBinds)
 	for i := 0; i < 6; i++ {
-		if scoped {
-			params = append(params, scopeIDs)
+		if scoped && i < 4 {
+			params = append(params, ownerArg)
+		} else if scoped {
+			params = append(params, groupArg)
 		}
 		params = append(params, limit)
 	}
@@ -166,3 +178,7 @@ func entityTypeTableIDColumn(entityType string) string {
 		return "g.id"
 	}
 }
+
+// dashboardOtherBinds is the activity statement's parameters besides the scope
+// set: eight sub-select limits and the final one.
+const dashboardOtherBinds = 9

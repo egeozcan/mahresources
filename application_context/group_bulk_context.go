@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,6 +133,10 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		// IN () matches nothing). subtreeIDs are group IDs; notes/resources are
 		// confined via their owner_id (the same column the read scope uses).
 		subtreeIDs, scopedMerge, _ := altCtx.subtreeScopeIDs()
+		// inSubtree confines col to subtreeIDs: inline (one parameter per id)
+		// while a statement using it twice stays within the inline budget, one
+		// JSON parameter past that, so a subtree of any size fits (#112).
+		inSubtree := func(col string) (string, any) { return idSetCondition(altCtx.db, col, subtreeIDs, 2) }
 
 		// Batch SQL transfers — tags (tags are global, never owner-scoped)
 		if err := altCtx.db.Exec("INSERT INTO group_tags (group_id, tag_id) SELECT ?, tag_id FROM group_tags WHERE group_id IN ? ON CONFLICT DO NOTHING", winnerId, loserIds).Error; err != nil {
@@ -144,10 +149,12 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		relGroupsOutArgs := []any{winnerId, loserIds, winnerId}
 		relGroupsInArgs := []any{winnerId, loserIds, winnerId}
 		if scopedMerge {
-			relGroupsOutFilter = " AND related_group_id IN ?"
-			relGroupsOutArgs = append(relGroupsOutArgs, subtreeIDs)
-			relGroupsInFilter = " AND group_id IN ?"
-			relGroupsInArgs = append(relGroupsInArgs, subtreeIDs)
+			cond, arg := inSubtree("related_group_id")
+			relGroupsOutFilter = " AND " + cond
+			relGroupsOutArgs = append(relGroupsOutArgs, arg)
+			cond, arg = inSubtree("group_id")
+			relGroupsInFilter = " AND " + cond
+			relGroupsInArgs = append(relGroupsInArgs, arg)
 		}
 		if err := altCtx.db.Exec("INSERT INTO group_related_groups (group_id, related_group_id) SELECT ?, related_group_id FROM group_related_groups WHERE group_id IN ? AND related_group_id != ?"+relGroupsOutFilter+" ON CONFLICT DO NOTHING", relGroupsOutArgs...).Error; err != nil {
 			return err
@@ -160,8 +167,9 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		relNotesFilter := ""
 		relNotesArgs := []any{winnerId, loserIds}
 		if scopedMerge {
-			relNotesFilter = " AND note_id IN (SELECT id FROM notes WHERE owner_id IN ?)"
-			relNotesArgs = append(relNotesArgs, subtreeIDs)
+			cond, arg := inSubtree("owner_id")
+			relNotesFilter = " AND note_id IN (SELECT id FROM notes WHERE " + cond + ")"
+			relNotesArgs = append(relNotesArgs, arg)
 		}
 		if err := altCtx.db.Exec("INSERT INTO groups_related_notes (group_id, note_id) SELECT ?, note_id FROM groups_related_notes WHERE group_id IN ?"+relNotesFilter+" ON CONFLICT DO NOTHING", relNotesArgs...).Error; err != nil {
 			return err
@@ -171,8 +179,9 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		relResFilter := ""
 		relResArgs := []any{winnerId, loserIds}
 		if scopedMerge {
-			relResFilter = " AND resource_id IN (SELECT id FROM resources WHERE owner_id IN ?)"
-			relResArgs = append(relResArgs, subtreeIDs)
+			cond, arg := inSubtree("owner_id")
+			relResFilter = " AND resource_id IN (SELECT id FROM resources WHERE " + cond + ")"
+			relResArgs = append(relResArgs, arg)
 		}
 		if err := altCtx.db.Exec("INSERT INTO groups_related_resources (group_id, resource_id) SELECT ?, resource_id FROM groups_related_resources WHERE group_id IN ?"+relResFilter+" ON CONFLICT DO NOTHING", relResArgs...).Error; err != nil {
 			return err
@@ -190,10 +199,12 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		outArgs := []any{winnerId, mergeActor, loserIds, winnerId}
 		inArgs := []any{winnerId, mergeActor, loserIds, winnerId}
 		if scopedMerge {
-			outFilter = " AND to_group_id IN ?"
-			outArgs = append(outArgs, subtreeIDs)
-			inFilter = " AND from_group_id IN ?"
-			inArgs = append(inArgs, subtreeIDs)
+			cond, arg := inSubtree("to_group_id")
+			outFilter = " AND " + cond
+			outArgs = append(outArgs, arg)
+			cond, arg = inSubtree("from_group_id")
+			inFilter = " AND " + cond
+			inArgs = append(inArgs, arg)
 		}
 		if err := altCtx.db.Exec("INSERT INTO group_relations (from_group_id, created_by_user_id, to_group_id, relation_type_id, name, description, created_at, updated_at) SELECT ?, ?, to_group_id, relation_type_id, name, description, created_at, updated_at FROM group_relations WHERE from_group_id IN ? AND to_group_id != ?"+outFilter+" ON CONFLICT DO NOTHING", outArgs...).Error; err != nil {
 			return err
@@ -404,8 +415,9 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 		selfEdgeFilter := ""
 		selfEdgeArgs := []any{}
 		if scopedMerge {
-			selfEdgeFilter = " AND from_group_id IN ?"
-			selfEdgeArgs = append(selfEdgeArgs, subtreeIDs)
+			cond, arg := inSubtree("from_group_id")
+			selfEdgeFilter = " AND " + cond
+			selfEdgeArgs = append(selfEdgeArgs, arg)
 		}
 		if err := altCtx.db.Exec(`DELETE FROM group_relations WHERE to_group_id = from_group_id`+selfEdgeFilter, selfEdgeArgs...).Error; err != nil {
 			return err
@@ -614,6 +626,21 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 
 	if err := ctx.db.Preload(clause.Associations).First(&original, id).Error; err != nil {
 		return nil, err
+	}
+
+	// A scoped read presents a hidden owner as null (scope_group_projection.go),
+	// and the copy is written back, so take the stored owner. A raw read skips
+	// the query callbacks.
+	if scopeFromContext(ctx.db.Statement.Context) != nil {
+		var stored sql.NullInt64
+		if err := ctx.db.Raw("SELECT owner_id FROM groups WHERE id = ?", id).Row().Scan(&stored); err != nil {
+			return nil, err
+		}
+		original.OwnerId = nil
+		if stored.Valid {
+			owner := uint(stored.Int64)
+			original.OwnerId = &owner
+		}
 	}
 
 	// Copy slices to avoid shared references with the original

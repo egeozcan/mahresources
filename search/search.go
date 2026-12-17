@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"fmt"
 	"mahresources/constants"
 	"mahresources/fts"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -91,6 +93,20 @@ func (ctx *Service) ftsAvailable() bool {
 }
 
 // GlobalSearch performs a unified search across all entity types
+// maxSearchTermRunes is the longest term global search uses; a longer one
+// (a pasted block of text) is cut at a rune boundary. The LIKE paths bind the
+// term as a pattern, escaped and wrapped, and SQLite refuses a LIKE pattern
+// over 50,000 bytes, so an uncut paste failed the whole search. 1000 runes is
+// at most 8002 pattern bytes.
+const maxSearchTermRunes = 1000
+
+func capSearchTerm(term string) string {
+	if utf8.RuneCountInString(term) <= maxSearchTermRunes {
+		return term
+	}
+	return strings.TrimSpace(string([]rune(term)[:maxSearchTermRunes]))
+}
+
 func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_models.GlobalSearchResponse, error) {
 	if query.Limit <= 0 {
 		query.Limit = 20
@@ -98,7 +114,7 @@ func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_mo
 		query.Limit = 50
 	}
 
-	searchTerm := strings.TrimSpace(query.Query)
+	searchTerm := capSearchTerm(strings.TrimSpace(query.Query))
 	if searchTerm == "" {
 		return &query_models.GlobalSearchResponse{
 			Query:   "",
@@ -158,21 +174,28 @@ func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_mo
 
 	typesToSearch := getTypesToSearch(query.Types)
 
+	type typeResults struct {
+		items []query_models.SearchResultItem
+		err   error
+	}
 	var wg sync.WaitGroup
-	resultsChan := make(chan []query_models.SearchResultItem, len(typesToSearch))
+	resultsChan := make(chan typeResults, len(typesToSearch))
 
 	for _, entityType := range typesToSearch {
 		wg.Add(1)
 		go func(et string) {
 			defer wg.Done()
-			var results []query_models.SearchResultItem
+			var r typeResults
 			if ctx.ftsAvailable() {
-				results = ctx.searchEntityTypeFTS(et, parsedQuery, searchLimit)
+				r.items, r.err = ctx.searchEntityTypeFTS(et, parsedQuery, searchLimit)
 			} else {
 				// Fallback to LIKE-based search if FTS is not available
-				results = ctx.searchEntityType(et, searchTerm, searchLimit)
+				r.items, r.err = ctx.searchEntityType(et, searchTerm, searchLimit)
 			}
-			resultsChan <- results
+			if r.err != nil {
+				r.err = fmt.Errorf("search %s: %w", et, r.err)
+			}
+			resultsChan <- r
 		}(entityType)
 	}
 
@@ -181,9 +204,19 @@ func (ctx *opCtx) GlobalSearch(query *query_models.GlobalSearchQuery) (*query_mo
 		close(resultsChan)
 	}()
 
+	// A type whose query failed is an error, not an empty answer: reporting
+	// zero results would read as "nothing matches" and would be cached as such.
 	allResults := make([]query_models.SearchResultItem, 0)
-	for results := range resultsChan {
-		allResults = append(allResults, results...)
+	var searchErr error
+	for r := range resultsChan {
+		if r.err != nil {
+			searchErr = errors.Join(searchErr, r.err)
+			continue
+		}
+		allResults = append(allResults, r.items...)
+	}
+	if searchErr != nil {
+		return nil, searchErr
 	}
 
 	sort.Slice(allResults, func(i, j int) bool {
@@ -268,7 +301,7 @@ var entitySearchInfo = map[string]searchEntityInfo{
 	EntityTypeMRQLQuery:        {entityType: EntityTypeMRQLQuery, urlFormat: "/mrql?saved=%d"},
 }
 
-func (ctx *opCtx) searchEntityType(entityType, searchTerm string, limit int) []query_models.SearchResultItem {
+func (ctx *opCtx) searchEntityType(entityType, searchTerm string, limit int) ([]query_models.SearchResultItem, error) {
 	switch entityType {
 	case EntityTypeGroup:
 		return searchEntitiesLike[models.Group](ctx, entityType, searchTerm, limit)
@@ -291,10 +324,10 @@ func (ctx *opCtx) searchEntityType(entityType, searchTerm string, limit int) []q
 	case EntityTypeMRQLQuery:
 		return searchEntitiesLike[models.SavedMRQLQuery](ctx, entityType, searchTerm, limit)
 	}
-	return nil
+	return nil, nil
 }
 
-func (ctx *opCtx) searchEntityTypeFTS(entityType string, query fts.ParsedQuery, limit int) []query_models.SearchResultItem {
+func (ctx *opCtx) searchEntityTypeFTS(entityType string, query fts.ParsedQuery, limit int) ([]query_models.SearchResultItem, error) {
 	switch entityType {
 	case EntityTypeResource:
 		return searchEntitiesFTS[models.Resource](ctx, entityType, query, limit)
@@ -325,7 +358,7 @@ func (ctx *opCtx) searchEntityTypeFTS(entityType string, query fts.ParsedQuery, 
 		}
 		return searchEntitiesLike[models.SavedMRQLQuery](ctx, entityType, term, limit)
 	}
-	return nil
+	return nil, nil
 }
 
 func calculateRelevanceScore(name, description, searchTerm string, extraFields ...string) int {
@@ -492,7 +525,7 @@ func escapeLikeWildcards(s string) string {
 }
 
 // searchEntitiesLike performs a LIKE-based search for any searchable entity type.
-func searchEntitiesLike[T searchable](ctx *opCtx, entityType, searchTerm string, limit int) []query_models.SearchResultItem {
+func searchEntitiesLike[T searchable](ctx *opCtx, entityType, searchTerm string, limit int) ([]query_models.SearchResultItem, error) {
 	info := entitySearchInfo[entityType]
 	likeOp := ctx.LikeOperator()
 	escaped := escapeLikeWildcards(searchTerm)
@@ -523,10 +556,12 @@ func searchEntitiesLike[T searchable](ctx *opCtx, entityType, searchTerm string,
 	}
 
 	var entities []T
-	selectSearchFields(ctx.db, entityType, true).
+	if err := selectSearchFields(ctx.db, entityType, true).
 		Where(strings.Join(whereParts, " OR "), args...).
 		Limit(limit).
-		Find(&entities)
+		Find(&entities).Error; err != nil {
+		return nil, err
+	}
 
 	results := make([]query_models.SearchResultItem, 0, len(entities))
 	for _, e := range entities {
@@ -542,14 +577,14 @@ func searchEntitiesLike[T searchable](ctx *opCtx, entityType, searchTerm string,
 			Extra:       entityExtra(e),
 		})
 	}
-	return results
+	return results, nil
 }
 
 // searchEntitiesFTS performs an FTS-based search for any searchable entity type.
-func searchEntitiesFTS[T searchable](ctx *opCtx, entityType string, query fts.ParsedQuery, limit int) []query_models.SearchResultItem {
+func searchEntitiesFTS[T searchable](ctx *opCtx, entityType string, query fts.ParsedQuery, limit int) ([]query_models.SearchResultItem, error) {
 	config := fts.GetEntityConfig(entityType)
 	if config == nil {
-		return nil
+		return nil, nil
 	}
 
 	// Load provider and enabled together. Reading ftsAvailable() at the fan-out
@@ -557,16 +592,18 @@ func searchEntitiesFTS[T searchable](ctx *opCtx, entityType string, query fts.Pa
 	// tolerate FTS having been torn down in between rather than assume non-nil.
 	state := ctx.ftsSnapshot()
 	if state.provider == nil {
-		return nil
+		return nil, nil
 	}
 
 	info := entitySearchInfo[entityType]
 
 	var entities []T
-	selectSearchFields(ctx.db.Model(new(T)), entityType, false).
+	if err := selectSearchFields(ctx.db.Model(new(T)), entityType, false).
 		Scopes(state.provider.BuildSearchScope(config.TableName, query, ctx.restricted())).
 		Limit(limit).
-		Find(&entities)
+		Find(&entities).Error; err != nil {
+		return nil, err
+	}
 
 	results := make([]query_models.SearchResultItem, 0, len(entities))
 	for i, e := range entities {
@@ -586,5 +623,5 @@ func searchEntitiesFTS[T searchable](ctx *opCtx, entityType string, query fts.Pa
 			Extra:       entityExtra(e),
 		})
 	}
-	return results
+	return results, nil
 }

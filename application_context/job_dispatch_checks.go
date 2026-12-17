@@ -8,7 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"mahresources/auth"
 	"mahresources/jobs"
+	"mahresources/models"
+
+	"gorm.io/gorm"
 )
 
 // A dispatch that re-checks the account its Job acts as can find that the check
@@ -159,6 +163,49 @@ func (ctx *MahresourcesContext) dispatchBinding(userID uint) (*MahresourcesConte
 		return nil, errDispatchAccountDeleted
 	}
 	bound, err := ctx.withPrincipalWithin(bounded, principal)
+	if err != nil {
+		return nil, err
+	}
+	if bound.db != nil && bound.db.Statement != nil && bound.db.Statement.Context != nil {
+		bound.db = bound.db.WithContext(context.WithoutCancel(bound.db.Statement.Context))
+	}
+	return bound, nil
+}
+
+// dispatchBindingAccount is dispatchBinding for a caller that must accept the
+// account before it is bound. It reads the user once under the same bound and
+// hands that row to accept (nil when the account no longer exists). The reads
+// end when parent does or the bound passes; the binding returned carries
+// neither. An error from accept is returned as is, and otherwise the principal
+// of that same row is bound, so the account accepted is the account bound.
+func (ctx *MahresourcesContext) dispatchBindingAccount(parent context.Context, userID uint, accept func(*models.User) error) (*MahresourcesContext, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	bounded, cancel := context.WithTimeout(parent, dispatchCheckReadBound)
+	defer cancel()
+	var db = ctx.db
+	if db != nil {
+		db = db.WithContext(bounded)
+	}
+	var user *models.User
+	if db != nil {
+		var row models.User
+		err := db.Where("id = ?", userID).First(&row).Error
+		switch {
+		case err == nil:
+			user = &row
+		case !errors.Is(err, gorm.ErrRecordNotFound):
+			return nil, err
+		}
+	}
+	if err := accept(user); err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, errDispatchAccountDeleted
+	}
+	bound, err := ctx.withPrincipalWithin(bounded, auth.FromUser(user))
 	if err != nil {
 		return nil, err
 	}

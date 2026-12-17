@@ -3,12 +3,17 @@ package application_context
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"mahresources/auth"
 	"mahresources/jobs"
 	"mahresources/models"
+
+	"gorm.io/gorm"
 )
 
 // This file drives the queue-backed Kind whose work is a domain operation rather than
@@ -360,5 +365,294 @@ func TestARedispatchedClusteringRunIsRefusedForAPrincipalItIsNotFor(t *testing.T
 	})
 	if blocked.State != jobs.StateBlocked {
 		t.Fatalf("a run acting as a principal the Reduction is not for ended %s", blocked.State)
+	}
+}
+
+// TestAnAdministratorsRetryOfAConfinedOwnersClusteringRunIsClusteredAsTheOwner is
+// the Retry half of the owner binding. A "Compute again" runs under the account that
+// pressed it, and an administrator's handle is unscoped; binding the run to the actor
+// stored a Cluster whose Winner sat outside the owner's subtree. The plan has to be
+// the one the owner would have got.
+func TestAnAdministratorsRetryOfAConfinedOwnersClusteringRunIsClusteredAsTheOwner(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, theirs := scopedReviewerForTest(t, ctx, "confined-owner")
+	admin := &models.User{Username: "retrying-admin", Role: models.RoleAdmin}
+	if err := ctx.db.Create(admin).Error; err != nil {
+		t.Fatalf("create the administrator: %v", err)
+	}
+
+	older := hashedResourceForTest(t, ctx, "older.txt", "shared-hash", theirs)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+
+	reduction := &models.ResourceReduction{
+		Name: "owned", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	input, err := json.Marshal(reductionComputeJobInput{ReductionID: reduction.ID, Version: reduction.Version})
+	if err != nil {
+		t.Fatalf("encode the input: %v", err)
+	}
+	retrier := admin.ID
+	accepted := acceptJobFor(t, ctx, jobs.Acceptance{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		State: jobs.StateQueued, Origin: "api", OwnerUserID: &retrier, ActorUserID: &retrier,
+		Replay: jobs.ReplayInput{Input: input},
+	})
+	execution, claimed, err := ctx.JobService().Claim(context.Background(), ctx.jobDeps(), jobs.ClaimRequest{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		JobID: accepted.ID, Claimant: "test-runtime",
+	})
+	if err != nil || !claimed {
+		t.Fatalf("claim the job: claimed=%v err=%v", claimed, err)
+	}
+
+	adapter := &reductionComputeAdapter{ctx: ctx, kind: JobKindReductionCompute}
+	if err := adapter.Dispatch(context.Background(), execution); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	finished := waitForSnapshot(t, ctx, accepted.ID, "the retried clustering run to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("the retried clustering run ended %s (%+v)", finished.State, finished.Failure)
+	}
+
+	plan, err := ctx.PlanForTest(reduction.ID)
+	if err != nil {
+		t.Fatalf("read the plan the run stored: %v", err)
+	}
+	for _, cluster := range plan.Clusters {
+		for _, member := range cluster.Members {
+			if member.ResourceID == older.ID {
+				t.Fatalf("the retried run stored resource %d, which is outside the owner's subtree: it ran as the retrying administrator", older.ID)
+			}
+		}
+	}
+	if len(plan.Clusters) != 0 {
+		t.Fatalf("the retried run stored %d clusters, want the none the owner would get", len(plan.Clusters))
+	}
+}
+
+// TestAClusteringRunWhoseOwnerIsDisabledFailsInsteadOfRunningWider covers the closed
+// edge of the owner binding: a Reduction whose owner can no longer act has no
+// principal to cluster as, so the run records an error rather than falling back to the
+// handle of whoever asked.
+func TestAClusteringRunWhoseOwnerIsDisabledFailsInsteadOfRunningWider(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, theirs := scopedReviewerForTest(t, ctx, "disabled-owner")
+	hashedResourceForTest(t, ctx, "older.txt", "shared-hash", theirs)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+	if err := ctx.db.Model(&models.User{}).Where("id = ?", reviewer.ID).Update("disabled", true).Error; err != nil {
+		t.Fatalf("disable the owner: %v", err)
+	}
+
+	reduction := &models.ResourceReduction{
+		Name: "orphaned", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	// An unscoped handle, as an administrator's request or a retry presents.
+	owner := reviewer.ID
+	if _, err := ctx.RequestReductionCompute(reduction.ID, reduction.Version, nil, false, &owner); err != nil {
+		t.Fatalf("request the compute: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var row models.ResourceReduction
+		if err := ctx.db.First(&row, reduction.ID).Error; err != nil {
+			t.Fatalf("read the Reduction: %v", err)
+		}
+		if row.Status != models.ReductionStatusComputing {
+			if row.Status != models.ReductionStatusFailed {
+				t.Fatalf("a run for a disabled owner ended %s, want failed", row.Status)
+			}
+			if !strings.Contains(row.ComputeError, "disabled") {
+				t.Fatalf("the recorded error %q does not say the owner is disabled", row.ComputeError)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never finished")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// dispatchOwnersComputeForTest claims and dispatches a clustering run whose owner is
+// also its actor, so the dispatch binds the owner's account before the compute starts.
+// The hook runs once the compute holds its claim, the window in which a queued run's
+// account can change after the binding was made.
+func dispatchOwnersComputeForTest(t *testing.T, ctx *MahresourcesContext, reduction *models.ResourceReduction, ownerID uint, afterClaim func()) string {
+	t.Helper()
+	input, err := json.Marshal(reductionComputeJobInput{ReductionID: reduction.ID, Version: reduction.Version})
+	if err != nil {
+		t.Fatalf("encode the input: %v", err)
+	}
+	actor := ownerID
+	accepted := acceptJobFor(t, ctx, jobs.Acceptance{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		State: jobs.StateQueued, Origin: "api", OwnerUserID: &actor, ActorUserID: &actor,
+		Replay: jobs.ReplayInput{Input: input},
+	})
+	execution, claimed, err := ctx.JobService().Claim(context.Background(), ctx.jobDeps(), jobs.ClaimRequest{
+		Kind: JobKindReductionCompute, KindVersion: jobReductionKindVersion,
+		JobID: accepted.ID, Claimant: "test-runtime",
+	})
+	if err != nil || !claimed {
+		t.Fatalf("claim the job: claimed=%v err=%v", claimed, err)
+	}
+	reductionComputeAfterClaimHook = afterClaim
+	t.Cleanup(func() { reductionComputeAfterClaimHook = nil })
+	adapter := &reductionComputeAdapter{ctx: ctx, kind: JobKindReductionCompute}
+	if err := adapter.Dispatch(context.Background(), execution); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	return accepted.ID
+}
+
+// TestAQueuedOwnersRunReadsTheOwnersAccountWhenItStartsNotWhenItWasBound covers a
+// run whose actor is its owner. The dispatch binds that account, and the generic
+// worker may wait for capacity after that, so the owner can be narrowed in between.
+// The compute must resolve the account again at its start rather than trust the
+// handle bound earlier.
+func TestAQueuedOwnersRunReadsTheOwnersAccountWhenItStartsNotWhenItWasBound(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, theirs := scopedReviewerForTest(t, ctx, "narrowed-owner")
+	older := hashedResourceForTest(t, ctx, "older.txt", "shared-hash", mine)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+	reduction := &models.ResourceReduction{
+		Name: "narrowed", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	jobID := dispatchOwnersComputeForTest(t, ctx, reduction, reviewer.ID, func() {
+		if err := ctx.db.Model(&models.User{}).Where("id = ?", reviewer.ID).Update("scope_group_id", theirs).Error; err != nil {
+			t.Errorf("narrow the owner: %v", err)
+		}
+	})
+	finished := waitForSnapshot(t, ctx, jobID, "the clustering run to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("the run ended %s (%+v)", finished.State, finished.Failure)
+	}
+	plan, err := ctx.PlanForTest(reduction.ID)
+	if err != nil {
+		t.Fatalf("read the plan the run stored: %v", err)
+	}
+	if plan.Coverage.ExtentSize != 0 || len(plan.Clusters) != 0 {
+		t.Fatalf("the run stored an Extent of %d and %d clusters (resources %d and %d) from the owner's old scope, want none under the narrowed scope",
+			plan.Coverage.ExtentSize, len(plan.Clusters), older.ID, mineX.ID)
+	}
+}
+
+// TestAQueuedOwnersRunFailsWhenTheOwnerIsDisabledBeforeItStarts is the same window
+// with the owner disabled instead of narrowed.
+func TestAQueuedOwnersRunFailsWhenTheOwnerIsDisabledBeforeItStarts(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+
+	reviewer, mine, _ := scopedReviewerForTest(t, ctx, "disabled-late-owner")
+	hashedResourceForTest(t, ctx, "older.txt", "shared-hash", mine)
+	mineX := hashedResourceForTest(t, ctx, "x.txt", "shared-hash", mine)
+	reduction := &models.ResourceReduction{
+		Name: "disabled-late", Status: models.ReductionStatusFailed, PlanSchema: 1,
+		CreatedByUserId: &reviewer.ID,
+	}
+	if err := ctx.db.Create(reduction).Error; err != nil {
+		t.Fatalf("create the Reduction: %v", err)
+	}
+	if err := ctx.db.Create(&models.ReductionExtentResource{ReductionID: reduction.ID, ResourceID: mineX.ID}).Error; err != nil {
+		t.Fatalf("select the Resource: %v", err)
+	}
+
+	jobID := dispatchOwnersComputeForTest(t, ctx, reduction, reviewer.ID, func() {
+		if err := ctx.db.Model(&models.User{}).Where("id = ?", reviewer.ID).Update("disabled", true).Error; err != nil {
+			t.Errorf("disable the owner: %v", err)
+		}
+	})
+	finished := waitForSnapshot(t, ctx, jobID, "the clustering run to finish", func(s jobs.Snapshot) bool {
+		return s.State.Terminal()
+	})
+	if finished.State != jobs.StateFailed {
+		t.Fatalf("the run ended %s, want failed", finished.State)
+	}
+	var row models.ResourceReduction
+	if err := ctx.db.First(&row, reduction.ID).Error; err != nil {
+		t.Fatalf("read the Reduction: %v", err)
+	}
+	if !strings.Contains(row.ComputeError, "disabled") {
+		t.Fatalf("the recorded error %q does not say the owner is disabled", row.ComputeError)
+	}
+}
+
+// TestTheOwnerBindingBindsTheAccountItAccepted injects a disable between the
+// owner check's read of the account and anything after it. The binding must
+// either refuse the owner or bind the account it read: a second read that saw
+// the disable bound a deny-all principal without an error, and the run then
+// replaced the plan with one that had no candidates.
+func TestTheOwnerBindingBindsTheAccountItAccepted(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	reviewer, mine, _ := scopedReviewerForTest(t, ctx, "disabled-mid-binding")
+
+	var once sync.Once
+	if err := ctx.db.Callback().Query().After("gorm:query").Register("test:disable-after-account-read", func(db *gorm.DB) {
+		if db.Statement.Table != "users" {
+			return
+		}
+		once.Do(func() {
+			if err := db.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, reviewer.ID).Error; err != nil {
+				t.Errorf("disable the owner: %v", err)
+			}
+		})
+	}); err != nil {
+		t.Fatalf("register the interleave: %v", err)
+	}
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove("test:disable-after-account-read") })
+
+	bound, err := ctx.boundToReductionOwner(context.Background(), &reviewer.ID, true)
+	if err != nil {
+		if !errors.Is(err, ErrReductionOwnerUnavailable) {
+			t.Fatalf("binding failed with %v, want ErrReductionOwnerUnavailable or the owner's binding", err)
+		}
+		return
+	}
+	p := bound.principal
+	if p == nil || p.UserID != reviewer.ID || !p.IsScoped() || *p.ScopeGroupID != mine {
+		t.Fatalf("binding answered no error with principal %+v, want the owner's scoped account (scope %d)", p, mine)
+	}
+}
+
+// TestTheOwnerBindingEndsWithTheJobsContext pins that the owner binding reads
+// under the job's context: a cancelled run returns a cancellation error instead
+// of waiting out a stalled account read.
+func TestTheOwnerBindingEndsWithTheJobsContext(t *testing.T) {
+	ctx := newJobHarnessContext(t, false)
+	reviewer, _, _ := scopedReviewerForTest(t, ctx, "cancelled-binding")
+	jobCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ctx.boundToReductionOwner(jobCtx, &reviewer.ID, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("binding under a cancelled job context = %v, want context.Canceled", err)
 	}
 }

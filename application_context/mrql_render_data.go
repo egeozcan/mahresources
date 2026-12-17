@@ -223,6 +223,25 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		return nil
 	}
 
+	// A group-limited principal may not learn anything above its scope root
+	// (#122). This asks the principal, not the handle's allow-list, because a
+	// WithMRQLPrincipal handle carries none.
+	sentinel := mrql.UnresolvedScopeSentinel
+	if scopeRoot, forced, deny := ctx.principalForcedScope(); deny || forced {
+		for _, id := range missing {
+			cache.scopes[id] = MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}
+		}
+		if forced {
+			if err := ctx.loadScopedMRQLScopes(reqCtx, cache, missing, scopeRoot); err != nil {
+				return err
+			}
+		}
+		for _, id := range missing {
+			cache.loadedScopes[id] = true
+		}
+		return nil
+	}
+
 	type ancestryRow struct {
 		StartID      uint   `gorm:"column:start_id"`
 		ID           uint   `gorm:"column:id"`
@@ -255,7 +274,6 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 		return err
 	}
 
-	sentinel := mrql.UnresolvedScopeSentinel
 	for _, id := range missing {
 		cache.scopes[id] = MRQLRenderScope{ParentGroupID: sentinel, RootGroupID: sentinel}
 	}
@@ -281,6 +299,126 @@ func (ctx *MahresourcesContext) loadMRQLScopes(reqCtx context.Context, cache *mr
 	}
 	for _, id := range missing {
 		cache.loadedScopes[id] = true
+	}
+	return nil
+}
+
+// loadScopedMRQLScopes fills the presentation scope of each id for a principal
+// confined to scopeRoot's subtree. Membership walks UP from the requested ids
+// and stops at the scope root, so it costs the ids' depth, not the subtree's
+// size. The walk carries no start id, so ids that share a chain share its rows
+// and a batch costs the distinct ancestors once, not each id's depth again;
+// UNION drops a row already seen, so a cycle ends the walk. Each id is then
+// placed by following owner links in memory: one that reaches the scope root
+// resolves, one that runs off the top or into a cycle stays unresolved. Inside,
+// the scope root is the root of every chain, a group's parent is its owner, and
+// the scope root's own parent stays unresolved. Two statements: the walk, and
+// the names of the resolved ids, their parents and the root.
+func (ctx *MahresourcesContext) loadScopedMRQLScopes(reqCtx context.Context, cache *mrqlRenderDataCache, ids []uint, scopeRoot uint) error {
+	db := ctx.db.WithContext(reqCtx)
+	wrap := func(err error) error {
+		if reqErr := reqCtx.Err(); reqErr != nil {
+			return reqErr
+		}
+		return err
+	}
+	type link struct {
+		ID      uint  `gorm:"column:id"`
+		OwnerID *uint `gorm:"column:owner_id"`
+	}
+	inIDs, idsArg := idSetCondition(db, "g.id", ids, 1)
+	var links []link
+	if err := db.Raw(`WITH RECURSIVE scope_up(id, owner_id) AS (
+			SELECT g.id, g.owner_id FROM groups g WHERE `+inIDs+`
+			UNION
+			SELECT g.id, g.owner_id FROM groups g
+			JOIN scope_up u ON g.id = u.owner_id
+			WHERE u.id <> ?
+		)
+		SELECT id, owner_id FROM scope_up`, idsArg, scopeRoot).Scan(&links).Error; err != nil {
+		return wrap(err)
+	}
+	owner := make(map[uint]uint, len(links))
+	for _, l := range links {
+		if l.OwnerID != nil {
+			owner[l.ID] = *l.OwnerID
+		} else if _, seen := owner[l.ID]; !seen {
+			owner[l.ID] = 0
+		}
+	}
+	// inside memoises each walked node: true below or at the scope root.
+	inside := map[uint]bool{scopeRoot: true}
+	resolve := func(id uint) bool {
+		var path []uint
+		onPath := map[uint]bool{}
+		cur := id
+		result := false
+		for {
+			if v, done := inside[cur]; done {
+				result = v
+				break
+			}
+			parent, known := owner[cur]
+			if !known || parent == 0 || onPath[cur] {
+				break // off the top, not reached, or a cycle: outside
+			}
+			onPath[cur] = true
+			path = append(path, cur)
+			cur = parent
+		}
+		for _, n := range path {
+			inside[n] = result
+		}
+		return result
+	}
+	var visible []uint
+	nameIDs := []uint{scopeRoot}
+	for _, id := range ids {
+		if _, known := owner[id]; !known || !resolve(id) {
+			continue
+		}
+		visible = append(visible, id)
+		nameIDs = append(nameIDs, id)
+		if id != scopeRoot && owner[id] != 0 {
+			nameIDs = append(nameIDs, owner[id])
+		}
+	}
+	if len(visible) == 0 {
+		return nil
+	}
+	type named struct {
+		ID           uint   `gorm:"column:id"`
+		Name         string `gorm:"column:name"`
+		CategoryName string `gorm:"column:category_name"`
+	}
+	inNames, namesArg := idSetCondition(db, "g.id", nameIDs, 1)
+	var rows []named
+	if err := db.Raw(`SELECT g.id, g.name, COALESCE(c.name, '') AS category_name
+		FROM groups g LEFT JOIN categories c ON c.id = g.category_id
+		WHERE `+inNames, namesArg).Scan(&rows).Error; err != nil {
+		return wrap(err)
+	}
+	names := make(map[uint]named, len(rows))
+	for _, r := range rows {
+		names[r.ID] = r
+	}
+	root := names[scopeRoot]
+	for _, id := range visible {
+		self := names[id]
+		scope := MRQLRenderScope{
+			ScopeGroupName:    self.Name,
+			ScopeCategoryName: self.CategoryName,
+			ParentGroupID:     mrql.UnresolvedScopeSentinel,
+			RootGroupID:       scopeRoot,
+			RootGroupName:     root.Name,
+			RootCategoryName:  root.CategoryName,
+		}
+		if parent := owner[id]; id != scopeRoot && parent != 0 {
+			scope.ParentGroupID = parent
+			scope.ParentGroupName = names[parent].Name
+			scope.ParentCategoryName = names[parent].CategoryName
+		}
+		cache.scopes[id] = scope
 	}
 	return nil
 }

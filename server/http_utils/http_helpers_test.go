@@ -3,6 +3,7 @@ package http_utils
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -578,5 +579,26 @@ func TestIsURLEncodedForm(t *testing.T) {
 		if got := IsURLEncodedForm(ct); got != want {
 			t.Errorf("IsURLEncodedForm(%q) = %v, want %v", ct, got, want)
 		}
+	}
+}
+
+type fakeScopeUnavailable struct{}
+
+func (fakeScopeUnavailable) Error() string          { return "subtree lookup: disk I/O error" }
+func (fakeScopeUnavailable) ScopeUnavailable() bool { return true }
+
+// A subtree lookup failure is a 500 with a generic message whatever status the
+// handler chose for its own errors, so an accessible row is not reported
+// missing and the cause is not echoed to the client.
+func TestHandleErrorScopeUnavailableIsAGeneric500(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/v1/group?id=1", nil)
+	req.Header.Set("Accept", "application/json")
+	rr := httptest.NewRecorder()
+	HandleError(fmt.Errorf("get group: %w", fakeScopeUnavailable{}), rr, req, http.StatusNotFound)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", rr.Code)
+	}
+	if body := rr.Body.String(); strings.Contains(body, "disk I/O") || !strings.Contains(body, "group access could not be resolved") {
+		t.Fatalf("body %q: want the generic message without the cause", body)
 	}
 }

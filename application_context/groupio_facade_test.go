@@ -60,6 +60,9 @@ func createFacadeContext(t *testing.T, name string) *MahresourcesContext {
 		&models.Preview{}, &models.GroupRelation{}, &models.GroupRelationType{},
 		&models.ImageHash{}, &models.ResourceSimilarity{}, &models.LogEntry{},
 		&models.ResourceCategory{}, &models.Series{}, &models.NoteBlock{}, &models.PluginKV{},
+		// Global search reads every searchable type, and a type whose table is
+		// missing is now an error rather than an empty result.
+		&models.SavedMRQLQuery{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

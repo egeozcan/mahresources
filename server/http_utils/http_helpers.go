@@ -266,9 +266,31 @@ func currentHTMLErrorRenderer() HTMLErrorRenderer {
 	return htmlErrorRenderer
 }
 
+// errScopeUnavailable is the public text for a subtree lookup failure.
+var errScopeUnavailable = errors.New("your group access could not be resolved")
+
+// ScopeUnavailableMessage is the text a response shows for a group-limited
+// principal's subtree that could not be read; the cause stays in the log.
+var ScopeUnavailableMessage = errScopeUnavailable.Error()
+
+// IsScopeUnavailable reports whether err is a group-limited principal's
+// subtree that could not be read (application_context marks it). It is the
+// server's failure whatever status a handler picked for its own errors.
+func IsScopeUnavailable(err error) bool {
+	var scopeErr interface{ ScopeUnavailable() bool }
+	return errors.As(err, &scopeErr) && scopeErr.ScopeUnavailable()
+}
+
 func HandleError(err error, writer http.ResponseWriter, request *http.Request, responseCode int) {
 	err = SanitizeSchemaError(err)
 	fmt.Printf("\n[ERROR]: %v\n", err)
+	// A group-limited principal's subtree that could not be read is the
+	// server's failure, whatever status the handler picked for its own errors
+	// (often 404). Its cause stays in the log above.
+	if IsScopeUnavailable(err) {
+		err = errScopeUnavailable
+		responseCode = http.StatusInternalServerError
+	}
 
 	if RequestAcceptsHTML(request) {
 		// BH-WS3 (findings 16/92, 56/91, 34, 119): a rejected form POST used to

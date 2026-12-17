@@ -351,20 +351,10 @@ func offeredActions(access auth.PluginAccess, actions []plugin_system.ActionRegi
 	return offered
 }
 
-// resolveEntityScope computes the three scope IDs (scope, parent, root) for an entity.
-// For groups, the caller should set ScopeGroupID = group.ID after this returns.
-// ownerID is the entity's OwnerId pointer.
+// resolveEntityScope computes the three scope IDs (scope, parent, root) for a
+// resource or note. ownerID is the entity's OwnerId pointer. A group is its own
+// scope and asks appCtx for its parent and root.
 func resolveEntityScope(appCtx *application_context.MahresourcesContext, entityType string, ownerID *uint) (scopeID, parentID, rootID uint) {
-	if entityType == "group" {
-		// For groups, scope is self (set by caller). Parent = owner, root = walk chain.
-		if ownerID != nil && *ownerID > 0 {
-			parentID = *ownerID
-		} else {
-			parentID = mrql.UnresolvedScopeSentinel
-		}
-		// rootID will be resolved from the group's own ID by the caller
-		return 0, parentID, mrql.UnresolvedScopeSentinel
-	}
 	// Resources and notes: scope = owner group
 	if ownerID != nil && *ownerID > 0 {
 		scopeID = *ownerID
@@ -561,7 +551,8 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		}
 	case "group":
 		if g, ok := mainEntity.(*models.Group); ok && g.Category != nil {
-			_, parentID, _ := resolveEntityScope(appCtx, "group", g.OwnerId)
+			// Not g.OwnerId: a scope root's parent is outside the subtree (#122).
+			parentID := appCtx.ResolveParentScopeID(g.ID)
 			metaCtx := shortcodes.MetaShortcodeContext{
 				EntityType:    "group",
 				EntityID:      g.ID,
@@ -914,14 +905,25 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/series/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Series](basicSeriesWriter, "series"))
 	router.Methods(http.MethodPost).Path("/v1/resource/removeSeries").HandlerFunc(api_handlers.GetRemoveResourceFromSeriesHandler(appContext))
 
-	// Tag routes using factory
-	tagReader, tagWriter := appContext.TagCRUD()
-	tagFactory := api_handlers.NewCRUDHandlerFactory("tag", "tags", tagReader, tagWriter)
-	router.Methods(http.MethodGet).Path("/v1/tags").HandlerFunc(tagFactory.ListHandler())
+	// Tag routes
+	// Tags are global labels, but the most_used_<entity> ordering counts rows, so
+	// both reads run on a principal-bound context and a group-limited caller's
+	// order counts only what it can see. They confine through the scope root
+	// alone (listVisibility) and load no scoped rows, so they skip the subtree
+	// allow-list WithPrincipal would materialise on every keystroke. The list
+	// reader is rebuilt per request because it captures the visibility when built.
+	tagsCtx := func(r *http.Request) *application_context.MahresourcesContext {
+		return appContext.WithListVisibilityPrincipal(r.Context(), auth.PrincipalFromContext(r.Context()))
+	}
+	router.Methods(http.MethodGet).Path("/v1/tags").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scopedReader, scopedWriter := tagsCtx(r).TagCRUD()
+		api_handlers.NewCRUDHandlerFactory("tag", "tags", scopedReader, scopedWriter).ListHandler()(w, r)
+	})
 	// Lean typeahead path: same TagQuery scope as /v1/tags but skips the pagination
-	// COUNT (a second full-table scan per keystroke). Tags are global labels, so this
-	// is intentionally unscoped, like the rest of the tag routes.
-	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(api_handlers.GetTagsHandler(appContext))
+	// COUNT (a second full-table scan per keystroke).
+	router.Methods(http.MethodGet).Path("/v1/tags/suggest").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api_handlers.GetTagsHandler(tagsCtx(r))(w, r)
+	})
 	router.Methods(http.MethodPost).Path("/v1/tag").HandlerFunc(api_handlers.CreateTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/delete").HandlerFunc(api_handlers.GetRemoveTagHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/tag/editName").HandlerFunc(api_handlers.GetEditEntityNameHandler[models.Tag](basicTagWriter, "tag"))

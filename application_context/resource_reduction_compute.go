@@ -48,11 +48,12 @@ var ErrReductionStaleCompute = errors.New("this Resource Reduction changed while
 // is the page the reviewer is about to work on.
 //
 // The context this is called on is the *request-scoped* one, and the job closure
-// captures it deliberately — the same handoff the group-export job makes. Scope
-// rides inside the db handle, so a confined reviewer's clustering sees their
-// subtree and nothing else without this code having to re-derive that. A db
-// handle's statement context is always Background, so the job does not die when
-// the request that started it returns.
+// captures it, the same handoff the group-export job makes. The clustering itself
+// does not run on that scope: when the run starts it is rebound to the Reduction
+// owner's account, read afresh (boundToReductionOwner), so an administrator's
+// Recompute or Retry clusters exactly what the owner could reach. A db handle's
+// statement context is always Background, so the job does not die when the
+// request that started it returns.
 func (ctx *MahresourcesContext) RequestReductionCompute(id uint, version uint, ownerUserID *uint, ownerRestricted bool, actorUserID *uint) (*models.ResourceReduction, error) {
 	reduction, err := ctx.loadReductionForUpdate(id, ownerUserID, ownerRestricted)
 	if err != nil {
@@ -328,6 +329,17 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 	if reductionComputeAfterClaimHook != nil {
 		reductionComputeAfterClaimHook()
 	}
+	// The plan is the owner's, whoever pressed Recompute or Retry: the Extent, the
+	// Winner candidates and every duplicate lookup are resolved through the handle's
+	// scope, and an administrator's handle is unscoped. The owner's account is read afresh
+	// here, even when this handle is already bound to it, and the stream, including the landing it ends with, runs through
+	// the bound receiver (streamReductionPlanOwned), so it reads and writes under the
+	// owner's scope. Only the lease admission above, the lease renewal ticker and the
+	// failure record stay on this handle.
+	clustering, bindErr := ctx.boundToReductionOwner(jobCtx, claimOwner, checkOwner)
+	if bindErr != nil {
+		return ctx.failReductionCompute(reductionID, jobID, generation, bindErr)
+	}
 	started := time.Now()
 	ticker, stopTicker := context.WithCancel(jobCtx)
 	defer stopTicker()
@@ -337,7 +349,7 @@ func (ctx *MahresourcesContext) runReductionComputeOwned(jobCtx context.Context,
 
 	var err error
 	for attempt := 0; attempt < reductionComputeAttempts; attempt++ {
-		err = ctx.streamReductionPlanOwned(jobCtx, reductionID, jobID, generation, progress, claimOwner, checkOwner)
+		err = clustering.streamReductionPlanOwned(jobCtx, reductionID, jobID, generation, progress, claimOwner, checkOwner)
 		if err == nil || !isLockContentionError(err) || jobCtx.Err() != nil {
 			break
 		}

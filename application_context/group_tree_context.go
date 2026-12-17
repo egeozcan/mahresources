@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
 	"mahresources/mrql"
 
@@ -28,6 +29,7 @@ func (ctx *MahresourcesContext) GetGroupTreeRoots(limit int) ([]query_models.Gro
 			LEFT JOIN categories c ON c.id = g.category_id
 			WHERE g.id = ?
 		`, scopeID).Scan(&results).Error
+		ctx.hideTreeRootOwner(results)
 		return results, err
 	}
 
@@ -77,6 +79,7 @@ func (ctx *MahresourcesContext) GetGroupTreeChildren(parentID uint, limit int) (
 	if err != nil {
 		return nil, err
 	}
+	ctx.hideTreeRootOwner(results)
 
 	return results, nil
 }
@@ -84,7 +87,10 @@ func (ctx *MahresourcesContext) GetGroupTreeChildren(parentID uint, limit int) (
 // collectSubtreeGroupIDs returns the flat list of all group IDs in the subtree
 // rooted at rootID (including the root itself). It uses a recursive CTE with
 // no artificial per-parent cap so it works correctly for large subtrees.
-// A defensive ceiling of 1_000_000 rows is applied.
+// A defensive ceiling of maxSubtreeGroupIDs rows is applied, and a subtree past
+// it is an error rather than a truncated list: a partial allow-list would answer
+// reads with part of what the principal may see, and disagree with MRQL's
+// uncapped CTE.
 func (ctx *MahresourcesContext) collectSubtreeGroupIDs(rootID uint) ([]uint, error) {
 	var ids []uint
 	// UNION (not UNION ALL) deduplicates within the recursion, so a group-tree
@@ -94,12 +100,21 @@ func (ctx *MahresourcesContext) collectSubtreeGroupIDs(rootID uint) ([]uint, err
 	//
 	// The CTE is mrql.SubtreeCTE, the one the MRQL translator restricts a
 	// confined principal's joins with, so both see the same subtree.
-	err := ctx.db.Raw(mrql.SubtreeCTE+" LIMIT 1000000", rootID).Scan(&ids).Error
+	err := ctx.db.Raw(mrql.SubtreeCTE+" LIMIT ?", rootID, maxSubtreeGroupIDs+1).Scan(&ids).Error
 	if err != nil {
 		return nil, fmt.Errorf("collectSubtreeGroupIDs(%d): %w", rootID, err)
 	}
+	if len(ids) > maxSubtreeGroupIDs {
+		return nil, fmt.Errorf("collectSubtreeGroupIDs(%d): %w", rootID, errSubtreeTooLarge)
+	}
 	return ids, nil
 }
+
+// maxSubtreeGroupIDs is the most groups collectSubtreeGroupIDs materialises.
+var maxSubtreeGroupIDs = 1_000_000
+
+// errSubtreeTooLarge reports a subtree past maxSubtreeGroupIDs.
+var errSubtreeTooLarge = errors.New("the group subtree is too large to materialise")
 
 // GetGroupTreeDown returns a tree of groups starting from rootID, going maxLevels deep.
 // Each parent's children are limited to childLimit to prevent explosions.
@@ -164,6 +179,24 @@ func (ctx *MahresourcesContext) GetGroupTreeDown(rootID uint, maxLevels int, chi
 	}
 
 	results = filtered
+	for i := range results {
+		ctx.hideTreeRootOwnerID(results[i].ID, &results[i].OwnerID)
+	}
 
 	return results, nil
+}
+
+// hideTreeRootOwnerID clears a tree row's owner_id when the row is the scope
+// root of a group-limited principal. These rows come from raw SQL, which the
+// scope projection callback never sees.
+func (ctx *MahresourcesContext) hideTreeRootOwnerID(id uint, owner **uint) {
+	if root, forced, _ := ctx.principalForcedScope(); forced && id == root {
+		*owner = nil
+	}
+}
+
+func (ctx *MahresourcesContext) hideTreeRootOwner(nodes []query_models.GroupTreeNode) {
+	for i := range nodes {
+		ctx.hideTreeRootOwnerID(nodes[i].ID, &nodes[i].OwnerID)
+	}
 }

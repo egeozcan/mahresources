@@ -206,11 +206,13 @@ Full-text search indexes all searchable entity types: Resource names, descriptio
 |--------|------|----------|
 | `word` | Prefix (default for terms with 3+ characters) | Matches words starting with the term |
 | `word*` | Explicit prefix | Matches words starting with the term |
-| `~word` | Fuzzy | Trigram matching in PostgreSQL, LIKE fallback in SQLite |
+| `~word` | Fuzzy | Trigram matching in PostgreSQL, LIKE fallback in SQLite. In SQLite a term longer than 64 characters is matched as a plain substring, with no fuzziness |
 | `~2word` | Fuzzy with an explicit edit distance | The digit sets the distance, clamped to the range 1 to 3. A bare `~word` uses 1 |
 | `=word` or `"word"` | Exact | Matches the exact term only |
 
 Both engines fall back to LIKE-based search when full-text search is disabled.
+
+Global search uses at most the first 1000 characters of a query, so a pasted block of text is searched by its beginning.
 
 ### Disabling Full-Text Search
 

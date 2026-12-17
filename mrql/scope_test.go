@@ -1,6 +1,7 @@
 package mrql
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -183,5 +184,34 @@ func TestApplyScopeCTENonexistentIDEmpty(t *testing.T) {
 	}
 	if len(resources) != 0 {
 		t.Errorf("expected 0 for nonexistent scope, got %d", len(resources))
+	}
+}
+
+// An ambiguous named scope lists each match's parent, but a confined caller's
+// scope root has a parent outside the subtree: its id must not appear (#158).
+// A visible parent is still listed, and an unconfined caller sees all of them.
+func TestResolveScopeWithinAmbiguityHidesTheRootsParent(t *testing.T) {
+	db := setupTestDB(t)
+	hidden := uint(9000)
+	root := uint(9001)
+	db.Create(&testGroup{ID: hidden, Name: "hidden parent", Meta: `{}`})
+	db.Create(&testGroup{ID: root, Name: "Twin", Meta: `{}`, OwnerID: &hidden})
+	db.Create(&testGroup{ID: 9002, Name: "twin", Meta: `{}`, OwnerID: &root})
+	q := &Query{Scope: &ScopeClause{Value: &StringLiteral{Value: "twin"}}}
+
+	_, err := ResolveScopeWithin(q, db, root)
+	if err == nil {
+		t.Fatal("expected an ambiguity error")
+	}
+	if strings.Contains(err.Error(), "parentId=9000") {
+		t.Fatalf("scoped ambiguity diagnostic leaks the scope root's hidden parent: %s", err)
+	}
+	if !strings.Contains(err.Error(), "parentId=9001") {
+		t.Fatalf("scoped ambiguity diagnostic lost a visible parent: %s", err)
+	}
+
+	_, err = ResolveScope(q, db)
+	if err == nil || !strings.Contains(err.Error(), "parentId=9000") {
+		t.Fatalf("unconfined ambiguity diagnostic = %v, want the real parent listed", err)
 	}
 }

@@ -3,6 +3,7 @@ package template_context_providers
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -37,7 +38,13 @@ func addErrContext(err error, ctx pongo2.Context) pongo2.Context {
 	errMsg := err.Error()
 	surface, hasSurface := surfaceForPath(requestPathFromContext(ctx))
 
-	if errors.Is(err, application_context.ErrReductionUpgrading) {
+	if http_utils.IsScopeUnavailable(err) {
+		// A group-limited principal's subtree that could not be read: the
+		// server's failure, not a missing row or a bad sort column, and its
+		// cause is not the reader's to see.
+		log.Printf("[ERROR]: %v", err)
+		errMsg = http_utils.ScopeUnavailableMessage
+	} else if errors.Is(err, application_context.ErrReductionUpgrading) {
 		// A Reduction whose plan the background migration has not moved to tables
 		// yet: the deployment's state, and it lifts by itself.
 		statusCode = http.StatusServiceUnavailable

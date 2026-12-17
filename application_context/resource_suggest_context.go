@@ -51,7 +51,10 @@ func (ctx *MahresourcesContext) suggestionScope(db *gorm.DB, target uint, owner 
 		if len(sf.allowed) == 0 {
 			db = db.Where("1 = 0")
 		} else {
-			db = db.Where("resources.owner_id IN ?", sf.allowed)
+			// The shortlist statement embeds this population four times
+			// (pairs, totals, background rates and the seen subquery).
+			cond, arg := sf.condition(db, "resources.owner_id", 4)
+			db = db.Where(cond, arg)
 		}
 	}
 	if owner != nil {

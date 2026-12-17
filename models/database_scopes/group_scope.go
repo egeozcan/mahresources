@@ -1,6 +1,7 @@
 package database_scopes
 
 import (
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -52,9 +53,12 @@ func groupsWithMembers(db *gorm.DB, vis Visibility, table, column string, ids []
 // read besides the listed group itself (see Visibility).
 //
 // For a confined caller the parent branches (SearchParentsForName,
-// SearchParentsForTags, parent.* MetaQuery) skip the scope root, whose parent
-// is the one parent outside the subtree, so that parent behaves as if it did
-// not exist, as with MRQL's VisibleRootID. The child branches need no guard: a
+// SearchParentsForTags, parent.* MetaQuery) and the OwnerId filter skip the
+// scope root, whose parent is the one parent outside the subtree, so that
+// parent behaves as if it did not exist, as with MRQL's VisibleRootID. The
+// OwnerId the root's own row carries is cleared by the scope projection
+// callback (application_context/scope_group_projection.go), and the owner_id
+// sort treats the root as ownerless. The child branches need no guard: a
 // visible group's children are all visible, since the subtree is closed
 // downward. Do not instead route these subqueries through Model(&Group{}) so
 // the scope callback confines them: it appends `"groups".id IN (...)`, which
@@ -66,7 +70,18 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 		parentGuard := vis.parentGuard()
 
 		if !ignoreSort {
-			dbQuery = ApplySortColumns(dbQuery, query.SortBy, "groups.", "groups.created_at desc")
+			// Ordering by owner_id would place the scope root by its hidden
+			// parent's id, so a confined caller sorts it as ownerless.
+			var rewrite func(string) (string, bool)
+			if vis.Confined {
+				rewrite = func(col string) (string, bool) {
+					if col != "owner_id" {
+						return "", false
+					}
+					return "CASE WHEN groups.id = " + strconv.FormatUint(uint64(vis.RootID), 10) + " THEN NULL ELSE groups.owner_id END", true
+				}
+			}
+			dbQuery = applySortColumns(dbQuery, query.SortBy, "groups.", "groups.created_at desc", rewrite)
 		}
 
 		if len(query.Ids) > 0 {
@@ -191,7 +206,9 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 		}
 
 		if query.OwnerId != 0 {
-			dbQuery = dbQuery.Where("groups.owner_id = ?", query.OwnerId)
+			// The scope root's owner is outside the subtree, so the filter
+			// must not confirm a guess at its id.
+			dbQuery = dbQuery.Where(and("groups.owner_id = ?", parentGuard), query.OwnerId)
 		}
 
 		if len(query.Categories) != 0 {

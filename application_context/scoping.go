@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"mahresources/models/database_scopes"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Group-subtree data scoping.
@@ -38,6 +40,10 @@ type scopeFilter struct {
 	// allowed is the immutable, flattened subtree of group IDs. An empty
 	// slice means "deny all" (fail-closed) rather than "allow all".
 	allowed []uint
+	// err is why the subtree could not be read, when it could not. allowed is
+	// then empty, and every scoped statement fails with err instead of
+	// answering an empty result as if the principal could see nothing.
+	err error
 
 	membershipOnce  sync.Once
 	membership      map[uint]struct{}
@@ -206,6 +212,17 @@ func (ctx *MahresourcesContext) WithMRQLPrincipal(parent context.Context, p *aut
 	return &cp
 }
 
+// WithListVisibilityPrincipal binds the principal, its actor identity and
+// parent's cancellation like WithMRQLPrincipal, without materialising the
+// subtree allow-list. It is for readers that query no scoped table through the
+// ORM and confine their counts through listVisibility, which needs only the
+// scope root: the tag list and tag suggestions. A reader that loads groups,
+// resources or notes through the ORM must use WithPrincipal instead, or those
+// rows go unfiltered.
+func (ctx *MahresourcesContext) WithListVisibilityPrincipal(parent context.Context, p *auth.Principal) *MahresourcesContext {
+	return ctx.WithMRQLPrincipal(parent, p)
+}
+
 // applyPrincipalScope mutates dst.db so that ORM operations carry the request
 // actor (for CreatedByUserId stamping) and, when p is a group-limited principal,
 // are also confined to p's subtree. base is the unscoped source context used to
@@ -246,12 +263,12 @@ func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p 
 			if ids, err := lookup.collectSubtreeGroupIDs(*p.ScopeGroupID); err == nil {
 				allowed = ids
 			} else {
-				lookupErr = err
+				lookupErr = scopeUnavailable(err)
 			}
 			// On error, allowed stays empty → deny-all (fail closed). A role that
 			// must be scoped but has no resolved subtree also lands here empty.
 		}
-		ctx = context.WithValue(ctx, scopeCtxKey{}, &scopeFilter{allowed: allowed})
+		ctx = context.WithValue(ctx, scopeCtxKey{}, &scopeFilter{allowed: allowed, err: lookupErr})
 	}
 	dst.db = base.db.WithContext(ctx)
 	return lookupErr
@@ -399,19 +416,46 @@ func accountMatches(db *gorm.DB, userID uint, role models.Role, scope *uint) err
 //   - scoped=true, deny=true  → the principal must be scoped but the subtree
 //     could not be resolved; the caller must match no rows (fail-closed).
 func (ctx *MahresourcesContext) subtreeScopeIDs() (ids []uint, scoped bool, deny bool) {
+	ids, scoped, deny, _ = ctx.subtreeScopeIDsChecked()
+	return ids, scoped, deny
+}
+
+// subtreeScopeIDsChecked is subtreeScopeIDs for readers that must tell a
+// subtree that could not be read (deny with err, which they return) from a
+// principal that sees nothing (deny with nil, an empty answer).
+func (ctx *MahresourcesContext) subtreeScopeIDsChecked() (ids []uint, scoped bool, deny bool, err error) {
 	scopeID, forced, mustDeny := ctx.principalForcedScope()
 	if mustDeny {
-		return nil, true, true
+		return nil, true, true, nil
 	}
 	if !forced {
-		return nil, false, false
+		return nil, false, false, nil
 	}
 	resolved, err := ctx.collectSubtreeGroupIDs(scopeID)
-	if err != nil || len(resolved) == 0 {
-		return nil, true, true // fail-closed
+	if err != nil {
+		return nil, true, true, scopeUnavailable(err) // fail-closed
 	}
-	return resolved, true, false
+	if len(resolved) == 0 {
+		return nil, true, true, nil
+	}
+	return resolved, true, false, nil
 }
+
+// scopeUnavailableError is a group-limited principal's subtree that could not
+// be read. Reads fail with it rather than answer empty; the HTTP layer answers
+// it with a generic 500 instead of the status a handler picked for its own
+// errors (often 404), and logs the cause.
+type scopeUnavailableError struct{ cause error }
+
+func scopeUnavailable(err error) error { return &scopeUnavailableError{cause: err} }
+
+func (e *scopeUnavailableError) Error() string {
+	return "group access could not be resolved: " + e.cause.Error()
+}
+func (e *scopeUnavailableError) Unwrap() error { return e.cause }
+
+// ScopeUnavailable marks the error for http_utils.HandleError.
+func (e *scopeUnavailableError) ScopeUnavailable() bool { return true }
 
 // isScopedPrincipal reports whether the current principal is group-limited, so
 // callers can gate by-ID raw-SQL paths (group tree, blocks, versions, exports)
@@ -460,10 +504,10 @@ func (ctx *MahresourcesContext) GroupVisible(id uint) bool {
 //
 // Deliberately neither a `WHERE id IN (?)` query nor a subtreeScopeIDs() call:
 //
-//   - A query would have the scope callback append the whole allow-list as a
-//     second IN clause, so a large relation fan-out over a large subtree could
-//     trip SQLite's SQLITE_MAX_VARIABLE_NUMBER or Postgres's 65535-parameter
-//     ceiling and abort a valid export.
+//   - A query would bind the relation fan-out beside the scope callback's
+//     allow-list, so a large fan-out could trip SQLite's
+//     SQLITE_MAX_VARIABLE_NUMBER or Postgres's 65535-parameter ceiling and
+//     abort a valid export.
 //   - subtreeScopeIDs() re-runs the recursive group-tree CTE on every call, and
 //     callers invoke this once per BFS level with a caller-controlled,
 //     uncapped RelatedDepth — turning a long relation chain into
@@ -550,6 +594,8 @@ func registerScopeCallbacks(ctx *MahresourcesContext) {
 	db := ctx.db
 	q := db.Callback().Query()
 	_ = q.Before("gorm:query").Register("mahresources:scope_query", scopeReadCallback)
+	// After the preloads, so every association the statement loaded is covered.
+	_ = q.After("gorm:preload").Register("mahresources:scope_group_projection", scopeGroupProjectionCallback)
 
 	u := db.Callback().Update()
 	_ = u.Before("gorm:update").Register("mahresources:scope_update", scopeReadCallback)
@@ -617,11 +663,143 @@ func scopeReadCallback(db *gorm.DB) {
 	if !ok {
 		return
 	}
+	if sf.err != nil {
+		_ = db.AddError(sf.err) // the subtree could not be read: fail, not empty
+		return
+	}
 	if len(sf.allowed) == 0 {
 		db.Where("1 = 0") // fail-closed: match nothing
 		return
 	}
-	db.Where(fmt.Sprintf("%s.%s IN ?", db.Statement.Quote(table), col), sf.allowed)
+	db.Where(scopeSetExpr{col: fmt.Sprintf("%s.%s", db.Statement.Quote(table), col), sf: sf})
+}
+
+// scopeTrailingBinds is the room a scope condition leaves for parameters bound
+// after it in the same statement: later WHERE terms, ORDER BY and LIMIT/OFFSET.
+const scopeTrailingBinds = 1000
+
+// scopeSetExpr is the scope callback's condition. It chooses inline or JSON
+// when the statement is built, not when the callback runs, because only then
+// is the statement's parameter count known: GORM builds a scoped subquery into
+// the parent statement's parameter list, so each scope condition, the
+// subqueries' and the outer one's, sees every parameter bound before it. It
+// inlines within the inline budget only while that count, the set and
+// scopeTrailingBinds fit the engine's ceiling, so a statement with any number
+// of scoped subqueries stays under it: the first uses inline the set, later
+// ones bind it as one JSON parameter.
+type scopeSetExpr struct {
+	col string
+	sf  *scopeFilter
+}
+
+func (e scopeSetExpr) Build(b clause.Builder) {
+	bound := 0
+	var db *gorm.DB
+	if stmt, ok := b.(*gorm.Statement); ok {
+		bound = len(stmt.Vars)
+		db = stmt.DB
+	}
+	var sql string
+	var arg any
+	if db != nil && len(e.sf.allowed) <= maxInlinedScopeIDs(db, 1) &&
+		bound+len(e.sf.allowed)+scopeTrailingBinds <= scopeBindCeiling(db) {
+		sql, arg = e.col+" IN ?", e.sf.allowed
+	} else if db != nil {
+		sql, arg = e.col+" IN ("+scopeIDsSubquery(db)+")", e.sf.relationScopeJSON()
+	} else {
+		sql, arg = e.col+" IN ?", e.sf.allowed
+	}
+	clause.Expr{SQL: sql, Vars: []any{arg}}.Build(b)
+}
+
+// scopeAllowListBinds is the most parameters the scope callback's condition
+// binds for sf in one statement on db's engine: the set's length while it fits
+// the inline budget, and one JSON parameter past it (scopeSetExpr may also
+// choose JSON within the budget, which binds fewer). Bind budgets that make
+// room for the allow-list subtract this, not the set's length.
+func scopeAllowListBinds(db *gorm.DB, sf *scopeFilter) int {
+	if sf == nil {
+		return 0
+	}
+	if len(sf.allowed) <= maxInlinedScopeIDs(db, 1) {
+		return len(sf.allowed)
+	}
+	return 1
+}
+
+// scopeBindCeiling is the most parameters one statement may bind on db's engine.
+func scopeBindCeiling(db *gorm.DB) int {
+	if db.Dialector.Name() == "postgres" {
+		return 65535
+	}
+	return 32766
+}
+
+// Inline id budgets: how many ids one statement may bind as one parameter each,
+// across every use of the set in that statement. They are a quarter of SQLite's
+// 32766 and Postgres's 65535 parameter ceilings, so a raw statement that binds
+// the set a few times (uses) still fits; the scope callback's own condition
+// also checks the statement's running parameter count (scopeSetExpr). Up to the
+// budget the set stays inline, so the engines keep the plans they choose for an
+// id list they can count (a JSON list hides its size from SQLite's planner,
+// which then drives a broad page through the owner index and sorts every
+// visible row). Past it the set is bound as a single JSON array parameter, so a
+// subtree of any size costs one bind instead of failing (#112).
+const (
+	sqliteInlineIDBudget   = 8000
+	postgresInlineIDBudget = 16000
+)
+
+// maxInlinedScopeIDs is how many ids a statement that binds the set uses times
+// may bind inline on db's engine.
+func maxInlinedScopeIDs(db *gorm.DB, uses int) int {
+	if uses < 1 {
+		uses = 1
+	}
+	budget := sqliteInlineIDBudget
+	if db.Dialector.Name() == "postgres" {
+		budget = postgresInlineIDBudget
+	}
+	return budget / uses
+}
+
+// idSetCondition returns "col IN ..." confining col to ids, and the single
+// argument it binds. uses is how many times the statement binds the same set
+// (each call's result counts once): the inline/JSON choice divides the budget
+// by it. An empty ids matches nothing; callers that mean deny-all usually say
+// "1 = 0" before reaching here.
+func idSetCondition(db *gorm.DB, col string, ids []uint, uses int) (string, any) {
+	if len(ids) <= maxInlinedScopeIDs(db, uses) {
+		return col + " IN ?", ids
+	}
+	encoded, _ := json.Marshal(ids) // []uint always encodes
+	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
+}
+
+// idSetConditionCounted is idSetCondition for a statement whose parameters the
+// caller counts: uses copies of the set and at most otherBinds others, with no
+// scoped subquery (a raw statement, or one on a table the scope callback does
+// not confine). It inlines while they all fit the engine's parameter ceiling,
+// as the base commit did for every subtree it could serve, so those keep their
+// plans; past the ceiling it binds one JSON parameter where the base failed.
+func idSetConditionCounted(db *gorm.DB, col string, ids []uint, uses, otherBinds int) (string, any) {
+	if uses < 1 {
+		uses = 1
+	}
+	if len(ids)*uses+otherBinds <= scopeBindCeiling(db) {
+		return col + " IN ?", ids
+	}
+	encoded, _ := json.Marshal(ids) // []uint always encodes
+	return col + " IN (" + scopeIDsSubquery(db) + ")", string(encoded)
+}
+
+// condition is idSetCondition over the allow-list snapshot, reusing its JSON
+// encoding across the statements of one request. uses is as for idSetCondition.
+func (sf *scopeFilter) condition(db *gorm.DB, col string, uses int) (string, any) {
+	if len(sf.allowed) <= maxInlinedScopeIDs(db, uses) {
+		return col + " IN ?", sf.allowed
+	}
+	return col + " IN (" + scopeIDsSubquery(db) + ")", sf.relationScopeJSON()
 }
 
 // scopeCreateCallback rejects inserts whose owner falls outside the scoped
@@ -634,6 +812,10 @@ func scopeCreateCallback(db *gorm.DB) {
 	table := statementTable(db)
 	col, ok := scopeColumn(table)
 	if !ok {
+		return
+	}
+	if sf.err != nil {
+		_ = db.AddError(sf.err)
 		return
 	}
 
@@ -721,11 +903,10 @@ func scopeCreateCallback(db *gorm.DB) {
 // lets the database assign ids and only ever uses {ID: n} as a Model handle).
 //
 // One indexed lookup per referenced row, deliberately not batched into a single
-// IN query over the whole append: the scope callback already appends the full
-// subtree allow-list to this read, so batching would add the append's length to a
-// parameter count that is already the size of the subtree, and a large append
-// over a large subtree is exactly where SQLite's SQLITE_MAX_VARIABLE_NUMBER and
-// Postgres's 65535-parameter ceiling bite. The lookups are local to the caller's
+// IN query over the whole append: the scope callback already binds up to
+// maxInlinedScopeIDs(db, 1) ids on this read, so batching would add the append's length
+// to that, and a large append is exactly where SQLite's SQLITE_MAX_VARIABLE_NUMBER
+// and Postgres's 65535-parameter ceiling bite. The lookups are local to the caller's
 // open transaction and bounded by the association list the caller submitted.
 func rowInScope(db *gorm.DB, table string, id uint) bool {
 	var count int64

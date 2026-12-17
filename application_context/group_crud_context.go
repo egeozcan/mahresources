@@ -272,8 +272,27 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			current.OwnerId = nil
 			return tx.Raw("SELECT owner_id FROM groups WHERE id = ?", groupQuery.ID).Scan(&current).Error
 		}
+		// A group-limited principal can neither see nor move its scope root's
+		// placement: GetGroup presents the root as ownerless, so a partial
+		// update carries no OwnerId. The scope root's stored owner is kept
+		// whatever the request says, and not echoed, decided by the root's id
+		// alone: branching on the stored owner would answer differently for a
+		// root with a hidden parent and a truly ownerless one. Any other group
+		// whose stored owner lies outside the subtree (the snapshot predates a
+		// re-parent) is kept too.
+		ownerHidden := func() bool {
+			sf := scopeFromContext(tx.Statement.Context)
+			if sf == nil {
+				return false
+			}
+			if scopeRoot, forced, _ := ctx.principalForcedScope(); forced && groupQuery.ID == scopeRoot {
+				return true
+			}
+			return current.OwnerId != nil && !sf.containsGroup(*current.OwnerId)
+		}
 		sameOwner := func() bool {
-			return (current.OwnerId == nil && groupQuery.OwnerId == 0) ||
+			return ownerHidden() ||
+				(current.OwnerId == nil && groupQuery.OwnerId == 0) ||
 				(current.OwnerId != nil && *current.OwnerId == groupQuery.OwnerId)
 		}
 		if err := readState(); err != nil {
@@ -300,7 +319,7 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			ownerUnchanged = sameOwner()
 		}
 		if ownerUnchanged {
-			if current.OwnerId != nil {
+			if current.OwnerId != nil && !ownerHidden() {
 				owner := *current.OwnerId
 				group.OwnerId = &owner
 				// The response carries the id-only owner it always did; the
@@ -484,15 +503,20 @@ func (ctx *MahresourcesContext) GetGroup(id uint) (*models.Group, error) {
 	// group_relations is not an owner-scoped table, so a group-limited principal
 	// viewing an in-scope group could otherwise read its relations to (and the
 	// IDs of) out-of-subtree groups. Confine each preloaded relation's far
-	// endpoint to the subtree; fail-closed when the subtree is unresolvable.
-	ids, scoped, deny := ctx.subtreeScopeIDs()
+	// endpoint to the subtree. A subtree that could not be read is an error, not
+	// a group shown without its edges; a principal that sees nothing gets none.
+	ids, scoped, deny, scopeErr := ctx.subtreeScopeIDsChecked()
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	relCond := func(farCol string) func(*gorm.DB) *gorm.DB {
 		return func(tx *gorm.DB) *gorm.DB {
 			switch {
 			case deny:
 				return tx.Where("1 = 0")
 			case scoped:
-				return tx.Where(farCol+" IN ?", ids)
+				cond, arg := idSetCondition(tx, farCol, ids, 1)
+				return tx.Where(cond, arg)
 			default:
 				return tx
 			}
@@ -554,7 +578,7 @@ func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_m
 		return nil, err
 	}
 
-	return groups, db.Limit(maxResults).
+	err = db.Limit(maxResults).
 		Offset(offset).
 		Preload("Tags").
 		Preload("Category").
@@ -562,6 +586,8 @@ func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_m
 		Preload("Owner.Owner").
 		Preload("Owner.Owner.Category").
 		Find(&groups).Error
+
+	return groups, err
 }
 
 func (ctx *MahresourcesContext) GetGroupsWithIds(ids *[]uint) ([]*models.Group, error) {

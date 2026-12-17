@@ -3,6 +3,7 @@ package fts
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -127,22 +128,13 @@ func (s *SQLiteFTS) BuildSearchScope(tableName string, query ParsedQuery, restri
 			return db
 		}
 
-		matchExpr := EscapeForFTS(query.Term)
+		matchExpr := ftsMatchExpr(query.Term, query.Mode == ModePrefix)
 
 		switch query.Mode {
-		case ModePrefix:
-			// FTS5 uses * for prefix matching
-			// Split terms and add * to each
-			terms := strings.Fields(matchExpr)
-			for i := range terms {
-				terms[i] += "*"
-			}
-			matchExpr = strings.Join(terms, " ")
-
 		case ModeFuzzy:
 			// SQLite FTS5 doesn't have built-in fuzzy search
 			// Fallback to LIKE with single-character wildcards for basic typo tolerance
-			return s.fuzzyFallback(db, tableName, matchExpr)
+			return s.fuzzyFallback(db, tableName, EscapeForFTS(query.Term))
 		}
 
 		// With a subtree predicate SQLite can visit matches in owner-index
@@ -159,6 +151,27 @@ func (s *SQLiteFTS) BuildSearchScope(tableName string, query ParsedQuery, restri
 	}
 }
 
+// ftsMatchExpr builds an FTS5 MATCH expression from a sanitized search term.
+// Every whitespace-separated word becomes an FTS5 string literal (double
+// quoted, internal quotes doubled), so bareword grammar never applies: AND, OR,
+// NOT and NEAR are searched as words, and a dot or any other character that is
+// not valid in a bareword cannot make the expression a syntax error. Words are
+// joined by a space, which FTS5 reads as an implicit AND. A literal is tokenized
+// like indexed text, so "Roll.txt" matches the phrase "roll txt". With prefix
+// set each literal gets a trailing "*", which FTS5 applies to the last token of
+// the phrase.
+func ftsMatchExpr(term string, prefix bool) string {
+	words := strings.Fields(term)
+	for i, w := range words {
+		w = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
+		if prefix {
+			w += "*"
+		}
+		words[i] = w
+	}
+	return strings.Join(words, " ")
+}
+
 // escapeLikeWildcards escapes SQL LIKE wildcard characters (% and _) so they
 // are treated as literals. The caller must add ESCAPE '\\' to the LIKE clause.
 func escapeLikeWildcards(s string) string {
@@ -167,6 +180,10 @@ func escapeLikeWildcards(s string) string {
 	s = strings.ReplaceAll(s, `_`, `\_`)
 	return s
 }
+
+// maxFuzzyRunes is the longest term fuzzyFallback expands into one single-char
+// wildcard pattern per position; a longer term is matched as a plain substring.
+const maxFuzzyRunes = 64
 
 // fuzzyFallback provides basic fuzzy matching for SQLite using LIKE patterns.
 // It searches name and description columns, plus original_name for the resources table.
@@ -184,8 +201,10 @@ func (s *SQLiteFTS) fuzzyFallback(db *gorm.DB, tableName, term string) *gorm.DB 
 		searchCols = append(searchCols, tableName+".original_name")
 	}
 
-	if len(term) <= 2 {
-		// For very short terms, just use contains across all columns
+	if len(term) <= 2 || utf8.RuneCountInString(term) > maxFuzzyRunes {
+		// For very short terms, just use contains across all columns. A long
+		// term does the same: one OR branch per rune per column would pass
+		// SQLite's expression-depth limit (1000) and fail the statement.
 		var conditions []string
 		var args []interface{}
 		for _, col := range searchCols {
@@ -227,8 +246,6 @@ func (s *SQLiteFTS) GetRankExpr(tableName string, columns []string, query Parsed
 	}
 
 	ftsTableName := tableName + "_fts"
-	escapedTerm := EscapeForFTS(query.Term)
-
 	switch query.Mode {
 	case ModeFuzzy:
 		// For fuzzy search fallback, we can't get proper ranking
@@ -238,12 +255,7 @@ func (s *SQLiteFTS) GetRankExpr(tableName string, columns []string, query Parsed
 	case ModePrefix:
 		// FTS5 bm25() returns negative values (lower = better match)
 		// We negate it for consistent "higher is better" semantics
-		terms := strings.Fields(escapedTerm)
-		var matchParts []string
-		for _, term := range terms {
-			matchParts = append(matchParts, term+"*")
-		}
-		matchExpr := strings.Join(matchParts, " ")
+		matchExpr := ftsMatchExpr(query.Term, true)
 
 		return fmt.Sprintf(
 			"(SELECT -bm25(%s) FROM %s WHERE rowid = %s.id AND %s MATCH ?)",
@@ -254,7 +266,7 @@ func (s *SQLiteFTS) GetRankExpr(tableName string, columns []string, query Parsed
 		return fmt.Sprintf(
 			"(SELECT -bm25(%s) FROM %s WHERE rowid = %s.id AND %s MATCH ?)",
 			ftsTableName, ftsTableName, tableName, ftsTableName,
-		), []interface{}{escapedTerm}
+		), []interface{}{ftsMatchExpr(query.Term, false)}
 	}
 }
 

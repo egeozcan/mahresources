@@ -133,8 +133,9 @@ func (ctx *MahresourcesContext) getSimilarResourcesLimited(id uint, limit int) (
 		if len(sf.allowed) == 0 {
 			query += " AND 1 = 0"
 		} else {
-			query += " AND resources.owner_id IN ?"
-			queryArgs = append(queryArgs, sf.allowed)
+			cond, arg := sf.condition(ctx.db, "resources.owner_id", 1)
+			query += " AND " + cond
+			queryArgs = append(queryArgs, arg)
 		}
 	}
 	query += " ORDER BY dist ASC, similar_id ASC"
