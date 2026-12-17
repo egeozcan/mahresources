@@ -282,6 +282,9 @@ export const mediaPlaybackMethods = {
   },
 
   _animTeardown() {
+    // Whatever was on screen takes its speed menu and any queued video steps with it.
+    this._videoStepReset?.();
+    this.speedMenuOpen = false;
     this._animToken++;
     const old = rt;
     rt = null;
@@ -482,7 +485,10 @@ export const mediaPlaybackMethods = {
     this.animPlaying = true;
     this.mediaPlaying = true;
     this._animSchedule();
-    if (announce) this.announce('Playing');
+    if (announce) {
+      clearTimeout(rt.announceTimer);
+      this.announce('Playing');
+    }
   },
 
   _animPause(announce = true) {
@@ -491,7 +497,10 @@ export const mediaPlaybackMethods = {
     clearTimeout(rt.playTimer);
     this.animPlaying = false;
     this.mediaPlaying = false;
-    if (announce) this.announce(`Paused on frame ${rt.shown + 1}${rt.final ? ` of ${rt.count}` : ''}`);
+    if (announce) {
+      clearTimeout(rt.announceTimer);
+      this.announce(`Paused on frame ${rt.shown + 1}${rt.final ? ` of ${rt.count}` : ''}`);
+    }
   },
 
   _animSchedule() {

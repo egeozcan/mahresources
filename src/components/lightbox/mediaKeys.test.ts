@@ -65,23 +65,31 @@ describe('handleMediaKeydown', () => {
     expect(preventDefault).toHaveBeenCalledTimes(2);
   });
 
-  it('the rate keys of a later stage are not consumed yet', () => {
-    const s = store();
-    for (const key of ['<', '>', 't']) {
-      expect(s.handleMediaKeydown({ key }, true)).toBe(false);
-    }
-  });
-
-  it('the frame keys step an animation and are left alone when there is none', () => {
+  it('the rate keys change the speed and are left alone when nothing on screen has one', () => {
     const s = store();
     const preventDefault = vi.fn();
-    s.animStep = vi.fn(() => true);
-    expect(s.handleMediaKeydown({ key: '.', preventDefault }, true)).toBe(true);
-    expect(s.handleMediaKeydown({ key: ',', preventDefault }, true)).toBe(true);
-    expect(s.animStep.mock.calls).toEqual([[1], [-1]]);
+    s.stepRate = vi.fn(() => true);
+    expect(s.handleMediaKeydown({ key: '>', preventDefault }, true)).toBe(true);
+    expect(s.handleMediaKeydown({ key: '<', preventDefault }, true)).toBe(true);
+    expect(s.stepRate.mock.calls).toEqual([[1], [-1]]);
     expect(preventDefault).toHaveBeenCalledTimes(2);
 
-    s.animStep = vi.fn(() => false);
+    s.stepRate = vi.fn(() => false);
+    expect(s.handleMediaKeydown({ key: '>', preventDefault }, true)).toBe(false);
+    expect(s.handleMediaKeydown({ key: 't', preventDefault }, true)).toBe(false);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it('the frame keys step the frame on screen and are left alone when there is none', () => {
+    const s = store();
+    const preventDefault = vi.fn();
+    s.frameStep = vi.fn(() => true);
+    expect(s.handleMediaKeydown({ key: '.', preventDefault }, true)).toBe(true);
+    expect(s.handleMediaKeydown({ key: ',', preventDefault }, true)).toBe(true);
+    expect(s.frameStep.mock.calls).toEqual([[1], [-1]]);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+
+    s.frameStep = vi.fn(() => false);
     expect(s.handleMediaKeydown({ key: '.', preventDefault }, true)).toBe(false);
     expect(preventDefault).toHaveBeenCalledTimes(2);
   });

@@ -1382,6 +1382,7 @@ export const navigationMethods = {
     if (this.animMode) return this.toggleAnimation();
     const player = this._currentPlayer();
     if (!player) return false;
+    this._videoStepSilence?.();
     if (player.paused) {
       // A refused or interrupted play() is not an error worth surfacing; the element's own
       // pause/play events keep mediaPlaying honest either way.

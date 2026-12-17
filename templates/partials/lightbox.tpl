@@ -341,11 +341,13 @@
                         controls
                         class="transition-all duration-300 motion-reduce:transition-none"
                         :class="$store.lightbox.isNovideo() ? 'w-full h-12' : ['max-h-[90vh]', $store.lightbox._mediaMaxWidthClass()]"
-                        x-init="$store.lightbox.videoFrameReady = false; $store.lightbox.mediaPlaying = false; $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
-                        @play="$store.lightbox.syncPlaying($event)"
-                        @pause="$store.lightbox.syncPlaying($event)"
+                        x-init="$store.lightbox.videoFrameReady = false; $store.lightbox.mediaPlaying = false; $store.lightbox.syncRate($el); $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
+                        @play="$store.lightbox.syncPlaying($event); $store.lightbox.clearVideoTime()"
+                        @pause="$store.lightbox.syncPlaying($event); $store.lightbox.syncVideoTime($event)"
+                        @seeked="$store.lightbox.syncVideoTime($event)"
+                        @ratechange="$store.lightbox.syncRate($event)"
                         @ended="$store.lightbox.syncPlaying($event)"
-                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.onVideoMetadata($event)"
+                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.syncRate($el); $store.lightbox.onVideoMetadata($event)"
                         @loadeddata="$store.lightbox.onMediaLoaded($event); $store.lightbox.onVideoFrameReadiness($event)"
                         @emptied="$store.lightbox.onVideoFrameReadiness($event); $store.lightbox.syncPlaying($event)"
                         @error="$store.lightbox.onMediaError($event); $store.lightbox.onVideoFrameReadiness($event)"
@@ -395,8 +397,9 @@
                         controls
                         preload="metadata"
                         class="w-full focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
-                        x-init="$store.lightbox.mediaPlaying = false; $nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
-                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.onMediaLoaded($event)"
+                        x-init="$store.lightbox.mediaPlaying = false; $store.lightbox.syncRate($el); $nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
+                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.syncRate($el); $store.lightbox.onMediaLoaded($event)"
+                        @ratechange="$store.lightbox.syncRate($event)"
                         @play="$store.lightbox.syncPlaying($event)"
                         @pause="$store.lightbox.syncPlaying($event)"
                         @ended="$store.lightbox.syncPlaying($event)"
@@ -713,9 +716,9 @@
             </button>
             <button
                 type="button"
-                x-show="$store.lightbox.animMode === 'decoder'"
+                x-show="$store.lightbox.animMode === 'decoder' || $store.lightbox.mediaControlsKind() === 'video'"
                 data-media-prev-frame
-                @click.stop="$store.lightbox.animStep(-1)"
+                @click.stop="$store.lightbox.frameStep(-1)"
                 class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
                 title="Previous frame (,)"
                 aria-label="Previous frame"
@@ -727,9 +730,9 @@
             </button>
             <button
                 type="button"
-                x-show="$store.lightbox.animMode === 'decoder'"
+                x-show="$store.lightbox.animMode === 'decoder' || $store.lightbox.mediaControlsKind() === 'video'"
                 data-media-next-frame
-                @click.stop="$store.lightbox.animStep(1)"
+                @click.stop="$store.lightbox.frameStep(1)"
                 class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
                 title="Next frame (.)"
                 aria-label="Next frame"
@@ -740,13 +743,67 @@
                 </svg>
             </button>
             {# aria-live off: the counter is visual. announce() speaks the frame after a step settles. #}
+            {# An animation shows "Frame 4 / 48"; a video shows the paused time, "0:01.040". #}
             <output
-                x-show="$store.lightbox.animMode === 'decoder'"
+                x-show="$store.lightbox.frameCounterShown()"
                 data-media-frame-counter
                 aria-live="off"
                 class="bg-black/50 px-3 py-1.5 rounded tabular-nums"
-                x-text="$store.lightbox.animCounterText()"
+                x-text="$store.lightbox.frameCounterLabel()"
             ></output>
+            {# Speed: a button opening a menu of radio items for video and audio. Escape closes only the #}
+            {# menu (stopped and prevented, so the viewer's own Escape never sees it; on the wrapper,    #}
+            {# so it holds while focus is still on the button); an outside click or focus                #}
+            {# leaving closes it too, and only Escape and a pick return focus to the button.             #}
+            <div
+                x-show="['video', 'audio'].includes($store.lightbox.mediaControlsKind())"
+                class="relative"
+                data-speed-wrap
+                @click.outside="$store.lightbox.closeSpeedMenu(false)"
+                @focusout="if (!$el.contains($event.relatedTarget)) $store.lightbox.closeSpeedMenu(false)"
+                @keydown.escape="if ($store.lightbox.speedMenuOpen) { $event.stopPropagation(); $event.preventDefault(); $store.lightbox.closeSpeedMenu(true) }"
+            >
+                <button
+                    type="button"
+                    data-media-speed
+                    @click.stop="$store.lightbox.toggleSpeedMenu()"
+                    class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 tabular-nums pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                    aria-haspopup="menu"
+                    aria-controls="lightbox-speed-menu"
+                    :aria-expanded="$store.lightbox.speedMenuOpen ? 'true' : 'false'"
+                    :aria-label="'Playback speed, ' + $store.lightbox.rateLabelText()"
+                    title="Playback speed (&lt; slower, &gt; faster)"
+                    x-text="$store.lightbox.rateLabelText()"
+                ></button>
+                <div
+                    id="lightbox-speed-menu"
+                    data-speed-menu
+                    role="menu"
+                    aria-label="Playback speed"
+                    {# :hidden, not x-show: x-show defers showing to a frame, and a menu closed before that frame is shown anyway afterwards. #}
+                    :hidden="!$store.lightbox.speedMenuOpen"
+                    hidden
+                    @keydown="$store.lightbox.onSpeedMenuKey($event)"
+                    @mousedown.prevent
+                    class="absolute bottom-full right-0 mb-2 min-w-28 py-1 rounded bg-stone-900/95 text-white ring-1 ring-white/15 shadow-lg z-50"
+                >
+                    <template x-for="rate in $store.lightbox.speedRates()" :key="rate">
+                        <button
+                            type="button"
+                            role="menuitemradio"
+                            tabindex="-1"
+                            :aria-checked="$store.lightbox.mediaRate === rate ? 'true' : 'false'"
+                            @click.stop="$store.lightbox.pickSpeed(rate)"
+                            class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm tabular-nums hover:bg-white/20 focus:bg-white/20 focus:outline-hidden focus:ring-2 focus:ring-inset focus:ring-white/50"
+                        >
+                            <span x-text="rate + 'x'"></span>
+                            <svg x-show="$store.lightbox.mediaRate === rate" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                            </svg>
+                        </button>
+                    </template>
+                </div>
+            </div>
         </div>
 
         <!-- Save frame (videos, and animations in decoder mode) -->

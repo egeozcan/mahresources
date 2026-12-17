@@ -42,8 +42,7 @@ export const mediaKeysMethods = {
     return this._runMediaKey(action, event);
   },
 
-  // Each case returns true after preventDefault() when it consumed the key. A later stage adds
-  // video stepping and the rate actions.
+  // Each case returns true after preventDefault() when it consumed the key.
   _runMediaKey(action, event) {
     switch (action) {
       case 'togglePlay': {
@@ -53,7 +52,13 @@ export const mediaKeysMethods = {
       }
       case 'framePrev':
       case 'frameNext': {
-        if (!this.animStep(action === 'frameNext' ? 1 : -1)) return false;
+        if (!this.frameStep(action === 'frameNext' ? 1 : -1)) return false;
+        event.preventDefault?.();
+        return true;
+      }
+      case 'rateDown':
+      case 'rateUp': {
+        if (!this.stepRate(action === 'rateUp' ? 1 : -1)) return false;
         event.preventDefault?.();
         return true;
       }

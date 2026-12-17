@@ -104,7 +104,8 @@ export const frameCaptureMethods = {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const time = video.currentTime;
+    // After a step the presented frame's own timestamp names it; otherwise wherever the video sits.
+    const time = this.videoPresentedTime?.(video) ?? video.currentTime;
     const label = formatFrameTime(time);
     return { canvas, label, fields: { time: String(time) }, saved: `Frame at ${label} saved as a new image` };
   },
