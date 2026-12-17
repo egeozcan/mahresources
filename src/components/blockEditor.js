@@ -69,6 +69,8 @@ const WIDGET_TYPES = new Set(['table', 'calendar', 'gallery', 'references', 'spr
 // controls with data-no-activate.
 // What in a waiting text rendering could take focus: out of the Tab order while it waits.
 const WAITING_FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]';
+// What keeps its own double-click in a block's reading view (editors, controls, links, widgets).
+const DBLCLICK_IGNORE = 'a, button, input, select, textarea, label, summary, iframe, [contenteditable], [role="button"], [tabindex], [data-shortcode-interactive], meta-shortcode[data-editable="true"]';
 const NO_ACTIVATE = 'a, button, input, select, textarea, summary, label, [role="button"], [contenteditable], [data-no-activate]';
 
 // What a widget's edit UI can hand focus to first.
@@ -437,7 +439,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       // A boolean, not the list: $watch stringifies what it watches on every
       // change, and the list changes on every keystroke.
       this.$watch(() => !this.leadRetired && (this.blocks || []).some((b) => b.type === 'text'), (has) => {
-        if (has) this.leadRetired = true;
+        if (has) this._retireLead();
       });
       const bar = this._root.querySelector('[data-note-mode-bar]');
       const header = document.querySelector('.header');
@@ -731,6 +733,61 @@ export function blockEditor(noteId, initialBlocks = []) {
       userSettings.whenLoaded().then(() => {
         if (!this._handlesToggled) this.handlesAlways = userSettings.get('blockHandlesAlways') === true;
       });
+    },
+
+    // The first text block took over the description: the lead section goes, but not
+    // while its editor is open (the text being typed would vanish with it). It goes
+    // when the editor closes, by Save, Cancel or a keyboard exit.
+    _retireLead() {
+      const lead = this._root?.querySelector('.note-sheet-lead');
+      const open = () => !!lead?.querySelector('[data-description-editor]');
+      if (!open()) {
+        this.leadRetired = true;
+        return;
+      }
+      const observer = new MutationObserver(() => {
+        if (open()) return;
+        observer.disconnect();
+        this.leadRetired = true;
+      });
+      observer.observe(lead, { childList: true, subtree: true });
+    },
+
+    // Before a text block is added, an open lead description editor commits what is in
+    // it, so the add never races its save (the first text block feeds the description).
+    // It waits out a save already in flight. A failed save leaves the editor open and
+    // visible with its message, and the add goes on.
+    async _flushLead() {
+      if (this.leadRetired) return;
+      const editor = this._root?.querySelector('.note-sheet-lead [data-description-editor]');
+      const data = editor ? window.Alpine?.$data?.(editor.closest('[x-data^="descriptionEditor"]')) : null;
+      if (!data?.editing) return;
+      for (let waited = 0; data.saving && waited < 100; waited++) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (data.editing && !data.saving) await data.save({ reload: false });
+    },
+
+    // A double-click on a text or heading block's reading view enters edit mode with the
+    // cursor in that block, as a double-click on the description does. A link, a control,
+    // a form field or an interactive shortcode keeps its own double-click.
+    onBlockDblClick(event, block) {
+      if (this.editMode) return;
+      const hit = event.target.closest?.(DBLCLICK_IGNORE);
+      if (hit && hit !== event.currentTarget && event.currentTarget.contains(hit)) return;
+      // The double-click selected a word; the editor should open without it.
+      window.getSelection?.()?.removeAllRanges();
+      this.toggleEditMode({ focusBlockId: block.id });
+    },
+
+    // Start writing, on a note with no blocks: edit mode, and a text block with the cursor in it.
+    async startWriting() {
+      if (this.blocks.length > 0) return;
+      this._holdKeys();
+      if (!this.editMode) {
+        await this.toggleEditMode();
+        // Edit mode's own entry focus (the end button) settles first.
+        await this.$nextTick();
+      }
+      await this.addBlock('text');
     },
 
     // The block entry focus lands on: the first whose top is at or below the
@@ -1178,6 +1235,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (!option || !picker) return;
       const saved = picker;
       this.closePicker('none');
+      this._holdKeys();
       const target = saved.target;
       let id;
       if (target.mode === 'start') id = await this.addBlock(option.type, null, { atStart: true });
@@ -1187,6 +1245,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         // adding at the end instead would put the block somewhere the user didn't choose.
         if (!after) {
           this.error = 'The block you were inserting next to no longer exists. Nothing was added.';
+          this._releaseKeys();
           this._returnPickerFocus(saved);
           return;
         }
@@ -1454,10 +1513,11 @@ export function blockEditor(noteId, initialBlocks = []) {
       };
     },
 
-    async toggleEditMode() {
+    async toggleEditMode({ focusBlockId = null } = {}) {
       if (!this.editMode) {
-        // The anchor is chosen before the mode flips, from where the blocks are now.
-        const anchor = this._anchorBlockId();
+        // The anchor is chosen before the mode flips, from where the blocks are now: the
+        // block that was double-clicked, or the first one on screen.
+        const anchor = focusBlockId !== null ? String(focusBlockId) : this._anchorBlockId();
         this.anchorBlockId = anchor;
         this._doneWarned = {};
         this.editingBlocks.clear();
@@ -1472,6 +1532,14 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._wantNearbyText();
         this.announce('Editing blocks');
         const startedFrom = document.activeElement;
+        if (focusBlockId !== null) {
+          // A double-click: the cursor goes into the block that was double-clicked.
+          this.$nextTick(() => {
+            this._focusBlockEdge(anchor, 'down');
+            raf(() => this._reanchorEntry());
+          });
+          return;
+        }
         this.$nextTick(() => {
           // A field the user already moved into (a click right after Edit Blocks)
           // keeps focus; entry focus only replaces the button that started it.
@@ -2944,11 +3012,81 @@ export function blockEditor(noteId, initialBlocks = []) {
      * new block (see _focusNewBlock).
      */
     addBlock(type, afterPosition = null, { atStart = false } = {}) {
-      return this._track(this._addBlock(type, afterPosition, atStart)).catch(() => undefined);
+      return this._track(this._addBlock(type, afterPosition, atStart)).catch(() => undefined).finally(() => this._releaseKeys());
+    },
+
+    // Keys typed while a key-driven add is in flight. The picker closing, an Enter in a
+    // heading and a dropped to-do item all leave focus on nothing (or on a field that is
+    // about to be left) until the new block mounts, so those keys would be lost or land
+    // in the wrong place. Printable keys and Backspace are held here, in a string, and
+    // typed into the new block once it has focus (_replayKeys). Everything else passes
+    // through; Escape, Tab and a pointer press mean the user has moved on, so the held
+    // text is dropped. A timer bounds it, and addBlock releases it however the add ends.
+    _holdKeys() {
+      if (this._keyHold || typeof document === 'undefined') return;
+      const hold = { text: '', timer: null, off: null };
+      const events = ['keydown', 'pointerdown'];
+      const onEvent = (event) => {
+        if (event.type === 'pointerdown') {
+          this._releaseKeys();
+          return;
+        }
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          this._releaseKeys();
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key === 'Backspace') {
+          event.preventDefault();
+          event.stopPropagation();
+          hold.text = Array.from(hold.text).slice(0, -1).join('');
+        } else if (Array.from(event.key).length === 1) {
+          event.preventDefault();
+          event.stopPropagation();
+          hold.text += event.key;
+        }
+      };
+      for (const type of events) document.addEventListener(type, onEvent, true);
+      hold.off = () => {
+        for (const type of events) document.removeEventListener(type, onEvent, true);
+        clearTimeout(hold.timer);
+      };
+      hold.timer = setTimeout(() => this._releaseKeys(), 30000);
+      this._keyHold = hold;
+    },
+
+    // Stop holding keys and return what was held.
+    _releaseKeys() {
+      const hold = this._keyHold;
+      if (!hold) return '';
+      this._keyHold = null;
+      hold.off();
+      return hold.text;
+    },
+
+    // Type the held keys into the field that has focus inside the new block's card; a
+    // block with no field to type in (its handle has focus) drops them.
+    _replayKeys(id) {
+      const text = this._releaseKeys();
+      if (!text) return;
+      const active = document.activeElement;
+      if (!active || !this._blockCard(id)?.contains(active)) return;
+      const view = textEditors.get(String(id))?.view;
+      if (view && view.dom.contains(active)) {
+        view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.type', scrollIntoView: true });
+      } else if (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT') {
+        active.setRangeText(text, active.selectionStart, active.selectionEnd, 'end');
+        active.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      }
     },
 
     async _addBlock(type, afterPosition, atStart = false) {
       this.dismissError();
+      // Where focus is as the add starts: if the user has put it on another field by the time
+      // the block exists, the new block does not take it back (_focusNewBlock).
+      const startFocus = document.activeElement;
+      if (type === 'text') await this._flushLead();
       const before = new Set(this.blocks.map((b) => b.id));
       let position;
       try {
@@ -3012,7 +3150,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.announce(at >= 0
           ? `${this.getBlockTypeLabel(type)} block added, block ${at + 1} of ${this.blocks.length}`
           : `${this.getBlockTypeLabel(type)} block added`);
-        if (at >= 0 && this.editMode) await this._focusNewBlock(id, type);
+        if (at >= 0 && this.editMode) await this._focusNewBlock(id, type, startFocus);
         return id;
       } catch (err) {
         // The banner names the add and offers Try again. If a new block of this type sits
@@ -3031,7 +3169,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._structuralEpoch++;
         const at = this.blocks.findIndex((b) => b.id === landedId);
         this.announce(`${label} block added, block ${at + 1} of ${this.blocks.length}`);
-        if (this.editMode) await this._focusNewBlock(landedId, type);
+        if (this.editMode) await this._focusNewBlock(landedId, type, startFocus);
         return landedId;
       }
     },
@@ -3050,27 +3188,44 @@ export function blockEditor(noteId, initialBlocks = []) {
     // first), a heading's or to-do's field, and for every other type the block's handle
     // (a widget is already active). The new card mounts after the reload, so this waits
     // for the field to be on screen.
-    async _focusNewBlock(id, type) {
+    async _focusNewBlock(id, type, startedFrom = document.activeElement) {
+      let from = startedFrom;
       for (let tries = 0; tries < 60; tries++) {
         await this.$nextTick();
         const card = this._blockCard(id);
+        // Focus the user moved on their own, to a field outside the new block, is not
+        // taken back (the same rule as _focusEditUi). Focus on nothing, or in the block, is fair game.
+        const now = document.activeElement;
+        if (now !== from && now && now !== document.body && !card?.contains(now)) {
+          this._releaseKeys();
+          return;
+        }
+        from = now;
         const shown = (el) => !!el && el.getClientRects().length > 0;
         if (card && !this.loading) {
           if (type === 'text') {
             // The editor can still be parked (measuring) when this first succeeds, and a
             // hidden element takes no focus: only stop once focus is really in the card.
-            if (await this.focusTextEditor(id, 'down') && card.contains(document.activeElement)) return;
+            if (await this.focusTextEditor(id, 'down') && card.contains(document.activeElement)) {
+              this._replayKeys(id);
+              return;
+            }
           } else {
             const field = type === 'heading' || type === 'todos' ? card.querySelector('textarea[data-block-input]') : null;
             const target = shown(field) ? field : card.querySelector('[data-block-control="menu"]');
             if (shown(target)) {
               target.focus({ preventScroll: false });
-              if (document.activeElement === target) return;
+              if (document.activeElement === target) {
+                this._replayKeys(id);
+                return;
+              }
             }
           }
+          from = document.activeElement;
         }
         await new Promise((resolve) => raf(resolve));
       }
+      this._releaseKeys();
     },
 
     // Enter in a heading, and Enter on an empty last to-do item: a text block directly
@@ -3078,8 +3233,12 @@ export function blockEditor(noteId, initialBlocks = []) {
     // while the add is in flight does nothing.
     addTextBelow(blockId) {
       const block = this.blocks.find((b) => String(b.id) === String(blockId));
-      if (!block || !this.editMode || this._keyAdding) return Promise.resolve(undefined);
+      if (!block || !this.editMode || this._keyAdding) {
+        this._releaseKeys();
+        return Promise.resolve(undefined);
+      }
       this._keyAdding = true;
+      this._holdKeys();
       return this.addBlock('text', block.position).finally(() => { this._keyAdding = false; });
     },
 

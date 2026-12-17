@@ -336,6 +336,8 @@
                         <div class="block-text" data-text-block :data-text-stage="textStage(block.id)">
                             {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. The stage argument makes it re-run when the block's editor takes over or is waited for. #}
                             <div class="prose max-w-none font-sans" data-text-block-rendered
+                                 :title="editMode ? null : 'Double-click to edit'"
+                                 @dblclick="onBlockDblClick($event, block)"
                                  x-init="registerTextRendering($el, block.id)"
                                  x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id], textStage(block.id))"
                                  @pointerdown="onTextRenderingPress($event)"
@@ -385,7 +387,7 @@
                     <template x-if="block.type === 'heading'">
                         <div>
                             <template x-if="!editMode">
-                                <div>
+                                <div title="Double-click to edit" @dblclick="onBlockDblClick($event, block)">
                                     <h1 x-show="block.content?.level === 1" x-text="block.content?.text || ''" class="text-3xl font-bold"></h1>
                                     <h2 x-show="block.content?.level === 2 || !block.content?.level" x-text="block.content?.text || ''" class="text-2xl font-bold"></h2>
                                     <h3 x-show="block.content?.level === 3" x-text="block.content?.text || ''" class="text-xl font-bold"></h3>
@@ -427,7 +429,7 @@
 
                     {# Todos block #}
                     <template x-if="block.type === 'todos'">
-                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) }, (id, api) => registerBlockApi(id, api))">
+                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id), holdKeys: () => _holdKeys(), releaseKeys: () => _releaseKeys() }, (id, api) => registerBlockApi(id, api))">
                             {# WS6 finding 126: with no items this rendered an empty <ul>, so the #}
                             {# whole card collapsed to its padding — a zero-height blank box, while #}
                             {# gallery, references and table each say what is missing. Two sibling  #}
@@ -1411,9 +1413,14 @@
         </template>
         </div>
 
-        {# Empty state #}
-        <div x-show="blocks.length === 0 && !loading" class="text-center py-8 text-stone-500">
-            <p>No blocks yet.</p>
+        {# Empty state. A note with a description says "No blocks yet." (the description above it is content); without one the whole note is empty. In view mode "Start writing" enters edit mode and adds a text block; in edit mode the end inserter below is the way in. #}
+        <div x-show="blocks.length === 0 && !loading" class="text-center py-8 text-stone-600" data-testid="note-empty-state">
+            <p>{% if note.Description %}No blocks yet.{% else %}This note has no content yet.{% endif %}</p>
+            <button type="button"
+                    x-show="!editMode"
+                    @click="startWriting()"
+                    data-testid="note-start-writing"
+                    class="mt-3 px-3 py-1 text-sm font-sans rounded border bg-white text-stone-700 border-stone-300 hover:bg-stone-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Start writing</button>
             <p x-show="editMode" class="text-sm mt-2">Click "Add Block" below to get started.</p>
         </div>
 

@@ -84,6 +84,26 @@ describe('to-do keys', () => {
     expect(keyOps.addTextBelow).toHaveBeenCalledTimes(1);
   });
 
+  test('Enter on an empty last item holds the typed keys before its save, and releases them if the save throws', async () => {
+    const { c, keyOps } = todos([{ id: 'a', label: 'one' }, { id: 'b', label: '' }]);
+    const order: string[] = [];
+    (keyOps as any).holdKeys = vi.fn(() => order.push('hold'));
+    (keyOps as any).releaseKeys = vi.fn(() => order.push('release'));
+    keyOps.addTextBelow.mockImplementation(() => order.push('add'));
+    c.onKeydown(key(field(''), 'Enter'), 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['hold', 'add']);
+
+    const failing = todos([{ id: 'a', label: 'one' }, { id: 'b', label: '' }]);
+    const ops: any = failing.keyOps;
+    ops.holdKeys = vi.fn();
+    ops.releaseKeys = vi.fn();
+    failing.c.saveContentFn = () => Promise.reject(new Error('down'));
+    await expect(failing.c.enter(field(''), 1)).rejects.toThrow('down');
+    expect(ops.releaseKeys).toHaveBeenCalledTimes(1);
+    expect(ops.addTextBelow).not.toHaveBeenCalled();
+  });
+
   test('Enter in the empty-list row does nothing', () => {
     const { c, keyOps } = todos([]);
     c.onKeydown(key(field(''), 'Enter'), -1);

@@ -94,7 +94,15 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
       const item = this.items[idx];
       if (!item) return;
       if (blank(item) && idx === this.items.length - 1) {
-        await this._drop(idx);
+        // The item goes first and the save is awaited, with focus on nothing: the keys typed
+        // meanwhile are held for the text block that follows.
+        this.keyOps?.holdKeys?.();
+        try {
+          await this._drop(idx);
+        } catch (err) {
+          this.keyOps?.releaseKeys?.();
+          throw err;
+        }
         this.keyOps?.addTextBelow?.();
         return;
       }

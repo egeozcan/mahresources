@@ -6,6 +6,7 @@
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../../fixtures/a11y.fixture';
 import AxeBuilder from '@axe-core/playwright';
+import { blockAction } from '../../helpers/block-actions';
 
 const BLOCK_URL = /\/v1\/note\/block\?/;
 const STATE_URL = /\/v1\/note\/block\/state\?/;
@@ -113,6 +114,11 @@ test.describe('Note editing: save recovery', () => {
     await err.locator('[data-block-save-discard]').click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toBeVisible();
+    const results = await new AxeBuilder({ page })
+      .include('[role="alertdialog"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(results.violations, JSON.stringify(results.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.html.slice(0, 120)) })), null, 2)).toEqual([]);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(err).toBeVisible();
     await expect(editor).toHaveText('doomed edit');
@@ -210,6 +216,36 @@ test.describe('Note editing: save recovery', () => {
     await retry.click();
     await expect(page.locator('.block-card')).toHaveCount(2);
     await expect(card(page, second)).toHaveCount(0);
+  });
+
+  test('a failed move shows Try again, and Try again lands it once', async ({ page, apiClient }) => {
+    const second = (await apiClient.createBlock(noteId, 'text', 'e', { text: 'second' })).id;
+    await page.goto(`/note?id=${noteId}`);
+    await page.getByText('Edit Blocks').click();
+    await expect(page.locator('.block-card')).toHaveCount(2);
+
+    let failMove = true;
+    let reorders = 0;
+    await page.route(/\/v1\/note\/blocks\/reorder/, async (route) => {
+      if (route.request().method() === 'POST') {
+        if (failMove) { failMove = false; return fail(500, 'move down')(route); }
+        reorders++;
+      }
+      return route.fallback();
+    });
+    await blockAction(page, textId, 'move-down');
+    const retry = page.getByTestId('note-banner-retry');
+    await expect(retry).toBeVisible();
+    await expect(page.locator('.block-editor [role="alert"]').first()).toContainText("Couldn't move block 1");
+    // Nothing moved yet.
+    await expect(page.locator('.block-card').first()).toHaveAttribute('data-block-id', String(textId));
+
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(page.locator('.block-card').first()).toHaveAttribute('data-block-id', String(second));
+    expect(reorders).toBe(1);
+    const order = (await apiClient.getBlocks(noteId)).sort((a: any, b: any) => (a.position < b.position ? -1 : 1)).map((b: any) => b.id);
+    expect(order).toEqual([second, textId]);
   });
 
   test('a failed save is retried when the tab becomes visible again', async ({ page, apiClient }) => {
