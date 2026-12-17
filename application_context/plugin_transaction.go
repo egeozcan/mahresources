@@ -11,13 +11,10 @@ import (
 //
 // The queue exists because of what an after-hook means. Every entity path in
 // this package fires its before-hook before opening a transaction and its
-// after-hook after committing, so plugin Lua runs with a host transaction open
-// only inside runBoundTransaction: a plugin's mah.db.transaction, and a note
-// app's creation (CreateNoteApp), whose steps fire before-hooks while it is
-// open. (One path still fires hooks inside a plain transaction: a note app's
-// grant save, PutNoteAppGrants, when it creates a dedicated group.) An
-// after-hook dispatched inside one would announce a write that can still roll
-// back — to a plugin that is free to act on it.
+// after-hook after committing, so no plugin Lua has ever run with a host
+// transaction open. mah.db.transaction is the first thing that can put one
+// there, and an after-hook dispatched inside it would announce a write that can
+// still roll back — to a plugin that is free to act on it.
 //
 // Before-hooks are deliberately NOT deferred: their job is to veto, so they
 // have to run before the write they are vetoing.

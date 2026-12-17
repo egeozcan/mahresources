@@ -4,7 +4,10 @@ package application_context
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,10 +29,13 @@ func TestNoteAppCreateRefusesRowsAHookRemoved_Postgres(t *testing.T) {
 	})
 }
 
-// noteAppTaggerPlugin writes something observable from each hook a note app's
-// creation fires: a tag per hook, through mah.db, so it joins the creation's
-// transaction (the before-hooks) or runs after its commit (after_note_create).
-// Its before_note_create tag is the creation's first write.
+func TestNoteAppCreateOnANoteMovedOutOfScope_Postgres(t *testing.T) {
+	runNoteAppCreateOnANoteMovedOutOfScope(t, newOwnerLockPGContext)
+}
+
+// noteAppTaggerPlugin writes a tag from each hook a note app's creation fires,
+// through mah.db, so a test can watch the database at the moment each hook
+// runs.
 const noteAppTaggerPlugin = `plugin = { name = "tagger", version = "1.0", description = "creates a tag from each note app creation hook" }
 function init()
     mah.on("before_note_create", function(data)
@@ -47,13 +53,26 @@ function init()
 end
 `
 
-// newNoteAppLockPGContext is a PostgreSQL context with the tagger plugin, the
-// note app tables and an owner group, plus a second connection pool to the same
+// noteAppHookCounterPlugin counts the before- and after-hooks a note app's
+// creation fires and reports them on page_top as "before/after".
+const noteAppHookCounterPlugin = `plugin = { name = "hookcounter", version = "1.0", description = "counts note app creation hooks" }
+local before, after = 0, 0
+function init()
+    mah.on("before_note_create", function(data) before = before + 1; return data end)
+    mah.on("before_group_create", function(data) before = before + 1; return data end)
+    mah.on("after_note_create", function(data) after = after + 1; return data end)
+    mah.on("after_group_create", function(data) after = after + 1; return data end)
+    mah.inject("page_top", function(ctx) return before .. "/" .. after end)
+end
+`
+
+// newNoteAppLockPGContext is a PostgreSQL context with these plugins, the note
+// app tables and an owner group, plus a second connection pool to the same
 // database (the context's own read-only handle) for watching pg_locks and
 // holding advisory locks from another session.
-func newNoteAppLockPGContext(t *testing.T) (*MahresourcesContext, *models.Group, *sqlx.DB) {
+func newNoteAppLockPGContext(t *testing.T, sources map[string]string) (*MahresourcesContext, *models.Group, *sqlx.DB) {
 	t.Helper()
-	ctx := newPostgresPluginContext(t, map[string]string{"tagger": noteAppTaggerPlugin})
+	ctx := newPostgresPluginContext(t, sources)
 	require.NoError(t, ctx.db.AutoMigrate(&models.Session{}, &models.ApiToken{}))
 	migrateNoteAppTables(t, ctx.db)
 	owner := naGroup(t, ctx, "owner", nil)
@@ -62,79 +81,174 @@ func newNoteAppLockPGContext(t *testing.T) (*MahresourcesContext, *models.Group,
 
 var noteAppLockTestGrants = []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
 
-// recordFirstWriteLocks registers a GORM callback before every INSERT, UPDATE
-// and DELETE that, for the first one only, records the advisory locks the
-// writing backend holds (read from another session, as pg_locks sees them). A
-// plugin hook's mah.db writes go through the same *gorm.DB, so they count.
-func recordFirstWriteLocks(t *testing.T, db *gorm.DB, watcher *sqlx.DB) func() (map[int64]bool, string, bool) {
+// withGroupTreeLockWait sets groupTreeLockWait for the test.
+func withGroupTreeLockWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	previous := groupTreeLockWait
+	groupTreeLockWait = wait
+	t.Cleanup(func() { groupTreeLockWait = previous })
+}
+
+// noteAppCreateEvent is one statement a note app's creation (or one of its
+// hooks) sent, in order: "tree-lock" for the shared tree lock request,
+// "create:<table>" for an INSERT, "tag:<name>" for the tagger's tags. An
+// INSERT also records, as another session saw it at that moment, how many
+// backends held or awaited the tree lock and which other backends had a
+// transaction open.
+type noteAppCreateEvent struct {
+	what            string
+	treeLockHolders int64
+	openTxs         []string
+}
+
+// recordNoteAppCreateEvents registers GORM callbacks that record those events.
+// A hook's mah.db writes go through the same *gorm.DB, so they are recorded
+// too.
+func recordNoteAppCreateEvents(t *testing.T, db *gorm.DB, watcher *sqlx.DB) func() []noteAppCreateEvent {
 	t.Helper()
 	var mu sync.Mutex
-	var held map[int64]bool
-	var table string
-	seen := false
-	observe := func(tx *gorm.DB) {
+	var events []noteAppCreateEvent
+	classid, objid := advisoryKeyParts(groupTreeAdvisoryLockKey)
+	onCreate := func(tx *gorm.DB) {
+		e := noteAppCreateEvent{what: "create:" + tx.Statement.Table}
+		if tx.Statement.Table == "tags" && tx.Statement.ReflectValue.Kind() == reflect.Struct {
+			e.what = "tag:" + tx.Statement.ReflectValue.FieldByName("Name").String()
+		}
+		// The writer's own backend has a transaction open when GORM wrapped the
+		// INSERT in one (or the write joined a caller's): leave it out, by pid.
+		var writer int64
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			if err := tx.Statement.ConnPool.QueryRowContext(tx.Statement.Context, "SELECT pg_backend_pid()").Scan(&writer); err != nil {
+				t.Errorf("read the writer's backend pid: %v", err)
+			}
+		}
+		if err := watcher.Get(&e.treeLockHolders, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND classid::bigint = $1 AND objid::bigint = $2 AND objsubid = 1`, classid, objid); err != nil {
+			t.Errorf("read pg_locks: %v", err)
+		}
+		if err := watcher.Select(&e.openTxs, `SELECT pid::text || ' ' || state || ': ' || query FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid() AND pid <> $1 AND xact_start IS NOT NULL`, writer); err != nil {
+			t.Errorf("read pg_stat_activity: %v", err)
+		}
 		mu.Lock()
-		defer mu.Unlock()
-		if seen {
-			return
+		events = append(events, e)
+		mu.Unlock()
+	}
+	onRaw := func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock_shared") {
+			mu.Lock()
+			events = append(events, noteAppCreateEvent{what: "tree-lock"})
+			mu.Unlock()
 		}
-		seen = true
-		table = tx.Statement.Table
-		var pid int64
-		if err := tx.Statement.ConnPool.QueryRowContext(tx.Statement.Context, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-			t.Errorf("read the writer's backend pid: %v", err)
-			return
-		}
-		held = heldAdvisoryKeys(t, watcher, pid)
 	}
 	cb := db.Callback()
-	require.NoError(t, cb.Create().Before("gorm:create").Register("test:first_write_locks_create", observe))
-	require.NoError(t, cb.Update().Before("gorm:update").Register("test:first_write_locks_update", observe))
-	require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:first_write_locks_delete", observe))
-	return func() (map[int64]bool, string, bool) {
+	require.NoError(t, cb.Create().Before("gorm:create").Register("test:note_app_create_events", onCreate))
+	require.NoError(t, cb.Raw().Before("gorm:raw").Register("test:note_app_create_tree_lock", onRaw))
+	return func() []noteAppCreateEvent {
 		mu.Lock()
 		defer mu.Unlock()
-		return held, table, seen
+		return append([]noteAppCreateEvent(nil), events...)
 	}
 }
 
-// R2-5 (a), patterned on TestPluginTransactionPG_HoldsBothAdvisoryLocksBeforeTheBodyWrites:
-// a note app's creation takes the user-management and group tree advisory
-// locks before its first write, which is the before_note_create hook's tag. A
-// nested group move, merge or delete inside the creation would otherwise ask
-// for them after rows were written; with no competing transaction that
-// succeeds, which is why the hook test alone does not establish the guarantee.
-func TestNoteAppCreatePG_HoldsBothAdvisoryLocksBeforeTheFirstWrite(t *testing.T) {
-	ctx, owner, watcher := newNoteAppLockPGContext(t)
-	firstWrite := recordFirstWriteLocks(t, ctx.db, watcher)
+// No plugin hook runs while the creation's transaction is open (#226): its
+// before_note_create and before_group_create run before the transaction takes
+// the tree lock, which is its first statement, and after_note_create after the
+// commit. At each hook's write no backend holds or awaits the tree lock and
+// none but the writer itself has a transaction open, as another session sees
+// it. The note's own INSERT, inside the transaction, is the control: there the
+// tree lock is held, so the same observation does see the transaction's lock.
+//
+// It runs for an unowned note, whose transaction takes no tree lock but its
+// first one (writing an owned note takes it again, nested), and for an owned
+// one.
+//
+// Moving a group from a hook (TestNoteAppCreateHooksCanMoveGroups_Postgres)
+// shows the consequence, that a hook's exclusive tree lock is not blocked by
+// its caller; this test shows the cause, for every hook the creation fires.
+func TestNoteAppCreatePG_NoHookRunsWhileTheTransactionIsOpen(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("owned=%v", owned), func(t *testing.T) { runNoteAppCreateNoHookInTransaction(t, owned) })
+	}
+}
 
-	res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: noteAppLockTestGrants})
+func runNoteAppCreateNoHookInTransaction(t *testing.T, owned bool) {
+	ctx, owner, watcher := newNoteAppLockPGContext(t, map[string]string{"tagger": noteAppTaggerPlugin})
+	events := recordNoteAppCreateEvents(t, ctx.db, watcher)
+
+	in := CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", Grants: noteAppLockTestGrants}
+	if owned {
+		in.OwnerID = owner.ID
+	}
+	res, refusal := ctx.CreateNoteApp(in)
 	require.Nil(t, refusal)
 	require.NotNil(t, res)
 
-	held, table, seen := firstWrite()
-	require.True(t, seen, "the creation wrote nothing")
-	require.Equal(t, "tags", table, "the first write was not the before_note_create hook's tag")
-	for name, key := range map[string]int64{
-		"user-management": userManagementAdvisoryLockKey,
-		"group-tree":      groupTreeAdvisoryLockKey,
-	} {
-		if granted, ok := held[key]; !ok || !granted {
-			t.Errorf("the %s advisory lock was not held and granted at the creation's first write (held: %v)", name, held)
+	got := events()
+	index := map[string]int{}
+	for i, e := range got {
+		if _, seen := index[e.what]; !seen {
+			index[e.what] = i
 		}
+	}
+	var order []string
+	for _, e := range got {
+		order = append(order, e.what)
+	}
+	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tree-lock", "create:notes", "tag:after-note-create"} {
+		require.Contains(t, index, what, "no %s event (events: %v)", what, order)
+	}
+	// Before the lock: only the before-hooks' tags and the log entries
+	// CreateTag writes for them.
+	lock := index["tree-lock"]
+	for i := 0; i < lock; i++ {
+		require.Contains(t, []string{"tag:before-note-create", "tag:before-group-create", "create:log_entries"}, got[i].what,
+			"the transaction's tree lock was not its first statement (events: %v)", order)
+	}
+	require.Less(t, lock, index["tag:after-note-create"], "after_note_create ran before the transaction (events: %v)", order)
+
+	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tag:after-note-create"} {
+		e := got[index[what]]
+		require.Zero(t, e.treeLockHolders, "%s ran while a backend held or awaited the group tree lock", what)
+		require.Empty(t, e.openTxs, "%s ran while another backend had a transaction open", what)
+	}
+	require.Positive(t, got[index["create:notes"]].treeLockHolders, "the observation did not see the transaction's tree lock at the note's INSERT")
+}
+
+// The shared tree lock is the creation transaction's first lock. With another
+// session holding the tree lock exclusively past groupTreeLockWait (a group
+// move, merge or delete in flight), the creation answers 503 and leaves no
+// note, block, grant or dedicated group, and no after-hook fires. The
+// before-hooks did run: they run before the transaction, as for any other
+// create, and a refusal does not undo them. Once the lock is free the same
+// creation succeeds and every after-hook fires, so the empty counts are not
+// the plugin's doing.
+//
+// The unowned note is the case that pins the transaction's own lock: writing
+// an owned note takes the tree lock again (the owner placement's), which
+// would refuse it even without the first one.
+func TestNoteAppCreatePG_TreeLockHeldExclusivelyRefusesWith503AndLeavesNothing(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("owned=%v", owned), func(t *testing.T) { runNoteAppCreateTreeLockHeldExclusively(t, owned) })
 	}
 }
 
-// R2-5 (a), the order, patterned on TestPluginTransactionPG_TakesUserManagementLockBeforeTreeLock:
-// with another session holding the tree lock, the creation must already hold
-// the user-management lock while it waits for the tree lock, and must not have
-// written anything yet.
-func TestNoteAppCreatePG_TakesUserManagementLockBeforeTreeLock(t *testing.T) {
-	ctx, owner, watcher := newNoteAppLockPGContext(t)
-	withPluginTransactionLockWait(t, 30*time.Second)
-	firstWrite := recordFirstWriteLocks(t, ctx.db, watcher)
+func runNoteAppCreateTreeLockHeldExclusively(t *testing.T, owned bool) {
+	ctx, owner, other := newNoteAppLockPGContext(t, map[string]string{"hookcounter": noteAppHookCounterPlugin})
+	withGroupTreeLockWait(t, 300*time.Millisecond)
+	type counts struct{ notes, blocks, grants, groups int64 }
+	count := func() counts {
+		var c counts
+		require.NoError(t, ctx.db.Model(&models.Note{}).Count(&c.notes).Error)
+		require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Count(&c.blocks).Error)
+		require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Count(&c.grants).Error)
+		require.NoError(t, ctx.db.Model(&models.Group{}).Count(&c.groups).Error)
+		return c
+	}
+	before := count()
 
-	blockerConn, err := watcher.Connx(context.Background())
+	blockerConn, err := other.Connx(context.Background())
 	require.NoError(t, err)
 	t.Cleanup(func() { blockerConn.Close() })
 	_, err = blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", groupTreeAdvisoryLockKey)
@@ -143,117 +257,113 @@ func TestNoteAppCreatePG_TakesUserManagementLockBeforeTreeLock(t *testing.T) {
 	release := func() {
 		if !released {
 			released = true
-			blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", groupTreeAdvisoryLockKey)
+			_, err := blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", groupTreeAdvisoryLockKey)
+			require.NoError(t, err)
 		}
 	}
 	t.Cleanup(release)
+
+	in := CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", Grants: noteAppLockTestGrants}
+	if owned {
+		in.OwnerID = owner.ID
+	}
+	start := time.Now()
+	res, refusal := ctx.CreateNoteApp(in)
+	elapsed := time.Since(start)
+	require.Nil(t, res)
+	require.NotNil(t, refusal, "the creation succeeded while another session held the tree lock exclusively")
+	require.Equal(t, http.StatusServiceUnavailable, refusal.Status, "refusal: %v", refusal)
+	require.Contains(t, refusal.Err, ErrGroupTreeBusy.Error())
+	require.Less(t, elapsed, 10*time.Second, "the creation's lock wait was not bounded by groupTreeLockWait")
+	require.Equal(t, before, count(), "a note, block, grant or dedicated group survived the 503")
+	require.Equal(t, "2/0", runSlot(ctx, "page_top"), "want both before-hooks run and no after-hook fired for the refused creation")
+
+	release()
+	res, refusal = ctx.CreateNoteApp(in)
+	require.Nil(t, refusal)
+	require.NotNil(t, res)
+	require.Equal(t, counts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1}, count())
+	require.Equal(t, "4/2", runSlot(ctx, "page_top"), "want after_note_create and after_group_create fired once the creation committed")
+}
+
+// R4-1, the race: a group-limited account's creation on an existing note
+// arrives while an admin's move of the note's owner group out of its subtree is
+// in flight, holding the tree lock exclusively. The creation's checks before
+// its transaction pass (the binding's allow-list and the tree both still have
+// the group); its transaction queues on the tree lock, and once the move
+// commits it re-derives the scope there, so it must refuse the note (404) and
+// add no block. Without the re-derivation under the lock it judges the note by
+// the binding's allow-list and commits an app on a note outside the subtree.
+func TestNoteAppCreatePG_QueuedBehindAMoveOutOfScopeIsRefused(t *testing.T) {
+	ctx := newOwnerLockPGContext(t)
+	migrateNoteAppTables(t, ctx.db)
+	f := newOwnerLockFixture(t, ctx)
+	withGroupTreeLockWait(t, 30*time.Second)
+	stale := requestHandle(t, ctx, f.p) // bound while A was in S
+
+	moved := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAdmin := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAdmin)
+	adminDone := make(chan error, 1)
+	go func() {
+		adminDone <- ctx.WithTransaction(func(txc *MahresourcesContext) error {
+			if err := noteAppMoveAOut(txc, f); err != nil {
+				return err
+			}
+			close(moved)
+			select {
+			case <-release:
+			case <-time.After(60 * time.Second):
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-moved:
+	case err := <-adminDone:
+		t.Fatalf("admin move of A: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("admin move of A never ran")
+	}
+	require.Positive(t, countAdvisoryLocks(t, ctx, groupTreeAdvisoryLockKey, true), "the admin's move does not hold the tree lock")
 
 	type outcome struct {
 		res     *CreateNoteAppResult
 		refusal *NoteAppOwnerError
 	}
-	done := make(chan outcome, 1)
+	created := make(chan outcome, 1)
 	go func() {
-		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: noteAppLockTestGrants})
-		done <- outcome{res, refusal}
+		res, refusal := stale.CreateNoteApp(CreateNoteAppInput{NoteID: f.note.ID, Title: "Party", HTML: "<p>hi</p>"})
+		created <- outcome{res, refusal}
 	}()
-
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		var waiter int64
-		err := watcher.Get(&waiter, `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted LIMIT 1`)
-		if err == nil {
-			held := heldAdvisoryKeys(t, watcher, waiter)
-			if granted, ok := held[userManagementAdvisoryLockKey]; !ok || !granted {
-				t.Errorf("the creation waits for an advisory lock without holding the user-management lock: %v", held)
-			}
-			if granted, ok := held[groupTreeAdvisoryLockKey]; !ok || granted {
-				t.Errorf("the creation should be waiting on the tree lock: %v", held)
-			}
-			if _, _, wrote := firstWrite(); wrote {
-				t.Errorf("the creation wrote before it held the tree lock")
-			}
-			break
-		}
+	deadline := time.Now().Add(10 * time.Second)
+	for countAdvisoryLocks(t, ctx, groupTreeAdvisoryLockKey, false) == 0 {
 		select {
-		case o := <-done:
-			release()
-			t.Fatalf("the creation finished without waiting on the tree lock (result %v, refusal %v)", o.res, o.refusal)
+		case o := <-created:
+			t.Fatalf("the creation did not wait for the tree lock the move holds (result %+v, refusal %v)", o.res, o.refusal)
 		default:
 		}
 		if time.Now().After(deadline) {
-			release()
-			t.Fatal("the creation never waited on an advisory lock")
+			t.Fatal("the creation never waited for the tree lock")
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
-	release()
+	releaseAdmin()
+	assertCompletes(t, adminDone, "admin move of A")
+
 	select {
-	case o := <-done:
-		require.Nil(t, o.refusal)
-		require.NotNil(t, o.res)
+	case o := <-created:
+		require.Nil(t, o.res, "the queued creation added an app to a note the move took out of the subtree")
+		require.NotNil(t, o.refusal)
+		require.Equal(t, http.StatusNotFound, o.refusal.Status, "refusal: %v", o.refusal)
 	case <-time.After(20 * time.Second):
-		t.Fatal("the creation never finished after the tree lock was released")
+		t.Fatal("the queued creation never finished")
 	}
-}
-
-// R2-5 (b): when another session holds either advisory lock past
-// pluginTransactionLockWait, the creation answers 503 and leaves nothing
-// behind: no note, no block, no grant, no dedicated group, and no hook effect
-// (the tagger's tags). Once the lock is free the same creation succeeds and
-// every hook's tag appears, so the empty counts are not the plugin's doing.
-func TestNoteAppCreatePG_LockContentionRefusesWith503AndLeavesNothing(t *testing.T) {
-	for name, key := range map[string]int64{
-		"user-management lock": userManagementAdvisoryLockKey,
-		"group-tree lock":      groupTreeAdvisoryLockKey,
-	} {
-		t.Run(name, func(t *testing.T) {
-			ctx, owner, other := newNoteAppLockPGContext(t)
-			withPluginTransactionLockWait(t, 300*time.Millisecond)
-			type counts struct{ notes, blocks, grants, groups, tags int64 }
-			count := func() counts {
-				var c counts
-				require.NoError(t, ctx.db.Model(&models.Note{}).Count(&c.notes).Error)
-				require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Count(&c.blocks).Error)
-				require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Count(&c.grants).Error)
-				require.NoError(t, ctx.db.Model(&models.Group{}).Count(&c.groups).Error)
-				require.NoError(t, ctx.db.Model(&models.Tag{}).Count(&c.tags).Error)
-				return c
-			}
-			before := count()
-
-			blockerConn, err := other.Connx(context.Background())
-			require.NoError(t, err)
-			t.Cleanup(func() { blockerConn.Close() })
-			_, err = blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", key)
-			require.NoError(t, err)
-			released := false
-			release := func() {
-				if !released {
-					released = true
-					blockerConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", key)
-				}
-			}
-			t.Cleanup(release)
-
-			in := CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: noteAppLockTestGrants}
-			start := time.Now()
-			res, refusal := ctx.CreateNoteApp(in)
-			elapsed := time.Since(start)
-			require.Nil(t, res)
-			require.NotNil(t, refusal, "the creation succeeded while another session held the %s", name)
-			require.Equal(t, http.StatusServiceUnavailable, refusal.Status, "refusal: %v", refusal)
-			require.Less(t, elapsed, 10*time.Second, "the creation's lock wait was not bounded by pluginTransactionLockWait")
-			require.Equal(t, before, count(), "a note, block, grant, group or hook effect survived the 503")
-
-			release()
-			res, refusal = ctx.CreateNoteApp(in)
-			require.Nil(t, refusal)
-			require.NotNil(t, res)
-			after := count()
-			require.Equal(t, before.tags+3, after.tags, "each hook's tag appears once the creation can run")
-			require.Equal(t, before.notes+1, after.notes)
-			require.Equal(t, before.groups+1, after.groups)
-		})
-	}
+	require.Equal(t, int64(0), noteAppBlocksOn(t, ctx, f.note.ID), "a block was added to a note outside the account's subtree")
+	var a models.Group
+	require.NoError(t, ctx.db.First(&a, f.a.ID).Error)
+	require.NotNil(t, a.OwnerId)
+	require.Equal(t, f.out.ID, *a.OwnerId, fmt.Sprintf("A was not moved to Out (owner %v)", a.OwnerId))
 }

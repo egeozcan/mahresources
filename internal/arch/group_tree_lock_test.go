@@ -194,10 +194,12 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 // (owner_tree_lock_scope_pg_test.go) see it.
 //
 // Three checks, over *MahresourcesContext methods in application_context:
-//   - CreateOrUpdateNote and EditResource have an `if ownerChanged { ... }`
-//     branch that starts with the shared tree lock followed by a
-//     storedOwner() re-read, and leave "OwnerId" out of the save when the
-//     owner is unchanged;
+//   - writeNote (CreateOrUpdateNote's transaction) and EditResource have an
+//     `if ownerChanged { ... }` branch that starts with the shared tree lock
+//     followed by a storedOwner() re-read, and leave "OwnerId" out of the save
+//     when the owner is unchanged; CreateNoteApp, which calls writeNote inside
+//     a transaction of its own, takes the shared lock as that transaction's
+//     first statement;
 //   - massEdit takes the shared lock (its note and resource owner op);
 //   - every other method whose comment-stripped body writes notes.owner_id or
 //     resources.owner_id takes the exclusive tree lock itself (which also
@@ -209,8 +211,8 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 // docs/architecture/authentication-and-roles.md accepts; group import's note
 // and resource GUID merge is refused to group-limited principals at the route.
 func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
-	gated := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true}
-	pinned := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true, "massEdit": true}
+	gated := map[string]bool{"writeNote": true, "EditResource": true}
+	pinned := map[string]bool{"writeNote": true, "EditResource": true, "massEdit": true, "CreateNoteApp": true}
 	exempt := map[string]string{
 		"deleteGroupInTransaction": "group delete helper that re-owns the deleted group's notes and resources; its callers (DeleteGroup, BulkDeleteGroups, MergeGroups) take the exclusive tree lock first",
 	}

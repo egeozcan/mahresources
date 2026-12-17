@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"mahresources/models"
+	"mahresources/models/query_models"
 )
 
 // noteAppGroupMoverPlugin moves group movedID under targetID (before_group_create)
@@ -40,14 +42,13 @@ func noteAppMoverPluginSources() map[string]string {
 }
 
 // testNoteAppCreateHooksCanMoveGroups: the hooks a note app's creation fires
-// (the dedicated group's before_group_create while its transaction is open,
-// the note's after_note_create) can move groups through mah.db, at once.
-// Before, the hook's write went through a second connection: on PostgreSQL it
-// waited on the group tree lock the note's placement had taken (#226) until
-// groupTreeLockWait ran out (a delete or merge would wait out the hook's
-// timeout), and on SQLite on the transaction's writer lock until busy_timeout.
-// Now a hook's writes join the creation's transaction, as in a plugin's
-// mah.db.transaction, and after-hooks run once it commits.
+// (the dedicated group's before_group_create, the note's after_note_create)
+// can move groups through mah.db, at once. When those hooks ran while the
+// creation's transaction held the group tree lock, the hook's move waited on
+// its own caller (#226): on PostgreSQL until groupTreeLockWait ran out (a
+// delete or merge would wait out the hook's timeout), on SQLite on the
+// transaction's writer lock until busy_timeout. Now the before-hooks run before
+// the transaction opens and the after-hooks after it commits.
 func testNoteAppCreateHooksCanMoveGroups(t *testing.T, ctx *MahresourcesContext) {
 	previous := groupTreeLockWait
 	groupTreeLockWait = 3 * time.Second
@@ -86,9 +87,11 @@ func TestNoteAppCreateHooksCanMoveGroups(t *testing.T) {
 }
 
 // noteAppRowRemoverPlugin deletes, from before_group_create, every note named
-// "Carrier" and every group, note type and tag named "doomed" through mah.db,
-// inside the creation's transaction. It finds them by name, so it needs no fresh-database ids, and it
-// counts what it deleted (page_top) so a test can tell the hook really ran.
+// "Carrier" and every group, note type and tag named "doomed" through mah.db.
+// The hook runs before the creation's transaction opens, so its deletes
+// commit on their own. It finds the rows by name, so it needs no
+// fresh-database ids, and it counts what it deleted (page_top) so a test can
+// tell the hook really ran.
 const noteAppRowRemoverPlugin = `plugin = { name = "remover", version = "1.0", description = "deletes the carrier note or a granted group from before_group_create" }
 local deleted = 0
 function init()
@@ -127,13 +130,27 @@ func noteAppTestCollectionGrant(name, groupID string) string {
 		"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}`, name, name, groupID)
 }
 
-// testNoteAppCreateRefusesRowsAHookRemoved (R2-1, R3-1): a before_group_create
-// hook runs inside the creation's transaction, and its mah.db writes with it.
-// When the hook deletes the carrier note (and its app block with it), a group
-// an existing-group grant names, a query grant's scope group, or a collection
-// grant's note type or tag, the creation must refuse with 409 and commit
-// nothing. Before noteAppCreatedRowsGone it went on to write grants for a block
-// (or group) that no longer existed, committed and reported success.
+// requireGrantRefusal fails unless refusal is the grant validation's 422 with
+// an error at path saying message.
+func requireGrantRefusal(t *testing.T, refusal *NoteAppOwnerError, path, message string) {
+	t.Helper()
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusUnprocessableEntity, refusal.Status, "refusal: %v", refusal)
+	require.Equal(t, "invalid", refusal.Err, "refusal: %v", refusal)
+	errs, ok := refusal.Extra["errors"].([]AppGrantError)
+	require.True(t, ok, "the refusal carries no grant errors: %v", refusal.Extra)
+	require.Contains(t, errs, AppGrantError{Path: path, Message: message, Code: "invalid"})
+}
+
+// testNoteAppCreateRefusesRowsAHookRemoved (R2-1, R3-1): a creation's
+// before-hooks run before its transaction, and their mah.db writes commit on
+// their own. When the dedicated group's before_group_create deletes the
+// existing note the app is added to, a group an existing-group grant names, a
+// query grant's scope group, or a collection grant's note type or tag, the
+// transaction must not write a block or grants that point at the missing row:
+// it re-reads the note under the fresh scope (404) and validates the grants
+// again (422), and commits nothing. The hook's delete is not undone: it ran
+// outside the transaction, as any other create's before-hook does.
 func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
 	type counts struct{ notes, blocks, grants, groups int64 }
 	count := func(t *testing.T, ctx *MahresourcesContext) counts {
@@ -146,20 +163,27 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		return c
 	}
 
+	// A new note does not exist yet when before_group_create runs, so the
+	// carrier is an existing note the app is added to.
 	t.Run("the carrier note", func(t *testing.T) {
 		ctx := newCtx(t)
 		migrateNoteAppTables(t, ctx.db)
 		owner := naGroup(t, ctx, "owner", nil)
+		ownerID := owner.ID
+		carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+		require.NoError(t, ctx.db.Create(carrier).Error)
 		before := count(t, ctx)
 
 		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
-		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Carrier", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
 		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the carrier note")
 		require.Nil(t, res, "the creation reported success for a note its hook deleted")
 		require.NotNil(t, refusal)
-		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+		require.Equal(t, http.StatusNotFound, refusal.Status, "refusal: %v", refusal)
 
-		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		require.ErrorIs(t, ctx.db.First(&models.Note{}, carrier.ID).Error, gorm.ErrRecordNotFound, "the carrier note is back")
+		require.Equal(t, counts{notes: before.notes - 1, blocks: before.blocks, grants: before.grants, groups: before.groups}, count(t, ctx),
+			"a block, grant or dedicated group was written for a note the hook deleted")
 	})
 
 	t.Run("a group an existing-group grant names", func(t *testing.T) {
@@ -175,12 +199,11 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
 		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the granted group")
 		require.Nil(t, res, "the creation reported success with a grant naming a group its hook deleted")
-		require.NotNil(t, refusal)
-		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+		requireGrantRefusal(t, refusal, "grants[1].config.groupId", fmt.Sprintf("group %d does not exist", doomed.ID))
 
-		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
-		var g models.Group
-		require.NoError(t, ctx.db.First(&g, doomed.ID).Error, "the hook's delete of the granted group was not rolled back")
+		require.ErrorIs(t, ctx.db.First(&models.Group{}, doomed.ID).Error, gorm.ErrRecordNotFound, "the granted group is back")
+		require.Equal(t, counts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, count(t, ctx),
+			"a note, block, grant or dedicated group survived the refusal")
 	})
 
 	t.Run("a query grant's scope group", func(t *testing.T) {
@@ -196,13 +219,11 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
 		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the scope group")
 		require.Nil(t, res, "the creation reported success with a query grant scoped to a group its hook deleted")
-		require.NotNil(t, refusal)
-		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
-		require.Contains(t, refusal.Err, "the group of grant \"scoped\"")
+		requireGrantRefusal(t, refusal, "grants[1].config.scopeGroupId", fmt.Sprintf("group %d does not exist", doomed.ID))
 
-		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
-		var g models.Group
-		require.NoError(t, ctx.db.First(&g, doomed.ID).Error, "the hook's delete of the scope group was not rolled back")
+		require.ErrorIs(t, ctx.db.First(&models.Group{}, doomed.ID).Error, gorm.ErrRecordNotFound, "the scope group is back")
+		require.Equal(t, counts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, count(t, ctx),
+			"a note, block, grant or dedicated group survived the refusal")
 	})
 
 	t.Run("a collection grant's note type", func(t *testing.T) {
@@ -221,13 +242,10 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
 		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the note type")
 		require.Nil(t, res, "the creation reported success with a grant naming a note type its hook deleted")
-		require.NotNil(t, refusal)
-		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
-		require.Contains(t, refusal.Err, "the note type of grant \"typed\"")
+		requireGrantRefusal(t, refusal, "grants[1].config.noteTypeId", fmt.Sprintf("note type %d does not exist", nt.ID))
 
+		require.ErrorIs(t, ctx.db.First(&models.NoteType{}, nt.ID).Error, gorm.ErrRecordNotFound, "the note type is back")
 		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
-		var got models.NoteType
-		require.NoError(t, ctx.db.First(&got, nt.ID).Error, "the hook's delete of the note type was not rolled back")
 	})
 
 	t.Run("a collection grant's tag", func(t *testing.T) {
@@ -246,13 +264,10 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
 		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the tag")
 		require.Nil(t, res, "the creation reported success with a grant naming a tag its hook deleted")
-		require.NotNil(t, refusal)
-		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
-		require.Contains(t, refusal.Err, "a tag of grant \"tagged\"")
+		requireGrantRefusal(t, refusal, "grants[1].config.tags", fmt.Sprintf("tag %d does not exist", tag.ID))
 
+		require.ErrorIs(t, ctx.db.First(&models.Tag{}, tag.ID).Error, gorm.ErrRecordNotFound, "the tag is back")
 		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
-		var got models.Tag
-		require.NoError(t, ctx.db.First(&got, tag.ID).Error, "the hook's delete of the tag was not rolled back")
 	})
 }
 
@@ -283,4 +298,56 @@ func TestCreateNoteAppAccountChangedIsForbidden(t *testing.T) {
 	var notesAfter int64
 	require.NoError(t, base.db.Model(&models.Note{}).Count(&notesAfter).Error)
 	require.Equal(t, notesBefore, notesAfter, "a note survived the refusal")
+}
+
+// noteAppMoveAOut is the admin's re-parent of A (the fixture note's owner) to
+// Out, which takes the note out of the scoped account's subtree.
+func noteAppMoveAOut(txc *MahresourcesContext, f *ownerLockFixture) error {
+	ed := query_models.GroupEditor{}
+	ed.ID, ed.Name, ed.OwnerId = f.a.ID, "A", f.out.ID
+	_, err := txc.UpdateGroup(&ed)
+	return err
+}
+
+// noteAppBlocksOn counts the app blocks of a note.
+func noteAppBlocksOn(t *testing.T, ctx *MahresourcesContext, noteID uint) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&n).Error)
+	return n
+}
+
+// runNoteAppCreateOnANoteMovedOutOfScope (R4-1): a group-limited account's
+// request is bound while the note it adds an app to sits in its subtree; an
+// admin then moves the note's owner group out. The binding's allow-list still
+// has the group, so only the creation's transaction, which re-derives the
+// scope (rescopeTx) under the tree lock, can see the move: it must refuse the
+// note as one the account cannot see (404) and add no block. The positive
+// control, a note in B that stays in the subtree, shows that the stale binding
+// itself still works.
+func runNoteAppCreateOnANoteMovedOutOfScope(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	ctx := newCtx(t)
+	migrateNoteAppTables(t, ctx.db)
+	f := newOwnerLockFixture(t, ctx)
+	bID := f.b.ID
+	inB := &models.Note{Name: "note in B", OwnerId: &bID}
+	require.NoError(t, ctx.db.Create(inB).Error)
+	stale := requestHandle(t, ctx, f.p) // bound while A was in S
+
+	require.NoError(t, ctx.WithTransaction(func(txc *MahresourcesContext) error { return noteAppMoveAOut(txc, f) }))
+
+	res, refusal := stale.CreateNoteApp(CreateNoteAppInput{NoteID: inB.ID, Title: "Party", HTML: "<p>hi</p>"})
+	require.Nil(t, refusal, "the stale binding could not add an app to a note still in its subtree")
+	require.NotNil(t, res)
+	require.Equal(t, int64(1), noteAppBlocksOn(t, ctx, inB.ID))
+
+	res, refusal = stale.CreateNoteApp(CreateNoteAppInput{NoteID: f.note.ID, Title: "Party", HTML: "<p>hi</p>"})
+	require.Nil(t, res, "a stale binding added an app to a note moved out of its subtree")
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusNotFound, refusal.Status, "refusal: %v", refusal)
+	require.Equal(t, int64(0), noteAppBlocksOn(t, ctx, f.note.ID), "a block was added to a note outside the account's subtree")
+}
+
+func TestNoteAppCreateOnANoteMovedOutOfScope(t *testing.T) {
+	runNoteAppCreateOnANoteMovedOutOfScope(t, newOwnerLockSQLiteContext)
 }

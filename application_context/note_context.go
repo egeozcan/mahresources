@@ -20,30 +20,45 @@ import (
 )
 
 func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteEditor) (*models.Note, error) {
+	prepared, err := ctx.prepareNoteWrite(noteQuery)
+	if err != nil {
+		return nil, err
+	}
+	return ctx.writeNote(noteQuery, prepared)
+}
+
+// noteWrite is what prepareNoteWrite resolved for writeNote.
+type noteWrite struct{ noteTypeId, ownerId *uint }
+
+// prepareNoteWrite is the part of CreateOrUpdateNote that runs before its
+// transaction: it checks the request and runs before_note_create or
+// before_note_update, applying the hook's changes to noteQuery. writeNote is
+// the rest. A caller that writes the note inside a transaction of its own
+// (CreateNoteApp) runs this first, outside it, so the hook never runs with that
+// transaction open.
+func (ctx *MahresourcesContext) prepareNoteWrite(noteQuery *query_models.NoteEditor) (noteWrite, error) {
 	noteQuery.Name = strings.TrimSpace(noteQuery.Name)
 	if noteQuery.Name == "" {
-		return nil, errors.New("note name needed")
+		return noteWrite{}, errors.New("note name needed")
 	}
 
 	if err := ValidateEntityName(noteQuery.Name, "note"); err != nil {
-		return nil, err
+		return noteWrite{}, err
 	}
-
-	var note models.Note
 
 	if noteQuery.Meta == "" {
 		noteQuery.Meta = "{}"
 	}
 
 	if err := ValidateMeta(noteQuery.Meta); err != nil {
-		return nil, err
+		return noteWrite{}, err
 	}
 
 	var noteTypeId *uint
 	if noteQuery.NoteTypeId != 0 {
 		var ntCheck models.NoteType
 		if err := ctx.db.Select("id").First(&ntCheck, noteQuery.NoteTypeId).Error; err != nil {
-			return nil, errors.New("note type not found")
+			return noteWrite{}, errors.New("note type not found")
 		}
 		noteTypeId = &noteQuery.NoteTypeId
 	}
@@ -51,7 +66,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	var ownerId *uint
 	if noteQuery.OwnerId != 0 {
 		if err := checkOwnerGroupExists(ctx.db, noteQuery.OwnerId); err != nil {
-			return nil, err
+			return noteWrite{}, err
 		}
 		ownerId = &noteQuery.OwnerId
 	}
@@ -60,7 +75,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	// subtree, so no owner on an update means clearing it, which would put
 	// the note in nobody's subtree (#104).
 	if noteQuery.ID != 0 && ownerId == nil && ctx.isScopedPrincipal() {
-		return nil, ErrScopedOwnerClear
+		return noteWrite{}, ErrScopedOwnerClear
 	}
 
 	// Determine hook event based on whether an ID was supplied.
@@ -81,7 +96,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	}
 	hookData, hookErr := ctx.RunBeforePluginHooks(hookEvent, hookData)
 	if hookErr != nil {
-		return nil, hookErr
+		return noteWrite{}, hookErr
 	}
 	if name, ok := hookData["name"].(string); ok {
 		noteQuery.Name = name
@@ -92,6 +107,14 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	if hMeta, ok := hookData["meta"].(string); ok {
 		noteQuery.Meta = hMeta
 	}
+	return noteWrite{noteTypeId: noteTypeId, ownerId: ownerId}, nil
+}
+
+// writeNote is the part of CreateOrUpdateNote after its before-hook: the
+// transaction, the log entry and the after-hook.
+func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, prepared noteWrite) (*models.Note, error) {
+	var note models.Note
+	noteTypeId, ownerId := prepared.noteTypeId, prepared.ownerId
 
 	// db.Transaction rather than db.Begin: Begin returns ErrInvalidTransaction on
 	// a handle that is already inside one, while Transaction issues a SAVEPOINT.
