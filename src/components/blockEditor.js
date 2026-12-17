@@ -236,6 +236,9 @@ export function blockEditor(noteId, initialBlocks = []) {
     // Done). A block's status is `error` exactly when it is in one of the three.
     _statePatchFailed: new Set(),
     _failedHooks: new Set(),
+    // The HTTP status of each block's latest failure (0 when there was none): a 401 or 403 is
+    // permanent, so the tab-visible and online retries leave it for the user's Retry.
+    _failHttp: {},
     // Per-block save status for the mark in the gutter, the error line and the
     // mode bar: idle | pending | saving | saved | error. It lives here, never on
     // the block objects, which loadBlocks() replaces. saveError holds the last
@@ -340,6 +343,12 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._setupUnsubmitted();
       // The app block reports its own saves, which go through its own requests.
       this._root.addEventListener('block-save-status', (event) => this._onAppSaveStatus(event.detail));
+      // A block that saves on its own (the spreadsheet) hands over its Retry and Discard here,
+      // and takes back the function that unregisters them.
+      this._root.addEventListener('block-save-handlers', (event) => {
+        const { id, handlers } = event.detail || {};
+        if (id !== undefined && handlers) event.detail.unregister = this.registerSaveHandlers(id, handlers);
+      });
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
       this.renderedSource = this._readRenderedSources(onPage);
@@ -412,11 +421,11 @@ export function blockEditor(noteId, initialBlocks = []) {
       // A failed save is retried once when the network comes back and once when
       // the page becomes visible again; either also changes what the unload
       // prompt must guard (offline, pending edits).
-      this._onOnline = () => { this.retryFailedSaves(); this._syncGuard(); };
+      this._onOnline = () => { this.retryFailedSaves({ auto: true }); this._syncGuard(); };
       this._onOffline = () => this._syncGuard();
       this._onVisible = () => {
         if (document.visibilityState === 'hidden') this.onPageHidden();
-        else this.retryFailedSaves();
+        else this.retryFailedSaves({ auto: true });
       };
       window.addEventListener('online', this._onOnline);
       window.addEventListener('offline', this._onOffline);
@@ -1648,6 +1657,7 @@ export function blockEditor(noteId, initialBlocks = []) {
           if (result.status === 'rejected') {
             ok = false;
             this._failedHooks.add(id);
+            this._failHttp[id] = result.reason?.status || 0;
             this.saveError[id] = this._saveMessage(result.reason);
           } else {
             this._failedHooks.delete(id);
@@ -3480,6 +3490,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         // The failure shows on the block (its gutter rule and error line), not in
         // the page banner, which is for structural failures.
         this._failedSaves.add(blockId);
+        this._failHttp[blockId] = err?.status || 0;
         this.saveError[blockId] = this._saveMessage(err);
         this._markEdit();
         console.error('Error updating block content:', err);
@@ -3820,6 +3831,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (app) {
         await app.discard();
         this._failedSaves.delete(id);
+        this._failedHooks.delete(id);
         delete this.saveError[id];
         this._setIdle(id);
         this.announce('Changes discarded');
@@ -3960,6 +3972,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._endSend(id);
       } else if (detail.status === 'error') {
         this._failedSaves.add(id);
+        this._failHttp[id] = detail.http || 0;
         this.saveError[id] = detail.message || 'Save failed';
         this._endSend(id);
       }
@@ -4232,8 +4245,9 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Retry one failed block: its newest content, its newest state, or the leave
     // hook that failed.
-    async retrySave(blockId) {
+    async retrySave(blockId, { restoreFocus = true } = {}) {
       if (this.retrying[blockId]) return [];
+      const onRetry = restoreFocus && this._focusOnRetryControl();
       this.retrying[blockId] = true;
       this._syncBar();
       try {
@@ -4241,7 +4255,31 @@ export function blockEditor(noteId, initialBlocks = []) {
       } finally {
         delete this.retrying[blockId];
         this._syncBar();
+        if (onRetry) this._restoreFocusAfterRetry([blockId]);
       }
+    },
+
+    // Whether focus is on a Retry control (a block's, the bar's, or the bar's failed
+    // status): a retry that succeeds removes it, and focus would drop to <body>.
+    _focusOnRetryControl() {
+      const active = typeof document === 'undefined' ? null : document.activeElement;
+      return !!active?.closest?.('[data-block-save-retry], [data-testid="note-bar-retry"], [data-testid="note-bar-failed"]');
+    },
+
+    // After the controls that held focus have gone (Alpine removes them once the block's
+    // status leaves error), focus goes where Discard puts it: the block's controls. If a
+    // block still failed, to its Retry. Never takes focus the user moved elsewhere.
+    _restoreFocusAfterRetry(ids) {
+      this._later(() => {
+        const active = document.activeElement;
+        const lost = !active || active === document.body || !active.isConnected || (active.checkVisibility && !active.checkVisibility());
+        if (!lost) return;
+        if (ids.some((id) => this.saveStatus[id] === 'error')) {
+          this.focusFirstFailedBlock();
+          return;
+        }
+        this._afterDraftAction(ids[0]);
+      }, 60);
     },
 
     _retrySave(blockId) {
@@ -4261,9 +4299,15 @@ export function blockEditor(noteId, initialBlocks = []) {
       return Promise.all(jobs);
     },
 
-    retryFailedSaves() {
-      const ids = new Set([...this._failedSaves, ...this._statePatchFailed, ...this._failedHooks]);
-      return Promise.all([...ids].map((id) => this.retrySave(id)));
+    // `auto` is the tab-visible and online retry: it leaves a 401 or 403 alone (signing in
+    // again is the user's to do, then Retry), so it does not hit the server on every focus.
+    retryFailedSaves({ auto = false } = {}) {
+      const permanent = (id) => this._failHttp[id] === 401 || this._failHttp[id] === 403;
+      const ids = new Set([...this._failedSaves, ...this._statePatchFailed, ...this._failedHooks].filter((id) => !(auto && permanent(id))));
+      const onRetry = this._focusOnRetryControl();
+      const all = Promise.all([...ids].map((id) => this.retrySave(id, { restoreFocus: false })));
+      if (onRetry && ids.size) all.then(() => this._restoreFocusAfterRetry([...ids]), () => {});
+      return all;
     },
 
     async _runLeaveHook(blockId) {
@@ -4275,6 +4319,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         delete this.saveError[blockId];
       } catch (err) {
         this._failedHooks.add(blockId);
+        this._failHttp[blockId] = err?.status || 0;
         this.saveError[blockId] = this._saveMessage(err);
       }
       this._syncStatus(blockId);
@@ -4313,6 +4358,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     async _doPatchState(blockId, state, seq) {
       this._stateRunning[blockId] = (this._stateRunning[blockId] || 0) + 1;
       this._beginSend(blockId);
+      let denied = false;
       const newest = () => seq === this._stateSeq[blockId];
       try {
         const body = JSON.stringify({ state });
@@ -4335,12 +4381,26 @@ export function blockEditor(noteId, initialBlocks = []) {
         console.error('Error updating block state:', err);
         // An older PATCH failing after a newer one was queued changes nothing.
         if (!newest()) return { ok: false, error: err.message };
+        if (!this.editMode && (err?.status === 401 || err?.status === 403)) {
+          // A view-mode state change (a calendar month, a tick, a sort) by an account that
+          // cannot write: as before, a dismissible notice, not a sticky error that blocks
+          // leaving and arms the unload prompt. The block keeps what it shows.
+          denied = true;
+          delete this._statePatchPending[blockId];
+          this._statePatchFailed.delete(blockId);
+          delete this.saveError[blockId];
+          this._retryError = '';
+          this.error = err.message;
+          return { ok: false, error: err.message };
+        }
         this._statePatchFailed.add(blockId);
+        this._failHttp[blockId] = err?.status || 0;
         this.saveError[blockId] = this._saveMessage(err);
         return { ok: false, error: err.message };
       } finally {
         this._stateRunning[blockId] = (this._stateRunning[blockId] || 1) - 1;
         this._endSend(blockId);
+        if (denied && !this._sending[blockId] && !this._failedSaves.has(blockId) && !this._failedHooks.has(blockId)) this._setIdle(blockId);
       }
     },
 

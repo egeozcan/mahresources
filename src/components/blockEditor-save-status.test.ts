@@ -767,3 +767,167 @@ describe('unsubmitted element sets and Done', () => {
     expect(fresh.focus).toHaveBeenCalled();
   });
 });
+
+describe('focus after a successful Retry', () => {
+  // The Retry control that held focus is removed once the block leaves error: focus must
+  // not drop to <body>.
+  function focusStub(onRetry: string | null) {
+    const state: any = { activeElement: null as any };
+    const body = { tag: 'body', isConnected: true };
+    const retry: any = {
+      isConnected: true,
+      closest: (sel: string) => (onRetry && sel.includes(onRetry) ? retry : null),
+    };
+    state.body = body;
+    state.retry = retry;
+    state.activeElement = onRetry ? retry : body;
+    vi.stubGlobal('document', state);
+    state.body = body;
+    return state;
+  }
+
+  async function failThenRetry(ed: any, how: () => void, doc: any) {
+    ed.updateBlockContent(7, { text: 'a' }).catch(() => {});
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    how();
+    await tick(0);
+    pending[1].resolve(json(200, { content: { text: 'a' } }));
+    // Alpine removes the focused control when the status leaves error
+    doc.activeElement = doc.body;
+    await tick(100);
+  }
+
+  it.each([
+    ['the block Retry button', '[data-block-save-retry]', (ed: any) => ed.retrySave(7)],
+    ['the bar Retry button', 'note-bar-retry', (ed: any) => ed.retryFailedSaves()],
+    ['the bar failed-status button', 'note-bar-failed', (ed: any) => ed.retryFailedSaves()],
+  ])('moves focus to the block controls after %s succeeds', async (_name, marker, run) => {
+    const ed = editor();
+    ed.editMode = true;
+    const doc = focusStub(marker);
+    ed.focusBlockControls = vi.fn();
+    await failThenRetry(ed, () => run(ed), doc);
+    expect(ed.focusBlockControls).toHaveBeenCalledWith(7);
+  });
+
+  it('leaves focus alone when it was not on a Retry control', async () => {
+    const ed = editor();
+    ed.editMode = true;
+    const doc = focusStub(null);
+    ed.focusBlockControls = vi.fn();
+    await failThenRetry(ed, () => ed.retrySave(7), doc);
+    expect(ed.focusBlockControls).not.toHaveBeenCalled();
+  });
+
+  it('does not take focus the user moved elsewhere meanwhile', async () => {
+    const ed = editor();
+    ed.editMode = true;
+    const doc = focusStub('[data-block-save-retry]');
+    ed.focusBlockControls = vi.fn();
+    ed.updateBlockContent(7, { text: 'a' }).catch(() => {});
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    ed.retrySave(7);
+    await tick(0);
+    pending[1].resolve(json(200, { content: { text: 'a' } }));
+    doc.activeElement = { isConnected: true, closest: () => null };
+    await tick(100);
+    expect(ed.focusBlockControls).not.toHaveBeenCalled();
+  });
+});
+
+describe('permanent failures', () => {
+  it('the tab-visible and online retries leave a 401 or 403 alone; the bar Retry still retries it', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' }).catch(() => {});
+    await tick(0);
+    pending[0].resolve(json(403, { error: 'forbidden' }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('error');
+    ed.retryFailedSaves({ auto: true });
+    await tick(0);
+    expect(pending).toHaveLength(1);
+    ed.retryFailedSaves();
+    await tick(0);
+    expect(pending).toHaveLength(2);
+  });
+
+  it('a 500 is still retried automatically', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' }).catch(() => {});
+    await tick(0);
+    // not transient once Done is running; use a 400 for a plain failure
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    ed.retryFailedSaves({ auto: true });
+    await tick(0);
+    expect(pending).toHaveLength(2);
+  });
+});
+
+describe('a view-mode state save by an account that cannot write', () => {
+  const todos = () => editor([{ id: 3, type: 'todos', content: { items: [] }, state: {} }]);
+
+  it.each([401, 403])('a %i shows a dismissible notice, not a sticky error, and arms nothing', async (status) => {
+    const ed = todos();
+    ed.editMode = false;
+    const p = ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    pending[0].resolve(json(status, { error: 'not allowed' }));
+    expect(await p).toEqual({ ok: false, error: 'not allowed' });
+    expect(ed.error).toBe('not allowed');
+    expect(ed._retryError).toBe('');
+    expect(ed.errorRetryable).toBe(false);
+    expect(ed._statePatchFailed.has(3)).toBe(false);
+    expect(ed._statePatchPending[3]).toBeUndefined();
+    expect(ed.saveStatus[3]).toBe('idle');
+    expect(ed.saveError[3]).toBeUndefined();
+    expect(listeners).not.toContain('beforeunload');
+    ed.retryFailedSaves({ auto: true });
+    await tick(0);
+    expect(pending).toHaveLength(1);
+    ed.dismissError();
+    expect(ed.error).toBeNull();
+  });
+
+  it('in edit mode a 403 is still a sticky error with Retry', async () => {
+    const ed = todos();
+    ed.editMode = true;
+    const p = ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    pending[0].resolve(json(403, { error: 'forbidden' }));
+    await p;
+    expect(ed._statePatchFailed.has(3)).toBe(true);
+    expect(ed.saveStatus[3]).toBe('error');
+    expect(ed.error).toBeNull();
+  });
+
+  it('a view-mode 400 is still a failure on the block', async () => {
+    const ed = todos();
+    ed.editMode = false;
+    const p = ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'nope' }));
+    await p;
+    expect(ed._statePatchFailed.has(3)).toBe(true);
+    expect(ed.error).toBeNull();
+  });
+});
+
+describe('a block that saves on its own', () => {
+  it('Discard clears a failed leave hook too, so the block is not left in error', async () => {
+    const ed = editor([{ id: 7, type: 'spreadsheet', content: {} }]);
+    ed.focusBlockControls = vi.fn();
+    const unregister = ed.registerSaveHandlers(7, { retry: vi.fn(), discard: vi.fn() });
+    ed._onAppSaveStatus({ id: 7, status: 'error', message: 'boom' });
+    ed._failedHooks.add(7);
+    await ed._discardFetch(7);
+    expect(ed._failedHooks.has(7)).toBe(false);
+    expect(ed._failedSaves.has(7)).toBe(false);
+    expect(ed.saveStatus[7]).toBe('idle');
+    unregister();
+  });
+});

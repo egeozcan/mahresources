@@ -100,6 +100,8 @@ test.describe('Note editing: save state', () => {
     await page.unroute(BLOCK_URL);
     await card(page, textId).locator('[data-block-save-retry]').click();
     await expect(card(page, textId).locator('[data-block-save-error]')).toHaveCount(0);
+    // The Retry that held focus is gone: focus goes to the block's controls, not <body>.
+    await expect(card(page, textId).locator('[data-block-control="menu"]')).toBeFocused();
     await expect(saveStatus(page)).toHaveText(/^All changes saved/);
     await expect(page.locator('.block-editor > .sr-only[aria-live="polite"]')).toHaveText('All changes saved', { timeout: 6000 });
     await page.reload();
