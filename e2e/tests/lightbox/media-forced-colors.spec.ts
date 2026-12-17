@@ -21,6 +21,9 @@ function distinct(file: string, tag: string): string {
 }
 
 test.describe('Lightbox: media controls under forced colors', () => {
+  // Playwright's WebKit has no forced-colors emulation (the transparent focus outline stays transparent there).
+  test.skip(({ browserName }) => browserName === 'webkit', 'WebKit cannot emulate forced colors');
+
   const runId = Date.now();
   let categoryId: number;
   let ownerGroupId: number;

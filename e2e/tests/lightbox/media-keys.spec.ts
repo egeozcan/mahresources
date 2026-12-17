@@ -59,8 +59,10 @@ test.describe('Lightbox: media keys, layouts and the live region', () => {
       await expect(box).toBeVisible({ timeout: 500 });
       await box.setChecked(on, { timeout: 1000 });
     }).toPass();
-    await toggle.click();
-    await expect(box).toBeHidden();
+    await expect(async () => {
+      if (await box.isVisible()) await toggle.click();
+      await expect(box).toBeHidden({ timeout: 1000 });
+    }).toPass();
   }
 
   async function openVideo(page: Page) {
@@ -91,11 +93,20 @@ test.describe('Lightbox: media keys, layouts and the live region', () => {
   const idle = (page: Page) =>
     expect.poll(() => page.evaluate(() => (window as any).Alpine.store('lightbox').videoStepBusy), { timeout: 20000 }).toBe(false);
 
-  /** A keydown on the focused element, with any layout-specific fields a synthetic Playwright press cannot carry. */
-  const keydown = (page: Page, init: Record<string, unknown>) =>
-    page.evaluate((i) => {
-      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i }));
-    }, init);
+  /**
+   * A keydown on the focused element, with any layout-specific fields a synthetic Playwright press cannot
+   * carry. `altGraph` makes getModifierState('AltGraph') true by overriding it: the init member that sets it
+   * (modifierAltGraph) is not implemented by every engine's KeyboardEvent constructor.
+   */
+  const keydown = (page: Page, init: Record<string, unknown>, altGraph = false) =>
+    page.evaluate(([i, graph]) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...(i as object) });
+      if (graph) {
+        const original = event.getModifierState.bind(event);
+        Object.defineProperty(event, 'getModifierState', { value: (name: string) => name === 'AltGraph' || original(name) });
+      }
+      (document.activeElement ?? document.body).dispatchEvent(event);
+    }, [init, altGraph] as const);
 
   test('with the single-key setting off P , . < > do nothing; the toolbar buttons still work', async ({ page }) => {
     await page.goto(`/resources?OwnerId=${ownerGroupId}`);
@@ -137,7 +148,7 @@ test.describe('Lightbox: media keys, layouts and the live region', () => {
     expect((await probe(page)).rate).toBe(0.75);
 
     // AltGr (reported as Ctrl+Alt on Windows) produces '>' on some layouts.
-    await keydown(page, { key: '>', code: 'KeyX', ctrlKey: true, altKey: true, modifierAltGraph: true });
+    await keydown(page, { key: '>', code: 'KeyX', ctrlKey: true, altKey: true }, true);
     expect((await probe(page)).rate).toBe(1);
 
     // AZERTY: '.' is Shift+';'.
