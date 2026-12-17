@@ -7316,7 +7316,7 @@ progress.export-progress-bar::-moz-progress-bar {
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    height: 2.75rem;
+    min-height: 2.75rem;
     margin-bottom: 1rem;
     background: #fff;
 }
@@ -7710,6 +7710,8 @@ progress.export-progress-bar::-moz-progress-bar {
 .block-menu-item {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
     width: 100%;
     min-height: 2rem;
     padding: 0 0.75rem;
@@ -7737,10 +7739,24 @@ progress.export-progress-bar::-moz-progress-bar {
     color: #b91c1c;
 }
 
+/* A border, not a background: forced colors drops backgrounds and keeps borders. */
 .block-menu-separator {
-    height: 1px;
+    height: 0;
     margin: 0.25rem 0;
-    background: #e7e5e4;
+    border-top: 1px solid #e7e5e4;
+}
+
+/* The chord beside an item, for sighted users; aria-hidden, aria-keyshortcuts carries it. */
+.block-menu-shortcut {
+    flex: none;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+@media (forced-colors: active) {
+    .block-menu-separator {
+        border-top-color: CanvasText;
+    }
 }
 
 /* Edit mode: no ring and no header on any block. A block is active while it is
@@ -8023,7 +8039,9 @@ html.no-field-sizing .block-field {
 /* Where the sheet is too narrow for the toolbar and the pill at once, that one gap
    drops its pill; the strip still opens the picker on a click. */
 @media (max-width: 639px) {
-    .block-gap.has-toolbar .block-gap-pill {
+    /* Specific enough to beat the touch rule above, which shows the pill in the two gaps
+       beside the active block (one of them holds the toolbar). */
+    .block-editor .block-card .block-gap.has-toolbar .block-gap-pill {
         display: none;
     }
 }
@@ -8035,7 +8053,7 @@ html.no-field-sizing .block-field {
 }
 
 @media (max-width: 639px) {
-    .show-handles .block-gap.has-toolbar .block-gap-pill {
+    .show-handles .block-card .block-gap.has-toolbar .block-gap-pill {
         display: none;
     }
 }
@@ -8153,9 +8171,7 @@ html.no-field-sizing .block-field {
 .block-picker-desc {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     font-size: 0.75rem;
     color: #57534e;
 }

@@ -53,3 +53,15 @@ export function headingHint(mod) {
 export function todoHint(mod) {
   return `Enter adds an item; on an empty last item it leaves the list. Backspace on an empty item removes it. ${mod} Enter inserts a block of any type. Alt+Up or Alt+Down moves the block.`;
 }
+
+/** The shortcut drawn beside a block menu item, for the chords BLOCK_SHORTCUTS lists. `mod` is platformMod(). */
+export function menuShortcut(kind, mod) {
+  switch (kind) {
+    case 'move-up': return 'Alt+\u2191';
+    case 'move-down': return 'Alt+\u2193';
+    case 'insert-above': return `${mod}+Shift+Enter`;
+    case 'insert-below': return `${mod}+Enter`;
+    case 'toolbar': return 'Alt+F10';
+    default: return '';
+  }
+}

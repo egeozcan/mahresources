@@ -15,7 +15,7 @@
             <span>Editing</span>
         </div>
         {# The one-line hint, from md up and not on a touch screen, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint; its widget lead only from 2xl, where the bar has room for it). Under the end button the touch wording shows wherever this does not, so the hint is never on screen twice. The full list is under Shortcuts. #}
-        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 truncate text-xs text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
+        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 text-xs leading-snug text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
         {# The block toolbar docks here while its block's top edge is scrolled under this bar (blockEditor.js, "The block toolbar"). #}
         <div class="note-bar-toolbar" data-note-bar-toolbar x-show="editMode && toolbarDocked" x-cloak>
             <template x-if="editMode && toolbarDocked && toolbarBlockId() !== null">
@@ -194,27 +194,27 @@
                                     :aria-label="'Move up, block ' + (index + 1)"
                                     :aria-disabled="index === 0 ? 'true' : null"
                                     @click="menuMove(block, 'up', index)"
-                                    class="block-menu-item">Move up</button>
+                                    class="block-menu-item">Move up<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('move-up')"></span></button>
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="move-down"
                                     aria-keyshortcuts="Alt+ArrowDown"
                                     :aria-label="'Move down, block ' + (index + 1)"
                                     :aria-disabled="index === blocks.length - 1 ? 'true' : null"
                                     @click="menuMove(block, 'down', index)"
-                                    class="block-menu-item">Move down</button>
+                                    class="block-menu-item">Move down<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('move-down')"></span></button>
                             {# Insert opens the picker anchored at this block; the chords are Mod+Enter and Mod+Shift+Enter in a field or on the handle. aria-keyshortcuts lists both modifier spellings. #}
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="insert-above"
                                     aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
                                     :aria-label="'Insert above, block ' + (index + 1)"
                                     @click="menuInsert(block, 'above')"
-                                    class="block-menu-item">Insert above&hellip;</button>
+                                    class="block-menu-item">Insert above&hellip;<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('insert-above')"></span></button>
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="insert-below"
                                     aria-keyshortcuts="Control+Enter Meta+Enter"
                                     :aria-label="'Insert below, block ' + (index + 1)"
                                     @click="menuInsert(block, 'below')"
-                                    class="block-menu-item">Insert below&hellip;</button>
+                                    class="block-menu-item">Insert below&hellip;<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('insert-below')"></span></button>
                             {# Placeholder until blockEditing(id) lands: it focuses the block's content. #}
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="edit"
@@ -227,7 +227,7 @@
                                         aria-keyshortcuts="Alt+F10"
                                         :aria-label="'Formatting toolbar, block ' + (index + 1)"
                                         @click="menuFocusToolbar(block)"
-                                        class="block-menu-item">Formatting toolbar</button>
+                                        class="block-menu-item">Formatting toolbar<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('toolbar')"></span></button>
                             </template>
                             {# A heading's level, also in the block toolbar: menuitemradio items in a labelled group, the current level checked. #}
                             <template x-if="block.type === 'heading'">
@@ -315,6 +315,9 @@
                                  x-init="registerTextRendering($el, block.id)"
                                  x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id], textStage(block.id))"
                                  @pointerdown="onTextRenderingPress($event)"
+                                 @click.capture="onTextRenderingClick($event, block)"
+                                 @auxclick.capture="onTextRenderingAuxClick($event)"
+                                 @focusin="onTextRenderingFocusIn($event, block)"
                                  @focus="onTextRenderingFocus($event, block)"></div>
                             <template x-if="editMode && textWanted[block.id]">
                                 {# Saves at once when focus leaves the block's editor, not when it moves into the block toolbar (floating or docked: [data-note-context-toolbar]; the debounced save still runs) or a completion popup (inside the editor). The kept height is released then too. While the editor is parked it is clip-hidden, inert and out of the accessibility tree. #}
@@ -1377,7 +1380,7 @@
             <input type="text"
                    data-block-picker-input
                    role="combobox"
-                   aria-expanded="true"
+                   :aria-expanded="(pickerOptions.length > 0).toString()"
                    aria-autocomplete="list"
                    aria-controls="add-block-listbox"
                    :aria-activedescendant="pickerActiveId"

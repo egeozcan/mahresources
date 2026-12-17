@@ -435,7 +435,7 @@ Arrow keys cross from one block's editor to the next, including into a text bloc
 
 ### Text Blocks and the Rendering
 
-In edit mode a text block keeps its rendering on screen until its editor is ready, and the editor is created only for blocks near the viewport (about 1000 px). A text block whose source would be noticeably taller than its rendering (more than a few pixels) stays rendered, so the page does not jump. An empty block always shows its editor. Click a held block to open its editor with the caret where you clicked. Focusing it with Tab, the arrow keys or the block menu opens it too. These keys also reach a block whose editor does not exist yet, and create it. While a text block waits, links inside its rendering are inert.
+In edit mode a text block keeps its rendering on screen until its editor is ready, and the editor is created only for blocks near the viewport (about 1000 px). A text block whose source would be noticeably taller than its rendering (more than a few pixels) stays rendered, so the page does not jump. An empty block always shows its editor. Click a held block to open its editor with the caret where you clicked. Focusing it with Tab, the arrow keys or the block menu opens it too. These keys also reach a block whose editor does not exist yet, and create it. While a text block waits, links and buttons inside its rendering are display-only: they are skipped by Tab, and clicking one opens the block's editor instead.
 
 When the source is much shorter than the rendering it replaced (more than 48 px), the block keeps the rendering's height while you type and shows the caption "Rendered output (shortcodes, images) shows after Done". When focus leaves the block, it gives up the extra height if that is more than one line (28 px).
 

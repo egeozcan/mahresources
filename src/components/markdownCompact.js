@@ -235,6 +235,10 @@ export function compactTheme() {
     '&': { fontSize: '1rem' },
     '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.75', minHeight: '1.75rem', overflow: 'visible' },
     '.cm-content': { padding: '0', fontFamily: 'inherit' },
+    // CodeMirror wraps with break-spaces, where a space at the end of a line takes room
+    // and can push the last word of that line down. The rendering hangs it (normal
+    // wrapping), so a paragraph wrapped at the same width gained a line in the editor.
+    '.cm-content.cm-lineWrapping': { whiteSpace: 'pre-wrap' },
     '.cm-line': { padding: '0' },
   });
 }

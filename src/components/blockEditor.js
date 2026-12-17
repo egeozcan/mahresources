@@ -2,7 +2,7 @@
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
-import { platformMod, platformModName, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
+import { platformMod, platformModName, menuShortcut, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
 import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
@@ -26,6 +26,8 @@ const WIDGET_TYPES = new Set(['table', 'calendar', 'gallery', 'references', 'spr
 // A click inside one of these in a widget's view does what it does in view mode
 // and never activates the widget. Widget views mark their own non-native
 // controls with data-no-activate.
+// What in a waiting text rendering could take focus: out of the Tab order while it waits.
+const WAITING_FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]';
 const NO_ACTIVATE = 'a, button, input, select, textarea, summary, label, [role="button"], [contenteditable], [data-no-activate]';
 
 // What a widget's edit UI can hand focus to first.
@@ -717,6 +719,12 @@ export function blockEditor(noteId, initialBlocks = []) {
     // show the first two, the heading and to-do fields point at the others.
     get barHintText() {
       return barHint(this.pickerPlatformMod);
+    },
+
+    // The shortcut shown beside a block menu item (aria-hidden: the item's
+    // aria-keyshortcuts says the same to a screen reader).
+    menuShortcut(kind) {
+      return menuShortcut(kind, this.pickerPlatformMod);
     },
 
     get barHintLeadText() {
@@ -1540,15 +1548,29 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     // How a rendering looks while it waits for its editor, applied in the effect that
-    // paints it. Descendants are inert while it waits (links and interactive
-    // shortcodes in it are display-only, as in an editor, which shows source); a
-    // waiting rendering that is not loading is the block's one tab stop.
+    // paints it. Its content stays in the accessibility tree (a screen reader reads
+    // the block), but is display-only, as in an editor, which shows source: what in it
+    // can take focus is taken out of the Tab order (frames, whose own content cannot
+    // be reached that way, are inert) and a click on a link or an interactive
+    // shortcode activates the block instead (onTextRenderingClick). A waiting
+    // rendering that is not loading is the block's one tab stop.
     _applyTextStage(el, stage) {
       el.style.display = stage === 'editor' ? 'none' : '';
       const waiting = stage === 'loading' || stage === 'deferred' || stage === 'held';
       if (el._outdated || stage === 'loading') el.setAttribute('aria-busy', 'true');
       else el.removeAttribute('aria-busy');
-      for (const child of el.children) child.inert = waiting;
+      for (const node of el.querySelectorAll(WAITING_FOCUSABLE)) {
+        if (node.tagName === 'IFRAME') {
+          node.inert = waiting;
+        } else if (waiting) {
+          if (!('_tabBefore' in node)) node._tabBefore = node.getAttribute('tabindex');
+          node.setAttribute('tabindex', '-1');
+        } else if ('_tabBefore' in node) {
+          if (node._tabBefore === null) node.removeAttribute('tabindex');
+          else node.setAttribute('tabindex', node._tabBefore);
+          delete node._tabBefore;
+        }
+      }
       const stop = waiting;
       if (stop) {
         el.setAttribute('tabindex', '0');
@@ -1561,6 +1583,36 @@ export function blockEditor(noteId, initialBlocks = []) {
         el.removeAttribute('aria-label');
         el._stageAttrs = false;
       }
+    },
+
+    // A click inside a waiting rendering never reaches what it landed on: a link is
+    // not followed and a shortcode's button does nothing. It activates the block, the
+    // way a click on the rendering does, mapped to where it landed.
+    onTextRenderingClick(event, block) {
+      if (!this.editMode || event.target === event.currentTarget) return;
+      const stage = this.textStage(block.id);
+      if (stage !== 'deferred' && stage !== 'held' && stage !== 'loading') return;
+      // Anything else bubbles to the card, whose click handler does the same.
+      if (!event.target.closest?.(NO_ACTIVATE)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const card = event.currentTarget.closest('.block-card');
+      this.onBlockClick({ target: event.currentTarget, currentTarget: card, clientX: event.clientX, clientY: event.clientY }, block);
+    },
+
+    // The same for a middle click, which would open a link in a new tab.
+    onTextRenderingAuxClick(event) {
+      if (!this.editMode || event.target === event.currentTarget) return;
+      if (event.target.closest?.('a[href]') && event.currentTarget.getAttribute('role') === 'group') event.preventDefault();
+    },
+
+    // Focus reached something inside a waiting rendering (a widget that arrived after
+    // the stage was applied): the block's editor takes over, as it does for the rendering.
+    onTextRenderingFocusIn(event, block) {
+      if (event.target === event.currentTarget || !this.editMode) return;
+      if (event.currentTarget._pressed) return;
+      const stage = this.textStage(block.id);
+      if (stage === 'deferred' || stage === 'held' || stage === 'loading') this.focusTextEditor(block.id, 'down');
     },
 
     // The height the block takes while its rendering shows: the block's own box, so
@@ -1987,9 +2039,6 @@ export function blockEditor(noteId, initialBlocks = []) {
     // landed in, the rendered characters before it and where its line sits on screen.
     _probeClick(rendering, event) {
       const kids = [...rendering.children];
-      const wasInert = kids.map((kid) => kid.inert);
-      // Hit testing skips inert content, so read the caret with it switched off.
-      for (const kid of kids) kid.inert = false;
       let node = null;
       let offset = 0;
       try {
@@ -2003,7 +2052,6 @@ export function blockEditor(noteId, initialBlocks = []) {
           offset = range?.startOffset ?? 0;
         }
       } catch (err) { /* no caret information */ }
-      kids.forEach((kid, i) => { kid.inert = wasInert[i]; });
       let index = -1;
       if (node && rendering.contains(node)) {
         let at = node.nodeType === 1 ? node : node.parentNode;
@@ -2290,8 +2338,38 @@ export function blockEditor(noteId, initialBlocks = []) {
         const items = this._menuItems(blockId);
         let item = where === 'last' ? items[items.length - 1] : items[0];
         if (where === 'level') item = items.find((el) => el.getAttribute('aria-checked') === 'true') || items.find((el) => el.dataset.blockControl?.startsWith('heading-level')) || item;
-        item?.focus({ preventScroll: true });
+        this._placeBlockMenu(blockId);
+        this._focusMenuItem(item);
       });
+    },
+
+    // The menu drops below its handle; where that side lacks room and the other has
+    // more, it opens above, as the picker does. Only on open: the menu closes on a
+    // scroll-away of focus, and a moved page reopens it.
+    _placeBlockMenu(blockId) {
+      const card = this._blockCard(blockId);
+      const popup = card?.querySelector('.block-menu-popup');
+      const handle = card?.querySelector('[data-block-control="menu"]');
+      if (!popup || !handle) return;
+      popup.style.removeProperty('top');
+      delete popup.dataset.placement;
+      const height = popup.offsetHeight;
+      const rect = handle.getBoundingClientRect();
+      const bar = document.querySelector('.note-mode-bar')?.getBoundingClientRect();
+      const roomBelow = window.innerHeight - rect.bottom;
+      const roomAbove = rect.top - Math.max(0, bar?.bottom ?? 0);
+      const fitsBelow = roomBelow >= height + 8;
+      const fitsAbove = roomAbove >= height + 8;
+      if (fitsBelow || !(fitsAbove || roomAbove > roomBelow)) return;
+      popup.dataset.placement = 'above';
+      popup.style.top = -(height + 4) + 'px';
+    },
+
+    // Focus an item and keep it on screen: the page's scroll padding clears the sticky bar.
+    _focusMenuItem(item) {
+      if (!item) return;
+      item.focus({ preventScroll: true });
+      item.scrollIntoView?.({ block: 'nearest' });
     },
 
     closeBlockMenu(restoreFocus = true) {
@@ -2328,7 +2406,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     blockMenuKeydown(event, block) {
       const items = this._menuItems(block.id);
       const at = items.indexOf(document.activeElement);
-      const focusAt = (i) => items[(i + items.length) % items.length]?.focus({ preventScroll: true });
+      const focusAt = (i) => this._focusMenuItem(items[(i + items.length) % items.length]);
       switch (event.key) {
         case 'ArrowDown': event.preventDefault(); focusAt(at + 1); break;
         case 'ArrowUp': event.preventDefault(); focusAt(at - 1); break;

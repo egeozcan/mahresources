@@ -136,7 +136,7 @@ test.describe('Block handle and menu (milestone 1b)', () => {
       await expect(item(page, 1, name)).toBeVisible();
     }
     // Each item's accessible name begins with its visible text (WCAG 2.5.3).
-    await expect(menu(page, 1).locator('[role="menuitem"]')).toHaveText(['Move up', 'Move down', 'Insert above…', 'Insert below…', 'Edit block', 'Delete block']);
+    await expect(menu(page, 1).locator('[role="menuitem"]')).toHaveText([/^Move up/, /^Move down/, /^Insert above…/, /^Insert below…/, 'Edit block', 'Delete block']);
 
     // Tab closes the menu and moves on from the handle, into the block.
     await page.keyboard.press('Tab');
