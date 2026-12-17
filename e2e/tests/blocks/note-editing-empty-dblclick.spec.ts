@@ -24,6 +24,8 @@ test.describe('Empty note', () => {
 
     const empty = page.getByTestId('note-empty-state');
     await expect(empty).toContainText('This note has no content yet.');
+    // No "No description" placeholder above it: the empty state is the one message.
+    await expect(page.getByTestId('note-sheet-description')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Start writing' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Start writing' }).click();

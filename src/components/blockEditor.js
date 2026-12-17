@@ -2,7 +2,7 @@
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
-import { platformMod, platformModName, menuShortcut, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
+import { platformMod, platformModName, keyLabel, menuShortcut, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
 import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
 import { copyText } from './copyText.js';
 import { askToConfirm } from './confirmDialog.js';
@@ -976,6 +976,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     // aria-keyshortcuts says the same to a screen reader).
     menuShortcut(kind) {
       return menuShortcut(kind, this.pickerPlatformMod);
+    },
+
+    keyLabel(name) {
+      return keyLabel(name, this.pickerPlatformMod);
     },
 
     get barHintLeadText() {
@@ -2652,6 +2656,27 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         el.style.maxHeight = `${Math.max(96, window.innerHeight - top - 8)}px`;
       });
+    },
+
+    /**
+     * The failed-save status in the bar is a button: it takes the user to the first
+     * block (in document order) that did not save, on its Retry, or on the block's
+     * own editor when the failure has no Retry (a bar notice for a block whose
+     * error line is not drawn).
+     */
+    focusFirstFailedBlock() {
+      const block = this.blocks.find((b) => this.saveStatus[b.id] === 'error')
+        || this.blocks.find((b) => [...this._failedSaves].some((id) => String(id) === String(b.id)));
+      if (!block) return;
+      const card = this._blockCard(block.id);
+      const retry = card?.querySelector('[data-block-save-retry]');
+      if (retry) {
+        retry.scrollIntoView({ block: 'center' });
+        retry.focus({ preventScroll: true });
+        return;
+      }
+      card?.scrollIntoView({ block: 'center' });
+      this._focusBlockEdge(block.id, 'down');
     },
 
     // ---- The block handle and its action menu (docs/plans/2026-12-17-note-editing-ux.md, section 3) ----

@@ -133,19 +133,27 @@ test.describe('Heading and to-do edit views (milestone 2a)', () => {
     });
   }
 
-  test('the focus shadow is an amber underline with 3:1 contrast, on a heading and a to-do', async ({ page, apiClient }) => {
+  test('the focus ring is a 2px amber outline clear of the text with 3:1 contrast, on a heading and a to-do', async ({ page, apiClient }) => {
     const noteId = await fixtureA(apiClient);
     await page.goto(`/note?id=${noteId}`);
     await enterEdit(page);
     for (const [field, boxN] of [[card(page, 1).locator('textarea'), 1], [card(page, 7).locator('textarea').first(), 7]] as const) {
       await field.focus();
-      const { shadow, bg } = await field.evaluate((el) => ({
-        shadow: getComputedStyle(el).boxShadow,
-        bg: getComputedStyle(el.closest('.block-card')!).backgroundColor,
-      }));
-      expect(shadow, `block ${boxN}`).toMatch(/inset/);
-      const ratio = contrast(rgbOf(shadow), rgbOf(bg));
-      expect(ratio, `shadow ${shadow} on ${bg}`).toBeGreaterThanOrEqual(3);
+      const { ring, bg, width, style, offset } = await field.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          ring: cs.outlineColor,
+          width: cs.outlineWidth,
+          style: cs.outlineStyle,
+          offset: cs.outlineOffset,
+          bg: getComputedStyle(el.closest('.block-card')!).backgroundColor,
+        };
+      });
+      expect(style, `block ${boxN}`).toBe('solid');
+      expect(width, `block ${boxN}`).toBe('2px');
+      expect(offset, `block ${boxN}`).toBe('2px');
+      const ratio = contrast(rgbOf(ring), rgbOf(bg));
+      expect(ratio, `ring ${ring} on ${bg}`).toBeGreaterThanOrEqual(3);
     }
   });
 

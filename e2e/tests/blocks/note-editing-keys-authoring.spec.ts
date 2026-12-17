@@ -517,8 +517,13 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await page.getByTestId('note-shortcuts-button').click();
     const list = page.getByTestId('note-shortcuts');
     await expect(list).toContainText('Backspace');
-    await expect(list).toContainText('in an empty text block opens the picker');
-    await expect(list).toContainText('in a heading adds a text block below');
+    await expect(list).toContainText('In an empty text block, open the picker');
+    await expect(list).toContainText('In a heading, add a text block below');
+    // The chord names the platform's key, never the placeholder "Mod", and the long notes sit under a closed details element.
+    await expect(list.locator('[data-shortcut="insert"] kbd').first()).toHaveText(`${mod}+Enter`);
+    await expect(list.locator('[data-shortcut="insert"] kbd').nth(1)).toHaveText(`${mod}+Shift+Enter`);
+    await expect(list.locator('kbd', { hasText: 'Mod' })).toHaveCount(0);
+    await expect(list.locator('details')).not.toHaveAttribute('open', '');
 
     // Where there is room for it, the hint leads with how to edit a widget, and still fits.
     await page.setViewportSize({ width: 1536, height: 800 });

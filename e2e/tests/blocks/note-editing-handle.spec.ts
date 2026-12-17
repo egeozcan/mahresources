@@ -478,9 +478,8 @@ test.describe('Gutter stack: handle, status area and level chip (milestone 1b)',
         });
 
         for (const n of [1, 2, 3, 4]) {
-          // Work on the block, so a heading shows its chip.
-          if (n === 1 || n === 4) await card(page, n).locator('textarea[data-block-input]').focus();
-          else await handle(page, n).focus();
+          // On the handle, a heading shows its chip (with the block's own level radiogroup showing instead, it is not drawn).
+          await handle(page, n).focus();
           await expect(card(page, n)).toHaveClass(/is-active/);
           if ((n === 1 || n === 4) && width >= 640) await expect(card(page, n).locator('[data-block-level-chip]')).toBeVisible();
           const mine = await boxesOf(n);

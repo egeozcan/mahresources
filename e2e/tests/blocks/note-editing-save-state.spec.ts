@@ -72,11 +72,23 @@ test.describe('Note editing: save state', () => {
     const editor = await editText(page, textId, 'unsaved text');
 
     const alert = card(page, textId).locator('[data-block-save-error]');
-    await expect(alert).toContainText('Not saved: disk full');
+    await expect(alert).toContainText('Not saved. disk full');
     await expect(card(page, textId)).toHaveAttribute('data-save-status', 'error');
     await expect(saveStatus(page)).toHaveText("Couldn't save 1 block");
     // One alert for the block, none in the page banner.
     await expect(page.locator('.block-editor [role="alert"]')).toHaveCount(1);
+    // The alert leads with plain wording and keeps the server's reason beside it.
+    await expect(alert.locator('[data-block-save-detail]')).toHaveText('disk full');
+    await expect(alert.getByText('Not saved.', { exact: true })).toBeVisible();
+
+    // The bar's status is an error-styled button (red-700, a warning icon) that goes to the first failed block's Retry.
+    const failed = page.getByTestId('note-bar-failed');
+    await expect(failed).toHaveClass(/text-red-700/);
+    await expect(failed.locator('svg')).toBeVisible();
+    await expect(failed).toHaveAccessibleName("Couldn't save 1 block");
+    await page.getByTestId('note-shortcuts-button').focus();
+    await failed.click();
+    await expect(card(page, textId).locator('[data-block-save-retry]')).toBeFocused();
 
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
@@ -117,7 +129,7 @@ test.describe('Note editing: save state', () => {
     await page.route(STATE_URL, fail(400, 'state refused'));
     await page.goto(`/note?id=${noteId}`);
     await card(page, todos).getByRole('checkbox').check();
-    await expect(card(page, todos).locator('[data-block-save-error]')).toContainText('Not saved: state refused');
+    await expect(card(page, todos).locator('[data-block-save-error]')).toContainText('Not saved. state refused');
     await expect(page.locator('.block-editor [role="alert"]')).toHaveCount(1);
 
     await page.unroute(STATE_URL);
@@ -162,7 +174,7 @@ test.describe('Note editing: save state', () => {
     await expect.poll(() => puts).toBe(2);
     await page.clock.runFor(10100);
     await expect.poll(() => puts).toBe(3);
-    await expect(card(page, textId).locator('[data-block-save-error]')).toContainText('Not saved: down');
+    await expect(card(page, textId).locator('[data-block-save-error]')).toContainText('Not saved. down');
     await page.clock.runFor(30000);
     expect(puts).toBe(3);
   });

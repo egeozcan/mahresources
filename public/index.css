@@ -7345,12 +7345,16 @@ progress.export-progress-bar::-moz-progress-bar {
     background: #fff;
     border: 1px solid #e7e5e4;
     border-radius: 0.5rem;
-    padding: 1.5rem 1rem 1rem 2rem;
+    /* Spaced from the cards below the way they are from each other (1.5rem). */
+    margin-bottom: 1.5rem;
+    /* 1.75rem, not 1.5rem: the first block's 1.5rem gap strip and the toolbar that
+       floats in it keep 4px between them and the sheet's top border. */
+    padding: 1.75rem 1rem 1rem 2rem;
 }
 
 @media (min-width: 640px) {
     .note-sheet {
-        padding: 1.5rem 2rem;
+        padding: 1.75rem 2rem 1.5rem;
     }
 }
 
@@ -7440,6 +7444,8 @@ progress.export-progress-bar::-moz-progress-bar {
     align-items: center;
     gap: 0.5rem;
     margin-top: 0.5rem;
+    /* Clear of the red rule at the left edge. */
+    padding-left: 0.5rem;
     font-size: 0.8125rem;
     line-height: 1.25rem;
     color: #b91c1c;
@@ -7567,14 +7573,18 @@ progress.export-progress-bar::-moz-progress-bar {
     pointer-events: none;
 }
 
+/* Outside the box, 2px off it: the ring clears the glyphs without any padding, so
+   the editor is exactly the rendering's size (the swap compares the two) and the
+   text does not move. 2px of offset and 2px of ring are the 4px of padding the
+   block's body keeps for it. An outline, so forced colors paints it too. */
 .block-text-editor:focus-within {
-    box-shadow: inset 0 0 0 2px #d97706;
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
 }
 
 @media (forced-colors: active) {
     .block-text-editor:focus-within {
-        outline: 2px solid Highlight;
-        outline-offset: -2px;
+        outline-color: Highlight;
     }
 }
 
@@ -7752,13 +7762,61 @@ progress.export-progress-bar::-moz-progress-bar {
     }
 }
 
+/* The Shortcuts list: a row per chord, its keys in one column and what they do in
+   the other. The longer notes sit under a details element, smaller. */
+.note-shortcut-list {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.note-shortcut-row {
+    display: grid;
+    grid-template-columns: 9.5rem 1fr;
+    column-gap: 0.75rem;
+    align-items: baseline;
+}
+
+.note-shortcut-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.note-kbd {
+    display: inline-block;
+    padding: 0 0.375rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    color: #292524;
+    background: #fafaf9;
+    border: 1px solid #d6d3d1;
+    border-bottom-width: 2px;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+}
+
+.note-shortcuts-notes {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid #e7e5e4;
+}
+
+@media (max-width: 480px) {
+    .note-shortcut-row {
+        grid-template-columns: 1fr;
+        row-gap: 0.125rem;
+    }
+}
+
 /* The Shortcuts disclosure's panel: under the bar, over the sheet. */
 .note-shortcuts-panel {
     position: absolute;
     top: 100%;
     right: 0;
     z-index: 30;
-    width: min(26rem, calc(100vw - 2rem));
+    width: min(32rem, calc(100vw - 2rem));
     margin-top: 0.25rem;
     padding: 0.75rem 1rem;
     font-size: 0.8125rem;
@@ -7849,6 +7907,7 @@ progress.export-progress-bar::-moz-progress-bar {
     text-align: left;
     font-size: 0.875rem;
     color: #44403c;
+    white-space: nowrap;
 }
 
 .block-menu-item:hover,
@@ -7882,6 +7941,13 @@ progress.export-progress-bar::-moz-progress-bar {
     flex: none;
     font-size: 0.75rem;
     color: #57534e;
+}
+
+/* Nothing to press a chord on a touch screen, and the hint crowds the label. */
+@media (hover: none) {
+    .block-menu-shortcut {
+        display: none;
+    }
 }
 
 @media (forced-colors: active) {
@@ -8018,8 +8084,8 @@ progress.export-progress-bar::-moz-progress-bar {
    Its font, size and line height are the view's (a heading brings its level's
    Tailwind classes), it has no padding, border or margin, and it grows with its
    content, so it is as tall as the rendering and wraps where it wrapped. Focus is
-   an inset 2px amber-600 underline (a shadow takes no layout space) plus a
-   transparent outline, which forced colors paints. This file is unlayered, so it
+   a 2px amber-600 outline 2px off the box, as a text block's is (an outline takes
+   no layout space and clears the glyphs), and forced colors repaints it. This file is unlayered, so it
    beats the Tailwind utilities: it leaves colour, size, weight, line height and
    tracking to them (the heading's level classes, a checked to-do's colour). */
 .block-field {
@@ -8045,9 +8111,14 @@ progress.export-progress-bar::-moz-progress-bar {
 }
 
 .block-field:focus {
-    outline: 2px solid transparent;
+    outline: 2px solid #d97706;
     outline-offset: 2px;
-    box-shadow: inset 0 -2px 0 #d97706;
+}
+
+@media (forced-colors: active) {
+    .block-field:focus {
+        outline-color: Highlight;
+    }
 }
 
 /* No field-sizing in this browser (blockEditor.js adds the class): the script

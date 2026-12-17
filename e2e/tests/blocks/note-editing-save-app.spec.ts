@@ -34,7 +34,7 @@ test('an app block whose code save fails shows the error line with Retry, and Re
 
   const error = card.locator('[data-block-save-error]');
   await expect(error).toBeVisible();
-  await expect(error).toContainText('Not saved:');
+  await expect(error).toContainText('Not saved.');
   await expect(card).toHaveAttribute('data-save-status', 'error');
   const retry = error.locator('[data-block-save-retry]');
   await expect(retry).toBeVisible();
