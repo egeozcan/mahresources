@@ -142,7 +142,7 @@ mr note-blocks rebalance --note-id "$NID"
 ```
 
 Gotchas:
-- The **first `text` block** and the note's **Description** are kept in sync — `note edit-description` updates the first text block, and editing/creating/reordering the first text block updates the Description.
+- The note's **Description** is kept in sync with the **first `text` block that has text** (the first `text` block if all are empty): `note edit-description` updates that block, and editing, creating, reordering or deleting text blocks updates the Description.
 - `update-state` validates against the block type; sending `null` or invalid JSON fails (the `State` column is `NOT NULL`). Send `{}` at minimum.
 - `reorder` only moves the blocks you name; if a new position collides with an unmoved block you get a duplicate-position error.
 

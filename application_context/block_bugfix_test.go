@@ -413,3 +413,48 @@ func TestUpdateBlockState_KeepsAConcurrentReorder(t *testing.T) {
 	assert.Equal(t, "d", got.Position, "the reorder survives the state save")
 	assert.JSONEq(t, `{"checked":["t1"]}`, string(got.State))
 }
+
+// The inline description editor, the CLI and MCP write through UpdateDescription:
+// it targets the same block as a note update, the first text block with text, not
+// an empty one above it.
+func TestEntityWriterUpdateDescription_TargetsFirstNonEmptyTextBlock(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	filled, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "h", Content: json.RawMessage(`{"text":"Hello"}`),
+	})
+	require.NoError(t, err)
+	empty, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "d", Content: json.RawMessage(`{"text":""}`),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, NewEntityWriter[models.Note](ctx).UpdateDescription(note.ID, "Changed"))
+
+	var got models.NoteBlock
+	require.NoError(t, ctx.db.First(&got, filled.ID).Error)
+	assert.JSONEq(t, `{"text":"Changed"}`, string(got.Content))
+	var top models.NoteBlock
+	require.NoError(t, ctx.db.First(&top, empty.ID).Error)
+	assert.JSONEq(t, `{"text":""}`, string(top.Content), "the empty block above is left alone")
+}
+
+// A note whose only text block's content does not parse keeps its description:
+// there is no text to mirror, so the sync leaves it alone rather than blank it.
+func TestDescriptionSync_UnparsableTextBlockKeepsDescription(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	block, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "d", Content: json.RawMessage(`{"text":"Hello"}`),
+	})
+	require.NoError(t, err)
+	require.NoError(t, ctx.db.Exec("UPDATE note_blocks SET content = ? WHERE id = ?", `"not an object"`, block.ID).Error)
+
+	require.NoError(t, ctx.db.Transaction(func(tx *gorm.DB) error { return syncFirstTextBlockToDescriptionTx(tx, note.ID) }))
+
+	var got models.Note
+	require.NoError(t, ctx.db.First(&got, note.ID).Error)
+	assert.Equal(t, "Hello", got.Description)
+}

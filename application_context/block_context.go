@@ -598,37 +598,58 @@ func seedFirstTextBlockFromDescription(db *gorm.DB, editor *query_models.NoteBlo
 // clearing the description or copying it. Returns nil when the note has no
 // text block.
 func descriptionSourceTextBlockTx(tx *gorm.DB, noteID uint) (*models.NoteBlock, string, error) {
-	var blocks []models.NoteBlock
-	if err := tx.Where("note_id = ? AND type = ?", noteID, "text").
-		Order("position ASC, id ASC").Find(&blocks).Error; err != nil {
-		return nil, "", err
+	source, text, _, err := scanDescriptionSourceTx(tx, noteID)
+	return source, text, err
+}
+
+// scanDescriptionSourceTx streams the note's text blocks in order and stops at
+// the first one with text, so a save on a long note does not load every block.
+// parsed reports whether any text block's content parsed: when none did, there
+// is no text to mirror. The returned block carries only its ID and Content.
+func scanDescriptionSourceTx(tx *gorm.DB, noteID uint) (source *models.NoteBlock, text string, parsed bool, err error) {
+	rows, err := tx.Model(&models.NoteBlock{}).Select("id", "content").
+		Where("note_id = ? AND type = ?", noteID, "text").
+		Order("position ASC, id ASC").Rows()
+	if err != nil {
+		return nil, "", false, err
 	}
-	if len(blocks) == 0 {
-		return nil, "", nil
-	}
-	for i := range blocks {
+	defer rows.Close()
+	for rows.Next() {
+		var block models.NoteBlock
+		if err := rows.Scan(&block.ID, &block.Content); err != nil {
+			return nil, "", false, err
+		}
+		if source == nil {
+			first := block
+			source = &first
+		}
 		var content struct {
 			Text string `json:"text"`
 		}
 		// A block whose content doesn't parse can't be the source; skipping it keeps
 		// the description following the blocks that do, instead of failing the sync.
-		if err := json.Unmarshal(blocks[i].Content, &content); err != nil {
+		if json.Unmarshal(block.Content, &content) != nil {
 			continue
 		}
+		parsed = true
 		if content.Text != "" {
-			return &blocks[i], content.Text, nil
+			return &block, content.Text, true, nil
 		}
 	}
-	return &blocks[0], "", nil
+	return source, "", parsed, rows.Err()
 }
 
 // syncFirstTextBlockToDescriptionTx syncs the description source block's text
 // (descriptionSourceTextBlockTx) to the note's Description within an existing
 // transaction. This ensures atomicity between block operations and description sync.
 func syncFirstTextBlockToDescriptionTx(tx *gorm.DB, noteID uint) error {
-	_, text, err := descriptionSourceTextBlockTx(tx, noteID)
+	source, text, parsed, err := scanDescriptionSourceTx(tx, noteID)
 	if err != nil {
 		return err
+	}
+	// Text blocks whose content does not parse carry no text: keep the description.
+	if source != nil && !parsed {
+		return nil
 	}
 	return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", text).Error
 }
