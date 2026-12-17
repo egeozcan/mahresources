@@ -1,0 +1,62 @@
+[
+  {
+    "type": "text",
+    "group": "write",
+    "description": "Paragraphs, lists and links, written in Markdown",
+    "icon": "M4 6h16M4 10h16M4 14h16M4 18h9"
+  },
+  {
+    "type": "heading",
+    "group": "write",
+    "description": "A section title, level 1 to 6",
+    "icon": "M6 4v16M18 4v16M6 12h12"
+  },
+  {
+    "type": "todos",
+    "group": "write",
+    "description": "A checklist you can tick off",
+    "icon": "M5 7l2 2 3-3M5 15l2 2 3-3M13 8h6M13 16h6"
+  },
+  {
+    "type": "divider",
+    "group": "write",
+    "description": "A horizontal rule between sections",
+    "icon": "M4 12h16"
+  },
+  {
+    "type": "gallery",
+    "group": "media",
+    "description": "A grid of resources from this note's group",
+    "icon": "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M9 9h.01"
+  },
+  {
+    "type": "references",
+    "group": "media",
+    "description": "Links to other groups",
+    "icon": "M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1"
+  },
+  {
+    "type": "table",
+    "group": "data",
+    "description": "The result of a saved query, as a table",
+    "icon": "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14"
+  },
+  {
+    "type": "spreadsheet",
+    "group": "data",
+    "description": "An editable grid with formulas, filters and sorting",
+    "icon": "M4 4h16v16H4zM4 9h16M4 14h16M9 4v16M14 4v16"
+  },
+  {
+    "type": "calendar",
+    "group": "data",
+    "description": "A month or week view of dated items",
+    "icon": "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4"
+  },
+  {
+    "type": "app",
+    "group": "build",
+    "description": "A small web page that can read and write this note's data",
+    "icon": "M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"
+  }
+]

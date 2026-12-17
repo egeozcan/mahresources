@@ -2,6 +2,7 @@
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
+import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
@@ -48,6 +49,10 @@ export function blockEditor(noteId, initialBlocks = []) {
   const textEditors = new Map();
   const textRenderings = new Map();
   const textWrappers = new Map();
+  // The open insert picker's non-reactive parts: where the block goes, the element
+  // that opened it, where focus was, how to place it and its timers. Elements stay
+  // out of the reactive state like the maps above.
+  let picker = null;
   return {
     noteId,
     blocks: initialBlocks,
@@ -100,8 +105,17 @@ export function blockEditor(noteId, initialBlocks = []) {
     // of the text toolbar's buttons.
     toolbarDocked: false,
     toolbarIndex: 0,
-    addBlockPickerOpen: false, // State for add block dropdown
-    activePickerIndex: 0, // Roving tabindex for add-block picker
+    // The insert picker (docs/plans/2026-12-17-note-editing-ux.md, section 2): a
+    // non-modal dialog holding a combobox over a grouped listbox. pickerActive is
+    // the index of the active option in the flat list the arrow keys walk;
+    // pickerOpenerKey names the control that opened it (its aria-expanded);
+    // pickerBlockId is the block it was opened from, which stays active meanwhile.
+    pickerOpen: false,
+    pickerQuery: '',
+    pickerActive: 0,
+    pickerStatus: '',
+    pickerOpenerKey: '',
+    pickerBlockId: null,
     loading: false,
     error: null,
     _pendingUpdates: {}, // Track pending updates for optimistic UI
@@ -231,29 +245,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         await this.loadBlocks();
       }
 
-      // Watch picker open state to reset index and focus first item
-      this.$watch('addBlockPickerOpen', (open) => {
-        if (open) {
-          this.activePickerIndex = 0;
-          this.$nextTick(() => this._focusActivePickerOption());
-        } else {
-          // Restore focus to the trigger when the picker closes (Esc, click-away
-          // or after a selection) so keyboard users are not stranded at <body> —
-          // but only when focus is still inside the listbox that is going away.
-          // Tab no longer preventDefaults (finding 6), so the browser has already
-          // moved focus onward by the time this runs, and pulling it back to the
-          // trigger would make Tab appear not to work.
-          this.$nextTick(() => {
-            const root = this._root;
-            if (!root || !this.editMode) return;
-            const active = document.activeElement;
-            const focusEscaped = active && active !== document.body && !root.contains(active);
-            if (focusEscaped) return;
-            const trigger = root.querySelector('[data-testid="add-block-trigger"]');
-            if (trigger) trigger.focus();
-          });
-        }
-      });
+      this._setupPicker();
 
       // Flush pending debounced edits before the page is hidden/unloaded so a
       // fast navigation does not drop the last few seconds of typing. pagehide +
@@ -267,6 +259,8 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     destroy() {
       if (this._docClick) document.removeEventListener('click', this._docClick);
+      if (this._onPickerOutside) document.removeEventListener('click', this._onPickerOutside, true);
+      if (this._onPickerResize) window.removeEventListener('resize', this._onPickerResize);
       if (this._onBodyMoveKey) document.removeEventListener('keydown', this._onBodyMoveKey);
       document.removeEventListener('pointerup', this._onPointerUp, true);
       document.removeEventListener('pointercancel', this._onPointerUp, true);
@@ -343,7 +337,14 @@ export function blockEditor(noteId, initialBlocks = []) {
      */
     _setupBlockKeys() {
       this._root.addEventListener('keydown', (event) => {
-        if (!this.editMode || event.defaultPrevented || isComposing(event)) return;
+        if (!this.editMode || isComposing(event)) return;
+        // Mod+Enter is ours even where the field's own Enter handler took the key (a
+        // heading or to-do field keeps Enter from inserting a newline).
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey) {
+          this._insertChord(event);
+          return;
+        }
+        if (event.defaultPrevented) return;
         if (event.key === 'F10' || event.key === 'ContextMenu') {
           this._contentChord(event);
           return;
@@ -704,26 +705,335 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
-    // Move roving focus within the add-block picker listbox.
-    focusPickerItem(newIndex) {
-      this.activePickerIndex = newIndex;
-      this.$nextTick(() => this._focusActivePickerOption());
+    // ---- The insert picker (docs/plans/2026-12-17-note-editing-ux.md, section 2) ----
+
+    get pickerPlatformMod() {
+      return /Mac|iPhone|iPad/.test(navigator.platform || '') ? '\u2318' : 'Ctrl';
+    },
+
+    get pickerItems() {
+      return pickerItems(this.allowedBlockTypes, (type) => this.getBlockTypeLabel(type));
+    },
+
+    get pickerGroups() {
+      return buildPickerGroups(this.pickerItems, this.pickerQuery);
+    },
+
+    get pickerOptions() {
+      return flattenPickerGroups(this.pickerGroups);
+    },
+
+    pickerOptionId(option) {
+      return 'add-block-option-' + String(option.type).replace(/[^A-Za-z0-9_-]/g, '_');
+    },
+
+    get pickerActiveId() {
+      const option = this.pickerOptions[this.pickerActive];
+      return option ? this.pickerOptionId(option) : null;
+    },
+
+    _setupPicker() {
+      // A click outside the picker closes it. Capture phase, so the control that is
+      // clicked next (another gap, the end button) sees a closed picker; a click on
+      // the control that opened it is that control's own toggle.
+      this._onPickerOutside = (event) => {
+        if (!this.pickerOpen || !picker) return;
+        const target = event.target;
+        if (!target?.closest || target.closest('[data-block-picker]')) return;
+        if (target.closest(`[data-picker-key="${this.pickerOpenerKey}"]`)) return;
+        this.closePicker('lost');
+      };
+      document.addEventListener('click', this._onPickerOutside, true);
+      // Placement is computed on open and on resize only, never while the user types.
+      this._onPickerResize = () => { if (this.pickerOpen) this._placePicker(); };
+      window.addEventListener('resize', this._onPickerResize);
     },
 
     /**
-     * Put DOM focus on whichever option the roving tabindex currently marks.
-     *
-     * Reads `this._root` rather than `this.$el` — see the note in init(). Both the
-     * open-watcher and focusPickerItem() go through here so the two paths cannot
-     * drift apart again: it was the watcher working and focusPickerItem() not that
-     * produced finding 6's signature, a listbox whose ARIA state was correct and
-     * whose focus never moved.
+     * Open the picker for `target`: { mode: 'after', afterId }, { mode: 'start' } or
+     * { mode: 'end' }. `opener` is the element focus comes back to; `key` names the
+     * control (its aria-expanded); `anchor()` reads the rectangle the picker hangs
+     * from; `blockId` is the block it was opened from, which stays active.
      */
-    _focusActivePickerOption() {
-      const listbox = this._root?.querySelector('#add-block-listbox');
-      if (!listbox) return;
-      const option = listbox.querySelector('[role="option"][tabindex="0"]');
-      if (option) option.focus();
+    openPicker(target, { opener = null, key = '', anchor = null, prefer = 'below', blockId = null } = {}) {
+      if (!this.editMode) return;
+      this.closeBlockMenu(false);
+      const prev = document.activeElement;
+      picker = {
+        target,
+        opener,
+        prevFocus: prev && prev !== document.body ? prev : null,
+        anchor,
+        prefer,
+        statusTimer: null,
+      };
+      this.pickerQuery = '';
+      this.pickerActive = 0;
+      this.pickerStatus = '';
+      this.pickerOpenerKey = key;
+      this.pickerBlockId = blockId;
+      this.pickerOpen = true;
+      // Shown and focused in this very task, ahead of Alpine's flush, so a key typed
+      // straight after the click lands in the search field (the flush's own show
+      // and the $nextTick after it run later). The field's text is cleared by hand
+      // for the same reason. The placement waits for the options to be drawn,
+      // because the picker's height is what it measures.
+      const el = this._root?.querySelector('[data-block-picker]');
+      const input = el?.querySelector('[data-block-picker-input]');
+      if (el && input) {
+        el.style.removeProperty('display');
+        input.value = '';
+        input.focus({ preventScroll: true });
+      }
+      const place = (tries = 0) => {
+        if (!this.pickerOpen || !el) return;
+        if (el.querySelectorAll('[role="option"]').length !== this.pickerOptions.length && tries < 10) {
+          this.$nextTick(() => place(tries + 1));
+          return;
+        }
+        this._placePicker();
+        this._scheduleStatus(0);
+      };
+      queueMicrotask(() => place());
+    },
+
+    // The picker's top and left, from the opener's rectangle, once a size is known. It
+    // opens on the preferred side and flips when that side lacks room and the other
+    // has more. Only called on open and on window resize.
+    _placePicker() {
+      const el = this._root?.querySelector('[data-block-picker]');
+      const rect = picker?.anchor?.();
+      if (!el || !rect) return;
+      const host = this._root.getBoundingClientRect();
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      const roomBelow = window.innerHeight - rect.bottom;
+      const roomAbove = rect.top;
+      const fitsBelow = roomBelow >= height + 8;
+      const fitsAbove = roomAbove >= height + 8;
+      let above;
+      if (picker.prefer === 'above') above = fitsAbove || (!fitsBelow && roomAbove > roomBelow);
+      else above = !fitsBelow && (fitsAbove || roomAbove > roomBelow);
+      const left = Math.max(0, Math.min(rect.left - host.left, host.width - width));
+      const top = above ? rect.top - host.top - height - 4 : rect.bottom - host.top + 4;
+      el.style.left = left + 'px';
+      el.style.top = Math.max(0, top) + 'px';
+      el.dataset.placement = above ? 'above' : 'below';
+      const box = el.getBoundingClientRect();
+      if (box.top < 0 || box.bottom > window.innerHeight) el.scrollIntoView({ block: 'nearest' });
+    },
+
+    // "N block types" 300ms after the last keystroke; "No block type matches" at once.
+    _scheduleStatus(delay = 300) {
+      if (!picker) return;
+      clearTimeout(picker.statusTimer);
+      const count = this.pickerOptions.length;
+      if (count === 0) {
+        this.pickerStatus = pickerStatusText(0, this.pickerQuery);
+        return;
+      }
+      this.pickerStatus = '';
+      picker.statusTimer = setTimeout(() => {
+        this.pickerStatus = pickerStatusText(this.pickerOptions.length, this.pickerQuery);
+      }, delay);
+    },
+
+    pickerInput() {
+      this.pickerActive = 0;
+      this._scheduleStatus();
+      this._scrollActiveOption();
+    },
+
+    _scrollActiveOption() {
+      this.$nextTick(() => {
+        const id = this.pickerActiveId;
+        if (id) document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
+      });
+    },
+
+    pickerKeydown(event) {
+      if (event.isComposing || event.keyCode === 229) return;
+      const count = this.pickerOptions.length;
+      const go = (index) => {
+        event.preventDefault();
+        if (count) {
+          this.pickerActive = index;
+          this._scrollActiveOption();
+        }
+      };
+      switch (event.key) {
+        case 'ArrowDown': go((this.pickerActive + 1) % Math.max(count, 1)); break;
+        case 'ArrowUp': go((this.pickerActive - 1 + count) % Math.max(count, 1)); break;
+        case 'Home': go(0); break;
+        case 'End': go(count - 1); break;
+        case 'Enter':
+          // A held Mod+Enter that opened this must not insert the first option.
+          event.preventDefault();
+          if (!event.repeat) this.pickerChoose(this.pickerOptions[this.pickerActive]);
+          break;
+        case 'Escape':
+          event.preventDefault();
+          event.stopPropagation();
+          this.closePicker('opener');
+          break;
+        // Tab and Shift+Tab close it like Escape: focus goes where Escape sends it,
+        // not on to wherever the browser's order would leave it, far from the user's place.
+        case 'Tab':
+          event.preventDefault();
+          this.closePicker('opener');
+          break;
+        default: break;
+      }
+    },
+
+    // Close the picker. `opener` moves focus back by the rule in _returnPickerFocus;
+    // `lost` does so only if the click that closed it left focus nowhere; `none` leaves
+    // focus alone (an insert is about to move it).
+    closePicker(focus = 'opener') {
+      if (!this.pickerOpen) return;
+      const saved = picker;
+      if (saved) clearTimeout(saved.statusTimer);
+      this.pickerOpen = false;
+      this.pickerBlockId = null;
+      this.pickerOpenerKey = '';
+      this.pickerQuery = '';
+      this.pickerStatus = '';
+      if (focus === 'opener') this._returnPickerFocus(saved);
+      else if (focus === 'lost') {
+        this.$nextTick(() => {
+          const active = document.activeElement;
+          const gone = !active || active === document.body || !!active.closest?.('[data-block-picker]');
+          if (gone) this._returnPickerFocus(saved);
+        });
+      }
+    },
+
+    // Where focus goes when the picker closes without inserting: the control that
+    // opened it, else where focus was before it opened, else the handle of the block
+    // after the gap (the end "Add Block" button for the last gap).
+    _returnPickerFocus(saved) {
+      if (!saved) return;
+      const take = (el) => {
+        if (!el || !el.isConnected || !el.getClientRects().length) return false;
+        el.focus({ preventScroll: true });
+        return document.activeElement === el;
+      };
+      this.$nextTick(() => {
+        if (take(saved.opener) || take(saved.prevFocus)) return;
+        const target = saved.target;
+        let next = null;
+        if (target?.mode === 'start') next = this.blocks[0];
+        else if (target?.mode === 'after') {
+          const at = this.blocks.findIndex((b) => String(b.id) === String(target.afterId));
+          next = at >= 0 ? this.blocks[at + 1] : null;
+        }
+        const handle = next ? this._blockCard(next.id)?.querySelector('[data-block-control="menu"]') : null;
+        if (take(handle)) return;
+        take(this._root?.querySelector('[data-testid="add-block-trigger"]'));
+      });
+    },
+
+    // Choose an option: the picker closes and the block is added where it was opened for.
+    async pickerChoose(option) {
+      if (!option || !picker) return;
+      const saved = picker;
+      this.closePicker('none');
+      const target = saved.target;
+      let id;
+      if (target.mode === 'start') id = await this.addBlock(option.type, null, { atStart: true });
+      else if (target.mode === 'after') {
+        const after = this.blocks.find((b) => String(b.id) === String(target.afterId));
+        id = await this.addBlock(option.type, after ? after.position : null);
+      } else id = await this.addBlock(option.type);
+      // The add failed (its message is in the banner): focus comes back as for Escape.
+      if (id === undefined || id === null) this._returnPickerFocus(saved);
+    },
+
+    togglePickerFromEnd(trigger) {
+      if (this.pickerOpen && this.pickerOpenerKey === 'end') {
+        this.closePicker('opener');
+        return;
+      }
+      this.openPicker({ mode: 'end' }, {
+        key: 'end',
+        opener: trigger,
+        anchor: () => trigger.getBoundingClientRect(),
+      });
+    },
+
+    // The gap above block `index`: the strip is a child of that block's card, and the
+    // one above the first block inserts at the start.
+    gapKey(index) {
+      return 'gap:' + (index === 0 ? 'start' : this.blocks[index - 1]?.id);
+    },
+
+    gapLabel(index) {
+      return index === 0 ? 'Add block at start' : `Add block after block ${index}`;
+    },
+
+    openGapPicker(index, strip) {
+      const key = this.gapKey(index);
+      if (this.pickerOpen && this.pickerOpenerKey === key) {
+        this.closePicker('opener');
+        return;
+      }
+      const target = index === 0 ? { mode: 'start' } : { mode: 'after', afterId: this.blocks[index - 1].id };
+      this.openPicker(target, {
+        key,
+        // The strip cannot hold focus, and a pill that shows only under the pointer is not
+        // somewhere to send it: Escape goes back to where focus was.
+        opener: null,
+        anchor: () => {
+          const r = strip.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left + 32 };
+        },
+      });
+    },
+
+    /**
+     * Mod+Enter (below) and Mod+Shift+Enter (above) in a block's field or on its
+     * handle, and the menu's Insert above and Insert below. The picker hangs from the
+     * block's own edge and focus returns to `opener` on Escape.
+     */
+    openInsertPicker(blockId, where, opener) {
+      const idx = this.blocks.findIndex((b) => String(b.id) === String(blockId));
+      const card = this._blockCard(blockId);
+      if (idx < 0 || !card || !this.editMode) return false;
+      const target = where === 'below'
+        ? { mode: 'after', afterId: this.blocks[idx].id }
+        : (idx > 0 ? { mode: 'after', afterId: this.blocks[idx - 1].id } : { mode: 'start' });
+      this.openPicker(target, {
+        key: 'insert:' + where + ':' + blockId,
+        opener,
+        blockId: this.blocks[idx].id,
+        prefer: where,
+        anchor: () => {
+          const r = card.getBoundingClientRect();
+          const edge = where === 'below' ? r.bottom : r.top;
+          return { top: edge, bottom: edge, left: r.left + 32 };
+        },
+      });
+      return true;
+    },
+
+    menuInsert(block, where) {
+      const handle = this._blockCard(block.id)?.querySelector('[data-block-control="menu"]');
+      this.openInsertPicker(block.id, where, handle);
+    },
+
+    // Mod+Enter and Mod+Shift+Enter, from a heading or to-do field, the plain textarea
+    // that stands in while CodeMirror loads, or a handle. A compact editor binds the
+    // same chords in its own keymap (markdownEditor); keys inside any other block's
+    // controls are never touched.
+    _insertChord(event) {
+      if (event.repeat || isComposing(event)) return;
+      const target = event.target;
+      if (!target.closest?.('[data-block-input], [data-markdown-field="block-text"] textarea, [data-block-control="menu"]')) return;
+      if (target.closest('[data-markdown-editor], [role="menu"]')) return;
+      const card = target.closest('.block-card');
+      if (!card || !this._root.contains(card)) return;
+      event.preventDefault();
+      this.openInsertPicker(card.dataset.blockId, event.shiftKey ? 'above' : 'below', target);
     },
 
     async loadBlockTypes() {
@@ -921,6 +1231,7 @@ export function blockEditor(noteId, initialBlocks = []) {
           if (!this.error) this.error = 'Some changes could not be saved. Try again.';
           return;
         }
+        this.closePicker('none');
         this.editMode = false;
         this.editingBlocks.clear();
         this._resetTextBlocks();
@@ -1872,7 +2183,7 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     isBlockActive(block) {
       const is = (id) => id !== null && id !== undefined && String(id) === String(block.id);
-      return is(this.focusBlockId) || is(this.popupBlockId);
+      return is(this.focusBlockId) || is(this.popupBlockId) || is(this.pickerBlockId);
     },
 
     // Drawn in full on the active block, on the hovered one, and on every block
@@ -2177,47 +2488,122 @@ export function blockEditor(noteId, initialBlocks = []) {
       window.Alpine?.$data?.(root)?.prefetchEdit?.();
     },
 
-    addBlock(type, afterPosition = null) {
-      return this._track(this._addBlock(type, afterPosition)).catch(() => {});
+    /**
+     * Add a block of `type` after the block at `afterPosition`, at the start of the note
+     * (`atStart`) or, with neither, at the end. Resolves to the new block's id, or to
+     * nothing when the add failed (the failure is in the banner). Focus goes into the
+     * new block (see _focusNewBlock).
+     */
+    addBlock(type, afterPosition = null, { atStart = false } = {}) {
+      return this._track(this._addBlock(type, afterPosition, atStart)).catch(() => undefined);
     },
 
-    async _addBlock(type, afterPosition) {
+    async _addBlock(type, afterPosition, atStart = false) {
       this.error = null;
+      const before = new Set(this.blocks.map((b) => b.id));
       try {
-        const position = this.calculatePosition(afterPosition);
-        const res = await fetch('/v1/note/block', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            noteId: this.noteId,
-            type,
-            position,
-            content: this.getDefaultContent(type)
-          })
-        });
+        let position;
+        if (atStart) {
+          position = this.positionBetween('', this.blocks[0]?.position ?? '');
+          if (this.blocks.length && position >= this.blocks[0].position) {
+            // No room before the first position (nothing sorts before 'a'): spread the
+            // positions out, then ask again.
+            await this._rebalanceBlocks();
+            position = this.positionBetween('', this.blocks[0]?.position ?? '');
+          }
+        } else {
+          position = this.calculatePosition(afterPosition);
+        }
+        let res = null;
+        let sendError = null;
+        try {
+          res = await fetch('/v1/note/block', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              noteId: this.noteId,
+              type,
+              position,
+              content: this.getDefaultContent(type)
+            })
+          });
+        } catch (err) {
+          sendError = err;
+        }
 
-        if (!res.ok) {
+        if (res && !res.ok) {
           const errorData = await res.json().catch(() => ({}));
           throw new Error(errorData.error || `Failed to add block: ${res.status}`);
         }
-        const created = await res.json().catch(() => null);
+        const created = res ? await res.json().catch(() => null) : null;
+        let id = created?.id;
+        let reloaded = false;
+        if (id === undefined || id === null) {
+          // The response was lost or unreadable. The add may still have landed: reload,
+          // and if a new block of this type sits at the position asked for, that is it.
+          await this.loadBlocks();
+          reloaded = true;
+          const fresh = this.blocks.filter((b) => !before.has(b.id) && b.type === type && b.position === position);
+          if (fresh.length === 1) id = fresh[0].id;
+          else if (sendError) throw sendError;
+        }
         this._structuralEpoch++;
         // A block just inserted is already being worked on: its edit UI shows from the
         // first paint, and any other widget leaves.
-        if (created?.id !== undefined && this.editMode && (WIDGET_TYPES.has(type) || type.startsWith('plugin:'))) {
-          this.editingBlocks.add(String(created.id));
-          this.currentBlockId = String(created.id);
-          this.handleOwnerId = created.id;
+        if (id !== undefined && id !== null && this.editMode && (WIDGET_TYPES.has(type) || type.startsWith('plugin:'))) {
+          this.editingBlocks.add(String(id));
+          this.currentBlockId = String(id);
+          this.handleOwnerId = id;
           const gone = this._collapsible();
           if (gone.length) this._holdSheetHeight();
           for (const k of gone) this.editingBlocks.delete(k);
         }
-        await this.loadBlocks();
-        this.announce(this._formatLabel(type) + ' block added');
+        if (!reloaded) await this.loadBlocks();
+        const at = this.blocks.findIndex((b) => b.id === id);
+        this.announce(at >= 0
+          ? `${this.getBlockTypeLabel(type)} block added, block ${at + 1} of ${this.blocks.length}`
+          : `${this.getBlockTypeLabel(type)} block added`);
+        if (at >= 0 && this.editMode) await this._focusNewBlock(id, type);
+        return id;
       } catch (err) {
         this.error = err.message;
         console.error('Error adding block:', err);
         throw err;
+      }
+    },
+
+    async _rebalanceBlocks() {
+      const res = await fetch(`/v1/note/blocks/rebalance?noteId=${encodeURIComponent(this.noteId)}`, { method: 'POST' });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to make room for the block: ${res.status}`);
+      }
+      this._structuralEpoch++;
+      await this.loadBlocks();
+    },
+
+    // Focus lands in the new block's first editable field: a text block's editor (mounted
+    // first), a heading's or to-do's field, and for every other type the block's handle
+    // (a widget is already active). The list hides itself while it reloads, so this waits
+    // for the field to be on screen.
+    async _focusNewBlock(id, type) {
+      for (let tries = 0; tries < 40; tries++) {
+        await this.$nextTick();
+        const card = this._blockCard(id);
+        const shown = (el) => !!el && el.getClientRects().length > 0;
+        if (card && !this.loading) {
+          if (type === 'text') {
+            if (await this.focusTextEditor(id, 'down')) return;
+          } else {
+            const field = type === 'heading' || type === 'todos' ? card.querySelector('textarea[data-block-input]') : null;
+            const target = shown(field) ? field : card.querySelector('[data-block-control="menu"]');
+            if (shown(target)) {
+              target.focus({ preventScroll: false });
+              if (document.activeElement === target) return;
+            }
+          }
+        }
+        await new Promise((resolve) => raf(resolve));
       }
     },
 

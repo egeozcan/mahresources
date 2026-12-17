@@ -40,11 +40,12 @@ export function markdownEditor({
   // Compact only. onMounted(component, { engaged }) runs once the view exists; the
   // owner decides when it replaces the rendering. The block keys return true when
   // they took the key: onEscape(view), onCrossEdge(view, 'up' | 'down'),
-  // onMoveBlock(view, 'up' | 'down').
+  // onMoveBlock(view, 'up' | 'down'), onInsertBlock(view, 'above' | 'below').
   onMounted = null,
   onEscape = null,
   onCrossEdge = null,
   onMoveBlock = null,
+  onInsertBlock = null,
 } = {}) {
   // Kept out of the reactive state: Alpine would wrap the effect type in a proxy
   // and `effect.is(type)` compares identities.
@@ -110,6 +111,7 @@ export function markdownEditor({
       // Closed (an inline editor cancelled) before the imports landed.
       if (this._destroyed) return;
 
+      this._completionStatus = completionStatus;
       const source = this._source;
       const sources = [mentionCompletionSource(mentionTypes, (msg) => this._liveRegion?.announce(msg))];
       const shortcodeExtensions = [];
@@ -237,6 +239,11 @@ export function markdownEditor({
       onMounted?.(this, { engaged });
     },
 
+    // Whether a completion popup is open (it keeps Enter-family keys to itself).
+    isCompleting() {
+      return !!this._completionStatus && !!this.view && this._completionStatus(this.view.state) !== null;
+    },
+
     // The prose margins the spacing copies changed (the web font arrived late).
     remeasure() {
       if (this.view && remeasureEffect) this.view.dispatch({ effects: remeasureEffect.of(null) });
@@ -271,6 +278,9 @@ export function markdownEditor({
         return stuck && onCrossEdge?.(view, forward ? 'down' : 'up') === true;
       };
       const moveBlock = (direction) => (view) => onMoveBlock?.(view, direction) === true;
+      // CodeMirror's own Mod-Enter is dropped (DROPPED_DEFAULT_KEYS), and nothing binds
+      // Mod-Shift-Enter; an open completion keeps both keys to itself.
+      const insertBlock = (where) => (view) => completionStatus(view.state) === null && onInsertBlock?.(view, where) === true;
       return [
         {
           key: 'Escape',
@@ -285,6 +295,8 @@ export function markdownEditor({
         { key: 'ArrowDown', run: crossing(true) },
         { key: 'Alt-ArrowUp', run: moveBlock('up') },
         { key: 'Alt-ArrowDown', run: moveBlock('down') },
+        { key: 'Mod-Enter', run: insertBlock('below') },
+        { key: 'Mod-Shift-Enter', run: insertBlock('above') },
       ];
     },
 

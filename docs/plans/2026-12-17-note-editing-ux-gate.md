@@ -83,3 +83,23 @@ swapped-in editors in both.
 - Arrow keys cross a block edge in CodeMirror when `moveVertically` returns the same position or
   only slides the caret along the same visual line, so the first press on the last (first) line
   crosses, as it does for heading and to-do fields.
+
+## Milestone 3a: action counts for inserting a heading
+
+Convention: clicks plus key presses (typed characters count one each); pointer moves are listed
+separately and not counted. Measured with a throwaway spec on the base commit 3926aa165 and
+against this branch.
+
+Base commit (old "Add Block" button at the end of the list, then move-up clicks):
+
+- 2-block note, heading wanted at position 2: 3 actions (open Add Block, pick Heading, move up
+  once), plus 1 pointer move.
+- 5-block note, heading wanted at position 2: 6 actions (open, pick, move up 4 times), plus 4
+  pointer moves.
+
+This branch:
+
+- Mouse: click the gap, type "h", Enter = 3 actions, any position, plus 1 pointer move.
+- Keyboard: Mod+Enter, "h", Enter = 3 actions from a focused block (a cold start adds the key
+  press that enters edit mode).
+- Touch: tap the block, tap the pill, "h", Enter = 4.

@@ -106,6 +106,7 @@
             <ul class="space-y-1.5">
                 <li><span class="font-semibold">Shift+Tab</span> from a block's editor reaches its handle (past its toolbar). <span class="font-semibold">Enter</span> there opens the block's menu.</li>
                 <li><span class="font-semibold">Shift+F10</span> or the <span class="font-semibold">ContextMenu</span> key in a block opens its menu.</li>
+                <li><span class="font-semibold">Mod+Enter</span> in a text, heading or to-do field, or on a block's handle, opens the insert picker below the block; <span class="font-semibold">Mod+Shift+Enter</span> opens it above. Type to find a type, <span class="font-semibold">Enter</span> to add it. The block menu's Insert above and Insert below do the same. Mod is Ctrl, or Command on a Mac.</li>
                 <li><span class="font-semibold">Alt+Up</span> and <span class="font-semibold">Alt+Down</span> move the block. On ChromeOS use Move up and Move down in the menu.</li>
                 <li><span class="font-semibold">Alt+F10</span> in a text block reaches its formatting toolbar, in a heading its level control. <span class="font-semibold">Escape</span> comes back. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same.</li>
                 <li><span class="font-semibold">Escape</span> in a block moves to its handle. In a text block with selected text, press it twice.</li>
@@ -204,6 +205,19 @@
                                     :aria-disabled="index === blocks.length - 1 ? 'true' : null"
                                     @click="menuMove(block, 'down', index)"
                                     class="block-menu-item">Move down</button>
+                            {# Insert opens the picker anchored at this block; the chords are Mod+Enter and Mod+Shift+Enter in a field or on the handle. aria-keyshortcuts lists both modifier spellings. #}
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="insert-above"
+                                    aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+                                    :aria-label="'Insert above, block ' + (index + 1)"
+                                    @click="menuInsert(block, 'above')"
+                                    class="block-menu-item">Insert above&hellip;</button>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="insert-below"
+                                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                                    :aria-label="'Insert below, block ' + (index + 1)"
+                                    @click="menuInsert(block, 'below')"
+                                    class="block-menu-item">Insert below&hellip;</button>
                             {# Placeholder until blockEditing(id) lands: it focuses the block's content. #}
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="edit"
@@ -241,6 +255,29 @@
                         </div>
                     </div>
                 </div>
+
+                {# The inserter for the gap above this block (above the first block: the start of the note). An always-present hit strip filling the gap, with no role and nothing focusable: a click anywhere on it opens the picker, and mousedown is prevented so focus stays where it was. At rest it draws nothing but the gutter plus mark beside the active block; under the pointer (or, on touch, in the two gaps next to the active block) it shows a hairline and the pill. The pill is a pointer shortcut (tabindex -1, display: none until shown), so no invisible control is ever focusable; the keyboard routes are Mod+Enter and the handle menu. public/index.css, .block-gap. #}
+                <template x-if="editMode">
+                    <div class="block-gap"
+                         data-block-gap
+                         :data-gap="index === 0 ? 'start' : 'after-' + blocks[index - 1].id"
+                         :class="{ 'has-toolbar': toolbarFloatsOn(block) }"
+                         :data-picker-key="gapKey(index)"
+                         @mousedown.prevent
+                         @click="openGapPicker(index, $el)">
+                        <span class="block-gap-plus" aria-hidden="true">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+                        </span>
+                        <button type="button"
+                                tabindex="-1"
+                                class="block-gap-pill"
+                                data-block-gap-pill
+                                aria-haspopup="dialog"
+                                aria-controls="note-block-picker"
+                                :aria-expanded="(pickerOpen && pickerOpenerKey === gapKey(index)).toString()"
+                                :aria-label="gapLabel(index)"><span aria-hidden="true">+</span> Add block</button>
+                    </div>
+                </template>
 
                 {# A widget shows its view in edit mode until it is worked on. This native button starts that: Enter (or a click) shows the edit UI. Clip-hidden until it is focused or its block is active (public/index.css, .block-edit-pill), then drawn in the gap above the block where a text block's toolbar sits; focus alone changes nothing. It leaves once the block is being edited. #}
                 <button type="button"
@@ -288,7 +325,8 @@
                                                                   onMounted: (component, info) => textEditorMounted(block.id, component, info),
                                                                   onEscape: () => escapeToHandle(block.id),
                                                                   onCrossEdge: (view, direction) => crossFromEditor(view, direction),
-                                                                  onMoveBlock: (view, direction) => moveBlockFromKey(block.id, direction, view.contentDOM) })"
+                                                                  onMoveBlock: (view, direction) => moveBlockFromKey(block.id, direction, view.contentDOM),
+                                                                  onInsertBlock: (view, where) => openInsertPicker(block.id, where === 'above' ? 'above' : 'below', view.contentDOM) })"
                                          data-markdown-field="block-text">
                                         <textarea
                                             x-ref="source"
@@ -1273,72 +1311,86 @@
             <p x-show="editMode" class="text-sm mt-2">Click "Add Block" below to get started.</p>
         </div>
 
-        {# Add block picker (edit mode only) #}
+        {# The end inserter (edit mode only). The picker it opens is rendered once, at the end of .block-editor. #}
         <div x-show="editMode" class="mt-6">
-            <div class="relative">
-                <button
-                    data-testid="add-block-trigger"
-                    type="button"
-                    :aria-expanded="addBlockPickerOpen.toString()"
-                    aria-haspopup="listbox"
-                    aria-controls="add-block-listbox"
-                    @click="addBlockPickerOpen = !addBlockPickerOpen"
-                    @keydown.escape="addBlockPickerOpen = false"
-                    class="w-full py-2 border-2 border-dashed border-stone-300 rounded-lg text-stone-500 hover:border-amber-400 hover:text-amber-700 transition-colors"
-                >
-                    + Add Block
-                </button>
-                <ul
-                    id="add-block-listbox"
-                    role="listbox"
-                    aria-label="Block types"
-                    x-show="addBlockPickerOpen"
-                    @click.away="addBlockPickerOpen = false"
-                    @keydown.escape="addBlockPickerOpen = false"
-                    x-transition
-                    class="absolute z-10 mt-2 w-full bg-white border border-stone-200 rounded-lg shadow-lg py-2 list-none"
-                >
-                    {# allowedBlockTypes, not blockTypes: the full list also drives rendering of #}
-                    {# blocks the note already has, and a type this note may not ADD can still #}
-                    {# be one it legitimately CONTAINS.                                        #}
-                    <template x-for="(bt, idx) in allowedBlockTypes" :key="bt.type">
-                        <li
-                            role="option"
-                            :tabindex="idx === activePickerIndex ? 0 : -1"
-                            :aria-selected="idx === activePickerIndex"
-                            :data-block-type="bt.type"
-                            {# The roving tabindex has to follow focus, not only the arrow keys. #}
-                            {# focusPickerItem sets the index and then focuses, so this is a #}
-                            {# no-op on that path; what it fixes is focus arriving any other #}
-                            {# way — a screen reader moving through the listbox — after which #}
-                            {# the next ArrowDown stepped from the stale index and jumped. #}
-                            @focus="activePickerIndex = idx"
-                            @click="addBlock(bt.type); addBlockPickerOpen = false"
-                            @keydown.enter.prevent="addBlock(bt.type); addBlockPickerOpen = false"
-                            @keydown.space.prevent="addBlock(bt.type); addBlockPickerOpen = false"
-                            {# Finding 6: .prevent swallowed Tab, so leaving the listbox took two #}
-                            {# presses. Dismiss the popup and let the browser move focus onward — #}
-                            {# the close watcher in blockEditor.js only restores focus to the #}
-                            {# trigger when focus is still inside the component. #}
-                            @keydown.tab="addBlockPickerOpen = false"
-                            @keydown.arrow-down.prevent="focusPickerItem(Math.min(activePickerIndex + 1, allowedBlockTypes.length - 1))"
-                            @keydown.arrow-up.prevent="focusPickerItem(Math.max(activePickerIndex - 1, 0))"
-                            @keydown.home.prevent="focusPickerItem(0)"
-                            @keydown.end.prevent="focusPickerItem(allowedBlockTypes.length - 1)"
-                            class="w-full px-4 py-2 text-left hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                            <span x-text="bt.icon"></span>
-                            <span x-text="bt.label"></span>
-                            <span x-show="bt.description" x-text="bt.description" class="text-xs text-stone-400 ml-auto truncate max-w-[200px]"></span>
-                        </li>
-                    </template>
-                </ul>
-            </div>
+            <button
+                data-testid="add-block-trigger"
+                data-picker-key="end"
+                type="button"
+                :aria-expanded="(pickerOpen && pickerOpenerKey === 'end').toString()"
+                aria-haspopup="dialog"
+                aria-controls="note-block-picker"
+                @click="togglePickerFromEnd($el)"
+                class="w-full py-2 border-2 border-dashed border-stone-300 rounded-lg text-stone-500 hover:border-amber-400 hover:text-amber-700 transition-colors focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+            >
+                + Add Block
+            </button>
             {# On a touch screen, or with forced colors on, nothing is hovered to reveal a block's handle: say how to get them all (shown by index.css only there). #}
             <p class="note-handles-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-handles-hint">
                 Tap a block to edit it. To see every block's handle, turn on Always show block handles<span class="sm:hidden"> (under More)</span>.
             </p>
         </div>
+    </div>
+
+    {# The insert picker (docs/plans/2026-12-17-note-editing-ux.md, section 2): one non-modal dialog, a direct child of .block-editor and outside every card, placed from the control that opened it (blockEditor.js, _placePicker). A search combobox with aria-activedescendant over a grouped listbox: focus stays in the input, so the options are not tab stops. Tab and Escape close it. #}
+    <div id="note-block-picker"
+         data-block-picker
+         role="dialog"
+         aria-modal="false"
+         aria-label="Insert block"
+         x-show="editMode && pickerOpen" x-cloak
+         class="block-picker font-sans">
+        <div class="block-picker-search">
+            <svg class="w-4 h-4 shrink-0 text-stone-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
+            <input type="text"
+                   data-block-picker-input
+                   role="combobox"
+                   aria-expanded="true"
+                   aria-autocomplete="list"
+                   aria-controls="add-block-listbox"
+                   :aria-activedescendant="pickerActiveId"
+                   aria-label="Search block types"
+                   placeholder="Type to find a block"
+                   autocomplete="off"
+                   autocapitalize="off"
+                   spellcheck="false"
+                   x-model="pickerQuery"
+                   @input="pickerInput()"
+                   @keydown="pickerKeydown($event)"
+                   class="block-picker-input focus:outline-hidden">
+        </div>
+        <div role="status" data-block-picker-status :class="pickerOptions.length === 0 ? 'block-picker-empty' : 'sr-only'" x-text="pickerStatus"></div>
+        {# allowedBlockTypes, not blockTypes: the full list also drives rendering of blocks the note already has, and a type this note may not ADD can still be one it CONTAINS. The catalog only decorates it. #}
+        <div id="add-block-listbox" role="listbox" aria-label="Block types" class="block-picker-list" x-show="pickerOptions.length > 0">
+            <template x-for="group in pickerGroups" :key="group.id">
+                <div role="group" :aria-labelledby="'add-block-group-' + group.id" class="block-picker-group">
+                    <div :id="'add-block-group-' + group.id" class="block-picker-group-heading" x-text="group.label"></div>
+                    <template x-for="opt in group.items" :key="opt.type">
+                        <div role="option"
+                             :id="pickerOptionId(opt)"
+                             :aria-selected="(opt.index === pickerActive).toString()"
+                             :data-block-type="opt.type"
+                             :class="{ 'is-active': opt.index === pickerActive }"
+                             class="block-picker-option"
+                             @mousedown.prevent
+                             @mousemove="pickerActive = opt.index"
+                             @click="pickerChoose(opt)">
+                            <span class="block-picker-icon" aria-hidden="true">
+                                <template x-if="opt.iconPath">
+                                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path :d="opt.iconPath"/></svg>
+                                </template>
+                                <template x-if="!opt.iconPath">
+                                    <span x-text="opt.icon"></span>
+                                </template>
+                            </span>
+                            <span class="block-picker-label" x-text="opt.label"></span>
+                            <span class="block-picker-desc" x-text="opt.description"></span>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+        <p class="block-picker-footer"><span x-text="pickerPlatformMod"></span> Enter opens this from any text, heading or to-do &middot; Esc closes</p>
     </div>
 
     {# What Enter and the move chord do in a heading or to-do field, read when focus lands there (aria-describedby). #}
