@@ -5,7 +5,8 @@
  * are retried on their own, and leaving the page never loses typing silently.
  */
 import type { Page, Route } from '@playwright/test';
-import { test, expect } from '../../fixtures/base.fixture';
+import { test, expect } from '../../fixtures/a11y.fixture';
+import AxeBuilder from '@axe-core/playwright';
 
 const BLOCK_URL = /\/v1\/note\/block\?/;
 const STATE_URL = /\/v1\/note\/block\/state\?/;
@@ -224,5 +225,21 @@ test.describe('Note editing: save state', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect(card(page, textId).locator('[data-block-save-error]')).toHaveCount(0);
     await expect.poll(async () => (await apiClient.getBlock(textId)).content.text).toBe('after reconnect');
+  });
+
+  test('a block in error with Retry, and the bar with its Retry, have no axe violations', async ({ page }) => {
+    await page.route(BLOCK_URL, putOnly(fail(400)));
+    await page.goto(`/note?id=${noteId}`);
+    await page.getByText('Edit Blocks').click();
+    await editText(page, textId, 'failing');
+    await expect(card(page, textId).locator('[data-block-save-error]')).toBeVisible();
+    await expect(page.getByTestId('note-bar-retry')).toBeVisible();
+    const results = await new AxeBuilder({ page })
+      .include('.block-editor')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(results.violations, JSON.stringify(results.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.html.slice(0, 120)) })), null, 2)).toEqual([]);
+    // Done reads the status when it takes focus.
+    await expect(page.getByRole('button', { name: 'Done' })).toHaveAccessibleDescription("Couldn't save 1 block");
   });
 });

@@ -600,7 +600,7 @@ Each milestone ends with the affected E2E specs green, so every commit is a work
    - Plugin block types register at runtime through the plugin manager (`plugin_system/manager.go:1536`), so in a unit test `GetAllBlockTypes()` returns the built-ins only. The guard also skips any type containing `:` (`plugin:...`), in case a test registers one.
    - A Go drift guard, `internal/arch/block_catalog_test.go`, unmarshals that file with `encoding/json` and compares its `type` values with the built-in types from `block_types.GetAllBlockTypes()` (plugin types excluded). It fails if a built-in type has no entry, if the catalog has a type the registry lacks, or if the file does not parse, so a format change cannot make it pass silently.
    - Labels everywhere still come from `getBlockTypeLabel`.
-4. [ ] **Save state.**
+4. [ ] **Save state.** (4a done: status machine, state-save tracking, bar status, per-block error line and Retry, narrowed banner, `_sendWithRetry`, `online`/`visibilitychange` retry, `beforeunload`, column-scoped writes with the `UpdateBlockState` transaction. 4b open: drafts and Restore/Copy, Discard, `unsubmitted`, app-block events, structural "Try again".)
    - The status machine and the state-save tracking.
    - The mode-bar status, the per-block error line and Retry.
    - Retry on `online` and `visibilitychange`, and the `beforeunload` prompt with its listener added and removed dynamically. Its conditions are a per-block `savingSince` timestamp with a 2-second check, and a running byte sum of pending bodies against 60 KiB. Both have vitests with fake timers.
