@@ -352,8 +352,9 @@ export function blockApp(blockSource, cfg) {
 
         /**
          * Tell the block editor how a code save is going (it handles this event on its
-         * root): status is saving, saved or error, and an error carries the message the
-         * block's error line shows.
+         * root): status is saving, saved, idle or error, and an error carries the message the
+         * block's error line shows. idle means there is no unsaved code any more (discarded,
+         * loaded from the server, or reverted by hand), which clears an earlier error.
          */
         reportSave(status, message) {
             this._root?.dispatchEvent(new CustomEvent('block-save-status', {
@@ -470,7 +471,10 @@ export function blockApp(blockSource, cfg) {
 
         async saveCode() {
             const e = this.editor;
-            if (e.busy || this.htmlTooLarge || !this.codeDirty) return;
+            if (e.busy || this.htmlTooLarge) return;
+            // Nothing to save (reverted by hand, or loaded from the server): a failure
+            // reported earlier no longer applies, so Done must not keep refusing.
+            if (!this.codeDirty) { this.reportSave('idle'); return; }
             // What is sent is what gets recorded as saved: typing while the request is
             // in flight leaves the editor dirty instead of being marked saved.
             const title = e.title;
@@ -538,6 +542,8 @@ export function blockApp(blockSource, cfg) {
             e.errors = [];
             e.status = 'Loaded the current code.';
             e.statusIsError = false;
+            // The typed text that failed to save is gone, so the block has nothing left to retry.
+            this.reportSave('idle');
         },
 
         /** Remount the published preview so it runs the code just published. */

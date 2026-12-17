@@ -241,3 +241,35 @@ describe('logout', () => {
     expect(store.size).toBe(0);
   });
 });
+
+describe('a draft offer and a later edit', () => {
+  const put = (id: number, entry: Record<string, unknown>) =>
+    store.set(draftKey(5, 1, id), JSON.stringify({ savedAt: Date.now(), ...entry }));
+
+  it('turns a restorable offer into Copy and Dismiss only once the block is edited', () => {
+    put(7, { base: { text: 'old' }, content: { text: 'typed last visit' } });
+    const ed = editor();
+    ed._loadDrafts();
+    expect(ed.drafts[7].stale).toBe(false);
+    ed.updateBlockContentDebounced(7, { text: 'typed now' });
+    expect(ed.drafts[7].stale).toBe(true);
+    pending.length = 0;
+    ed.restoreDraft(7);
+    expect(pending).toHaveLength(0);
+    expect(ed.blocks[0].content.text).not.toBe('typed last visit');
+  });
+});
+
+describe('an app block reporting that it has nothing left to save', () => {
+  it('idle clears an earlier error so Done is not held', () => {
+    const ed = editor([{ id: 7, type: 'app', content: {} }]);
+    ed._onAppSaveStatus({ id: 7, status: 'saving' });
+    ed._onAppSaveStatus({ id: 7, status: 'error', message: 'The code changed somewhere else after you opened it' });
+    expect(ed._failedSaves.has(7)).toBe(true);
+    expect(ed.saveError[7]).toBeTruthy();
+    ed._onAppSaveStatus({ id: 7, status: 'idle' });
+    expect(ed._failedSaves.has(7)).toBe(false);
+    expect(ed.saveError[7]).toBeUndefined();
+    expect(ed._sending[7]).toBeUndefined();
+  });
+});

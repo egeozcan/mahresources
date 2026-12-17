@@ -2556,6 +2556,9 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._pendingUpdates[blockId] = content;
       const seq = ++save.editSeq;
       this._markEdit();
+      // A restorable offer made at load is about text this edit now supersedes:
+      // from here it can only be copied or dismissed.
+      if (this.drafts[blockId] && !this.drafts[blockId].stale) this.drafts[blockId].stale = true;
       this._noteDraft(blockId);
       this._syncStatus(blockId);
       return seq;
@@ -3892,7 +3895,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._markEdit();
       if (detail.status === 'saving') {
         this._beginSend(id);
-      } else if (detail.status === 'saved') {
+      } else if (detail.status === 'saved' || detail.status === 'idle') {
         this._failedSaves.delete(id);
         delete this.saveError[id];
         this._endSend(id);
