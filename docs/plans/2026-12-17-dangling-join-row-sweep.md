@@ -56,8 +56,18 @@ it is never shown, but it is garbage. Nothing removes it.
 - [x] Postgres twins, SKIP LOCKED and open-transaction tests
 - [x] Flag, env var, wiring in `main.go` with shutdown wait
 - [x] Docs
-- [ ] Suites, PR, CI
+- [x] Suites, PR, CI
 
 ## Review
 
-(filled in when done)
+- Red first: the batch test caught an OR chain of 500 pairs exceeding SQLite's
+  expression depth (1000); the delete now names pairs with a `VALUES` list.
+- Mutation checks: dropping the recheck inside the delete fails
+  `TestDanglingJoinRowRecheckedAtDelete`; dropping `SKIP LOCKED` makes
+  `TestDanglingJoinRowSweepSkipsALockedRow_Postgres` time out.
+- Smoke on a file SQLite database through the production driver: two dangling
+  rows inserted by hand were removed on the first sweep, with a `/logs` entry
+  giving the count per table.
+- Correction to #222's note: a SQLite join table created by GORM does carry
+  `ON DELETE CASCADE` foreign keys (`PRAGMA foreign_key_list(resource_tags)`).
+  Postgres join tables do not. `bulk-resource-uploads.md` now says so.
