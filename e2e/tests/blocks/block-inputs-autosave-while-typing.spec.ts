@@ -141,7 +141,7 @@ test.describe('Block editor inputs autosave while typing', () => {
     await page.waitForLoadState('load');
     await page.getByText('Edit Blocks').click();
 
-    const heading = page.locator('input[placeholder="Heading text..."]').first();
+    const heading = page.locator('textarea[placeholder="Heading text..."]').first();
     await expect(heading).toBeVisible();
     await heading.fill('Quarterly results');
 

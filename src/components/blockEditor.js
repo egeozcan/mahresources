@@ -1,6 +1,7 @@
 // src/components/blockEditor.js
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
+import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
@@ -38,6 +39,9 @@ export function blockEditor(noteId, initialBlocks = []) {
   // Leave-edit hooks by block id (a spreadsheet block's save, ADR 0013). Kept
   // out of the reactive state: Alpine would wrap the functions in proxies.
   const leaveEditHooks = new Map();
+  // What each block's component offers the editor (a heading's setLevel), by
+  // block id as a string. The component stays the owner of its own state.
+  const blockApis = new Map();
   return {
     noteId,
     blocks: initialBlocks,
@@ -116,6 +120,12 @@ export function blockEditor(noteId, initialBlocks = []) {
     // text: it is shown inert until its new rendering arrives.
     renderedSource: {},
     _blockTypesLoaded: false,
+    // Keyboard moves run one at a time, each computed from the order the
+    // previous one's reload produced. _moveRestore is the field a move started
+    // in, so focus and caret come back to it after each reload.
+    _moveChain: Promise.resolve(),
+    _pendingMoves: 0,
+    _moveRestore: null,
 
     async init() {
       // The component root, captured once.
@@ -135,6 +145,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._root = this.$el;
       this._setupModeBar();
       this._setupActiveBlock();
+      this._setupFieldSizing();
+      this._setupBlockKeys();
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
       this.renderedSource = this._readRenderedSources(onPage);
@@ -231,12 +243,14 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     destroy() {
       if (this._docClick) document.removeEventListener('click', this._docClick);
+      if (this._onBodyMoveKey) document.removeEventListener('keydown', this._onBodyMoveKey);
       document.removeEventListener('pointerup', this._onPointerUp, true);
       document.removeEventListener('pointercancel', this._onPointerUp, true);
       this._releaseSheetHold?.();
       clearTimeout(this._announceTimer);
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
+      this._fieldObserver?.disconnect();
       const doc = document.documentElement;
       doc.classList.remove('note-editing');
       doc.style.removeProperty('--note-bar-top');
@@ -269,6 +283,156 @@ export function blockEditor(noteId, initialBlocks = []) {
         ro.observe(el);
         this._barObservers.push(ro);
       }
+    },
+
+    /**
+     * Heading and to-do fields size themselves with `field-sizing: content`.
+     * Where the browser lacks it (Firefox), html gets `no-field-sizing`, the CSS
+     * falls back to a fixed height and fitField() sets it from the content. One
+     * ResizeObserver on the sheet re-fits every field when its width changes
+     * (a window resize, a sidebar toggle re-wraps them); fonts loading late
+     * change line widths too.
+     */
+    _setupFieldSizing() {
+      if (supportsFieldSizing()) return;
+      document.documentElement.classList.add('no-field-sizing');
+      const refit = () => this._root?.querySelectorAll('.block-field').forEach(fitField);
+      const sheet = this._root.querySelector('[data-testid="note-sheet"]');
+      if (sheet && typeof ResizeObserver === 'function') {
+        this._fieldObserver = new ResizeObserver(refit);
+        this._fieldObserver.observe(sheet);
+      }
+      document.fonts?.ready?.then(refit);
+    },
+
+    /**
+     * Keys that act on the block as a whole, bound once on the root (never on a
+     * card): Alt+ArrowUp / Alt+ArrowDown move the current block from its handle,
+     * its heading or to-do field or a text block's editor, and a plain ArrowUp
+     * or ArrowDown at the first or last visual line of a heading or to-do field
+     * crosses into the neighbouring block. Each yields to a handler that already
+     * took the key (CodeMirror's own) and to an IME composition.
+     */
+    _setupBlockKeys() {
+      this._root.addEventListener('keydown', (event) => {
+        if (!this.editMode || event.defaultPrevented || isComposing(event)) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        const target = event.target;
+        const card = target.closest?.('.block-card');
+        if (!card || !this._root.contains(card)) return;
+        const direction = event.key === 'ArrowUp' ? 'up' : 'down';
+        if (event.altKey) {
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (!target.closest('[data-block-control="menu"], [data-block-input], [data-markdown-editor]')) return;
+          event.preventDefault();
+          this.moveBlockFromKey(card.dataset.blockId, direction, target);
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (!target.matches?.('textarea[data-block-input]') || !caretOnEdgeLine(target, direction)) return;
+        if (this.crossBlockEdge(target, direction)) event.preventDefault();
+      });
+      // While a move's reload hides the list, focus is on <body> and the next
+      // press lands there: it still belongs to the field the move started in.
+      this._onBodyMoveKey = (event) => {
+        const saved = this._moveRestore;
+        if (!saved || !this.editMode || event.defaultPrevented) return;
+        if (event.target !== document.body || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        const card = saved.el.closest?.('.block-card');
+        if (!card) return;
+        event.preventDefault();
+        this.moveBlockFromKey(card.dataset.blockId, event.key === 'ArrowUp' ? 'up' : 'down', saved.el);
+      };
+      document.addEventListener('keydown', this._onBodyMoveKey);
+    },
+
+    // Alt+Arrow: move the block, keep the caret where it was. A move from the
+    // handle returns focus to the moved handle (focusBlockControls); one from a
+    // field restores that field, with its selection, after the reload.
+    moveBlockFromKey(blockId, direction, from) {
+      const idx = this.blocks.findIndex((b) => String(b.id) === String(blockId));
+      if (idx < 0 || (direction === 'up' ? idx === 0 : idx === this.blocks.length - 1)) return;
+      this._moveRestore = null;
+      if (!from.closest('[data-block-control="menu"]')) {
+        const isText = from instanceof HTMLTextAreaElement || from instanceof HTMLInputElement;
+        this._moveRestore = { el: from, start: isText ? from.selectionStart : null, end: isText ? from.selectionEnd : null };
+      }
+      return this.moveBlock(this.blocks[idx].id, direction);
+    },
+
+    _restoreMoveFocus() {
+      const saved = this._moveRestore;
+      this._focusSoon(() => {
+        if (!saved.el.isConnected) return null;
+        if (saved.start !== null) saved.el.setSelectionRange(saved.start, saved.end);
+        return saved.el;
+      });
+    },
+
+    // The places the caret can cross between, in document order: each heading
+    // and to-do field, a text block's editor, a widget's Edit button, and the
+    // handle of a block with nothing else (a divider, a widget being edited).
+    _blockStops() {
+      const shown = (el) => !!el && el.getClientRects().length > 0;
+      const stops = [];
+      for (const card of this._root.querySelectorAll('.block-card')) {
+        const fields = [...card.querySelectorAll('textarea[data-block-input]')].filter(shown);
+        const one = [
+          '[data-markdown-editor] .cm-content',
+          '[data-markdown-field="block-text"] textarea',
+          '[data-block-edit-pill]',
+          '[data-block-control="menu"]',
+        ].map((selector) => card.querySelector(selector)).find(shown);
+        for (const el of fields.length ? fields : [one]) if (el) stops.push(el);
+      }
+      return stops;
+    },
+
+    /**
+     * Move the caret across a block edge: from `fromEl` to the next stop below
+     * (its start) or above (its end). Returns false when there is none. The
+     * CodeMirror side calls this when its caret cannot move vertically.
+     */
+    crossBlockEdge(fromEl, direction) {
+      const stops = this._blockStops();
+      const at = stops.indexOf(fromEl);
+      const next = at < 0 ? null : stops[at + (direction === 'down' ? 1 : -1)];
+      if (!next) return false;
+      enterField(next, direction);
+      return true;
+    },
+
+    // A block's component registers what the editor may call on it. Returns
+    // the function that unregisters it.
+    registerBlockApi(blockId, api) {
+      const key = String(blockId);
+      blockApis.set(key, api);
+      return () => {
+        if (blockApis.get(key) === api) blockApis.delete(key);
+      };
+    },
+
+    // The heading's newest local level: a failed save rolls blocks[] back while
+    // the field keeps what was typed, so the pending content wins.
+    headingLevelOf(block) {
+      return this._pendingUpdates[block.id]?.level ?? block.content?.level ?? 2;
+    },
+
+    requestHeadingLevel(blockId, level) {
+      blockApis.get(String(blockId))?.setLevel(level);
+    },
+
+    menuSetHeadingLevel(block, level) {
+      this.closeBlockMenu(true);
+      this.requestHeadingLevel(block.id, level);
+      this.announce(`Heading level ${level}`);
+    },
+
+    // Block-local controls (a to-do's remove and Add item buttons) draw on the
+    // active block, or the hovered one, and take no layout space.
+    isControlShown(block) {
+      return this.isBlockActive(block) || String(this.hoverBlockId) === String(block.id);
     },
 
     /**
@@ -975,7 +1139,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     _menuItems(blockId) {
-      return [...(this._blockCard(blockId)?.querySelectorAll('[role="menuitem"]') || [])];
+      return [...(this._blockCard(blockId)?.querySelectorAll('[role="menuitem"], [role="menuitemradio"]') || [])];
     },
 
     // Opens the block's menu with focus on its first (or last) item.
@@ -1003,6 +1167,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     // ArrowDown (first item), ArrowUp (last item), Shift+F10 and the context-menu key.
     blockHandleKeydown(event, block) {
       if (event.defaultPrevented || event.isComposing) return;
+      // Alt+Arrow is the move chord (_setupBlockKeys), not "open the menu".
+      if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) return;
       let where = null;
       if (event.key === 'ArrowDown') where = 'first';
       else if (event.key === 'ArrowUp') where = 'last';
@@ -1031,6 +1197,7 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // A move leaves the menu open, focus on the item that was activated.
     menuMove(block, direction, index) {
+      this._moveRestore = null;
       const edge = direction === 'up' ? index === 0 : index === this.blocks.length - 1;
       if (edge) return; // aria-disabled: focusable, announced as dimmed, does nothing
       return this.moveBlock(block.id, direction);
@@ -1522,8 +1689,22 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
+    // Presses queue: each runs after the previous one's reload, from the
+    // order that reload produced, so a fast Alt+Arrow never moves from stale
+    // positions.
     moveBlock(blockId, direction) {
-      return this._track(this._moveBlock(blockId, direction)).catch(() => {});
+      this._pendingMoves++;
+      const run = this._moveChain.then(() => this._moveBlock(blockId, direction));
+      this._moveChain = run.catch(() => {});
+      return this._track(run).catch(() => {}).finally(() => {
+        if (--this._pendingMoves > 0) return;
+        // The saved field outlives the last move briefly: focus is restored a
+        // tick after the reload, and a press landing in that gap is still ours.
+        clearTimeout(this._moveRestoreTimer);
+        this._moveRestoreTimer = setTimeout(() => {
+          if (this._pendingMoves === 0) this._moveRestore = null;
+        }, 1000);
+      });
     },
 
     async _moveBlock(blockId, direction) {
@@ -1553,18 +1734,20 @@ export function blockEditor(noteId, initialBlocks = []) {
           throw new Error(errorData.error || `Failed to reorder blocks: ${res.status}`);
         }
         this._structuralEpoch++;
-        await this.loadBlocks();
-        // Announce the destination position (not the pre-move slot) and restore
+          await this.loadBlocks();
+          // Announce the destination position (not the pre-move slot) and restore
         // focus to the moved block so repeated reordering stays keyboard-operable.
         this.announce(`Moved to position ${newIdx + 1} of ${this.blocks.length}`);
         if (this.popupBlockId !== null && String(this.popupBlockId) === String(blockId)) {
           // The keyed reorder moved the card's node and blurred the item: put focus back on it.
           this._focusSoon(() => this._blockCard(blockId)?.querySelector(`[data-block-control="move-${direction}"]`));
+        } else if (this._moveRestore) {
+          this._restoreMoveFocus();
         } else {
           this.focusBlockControls(blockId);
         }
       } catch (err) {
-        this.error = err.message;
+          this.error = err.message;
         console.error('Error moving block:', err);
         throw err;
       }

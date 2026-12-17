@@ -1,5 +1,7 @@
 // src/components/blocks/blockTodos.js
 // editMode is passed as a getter function to maintain reactivity with parent scope
+import { fitField, pasteAsLine, isComposing } from '../blockFields.js';
+
 export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveContentDebouncedFn) {
   return {
     block,
@@ -12,6 +14,23 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
 
     get editMode() {
       return this.getEditMode ? this.getEditMode() : false;
+    },
+
+    // A label is one line of text that wraps: Enter never inserts a newline.
+    onKeydown(event) {
+      if (event.key === 'Enter' && !isComposing(event)) event.preventDefault();
+    },
+
+    onPaste(event) {
+      pasteAsLine(event);
+    },
+
+    fit(el) {
+      fitField(el);
+    },
+
+    fitLater(el) {
+      this.$nextTick(() => fitField(el));
     },
 
     isChecked(itemId) {

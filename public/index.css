@@ -7612,3 +7612,46 @@ progress.export-progress-bar::-moz-progress-bar {
         outline: 1px solid CanvasText;
     }
 }
+
+/* Heading and to-do fields in edit mode (docs/plans/2026-12-17-note-editing-ux.md,
+   section 1): a borderless textarea that is the view's text, not a form control.
+   Its font, size and line height are the view's (a heading brings its level's
+   Tailwind classes), it has no padding, border or margin, and it grows with its
+   content, so it is as tall as the rendering and wraps where it wrapped. Focus is
+   an inset 2px amber-600 underline (a shadow takes no layout space) plus a
+   transparent outline, which forced colors paints. This file is unlayered, so it
+   beats the Tailwind utilities: it leaves colour, size, weight, line height and
+   tracking to them (the heading's level classes, a checked to-do's colour). */
+.block-field {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-family: inherit;
+    resize: none;
+    overflow: hidden;
+    min-height: 0;
+    field-sizing: content;
+    cursor: text;
+}
+
+.block-field::placeholder {
+    color: #78716c;
+    text-transform: none;
+    font-weight: normal;
+}
+
+.block-field:focus {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: inset 0 -2px 0 #d97706;
+}
+
+/* No field-sizing in this browser (blockEditor.js adds the class): the script
+   sets each field's height from its content. */
+html.no-field-sizing .block-field {
+    field-sizing: fixed;
+}

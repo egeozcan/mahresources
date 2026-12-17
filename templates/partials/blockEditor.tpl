@@ -96,6 +96,8 @@
         </div>
         {% endautoescape %}
         {% endif %}
+        {# In edit mode the blocks are a list: its only children are the cards (listitems); the picker, the empty state and the end button stay outside it. #}
+        <div :role="editMode ? 'list' : null" :aria-label="editMode ? 'Blocks' : null">
         <template x-for="(block, index) in blocks" :key="block.id">
             {# No overflow clipping on the card: a block body scrolls on its own (per type, in index.css), and a spreadsheet's menus open past its edges. #}
             <div class="block-card"
@@ -103,6 +105,7 @@
                  :data-block-type="block.type"
                  :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
                  :class="{ 'is-active': isBlockActive(block) }"
+                 :role="editMode ? 'listitem' : null"
                  @pointerenter="if ($event.pointerType === 'mouse') { hoverBlockId = block.id; prefetchEdit(block.id) }"
                  @pointerleave="if (String(hoverBlockId) === String(block.id)) hoverBlockId = null"
                  @pointerdown="handleOwnerId = block.id; if ($event.pointerType !== 'mouse') focusBlockId = block.id"
@@ -135,15 +138,16 @@
                          :id="'block-menu-' + block.id">
                         <div class="block-menu-title" :id="'block-menu-title-' + block.id" x-text="blockOptionsLabel(block, index)"></div>
                         <div role="menu" :aria-labelledby="'block-menu-title-' + block.id" @keydown="blockMenuKeydown($event, block)">
-                            {# aria-keyshortcuts joins each item here once its chord exists (none yet). #}
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="move-up"
+                                    aria-keyshortcuts="Alt+ArrowUp"
                                     :aria-label="'Move up, block ' + (index + 1)"
                                     :aria-disabled="index === 0 ? 'true' : null"
                                     @click="menuMove(block, 'up', index)"
                                     class="block-menu-item">Move up</button>
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="move-down"
+                                    aria-keyshortcuts="Alt+ArrowDown"
                                     :aria-label="'Move down, block ' + (index + 1)"
                                     :aria-disabled="index === blocks.length - 1 ? 'true' : null"
                                     @click="menuMove(block, 'down', index)"
@@ -154,6 +158,20 @@
                                     :aria-label="'Edit block ' + (index + 1)"
                                     @click="menuEditBlock(block)"
                                     class="block-menu-item">Edit block</button>
+                            {# A heading's level, until the block toolbar carries it: menuitemradio items in a labelled group, the current level checked. #}
+                            <template x-if="block.type === 'heading'">
+                                <div role="group" aria-label="Heading level">
+                                    <template x-for="n in [1, 2, 3, 4, 5, 6]" :key="n">
+                                        <button type="button" role="menuitemradio" tabindex="-1"
+                                                :data-block-control="'heading-level-' + n"
+                                                :aria-label="'H' + n + ', heading level ' + n"
+                                                :aria-checked="(headingLevelOf(block) === n).toString()"
+                                                @click="menuSetHeadingLevel(block, n)"
+                                                class="block-menu-item"
+                                                x-text="'H' + n"></button>
+                                    </template>
+                                </div>
+                            </template>
                             <div role="separator" class="block-menu-separator"></div>
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="delete"
@@ -222,24 +240,26 @@
                                 </div>
                             </template>
                             <template x-if="editMode">
-                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))" class="flex gap-2">
-                                    <select aria-label="Heading level" x-model.number="level" @change="save()" class="border border-stone-300 rounded px-2 py-1">
-                                        <option value="1">H1</option>
-                                        <option value="2">H2</option>
-                                        <option value="3">H3</option>
-                                        <option value="4">H4</option>
-                                        <option value="5">H5</option>
-                                        <option value="6">H6</option>
-                                    </select>
-                                    <input
-                                        type="text"
+                                {# A borderless textarea in the view's own heading classes (public/index.css, .block-field), so the heading is as tall as when it is read. Wrapped in a role=heading div while it has text, so heading navigation finds it in edit mode too; an empty one exposes no heading. The level is set from the block menu (Heading level). #}
+                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api))"
+                                     :role="hasText ? 'heading' : null"
+                                     :aria-level="hasText ? level : null">
+                                    <textarea
+                                        rows="1"
                                         data-block-input
                                         x-model="text"
-                                        @input="onInput()"
+                                        x-init="fit($el)"
+                                        x-effect="text; level; fitLater($el)"
+                                        @input="onInput(); fit($el)"
                                         @blur="save()"
-                                        class="flex-1 p-2 border border-stone-300 rounded"
+                                        @keydown="onKeydown($event)"
+                                        @paste="onPaste($event)"
+                                        :aria-label="'Heading, level ' + level"
+                                        aria-describedby="note-block-hint-heading"
+                                        :class="levelClasses"
+                                        class="block-field"
                                         placeholder="Heading text..."
-                                    >
+                                    ></textarea>
                                 </div>
                             </template>
                         </div>
@@ -262,7 +282,7 @@
                             <template x-if="!editMode && items.length > 0">
                                 <ul class="space-y-1">
                                     <template x-for="item in items" :key="item.id">
-                                        <li>
+                                        <li class="pr-7">
                                             {# Wrap input + label text in a single <label> so the task text is the checkbox's accessible name (WCAG 4.1.2 / 1.3.1). #}
                                             <label class="flex items-center gap-2 cursor-pointer">
                                                 <input
@@ -281,27 +301,50 @@
                                 <p class="text-stone-400 text-sm font-sans">No items yet</p>
                             </template>
                             <template x-if="editMode">
-                                <div class="space-y-2">
-                                    <template x-for="(item, idx) in items" :key="item.id">
-                                        <div class="flex items-center gap-2">
-                                            {# Finding 48: this input had no aria-label, no wrapping label and no #}
-                                            {# placeholder, so a screen reader announced only "edit text". The     #}
-                                            {# name is positional because the value is what is being edited.       #}
-                                            <input
-                                                type="text"
-                                                data-block-input
-                                                x-model="item.label"
-                                                @input="saveContentDebounced()"
-                                                @blur="saveContent()"
-                                                :aria-label="'To-do item ' + (idx + 1)"
-                                                class="flex-1 p-1 border border-stone-300 rounded"
-                                            >
-                                            <button @click="removeItem(idx)"
-                                                    :aria-label="'Remove to-do item ' + (idx + 1) + (item.label ? ': ' + item.label : '')"
-                                                    class="remove-target text-red-700 hover:text-red-800">&times;</button>
-                                        </div>
-                                    </template>
-                                    <button @click="addItem()" class="text-sm text-amber-700 hover:underline">+ Add item</button>
+                                {# The rows keep the view's checkbox, text size and spacing; each label is a borderless textarea (.block-field). The remove and Add item buttons are positioned over reserved space and show only on the active block, so the list is as tall as when it is read. #}
+                                <div class="relative">
+                                    <ul x-show="items.length > 0" class="space-y-1">
+                                        <template x-for="(item, idx) in items" :key="item.id">
+                                            <li class="relative pr-7">
+                                                <div class="flex items-center gap-2">
+                                                    <input
+                                                        type="checkbox"
+                                                        :checked="isChecked(item.id)"
+                                                        @change="toggleCheck(item.id)"
+                                                        :aria-label="'Done: to-do item ' + (idx + 1)"
+                                                        class="h-4 w-4 shrink-0 rounded border-stone-300"
+                                                    >
+                                                    {# Finding 48: the name is positional because the value is what is being edited. #}
+                                                    <textarea
+                                                        rows="1"
+                                                        data-block-input
+                                                        x-model="item.label"
+                                                        x-init="fit($el)"
+                                                        x-effect="item.label; fitLater($el)"
+                                                        @input="saveContentDebounced(); fit($el)"
+                                                        @blur="saveContent()"
+                                                        @keydown="onKeydown($event)"
+                                                        @paste="onPaste($event)"
+                                                        :aria-label="'To-do item ' + (idx + 1)"
+                                                        aria-describedby="note-block-hint-todo"
+                                                        placeholder="To-do"
+                                                        :class="{ 'line-through text-stone-400': isChecked(item.id) }"
+                                                        class="block-field min-w-0 flex-1"
+                                                    ></textarea>
+                                                </div>
+                                                <button type="button"
+                                                        x-show="isControlShown(block)" x-cloak
+                                                        @click="removeItem(idx)"
+                                                        :aria-label="'Remove to-do item ' + (idx + 1) + (item.label ? ': ' + item.label : '')"
+                                                        class="remove-target absolute right-0 top-0 h-6 w-6 inline-flex items-center justify-center text-red-700 hover:text-red-800 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">&times;</button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                    <p x-show="items.length === 0" class="text-stone-400 text-sm font-sans">No items yet</p>
+                                    <button type="button"
+                                            x-show="isControlShown(block)" x-cloak
+                                            @click.stop="addItem()"
+                                            class="absolute left-0 top-full z-10 min-h-6 inline-flex items-center text-sm text-amber-700 hover:underline focus-visible:ring-2 ring-amber-600 focus:outline-hidden">+ Add item</button>
                                 </div>
                             </template>
                         </div>
@@ -1140,6 +1183,7 @@
                 </div>
             </div>
         </template>
+        </div>
 
         {# Empty state #}
         <div x-show="blocks.length === 0 && !loading" class="text-center py-8 text-stone-500">
@@ -1214,6 +1258,10 @@
             </p>
         </div>
     </div>
+
+    {# What Enter and the move chord do in a heading or to-do field, read when focus lands there (aria-describedby). #}
+    <span id="note-block-hint-heading" class="sr-only">Alt+Up or Alt+Down moves the block.</span>
+    <span id="note-block-hint-todo" class="sr-only">Alt+Up or Alt+Down moves the block.</span>
 
     {# Live region for screen reader announcements #}
     <div x-ref="liveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
