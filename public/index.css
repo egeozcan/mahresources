@@ -1431,6 +1431,16 @@ html {
     }
 }
 
+/* While a note's blocks are being edited its mode bar is sticky under the site
+   header (see .note-mode-bar), so a focus-driven scroll must clear both. The
+   bar's top is the header's measured height (--note-bar-top, never less than
+   the 3rem above) and --note-bar-height is the bar's own; blockEditor.js
+   writes both and toggles the class. The review bar above exists on the
+   category editor only, so the two rules never meet on one page. */
+html.note-editing {
+    scroll-padding-top: calc(max(3rem, var(--note-bar-top, 2.25rem)) + var(--note-bar-height, 2.75rem) + 0.5rem);
+}
+
 @media (min-width: 640px) {
     .template-cluster > summary .slot-hint {
         flex: 1 1 0%;
@@ -7286,4 +7296,192 @@ progress.export-progress-bar::-moz-progress-bar {
 
 .plugin-home-card {
     min-width: 0;
+}
+
+
+/* ========================================
+   Note blocks: one sheet, two modes
+   (docs/plans/2026-12-17-note-editing-ux.md, section 1)
+   ======================================== */
+
+/* The mode bar is one row, 2.75rem tall, in both modes. In edit mode it is
+   sticky below the site header. That works because no ancestor between here
+   and the viewport has overflow, contain or transform (.site uses
+   overflow-x: clip, and html's overflow-x propagates to the viewport); a test
+   pins it. Opaque, so scrolled content never shows through. Stacking: the
+   header is z-40, this bar z-20, and a block's menus and the insert picker z-30
+   (inside the bar's own layer for the More menu). */
+.note-mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    height: 2.75rem;
+    margin-bottom: 1rem;
+    background: #fff;
+}
+
+.note-mode-bar.is-editing {
+    position: sticky;
+    top: var(--note-bar-top, 2.25rem);
+    z-index: 20;
+    border-bottom: 1px solid #e7e5e4;
+}
+
+.note-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+/* The sheet is the page: white, one border. Its left padding is the gutter,
+   reserved in both modes so entering edit mode never moves text sideways, and
+   from sm up the padding is symmetric, an even page margin. */
+.note-sheet {
+    position: relative;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.5rem;
+    padding: 1.5rem 1rem 1rem 2rem;
+}
+
+@media (min-width: 640px) {
+    .note-sheet {
+        padding: 1.5rem 2rem;
+    }
+}
+
+/* The card spans the gutter (its own box covers it), so the pointer going from
+   a block's text to its handle never leaves the card. Its content still starts
+   at the sheet's content edge. flow-root keeps the body's negative margin
+   (below) from collapsing through the card and shrinking the gap. */
+.block-card {
+    position: relative;
+    display: flow-root;
+    margin-left: -2rem;
+    padding-left: 2rem;
+}
+
+/* Every gap is 1.5rem; the gap before a heading (not the first block) is
+   2.25rem, so a heading sits closer to what it introduces than to what it ends.
+   Margins, not a flex gap, so the cards stay adjacent siblings. */
+.block-card + .block-card {
+    margin-top: max(1.5rem, 24px);
+}
+
+.block-card + .block-card[data-block-type="heading"] {
+    margin-top: 2.25rem;
+}
+
+/* The gutter, in the card's reserved left padding: the block's handle goes
+   here. It takes no space of its own. */
+.block-gutter {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2rem;
+}
+
+/* The block's content. The 4px of padding, taken back by the same negative
+   margin, is room for a focus ring or shadow inside the scroll box of the
+   types below, which would otherwise clip it. Content stays where it was. */
+.block-body {
+    min-width: 0;
+    padding: 4px;
+    margin: -4px;
+}
+
+/* Wide content scrolls inside its own block and never spills past the sheet's
+   border. The handle sits outside the body, so it is never clipped. A
+   spreadsheet keeps overflow visible: its menus and dialogs open past its
+   edges. */
+.block-card[data-block-type="text"] > .block-body,
+.block-card[data-block-type="table"] > .block-body,
+.block-card[data-block-type="calendar"] > .block-body,
+.block-card[data-block-type="gallery"] > .block-body,
+.block-card[data-block-type="references"] > .block-body,
+.block-card[data-block-type="app"] > .block-body,
+.block-card[data-block-type^="plugin:"] > .block-body {
+    overflow-x: auto;
+}
+
+/* The block's content brings no margin of its own to the rhythm: the gaps do. */
+.block-body > :not(template) {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* Move and delete, until the handle menu replaces them: small controls in the
+   gap above the block (24px, the gap's height), so they add no header bar. */
+.block-legacy-controls {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    display: flex;
+    gap: 2px;
+    height: 1.5rem;
+    background: #fff;
+}
+
+.block-legacy-controls > button {
+    width: 1.5rem;
+    height: 1.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Edit mode: no ring and no header on any block. A block is active while it is
+   hovered (only while no block holds focus), holds focus or was just touched:
+   a faint stone-50 background and a 2px amber rule at the card's left edge.
+   The rule is a border, so it survives forced colors, and it and the
+   background are square on the rule's side. */
+.note-sheet.is-editing .block-card:focus-within,
+.note-sheet.is-editing .block-card.is-active,
+.note-sheet.is-editing:not(.has-block-focus) .block-card:hover {
+    background: #fafaf9;
+    border-top-right-radius: 0.25rem;
+    border-bottom-right-radius: 0.25rem;
+}
+
+.note-sheet.is-editing .block-card:focus-within::before,
+.note-sheet.is-editing .block-card.is-active::before,
+.note-sheet.is-editing:not(.has-block-focus) .block-card:hover::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-left: 2px solid #d97706;
+    pointer-events: none;
+}
+
+/* Forced colors drops backgrounds, so the active block gets a real outline too
+   (the rule above is a border and stays). */
+@media (forced-colors: active) {
+    .note-sheet.is-editing .block-card:focus-within,
+    .note-sheet.is-editing .block-card.is-active {
+        outline: 2px solid Highlight;
+        outline-offset: 0;
+    }
+
+    .note-mode-bar.is-editing {
+        border-bottom-color: CanvasText;
+    }
+}
+
+/* Nothing is hovered on a touch screen, and forced colors users may not have a
+   pointer either: say how to see every handle. Everywhere else the line is
+   absent, because hover and focus already show the active block's controls. */
+.note-handles-hint {
+    display: none;
+}
+
+@media (hover: none), (forced-colors: active) {
+    .note-handles-hint {
+        display: block;
+    }
 }

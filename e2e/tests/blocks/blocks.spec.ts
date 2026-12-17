@@ -303,7 +303,7 @@ test.describe('Block Editor UI', () => {
     await headingOption.click();
 
     // A heading block should appear
-    await expect(page.locator('.block-card:has-text("heading")')).toBeVisible();
+    await expect(page.locator('.block-card[data-block-type="heading"]')).toBeVisible();
   });
 
   test('should add a divider block via UI', async ({ page, baseURL }) => {
@@ -322,7 +322,7 @@ test.describe('Block Editor UI', () => {
     await dividerOption.click();
 
     // A divider block should appear
-    await expect(page.locator('.block-card:has-text("divider")')).toBeVisible();
+    await expect(page.locator('.block-card[data-block-type="divider"]')).toBeVisible();
   });
 
   test('should edit text block content', async ({ page, baseURL, apiClient }) => {

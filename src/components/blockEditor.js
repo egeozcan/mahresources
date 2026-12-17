@@ -1,5 +1,6 @@
 // src/components/blockEditor.js
 import { stripTemplateComments } from './templateCommentRanges.js';
+import * as userSettings from '../userSettings.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
@@ -25,6 +26,15 @@ export function blockEditor(noteId, initialBlocks = []) {
     noteId,
     blocks: initialBlocks,
     editMode: false,
+    // The block that holds focus (a card's id as it reads in the DOM), or the
+    // one a touch pointer last pressed. It drives the active block's
+    // highlight; null when focus is outside every block.
+    focusBlockId: null,
+    // "Always show block handles", stored per account (userSettings
+    // `blockHandlesAlways`). Off until the store says otherwise.
+    handlesAlways: false,
+    _handlesToggled: false,
+    moreMenuOpen: false, // The below-sm "More" menu in the mode bar
     addBlockPickerOpen: false, // State for add block dropdown
     activePickerIndex: 0, // Roving tabindex for add-block picker
     loading: false,
@@ -84,6 +94,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       //
       // Same trap as descriptionEditor.js and adminExport.js in docs/lessons.md.
       this._root = this.$el;
+      this._setupModeBar();
+      this._setupActiveBlock();
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
       this.renderedSource = this._readRenderedSources(onPage);
@@ -176,6 +188,136 @@ export function blockEditor(noteId, initialBlocks = []) {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') this.onPageHidden();
       });
+    },
+
+    destroy() {
+      this._barObservers?.forEach((ro) => ro.disconnect());
+      this._barObservers = null;
+      const doc = document.documentElement;
+      doc.classList.remove('note-editing');
+      doc.style.removeProperty('--note-bar-top');
+      doc.style.removeProperty('--note-bar-height');
+    },
+
+    /**
+     * The mode bar's measurements, written where CSS can read them: the site
+     * header's height (--note-bar-top, where the sticky bar docks, which grows
+     * when the header's nav wraps on a narrow screen) and the bar's own height
+     * (--note-bar-height, which `html.note-editing`'s scroll-padding-top adds
+     * so a focus-driven scroll clears both). `html.note-editing` itself follows
+     * edit mode.
+     */
+    _setupModeBar() {
+      const doc = document.documentElement;
+      this.$watch('editMode', (on) => doc.classList.toggle('note-editing', on));
+      const bar = this._root.querySelector('[data-note-mode-bar]');
+      const header = document.querySelector('.header');
+      const publish = (name, el) => {
+        if (el) doc.style.setProperty(name, el.getBoundingClientRect().height + 'px');
+      };
+      publish('--note-bar-top', header);
+      publish('--note-bar-height', bar);
+      if (typeof ResizeObserver !== 'function') return;
+      this._barObservers = [];
+      for (const [name, el] of [['--note-bar-top', header], ['--note-bar-height', bar]]) {
+        if (!el) continue;
+        const ro = new ResizeObserver(() => publish(name, el));
+        ro.observe(el);
+        this._barObservers.push(ro);
+      }
+    },
+
+    /**
+     * Which block is active, and the "Always show block handles" setting.
+     * Focus tracking is on the root, so a block's own descendants need no
+     * handlers; the setting is read once the store has loaded, and a toggle
+     * pressed before then wins over the stored value.
+     */
+    _setupActiveBlock() {
+      const cardOf = (el) => el?.closest?.('.block-card') || null;
+      this._root.addEventListener('focusin', (event) => {
+        const card = cardOf(event.target);
+        this.focusBlockId = card ? card.dataset.blockId : null;
+      });
+      this._root.addEventListener('focusout', (event) => {
+        // The next focusin sets the new block; this clears focus that left for
+        // the page outside every block.
+        const card = cardOf(event.relatedTarget);
+        this.focusBlockId = card && this._root.contains(card) ? card.dataset.blockId : null;
+      });
+      userSettings.whenLoaded().then(() => {
+        if (!this._handlesToggled) this.handlesAlways = userSettings.get('blockHandlesAlways') === true;
+      });
+    },
+
+    toggleHandlesAlways() {
+      this._handlesToggled = true;
+      this.handlesAlways = !this.handlesAlways;
+      userSettings.saveNow('blockHandlesAlways', this.handlesAlways);
+    },
+
+    // The below-sm "More" menu is an APG menu button; its only item today is
+    // the handles toggle (a menuitemcheckbox), so Shortcuts joins it later.
+    openMoreMenu() {
+      this.moreMenuOpen = true;
+      this.$nextTick(() => this.moveMoreMenuFocus('first'));
+    },
+
+    closeMoreMenu(restoreFocus) {
+      if (!this.moreMenuOpen) return;
+      this.moreMenuOpen = false;
+      if (restoreFocus) this._root.querySelector('[data-testid="note-more-button"]')?.focus();
+    },
+
+    moveMoreMenuFocus(step) {
+      const items = [...this._root.querySelectorAll('#note-more-menu [role^="menuitem"]')];
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement);
+      let next;
+      if (step === 'first') next = 0;
+      else if (step === 'last') next = items.length - 1;
+      else next = (at + step + items.length) % items.length;
+      items[next].focus();
+    },
+
+    /**
+     * A block body that scrolls sideways (a wide table, a long code line) is a
+     * keyboard-reachable group, so arrow keys can scroll it (axe
+     * scrollable-region-focusable). A body that fits gets nothing, so it adds
+     * no tab stop. A text block's editor wraps and never scrolls sideways, so
+     * a text block in edit mode never gets the group either.
+     */
+    trackBodyScroll(el, type) {
+      if (el._scrollWatch || typeof ResizeObserver !== 'function') return;
+      const check = () => {
+        el._scrollable = el.scrollWidth > el.clientWidth + 1;
+        this.syncBodyScroll(el, type, this.editMode);
+      };
+      const ro = new ResizeObserver(check);
+      const observeKids = () => {
+        ro.disconnect();
+        ro.observe(el);
+        for (const child of el.children) if (child.tagName !== 'TEMPLATE') ro.observe(child);
+      };
+      const mo = new MutationObserver(() => { observeKids(); check(); });
+      mo.observe(el, { childList: true });
+      el._scrollWatch = { ro, mo };
+      observeKids();
+    },
+
+    syncBodyScroll(el, type, editMode) {
+      const on = !!el._scrollable && !(type === 'text' && editMode) && getComputedStyle(el).overflowX !== 'visible';
+      if (on) {
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', this.getBlockTypeLabel(type) + ' block content, scrolls sideways');
+        el._scrollAttrs = true;
+      } else if (el._scrollAttrs) {
+        el.removeAttribute('tabindex');
+        el.removeAttribute('role');
+        el.removeAttribute('aria-label');
+        el._scrollAttrs = false;
+      }
     },
 
     // A hidden tab keeps running, so debounced saves go through the ordered
@@ -377,6 +519,11 @@ export function blockEditor(noteId, initialBlocks = []) {
     async toggleEditMode() {
       if (!this.editMode) {
         this.editMode = true;
+        this.announce('Editing blocks');
+        // With no block to land on, the end "Add Block" button is the way in.
+        if (!this.blocks.length) {
+          this.$nextTick(() => this._root?.querySelector('[data-testid="add-block-trigger"]')?.focus({ preventScroll: true }));
+        }
         return;
       }
       if (this._leavingEditMode) return;
@@ -423,6 +570,10 @@ export function blockEditor(noteId, initialBlocks = []) {
           return;
         }
         this.editMode = false;
+        this.moreMenuOpen = false;
+        this.announce('Done editing');
+        // Edit Blocks takes Done's place in the bar, so focus stays where the user was.
+        this.$nextTick(() => this._root?.querySelector('[data-testid="note-mode-toggle"]')?.focus({ preventScroll: true }));
         // Every text block, not only the edited ones: editing the first one
         // changes the note's Description, which another block may display.
         this.refreshRenderedText();

@@ -151,7 +151,7 @@ test.describe('Block save ordering', () => {
 
     // Re-entering the editor and blurring must not write the stale text back.
     await page.getByRole('button', { name: 'Done' }).click();
-    await expect(card(page, blockA).locator('.block-content .prose')).toHaveText('new A');
+    await expect(card(page, blockA).locator('.block-body .prose')).toHaveText('new A');
     await page.getByText('Edit Blocks').click();
     await card(page, blockA).locator('.cm-content').focus();
     await blurEditor(page);

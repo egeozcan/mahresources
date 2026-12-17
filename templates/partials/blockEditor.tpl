@@ -1,16 +1,73 @@
-{# with noteId= blocks= note= #}
-<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor">
+{# with noteId= blocks= note= [leadDescription=true | leadDescriptionWide=true]. leadDescription renders the note's own Description as the sheet's first section (so a note with no text block shows one surface, not two); leadDescriptionWide does the same with the wide display page's larger prose. A note type's CustomDetailDescription template is never moved: the page renders it above the sheet, as before. #}
+<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }">
     {# Text blocks rendered on the server for display; blockEditor.js reads them on init and refetches them after edits. #}
     <div hidden data-rendered-text-blocks>{% include "/partials/renderedTextBlocks.tpl" with note=note blocks=blocks %}</div>
-    {# Edit mode toggle #}
-    <div class="flex justify-end mb-4">
-        <button
-            @click="toggleEditMode()"
-            class="px-3 py-1 text-sm rounded border"
-            :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
-        >
-            <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
-        </button>
+    {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
+    <div class="note-mode-bar"
+         data-note-mode-bar
+         :class="{ 'is-editing': editMode }"
+         :role="editMode ? 'region' : null"
+         :aria-label="editMode ? 'Note editing' : null">
+        <div x-show="editMode" x-cloak class="note-bar-status text-xs text-stone-600 font-sans flex items-center gap-1.5 min-w-0" data-testid="note-bar-status">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
+            <span>Editing</span>
+        </div>
+        <div class="note-bar-actions">
+            {# From sm up the handles toggle sits in the bar; below it, in the More menu. #}
+            <button type="button"
+                    x-show="editMode" x-cloak
+                    @click="toggleHandlesAlways()"
+                    :aria-pressed="handlesAlways.toString()"
+                    data-testid="note-handles-toggle"
+                    class="hidden sm:inline-flex items-center px-2 min-h-6 text-xs rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                    :class="handlesAlways ? 'bg-stone-700 text-white border-stone-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'">
+                Always show block handles
+            </button>
+            <div x-show="editMode" x-cloak class="relative sm:hidden" @keydown.escape="closeMoreMenu(true)" @click.outside="closeMoreMenu(false)">
+                <button type="button"
+                        x-ref="moreButton"
+                        data-testid="note-more-button"
+                        aria-haspopup="menu"
+                        :aria-expanded="moreMenuOpen.toString()"
+                        aria-controls="note-more-menu"
+                        @click="moreMenuOpen ? closeMoreMenu(true) : openMoreMenu()"
+                        @keydown.arrow-down.prevent="openMoreMenu()"
+                        class="inline-flex items-center px-2 min-h-6 text-xs rounded border bg-white text-stone-700 border-stone-300 hover:bg-stone-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">
+                    More
+                </button>
+                <div id="note-more-menu"
+                     role="menu"
+                     aria-label="More"
+                     x-show="moreMenuOpen" x-cloak
+                     @keydown.arrow-down.prevent="moveMoreMenuFocus(1)"
+                     @keydown.arrow-up.prevent="moveMoreMenuFocus(-1)"
+                     @keydown.home.prevent="moveMoreMenuFocus('first')"
+                     @keydown.end.prevent="moveMoreMenuFocus('last')"
+                     @keydown.tab="closeMoreMenu(false)"
+                     class="absolute right-0 top-full mt-1 z-30 min-w-56 py-1 bg-white border border-stone-200 rounded-md shadow-lg font-sans">
+                    <button type="button"
+                            role="menuitemcheckbox"
+                            :aria-checked="handlesAlways.toString()"
+                            tabindex="-1"
+                            data-testid="note-handles-menuitem"
+                            @click="toggleHandlesAlways()"
+                            class="w-full min-h-8 px-3 text-left text-sm text-stone-700 hover:bg-stone-50 focus-visible:ring-2 ring-inset ring-amber-600 focus:outline-hidden flex items-center gap-2">
+                        <span aria-hidden="true" class="inline-block w-4" x-text="handlesAlways ? '✓' : ''"></span>
+                        <span>Always show block handles</span>
+                    </button>
+                </div>
+            </div>
+            <button
+                type="button"
+                x-ref="modeToggle"
+                data-testid="note-mode-toggle"
+                @click="toggleEditMode()"
+                class="px-3 py-1 text-sm rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
+            >
+                <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
+            </button>
+        </div>
     </div>
 
     {# Loading state #}
@@ -26,54 +83,67 @@
         </div>
     </div>
 
-    {# Blocks list #}
-    <div x-show="!loading" class="space-y-4">
+    {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
+    <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
+        {% if leadDescription %}
+        <div class="note-sheet-lead" data-testid="note-sheet-description">
+            {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false inSheet=true %}
+        </div>
+        {% elif leadDescriptionWide %}
+        {% autoescape off %}
+        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans mb-6" data-testid="note-sheet-description">
+        {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
+        </div>
+        {% endautoescape %}
+        {% endif %}
         <template x-for="(block, index) in blocks" :key="block.id">
-            {# A spreadsheet's toolbar menus and dialogs open past the card's edges: not clipped #}
-            <div class="block-card bg-white border border-stone-200 rounded-lg"
+            {# No overflow clipping on the card: a block body scrolls on its own (per type, in index.css), and a spreadsheet's menus open past its edges. #}
+            <div class="block-card"
                  :data-block-id="block.id"
-                 :class="{ 'ring-2 ring-amber-200': editMode, 'overflow-hidden': block.type !== 'spreadsheet' }">
-                {# Block controls (edit mode only) #}
-                <div x-show="editMode" class="flex items-center justify-between px-3 py-2 bg-stone-50 border-b border-stone-200 rounded-t-lg">
-                    <span class="text-xs font-medium text-stone-600" x-text="getBlockTypeLabel(block.type)"></span>
-                    <div class="flex gap-1">
-                        <button
-                            @click="moveBlock(block.id, 'up')"
-                            :disabled="index === 0"
-                            data-block-control="move-up"
-                            :aria-label="'Move block ' + (index + 1) + ' up'"
-                            class="p-1 text-stone-400 hover:text-stone-600 disabled:opacity-30 disabled:cursor-not-allowed"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>
-                            </svg>
-                        </button>
-                        <button
-                            @click="moveBlock(block.id, 'down')"
-                            :disabled="index === blocks.length - 1"
-                            data-block-control="move-down"
-                            :aria-label="'Move block ' + (index + 1) + ' down'"
-                            class="p-1 text-stone-400 hover:text-stone-600 disabled:opacity-30 disabled:cursor-not-allowed"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
-                            </svg>
-                        </button>
-                        <button
-                            @click="if (await $store.confirmDialog.ask(await deletePrompt(block))) deleteBlock(block.id)"
-                            data-block-control="delete"
-                            :aria-label="'Delete block ' + (index + 1)"
-                            class="p-1 text-red-400 hover:text-red-700"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                            </svg>
-                        </button>
-                    </div>
+                 :data-block-type="block.type"
+                 :class="{ 'is-active': focusBlockId !== null && String(focusBlockId) === String(block.id) }"
+                 @pointerdown="if ($event.pointerType !== 'mouse') focusBlockId = block.id">
+                {# The gutter slot: the block's handle goes here (positioned in the card's reserved left padding). #}
+                <div class="block-gutter" data-block-gutter></div>
+
+                {# Move and delete, until the handle menu replaces them. They sit in the gap above the block, so they add no header bar and no height. #}
+                <div x-show="editMode" x-cloak class="block-legacy-controls" data-block-legacy-controls>
+                    <button
+                        @click="moveBlock(block.id, 'up')"
+                        :disabled="index === 0"
+                        data-block-control="move-up"
+                        :aria-label="'Move block ' + (index + 1) + ' up'"
+                        class="p-1 text-stone-500 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>
+                        </svg>
+                    </button>
+                    <button
+                        @click="moveBlock(block.id, 'down')"
+                        :disabled="index === blocks.length - 1"
+                        data-block-control="move-down"
+                        :aria-label="'Move block ' + (index + 1) + ' down'"
+                        class="p-1 text-stone-500 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                        </svg>
+                    </button>
+                    <button
+                        @click="if (await $store.confirmDialog.ask(await deletePrompt(block))) deleteBlock(block.id)"
+                        data-block-control="delete"
+                        :aria-label="'Delete block ' + (index + 1)"
+                        class="p-1 text-red-700 hover:text-red-800"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                        </svg>
+                    </button>
                 </div>
 
                 {# Block content by type #}
-                <div class="block-content p-4">
+                <div class="block-body" x-init="trackBodyScroll($el, block.type)" x-effect="syncBodyScroll($el, block.type, editMode)">
                     {# Text block #}
                     <template x-if="block.type === 'text'">
                         <div>
@@ -144,7 +214,7 @@
 
                     {# Divider block #}
                     <template x-if="block.type === 'divider'">
-                        <hr class="border-t-2 border-stone-300 my-2">
+                        <hr class="border-t-2 border-stone-300 my-0">
                     </template>
 
                     {# Todos block #}
@@ -1042,7 +1112,7 @@
         </div>
 
         {# Add block picker (edit mode only) #}
-        <div x-show="editMode" class="mt-4">
+        <div x-show="editMode" class="mt-6">
             <div class="relative">
                 <button
                     data-testid="add-block-trigger"
@@ -1102,6 +1172,10 @@
                     </template>
                 </ul>
             </div>
+            {# On a touch screen, or with forced colors on, nothing is hovered to reveal a block's handle: say how to get them all (shown by index.css only there). #}
+            <p class="note-handles-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-handles-hint">
+                Tap a block to edit it. To see every block's handle, turn on Always show block handles<span class="sm:hidden"> (under More)</span>.
+            </p>
         </div>
     </div>
 
