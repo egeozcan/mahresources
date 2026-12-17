@@ -50,6 +50,10 @@ function init()
         mah.db.create_tag({ name = "after-note-create" })
         return data
     end)
+    mah.on("after_group_create", function(data)
+        mah.db.create_tag({ name = "after-group-create" })
+        return data
+    end)
 end
 `
 
@@ -154,15 +158,17 @@ func recordNoteAppCreateEvents(t *testing.T, db *gorm.DB, watcher *sqlx.DB) func
 
 // No plugin hook runs while the creation's transaction is open (#226): its
 // before_note_create and before_group_create run before the transaction takes
-// the tree lock, which is its first statement, and after_note_create after the
-// commit. At each hook's write no backend holds or awaits the tree lock and
-// none but the writer itself has a transaction open, as another session sees
-// it. The note's own INSERT, inside the transaction, is the control: there the
-// tree lock is held, so the same observation does see the transaction's lock.
+// the tree lock, which is its first statement, and after_note_create and
+// after_group_create (for the grant's dedicated group) after the commit. At each
+// hook's write no backend holds or awaits the tree lock and none but the writer
+// itself has a transaction open, as another session sees it. The note's and the
+// dedicated group's own INSERTs, inside the transaction, are the control: there
+// the tree lock is held, so the same observation does see the transaction's
+// lock.
 //
 // It runs for an unowned note, whose transaction takes no tree lock but its
 // first one (writing an owned note takes it again, nested), and for an owned
-// one.
+// one; both grant a "new" collection, so both create a dedicated group.
 //
 // Moving a group from a hook (TestNoteAppCreateHooksCanMoveGroups_Postgres)
 // shows the consequence, that a hook's exclusive tree lock is not blocked by
@@ -196,7 +202,8 @@ func runNoteAppCreateNoHookInTransaction(t *testing.T, owned bool) {
 	for _, e := range got {
 		order = append(order, e.what)
 	}
-	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tree-lock", "create:notes", "tag:after-note-create"} {
+	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tree-lock", "create:notes", "create:groups",
+		"tag:after-note-create", "tag:after-group-create"} {
 		require.Contains(t, index, what, "no %s event (events: %v)", what, order)
 	}
 	// Before the lock: only the before-hooks' tags and the log entries
@@ -207,13 +214,18 @@ func runNoteAppCreateNoHookInTransaction(t *testing.T, owned bool) {
 			"the transaction's tree lock was not its first statement (events: %v)", order)
 	}
 	require.Less(t, lock, index["tag:after-note-create"], "after_note_create ran before the transaction (events: %v)", order)
+	require.Less(t, lock, index["create:groups"], "the dedicated group was inserted before the transaction's tree lock (events: %v)", order)
+	require.Less(t, index["create:groups"], index["tag:after-group-create"],
+		"after_group_create ran before the dedicated group's INSERT (events: %v)", order)
 
-	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tag:after-note-create"} {
+	for _, what := range []string{"tag:before-note-create", "tag:before-group-create", "tag:after-note-create", "tag:after-group-create"} {
 		e := got[index[what]]
 		require.Zero(t, e.treeLockHolders, "%s ran while a backend held or awaited the group tree lock", what)
 		require.Empty(t, e.openTxs, "%s ran while another backend had a transaction open", what)
 	}
 	require.Positive(t, got[index["create:notes"]].treeLockHolders, "the observation did not see the transaction's tree lock at the note's INSERT")
+	require.Positive(t, got[index["create:groups"]].treeLockHolders,
+		"the observation did not see the transaction's tree lock at the dedicated group's INSERT")
 }
 
 // The shared tree lock is the creation transaction's first lock. With another

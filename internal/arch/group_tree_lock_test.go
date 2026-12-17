@@ -374,13 +374,9 @@ func isSharedTreeLockStmt(stmt ast.Stmt) bool {
 // transaction's own handle: `if err := <tx>.lockGroupTreeSharedBounded(<tx>.db);
 // ...` (or lockGroupTreeShared), <tx> being the literal's parameter. A
 // statement ahead of the lock could read the tree, or run a hook, before the
-// transaction is ordered behind a group move, merge or delete in flight.
-//
-// The only statements allowed ahead of it are these two, which install the
-// transaction's deferred after-hooks and touch no database:
-//   - `<tx>.deferredHooks = <identifier or nil>`;
-//   - `if <tx>.deferredHooks == nil { <tx>.deferredHooks = <identifier> }`
-//     (no init, no else, and only such assignments in the body).
+// transaction is ordered behind a group move, merge or delete in flight, so
+// the lock must be the literal's first statement, with no exceptions (the
+// deferred after-hook queue is installed after it).
 //
 // It reports a problem when fn has no such literal at all.
 func sharedTreeLockFirstProblems(fn *ast.FuncDecl) []string {
@@ -429,33 +425,6 @@ func sharedTreeLockFirstProblem(lit *ast.FuncLit) string {
 		id, ok := sel.X.(*ast.Ident)
 		return ok && id.Name == tx
 	}
-	isHookInstall := func(stmt ast.Stmt) bool {
-		a, ok := stmt.(*ast.AssignStmt)
-		if !ok || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1 || !isTxField(a.Lhs[0], "deferredHooks") {
-			return false
-		}
-		_, ok = a.Rhs[0].(*ast.Ident)
-		return ok
-	}
-	isGuardedHookInstall := func(stmt ast.Stmt) bool {
-		ifStmt, ok := stmt.(*ast.IfStmt)
-		if !ok || ifStmt.Init != nil || ifStmt.Else != nil || len(ifStmt.Body.List) == 0 {
-			return false
-		}
-		cond, ok := ifStmt.Cond.(*ast.BinaryExpr)
-		if !ok || cond.Op != token.EQL || !isTxField(cond.X, "deferredHooks") {
-			return false
-		}
-		if id, ok := cond.Y.(*ast.Ident); !ok || id.Name != "nil" {
-			return false
-		}
-		for _, s := range ifStmt.Body.List {
-			if !isHookInstall(s) {
-				return false
-			}
-		}
-		return true
-	}
 	isLockOnTx := func(stmt ast.Stmt) bool {
 		if !isSharedTreeLockStmt(stmt) {
 			return false
@@ -464,18 +433,12 @@ func sharedTreeLockFirstProblem(lit *ast.FuncLit) string {
 		recv, ok := call.Fun.(*ast.SelectorExpr).X.(*ast.Ident)
 		return ok && recv.Name == tx && len(call.Args) == 1 && isTxField(call.Args[0], "db")
 	}
-	for _, stmt := range lit.Body.List {
-		if isLockOnTx(stmt) {
-			return ""
-		}
-		if isHookInstall(stmt) || isGuardedHookInstall(stmt) {
-			continue
-		}
-		return "its transaction must take the shared tree lock " +
-			"(`if err := " + tx + ".lockGroupTreeSharedBounded(" + tx + ".db); err != nil { ... }`) before any other statement; " +
-			"only installing " + tx + ".deferredHooks may precede it (see sharedTreeLockFirstProblems)"
+	if len(lit.Body.List) > 0 && isLockOnTx(lit.Body.List[0]) {
+		return ""
 	}
-	return "its transaction never takes the shared tree lock on " + tx + ".db"
+	return "its transaction must take the shared tree lock " +
+		"(`if err := " + tx + ".lockGroupTreeSharedBounded(" + tx + ".db); err != nil { ... }`) as its first statement, " +
+		"ahead of everything else, " + tx + ".deferredHooks included (see sharedTreeLockFirstProblems)"
 }
 
 func TestSharedTreeLockFirstFixtures(t *testing.T) {
@@ -508,10 +471,9 @@ func (ctx *MahresourcesContext) CreateNoteApp(in X) error {
 		return nil
 	}
 	good := map[string]string{
-		"the lock first":                    wrap(lock + `		tx.db.First(&n, 1)`),
-		"a guarded hook install, then lock": wrap(guardedInstall + lock + `		tx.db.First(&n, 1)`),
-		"a plain hook install, then lock": wrap(`		tx.deferredHooks = hooks
-` + lock),
+		"the lock first": wrap(lock + `		tx.db.First(&n, 1)`),
+		"the lock, then the hook install": wrap(lock + `		tx.deferredHooks = hooks
+		tx.db.First(&n, 1)`),
 	}
 	for name, src := range good {
 		t.Run("passes "+name, func(t *testing.T) {
@@ -521,33 +483,28 @@ func (ctx *MahresourcesContext) CreateNoteApp(in X) error {
 		})
 	}
 	bad := map[string]string{
-		"a query before the lock": wrap(guardedInstall + `		var n Note
+		"a query before the lock": wrap(`		var n Note
 		if err := tx.db.First(&n, 1).Error; err != nil {
 			return err
 		}
 ` + lock),
-		"a before-hook loop before the lock": wrap(guardedInstall + `		for _, g := range grants {
+		"a before-hook loop before the lock": wrap(`		for _, g := range grants {
 			if err := ctx.prepareGroupCreate(g); err != nil {
 				return err
 			}
 		}
 ` + lock),
-		"a call inside the hook guard": wrap(`		if tx.deferredHooks == nil {
-			tx.deferredHooks = hooks
-			tx.db.Exec("SELECT 1")
-		}
+		"a plain hook install before the lock": wrap(`		tx.deferredHooks = hooks
 ` + lock),
-		"the hook guard with an init": wrap(`		if err := tx.db.Exec("SELECT 1").Error; tx.deferredHooks == nil {
-			tx.deferredHooks = hooks
-		}
-` + lock),
-		"a hook install from a call": wrap(`		tx.deferredHooks = newHooks(tx.db)
+		"a guarded hook install before the lock": wrap(guardedInstall + lock),
+		"a hook install from a call before the lock": wrap(`		tx.deferredHooks = newHooks(tx.db)
 ` + lock),
 		"the lock on the outer handle": wrap(`		if err := ctx.lockGroupTreeSharedBounded(ctx.db); err != nil {
 			return err
 		}
 `),
-		"no lock": wrap(guardedInstall + `		tx.db.First(&n, 1)`),
+		"no lock": wrap(`		tx.deferredHooks = hooks
+		tx.db.First(&n, 1)`),
 		"no transaction literal": `package p
 func (ctx *MahresourcesContext) CreateNoteApp(in X) error { return ctx.WithTransaction(body) }`,
 	}

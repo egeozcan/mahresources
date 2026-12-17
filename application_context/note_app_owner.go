@@ -936,7 +936,9 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 
 // CreateNoteApp creates the note when none is named and appends the app block,
 // with any proposed grants (always pending), in one transaction: a refusal at
-// any step leaves nothing behind.
+// any step leaves none of the note, block, dedicated groups or grants behind.
+// What a before-hook wrote through mah.db is the hook's own and survives a
+// later refusal (the hooks run before the transaction; see below).
 //
 // The plugin hooks the steps fire run outside that transaction, as on every
 // other entity path. The before-hooks (before_note_create, and
@@ -1054,13 +1056,11 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	var result *CreateNoteAppResult
 	afterHooks := &deferredPluginHooks{}
 	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
-		if tx.deferredHooks == nil {
-			tx.deferredHooks = afterHooks
-		}
 		if err := tx.lockGroupTreeSharedBounded(tx.db); err != nil {
 			refusal = ownerCreateError(err)
 			return errNoteAppRefusal
 		}
+		tx.deferredHooks = afterHooks
 		scoped, err := tx.rescopeTx(tx.db)
 		if err != nil {
 			refusal = ownerCreateError(err)
