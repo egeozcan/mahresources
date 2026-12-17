@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/spf13/afero"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"mahresources/constants"
 	"mahresources/models"
@@ -395,6 +397,79 @@ func TestPluginPatchResourcePreservesPostReadMembershipChange(t *testing.T) {
 	assertSeriesJSONEqual(t, stored.Meta, `{"base":"b","own":1}`)
 }
 
+// discoveredResource is what one run of EditResource's membership-discovery
+// read returned.
+type discoveredResource struct {
+	SeriesID *uint
+	Meta     string
+}
+
+// membershipDiscoveryObserver records every membership-discovery read
+// EditResource makes of one Resource: the unlocked full-row read with every
+// association preloaded that it takes before locking any Series. It matches
+// that query by shape, so it ignores the owner probe EditResource runs first
+// (SELECT "owner_id" ..., no preloads), the locked refresh (FOR UPDATE) and the
+// plain re-read after a Series lock finds no row (no preloads). Each retry of
+// the edit transaction repeats the discovery read, so reads() also tells how
+// many attempts the edit took.
+type membershipDiscoveryObserver struct {
+	first chan struct{}
+	mu    sync.Mutex
+	seen  []discoveredResource
+}
+
+func observeMembershipDiscovery(t *testing.T, ctx *MahresourcesContext, name string, resourceID uint) *membershipDiscoveryObserver {
+	t.Helper()
+	o := &membershipDiscoveryObserver{first: make(chan struct{})}
+	if err := ctx.db.Callback().Query().After("gorm:query").Register(name, func(db *gorm.DB) {
+		st := db.Statement
+		if st == nil || st.Table != "resources" || db.Error != nil {
+			return
+		}
+		sql := st.SQL.String()
+		if !strings.HasPrefix(sql, `SELECT * FROM "resources" WHERE "resources"."id" = `) ||
+			strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+			return
+		}
+		if _, preloadsAll := st.Preloads[clause.Associations]; !preloadsAll {
+			return
+		}
+		read, ok := st.Dest.(*models.Resource)
+		if !ok || read.ID != resourceID {
+			return
+		}
+		seen := discoveredResource{Meta: string(read.Meta)}
+		if read.SeriesID != nil {
+			id := *read.SeriesID
+			seen.SeriesID = &id
+		}
+		o.mu.Lock()
+		o.seen = append(o.seen, seen)
+		isFirst := len(o.seen) == 1
+		o.mu.Unlock()
+		if isFirst {
+			close(o.first)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(name) })
+	return o
+}
+
+func (o *membershipDiscoveryObserver) reads() []discoveredResource {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]discoveredResource(nil), o.seen...)
+}
+
+func seriesIDString(id *uint) string {
+	if id == nil {
+		return "none"
+	}
+	return fmt.Sprint(*id)
+}
+
 func TestConcurrentPostgresSeriesPatchAndSameSeriesEditPreserveFreshMeta(t *testing.T) {
 	ctx := newSeriesPostgresContext(t)
 	series, err := ctx.CreateSeries(&query_models.SeriesCreator{
@@ -438,19 +513,7 @@ func TestConcurrentPostgresSeriesPatchAndSameSeriesEditPreserveFreshMeta(t *test
 		t.Fatal("patch did not lock the Series")
 	}
 
-	initialResourceRead := make(chan struct{})
-	var sawInitialRead atomic.Bool
-	resourceCallback := "test:observe-edit-prelock-resource-read"
-	if err := ctx.db.Callback().Query().After("gorm:query").Register(resourceCallback, func(db *gorm.DB) {
-		if db.Statement != nil && db.Statement.Table == "resources" &&
-			!strings.Contains(strings.ToUpper(db.Statement.SQL.String()), "FOR UPDATE") &&
-			sawInitialRead.CompareAndSwap(false, true) {
-			close(initialResourceRead)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(resourceCallback) })
+	discovery := observeMembershipDiscovery(t, ctx, "test:observe-edit-prelock-resource-read", resource.ID)
 
 	editDone := make(chan error, 1)
 	go func() {
@@ -463,10 +526,18 @@ func TestConcurrentPostgresSeriesPatchAndSameSeriesEditPreserveFreshMeta(t *test
 		editDone <- err
 	}()
 	select {
-	case <-initialResourceRead:
+	case <-discovery.first:
 	case <-time.After(5 * time.Second):
 		close(releasePatch)
 		t.Fatal("edit did not read the Resource before waiting for the Series")
+	}
+	// The patch holds the Series lock, so the edit must have read the
+	// pre-patch metadata; otherwise this test is not exercising the refresh.
+	if first := discovery.reads()[0]; first.SeriesID == nil || *first.SeriesID != series.ID ||
+		!strings.Contains(first.Meta, `"old"`) {
+		close(releasePatch)
+		t.Fatalf("edit discovered series %s with meta %s, want the pre-patch read of Series %d",
+			seriesIDString(first.SeriesID), first.Meta, series.ID)
 	}
 	close(releasePatch)
 
@@ -543,19 +614,7 @@ func TestConcurrentPostgresMovesOfSameResourceRetryMembershipDrift(t *testing.T)
 		t.Fatal("first move did not lock its Series rows")
 	}
 
-	secondRead := make(chan struct{})
-	var observedSecondRead atomic.Bool
-	resourceCallback := "test:observe-second-move-source-read"
-	if err := ctx.db.Callback().Query().After("gorm:query").Register(resourceCallback, func(db *gorm.DB) {
-		if db.Statement != nil && db.Statement.Table == "resources" &&
-			!strings.Contains(strings.ToUpper(db.Statement.SQL.String()), "FOR UPDATE") &&
-			observedSecondRead.CompareAndSwap(false, true) {
-			close(secondRead)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(resourceCallback) })
+	discovery := observeMembershipDiscovery(t, ctx, "test:observe-second-move-source-read", resource.ID)
 
 	moveTwoDone := make(chan error, 1)
 	go func() {
@@ -568,10 +627,14 @@ func TestConcurrentPostgresMovesOfSameResourceRetryMembershipDrift(t *testing.T)
 		moveTwoDone <- err
 	}()
 	select {
-	case <-secondRead:
+	case <-discovery.first:
 	case <-time.After(5 * time.Second):
 		close(releaseFirstMove)
 		t.Fatal("second move did not read the original membership")
+	}
+	if first := discovery.reads()[0]; first.SeriesID == nil || *first.SeriesID != a.ID {
+		close(releaseFirstMove)
+		t.Fatalf("second move discovered Series %s, want the original Series A (%d)", seriesIDString(first.SeriesID), a.ID)
 	}
 	close(releaseFirstMove)
 
@@ -584,6 +647,19 @@ func TestConcurrentPostgresMovesOfSameResourceRetryMembershipDrift(t *testing.T)
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s did not finish", name)
 		}
+	}
+
+	// The locked refresh found the Resource in B, not the A it discovered, so
+	// the second move must have rolled back and rediscovered B: B is the source
+	// it has to lock, and a move that carried on holding only A and C would
+	// leave B unlocked.
+	reads := discovery.reads()
+	if len(reads) != 2 || reads[1].SeriesID == nil || *reads[1].SeriesID != b.ID {
+		got := make([]string, len(reads))
+		for i, r := range reads {
+			got[i] = seriesIDString(r.SeriesID)
+		}
+		t.Fatalf("second move discovered Series %v, want A (%d) then, on retry, B (%d)", got, a.ID, b.ID)
 	}
 
 	var stored models.Resource
@@ -639,19 +715,7 @@ func TestPostgresEditRetriesWhenDiscoveredSourceSeriesWasRemoved(t *testing.T) {
 		t.Fatal("removal did not lock source Series")
 	}
 
-	editRead := make(chan struct{})
-	var observedRead atomic.Bool
-	resourceCallback := "test:observe-edit-before-source-removal"
-	if err := ctx.db.Callback().Query().After("gorm:query").Register(resourceCallback, func(db *gorm.DB) {
-		if db.Statement != nil && db.Statement.Table == "resources" &&
-			!strings.Contains(strings.ToUpper(db.Statement.SQL.String()), "FOR UPDATE") &&
-			observedRead.CompareAndSwap(false, true) {
-			close(editRead)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(resourceCallback) })
+	discovery := observeMembershipDiscovery(t, ctx, "test:observe-edit-before-source-removal", resource.ID)
 
 	editDone := make(chan error, 1)
 	go func() {
@@ -664,10 +728,14 @@ func TestPostgresEditRetriesWhenDiscoveredSourceSeriesWasRemoved(t *testing.T) {
 		editDone <- err
 	}()
 	select {
-	case <-editRead:
+	case <-discovery.first:
 	case <-time.After(5 * time.Second):
 		close(releaseRemoval)
 		t.Fatal("edit did not discover the old source Series")
+	}
+	if first := discovery.reads()[0]; first.SeriesID == nil || *first.SeriesID != a.ID {
+		close(releaseRemoval)
+		t.Fatalf("edit discovered Series %s, want the original Series A (%d)", seriesIDString(first.SeriesID), a.ID)
 	}
 	close(releaseRemoval)
 	for name, done := range map[string]<-chan error{"remove": removeDone, "edit": editDone} {
@@ -679,6 +747,18 @@ func TestPostgresEditRetriesWhenDiscoveredSourceSeriesWasRemoved(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s did not finish", name)
 		}
+	}
+
+	// The removal deleted A, so locking the discovered source found no row and
+	// the edit must have retried and rediscovered the Resource outside any
+	// Series.
+	reads := discovery.reads()
+	if len(reads) != 2 || reads[1].SeriesID != nil {
+		got := make([]string, len(reads))
+		for i, r := range reads {
+			got[i] = seriesIDString(r.SeriesID)
+		}
+		t.Fatalf("edit discovered Series %v, want A (%d) then, on retry, none", got, a.ID)
 	}
 
 	var stored models.Resource
