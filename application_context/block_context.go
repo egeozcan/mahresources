@@ -353,10 +353,21 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	// The state column only, so a concurrent reorder keeps its position. A
 	// block deleted since it was read is not re-created: the read-back returns
 	// gorm.ErrRecordNotFound.
-	if err := ctx.db.Model(&block).Select("State", "UpdatedAt").Updates(&block).Error; err != nil {
+	//
+	// The write comes first and the read-back after it, inside one transaction:
+	// on SQLite a deferred transaction takes the writer lock at its first
+	// statement, so there is no read snapshot to upgrade (SQLITE_BUSY_SNAPSHOT),
+	// and the returned block carries the stored content, not the copy read above.
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&block).Select("State", "UpdatedAt").Updates(&block).Error; err != nil {
+			return err
+		}
+		return tx.First(&block, block.ID).Error
+	})
+	if err != nil {
 		return nil, err
 	}
-	return &block, ctx.db.First(&block, block.ID).Error
+	return &block, nil
 }
 
 // unshareWhenLastAppGone stops sharing a note that no longer has an app block.
