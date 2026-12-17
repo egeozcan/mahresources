@@ -51,13 +51,14 @@ test.describe('Markdown editor in text blocks', () => {
     await openEditor(page);
     await expect(editor(page, block)).toBeVisible();
     await expect(editor(page, block)).toHaveText('start');
-    await expect(editor(page, block)).toHaveAttribute('aria-label', 'Text block');
+    await expect(editor(page, block)).toHaveAttribute('aria-label', /^Text block \d+$/);
     await expect(editor(page, block)).toHaveAttribute('aria-multiline', 'true');
-    await expect(card(page, block).getByRole('toolbar')).toBeVisible();
     await expect(card(page, block).getByRole('button', { name: 'Preview' })).toHaveCount(0);
     await expect(card(page, block).locator('textarea')).toBeHidden();
 
     await editor(page, block).click();
+    // The formatting buttons float above the block while it is being worked on.
+    await expect(card(page, block).getByRole('toolbar')).toBeVisible();
     await page.keyboard.press(`${mod}+a`);
     await page.keyboard.type('**bold** text');
     await page.getByRole('button', { name: 'Done' }).click();

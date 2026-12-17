@@ -42,6 +42,12 @@ export function blockEditor(noteId, initialBlocks = []) {
   // What each block's component offers the editor (a heading's setLevel), by
   // block id as a string. The component stays the owner of its own state.
   const blockApis = new Map();
+  // The compact editor of each text block (a markdownEditor component), the
+  // rendering each shows meanwhile, and the editor's wrapper, by block id. Kept
+  // out of the reactive state like the maps above.
+  const textEditors = new Map();
+  const textRenderings = new Map();
+  const textWrappers = new Map();
   return {
     noteId,
     blocks: initialBlocks,
@@ -71,6 +77,16 @@ export function blockEditor(noteId, initialBlocks = []) {
     // cleared by focus leaving the editor, so a modal a widget opened (the entity
     // picker) leaves its block current.
     currentBlockId: null,
+    // Text blocks in edit mode (docs/plans/2026-12-17-note-editing-ux.md, section 1),
+    // by block id as a string. wanted: the editor component exists (it is
+    // created when its block is near the viewport, or something acts on it).
+    // shown: the editor replaced the rendering. held: the editor is mounted and
+    // parked but would be taller than the rendering by more than 4px, so the
+    // rendering stays until the block is worked on.
+    textWanted: {},
+    textShown: {},
+    textHeld: {},
+    _viewHeights: {},
     _announceQueue: [],
     _announceTimer: null,
     // "Always show block handles", stored per account (userSettings
@@ -147,6 +163,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._setupActiveBlock();
       this._setupFieldSizing();
       this._setupBlockKeys();
+      this._setupTextObserver();
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
       this.renderedSource = this._readRenderedSources(onPage);
@@ -251,6 +268,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
       this._fieldObserver?.disconnect();
+      this._textObserver?.disconnect();
+      this._cancelEntryHold?.();
       const doc = document.documentElement;
       doc.classList.remove('note-editing');
       doc.style.removeProperty('--note-bar-top');
@@ -379,8 +398,9 @@ export function blockEditor(noteId, initialBlocks = []) {
       for (const card of this._root.querySelectorAll('.block-card')) {
         const fields = [...card.querySelectorAll('textarea[data-block-input]')].filter(shown);
         const one = [
-          '[data-markdown-editor] .cm-content',
-          '[data-markdown-field="block-text"] textarea',
+          '.block-text-editor:not(.is-parked) .cm-content',
+          '.block-text-editor:not(.is-parked) textarea',
+          '[data-text-block-rendered][tabindex="0"]',
           '[data-block-edit-pill]',
           '[data-block-control="menu"]',
         ].map((selector) => card.querySelector(selector)).find(shown);
@@ -554,6 +574,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       const check = () => {
         el._scrollable = el.scrollWidth > el.clientWidth + 1;
         this.syncBodyScroll(el, type, this.editMode);
+        if (type === 'text' && this.editMode) this._remeasureParked(el);
       };
       const ro = new ResizeObserver(check);
       const observeKids = () => {
@@ -785,7 +806,12 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.anchorBlockId = anchor;
         this.editingBlocks.clear();
         this.currentBlockId = null;
+        // Each text block's rendering keeps its height, and every editor near the
+        // viewport is created in the same flush that turns edit mode on.
+        this._captureViewHeights();
+        this._startEntryHold(anchor);
         this.editMode = true;
+        this._wantNearbyText();
         this.announce('Editing blocks');
         this.$nextTick(() => {
           // Focus on the anchor's handle makes that block active, so it alone shows
@@ -795,6 +821,7 @@ export function blockEditor(noteId, initialBlocks = []) {
             ? this._blockCard(anchor)?.querySelector('[data-block-control="menu"]')
             : this._root?.querySelector('[data-testid="add-block-trigger"]');
           target?.focus({ preventScroll: true });
+          raf(() => this._reanchorEntry());
         });
         return;
       }
@@ -843,6 +870,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         this.editMode = false;
         this.editingBlocks.clear();
+        this._resetTextBlocks();
         this.currentBlockId = null;
         this.moreMenuOpen = false;
         this.popupBlockId = null;
@@ -947,12 +975,18 @@ export function blockEditor(noteId, initialBlocks = []) {
      * block re-renders in place, and re-running scripts on each refresh
      * duplicated listeners and let document.write replace the page.
      */
-    paintRenderedText(el, html, text, source) {
+    paintRenderedText(el, html, text, source, stage) {
+      this._paintRendered(el, html, text, source);
+      this._applyTextStage(el, stage);
+    },
+
+    _paintRendered(el, html, text, source) {
       // A rendering of text the block no longer has (edited, its new
       // rendering not here yet) is shown but cannot be used: a widget in it
       // would act on the old text, and its rendering is about to be replaced.
       const outdated = html !== undefined && source !== undefined && asParsed(source) !== asParsed(text || '');
       el.inert = outdated;
+      el._outdated = outdated;
       if (outdated) el.setAttribute('aria-busy', 'true');
       else el.removeAttribute('aria-busy');
       el.classList.toggle('opacity-60', outdated);
@@ -990,6 +1024,485 @@ export function blockEditor(noteId, initialBlocks = []) {
         const rendered = m.target.closest?.('[data-text-block-rendered]');
         if (rendered) rendered._heldFrame = true;
       }
+    },
+
+    // ---- Text blocks in edit mode (docs/plans/2026-12-17-note-editing-ux.md, section 1, "Text") ----
+
+    /**
+     * Where a text block is in edit mode: `view` (not editing), `deferred` (far from
+     * the viewport, no editor yet), `loading` (the editor is being created or
+     * measured, its rendering still shows), `held` (a mounted editor would be taller
+     * than the rendering, so the rendering stays) or `editor`.
+     */
+    textStage(id) {
+      if (!this.editMode) return 'view';
+      const key = String(id);
+      if (this.textShown[key]) return 'editor';
+      if (this.textHeld[key]) return 'held';
+      return this.textWanted[key] ? 'loading' : 'deferred';
+    },
+
+    // The rendering of a text block calls this when it is created.
+    registerTextRendering(el, blockId) {
+      const key = String(blockId);
+      el._textBlockId = key;
+      textRenderings.set(key, el);
+      // The arrow keys cross into a block that has no editor yet through this.
+      el._enterFrom = (direction) => this.focusTextEditor(key, direction);
+      this._textObserver?.observe(el);
+      if (this.editMode) this._wantNearbyText();
+    },
+
+    // The editor's wrapper calls this when it is created, parked and measuring.
+    registerTextEditorEl(el, blockId) {
+      textWrappers.set(String(blockId), el);
+      this._parkWidth(String(blockId));
+    },
+
+    // The rendering the wrapper shows in place of (its width, in a parked editor).
+    _parkWidth(key) {
+      const wrapper = textWrappers.get(key);
+      const rendering = textRenderings.get(key);
+      if (!wrapper || !rendering) return false;
+      const width = rendering.getBoundingClientRect().width;
+      if (!(width > 0) || Math.abs(width - (wrapper._parkedWidth || 0)) < 0.5) return false;
+      wrapper._parkedWidth = width;
+      wrapper.style.setProperty('--parked-width', width + 'px');
+      return true;
+    },
+
+    _wantText(key) {
+      if (key && !this.textWanted[key]) this.textWanted[key] = true;
+    },
+
+    // Editors are created for the text blocks within 1000px of the viewport; the
+    // rest wait for an IntersectionObserver to see them approach, or for something
+    // to act on them (ensureMounted).
+    _wantNearbyText() {
+      const height = window.innerHeight;
+      for (const [key, el] of textRenderings) {
+        if (!el.isConnected) continue;
+        const rect = el.getBoundingClientRect();
+        if (!this._textObserver || (rect.bottom >= -1000 && rect.top <= height + 1000)) this._wantText(key);
+      }
+    },
+
+    _setupTextObserver() {
+      if (typeof IntersectionObserver !== 'function') return;
+      this._textObserver = new IntersectionObserver((entries) => {
+        if (!this.editMode) return;
+        for (const entry of entries) if (entry.isIntersecting) this._wantText(entry.target._textBlockId);
+      }, { rootMargin: '1000px 0px' });
+    },
+
+    // Each rendering's height, just before edit mode turns on. A rendering that is
+    // still being replaced (aria-busy) is not measured, and its editor gets no
+    // minimum height: that can only lose the no-jump promise for that block.
+    _captureViewHeights() {
+      const heights = {};
+      for (const [key, el] of textRenderings) {
+        if (el.isConnected && !el.hasAttribute('aria-busy')) heights[key] = this._renderedHeight(el);
+      }
+      this._viewHeights = heights;
+    },
+
+    // How a rendering looks while it waits for its editor, applied in the effect that
+    // paints it. Descendants are inert while it waits (links and interactive
+    // shortcodes in it are display-only, as in an editor, which shows source); a
+    // waiting rendering that is not loading is the block's one tab stop.
+    _applyTextStage(el, stage) {
+      el.style.display = stage === 'editor' ? 'none' : '';
+      const waiting = stage === 'loading' || stage === 'deferred' || stage === 'held';
+      if (el._outdated || stage === 'loading') el.setAttribute('aria-busy', 'true');
+      else el.removeAttribute('aria-busy');
+      for (const child of el.children) child.inert = waiting;
+      const stop = waiting;
+      if (stop) {
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-label', 'Text block ' + (this._textBlockIndex(el._textBlockId) + 1));
+        el._stageAttrs = true;
+      } else if (el._stageAttrs) {
+        el.removeAttribute('tabindex');
+        el.removeAttribute('role');
+        el.removeAttribute('aria-label');
+        el._stageAttrs = false;
+      }
+    },
+
+    // The height the block takes while its rendering shows: the block's own box, so
+    // the margin of the rendering's last element (an `li` at the end of a list)
+    // that collapses through the rendering is counted.
+    _renderedHeight(el) {
+      return (el.closest('.block-text') || el).getBoundingClientRect().height;
+    },
+
+    _textBlockIndex(key) {
+      return this.blocks.findIndex((b) => String(b.id) === String(key));
+    },
+
+    _blockText(key) {
+      return this.blocks.find((b) => String(b.id) === String(key))?.content?.text ?? '';
+    },
+
+    // A deferred or held rendering took focus (Tab): its editor takes over, caret at
+    // the start.
+    onTextRenderingFocus(event, block) {
+      if (event.target !== event.currentTarget || !this.editMode) return;
+      // Pressing the rendering focuses it first; the click that follows maps where it
+      // landed, so a press is not a keyboard arrival.
+      if (event.target._pressed) {
+        event.target._pressed = false;
+        return;
+      }
+      const stage = this.textStage(block.id);
+      if (stage === 'deferred' || stage === 'held' || stage === 'loading') this.focusTextEditor(block.id, 'down');
+    },
+
+    onTextRenderingPress(event) {
+      event.currentTarget._pressed = true;
+    },
+
+    // The compact editor of a text block has mounted (its CodeMirror view exists), in
+    // the parked wrapper. If the user already engaged the block (clicked it during
+    // the load), it is shown at once; otherwise it is measured first.
+    textEditorMounted(blockId, component, { engaged = false } = {}) {
+      const key = String(blockId);
+      textEditors.set(key, component);
+      if (engaged) {
+        this._showText(key);
+        return;
+      }
+      this._decideText(key);
+    },
+
+    // Lay the parked editor out (fonts loaded, CodeMirror's first measure run, spacing
+    // built) and compare it with the rendering: at most 4px taller replaces the
+    // rendering in one frame, anything taller is held.
+    async _decideText(key) {
+      const component = textEditors.get(key);
+      const frame = () => new Promise((resolve) => raf(resolve));
+      try {
+        await document.fonts?.ready;
+        component?.remeasure?.();
+        await frame();
+        component?.view?.requestMeasure();
+        await frame();
+      } catch (err) { /* measure what is there */ }
+      if (!this.editMode || textEditors.get(key) !== component || !component?.view || this.textShown[key]) return;
+      const wrapper = textWrappers.get(key);
+      const rendering = textRenderings.get(key);
+      if (!wrapper || !rendering) return;
+      const need = wrapper.getBoundingClientRect().height;
+      const have = this._viewHeights[key] ?? this._renderedHeight(rendering);
+      if (this._blockText(key).trim() === '' || need <= have + 4) this._showText(key);
+      else this.textHeld[key] = true;
+    },
+
+    _showText(key) {
+      this.textHeld[key] = false;
+      this.textShown[key] = true;
+      this._applyViewHeight(key);
+      this.$nextTick(() => {
+        textEditors.get(key)?.view?.requestMeasure();
+        this._syncTextCaption(key);
+        raf(() => this._reanchorEntry());
+      });
+    },
+
+    // The editor is as tall as the rendering it replaced while it has focus, so the
+    // blocks below do not move.
+    _applyViewHeight(key) {
+      const wrapper = textWrappers.get(key);
+      const height = this._viewHeights[key];
+      if (wrapper) wrapper.style.minHeight = height > 0 ? height + 'px' : '';
+    },
+
+    // Typing: the caption under a short source in a tall kept box.
+    textChanged(blockId) {
+      this._syncTextCaption(String(blockId));
+    },
+
+    _syncTextCaption(key) {
+      const wrapper = textWrappers.get(key);
+      const view = textEditors.get(key)?.view;
+      const caption = wrapper?.querySelector('[data-text-caption]');
+      if (!caption || !view) return;
+      const min = parseFloat(wrapper.style.minHeight) || 0;
+      caption.hidden = !(min - view.contentDOM.getBoundingClientRect().height > 48);
+    },
+
+    // Focus left the block: the kept height goes if the text is now more than a line
+    // shorter than it. Never while typing, so nothing shrinks under the user.
+    releaseTextHeight(blockId) {
+      const key = String(blockId);
+      const wrapper = textWrappers.get(key);
+      const view = textEditors.get(key)?.view;
+      if (!wrapper || !view) return;
+      const min = parseFloat(wrapper.style.minHeight) || 0;
+      if (min - view.contentDOM.getBoundingClientRect().height > 28) {
+        wrapper.style.minHeight = '';
+        const caption = wrapper.querySelector('[data-text-caption]');
+        if (caption) caption.hidden = true;
+      }
+    },
+
+    // The width of a parked editor follows its rendering; a held block that fits at a
+    // new width is swapped in then (a resize moves things anyway).
+    _remeasureParked(body) {
+      const key = body.closest('.block-card')?.dataset.blockId;
+      const wrapper = key ? textWrappers.get(key) : null;
+      if (!wrapper || !wrapper.classList.contains('is-parked')) return;
+      if (!this._parkWidth(key)) return;
+      const rendering = textRenderings.get(key);
+      if (rendering && !rendering.hasAttribute('aria-busy')) this._viewHeights[key] = this._renderedHeight(rendering);
+      if (this.textHeld[key]) this._decideText(key);
+    },
+
+    /**
+     * Make a text block's editor the thing on screen and return its component (null
+     * while CodeMirror is still loading: today's plain textarea stands in until it
+     * arrives, so typing, IME and paste work natively). A click is mapped from the
+     * rendering to the source. Used by every path that acts on a block: a click, Tab,
+     * the arrow keys crossing into it, the block menu.
+     */
+    async engageText(blockId, { event = null } = {}) {
+      const key = String(blockId);
+      if (!this.editMode) return null;
+      let stage = this.textStage(key);
+      if (stage === 'editor') return textEditors.get(key) || null;
+      const rendering = textRenderings.get(key);
+      const probe = event && rendering ? this._probeClick(rendering, event) : null;
+      if (stage === 'deferred') {
+        this.textWanted[key] = true;
+        await this.$nextTick();
+      }
+      if (!textWrappers.get(key)) await this.$nextTick();
+      const wrapper = textWrappers.get(key);
+      const component = textEditors.get(key);
+      if (!wrapper) return null;
+      stage = this.textStage(key);
+      const wasHeld = stage === 'held';
+      if (component?.view) {
+        this.textHeld[key] = false;
+        this.textShown[key] = true;
+        if (!wasHeld) this._applyViewHeight(key);
+        await this.$nextTick();
+        component.view.requestMeasure();
+        const at = probe ? await this._sourceOffset(component.view, probe) : 0;
+        component.view.dispatch({ selection: { anchor: at } });
+        component.view.focus();
+        this._holdClickedLine(component.view, at, probe);
+        this._syncTextCaption(key);
+        return component;
+      }
+      this.textShown[key] = true;
+      this._applyViewHeight(key);
+      const source = wrapper.querySelector('textarea');
+      if (source) {
+        source.hidden = false;
+        await this.$nextTick();
+        source.focus();
+        source.setSelectionRange(0, 0);
+      }
+      return null;
+    },
+
+    // The plan's name for it: every action that targets a text block mounts it first.
+    ensureMounted(blockId) {
+      return this.engageText(blockId);
+    },
+
+    // Focus a text block's editor with the caret at its start (`down`: arriving from
+    // above) or end (`up`), mounting it first if it is deferred or held.
+    async focusTextEditor(blockId, direction = 'down') {
+      const key = String(blockId);
+      const component = await this.engageText(key);
+      if (component?.view) {
+        component._enterFrom(direction);
+        return true;
+      }
+      const source = textWrappers.get(key)?.querySelector('textarea');
+      if (!source) return false;
+      source.hidden = false;
+      source.focus();
+      const at = direction === 'down' ? 0 : source.value.length;
+      source.setSelectionRange(at, at);
+      return true;
+    },
+
+    // A formatting button of the text block's toolbar: the editor's own command, then
+    // focus back in the editor.
+    formatText(blockId, action) {
+      const key = String(blockId);
+      const component = textEditors.get(key);
+      if (!component?.view || this.textStage(key) !== 'editor') return;
+      component[action]();
+      component.view.focus();
+    },
+
+    // A click in the empty part of an editor's kept height puts the caret at its end.
+    textWrapperClick(event, blockId) {
+      if (event.target === event.currentTarget) this.focusTextEditor(blockId, 'up');
+    },
+
+    // Escape in an editor goes to its block's handle.
+    escapeToHandle(blockId) {
+      const handle = this._blockCard(blockId)?.querySelector('[data-block-control="menu"]');
+      if (!handle) return false;
+      handle.focus();
+      return true;
+    },
+
+    crossFromEditor(view, direction) {
+      return this.crossBlockEdge(view.contentDOM, direction);
+    },
+
+    // What a click on a rendering says about the source: which top-level element it
+    // landed in, the rendered characters before it and where its line sits on screen.
+    _probeClick(rendering, event) {
+      const kids = [...rendering.children];
+      const wasInert = kids.map((kid) => kid.inert);
+      // Hit testing skips inert content, so read the caret with it switched off.
+      for (const kid of kids) kid.inert = false;
+      let node = null;
+      let offset = 0;
+      try {
+        if (document.caretPositionFromPoint) {
+          const pos = document.caretPositionFromPoint(event.clientX, event.clientY);
+          node = pos?.offsetNode ?? null;
+          offset = pos?.offset ?? 0;
+        } else if (document.caretRangeFromPoint) {
+          const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+          node = range?.startContainer ?? null;
+          offset = range?.startOffset ?? 0;
+        }
+      } catch (err) { /* no caret information */ }
+      kids.forEach((kid, i) => { kid.inert = wasInert[i]; });
+      let index = -1;
+      if (node && rendering.contains(node)) {
+        let at = node.nodeType === 1 ? node : node.parentNode;
+        while (at && at.parentNode !== rendering) at = at.parentNode;
+        index = kids.indexOf(at);
+      }
+      if (index < 0) {
+        index = kids.findIndex((kid) => {
+          const rect = kid.getBoundingClientRect();
+          return event.clientY >= rect.top && event.clientY <= rect.bottom;
+        });
+      }
+      let before = '';
+      let y = event.clientY;
+      if (node && node.nodeType === 3) {
+        before = node.data.slice(Math.max(0, offset - 12), offset);
+        try {
+          const range = document.createRange();
+          range.setStart(node, Math.min(offset, node.data.length));
+          range.setEnd(node, Math.min(offset, node.data.length));
+          const rects = range.getClientRects();
+          const rect = rects.length ? rects[0] : null;
+          if (rect && rect.height > 0) y = (rect.top + rect.bottom) / 2;
+        } catch (err) { /* the click's own y */ }
+      }
+      return { index, count: kids.length, before, y };
+    },
+
+    // The source offset a click maps to: the matching top-level node of the markdown
+    // syntax tree, then the first place in its source where the rendered characters
+    // before the click appear. Counts of elements and nodes that differ (raw HTML,
+    // shortcodes that render several elements) fall back to the start of the block.
+    async _sourceOffset(view, probe) {
+      const { syntaxTree } = await import('@codemirror/language');
+      const nodes = [];
+      for (let node = syntaxTree(view.state).topNode.firstChild; node; node = node.nextSibling) {
+        if (node.name !== 'LinkReference') nodes.push(node);
+      }
+      if (probe.index < 0 || nodes.length !== probe.count) return 0;
+      const node = nodes[probe.index];
+      const source = view.state.doc.sliceString(node.from, node.to);
+      // The rendered text omits marks the source shows, so a shorter tail is tried
+      // when the whole of it is not found.
+      for (const size of [probe.before.length, 8, 5, 3]) {
+        const tail = probe.before.slice(-size);
+        if (tail.length < 3 || tail.length > probe.before.length) continue;
+        const i = source.indexOf(tail);
+        if (i >= 0) return node.from + i + tail.length;
+      }
+      return node.from;
+    },
+
+    // After the editor replaced the rendering the clicked line stays where the user
+    // pointed: the page scrolls by what the block grew above it.
+    _holdClickedLine(view, at, probe) {
+      if (!probe || typeof window.scrollBy !== 'function') return;
+      // CodeMirror settles its line heights over the next frames, so the hold is
+      // applied again until it has.
+      const hold = (left) => {
+        if (!view.dom.isConnected) return;
+        const coords = view.coordsAtPos(at);
+        if (coords) {
+          const delta = (coords.top + coords.bottom) / 2 - probe.y;
+          if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+        }
+        if (left > 0) raf(() => hold(left - 1));
+      };
+      hold(3);
+    },
+
+    // Entering edit mode holds the block the viewport is anchored on where it is on
+    // screen while the blocks around it settle (an editor swapping in a few px
+    // different from its rendering). It stops at the user's first input.
+    _startEntryHold(anchorKey) {
+      this._cancelEntryHold?.();
+      const card = anchorKey !== null && anchorKey !== undefined ? this._blockCard(anchorKey) : null;
+      if (!card) return;
+      this._entryHold = { card, top: card.getBoundingClientRect().top, scrollY: window.scrollY };
+      const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+      // A scroll the hold did not make (the scrollbar, a script) is the user's.
+      const onScroll = () => {
+        if (this._entryHold && Math.abs(window.scrollY - this._entryHold.scrollY) > 2) cancel();
+      };
+      const cancel = () => {
+        this._entryHold = null;
+        clearTimeout(timer);
+        for (const type of events) document.removeEventListener(type, cancel, true);
+        window.removeEventListener('scroll', onScroll);
+        this._cancelEntryHold = null;
+      };
+      const timer = setTimeout(cancel, 4000);
+      for (const type of events) document.addEventListener(type, cancel, { capture: true, passive: true });
+      window.addEventListener('scroll', onScroll, { passive: true });
+      this._cancelEntryHold = cancel;
+    },
+
+    _reanchorEntry() {
+      const hold = this._entryHold;
+      if (!hold || !hold.card.isConnected || typeof window.scrollBy !== 'function') return;
+      const delta = hold.card.getBoundingClientRect().top - hold.top;
+      if (Math.abs(delta) > 0.5) {
+        window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+        hold.scrollY = window.scrollY;
+      }
+    },
+
+    _resetTextBlocks() {
+      this._cancelEntryHold?.();
+      this.textWanted = {};
+      this.textShown = {};
+      this.textHeld = {};
+      this._viewHeights = {};
+      textEditors.clear();
+      textWrappers.clear();
+    },
+
+    _forgetText(blockId) {
+      const key = String(blockId);
+      textEditors.delete(key);
+      textWrappers.delete(key);
+      textRenderings.delete(key);
+      delete this.textWanted[key];
+      delete this.textShown[key];
+      delete this.textHeld[key];
     },
 
     _renderedEl(id) {
@@ -1217,6 +1730,10 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.activateBlock(block.id, { focus: true });
         return;
       }
+      if (block.type === 'text') {
+        this.focusTextEditor(block.id, 'down');
+        return;
+      }
       const card = this._blockCard(block.id);
       const body = card?.querySelector('.block-body');
       // The block's own input first (a heading's text, not its level select), then
@@ -1287,6 +1804,12 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (!this.editMode) return;
       const body = event.target.closest?.('.block-body');
       if (!body || body.closest('.block-card') !== event.currentTarget) return;
+      if (block.type === 'text' && event.target.closest('[data-text-block-rendered]') && this.textStage(block.id) !== 'editor') {
+        this._enterBlock(block.id);
+        this.engageText(block.id, { event });
+        for (const el of event.currentTarget.querySelectorAll('[data-text-block-rendered]')) el._pressed = false;
+        return;
+      }
       const skip = event.target.closest(NO_ACTIVATE);
       if (this.isWidgetBlock(block) && !this.blockEditing(block.id) && !(skip && body.contains(skip))) {
         this.activateBlock(block.id);
@@ -1649,6 +2172,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._structuralEpoch++;
         this.blocks = this.blocks.filter(b => b.id !== blockId);
         this.editingBlocks.delete(String(blockId));
+        this._forgetText(blockId);
         if (this.currentBlockId === String(blockId)) this.currentBlockId = null;
         // Deleting the first text block changes the note's Description, which
         // another block may display. In edit mode Done refreshes them all.

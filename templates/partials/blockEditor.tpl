@@ -192,35 +192,64 @@
                         @click="activateBlock(block.id, { focus: true })"
                         x-text="blockEditText(block)"></button>
 
+                {# A text block's formatting buttons, until the block toolbar replaces them (they are the same actions): they float in the gap above the block while its editor is the active thing, so they add no height. Outside .block-body, which scrolls and would clip them. The shim scope gives the shared partial the methods it calls. #}
+                <template x-if="editMode && block.type === 'text'">
+                    <div class="block-text-toolbar"
+                         x-show="isBlockActive(block) && textStage(block.id) === 'editor'" x-cloak
+                         x-data="{ previewing: false, failed: false,
+                                   get ready() { return !!textShown[block.id] },
+                                   bold() { formatText(block.id, 'bold') },
+                                   italic() { formatText(block.id, 'italic') },
+                                   link() { formatText(block.id, 'link') },
+                                   heading() { formatText(block.id, 'heading') },
+                                   bulletList() { formatText(block.id, 'bulletList') },
+                                   numberedList() { formatText(block.id, 'numberedList') },
+                                   inlineCode() { formatText(block.id, 'inlineCode') } }">
+                        {% include "/partials/form/markdownToolbar.tpl" with toolbar_label="Text block" %}
+                    </div>
+                </template>
+
                 {# Block content by type #}
                 <div class="block-body" x-init="trackBodyScroll($el, block.type)" x-effect="syncBodyScroll($el, block.type, editMode)">
-                    {# Text block #}
+                    {# Text block. Its rendering stays on screen in edit mode until its editor is ready (public/index.css, .block-text-editor): a compact CodeMirror editor laid out like the rendering, created when the block is near the viewport, measured in a parked wrapper and swapped in when it is no taller than the rendering by more than 4px. Otherwise the rendering stays (held) until the block is worked on. See blockEditor.js, "Text blocks in edit mode". #}
                     <template x-if="block.type === 'text'">
-                        <div>
-                            <template x-if="!editMode">
-                                {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. #}
-                                <div class="prose max-w-none font-sans" data-text-block-rendered x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id])"></div>
-                            </template>
-                            <template x-if="editMode">
-                                {# Saves at once when focus leaves the block's editor, not when it moves to the toolbar (whose buttons keep focus anyway) or a completion popup (inside the editor). #}
-                                <div x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
-                                     @focusout="if (!$el.contains($event.relatedTarget)) saveBlock()">
+                        <div class="block-text" data-text-block :data-text-stage="textStage(block.id)">
+                            {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. The stage argument makes it re-run when the block's editor takes over or is waited for. #}
+                            <div class="prose max-w-none font-sans" data-text-block-rendered
+                                 x-init="registerTextRendering($el, block.id)"
+                                 x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id], textStage(block.id))"
+                                 @pointerdown="onTextRenderingPress($event)"
+                                 @focus="onTextRenderingFocus($event, block)"></div>
+                            <template x-if="editMode && textWanted[block.id]">
+                                {# Saves at once when focus leaves the block's editor, not when it moves to the toolbar (whose buttons keep focus anyway) or a completion popup (inside the editor). The kept height is released then too. While the editor is parked it is clip-hidden, inert and out of the accessibility tree. #}
+                                <div class="block-text-editor font-sans"
+                                     :class="{ 'is-parked': !textShown[block.id] }"
+                                     :inert="!textShown[block.id]"
+                                     :aria-hidden="textShown[block.id] ? null : 'true'"
+                                     x-init="registerTextEditorEl($el, block.id)"
+                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
+                                     @click="textWrapperClick($event, block.id)"
+                                     @focusout="if (!$el.contains($event.relatedTarget)) { saveBlock(); releaseTextHeight(block.id) }">
                                     {# The markup of partials/form/markdownEditorCore.tpl, minus the preview pane: leaving edit mode is the preview. CodeMirror's own listbox ids are unique per editor. #}
-                                    <div x-data="markdownEditor({ shortcodes: true })" data-markdown-field="block-text">
-                                        {% include "/partials/form/markdownToolbar.tpl" with toolbar_label="Text block" %}
+                                    <div x-data="markdownEditor({ shortcodes: true, compact: true,
+                                                                  onMounted: (component, info) => textEditorMounted(block.id, component, info),
+                                                                  onEscape: () => escapeToHandle(block.id),
+                                                                  onCrossEdge: (view, direction) => crossFromEditor(view, direction),
+                                                                  onMoveBlock: (view, direction) => moveBlockFromKey(block.id, direction, view.contentDOM) })"
+                                         data-markdown-field="block-text">
                                         <textarea
                                             x-ref="source"
                                             x-model="text"
-                                            @input="onBlockInput()"
-                                            aria-label="Text block"
+                                            @input="onBlockInput(); textChanged(block.id)"
+                                            :aria-label="'Text block ' + (index + 1)"
                                             placeholder="Enter text..."
-                                            rows="6"
-                                            style="field-sizing: content; min-height: calc(9rem + 2px); max-height: 60vh; font-size: 0.875rem; line-height: 1.5; padding: 0.5rem 0.75rem;"
-                                            class="block w-full border border-stone-300 rounded-md font-sans"
+                                            rows="1"
+                                            hidden
+                                            class="block-text-source font-sans"
                                         ></textarea>
-                                        <div x-ref="mdContainer" hidden data-markdown-editor
-                                             class="border border-stone-300 rounded-md overflow-hidden max-w-full bg-white"></div>
+                                        <div x-ref="mdContainer" data-markdown-editor></div>
                                     </div>
+                                    <div class="block-text-caption" data-text-caption hidden>Rendered output (shortcodes, images) shows after Done</div>
                                 </div>
                             </template>
                         </div>

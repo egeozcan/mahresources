@@ -7414,6 +7414,121 @@ progress.export-progress-bar::-moz-progress-bar {
     margin-bottom: 0;
 }
 
+/* A text block in edit mode (docs/plans/2026-12-17-note-editing-ux.md, section 1,
+   "Text"). Its rendering stays until its editor is ready; the editor is built in a
+   parked wrapper (fixed, clip-hidden, inert, as wide as the rendering, so its
+   height is what it would be in place) and replaces the rendering in one frame.
+   No border, background or padding: the source starts where the rendering did.
+   Focus is an inset ring (it takes no layout space) plus an outline for forced
+   colors. */
+.block-text {
+    display: flow-root;
+}
+
+.block-text-editor {
+    position: relative;
+    cursor: text;
+}
+
+.block-text-editor.is-parked {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: var(--parked-width, 100%);
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.block-text-editor:focus-within {
+    box-shadow: inset 0 0 0 2px #d97706;
+}
+
+@media (forced-colors: active) {
+    .block-text-editor:focus-within {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+/* The compact editor's own rules outrank the description editors' (.cm-editor,
+   [data-markdown-editor] .cm-editor): its metrics are the rendering's. The global
+   focus glow is replaced by the wrapper's inset ring. */
+[data-markdown-editor].cm-compact .cm-editor {
+    font-size: 1rem;
+    min-height: 0;
+    max-height: none;
+}
+
+[data-markdown-editor].cm-compact .cm-editor.cm-focused {
+    box-shadow: none;
+    border-radius: 0;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+}
+
+/* The plain textarea that stands in during the editor's load: the rendering's
+   metrics, no chrome. */
+.block-text-source {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 1rem;
+    line-height: 1.75;
+    min-height: 1.75rem;
+    resize: none;
+    overflow: hidden;
+    field-sizing: content;
+    outline: 2px solid transparent;
+}
+
+.block-text-source[hidden] {
+    display: none;
+}
+
+/* Under a short source in a block that keeps its rendering's height. */
+.block-text-caption {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: #78716c;
+    pointer-events: none;
+}
+
+.block-text-caption[hidden] {
+    display: none;
+}
+
+/* The formatting buttons float in the 1.5rem gap above the block, right-aligned,
+   on an opaque background, exactly as tall as the gap, so they add no height. */
+.block-text-toolbar {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    z-index: 5;
+    height: max(1.5rem, 24px);
+    background: #fff;
+}
+
+.block-text-toolbar [data-markdown-toolbar] {
+    margin: 0;
+    height: 100%;
+    flex-wrap: nowrap;
+    gap: 2px;
+}
+
+.block-text-toolbar [data-markdown-toolbar] button {
+    height: 100%;
+    min-width: 24px;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
 /* The handle: a 24px menu button in the gutter, lined up with the block's first
    line. Hidden the way sr-only hides, not with display: none, so keyboard and
    screen reader users reach every block's handle; it is drawn the moment its

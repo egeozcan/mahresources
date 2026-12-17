@@ -286,6 +286,7 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await expect(handle(page, 2)).toBeFocused();
 
     // A click on empty space inside a card does too (here, the block body's padding at its right edge).
+    await expect(card(page, 3).locator('.cm-content')).toBeVisible();
     await card(page, 3).locator('.cm-content').focus();
     expect(await tabbable()).toEqual([3, 4]);
     const area = card(page, 1).locator('.block-body');
@@ -296,6 +297,7 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await expect(handle(page, 1)).toBeFocused();
 
     // The divider's handle is a Tab stop of its own: Tab from the text block's editor reaches it.
+    await expect(card(page, 3).locator('.cm-content')).toBeVisible();
     await card(page, 3).locator('.cm-content').focus();
     await page.keyboard.press('Tab');
     await expect(handle(page, 4)).toBeFocused();
@@ -313,6 +315,8 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await card(page, 2).locator('[data-block-input]').focus();
     await page.keyboard.press('Escape');
     await expect(handle(page, 2)).toBeFocused();
+
+    await expect(card(page, 3).locator('.cm-content')).toBeVisible();
 
     await card(page, 3).locator('.cm-content').focus();
     await page.keyboard.press('Escape');

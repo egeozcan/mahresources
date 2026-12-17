@@ -55,6 +55,7 @@
     "@codemirror/lint": "^6.9.7",
     "@codemirror/state": "^6.5.4",
     "@codemirror/view": "^6.39.13",
+    "@lezer/highlight": "^1.2.5",
     "alpinejs": "~3.15.12",
     "diff": "^9.0.0",
     "focus-trap": "^8.2.2",
