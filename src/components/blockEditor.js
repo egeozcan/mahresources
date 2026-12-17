@@ -1253,7 +1253,15 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.editMode = true;
         this._wantNearbyText();
         this.announce('Editing blocks');
+        const startedFrom = document.activeElement;
         this.$nextTick(() => {
+          // A field the user already moved into (a click right after Edit Blocks)
+          // keeps focus; entry focus only replaces the button that started it.
+          const now = document.activeElement;
+          if (now && now !== startedFrom && now !== document.body && !now.closest?.('.note-mode-bar, [data-note-mode-bar]')) {
+            raf(() => this._reanchorEntry());
+            return;
+          }
           // Focus on the anchor's handle makes that block active, so it alone shows
           // its handle and highlight; preventScroll keeps entering from moving the
           // page. With no block to land on, the end "Add Block" button is the way in.
