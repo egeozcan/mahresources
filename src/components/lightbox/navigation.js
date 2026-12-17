@@ -85,8 +85,15 @@ export const navigationState = {
   _preloadedImages: [],
   _preloadAheadCount: 5,
 
-  // The video a close dropped, for its reopen to resume. See _rememberClosedVideo.
+  // The video or audio a close dropped, for its reopen to resume. See _rememberClosedVideo.
   _closedVideo: null,
+
+  // True while the on-screen <video>/<audio> is playing; drives the toolbar Play/Pause button.
+  mediaPlaying: false,
+
+  // Audio items (resource id + hash) whose cover art came back 404: the card shows its
+  // music-note placeholder for them without asking again this session.
+  audioCoverMissing: {},
 };
 
 export const navigationMethods = {
@@ -1153,7 +1160,7 @@ export const navigationMethods = {
   // The label the media-error announcement uses for the item's kind.
   _mediaTypeLabel(item) {
     const kind = mediaKind(item);
-    return kind === 'video' ? 'video' : kind === 'svg' ? 'SVG' : 'image';
+    return kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : kind === 'svg' ? 'SVG' : 'image';
   },
 
   getCurrentItem() {
@@ -1273,6 +1280,13 @@ export const navigationMethods = {
       this.loading = false;
       this._setMediaState(this.getCurrentItem(), 'ready');
     }
+    // preload="metadata" stops an audio element at HAVE_METADATA (1): it never fires
+    // loadeddata, so metadata is "loaded" for the card.
+    if (el.tagName === 'AUDIO' && el.readyState >= 1) {
+      if (!this._isElementShowingCurrentMedia(el)) return;
+      this.loading = false;
+      this._setMediaState(this.getCurrentItem(), 'ready');
+    }
   },
 
   _isElementShowingCurrentMedia(el) {
@@ -1285,7 +1299,7 @@ export const navigationMethods = {
   // The element the current item's branch renders. A historical SVG renders in the <img> branch.
   _mediaElementSelector() {
     const kind = this.currentMediaKind();
-    const tag = kind === 'video' ? 'video' : kind === 'svg' && !this.isHistoricalVersion?.() ? 'object' : 'img';
+    const tag = kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : kind === 'svg' && !this.isHistoricalVersion?.() ? 'object' : 'img';
     return `[data-lightbox-media] ${tag}`;
   },
 
@@ -1301,17 +1315,58 @@ export const navigationMethods = {
   },
 
   restartVideo() {
-    const video = document.querySelector('[role="dialog"] video');
-    if (!video) return;
-    video.currentTime = 0;
-    video.play();
+    const player = document.querySelector('[role="dialog"] video, [role="dialog"] audio');
+    if (!player) return;
+    player.currentTime = 0;
+    player.play();
+  },
+
+  // The viewer's <video> or <audio> on screen, if the current item has one.
+  _currentPlayer() {
+    return document.querySelector('[x-show="$store.lightbox.isOpen"] video, [x-show="$store.lightbox.isOpen"] audio');
   },
 
   pauseCurrentVideo() {
-    const video = document.querySelector('[x-show="$store.lightbox.isOpen"] video');
-    if (video && !video.paused) {
-      video.pause();
+    const player = this._currentPlayer();
+    if (player && !player.paused) {
+      player.pause();
     }
+  },
+
+  // Play/Pause for the P key and the toolbar button. Returns false when nothing is playable.
+  togglePlayback() {
+    const player = this._currentPlayer();
+    if (!player) return false;
+    if (player.paused) {
+      // A refused or interrupted play() is not an error worth surfacing; the element's own
+      // pause/play events keep mediaPlaying honest either way.
+      player.play()?.catch(() => {});
+      this.announce('Playing');
+    } else {
+      player.pause();
+      this.announce('Paused');
+    }
+    return true;
+  },
+
+  // @play, @pause, @ended and @emptied on the <video>/<audio>: the toolbar button follows
+  // the element, whoever started or stopped it (native controls included).
+  syncPlaying(event) {
+    const el = event?.target;
+    this.mediaPlaying = !!el && !el.paused && !el.ended;
+  },
+
+  // The cover art 404s for a file with no embedded picture.
+  audioCoverKey(item) {
+    return item ? `${item.id}:${item.hash || ''}` : '';
+  },
+
+  audioCoverMissingFor(item) {
+    return !!this.audioCoverMissing[this.audioCoverKey(item)];
+  },
+
+  onAudioCoverError(item) {
+    this.audioCoverMissing = { ...this.audioCoverMissing, [this.audioCoverKey(item)]: true };
   },
 
   // The media only renders while the viewer is open (lightbox.tpl), so closing
@@ -1320,7 +1375,7 @@ export const navigationMethods = {
   // next, and, reopening the same file, its position and speed too (a media
   // load resets the speed, so another file starts at normal speed as it did).
   _rememberClosedVideo() {
-    const video = document.querySelector('[x-show="$store.lightbox.isOpen"] video');
+    const video = this._currentPlayer();
     // A saved state that is still here was never restored onto this element
     // (restoreClosedVideo takes it once the element's metadata loads), so the
     // element holds only defaults: keep the saved one. An element merely loading

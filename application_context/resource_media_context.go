@@ -60,6 +60,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 
 	isImage := strings.HasPrefix(resource.ContentType, "image/") && resource.ContentType != "image/svg+xml"
 	isSVG := resource.ContentType == "image/svg+xml"
+	isAudio := isAudioContentType(resource.ContentType)
 
 	// If a canonical/custom null thumbnail (Width=0, Height=0) already exists,
 	// every requested size is derived from it instead of re-decoding the
@@ -186,6 +187,18 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 			if err != nil {
 				return nil, fmt.Errorf("error generating video thumbnail: %w", err)
 			}
+		}
+
+	case isAudio:
+		// Audio: the embedded cover art, extracted once into the canonical (0,0)
+		// row like a video's frame. A file with no cover answers nil, nil from the
+		// in-memory miss cache and never writes a row.
+		fileBytes, err = ctx.generateAudioCoverThumbnail(resource, fs, targetW, targetH, httpContext)
+		if err != nil {
+			return nil, fmt.Errorf("error generating audio cover thumbnail: %w", err)
+		}
+		if fileBytes == nil {
+			return nil, nil
 		}
 
 	case isOfficeDocument(resource.ContentType):
@@ -872,6 +885,176 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 	}
 
 	return fileBytes, nil
+}
+
+// isAudioContentType reports whether the stored content type is audio. Go's own
+// sniffer names an Ogg stream application/ogg, so that counts too.
+func isAudioContentType(contentType string) bool {
+	base := models.BaseContentType(contentType)
+	return strings.HasPrefix(base, "audio/") || base == "application/ogg"
+}
+
+// generateAudioCoverThumbnail extracts an audio file's embedded cover picture and
+// returns it resized to width x height as JPEG bytes. It returns (nil, nil) when
+// there is no cover to show: the file has none, or ffmpeg is missing, timed out or
+// failed. Both are remembered in audioCoverMisses (24 h for "no cover", 10 min for
+// "unavailable"), so a list page of coverless files runs ffmpeg once per file, not
+// once per view.
+//
+// On success the cover is stored as the canonical (0,0) JPEG row (alpha flattened
+// onto black, quality 90), exactly where a video's frame goes, so every later size
+// resizes from it and ffmpeg never runs again.
+func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
+	resource models.Resource,
+	fs afero.Fs,
+	width, height uint,
+	httpContext context.Context,
+) ([]byte, error) {
+	if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
+		return nil, nil
+	}
+
+	runTimeout := ctx.Config.VideoThumbnailTimeout
+	if deadline, ok := httpContext.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < runTimeout {
+			runTimeout = remaining
+		}
+	}
+
+	// The run timeout bounds ffmpeg itself, so a hung process is killed rather
+	// than only abandoned.
+	runCtx, cancelRun := context.WithTimeout(httpContext, runTimeout)
+	defer cancelRun()
+
+	var coverPNG []byte
+	var extractErr error
+	lockAcquired, err := ctx.locks.VideoThumbnailGenerationLock.RunWithLockTimeout(
+		resource.ID,
+		ctx.Config.VideoThumbnailLockTimeout,
+		runTimeout,
+		func() error {
+			select {
+			case <-httpContext.Done():
+				return httpContext.Err()
+			default:
+			}
+			coverPNG, extractErr = ctx.extractAudioCoverPNG(runCtx, fs, &resource)
+			return nil
+		},
+	)
+	if httpContext.Err() != nil {
+		// The client went away: say nothing about the file.
+		return nil, httpContext.Err()
+	}
+	if !lockAcquired || err != nil {
+		// Lock wait or run timeout: the file may be fine, so try again soon.
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+		return nil, nil
+	}
+	if extractErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(extractErr, &exitErr) {
+			// ffmpeg ran and produced nothing: no attached picture.
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverNoneTTL)
+		} else {
+			log.Printf("audio cover for resource %d unavailable: %v", resource.ID, extractErr)
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+		}
+		return nil, nil
+	}
+	if len(coverPNG) == 0 {
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverNoneTTL)
+		return nil, nil
+	}
+
+	img, _, decErr := image.Decode(bytes.NewReader(coverPNG))
+	if decErr != nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
+		log.Printf("audio cover for resource %d did not decode: %v", resource.ID, decErr)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+		return nil, nil
+	}
+	// Flatten alpha onto black, as the video path's JPEG would have.
+	flat := image.NewRGBA(img.Bounds())
+	draw.Draw(flat, flat.Bounds(), image.Black, image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), img, img.Bounds().Min, draw.Over)
+	var jpegBuf bytes.Buffer
+	if err := imaging.Encode(&jpegBuf, flat, imaging.JPEG, imaging.JPEGQuality(90)); err != nil {
+		return nil, fmt.Errorf("failed to encode audio cover: %w", err)
+	}
+
+	nullPreview := &models.Preview{
+		Data:        jpegBuf.Bytes(),
+		Width:       0,
+		Height:      0,
+		ContentType: "image/jpeg",
+		ResourceId:  &resource.ID,
+	}
+	if err := ctx.db.WithContext(httpContext).Save(nullPreview).Error; err != nil {
+		log.Printf("Warning: failed to save audio cover for resource %d: %v", resource.ID, err)
+		// Continue anyway: this request can still be answered from the bytes.
+	}
+
+	resized, err := ctx.generateImageThumbnail(jpegBuf.Bytes(), width, height)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resize audio cover: %w", err)
+	}
+	return resized, nil
+}
+
+// extractAudioCoverPNG copies the audio file to a temp file (many containers need
+// seeking) and asks ffmpeg for its first video stream, the attached picture, as a
+// PNG on stdout. PNG avoids the pixel-format range errors an mjpeg encode raises
+// for PNG or alpha covers. An *exec.ExitError means ffmpeg ran and found nothing.
+func (ctx *MahresourcesContext) extractAudioCoverPNG(
+	httpContext context.Context, // already bounded by the run timeout
+	fs afero.Fs,
+	resource *models.Resource,
+) ([]byte, error) {
+	if err := ctx.requireFfmpeg(); err != nil {
+		return nil, err
+	}
+	file, err := fs.Open(resource.GetCleanLocation())
+	if err != nil {
+		return nil, fmt.Errorf("failed to open audio file: %w", err)
+	}
+	defer file.Close()
+
+	ext := filepath.Ext(resource.GetCleanLocation())
+	tempFile, err := os.CreateTemp("", "audio-cover-*"+ext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	defer os.Remove(tempPath)
+	if _, err := io.Copy(tempFile, file); err != nil {
+		tempFile.Close()
+		return nil, fmt.Errorf("failed to copy to temp file: %w", err)
+	}
+	if err := tempFile.Close(); err != nil {
+		return nil, fmt.Errorf("failed to close temp file: %w", err)
+	}
+
+	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
+		"-v", "error",
+		"-i", tempPath,
+		"-map", "0:v:0",
+		"-frames:v", "1",
+		"-c:v", "png",
+		"-f", "image2pipe",
+		"pipe:1",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		// A process killed by the timeout also reports an ExitError; the context
+		// tells the two apart, so a timeout is never read as "no cover".
+		if httpContext.Err() != nil {
+			return nil, httpContext.Err()
+		}
+		return nil, err
+	}
+	return stdout.Bytes(), nil
 }
 
 // createThumbFromVideo generates a thumbnail from a video file.

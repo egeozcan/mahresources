@@ -367,7 +367,7 @@ curl -L http://localhost:8181/v1/resource/view?id=123 -o downloaded-file.jpg
 
 ## Get Resource Preview
 
-Get a thumbnail preview of a resource (for images and videos).
+Get a thumbnail preview of a resource (for images, videos, office documents, and audio files with embedded cover art).
 
 ```
 GET /v1/resource/preview?ID={id}
@@ -380,6 +380,7 @@ GET /v1/resource/preview?ID={id}
 | `ID` | integer | **Required.** Resource ID |
 | `Width` | integer | Desired thumbnail width |
 | `Height` | integer | Desired thumbnail height |
+| `Fallback` | string | `none` answers `404` (with `Cache-Control: no-cache`) instead of redirecting to the generic placeholder when the resource has no preview |
 
 ### Example
 

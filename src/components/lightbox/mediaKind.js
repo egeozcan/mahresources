@@ -7,11 +7,6 @@
  * module testing a content type's prefix.
  */
 
-// Audio is recognised by mediaKind() but is not yet something the viewer opens. The stage
-// that adds the audio card flips this to true; nothing else needs to change for item
-// collection (navigation.js, blockGallery.js, editPanel.js) to start accepting audio.
-export const AUDIO_IN_VIEWER = false;
-
 const SVG_TYPE = 'image/svg+xml';
 
 /**
@@ -31,7 +26,7 @@ export function mediaKind(item) {
 /** True for the content types the viewer opens (item collection, version switching). */
 export function isViewerType(contentType) {
   const kind = mediaKind({ contentType });
-  return kind === 'image' || kind === 'svg' || kind === 'video' || (AUDIO_IN_VIEWER && kind === 'audio');
+  return kind === 'image' || kind === 'svg' || kind === 'video' || kind === 'audio';
 }
 
 /** The URL actually on screen for the item (the historical version's file URL once one is shown). */

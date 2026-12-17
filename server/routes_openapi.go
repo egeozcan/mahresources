@@ -1714,6 +1714,7 @@ func registerResourceRoutes(r *openapi.Registry) {
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "Width", Type: "integer"},
 			{Name: "Height", Type: "integer"},
+			{Name: "Fallback", Type: "string", Description: `"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview`},
 		},
 	})
 

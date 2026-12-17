@@ -58,10 +58,13 @@ export const gestureMethods = {
   },
 
   // The native controls are not in the DOM, so the bottom band of the video stands in for them.
+  // A native <audio> element is nothing but controls (about 54 px tall), so all of it counts:
+  // dragging its seek bar must not swipe to the next item.
   _touchOnVideoControls(event) {
-    const video = event.target.closest?.('video');
-    if (!video || !event.touches?.length) return false;
-    const rect = video.getBoundingClientRect();
+    const media = event.target.closest?.('video, audio');
+    if (!media || !event.touches?.length) return false;
+    if (media.tagName === 'AUDIO') return true;
+    const rect = media.getBoundingClientRect();
     return event.touches[0].clientY > rect.bottom - VIDEO_CONTROLS_BAND_PX;
   },
 

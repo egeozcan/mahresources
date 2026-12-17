@@ -44,6 +44,14 @@ Content type: `image/svg+xml`
 4. Drawn onto a white background
 5. Resized and encoded as JPEG
 
+## Audio Cover Art
+
+Content types: `audio/*` and `application/ogg`
+
+The thumbnail is the picture embedded in the file (for example the cover in an MP3's ID3 tag). FFmpeg copies it out once and the result is cached as the resource's null thumbnail (width=0, height=0), like a video frame, so later sizes resize from it. The same per-Resource lock, `-video-thumb-timeout` and `-video-thumb-lock-timeout` apply as for videos.
+
+A file with no embedded picture gets no preview, so list pages show the generic placeholder and the lightbox shows a music note. That outcome is remembered only in memory, for 24 hours; an FFmpeg that is missing, times out or fails is remembered for 10 minutes. Nothing is written to the database for it, so after a restart a coverless file costs one more FFmpeg run on its next preview. `GET /v1/resource/preview` accepts `fallback=none` to get a `404` instead of the placeholder redirect.
+
 ## Video Thumbnails
 
 Content types: `video/*`

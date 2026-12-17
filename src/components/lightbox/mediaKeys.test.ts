@@ -41,11 +41,34 @@ describe('media keys', () => {
 describe('handleMediaKeydown', () => {
   const store = () => ({ ...mediaKeysMethods }) as any;
 
-  it('consumes nothing yet, and nothing at all when the gate is closed', () => {
+  it('consumes nothing at all when the gate is closed', () => {
     const s = store();
-    for (const key of ['p', ',', '.', '<', '>', 't']) {
-      expect(s.handleMediaKeydown({ key }, true)).toBe(false);
+    s.togglePlayback = vi.fn(() => true);
+    for (const key of ['p', 'P', ',', '.', '<', '>', 't']) {
       expect(s.handleMediaKeydown({ key }, false)).toBe(false);
+    }
+    expect(s.togglePlayback).not.toHaveBeenCalled();
+  });
+
+  it('P toggles playback and consumes the key only when something is playable', () => {
+    const s = store();
+    const preventDefault = vi.fn();
+    s.togglePlayback = vi.fn(() => true);
+    expect(s.handleMediaKeydown({ key: 'p', preventDefault }, true)).toBe(true);
+    expect(s.handleMediaKeydown({ key: 'P', preventDefault }, true)).toBe(true);
+    expect(s.togglePlayback).toHaveBeenCalledTimes(2);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+
+    // On an image there is nothing to play: the key is left alone.
+    s.togglePlayback = vi.fn(() => false);
+    expect(s.handleMediaKeydown({ key: 'p', preventDefault }, true)).toBe(false);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it('the keys of later stages are not consumed yet', () => {
+    const s = store();
+    for (const key of [',', '.', '<', '>', 't']) {
+      expect(s.handleMediaKeydown({ key }, true)).toBe(false);
     }
   });
 

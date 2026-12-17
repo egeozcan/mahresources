@@ -12,14 +12,14 @@
         canNavigate(paging = false) {
             // A nested modal owns the keyboard while open.
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
-            // Allow navigation unless focus is on a field, or on a video, whose native
-            // controls seek with the arrow keys. PageUp/PageDown (paging) are not used by the
+            // Allow navigation unless focus is on a field, or on a video or audio element,
+            // whose native controls seek with the arrow keys. PageUp/PageDown (paging) are not used by the
             // video controls or the tag search, so they stay a way to move on from both; the
             // Name and Description fields still block them, since navigating drops the edit.
             const activeEl = document.activeElement;
             if (!activeEl) return true;
             if (activeEl.isContentEditable) return false;
-            if (activeEl.tagName === 'VIDEO') return paging;
+            if (activeEl.tagName === 'VIDEO' || activeEl.tagName === 'AUDIO') return paging;
             if (paging && activeEl.matches('[data-tag-editor-input]')) return true;
             // Leave Left/Right to scroll regions in the custom Info content, even at their edge.
             const customContent = !paging && activeEl.closest('[data-lightbox-custom-content]');
@@ -33,12 +33,12 @@
         },
         canShortcut() {
             // For Space/Enter, which ACTIVATE the focused control: bail when focus is on a
-            // button or video so they don't hijack button activation (BH: M3) or video
+            // button, video or audio element so they don't hijack button activation (BH: M3) or
             // play/pause (BH: H2), and bail inside a panel (BH: H3).
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
             const el = document.activeElement;
             if (!el) return true;
-            if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'VIDEO'].includes(el.tagName)) return false;
+            if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'VIDEO', 'AUDIO'].includes(el.tagName)) return false;
             if (el.isContentEditable) return false;
             // A focused link: Enter follows it, and must not also toggle fullscreen.
             if (el.closest && el.closest('a[href]')) return false;
@@ -274,14 +274,60 @@
                     controls
                     class="max-h-[90vh] transition-all duration-300"
                     :class="$store.lightbox._mediaMaxWidthClass()"
-                    x-init="$store.lightbox.videoFrameReady = false; $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
+                    x-init="$store.lightbox.videoFrameReady = false; $store.lightbox.mediaPlaying = false; $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
+                    @play="$store.lightbox.syncPlaying($event)"
+                    @pause="$store.lightbox.syncPlaying($event)"
+                    @ended="$store.lightbox.syncPlaying($event)"
                     @loadedmetadata="$store.lightbox.restoreClosedVideo($el)"
                     @loadeddata="$store.lightbox.onMediaLoaded($event); $store.lightbox.onVideoFrameReadiness($event)"
-                    @emptied="$store.lightbox.onVideoFrameReadiness($event)"
+                    @emptied="$store.lightbox.onVideoFrameReadiness($event); $store.lightbox.syncPlaying($event)"
                     @error="$store.lightbox.onMediaError($event); $store.lightbox.onVideoFrameReadiness($event)"
                 >
                     Your browser does not support video playback.
                 </video>
+            </template>
+
+            {# Audio: a "now playing" card. The cover is the embedded picture (404 when there is none,   #}
+            {# via fallback=none), swapped for an inline music note once the load fails. The failure    #}
+            {# is remembered per resource and hash in the store, so it never leaks to the next track. #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'audio'">
+                <div data-audio-card class="w-[min(28rem,90vw)] max-h-[90vh] overflow-y-auto flex flex-col gap-3 p-4 rounded-xl bg-stone-900 text-white shadow-lg ring-1 ring-white/15">
+                    <template x-if="!$store.lightbox.audioCoverMissingFor($store.lightbox.getCurrentItem())">
+                        <img
+                            data-audio-cover
+                            :src="'/v1/resource/preview?id=' + $store.lightbox.getCurrentItem()?.id + '&width=600&v=' + ($store.lightbox.getCurrentItem()?.hash || '') + '&fallback=none'"
+                            :alt="'Cover art for ' + ($store.lightbox.getCurrentItem()?.name || 'this track')"
+                            class="w-full aspect-square object-cover rounded-lg bg-black"
+                            @error="$store.lightbox.onAudioCoverError($store.lightbox.getCurrentItem())"
+                        >
+                    </template>
+                    <template x-if="$store.lightbox.audioCoverMissingFor($store.lightbox.getCurrentItem())">
+                        <div data-audio-placeholder aria-hidden="true" class="w-full aspect-square rounded-lg bg-stone-800 flex items-center justify-center">
+                            <svg class="w-1/3 h-1/3 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19a3 3 0 11-6 0 3 3 0 016 0zm12-3a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                            </svg>
+                        </div>
+                    </template>
+                    <div class="min-w-0">
+                        <p class="font-medium truncate" x-text="$store.lightbox.getCurrentItem()?.name"></p>
+                        <p x-show="$store.lightbox.getCurrentItem()?.ownerName" class="text-sm text-stone-300 truncate" x-text="$store.lightbox.getCurrentItem()?.ownerName"></p>
+                    </div>
+                    <audio
+                        :src="$store.lightbox.getCurrentItem()?.viewUrl"
+                        :aria-label="'Audio: ' + ($store.lightbox.getCurrentItem()?.name || 'untitled')"
+                        controls
+                        preload="metadata"
+                        class="w-full focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
+                        x-init="$store.lightbox.mediaPlaying = false; $nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
+                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.onMediaLoaded($event)"
+                        @play="$store.lightbox.syncPlaying($event)"
+                        @pause="$store.lightbox.syncPlaying($event)"
+                        @ended="$store.lightbox.syncPlaying($event)"
+                        @emptied="$store.lightbox.syncPlaying($event)"
+                        @error="$store.lightbox.onMediaError($event)"
+                    ></audio>
+                    <p class="text-xs text-stone-300">P play/pause &middot; Space next item</p>
+                </div>
             </template>
 
             {# Shutter flash for Save frame. Covers the media box only, never takes a click. #}
@@ -290,6 +336,7 @@
             <template x-if="$store.lightbox.currentMediaKind() && !$store.lightbox.isVersionDisplayable($store.lightbox.getCurrentItem())">
                 <div role="status" class="text-white/70 text-center px-6 py-12 max-w-md">
                     <p>The Current Version cannot be displayed in this viewer.</p>
+                    <a :href="$store.lightbox.getCurrentItem()?.viewUrl" :download="$store.lightbox.getCurrentItem()?.name" class="text-amber-300 underline mr-4">Download</a>
                     <a :href="'/resource?id=' + $store.lightbox.getCurrentItem()?.id" class="text-amber-300 underline">Open resource page</a>
                 </div>
             </template>
@@ -538,6 +585,31 @@
             </svg>
             <span>Crop</span>
         </button>
+
+        <!-- Media controls: Play/Pause for video and audio (later stages add the rest of the group) -->
+        <div
+            x-show="['video', 'audio'].includes($store.lightbox.currentMediaKind()) && !$store.lightbox.cropOpen"
+            role="group"
+            :aria-label="$store.lightbox.currentMediaKind() === 'audio' ? 'Audio controls' : 'Video controls'"
+            class="flex items-center gap-1 whitespace-nowrap"
+        >
+            <button
+                type="button"
+                data-media-playpause
+                @click.stop="$store.lightbox.togglePlayback()"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                :title="$store.lightbox.mediaPlaying ? 'Pause (P)' : 'Play (P)'"
+                :aria-label="($store.lightbox.mediaPlaying ? 'Pause ' : 'Play ') + ($store.lightbox.currentMediaKind() === 'audio' ? 'audio' : 'video')"
+                aria-keyshortcuts="P"
+            >
+                <svg x-show="!$store.lightbox.mediaPlaying" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 5v14l11-7z"></path>
+                </svg>
+                <svg x-show="$store.lightbox.mediaPlaying" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 5h4v14H6zM14 5h4v14h-4z"></path>
+                </svg>
+            </button>
+        </div>
 
         <!-- Save frame (videos only) -->
         <button

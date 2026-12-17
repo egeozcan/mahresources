@@ -117,6 +117,10 @@ type ResourceThumbnailQuery struct {
 	ID     uint
 	Width  uint
 	Height uint
+	// Fallback "none" asks for a 404 instead of the generic placeholder redirect
+	// when the resource has no preview, so a caller's <img> onerror can draw its
+	// own placeholder.
+	Fallback string
 }
 
 type RotateResourceQuery struct {

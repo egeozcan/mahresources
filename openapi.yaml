@@ -14351,6 +14351,11 @@ paths:
                   name: Height
                   schema:
                     type: integer
+                - description: '"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview'
+                  in: query
+                  name: Fallback
+                  schema:
+                    type: string
             responses:
                 "200":
                     description: Successful response

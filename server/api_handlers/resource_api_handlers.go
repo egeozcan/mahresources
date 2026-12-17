@@ -716,6 +716,11 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			}
 			// A fallback is not a preview, so it carries no ETag.
 			writer.Header().Set("Cache-Control", "no-cache")
+			if query.Fallback == "none" {
+				// The caller draws its own placeholder from the failed load.
+				http.Error(writer, "no preview", http.StatusNotFound)
+				return
+			}
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
 			return
 		}

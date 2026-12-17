@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { gestureMethods, gestureState } from './gestures.js';
 
 // A target whose closest() answers for the selectors a test says it sits inside.
-function target(inside: string[] = [], video?: { bottom: number }) {
+function target(inside: string[] = [], video?: { bottom: number }, audio = false) {
   return {
     closest(selector: string) {
-      if (selector === 'video') {
-        return video ? { getBoundingClientRect: () => ({ bottom: video.bottom }) } : null;
+      if (selector === 'video, audio') {
+        if (audio) return { tagName: 'AUDIO', getBoundingClientRect: () => ({ bottom: 0 }) };
+        return video ? { tagName: 'VIDEO', getBoundingClientRect: () => ({ bottom: video.bottom }) } : null;
       }
       return selector.split(',').some(s => inside.includes(s.trim())) ? {} : null;
     },
@@ -73,6 +74,18 @@ describe('lightbox touch gestures', () => {
     const onFrame = makeStore();
     swipe(onFrame, target([], { bottom: 600 }), 300, 100, 200);
     expect(onFrame.next).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a swipe that starts anywhere on a native audio element, since all of it is controls', () => {
+    const onPlayer = makeStore();
+    swipe(onPlayer, target([], undefined, true), 300, 100, 200);
+    expect(onPlayer.next).not.toHaveBeenCalled();
+    expect(onPlayer.prev).not.toHaveBeenCalled();
+
+    // A swipe on the cover art (not inside the audio element) still navigates.
+    const onCover = makeStore();
+    swipe(onCover, target(), 300, 100, 200);
+    expect(onCover.next).toHaveBeenCalledTimes(1);
   });
 
   it('announces a pinch only when it changed the zoom', () => {

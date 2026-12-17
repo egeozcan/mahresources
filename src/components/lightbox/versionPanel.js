@@ -1,5 +1,5 @@
 import { focusOn } from '../../utils/focus.js';
-import { isViewerType } from './mediaKind.js';
+import { isViewerType, mediaKind } from './mediaKind.js';
 
 /** Resource Versions change an item's media; its identity and metadata remain the Resource's. */
 export const versionPanelState = {
@@ -10,6 +10,12 @@ export const versionPanelState = {
 export const versionPanelMethods = {
   versionEntries() {
     return this.versionsCache.get(this.getCurrentItem()?.id) || [];
+  },
+
+  // What a version's tile says when it has no thumbnail: the kind for media, else the raw type.
+  versionKindLabel(version) {
+    const kind = mediaKind(version);
+    return kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : version?.contentType || 'File';
   },
 
   isVersionDisplayable(version) {

@@ -42,9 +42,15 @@ export const mediaKeysMethods = {
     return this._runMediaKey(action, event);
   },
 
-  // Later stages add a case per action (and return true after preventDefault).
+  // Each case returns true after preventDefault() when it consumed the key. Later stages
+  // add the frame and rate actions.
   _runMediaKey(action, event) {
     switch (action) {
+      case 'togglePlay': {
+        if (!this.togglePlayback()) return false;
+        event.preventDefault?.();
+        return true;
+      }
       default:
         return false;
     }

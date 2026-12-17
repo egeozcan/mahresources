@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIO_IN_VIEWER, displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
+import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
 
 describe('mediaKind', () => {
   it.each([
@@ -30,15 +30,10 @@ describe('mediaKind', () => {
 
 describe('isViewerType', () => {
   it('accepts exactly the types the viewer opens', () => {
-    for (const ct of ['image/png', 'image/svg+xml', 'image/tiff', 'video/mp4']) expect(isViewerType(ct)).toBe(true);
+    for (const ct of ['image/png', 'image/svg+xml', 'image/tiff', 'video/mp4', 'audio/mpeg', 'audio/ogg', 'application/ogg']) expect(isViewerType(ct)).toBe(true);
     for (const ct of ['application/pdf', 'text/plain', '', null, undefined]) expect(isViewerType(ct as any)).toBe(false);
   });
 
-  it('keeps audio out of the viewer until the stage that turns it on', () => {
-    expect(AUDIO_IN_VIEWER).toBe(false);
-    expect(isViewerType('audio/mpeg')).toBe(false);
-    expect(isViewerType('application/ogg')).toBe(false);
-  });
 });
 
 describe('displayedUrl', () => {
