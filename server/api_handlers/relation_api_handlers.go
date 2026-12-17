@@ -94,7 +94,7 @@ func GetEditGroupRelationTypeHandler(ctx contracts.RelationshipWriter) func(writ
 		relationType, err := effectiveCtx.EditRelationTypeWithOptions(&editor, opts)
 
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 
@@ -191,7 +191,7 @@ func GetAddRelationHandler(ctx contracts.RelationshipWriter) func(writer http.Re
 				http.Redirect(writer, request, backUrl, http.StatusSeeOther)
 				return
 			}
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

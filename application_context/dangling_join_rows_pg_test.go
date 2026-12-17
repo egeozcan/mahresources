@@ -1756,3 +1756,7 @@ func TestDanglingJoinRowsAcrossBatchesInSmallWindows_Postgres(t *testing.T) {
 	withDanglingJoinRowWindow(t, 97)
 	testDanglingJoinRowsAcrossBatches(t, newJoinSweepPGContext(t))
 }
+
+func TestDanglingJoinRowWindowHoldsWhileItsGapsFill_Postgres(t *testing.T) {
+	testDanglingJoinRowWindowHoldsWhileItsGapsFill(t, newJoinSweepPGContext(t))
+}

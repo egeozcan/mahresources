@@ -390,6 +390,30 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		}
 		tx := altCtx.db
 
+		// A category the edit writes must exist when it commits. PostgreSQL
+		// migrations create no foreign keys, so nothing else stops a
+		// resource_category_id that points at nothing. On PostgreSQL the row is
+		// locked FOR SHARE until commit: a DeleteResourceCategory that already
+		// holds it commits first and this edit finds the category gone, and one
+		// that comes later waits and then reassigns this resource with the rest.
+		// The lock is taken before any Series or Resource lock, the order
+		// DeleteResourceCategory uses (category, then its resources).
+		var newCategory *models.ResourceCategory
+		if fieldProvided("resource_category_id") {
+			categoryQuery := tx
+			if tx.Dialector.Name() == "postgres" {
+				categoryQuery = categoryQuery.Clauses(clause.Locking{Strength: "SHARE"})
+			}
+			var category models.ResourceCategory
+			if err := categoryQuery.First(&category, ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errors.New("resource category not found")
+				}
+				return err
+			}
+			newCategory = &category
+		}
+
 		if err := tx.Preload(clause.Associations, pageLimit).First(&resource, resourceQuery.ID).Error; err != nil {
 			return err
 		}
@@ -557,8 +581,11 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		if fieldProvided("content_category") {
 			resource.ContentCategory = resourceQuery.ContentCategory
 		}
-		if fieldProvided("resource_category_id") {
-			resource.ResourceCategoryId = ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)
+		if newCategory != nil {
+			// Replace the preloaded category too: the caller serializes the
+			// returned resource, and the save below omits the association.
+			resource.ResourceCategoryId = newCategory.ID
+			resource.ResourceCategory = newCategory
 		}
 		if fieldProvided("width") && resourceQuery.Width != 0 {
 			resource.Width = resourceQuery.Width
@@ -647,8 +674,12 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		}
 
 		// Save omits the Series association so it cannot upsert a stale
-		// preloaded Series. Persist membership explicitly alongside OwnMeta;
-		// omitting a belongs-to association also omits its foreign key.
+		// preloaded Series. Omitting it does not omit series_id: the save
+		// above already wrote resource.SeriesID, as it wrote
+		// resource_category_id. This update writes membership and OwnMeta
+		// once more by id, so they do not depend on how Save treats the JSON
+		// column or the omitted association (it began as a guard for OwnMeta,
+		// which Save was once not trusted to write).
 		if resource.SeriesID != nil || seriesChanged {
 			updates := map[string]any{"own_meta": resource.OwnMeta}
 			if seriesChanged {

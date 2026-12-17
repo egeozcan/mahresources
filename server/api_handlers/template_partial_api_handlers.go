@@ -102,7 +102,7 @@ func GetAddTemplatePartialHandler(ctx contracts.TemplatePartialWriter) func(http
 			if editor.ID != 0 {
 				redirectTarget = fmt.Sprintf("/templatePartial/edit?id=%d", editor.ID)
 			}
-			http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

@@ -184,4 +184,36 @@ func TestEditResourceChangesTheResourceCategory(t *testing.T) {
 	if stored.ResourceCategoryId != second.ID || out.ResourceCategoryId != second.ID {
 		t.Errorf("category stored %d, returned %d, want %d", stored.ResourceCategoryId, out.ResourceCategoryId, second.ID)
 	}
+	// The handler serializes the returned resource, so its category is the
+	// one it was moved to, not the one preloaded before the edit.
+	if out.ResourceCategory == nil {
+		t.Fatal("returned resource has no ResourceCategory")
+	}
+	if out.ResourceCategory.ID != second.ID || out.ResourceCategory.Name != "second" {
+		t.Errorf("returned ResourceCategory = {%d %q}, want {%d %q}", out.ResourceCategory.ID, out.ResourceCategory.Name, second.ID, "second")
+	}
+}
+
+// An edit to a resource category that does not exist is refused (with a
+// message the HTTP layer maps to 404) and changes nothing: PostgreSQL
+// migrations create no foreign keys, so nothing else stops the write.
+func TestEditResourceRefusesAMissingResourceCategory(t *testing.T) {
+	ctx := createTestContext(t)
+	res := models.Resource{Name: "categorised", Description: "before", ResourceCategoryId: 1}
+	if err := ctx.db.Create(&res).Error; err != nil {
+		t.Fatalf("create resource: %v", err)
+	}
+
+	const missing = 232323
+	_, err := ctx.EditResource(&query_models.ResourceEditor{ResourceQueryBase: query_models.ResourceQueryBase{Name: "renamed", Description: "after", ResourceCategoryId: missing}, ID: res.ID})
+	if err == nil || err.Error() != "resource category not found" {
+		t.Fatalf("EditResource to category %d: err = %v, want \"resource category not found\"", missing, err)
+	}
+	var stored models.Resource
+	if err := ctx.db.First(&stored, res.ID).Error; err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if stored.ResourceCategoryId != 1 || stored.Name != "categorised" || stored.Description != "before" {
+		t.Errorf("refused edit wrote the resource: category %d, name %q, description %q", stored.ResourceCategoryId, stored.Name, stored.Description)
+	}
 }

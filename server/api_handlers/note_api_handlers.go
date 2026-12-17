@@ -177,7 +177,7 @@ func GetAddNoteHandler(ctx contracts.NoteWriteReader) func(writer http.ResponseW
 			if queryVars.ID != 0 {
 				redirectTarget = fmt.Sprintf("/note/edit?id=%d", queryVars.ID)
 			}
-			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, ownerFormErrorStatus(err))
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, updateErrorStatus(err, ownerFormErrorStatus(err)))
 			return
 		}
 
@@ -510,7 +510,7 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 			if editor.ID != 0 {
 				redirectTarget = fmt.Sprintf("/noteType/edit?id=%d", editor.ID)
 			}
-			http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

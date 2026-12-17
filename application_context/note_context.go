@@ -19,16 +19,6 @@ import (
 )
 
 func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteEditor) (*models.Note, error) {
-	return ctx.createOrUpdateNote(noteQuery, false)
-}
-
-// createOrUpdateNote is CreateOrUpdateNote. With ownerLockedAtCommit it places
-// the note in its new owner without taking the group tree lock: the caller
-// runs it inside a transaction of its own, takes the shared lock itself last,
-// after every plugin hook that transaction runs, and checks the owner again
-// under it before committing (CreateNoteApp). A hook run under the lock that
-// moves, merges or deletes a group would wait on its own caller's lock.
-func (ctx *MahresourcesContext) createOrUpdateNote(noteQuery *query_models.NoteEditor, ownerLockedAtCommit bool) (*models.Note, error) {
 	noteQuery.Name = strings.TrimSpace(noteQuery.Name)
 	if noteQuery.Name == "" {
 		return nil, errors.New("note name needed")
@@ -132,7 +122,7 @@ func (ctx *MahresourcesContext) createOrUpdateNote(noteQuery *query_models.NoteE
 			return err
 		}
 		ownerChanged := !sameOptionalUint(stored, ownerId)
-		if ownerChanged && !ownerLockedAtCommit {
+		if ownerChanged {
 			if err := ctx.lockGroupTreeSharedBounded(base); err != nil {
 				return err
 			}

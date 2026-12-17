@@ -936,16 +936,17 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 // with any proposed grants (always pending), in one transaction: a refusal at
 // any step leaves nothing behind.
 //
-// The after-hooks the steps raise (after_note_create, the dedicated groups'
-// after_group_create) are held until the transaction commits, as in a plugin
-// transaction (deferredPluginHooks), and dropped if it rolls back. A new note
-// with an owner is placed without the group tree lock, which is taken last,
-// after the dedicated groups' before_group_create hooks have run, and the
-// owner is checked again under it (createOrUpdateNote). No hook runs while the
-// lock is held, so one that moves, merges or deletes a group through mah.db
-// does not wait on this transaction's own lock. The rows written before the
-// lock are rows this transaction inserted, which no other transaction can see
-// or wait on, so taking it after them inverts no lock order.
+// The steps fire plugin hooks (before_note_create, the dedicated groups'
+// before_group_create) while the transaction is open, so the transaction is
+// set up the way a plugin's mah.db.transaction is (runBoundTransaction): a
+// hook's own mah.db writes join it rather than opening a second connection,
+// which would wait on this transaction's locks (on SQLite its writer lock, on
+// PostgreSQL the group tree lock the note's placement takes) until it gave up;
+// on PostgreSQL the user-management and group tree locks are taken up front,
+// exclusively, so a hook's group move, merge or delete finds them already
+// held, and so does the note's placement; and after-hooks wait for the commit
+// (deferredPluginHooks) and are dropped on a rollback, so no plugin hears of a
+// note or group that was never committed.
 func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNoteAppResult, *NoteAppOwnerError) {
 	if !ctx.AuthEnabled() || ctx.principal != nil {
 		if p := ctx.principal; p != nil && !p.CanWrite() {
@@ -968,10 +969,18 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	var refusal *NoteAppOwnerError
 	var afterHooks *deferredPluginHooks
 	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		if err := tx.lockAheadOfNestedGroupMutations(tx.db); err != nil {
+			if errors.Is(err, ErrPluginTransactionBusy) {
+				refusal = ownerErr(http.StatusServiceUnavailable, errNoteAppCreateBusy.Error(), "")
+				return errNoteAppRefusal
+			}
+			return err
+		}
 		if tx.deferredHooks == nil {
 			afterHooks = &deferredPluginHooks{}
 			tx.deferredHooks = afterHooks
 		}
+		tx.pluginInvocation = tx.hookInvocation().BoundToTransaction(&pluginDBAdapter{ctx: tx})
 		noteID := in.NoteID
 		var note models.Note
 		var grants []AppGrant
@@ -989,8 +998,9 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 		}
 		if noteID == 0 {
 			// Everything that can be refused is refused before the note exists:
-			// creating it runs before_note_create, whose side effects a later
-			// rollback cannot take back (after_note_create waits for the
+			// creating it runs before_note_create, whose effects outside the
+			// database a later rollback cannot take back (its mah.db writes
+			// join this transaction, and after_note_create waits for the
 			// commit). A new note has no other blocks, so validating its grants
 			// against note 0 loses nothing.
 			if err := tx.lintAppBlock(contentJSON, 0); err != nil {
@@ -1004,7 +1014,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			if name == "" {
 				name = parsed.Title
 			}
-			n, err := tx.createOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}}, true)
+			n, err := tx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}})
 			if err != nil {
 				refusal = ownerCreateError(err)
 				return errNoteAppRefusal
@@ -1044,25 +1054,6 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 		if len(grants) > 0 {
 			if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
 				return err
-			}
-		}
-		// The new note's placement, judged under the tree lock against the tree
-		// a move, merge or delete committed meanwhile leaves (see above). The
-		// dedicated groups share the note's owner, so this judges them too.
-		if in.NoteID == 0 && note.OwnerId != nil {
-			if err := tx.lockGroupTreeSharedBounded(tx.db); err != nil {
-				refusal = ownerCreateError(err)
-				return errNoteAppRefusal
-			}
-			scoped, err := tx.rescopeTx(tx.db)
-			if err != nil {
-				refusal = ownerCreateError(err)
-				return errNoteAppRefusal
-			}
-			var owner models.Group
-			if err := scoped.Select("id").First(&owner, *note.OwnerId).Error; err != nil {
-				refusal = ownerCreateError(errors.New("owner group not found"))
-				return errNoteAppRefusal
 			}
 		}
 		stored, err := ListNoteAppGrants(tx.unscopedDB(), block.ID)
@@ -1107,6 +1098,10 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 // errNoteAppRefusal rolls a transaction back when the refusal is already held in
 // a closure variable.
 var errNoteAppRefusal = errors.New("note app refusal")
+
+// errNoteAppCreateBusy is the 503 a note app creation answers when the locks it
+// takes up front stayed held past pluginTransactionLockWait.
+var errNoteAppCreateBusy = errors.New("a group move, merge or delete or an account change is in progress; try again")
 
 func grantsOf(stored []StoredAppGrant) []AppGrant {
 	out := make([]AppGrant, 0, len(stored))

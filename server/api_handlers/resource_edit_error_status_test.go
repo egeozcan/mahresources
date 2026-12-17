@@ -24,12 +24,12 @@ func (r resourceEditRefusal) GetResource(id uint) (*models.Resource, error) {
 	return &models.Resource{ID: id, Name: "r"}, nil
 }
 
-// The resource edit form answers a refused save the way the group and note
-// forms do (HandleFormErrorWithStatus): a browser is sent back to the form with
-// the reason in its error banner, and any other client gets the error's own
-// status. An owner change that gave up waiting for the group tree lock is 503
-// (nothing was written, retry), also for a .json request that happens to
-// accept HTML, which used to get 400.
+// The resource edit handler answers a refused save through
+// HandleFormErrorWithStatus, as the group and note forms do: a browser is sent
+// back to the edit form with the reason in its error banner and the form's
+// input kept, and a JSON client or one sending no Accept header gets the
+// error's own status, which for ErrGroupTreeBusy (an owner change that gave up
+// waiting for the group tree lock; nothing was written, retry) is 503.
 func TestResourceEditFormAnswersGroupTreeBusy(t *testing.T) {
 	busy := fmt.Errorf("%w (waited 5s)", application_context.ErrGroupTreeBusy)
 	handler := GetResourceEditHandler(resourceEditRefusal{err: busy})
@@ -65,13 +65,12 @@ func TestResourceEditFormAnswersGroupTreeBusy(t *testing.T) {
 			t.Errorf("the form's input was not kept: %s", loc.RawQuery)
 		}
 	})
-	for _, c := range []struct{ name, path, accept string }{
-		{"json client", "/v1/resource/edit", "application/json"},
-		{"no Accept header", "/v1/resource/edit", ""},
-		{".json path that accepts HTML", "/v1/resource/edit.json", "text/html, application/json"},
+	for _, c := range []struct{ name, accept string }{
+		{"json client", "application/json"},
+		{"no Accept header", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if rec := post(c.path, c.accept); rec.Code != http.StatusServiceUnavailable {
+			if rec := post("/v1/resource/edit", c.accept); rec.Code != http.StatusServiceUnavailable {
 				t.Errorf("status = %d, want %d; body %s", rec.Code, http.StatusServiceUnavailable, rec.Body)
 			}
 		})

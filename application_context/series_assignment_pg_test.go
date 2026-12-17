@@ -39,6 +39,14 @@ func newSeriesPostgresContext(t *testing.T) *MahresourcesContext {
 		t.Fatalf("open read-only handle: %v", err)
 	}
 	t.Cleanup(func() { _ = readOnly.Close() })
+	// A full EditResource writes resource_category_id and refuses a category
+	// that does not exist, so seed the default one as startup does.
+	if err := db.Exec("INSERT INTO resource_categories (id, name, created_at, updated_at) VALUES (1, 'Default', NOW(), NOW())").Error; err != nil {
+		t.Fatalf("seed the default resource category: %v", err)
+	}
+	if err := db.Exec("SELECT setval(pg_get_serial_sequence('resource_categories', 'id'), (SELECT MAX(id) FROM resource_categories))").Error; err != nil {
+		t.Fatalf("advance resource_categories sequence: %v", err)
+	}
 	return NewMahresourcesContext(afero.NewMemMapFs(), db, readOnly, &MahresourcesConfig{DbType: constants.DbTypePosgres})
 }
 
