@@ -276,3 +276,17 @@ func joinErrors(errs []error) error {
 
 	return errors.New(strings.Join(messages, "; "))
 }
+
+// ownerFormErrorStatus is the status the group and note create/edit handlers
+// answer a write error with: 403 for an owner clear a group-limited account
+// may not make, 503 for an owner change that gave up waiting for the group
+// tree lock (nothing was written, so the client may retry), 400 otherwise.
+func ownerFormErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, application_context.ErrScopedOwnerClear):
+		return http.StatusForbidden
+	case errors.Is(err, application_context.ErrGroupTreeBusy):
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusBadRequest
+}

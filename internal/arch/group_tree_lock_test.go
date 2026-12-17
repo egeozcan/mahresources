@@ -181,3 +181,180 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 		}
 	}
 }
+
+// TestNoteAndResourceOwnerWritersTakeTheTreeLock pins the follow-up to #113
+// (R3-1 in #222): a write that places a note or a resource in a group (an
+// owner set or clear) is judged against where that group sits, so on Postgres
+// it takes the group tree lock in shared mode (lockGroupTreeShared), and a
+// group move, merge or delete in flight commits before the write reads the
+// tree. Like UpdateGroup it takes the lock only when the owner changes, reads
+// the stored owner again under it, and a save that keeps the owner writes no
+// owner column. SQLite serialises writers and cannot show the race, so only
+// this check and the _Postgres tests in application_context
+// (owner_tree_lock_scope_pg_test.go) see it.
+//
+// Three checks, over *MahresourcesContext methods in application_context:
+//   - CreateOrUpdateNote and EditResource have an `if ownerChanged { ... }`
+//     branch that starts with the shared tree lock followed by a
+//     storedOwner() re-read, and leave "OwnerId" out of the save when the
+//     owner is unchanged;
+//   - massEdit takes the shared lock (its note and resource owner op);
+//   - every other method whose comment-stripped body writes notes.owner_id or
+//     resources.owner_id takes the exclusive tree lock itself (which also
+//     excludes placements) or is exempted with a reason.
+//
+// Not covered: resource creates (upload, local and remote add, version fork,
+// crop and the other derived resources) place a new resource by the request's
+// allow-list snapshot, as CreateGroup places a new group, which
+// docs/architecture/authentication-and-roles.md accepts; group import's note
+// and resource GUID merge is refused to group-limited principals at the route.
+func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
+	gated := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true}
+	pinned := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true, "massEdit": true}
+	exempt := map[string]string{
+		"deleteGroupInTransaction": "group delete helper that re-owns the deleted group's notes and resources; its callers (DeleteGroup, BulkDeleteGroups, MergeGroups) take the exclusive tree lock first",
+	}
+	signatures := [][]string{
+		{"UPDATE notes SET owner_id"},
+		{"UPDATE resources SET owner_id"},
+		{"models.Note{}", `Update("owner_id"`},
+		{"models.Resource{}", `Update("owner_id"`},
+	}
+
+	dir := filepath.Join(moduleRoot(t), "application_context")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read application_context: %v", err)
+	}
+	fset := token.NewFileSet()
+	found := map[string]bool{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		file, parseErr := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", path, parseErr)
+		}
+		stripped := stripGoComments(readFileForGate(t, path))
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || !isContextMethod(fn) {
+				continue
+			}
+			fname := fn.Name.Name
+			body := roleGuardSlice(t, fset, stripped, fn)
+			if pinned[fname] {
+				found[fname] = true
+				if !strings.Contains(body, "lockGroupTreeShared(") && !strings.Contains(body, "lockGroupTreeSharedBounded(") {
+					t.Errorf("%s (%s) changes a note or resource owner but does not call lockGroupTreeShared.\n"+
+						"Take the shared tree lock before any row is locked (see group_tree_lock.go).", fname, name)
+				}
+				if gated[fname] {
+					checkOwnerChangeTakesSharedTreeLock(t, fn, name)
+				}
+				continue
+			}
+			if _, ok := exempt[fname]; ok {
+				continue
+			}
+			if strings.Contains(body, "lockGroupTreeMutation(") {
+				continue // the exclusive lock excludes every placement too
+			}
+			for _, sig := range signatures {
+				if containsAll(body, sig) {
+					t.Errorf("%s (%s) contains %q, which changes a note or resource owner, but takes no tree lock and "+
+						"is neither pinned nor exempted.\nTake lockGroupTreeShared and pin it here, or exempt it with a reason.",
+						fname, name, sig)
+					break
+				}
+			}
+		}
+	}
+
+	var missing []string
+	for fname := range pinned {
+		if !found[fname] {
+			missing = append(missing, fname)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Errorf("pinned note and resource owner writers not found in application_context (renamed? update this list): %v", missing)
+	}
+}
+
+// checkOwnerChangeTakesSharedTreeLock requires, somewhere in fn, an
+// `if ownerChanged { ... }` whose first two statements take the shared tree
+// lock and re-read the stored owner, and a branch on ownerChanged that leaves
+// the "OwnerId" column out of the save when the owner is unchanged.
+func checkOwnerChangeTakesSharedTreeLock(t *testing.T, fn *ast.FuncDecl, file string) {
+	t.Helper()
+	isIdent := func(e ast.Expr, name string) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == name
+	}
+	hasOwnerIDLit := func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		hit := false
+		ast.Inspect(n, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `"OwnerId"` {
+				hit = true
+			}
+			return !hit
+		})
+		return hit
+	}
+	locks, omits := false, false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		ifStmt, ok := n.(*ast.IfStmt)
+		if !ok {
+			return true
+		}
+		if isIdent(ifStmt.Cond, "ownerChanged") {
+			list := ifStmt.Body.List
+			if len(list) >= 2 && isSharedTreeLockStmt(list[0]) && callsFunc(list[1], "storedOwner") {
+				locks = true
+			}
+			if hasOwnerIDLit(ifStmt.Else) {
+				omits = true
+			}
+		}
+		if not, ok := ifStmt.Cond.(*ast.UnaryExpr); ok && not.Op == token.NOT && isIdent(not.X, "ownerChanged") && hasOwnerIDLit(ifStmt.Body) {
+			omits = true
+		}
+		return true
+	})
+	if !locks {
+		t.Errorf("%s (%s) must have an `if ownerChanged { ... }` branch that starts with the shared tree lock "+
+			"(`if err := ctx.lockGroupTreeSharedBounded(...); err != nil { ... }`) followed by a `storedOwner()` re-read.\n"+
+			"An owner change (a clear included) must judge the tree under the lock.", fn.Name.Name, file)
+	}
+	if !omits {
+		t.Errorf("%s (%s) must leave \"OwnerId\" out of its save when the owner is unchanged (a branch on ownerChanged).\n"+
+			"A save that took no tree lock must not write the owner it read back over a concurrent re-own.", fn.Name.Name, file)
+	}
+}
+
+// isSharedTreeLockStmt reports whether stmt is
+// `if err := <x>.lockGroupTreeShared(...); ...` or its bounded form.
+func isSharedTreeLockStmt(stmt ast.Stmt) bool {
+	ifStmt, ok := stmt.(*ast.IfStmt)
+	if !ok {
+		return false
+	}
+	assign, ok := ifStmt.Init.(*ast.AssignStmt)
+	if !ok || len(assign.Rhs) != 1 {
+		return false
+	}
+	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && (sel.Sel.Name == "lockGroupTreeShared" || sel.Sel.Name == "lockGroupTreeSharedBounded")
+}

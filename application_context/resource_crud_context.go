@@ -347,8 +347,37 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// rather than the request's allow-list snapshot, which can predate an
 		// admin moving the resource's group out of the subtree. The account is
 		// re-read for every principal (see rescopeTx).
+		//
+		// An owner change (a clear included) first takes the group tree lock in
+		// shared mode, as CreateOrUpdateNote does, so a group move, merge or
+		// delete in flight commits before the tree is read; the stored owner is
+		// read without a row lock and again under the lock. A save that keeps
+		// the owner takes no lock and writes no owner column (see the Save
+		// below). The wait is bounded (ErrGroupTreeBusy).
+		ownerChanged := false
 		if fieldProvided("owner_id") {
-			rescoped, err := altCtx.rescopeTx(altCtx.db)
+			base := altCtx.db
+			requested := uintPtrOrNil(resourceQuery.OwnerId)
+			storedOwner := func() (*uint, error) {
+				var current struct{ OwnerId *uint }
+				err := base.Raw("SELECT owner_id FROM resources WHERE id = ?", resourceQuery.ID).Scan(&current).Error
+				return current.OwnerId, err
+			}
+			stored, err := storedOwner()
+			if err != nil {
+				return err
+			}
+			ownerChanged = !sameOptionalUint(stored, requested)
+			if ownerChanged {
+				if err := altCtx.lockGroupTreeSharedBounded(base); err != nil {
+					return err
+				}
+				if stored, err = storedOwner(); err != nil {
+					return err
+				}
+				ownerChanged = !sameOptionalUint(stored, requested)
+			}
+			rescoped, err := altCtx.rescopeTx(base)
 			if err != nil {
 				return err
 			}
@@ -540,8 +569,9 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// principal may not clear the owner. No-op for admins / unscoped users /
 		// the auth-off system. Use the transaction's db (tx), never the outer
 		// ctx.db — a non-transaction query here would need a second connection and
-		// deadlock under a single-connection pool.
-		if fieldProvided("owner_id") {
+		// deadlock under a single-connection pool. An unchanged owner is neither
+		// validated nor written.
+		if ownerChanged {
 			if resourceQuery.OwnerId != 0 {
 				var ownerCheck models.Group
 				if err := tx.Select("id").First(&ownerCheck, resourceQuery.OwnerId).Error; err != nil {
@@ -595,8 +625,15 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// which rejects the edit for a group-limited principal even when the new
 		// owner is inside its subtree. Groups, Notes and Tags were written above
 		// through appendLinks and are omitted whole: Save would otherwise upsert
-		// their rows (#124) and re-insert their join rows.
-		if err := tx.Omit("Owner", "Series", "Groups", "Notes", "Tags").Save(&resource).Error; err != nil {
+		// their rows (#124) and re-insert their join rows. When the owner does
+		// not change, the owner_id column is omitted too: this save took no tree
+		// lock, and writing back the owner it read would undo a group delete's
+		// re-own that committed while it waited on the row.
+		omit := []string{"Owner", "Series", "Groups", "Notes", "Tags"}
+		if !ownerChanged {
+			omit = append(omit, "OwnerId")
+		}
+		if err := tx.Omit(omit...).Save(&resource).Error; err != nil {
 			return err
 		}
 

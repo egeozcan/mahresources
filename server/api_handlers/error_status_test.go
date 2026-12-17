@@ -104,3 +104,23 @@ func TestStatusCodeForError_MissingFfmpegIs503(t *testing.T) {
 		})
 	}
 }
+
+// The group and note create/edit forms answer every refusal 400 except the
+// two that say something else: an owner clear a group-limited account may not
+// make (403), and an owner change that gave up waiting for the group tree lock
+// a long delete or merge holds (503, nothing written, retry later).
+func TestOwnerFormErrorStatus(t *testing.T) {
+	cases := []struct {
+		err  error
+		want int
+	}{
+		{application_context.ErrScopedOwnerClear, http.StatusForbidden},
+		{fmt.Errorf("%w (waited 5s)", application_context.ErrGroupTreeBusy), http.StatusServiceUnavailable},
+		{errors.New("owner group not found"), http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		if got := ownerFormErrorStatus(c.err); got != c.want {
+			t.Errorf("ownerFormErrorStatus(%q) = %d, want %d", c.err, got, c.want)
+		}
+	}
+}
