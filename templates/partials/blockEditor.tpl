@@ -434,7 +434,8 @@
                             <template x-if="editMode">
                                 {# The rows keep the view's checkbox, text size and spacing; each label is a borderless textarea (.block-field). The remove and Add item buttons are positioned over reserved space and show only on the active block, so the list is as tall as when it is read. #}
                                 <div class="relative">
-                                    <ul x-show="items.length > 0" class="space-y-1">
+                                    {# Hidden by class, not x-show: x-show shows an element a frame late, and the keys typed into the first item in that frame would be lost. #}
+                                    <ul class="space-y-1" :class="{ 'hidden': items.length === 0 }">
                                         <template x-for="(item, idx) in items" :key="item.id">
                                             <li class="relative pr-7">
                                                 <div class="flex items-center gap-2">

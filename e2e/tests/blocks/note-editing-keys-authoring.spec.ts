@@ -562,6 +562,25 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await page.waitForTimeout(300);
     expect(await order()).toEqual(['Top', 'one\ntwo\nthree', 'End', 'Last']);
   });
+
+  test('the first character in an empty list moves focus to the new item before the next frame, so no key is lost', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient, [['todos', { items: [] }]]);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    const row = card(page, 1).locator('textarea[data-todo-row]');
+    await row.focus();
+    // Type "m" and look at the focus once Alpine's flush has run, before any
+    // task or animation frame: a key typed next goes wherever focus is then.
+    const focused = await row.evaluate(async (el: HTMLTextAreaElement) => {
+      el.value = 'm';
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'm', inputType: 'insertText' }));
+      // Microtasks only: Alpine's flush and the editor's first focus retry run there.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      const active = document.activeElement as HTMLTextAreaElement | null;
+      return { item: !!active?.matches('textarea[data-block-input]:not([data-todo-row])'), value: active?.value };
+    });
+    expect(focused).toEqual({ item: true, value: 'm' });
+  });
 });
 
 test.describe('The one-line hint on a touch screen', () => {
