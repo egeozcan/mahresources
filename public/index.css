@@ -7465,6 +7465,48 @@ progress.export-progress-bar::-moz-progress-bar {
     color: #57534e;
 }
 
+/* A table, calendar or plugin block with typed fields no save has sent: a hollow
+   amber dot, shown at once. It is a border, so forced colors keeps it. */
+.block-save-hollow {
+    width: 0.5rem;
+    height: 0.5rem;
+    box-sizing: border-box;
+    border-radius: 9999px;
+    border: 2px solid #b45309;
+}
+
+/* Text kept in this browser from the last visit, offered under its block. */
+.block-draft {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #d6d3d1;
+    border-left: 2px solid #b45309;
+    background: #fffbeb;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #44403c;
+}
+
+.block-draft-title {
+    font-weight: 600;
+}
+
+.block-draft-text {
+    margin-top: 0.25rem;
+    max-height: 6rem;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #57534e;
+}
+
+.block-draft-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
 @media (forced-colors: active) {
     .block-card[data-save-status="error"] {
         outline: 2px solid LinkText;

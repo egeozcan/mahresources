@@ -1,5 +1,5 @@
 {# with noteId= blocks= note= [leadDescription=true | leadDescriptionWide=true]. leadDescription renders the note's own Description as the sheet's first section (so a note with no text block shows one surface, not two); leadDescriptionWide does the same with the wide display page's larger prose. A note type's CustomDetailDescription template is never moved: the page renders it above the sheet, as before. #}
-<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }">
+<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }" data-user-id="{% if currentUser %}{{ currentUser.ID }}{% else %}0{% endif %}">
     {# Text blocks rendered on the server for display; blockEditor.js reads them on init and refetches them after edits. #}
     <div hidden data-rendered-text-blocks>{% include "/partials/renderedTextBlocks.tpl" with note=note blocks=blocks %}</div>
     {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
@@ -138,9 +138,14 @@
     {# The page banner: structural failures only (add, move, delete, load). A failed content or state save shows on its block, so this leaves the DOM when empty and never doubles a block's own alert. #}
     <template x-if="error">
         <div role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-3">
                 <span x-text="error"></span>
-                <button @click="error = null" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+                <span class="flex items-center gap-2 shrink-0">
+                    {# Re-runs the failed add, move, delete or load against the order the editor has just reloaded. #}
+                    <button type="button" x-show="errorRetryable" @click="retryStructural()" data-testid="note-banner-retry"
+                            class="px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Try again</button>
+                    <button @click="dismissError()" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+                </span>
             </div>
         </div>
     </template>
@@ -160,7 +165,7 @@
         {% endif %}
         {# In edit mode the blocks are a list: its only children are the cards (listitems); the picker, the empty state and the end button stay outside it. #}
         <div :role="editMode ? 'list' : null" :aria-label="editMode ? 'Blocks' : null">
-        <template x-for="(block, index) in blocks" :key="block.id">
+        <template x-for="(block, index) in blocks" :key="block.id + '.' + (resetNonce[block.id] || 0)">
             {# No overflow clipping on the card: a block body scrolls on its own (per type, in index.css), and a spreadsheet's menus open past its edges. #}
             <div class="block-card"
                  :data-block-id="block.id"
@@ -178,6 +183,7 @@
                     {# The block's save status, under the handle: an amber dot once a save has taken 400ms, a check for 2s after it landed. aria-hidden: the bar and the block's alert carry the status for a screen reader. A failed block's red rule is the block-save-rule below. #}
                     <span class="block-save-mark" aria-hidden="true" data-block-save-mark>
                         <span x-show="saveDot[block.id] && saveStatus[block.id] !== 'error'" x-cloak class="block-save-dot" data-save-mark="saving" title="Saving"></span>
+                        <span x-show="saveStatus[block.id] === 'unsubmitted'" x-cloak class="block-save-hollow" data-save-mark="unsubmitted" title="Not submitted"></span>
                         <svg x-show="saveCheck[block.id] && saveStatus[block.id] === 'saved'" x-cloak class="block-save-check" data-save-mark="saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><title>Saved</title><path d="M5 12l5 5L19 7"/></svg>
                     </span>
                     {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
@@ -344,7 +350,7 @@
                                      :inert="!textShown[block.id]"
                                      :aria-hidden="textShown[block.id] ? null : 'true'"
                                      x-init="registerTextEditorEl($el, block.id)"
-                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
+                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api))"
                                      @click="textWrapperClick($event, block.id)"
                                      @focusout="if (!$el.contains($event.relatedTarget) && !$event.relatedTarget?.closest?.('[data-note-context-toolbar]')) { saveBlock(); releaseTextHeight(block.id) }">
                                     {# The markup of partials/form/markdownEditorCore.tpl, minus the preview pane: leaving edit mode is the preview. CodeMirror's own listbox ids are unique per editor. #}
@@ -421,7 +427,7 @@
 
                     {# Todos block #}
                     <template x-if="block.type === 'todos'">
-                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) })">
+                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) }, (id, api) => registerBlockApi(id, api))">
                             {# WS6 finding 126: with no items this rendered an empty <ul>, so the #}
                             {# whole card collapsed to its padding — a zero-height blank box, while #}
                             {# gallery, references and table each say what is missing. Two sibling  #}
@@ -502,6 +508,7 @@
                                                     data-todo-row
                                                     x-init="fit($el)"
                                                     @input="startList($event)"
+                                                    @compositionend="startList($event)"
                                                     @keydown="onKeydown($event, -1)"
                                                     @paste="onPaste($event, -1)"
                                                     aria-label="To-do item 1"
@@ -1362,10 +1369,43 @@
                                 :aria-label="'Retry, block ' + (index + 1)"
                                 @click="retrySave(block.id)"
                                 class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
+                        {# The typed text can always be taken out: it is only in the editor, and in the local draft. #}
+                        <button type="button" data-block-save-copy
+                                x-show="hasUnsavedText(block.id)"
+                                :aria-label="'Copy text, block ' + (index + 1)"
+                                @click="copyUnsaved(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                        {# The way out of a save the server will never accept. In view mode (a state save: a tick, a sort) there is no typed text to give up, so only Retry shows. #}
+                        <button type="button" data-block-save-discard
+                                x-show="editMode"
+                                :aria-label="'Discard changes, block ' + (index + 1)"
+                                @click="discardBlock(block.id, $el)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Discard changes</button>
                     </div>
                 </template>
                 <template x-if="saveRetrying[block.id] && saveStatus[block.id] !== 'error'">
                     <p class="block-save-retrying font-sans" data-block-save-retrying>Retrying&hellip;</p>
+                </template>
+                {# Text typed on the last visit that never reached the server (a crash, a killed tab, a confirmed leave), kept in this browser. Restore puts it back and saves it; a draft whose block has changed since offers Copy text and Dismiss only, so it never overwrites a newer save. #}
+                <template x-if="drafts[block.id]">
+                    <div class="block-draft font-sans" role="group" aria-label="Unsaved text from your last visit" data-block-draft>
+                        <p class="block-draft-title" x-text="drafts[block.id].stale ? 'Unsaved text from your last visit. This block has changed since, so it can only be copied.' : 'Unsaved text from your last visit'"></p>
+                        <p class="block-draft-text" data-block-draft-text x-text="drafts[block.id].text"></p>
+                        <div class="block-draft-actions">
+                            <button type="button" data-block-draft-restore x-show="!drafts[block.id].stale"
+                                    :aria-label="'Restore, block ' + (index + 1)"
+                                    @click="restoreDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Restore</button>
+                            <button type="button" data-block-draft-copy
+                                    :aria-label="'Copy text, block ' + (index + 1)"
+                                    @click="copyDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                            <button type="button" data-block-draft-dismiss
+                                    :aria-label="'Dismiss, block ' + (index + 1)"
+                                    @click="dismissDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Dismiss</button>
+                        </div>
+                    </div>
                 </template>
             </div>
         </template>

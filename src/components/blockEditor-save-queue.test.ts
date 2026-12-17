@@ -342,7 +342,7 @@ describe('blockEditor save queue', () => {
     await leave;
     expect(ed.editMode).toBe(true);
     expect(ed.saveError[7]).toBe('still down');
-    expect(ed.barNotice).toBe('Not saved: block 1. Retry the save on the block.');
+    expect(ed.barNotice).toBe('Not saved: block 1. Retry or discard changes on the block.');
   });
 
   it('announces a save only when no newer edit for the block is unsaved', async () => {

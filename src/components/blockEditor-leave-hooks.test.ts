@@ -63,7 +63,7 @@ describe('blockEditor leave-edit hooks', () => {
     // The failed block shows its own alert, so the page banner stays out of it.
     expect(ed.saveStatus[1]).toBe('error');
     expect(ed.saveError[1]).toBe('not saved');
-    expect(ed.barNotice).toBe('Not saved: block 1. Retry the save on the block.');
+    expect(ed.barNotice).toBe('Not saved: block 1. Retry or discard changes on the block.');
     expect(ed.error).toBeNull();
     expect(ed._leavingEditMode).toBe(false);
   });

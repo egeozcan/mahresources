@@ -4,10 +4,18 @@ import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
 import { platformMod, platformModName, menuShortcut, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
 import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
+import { copyText } from './copyText.js';
+import { askToConfirm } from './confirmDialog.js';
+import {
+  DRAFT_TYPES, getStorage, draftKey, writeDraft, removeDraft, sweepDrafts, readNoteDrafts, sameContent, draftText,
+} from './blockDrafts.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
 const SAVE_DEBOUNCE_MS = 500;
+// A local draft is written once this long after the first unwritten edit (not on
+// every key); hiding the page and pagehide write it at once.
+const DRAFT_WRITE_MS = 500;
 
 // A save that fails with a network error, a 408, 429 or 5xx is retried after
 // these waits before the block turns to `error`; meanwhile it stays `saving`.
@@ -31,6 +39,16 @@ const SLOW_SAVE_MS = 2000;
 // keepalive request. Pending edits adding up to more than this cannot all be
 // trusted to the unload flush, and are covered by the beforeunload prompt.
 const KEEPALIVE_BUDGET_BYTES = 60 * 1024;
+
+// A table, calendar or plugin card's own form fields (docs/plans/2026-12-17-note-editing-ux.md,
+// section 4, "Scope of the guarantee"): a field that holds data the block would save and that
+// no save has sent yet marks the block `unsubmitted`. In a plugin block's markup every input,
+// textarea, select or contenteditable counts (plugin markup is not ours to classify); in a
+// table or calendar only one inside a <form> or with a name does. An element marked
+// data-no-unsaved (a filter, a view switch) is never counted.
+const PLUGIN_FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const NATIVE_FIELD = 'input, textarea, select';
+const isFormBlock = (type) => type === 'table' || type === 'calendar' || (typeof type === 'string' && type.startsWith('plugin:'));
 
 // What a new note app block holds: a page that passes the lint (no controls, so
 // nothing to label) and says what to do next.
@@ -88,6 +106,15 @@ export function blockEditor(noteId, initialBlocks = []) {
   const slowTimers = new Map();
   let barTimer = null;
   let settleTimer = null;
+  let draftTimer = null;
+  // What a failed structural operation (add, move, delete, load) does when the banner's
+  // Try again is pressed. A function, so it stays out of the reactive state.
+  let structuralRetry = null;
+  // The elements, by block id, whose typed value no save has sent (a table, calendar or
+  // plugin block's own form fields), and the retry and discard an app block offers.
+  const unsubmittedFields = new Map();
+  const appHandlers = new Map();
+  let pruneTimer = null;
   return {
     noteId,
     blocks: initialBlocks,
@@ -220,6 +247,22 @@ export function blockEditor(noteId, initialBlocks = []) {
     _statePatchChains: {},
     _stateRunning: {},
     _leavingEditMode: false,
+    // Typed text kept in localStorage while it is unsaved (blockDrafts.js). drafts holds
+    // what the last visit left, by block id: { stale, content, text, savedAt }, offered on
+    // the block. _draftBase is the stored content a block's unsaved run started from.
+    drafts: {},
+    _userId: 0,
+    _draftBase: {},
+    _draftDirty: {},
+    // Blocks whose own form fields hold a value no save has sent (set by the card's
+    // capture listener), and the blocks Done has already warned about.
+    unsubmitted: {},
+    _doneWarned: {},
+    // A widget's component copies its content when it mounts, so Discard remounts it:
+    // bumping a block's nonce changes its x-for key.
+    resetNonce: {},
+    // The banner's message when its Try again does something (structuralRetry).
+    _retryError: '',
     // Text blocks as the server renders them for display (markdown, mentions,
     // shortcodes against the note), by block id. Read from the page on init,
     // refetched from GET /v1/note/renderedTextBlocks after the list reloads and
@@ -258,12 +301,16 @@ export function blockEditor(noteId, initialBlocks = []) {
       //
       // Same trap as descriptionEditor.js and adminExport.js in docs/lessons.md.
       this._root = this.$el;
+      this._userId = Number(this._root.dataset?.userId) || 0;
       this._setupModeBar();
       this._setupActiveBlock();
       this._setupFieldSizing();
       this._setupBlockKeys();
       this._setupToolbarDock();
       this._setupTextObserver();
+      this._setupUnsubmitted();
+      // The app block reports its own saves, which go through its own requests.
+      this._root.addEventListener('block-save-status', (event) => this._onAppSaveStatus(event.detail));
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
       this.renderedSource = this._readRenderedSources(onPage);
@@ -324,11 +371,14 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
 
       this._setupPicker();
+      this._loadDrafts();
 
       // Flush pending debounced edits before the page is hidden/unloaded so a
       // fast navigation does not drop the last few seconds of typing. pagehide +
       // visibilitychange(hidden) cover tab close, back/forward, and bfcache.
-      this._flushPendingUpdates = () => this.flushPendingUpdates();
+      // The local draft is written before the keepalive flush, so a tab killed right
+      // after still leaves it.
+      this._flushPendingUpdates = () => { this._flushDrafts(); this.flushPendingUpdates(); };
       window.addEventListener('pagehide', this._flushPendingUpdates);
       // A failed save is retried once when the network comes back and once when
       // the page becomes visible again; either also changes what the unload
@@ -358,6 +408,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (this._onVisible) document.removeEventListener('visibilitychange', this._onVisible);
       if (this._guardOn) window.removeEventListener('beforeunload', this._onBeforeUnload);
       clearTimeout(this._announceTimer);
+      clearTimeout(draftTimer);
+      clearTimeout(pruneTimer);
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
       this._fieldObserver?.disconnect();
@@ -418,7 +470,16 @@ export function blockEditor(noteId, initialBlocks = []) {
       const refit = () => this._root?.querySelectorAll('.block-field').forEach(fitField);
       const sheet = this._root.querySelector('[data-testid="note-sheet"]');
       if (sheet && typeof ResizeObserver === 'function') {
-        this._fieldObserver = new ResizeObserver(refit);
+        // Only a change of width re-wraps a field. A refit changes the sheet's height,
+        // which the observer reports too, and refitting on that would walk every field
+        // on every typing-driven resize.
+        let lastWidth = null;
+        this._fieldObserver = new ResizeObserver((entries) => {
+          const width = entries[entries.length - 1]?.contentRect?.width ?? sheet.clientWidth;
+          if (width === lastWidth) return;
+          lastWidth = width;
+          refit();
+        });
         this._fieldObserver.observe(sheet);
       }
       document.fonts?.ready?.then(refit);
@@ -771,6 +832,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // queue rather than as independent keepalive PUTs that could land after a
     // newer save.
     onPageHidden() {
+      this._flushDrafts();
       this._flushSaveTimers();
     },
 
@@ -801,6 +863,7 @@ export function blockEditor(noteId, initialBlocks = []) {
             if (!save || save.editSeq === editSeq) {
               delete this._pendingUpdates[id];
               delete this._prevContent[id];
+              this._dropDraft(blockId);
             }
             this._failedSaves.delete(blockId);
             delete this.saveError[blockId];
@@ -1365,6 +1428,9 @@ export function blockEditor(noteId, initialBlocks = []) {
       } catch (err) {
         if (generation !== this._listGeneration) return this._latestLoad;
         this.error = err.message;
+        // The banner's Try again loads the blocks again.
+        structuralRetry = () => this.loadBlocks();
+        this._retryError = this.error;
         console.error('Error loading blocks:', err);
       } finally {
         if (generation === this._listGeneration) {
@@ -1393,6 +1459,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         // The anchor is chosen before the mode flips, from where the blocks are now.
         const anchor = this._anchorBlockId();
         this.anchorBlockId = anchor;
+        this._doneWarned = {};
         this.editingBlocks.clear();
         this.currentBlockId = null;
         this._edited = false;
@@ -1425,6 +1492,9 @@ export function blockEditor(noteId, initialBlocks = []) {
         return;
       }
       if (this._leavingEditMode) return;
+      // A table, calendar or plugin block's typed fields that no save has sent: the
+      // first Done stays and says so, a second leaves without them.
+      if (this._warnUnsubmitted()) return;
       // Set before the first await: spreadsheet blocks are inert while it is
       this._leavingEditMode = true;
       try {
@@ -1449,6 +1519,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         for (const blockId of [...this._failedSaves]) {
           const content = this._pendingUpdates[blockId];
           if (content !== undefined) this.updateBlockContent(blockId, content);
+          else if (appHandlers.has(String(blockId))) this._track(Promise.resolve(appHandlers.get(String(blockId)).retry()));
         }
         for (const blockId of [...this._statePatchFailed]) {
           if (this._statePatchPending[blockId] !== undefined) this.updateBlockState(blockId, this._statePatchPending[blockId]);
@@ -1487,6 +1558,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.closePicker('none');
         this.editMode = false;
         this.shortcutsOpen = false;
+        for (const id of Object.keys(this.unsubmitted)) this._clearUnsubmitted(id);
+        this._doneWarned = {};
         // The renderings stay across modes now: what was touched while editing is
         // saved, so the next render may repaint it.
         for (const el of this._root?.querySelectorAll('[data-text-block-rendered]') ?? []) el._touched = false;
@@ -1516,7 +1589,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         if (!this.error) this.error = 'Some changes could not be saved. Try again.';
         return;
       }
-      const message = `Not saved: block ${failed[0].n}. Retry the save on the block.`;
+      const message = `Not saved: block ${failed[0].n}. Retry or discard changes on the block.`;
       this.barNotice = message;
       this.announce(message);
       this.$nextTick(() => this._blockCard(failed[0].id)?.querySelector('[data-block-save-retry]')?.focus());
@@ -2411,6 +2484,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._pendingUpdates[blockId] = content;
       const seq = ++save.editSeq;
       this._markEdit();
+      this._noteDraft(blockId);
       this._syncStatus(blockId);
       return seq;
     },
@@ -2874,10 +2948,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     async _addBlock(type, afterPosition, atStart = false) {
-      this.error = null;
+      this.dismissError();
       const before = new Set(this.blocks.map((b) => b.id));
+      let position;
       try {
-        let position;
         if (atStart) {
           position = this.positionBetween('', this.blocks[0]?.position ?? '');
           if (this.blocks.length && position >= this.blocks[0].position) {
@@ -2941,9 +3015,24 @@ export function blockEditor(noteId, initialBlocks = []) {
         if (at >= 0 && this.editMode) await this._focusNewBlock(id, type);
         return id;
       } catch (err) {
-        this.error = err.message;
-        console.error('Error adding block:', err);
-        throw err;
+        // The banner names the add and offers Try again. If a new block of this type sits
+        // where it was asked for, the add had landed and only its answer was lost.
+        let landedId = null;
+        const label = this.getBlockTypeLabel(type);
+        const landed = await this._structuralFailure(`Couldn't add a ${label}`, err,
+          () => this.addBlock(type, afterPosition, { atStart }),
+          () => {
+            const fresh = this.blocks.filter((b) => !before.has(b.id) && b.type === type && b.position === position);
+            if (fresh.length !== 1) return false;
+            landedId = fresh[0].id;
+            return true;
+          });
+        if (!landed) throw err;
+        this._structuralEpoch++;
+        const at = this.blocks.findIndex((b) => b.id === landedId);
+        this.announce(`${label} block added, block ${at + 1} of ${this.blocks.length}`);
+        if (this.editMode) await this._focusNewBlock(landedId, type);
+        return landedId;
       }
     },
 
@@ -3125,11 +3214,15 @@ export function blockEditor(noteId, initialBlocks = []) {
         if (!newerLocalEdit) {
           delete this._prevContent[blockId];
           delete this._pendingUpdates[blockId];
+          this._dropDraft(blockId);
         } else {
           // A newer edit is still unsaved; if its save fails, roll back to
           // what the server now holds, not to the content before this save.
           this._prevContent[blockId] = updated.content;
+          if (this._draftBase[blockId] !== undefined) this._draftBase[blockId] = JSON.parse(JSON.stringify(updated.content ?? {}));
         }
+        // Whatever typed field this save sent is sent now.
+        if (!newerLocalEdit && this.unsubmitted[blockId]) this._clearUnsubmitted(blockId);
         this._failedSaves.delete(blockId);
         delete this.saveError[blockId];
         this._bumpRevision(blockId);
@@ -3272,6 +3365,414 @@ export function blockEditor(noteId, initialBlocks = []) {
       for (const key of [...retryWaits.keys()]) this._wakeRetry(key, 'now');
     },
 
+    // ---- Local drafts (docs/plans/2026-12-17-note-editing-ux.md, section 4, "Leaving safely") ----
+
+    // A text, heading or to-do block's unsaved content is kept in localStorage with the
+    // stored content it was edited from. The write is debounced with the edit (once
+    // per DRAFT_WRITE_MS, never per key) and flushed when the page is hidden or goes away.
+    _noteDraft(blockId) {
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!block || !DRAFT_TYPES.has(block.type)) return;
+      if (this._draftBase[blockId] === undefined) {
+        const base = Object.prototype.hasOwnProperty.call(this._prevContent, blockId) ? this._prevContent[blockId] : block.content;
+        this._draftBase[blockId] = JSON.parse(JSON.stringify(base ?? {}));
+      }
+      this._draftDirty[blockId] = true;
+      if (draftTimer === null) {
+        draftTimer = this._later(() => { draftTimer = null; this._flushDrafts(); }, DRAFT_WRITE_MS);
+      }
+    },
+
+    _flushDrafts() {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+      const storage = getStorage();
+      for (const id of Object.keys(this._draftDirty)) {
+        delete this._draftDirty[id];
+        const key = draftKey(this._userId, this.noteId, id);
+        const content = this._pendingUpdates[id];
+        if (content === undefined) {
+          removeDraft(storage, key);
+          continue;
+        }
+        writeDraft(storage, key, { base: this._draftBase[id], content, savedAt: this._now() });
+      }
+    },
+
+    // A save landed, the user discarded or dismissed it, or the block went: no draft.
+    _dropDraft(blockId) {
+      delete this._draftDirty[blockId];
+      delete this._draftBase[blockId];
+      removeDraft(getStorage(), draftKey(this._userId, this.noteId, blockId));
+    },
+
+    // The page's load: other accounts' and expired drafts go, and what this account left
+    // for this note is offered on its block. A draft that equals the stored content (its
+    // keepalive save landed) is dropped without a word; one whose base is no longer the
+    // stored content is offered for Copy and Dismiss only, so it never overwrites a newer save.
+    _loadDrafts() {
+      const storage = getStorage();
+      if (!storage) return;
+      sweepDrafts(storage, this._userId, this._now());
+      const offers = {};
+      for (const { blockId, key, entry } of readNoteDrafts(storage, this._userId, this.noteId)) {
+        const block = this.blocks.find((b) => String(b.id) === String(blockId));
+        if (!block || !DRAFT_TYPES.has(block.type) || sameContent(entry.content, block.content)) {
+          removeDraft(storage, key);
+          continue;
+        }
+        offers[block.id] = {
+          stale: !sameContent(entry.base, block.content),
+          content: entry.content,
+          text: draftText(block.type, entry.content),
+          savedAt: entry.savedAt,
+        };
+      }
+      this.drafts = offers;
+    },
+
+    // Restore: the draft goes into the editor and is saved like any edit.
+    async restoreDraft(blockId) {
+      const offer = this.drafts[blockId];
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!offer || offer.stale || !block) return;
+      delete this.drafts[blockId];
+      removeDraft(getStorage(), draftKey(this._userId, this.noteId, block.id));
+      this._prevContent[block.id] = block.content;
+      this._draftBase[block.id] = JSON.parse(JSON.stringify(block.content ?? {}));
+      this._applyLocal(block.id, offer.content);
+      this._afterDraftAction(block.id);
+      const saved = await this.updateBlockContent(block.id, offer.content);
+      // A text block in view mode shows the server's rendering of its text.
+      if (saved && !this.editMode) this.refreshRenderedText();
+    },
+
+    dismissDraft(blockId) {
+      removeDraft(getStorage(), draftKey(this._userId, this.noteId, blockId));
+      delete this.drafts[blockId];
+      this._afterDraftAction(blockId);
+    },
+
+    async copyDraft(blockId) {
+      const offer = this.drafts[blockId];
+      if (!offer) return;
+      this.announce((await copyText(offer.text)) ? 'Copied' : 'Copy failed');
+    },
+
+    // The prompt's buttons leave the page: focus goes to the block's handle in edit
+    // mode, else to Edit Blocks, so it is never dropped to <body>.
+    _afterDraftAction(blockId) {
+      if (this.editMode) {
+        this.focusBlockControls(blockId);
+        return;
+      }
+      this.$nextTick(() => this._root?.querySelector('[data-testid="note-mode-toggle"]')?.focus({ preventScroll: true }));
+    },
+
+    // ---- Discard and Copy (a save the server will never accept) ----
+
+    hasUnsavedText(blockId) {
+      return this._pendingUpdates[blockId] !== undefined;
+    },
+
+    async copyUnsaved(blockId) {
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      const content = this._pendingUpdates[blockId];
+      if (!block || content === undefined) return;
+      this.announce((await copyText(draftText(block.type, content))) ? 'Copied' : 'Copy failed');
+    },
+
+    // Put content into what shows a block: blocks[], and the component that copied it
+    // when it mounted (heading, to-do list) or the CodeMirror document (text), through the
+    // registry. Widgets read it again when their card is built, which resetBlock forces.
+    _applyLocal(blockId, content, state) {
+      const key = String(blockId);
+      const idx = this.blocks.findIndex((b) => String(b.id) === key);
+      if (idx < 0) return;
+      const next = { ...this.blocks[idx], content };
+      if (state !== undefined) next.state = state;
+      this.blocks[idx] = next;
+      blockApis.get(key)?.reset?.(content, state);
+      if (next.type === 'text') textEditors.get(key)?.setValue(content?.text ?? '');
+    },
+
+    /**
+     * Replace what a block holds with `content` and `state` from the server, and forget
+     * every unsaved trace of it: its debounce timer and queued saves, pending content and
+     * state, failures, draft, typed form fields. Its status goes to `idle`. The text,
+     * heading and to-do components reset through the registry; any other widget is
+     * rebuilt (resetNonce changes its x-for key), because its component copied the
+     * content when it mounted.
+     */
+    resetBlock(blockId, content, state) {
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!block) return;
+      const id = block.id;
+      const save = this._saves[id];
+      if (save) {
+        clearTimeout(save.timer);
+        save.timer = null;
+        save.seq++;
+        save.editSeq++;
+        save.sentEditSeq = save.editSeq;
+      }
+      this._wakeRetry('c:' + id, 'superseded');
+      this._wakeRetry('s:' + id, 'superseded');
+      this._stateSeq[id] = (this._stateSeq[id] || 0) + 1;
+      this._applyLocal(id, content, state);
+      if (!['text', 'heading', 'todos', 'app'].includes(block.type)) {
+        this.resetNonce[id] = (this.resetNonce[id] || 0) + 1;
+      }
+      delete this._pendingUpdates[id];
+      delete this._prevContent[id];
+      delete this._statePatchPending[id];
+      this._failedSaves.delete(id);
+      this._statePatchFailed.delete(id);
+      this._failedHooks.delete(id);
+      delete this.saveError[id];
+      delete this.saveRetrying[id];
+      this._bumpRevision(id);
+      this._dropDraft(id);
+      unsubmittedFields.delete(id);
+      delete this.unsubmitted[id];
+      delete this._doneWarned[id];
+      this._setIdle(id);
+    },
+
+    _setIdle(blockId) {
+      this.saveStatus[blockId] = 'idle';
+      this.saveDot[blockId] = false;
+      this.saveCheck[blockId] = false;
+      this._syncBar();
+      this._syncGuard();
+    },
+
+    /**
+     * "Discard changes" on a failed block: ask (with Copy text offered in the same
+     * dialog), then fetch that block from the server and reset it to what it holds. Nothing
+     * is dropped until the fetch succeeds; if it fails the block stays in `error` with its
+     * typed text and Retry, and says so. Resolves true when the block was reset.
+     */
+    async discardBlock(blockId, opener = null) {
+      const idx = this.blocks.findIndex((b) => String(b.id) === String(blockId));
+      if (idx < 0) return false;
+      const block = this.blocks[idx];
+      const id = block.id;
+      const typed = this.hasUnsavedText(id);
+      const handle = () => this._blockCard(id)?.querySelector('[data-block-control="menu"]');
+      const ok = await askToConfirm(
+        `Discard unsaved changes to block ${idx + 1}? ${typed ? 'The text you typed will be lost.' : 'The change will be lost.'}`,
+        {
+          title: 'Discard changes',
+          confirmLabel: 'Discard changes',
+          opener,
+          fallbackFocus: handle,
+          extra: typed ? {
+            label: 'Copy text',
+            run: async () => ((await copyText(draftText(block.type, this._pendingUpdates[id]))) ? 'Copied' : 'Copy failed'),
+          } : null,
+        },
+      );
+      if (!ok) return false;
+      const app = appHandlers.get(String(id));
+      if (app) {
+        await app.discard();
+        this._failedSaves.delete(id);
+        delete this.saveError[id];
+        this._setIdle(id);
+        this.announce('Changes discarded');
+        this.focusBlockControls(id);
+        return true;
+      }
+      // Quiet the block's own saves first: a scheduled retry gives way, a queued save
+      // is skipped, and a request already in flight is waited out.
+      const save = this._saveState(id);
+      this._wakeRetry('c:' + id, 'superseded');
+      this._wakeRetry('s:' + id, 'superseded');
+      save.seq++;
+      this._stateSeq[id] = (this._stateSeq[id] || 0) + 1;
+      await save.chain.catch(() => {});
+      await this._statePatchChains[id];
+      let fresh;
+      try {
+        const res = await fetch(`/v1/note/block?id=${id}&noteId=${this.noteId}`);
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `Failed to load block: ${res.status}`);
+        }
+        fresh = await res.json();
+      } catch (err) {
+        this.saveError[id] = `Couldn't load the saved version: ${err.message}`;
+        this._failedSaves.add(id);
+        this._syncStatus(id);
+        this.$nextTick(() => this._blockCard(id)?.querySelector('[data-block-save-retry]')?.focus());
+        return false;
+      }
+      this.resetBlock(id, fresh.content, fresh.state);
+      this.announce('Changes discarded');
+      this.focusBlockControls(id);
+      return true;
+    },
+
+    // ---- A table, calendar or plugin block's own form fields (the `unsubmitted` status) ----
+
+    _setupUnsubmitted() {
+      // Capture phase on the root: a plugin script that stops propagation on its own
+      // field cannot hide it, since an ancestor's capture listener runs first.
+      const onField = (event) => {
+        const el = event.target;
+        if (!el || el.nodeType !== 1) return;
+        const card = el.closest('.block-card');
+        if (!card || !this._root.contains(card)) return;
+        const type = card.dataset.blockType;
+        if (!isFormBlock(type) || el.closest('[data-no-unsaved]')) return;
+        const holdsData = type.startsWith('plugin:')
+          ? el.matches(PLUGIN_FIELD)
+          : el.matches(NATIVE_FIELD) && (!!el.closest('form') || el.hasAttribute('name'));
+        if (!holdsData) return;
+        const block = this.blocks.find((b) => String(b.id) === card.dataset.blockId);
+        if (block) this._markUnsubmitted(block.id, el);
+      };
+      this._root.addEventListener('input', onField, true);
+      this._root.addEventListener('change', onField, true);
+      // A form that resets has nothing typed in it any more.
+      this._root.addEventListener('reset', (event) => {
+        for (const set of unsubmittedFields.values()) {
+          for (const el of set) if (event.target.contains?.(el)) set.delete(el);
+        }
+        this._pruneUnsubmitted();
+      }, true);
+      // A cancel control (or Escape) closes a form and removes its fields: look again
+      // after an interaction, once the DOM has followed.
+      const soon = () => {
+        if (!unsubmittedFields.size || pruneTimer !== null) return;
+        pruneTimer = this._later(() => { pruneTimer = null; this._pruneUnsubmitted(); }, 0);
+      };
+      for (const type of ['click', 'keydown', 'submit']) this._root.addEventListener(type, soon, true);
+    },
+
+    _markUnsubmitted(blockId, el) {
+      let set = unsubmittedFields.get(blockId);
+      if (!set) unsubmittedFields.set(blockId, (set = new Set()));
+      set.add(el);
+      if (!this.unsubmitted[blockId]) {
+        this.unsubmitted[blockId] = true;
+        this._syncStatus(blockId);
+      }
+    },
+
+    // Fields that left the page (their form closed) no longer count.
+    _pruneUnsubmitted() {
+      for (const [id, set] of [...unsubmittedFields]) {
+        for (const el of set) if (!el.isConnected) set.delete(el);
+        if (!set.size) this._clearUnsubmitted(id);
+      }
+    },
+
+    _clearUnsubmitted(blockId) {
+      unsubmittedFields.delete(blockId);
+      delete this._doneWarned[blockId];
+      if (!this.unsubmitted[blockId]) return;
+      delete this.unsubmitted[blockId];
+      this._syncStatus(blockId);
+    },
+
+    // The first Done with typed fields no save has sent stays in edit mode, focuses the
+    // first such block's first field and says so; a second one leaves. Returns true when it
+    // stayed. A block whose save is already running is not waited on here: Done waits for it.
+    _warnUnsubmitted() {
+      this._pruneUnsubmitted();
+      const unsent = [];
+      this.blocks.forEach((block, i) => {
+        if (this.saveStatus[block.id] !== 'unsubmitted') return;
+        const field = [...(unsubmittedFields.get(block.id) || [])].find((el) => el.isConnected) || null;
+        unsent.push({ id: block.id, n: i + 1, field });
+      });
+      if (!unsent.length || unsent.every((u) => this._doneWarned[u.id])) return false;
+      for (const u of unsent) this._doneWarned[u.id] = true;
+      const first = unsent[0];
+      first.field?.focus();
+      this.announce(`Block ${first.n} has changes that aren't submitted. Submit them, or press Done again to leave without them.`);
+      return true;
+    },
+
+    // ---- The app block's own saves, and the banner's Try again ----
+
+    // The app block saves its code through its own requests and reports each one, so it
+    // shows the same gutter mark, error line and Retry, counts toward "Couldn't save N
+    // blocks" and the beforeunload rule, and holds Done while failed.
+    _onAppSaveStatus(detail) {
+      const block = this.blocks.find((b) => String(b.id) === String(detail?.id));
+      if (!block) return;
+      const id = block.id;
+      this._markEdit();
+      if (detail.status === 'saving') {
+        this._beginSend(id);
+      } else if (detail.status === 'saved') {
+        this._failedSaves.delete(id);
+        delete this.saveError[id];
+        this._endSend(id);
+      } else if (detail.status === 'error') {
+        this._failedSaves.add(id);
+        this.saveError[id] = detail.message || 'Save failed';
+        this._endSend(id);
+      }
+    },
+
+    // What an app block offers: Retry re-runs its save, Discard reverts it. Registered once
+    // when the component starts, through a closure the template passes in (the same way a
+    // spreadsheet receives registerLeaveEditHook). Returns the function that unregisters.
+    registerSaveHandlers(blockId, handlers) {
+      const key = String(blockId);
+      appHandlers.set(key, handlers);
+      return () => {
+        if (appHandlers.get(key) === handlers) appHandlers.delete(key);
+      };
+    },
+
+    get errorRetryable() {
+      return !!this.error && this._retryError === this.error;
+    },
+
+    retryStructural() {
+      const run = structuralRetry;
+      this.dismissError();
+      return run?.();
+    },
+
+    dismissError() {
+      this.error = null;
+      this._retryError = '';
+      structuralRetry = null;
+    },
+
+    /**
+     * A structural operation (add, move, delete, load) failed. Reload first, so the
+     * screen shows the server's real order, then say which operation failed with a Try
+     * again that re-runs it against the reloaded order. `landed()` is asked after the
+     * reload: true when the operation had in fact happened and only its answer was
+     * lost (a delete that finds the block gone, a move already in place, an add whose
+     * block is there), which then counts as done and no banner shows. Resolves to that
+     * boolean.
+     */
+    async _structuralFailure(label, err, retry, landed) {
+      console.error(label, err);
+      await this.loadBlocks().catch(() => {});
+      if (landed?.()) {
+        this.error = null;
+        return true;
+      }
+      if (this.error) {
+        // The reload failed too: the banner says that, and Try again reloads.
+        structuralRetry = () => this.loadBlocks();
+      } else {
+        this.error = `${label}: ${err.message}`;
+        structuralRetry = retry;
+      }
+      this._retryError = this.error;
+      return false;
+    },
+
     // ---- Save status (docs/plans/2026-12-17-note-editing-ux.md, section 4) ----
     // Injectable clock: the tests replace these (or use fake timers).
     _now() {
@@ -3319,6 +3820,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (this._failedSaves.has(blockId) || this._statePatchFailed.has(blockId) || this._failedHooks.has(blockId)) return 'error';
       if ((this._sending[blockId] || 0) > 0) return 'saving';
       if (this._pendingUpdates[blockId] !== undefined || this._saves[blockId]?.timer || this._statePatchPending[blockId] !== undefined) return 'pending';
+      if (this.unsubmitted[blockId]) return 'unsubmitted';
       const prev = this.saveStatus[blockId];
       return prev === undefined || prev === 'idle' ? 'idle' : 'saved';
     },
@@ -3422,7 +3924,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // cannot be trusted with does, so an idle page stays eligible for the
     // back/forward cache.
     _unloadWorthy() {
-      if (this.failedCount > 0 || Object.values(this.saveStatus).includes('error')) return true;
+      if (this.failedCount > 0 || Object.values(this.saveStatus).some((status) => status === 'error' || status === 'unsubmitted')) return true;
       const now = this._now();
       for (const since of Object.values(this._savingSince)) {
         if (now - since >= SLOW_SAVE_MS) return true;
@@ -3468,6 +3970,9 @@ export function blockEditor(noteId, initialBlocks = []) {
         jobs.push(this.updateBlockState(blockId, this._statePatchPending[blockId]));
       }
       if (this._failedHooks.has(blockId)) jobs.push(this._runLeaveHook(blockId));
+      // An app block saves its code through its own request: it retries that.
+      const app = appHandlers.get(String(blockId));
+      if (app && this._failedSaves.has(blockId) && this._pendingUpdates[blockId] === undefined) jobs.push(this._track(Promise.resolve(app.retry())));
       return Promise.all(jobs);
     },
 
@@ -3539,6 +4044,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         delete this._statePatchPending[blockId];
         this._statePatchFailed.delete(blockId);
         delete this.saveError[blockId];
+        if (this.unsubmitted[blockId]) this._clearUnsubmitted(blockId);
         return { ok: true };
       } catch (err) {
         console.error('Error updating block state:', err);
@@ -3596,7 +4102,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     async _deleteBlock(blockId, focus = true) {
-      this.error = null;
+      this.dismissError();
       const removedIdx = this.blocks.findIndex(b => b.id === blockId);
       const removedLabel = removedIdx >= 0 ? this.getBlockTypeLabel(this.blocks[removedIdx].type) : 'Block';
       try {
@@ -3608,57 +4114,68 @@ export function blockEditor(noteId, initialBlocks = []) {
           const errorData = await res.json().catch(() => ({}));
           throw new Error(errorData.error || `Failed to delete block: ${res.status}`);
         }
-        this._structuralEpoch++;
-        this.blocks = this.blocks.filter(b => b.id !== blockId);
-        this.editingBlocks.delete(String(blockId));
-        this._forgetText(blockId);
-        if (this.currentBlockId === String(blockId)) this.currentBlockId = null;
-        // Deleting the first text block changes the note's Description, which
-        // another block may display. In edit mode Done refreshes them all.
-        if (!this.editMode) this.refreshRenderedText();
-        // Drop any pending optimistic state so the unload flush can never re-PUT
-        // a now-deleted block (which the server would reject).
-        delete this._pendingUpdates[blockId];
-        delete this._prevContent[blockId];
-        // Kept as a tombstone rather than deleted, so a late save for this
-        // block finds it and does nothing instead of recreating fresh state.
-        const save = this._saveState(blockId);
-        clearTimeout(save.timer);
-        save.timer = null;
-        save.deleted = true;
-        this._failedSaves.delete(blockId);
-        this._statePatchFailed.delete(blockId);
-        this._failedHooks.delete(blockId);
-        delete this._statePatchPending[blockId];
-        delete this.saveError[blockId];
-        delete this.saveStatus[blockId];
-        delete this.saveDot[blockId];
-        delete this.saveCheck[blockId];
-        this._syncBar();
-        this._syncGuard();
-        this.announce(`${removedLabel} block deleted`);
-        // Move focus to a sensible neighbor (the block now occupying the deleted
-        // slot, else the add-block trigger) so keyboard users are not stranded.
-        if (focus) this.$nextTick(() => {
-          // this._root, not this.$el: this method is invoked from the deleted block's
-          // own Delete button, so $el was that button — querySelectorAll returned an
-          // empty list, the trigger lookup returned null, and focus was left on
-          // <body> while this comment claimed otherwise. Measured after the finding-6
-          // fix exposed the pattern.
-          const root = this._root;
-          if (!root) return;
-          const cards = root.querySelectorAll('[data-block-id]');
-          const target = cards[Math.min(removedIdx, cards.length - 1)];
-          const btn = target && target.querySelector('[data-block-control="menu"]');
-          if (btn) { btn.focus({ preventScroll: true }); return; }
-          const trigger = root.querySelector('[data-testid="add-block-trigger"]');
-          if (trigger) trigger.focus();
-        });
       } catch (err) {
-        this.error = err.message;
-        console.error('Error deleting block:', err);
-        throw err;
+        // A delete that finds the block already gone counts as done.
+        const gone = await this._structuralFailure(`Couldn't delete block ${removedIdx + 1}`, err,
+          () => this.deleteBlock(blockId, { focus }),
+          () => !this.blocks.some((b) => b.id === blockId));
+        if (!gone) throw err;
       }
+      this._finishDelete(blockId, removedIdx, removedLabel, focus);
+    },
+
+    _finishDelete(blockId, removedIdx, removedLabel, focus) {
+      this._structuralEpoch++;
+      this.blocks = this.blocks.filter(b => b.id !== blockId);
+      this.editingBlocks.delete(String(blockId));
+      this._forgetText(blockId);
+      if (this.currentBlockId === String(blockId)) this.currentBlockId = null;
+      // Deleting the first text block changes the note's Description, which
+      // another block may display. In edit mode Done refreshes them all.
+      if (!this.editMode) this.refreshRenderedText();
+      // Drop any pending optimistic state so the unload flush can never re-PUT
+      // a now-deleted block (which the server would reject).
+      delete this._pendingUpdates[blockId];
+      delete this._prevContent[blockId];
+      // Kept as a tombstone rather than deleted, so a late save for this
+      // block finds it and does nothing instead of recreating fresh state.
+      const save = this._saveState(blockId);
+      clearTimeout(save.timer);
+      save.timer = null;
+      save.deleted = true;
+      this._failedSaves.delete(blockId);
+      this._statePatchFailed.delete(blockId);
+      this._failedHooks.delete(blockId);
+      delete this._statePatchPending[blockId];
+      delete this.saveError[blockId];
+      delete this.saveStatus[blockId];
+      delete this.saveDot[blockId];
+      delete this.saveCheck[blockId];
+      delete this.unsubmitted[blockId];
+      delete this._doneWarned[blockId];
+      unsubmittedFields.delete(blockId);
+      delete this.drafts[blockId];
+      this._dropDraft(blockId);
+      this._syncBar();
+      this._syncGuard();
+      this.announce(`${removedLabel} block deleted`);
+      // Move focus to a sensible neighbor (the block now occupying the deleted
+      // slot, else the add-block trigger) so keyboard users are not stranded.
+      if (focus) this.$nextTick(() => {
+        // this._root, not this.$el: this method is invoked from the deleted block's
+        // own Delete button, so $el was that button — querySelectorAll returned an
+        // empty list, the trigger lookup returned null, and focus was left on
+        // <body> while this comment claimed otherwise. Measured after the finding-6
+        // fix exposed the pattern.
+        const root = this._root;
+        if (!root) return;
+        const cards = root.querySelectorAll('[data-block-id]');
+        const target = cards[Math.min(removedIdx, cards.length - 1)];
+        const btn = target && target.querySelector('[data-block-control="menu"]');
+        if (btn) { btn.focus({ preventScroll: true }); return; }
+        const trigger = root.querySelector('[data-testid="add-block-trigger"]');
+        if (trigger) trigger.focus();
+      });
     },
 
     // Presses queue: each runs after the previous one's reload, from the
@@ -3686,7 +4203,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       const newIdx = direction === 'up' ? idx - 1 : idx + 1;
       if (newIdx < 0 || newIdx >= this.blocks.length) return;
 
-      this.error = null;
+      this.dismissError();
       try {
         const positions = {};
         const movingBlock = this.blocks[idx];
@@ -3706,22 +4223,25 @@ export function blockEditor(noteId, initialBlocks = []) {
           throw new Error(errorData.error || `Failed to reorder blocks: ${res.status}`);
         }
         this._structuralEpoch++;
-          await this.loadBlocks();
-          // Announce the destination position (not the pre-move slot) and restore
-        // focus to the moved block so repeated reordering stays keyboard-operable.
-        this.announce(`Moved to position ${newIdx + 1} of ${this.blocks.length}`);
-        if (this.popupBlockId !== null && String(this.popupBlockId) === String(blockId)) {
-          // The keyed reorder moved the card's node and blurred the item: put focus back on it.
-          this._focusSoon(() => this._blockCard(blockId)?.querySelector(`[data-block-control="move-${direction}"]`));
-        } else if (this._moveRestore) {
-          this._restoreMoveFocus();
-        } else {
-          this.focusBlockControls(blockId);
-        }
+        await this.loadBlocks();
       } catch (err) {
-          this.error = err.message;
-        console.error('Error moving block:', err);
-        throw err;
+        // A move that had landed (the block is where it was going) counts as done.
+        const landed = await this._structuralFailure(`Couldn't move block ${idx + 1}`, err,
+          () => this.moveBlock(blockId, direction),
+          () => this.blocks.findIndex((b) => b.id === blockId) === newIdx);
+        if (!landed) throw err;
+        this._structuralEpoch++;
+      }
+      // Announce the destination position (not the pre-move slot) and restore
+      // focus to the moved block so repeated reordering stays keyboard-operable.
+      this.announce(`Moved to position ${newIdx + 1} of ${this.blocks.length}`);
+      if (this.popupBlockId !== null && String(this.popupBlockId) === String(blockId)) {
+        // The keyed reorder moved the card's node and blurred the item: put focus back on it.
+        this._focusSoon(() => this._blockCard(blockId)?.querySelector(`[data-block-control="move-${direction}"]`));
+      } else if (this._moveRestore) {
+        this._restoreMoveFocus();
+      } else {
+        this.focusBlockControls(blockId);
       }
     },
 

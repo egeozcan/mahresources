@@ -51,12 +51,20 @@
                 {# Cancel first in the DOM and carrying autofocus, so the destructive    #}
                 {# button is never the default target: a reader who confirms by reflex   #}
                 {# on Enter must not destroy anything.                                   #}
+                {# What the optional extra button reported (store.runExtra), spoken politely. #}
+                <p role="status" class="px-5 text-sm text-stone-700" :class="$store.confirmDialog.extraNote && 'pb-2'" x-text="$store.confirmDialog.extraNote"></p>
                 <div class="flex shrink-0 justify-end gap-2 px-5 py-4 bg-stone-50 border-t border-stone-100">
                     <button type="button"
                             autofocus
                             @click="$store.confirmDialog.cancel()"
                             class="inline-flex justify-center py-2 px-4 border border-stone-300 shadow-sm text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-stone-500"
                             x-text="$store.confirmDialog.cancelLabel"></button>
+                    <template x-if="$store.confirmDialog.extraLabel">
+                        <button type="button"
+                                @click="$store.confirmDialog.runExtra()"
+                                class="inline-flex justify-center py-2 px-4 border border-stone-300 shadow-sm text-sm font-medium font-mono rounded-md text-stone-700 bg-white hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-stone-500"
+                                x-text="$store.confirmDialog.extraLabel"></button>
+                    </template>
                     {# Red only for what destroys or stops something; an ordinary confirmation gets the accent. #}
                     <button type="button"
                             @click="$store.confirmDialog.accept()"

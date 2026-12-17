@@ -80,7 +80,7 @@ test.describe('Note editing: save state', () => {
 
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
-    await expect(saveStatus(page)).toHaveText('Not saved: block 1. Retry the save on the block.');
+    await expect(saveStatus(page)).toHaveText('Not saved: block 1. Retry or discard changes on the block.');
     await expect(card(page, textId).locator('[data-block-save-retry]')).toBeFocused();
     await expect(editor).toHaveText('unsaved text');
     expect((await apiClient.getBlock(textId)).content.text).toBe('saved text');

@@ -17,7 +17,14 @@ export function blockHeading(block, saveFn, saveDebouncedFn, registerBlockApi, k
       // The block editor sets the level through this (the block menu, later the
       // block toolbar); the component stays the one owner of `level` and the save.
       if (this.registerBlockApi) {
-        this._unregister = this.registerBlockApi(this.block.id, { setLevel: (level) => this.setLevel(level) });
+        this._unregister = this.registerBlockApi(this.block.id, {
+          setLevel: (level) => this.setLevel(level),
+          // Discard and Restore put the server's (or the draft's) heading back.
+          reset: (content) => {
+            this.text = content?.text || '';
+            this.level = content?.level || 2;
+          },
+        });
       }
     },
 

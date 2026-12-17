@@ -148,6 +148,8 @@ export function blockApp(blockSource, cfg) {
             open: false, grant: null, data: null, page: 1, loading: false, error: '', busy: false, opener: null, containment: null, message: '',
         },
         _ready: null,
+        _root: null,
+        _unregisterSave: null,
         _lastCheckKey: '',
         _reloadSeq: 0,
         _reloadLatest: null,
@@ -185,6 +187,17 @@ export function blockApp(blockSource, cfg) {
         },
 
         init() {
+            // The component's own element, kept for the save-status event: $el inside a
+            // method is whichever element called it.
+            this._root = this.$el;
+            // The block editor shows this block's code saves like any block's: Retry
+            // re-runs the save, Discard puts the saved code back.
+            if (this.cfg.registerSaveHandlers) {
+                this._unregisterSave = this.cfg.registerSaveHandlers({
+                    retry: () => this.saveCode(),
+                    discard: () => this.discardCode(),
+                });
+            }
             if (!this.cfg.canEdit) return;
             this._ready = this.reload(true).then(() => {
                 // Not awaited: openApprove waits for _ready, which is this very chain.
@@ -332,8 +345,21 @@ export function blockApp(blockSource, cfg) {
         },
 
         destroy() {
+            this._unregisterSave?.();
             this.detachPreview('published');
             this.detachPreview('draft');
+        },
+
+        /**
+         * Tell the block editor how a code save is going (it handles this event on its
+         * root): status is saving, saved or error, and an error carries the message the
+         * block's error line shows.
+         */
+        reportSave(status, message) {
+            this._root?.dispatchEvent(new CustomEvent('block-save-status', {
+                bubbles: true,
+                detail: { id: this.blockId, status, message },
+            }));
         },
 
         showDraft() {
@@ -453,12 +479,14 @@ export function blockApp(blockSource, cfg) {
             if (title !== e.savedTitle) body.title = title;
             if (html !== e.savedHtml) body.html = html;
             e.busy = true;
+            this.reportSave('saving');
             const r = await send('PUT', '/v1/note/app/content', body);
             e.busy = false;
             if (r.status === 422 && Array.isArray(r.data.errors) && r.data.errors.length) {
                 e.errors = r.data.errors;
                 e.status = r.data.errors.length === 1 ? 'Not saved: 1 problem to fix.' : 'Not saved: ' + r.data.errors.length + ' problems to fix.';
                 e.statusIsError = true;
+                this.reportSave('error', r.data.errors.length === 1 ? '1 problem to fix in the code' : r.data.errors.length + ' problems to fix in the code');
                 return;
             }
             if (r.status === 409) {
@@ -469,18 +497,21 @@ export function blockApp(blockSource, cfg) {
                 await this.reload();
                 e.status = 'The code changed somewhere else after you opened it, so this was not saved. Your text is still here. Load the current code to see what changed (this discards what you typed), or copy your text first.';
                 e.statusIsError = true;
+                this.reportSave('error', 'The code changed somewhere else after you opened it');
                 return;
             }
             if (!r.ok) {
                 e.errors = [];
                 e.status = describeError(r);
                 e.statusIsError = true;
+                this.reportSave('error', e.status);
                 return;
             }
             e.errors = [];
             e.savedTitle = title;
             e.savedHtml = html;
             if (r.data.contentHash) e.baseHash = r.data.contentHash;
+            this.reportSave('saved');
             await this.reload();
             e.status = this.hasPublished
                 ? 'Code saved as a draft. Visitors keep running the published version until you publish.'
@@ -491,9 +522,14 @@ export function blockApp(blockSource, cfg) {
 
         /** After a conflict: replace the typed text with the saved draft, once the owner agrees. */
         async loadCurrentCode() {
-            const e = this.editor;
             const ok = await this.askConfirm('Load the current code? This discards what you typed in the code editor.', 'Load current code', true);
             if (!ok) return;
+            await this.discardCode();
+        },
+
+        /** Put the saved draft's code back in the editor (the block editor's Discard changes). */
+        async discardCode() {
+            const e = this.editor;
             await this.reload();
             e.title = e.savedTitle = this.view.title;
             e.html = e.savedHtml = this.view.html;

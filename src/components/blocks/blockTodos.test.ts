@@ -134,6 +134,22 @@ describe('to-do keys', () => {
     expect(c.items.map((i: any) => i.label)).toEqual(['m']);
     expect(c._focusItem).toHaveBeenCalledWith(el.closest('.block-card'), 0, 1);
   });
+
+  test('typing into the empty-list row during an IME composition makes no item until it ends', () => {
+    const { c } = todos([]);
+    const el = field('に');
+    c.startList({ target: el, isComposing: true });
+    expect(c.items).toHaveLength(0);
+    expect(c._focusItem).not.toHaveBeenCalled();
+    // The composition ends: the committed text becomes the first item, once.
+    c.startList({ target: el, type: 'compositionend', isComposing: false });
+    expect(c.items.map((i: any) => i.label)).toEqual(['に']);
+    expect(c._focusItem).toHaveBeenCalledTimes(1);
+    // A late non-composing input finds the list started and does nothing.
+    c.startList({ target: el, isComposing: false });
+    expect(c.items).toHaveLength(1);
+    expect(c._focusItem).toHaveBeenCalledTimes(1);
+  });
 });
 
 function paste(el: any, text: string) {

@@ -11,7 +11,7 @@ const newItemId = () => (globalThis.crypto?.randomUUID
   ? globalThis.crypto.randomUUID()
   : `todo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
-export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveContentDebouncedFn, registerLeaveEditHook = null, keyOps = null) {
+export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveContentDebouncedFn, registerLeaveEditHook = null, keyOps = null, registerBlockApi = null) {
   return {
     block,
     saveContentFn,
@@ -20,17 +20,29 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
     saveContentDebouncedFn,
     registerLeaveEditHook,
     keyOps,
+    registerBlockApi,
     _unregisterLeave: null,
+    _unregisterApi: null,
     items: [...(block?.content?.items || [])],
     checked: [...(block?.state?.checked || [])],
 
     init() {
       // Leaving edit mode drops the items left blank, so none reaches view mode.
       if (this.registerLeaveEditHook) this._unregisterLeave = this.registerLeaveEditHook(() => this.dropBlankItems());
+      // Discard and Restore put the server's (or the draft's) list and ticks back.
+      if (this.registerBlockApi) {
+        this._unregisterApi = this.registerBlockApi(this.block.id, {
+          reset: (content, state) => {
+            this.items = JSON.parse(JSON.stringify(content?.items || []));
+            if (state !== undefined) this.checked = [...(state?.checked || [])];
+          },
+        });
+      }
     },
 
     destroy() {
       this._unregisterLeave?.();
+      this._unregisterApi?.();
     },
 
     get editMode() {
@@ -133,9 +145,12 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
 
     // Typing into the empty-list row makes its text the first item; focus moves to that
     // item at once, with the caret where it was typed. The row itself is never saved.
+    // Swapping the row for an item (and moving focus) while an IME composition is open
+    // would break the composition, so it waits for compositionend (the template calls
+    // this on that too) or the first input that is not composing.
     startList(event) {
       const el = event.target;
-      if (el.value === '' || this.items.length > 0) return;
+      if (event.isComposing || el.value === '' || this.items.length > 0) return;
       const label = el.value;
       this.items = [{ id: newItemId(), label }];
       this._focusItem(el.closest('.block-card'), 0, label.length);
