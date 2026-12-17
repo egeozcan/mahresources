@@ -1393,9 +1393,11 @@
                         <span class="block-save-rule" aria-hidden="true"></span>
                         <span><span class="font-semibold">Not saved.</span> <span data-block-save-detail x-text="saveError[block.id] || 'save failed'"></span></span>
                         <button type="button" data-block-save-retry
-                                :aria-label="'Retry, block ' + (index + 1)"
+                                :aria-label="(retrying[block.id] ? 'Retrying, block ' : 'Retry, block ') + (index + 1)"
+                                :aria-disabled="retrying[block.id] ? 'true' : null"
+                                :class="retrying[block.id] && 'opacity-60 cursor-progress'"
                                 @click="retrySave(block.id)"
-                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden"><span x-text="retrying[block.id] ? 'Retrying…' : 'Retry'">Retry</span></button>
                         {# The typed text can always be taken out: it is only in the editor, and in the local draft. #}
                         <button type="button" data-block-save-copy
                                 x-show="hasUnsavedText(block.id)"

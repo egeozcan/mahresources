@@ -249,6 +249,11 @@ export function blockEditor(noteId, initialBlocks = []) {
     failedCount: 0,
     barSaving: false,
     barNotice: '',
+    // The block whose failure the barNotice names; the notice goes when it does.
+    barNoticeId: null,
+    // Blocks whose manual Retry is in flight: still failed until it lands, but
+    // shown as saving so the click has a visible answer.
+    retrying: {},
     lastSavedAt: null,
     _edited: false,
     _burstOpen: false,
@@ -1659,7 +1664,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.closePicker('none');
         this.editMode = false;
         this.shortcutsOpen = false;
-        for (const id of Object.keys(this.unsubmitted)) this._clearUnsubmitted(id);
+        for (const id of new Set([...Object.keys(this.unsubmitted), ...unsubmittedFields.keys()])) this._clearUnsubmitted(id);
         this._doneWarned = {};
         // The renderings stay across modes now: what was touched while editing is
         // saved, so the next render may repaint it.
@@ -1692,6 +1697,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
       const message = `Not saved: block ${failed[0].n}. Retry or discard changes on the block.`;
       this.barNotice = message;
+      this.barNoticeId = failed[0].id;
       this.announce(message);
       this.$nextTick(() => this._blockCard(failed[0].id)?.querySelector('[data-block-save-retry]')?.focus());
     },
@@ -3909,7 +3915,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     _clearUnsubmitted(blockId) {
-      unsubmittedFields.delete(blockId);
+      // The element sets are keyed by the numeric block id, the flags by its string.
+      for (const key of [...unsubmittedFields.keys()]) if (String(key) === String(blockId)) unsubmittedFields.delete(key);
       delete this._doneWarned[blockId];
       if (!this.unsubmitted[blockId]) return;
       delete this.unsubmitted[blockId];
@@ -4106,12 +4113,19 @@ export function blockEditor(noteId, initialBlocks = []) {
     _syncBar() {
       let failed = 0;
       let busy = false;
-      for (const status of Object.values(this.saveStatus)) {
-        if (status === 'error') failed++;
-        else if (status === 'pending' || status === 'saving') busy = true;
+      let noticeLive = false;
+      for (const [id, status] of Object.entries(this.saveStatus)) {
+        if (status === 'error') {
+          failed++;
+          if (String(id) === String(this.barNoticeId)) noticeLive = true;
+        } else if (status === 'pending' || status === 'saving') busy = true;
       }
       this.failedCount = failed;
-      if (!failed && this.barNotice) this.barNotice = '';
+      // The notice names a block; once that block saved it names nothing true.
+      if (this.barNotice && !noticeLive) {
+        this.barNotice = '';
+        this.barNoticeId = null;
+      }
       if (busy) {
         if (!this.barSaving && barTimer === null) {
           barTimer = this._later(() => {
@@ -4157,7 +4171,11 @@ export function blockEditor(noteId, initialBlocks = []) {
     // button's aria-describedby points at it.
     get saveSummary() {
       const n = this.failedCount;
-      if (n > 0) return this.barNotice || `Couldn't save ${n} block${n === 1 ? '' : 's'}`;
+      if (n > 0) {
+        const failedIds = Object.keys(this.saveStatus).filter((id) => this.saveStatus[id] === 'error');
+        if (failedIds.every((id) => this.retrying[id])) return 'Saving…';
+        return this.barNotice || `Couldn't save ${n} block${n === 1 ? '' : 's'}`;
+      }
       if (this.barSaving) return 'Saving…';
       const unsent = this._unsubmittedCount();
       if (unsent > 0) return `${unsent} block${unsent === 1 ? '' : 's'} not submitted`;
@@ -4214,7 +4232,19 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Retry one failed block: its newest content, its newest state, or the leave
     // hook that failed.
-    retrySave(blockId) {
+    async retrySave(blockId) {
+      if (this.retrying[blockId]) return [];
+      this.retrying[blockId] = true;
+      this._syncBar();
+      try {
+        return await this._retrySave(blockId);
+      } finally {
+        delete this.retrying[blockId];
+        this._syncBar();
+      }
+    },
+
+    _retrySave(blockId) {
       // A discard whose fetch failed: the retry is the discard's fetch (the user already confirmed it).
       if (this._discardFailed.has(blockId)) return Promise.all([this._track(this._discardFetch(blockId))]);
       const jobs = [];

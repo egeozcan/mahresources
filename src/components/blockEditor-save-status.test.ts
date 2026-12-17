@@ -666,3 +666,105 @@ describe('unsubmitted fields', () => {
     expect(ed.saveSummary).toBe('2 blocks not submitted');
   });
 });
+
+describe('manual Retry feedback', () => {
+  const failFirst = async (ed: any, id = 7) => {
+    ed.updateBlockContent(id, { text: 'a' });
+    await tick(0);
+    pending[pending.length - 1].resolve(json(400, { error: 'no' }));
+    await tick(0);
+  };
+
+  it('shows Saving while a Retry is in flight, and the error again if it fails', async () => {
+    const ed = editor();
+    await failFirst(ed);
+    expect(ed.saveSummary).toBe("Couldn't save 1 block");
+    expect(ed.retrying[7]).toBeUndefined();
+    ed.retrySave(7);
+    await tick(0);
+    expect(ed.retrying[7]).toBe(true);
+    expect(ed.saveStatus[7]).toBe('error');
+    expect(ed.saveSummary).toBe('Saving…');
+    pending[1].resolve(json(400, { error: 'still no' }));
+    await tick(0);
+    expect(ed.retrying[7]).toBeUndefined();
+    expect(ed.saveSummary).toBe("Couldn't save 1 block");
+    expect(ed.saveError[7]).toBe('still no');
+  });
+
+  it('keeps showing Saving through the request own transient retries, then clears on success', async () => {
+    const ed = editor();
+    await failFirst(ed);
+    ed.retrySave(7);
+    await tick(0);
+    pending[1].resolve(json(503, { error: 'busy' }));
+    await tick(0);
+    expect(ed.retrying[7]).toBe(true);
+    expect(ed.saveSummary).toBe('Saving…');
+    await tick(2000);
+    pending[2].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed.retrying[7]).toBeUndefined();
+    expect(ed.saveStatus[7]).toBe('saved');
+  });
+
+  it('a second block that is not being retried keeps the failure summary', async () => {
+    const ed = editor([{ id: 7, type: 'text', content: { text: 'o' } }, { id: 8, type: 'text', content: { text: 'p' } }]);
+    await failFirst(ed, 7);
+    await failFirst(ed, 8);
+    ed.retrySave(7);
+    await tick(0);
+    expect(ed.saveSummary).toBe("Couldn't save 2 blocks");
+  });
+});
+
+describe('the Done refusal notice', () => {
+  const twoFailed = async () => {
+    const ed = editor([{ id: 7, type: 'text', content: { text: 'o' } }, { id: 8, type: 'text', content: { text: 'p' } }]);
+    for (const id of [7, 8]) {
+      ed.updateBlockContent(id, { text: 'a' });
+      await tick(0);
+      pending[pending.length - 1].resolve(json(400, { error: 'no' }));
+      await tick(0);
+    }
+    return ed;
+  };
+
+  it('names the first failed block while it is failed', async () => {
+    const ed = await twoFailed();
+    ed._refuseLeaving();
+    expect(ed.saveSummary).toBe('Not saved: block 1. Retry or discard changes on the block.');
+  });
+
+  it('stops naming a block that has since saved, though another still fails', async () => {
+    const ed = await twoFailed();
+    ed._refuseLeaving();
+    ed.retrySave(7);
+    await tick(0);
+    pending[pending.length - 1].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed.saveStatus[7]).not.toBe('error');
+    expect(ed.saveStatus[8]).toBe('error');
+    expect(ed.saveSummary).toBe("Couldn't save 1 block");
+  });
+});
+
+describe('unsubmitted element sets and Done', () => {
+  it('Done drops the element sets, whose keys are numeric block ids', async () => {
+    const ed = editor([{ id: 7, type: 'plugin:x', content: {} }]);
+    const stale: any = { isConnected: true, focus: vi.fn() };
+    ed.editMode = true;
+    ed._markUnsubmitted(7, stale);
+    expect(await ed.toggleEditMode()).toBeUndefined();
+    expect(ed.editMode).toBe(true);
+    await ed.toggleEditMode();
+    expect(ed.editMode).toBe(false);
+    stale.focus.mockClear();
+    ed.editMode = true;
+    const fresh: any = { isConnected: true, focus: vi.fn() };
+    ed._markUnsubmitted(7, fresh);
+    ed._warnUnsubmitted();
+    expect(stale.focus).not.toHaveBeenCalled();
+    expect(fresh.focus).toHaveBeenCalled();
+  });
+});
