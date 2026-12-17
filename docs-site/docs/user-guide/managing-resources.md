@@ -146,6 +146,61 @@ Click a resource name to view its detail page, showing:
 
 Click a resource thumbnail to open images in the lightbox, view PDFs in the browser, or download other file types. The lightbox supports arrow-key navigation across all visible resources.
 
+### Viewer Media Formats and Controls
+
+The lightbox opens images, SVG, video and audio. It chooses what to show from the resource's content type. Keys for the controls below are in [Keyboard Shortcuts](./navigation.md#lightbox).
+
+#### Audio
+
+An audio resource (`audio/*`, or `application/ogg`) opens a card with the embedded cover art, the file name, the owner group and the browser's own audio player. A file with no embedded picture shows a music note. The cover is extracted with FFmpeg, so without FFmpeg every audio file shows the note. The bottom bar has Play/Pause and a speed menu, and the info, version and tag panels work as for an image. The detail page's sidebar preview of an audio resource opens the viewer, and audio cards in lists show the cover art as their preview. See [Thumbnail Generation](../features/thumbnail-generation.md#audio-cover-art).
+
+#### Animated images
+
+GIF, APNG and animated WebP open playing, in every browser, and on plain `http://` addresses as well as `https://`. The viewer decodes the frames itself in a Web Worker. The bottom bar then has:
+
+- **Play/Pause** (P). Pausing keeps the frame on screen.
+- **Previous frame** and **Next frame** (`,` and `.`). The counter reads "Frame 4 / 48", or "Frame 4 / …" while the frame count is still being read. Once all frames are read, a looping animation wraps from the last frame to the first. A non-looping one stops at its ends.
+- **Save frame** (S), which saves the frame on screen as a new PNG resource named after the image and the frame number, for example `Spinner (frame 3)`. It inherits the source's owner, tags, resource category and groups, as a saved video frame does. Saving identical pixels twice links to the first copy. When a historical version is shown, the frame is taken from that version. See [Save Video Frame](../api/resources.md#save-video-frame) for the request.
+
+Delays of 10 ms or less play as 100 ms, as Chrome and Firefox do. Rotate and Crop keep only the first frame of an animation, so the viewer pauses it and asks for confirmation first.
+
+Animated AVIF gets the same controls only where the browser has the `ImageDecoder` API, which needs a secure context (`https://` or `localhost`) and is missing in Safari. The viewer reads the whole file before showing the controls. Elsewhere an AVIF animation keeps the browser's own playback, with Play/Pause only.
+
+The viewer falls back to the browser's own playback, with Play/Pause only, when it cannot decode the file itself. Pause then swaps in a still of the first frame (the button tooltip says "Shows the first frame"), and Previous frame, Next frame and Save frame are not shown. This happens when:
+
+- the file is over 64 MB, its canvas is over 16 megapixels or it has over 5000 frames;
+- no first frame arrives within 5 seconds, or the decoder fails;
+- a WebP file has EXIF or orientation metadata, or an AVIF file has rotation or mirror properties;
+- a GIF has a first frame over 64 KB and no looping marker before it, and turns out to be animated (the viewer can only tell after the file has loaded);
+- the decoder has failed on two items in a row, after which it stays off until the page is reloaded.
+
+With the operating system's reduced-motion setting on, a decoded animation opens paused on frame 1 and announces "Animation paused on frame 1 of N", and a fallback animation opens as a still image. Turning the setting on while an animation plays pauses it. Video and audio are not affected.
+
+#### Images the browser cannot decode
+
+When a browser cannot decode a TIFF, BMP, HEIC, HEIF, PSD, JPEG XL, JPEG 2000 or AVIF file, the viewer asks the server for a converted copy (`GET /v1/resource/display`) and shows it with a "Converted preview" label. The copy is a JPEG, or a PNG when the image has transparency, with its longer edge at most 2560 px. Zoom percentages still refer to the original file's pixel size, and Crop is hidden because the pixels shown are not the file's.
+
+TIFF and BMP are decoded by the server itself, with ImageMagick as a fallback. HEIC, HEIF, PSD, JPEG XL, JPEG 2000 and AVIF need ImageMagick installed on the server (auto-detected as `magick` or `convert`). Without it, or when the file is over 200 MB or 200 megapixels, or cannot be decoded, the viewer shows the fallback card below. Browsers that decode the format themselves, for example Safari for TIFF, show the original with no conversion. JPEG, PNG, GIF, WebP and SVG are never converted. The limits, headers and status codes are in [Get Converted Image for Display](../api/resources.md#get-converted-image-for-display).
+
+#### Video and audio the browser cannot play
+
+When the browser cannot play a video or audio file (common for AVI, MIDI and many MKV files), or an image cannot be converted, the viewer shows a card with the file's poster, a heading ("Can't play this file here" or "Can't show this image here"), the file type, a **Download** link and an **Open resource page** link. The poster comes from the server's thumbnail, so it needs FFmpeg for video. If a video's picture cannot be decoded but its sound can, the viewer shows the audio card for it, with a note, and the sound plays.
+
+If a file is still loading after 15 seconds, a "Still loading. Download instead" link appears under the spinner. The viewer keeps loading in the background.
+
+#### Video playback controls
+
+The bottom bar has Play/Pause, **Previous frame** and **Next frame** (`,` and `.`) and a **speed** menu. Stepping pauses the video, and the counter then shows the paused position, for example `0:01.040`. Holding a step key queues up to 10 steps. The speed menu offers 0.25x, 0.5x, 0.75x, 1x, 1.25x, 1.5x and 2x, also on audio. The `<` and `>` keys move one entry down or up the same list. **Save frame** works after a step on the frame shown.
+
+In Chrome-based browsers and Safari, stepping uses the timestamp of the frame on screen. Firefox does not report them, so it steps by comparing a small picture of the frame after each seek. Two identical consecutive frames then count as one step.
+
+#### Known limitations
+
+- A video with an audio codec the browser cannot decode plays without sound and shows no error.
+- The viewer does not transcode media. A file the browser cannot play is offered for download.
+- Previous frame, Next frame and Save frame are not available for animated AVIF without `ImageDecoder`, or for the fallback cases listed above.
+- The gallery on a shared page uses a separate, simpler viewer that shows images only.
+
 ### Lightbox Tag Editing
 
 Press **T** to open the Edit Tags panel in the lightbox. This panel lets you add/remove tags quickly using two methods:
@@ -374,6 +429,7 @@ Thumbnails are generated automatically for supported file types:
 | File Type | Requirements |
 |-----------|--------------|
 | Images | Built-in (HEIC/AVIF require ImageMagick) |
+| Audio | Embedded cover art; requires FFmpeg |
 | SVGs | Built-in (oksvg rasterizer) |
 | Videos | Requires FFmpeg |
 | Office documents | Requires LibreOffice |

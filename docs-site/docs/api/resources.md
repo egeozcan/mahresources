@@ -786,7 +786,7 @@ POST /v1/resources/trim
 
 ### Save Video Frame
 
-Save a frame captured from a video as a new image resource. The caller supplies the frame's pixels; the lightbox draws the paused video onto a canvas, so the saved image is exactly the frame on screen. The video is not changed, and no ffmpeg is needed.
+Save a frame captured from a video or an animated image as a new image resource. The caller supplies the frame's pixels; the lightbox draws the paused video, or the animation frame on screen, onto a canvas, so the saved image is exactly what was shown. The source is not changed, and no ffmpeg is needed.
 
 ```
 POST /v1/resources/frame
@@ -795,10 +795,14 @@ Content-Type: multipart/form-data
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `id` | integer | **Required.** ID of the video resource |
-| `time` | number | **Required.** The frame's position in the video, in seconds. Used in the new resource's name and description |
+| `id` | integer | **Required.** ID of the video or animated image resource |
+| `time` | number | The frame's position in the video, in seconds. **Required for a video.** Used in the new resource's name and description. Ignored for an animated image |
+| `frameIndex` | integer | The frame's 1-based position in an animated GIF, WebP, AVIF or APNG, from 1 to 100000. **Required for an animated image**, rejected for a video. It only names the new resource: the server does not check it against the animation |
+| `versionId` | integer | Optional. Capture from this version of the resource instead of its current file. The version must belong to the resource. Its content type, not the resource's current one, decides whether the source is a video or an animated image |
 | `frame` | file | **Required.** The frame as a PNG or JPEG image |
 | `comment` | string | Optional text appended to the new resource's description |
+
+Whether a source counts as an animated image depends on its content type: `image/gif`, `image/webp`, `image/avif`, `image/apng` or `image/vnd.mozilla.apng`.
 
 #### Response
 
@@ -806,12 +810,12 @@ Content-Type: multipart/form-data
 {"ok": true, "id": 4212}
 ```
 
-The new resource is named after the video and the timestamp (`Beach walk (frame 1:23.457)`, file name `Beach walk-frame-1m23.457s.png`), with the description `Frame at 1:23.457 of Beach walk.webm (#4210)`. Like a crop saved with `AsNewResource`, it inherits the video's owner, tags, resource category and the groups the caller can see.
+A video frame is named after the video and the timestamp (`Beach walk (frame 1:23.457)`, file name `Beach walk-frame-1m23.457s.png`), with the description `Frame at 1:23.457 of Beach walk.webm (#4210)`. An animation frame is named after the image and the frame number (`Spinner (frame 3)`, file name `Spinner-frame-3.png`), with the description `Frame 3 of Spinner.gif (#4210)`. Like a crop saved with `AsNewResource`, the new resource inherits the source's owner, tags, resource category and the groups the caller can see.
 
 #### Errors
 
-- 400: Missing `id`, `time` or `frame`; a negative or non-numeric `time`; a frame that is not a PNG or JPEG image; or a resource that is not a video
-- 404: Resource not found, or outside the caller's scope
+- 400: Missing `id`, `time` or `frameIndex`; a negative or non-numeric `time`; a `frameIndex` that is not a whole number from 1 to 100000, or that is sent for a video; a `versionId` that is not a positive whole number or belongs to another resource; a frame that is not a PNG or JPEG image; or a source that is neither a video nor an animated image
+- 404: Resource not found or outside the caller's scope, or no version with that `versionId`
 - 409: A resource with identical content already exists. The JSON body names it: `{"error": "...", "existingId": 4212}`
 
 ### Set Custom Thumbnail

@@ -1126,3 +1126,19 @@ origins; none of them needs ImageDecoder. Only animated AVIF depends on ImageDec
   links) is unchanged: it keeps today's image-only behavior. Only the main app viewer is in scope.
 - Remappable single-key shortcuts (turning them off is in scope, see Accessibility).
 - Audio/animated items on cards whose category hides the preview image are not collected (same as images today).
+
+## Implementation notes
+
+All stages shipped as staged commits on feat/lightbox-media-compat (dispatcher, key gating and setting, audio, conversion and fallbacks, animation decoding, animation controls, video stepping and speed, E2E, docs). The plan has no checklist items to tick. Where the code differs from the text above, the code is the reference:
+
+- The video counter shows the paused time (`0:01.040`) in every engine, not only in Firefox's picture-hash mode. It is hidden while the video plays. An animation's counter is "Frame 4 / 48".
+- Play/Pause is in the bottom bar's media group for video and audio too, not only for animations. The plan left video and audio play/pause to the native controls.
+- Animated AVIF reads the whole file and gives it to `ImageDecoder` as bytes. The plan streamed `response.body`; Firefox returned a broken frame that way, and the worker retries a broken frame once with a fresh decoder.
+- The Speed button and its menu items have no `aria-keyshortcuts`. The other media buttons have one each (P, `,`, `.`).
+- The converted preview is fetched with `fetch()` and shown from a `blob:` URL, so the image's `src` is a blob URL, not the `/v1/resource/display` URL. Original-size zoom reads `X-Original-Width` and `X-Original-Height`.
+- The 5 s first-frame timeout, the circuit breaker after two consecutive Worker failures, the 64 MB, 16 megapixel and 5000-frame guards, and the 15 s stalled-load link are as planned.
+- `/v1/resource/preview?fallback=none` answers a JSON `reason` (`no-picture` or `unavailable`), and a video that has no video stream shares the in-memory miss cache with audio (24 h and 10 min). The plan only described this for audio.
+- The WebKit stepper needed two fixes the spike did not show (no `requestVideoFrameCallback` for a seek inside the frame on screen, and a 1 ms undershoot snapping back onto the same frame). They are in `videoStep.js` with unit tests.
+- The Save frame button takes the touch minimum size (`pointer-coarse`), and the speed menu and converted pill have a transparent border so forced colors keeps their edge. Neither was in the plan.
+- `e2e/tests/lightbox/media-error.spec.ts:68` ("a failed media load shows the error without the loading spinner") fails in WebKit on master as well. It is not caused by this branch.
+- Docs: `navigation.md` (shortcuts, setting), `managing-resources.md` (new "Viewer Media Formats and Controls" section), `api/resources.md` (preview `Fallback`, `/v1/resource/display`, frame endpoint `frameIndex` and `versionId`), `features/thumbnail-generation.md` (audio cover art). `openapi.yaml` was regenerated in the stages that changed the routes and matches the generator output.
