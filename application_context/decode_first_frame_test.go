@@ -81,3 +81,19 @@ func TestDecodeFirstFrame_OtherFormatsAreUnchanged(t *testing.T) {
 }
 
 func encodePNGForTest(buf *bytes.Buffer, img image.Image) error { return png.Encode(buf, img) }
+
+// Only the first frame is decoded: a GIF whose later frames are corrupt still answers the
+// composited first frame, which DecodeAll (every frame) could not.
+func TestDecodeFirstFrame_GIFDoesNotDecodeLaterFrames(t *testing.T) {
+	data := offsetFirstFrameGIF(t)
+	if _, err := gif.DecodeAll(bytes.NewReader(data[:len(data)-12])); err == nil {
+		t.Skip("premise: truncating the tail should break a full decode")
+	}
+	img, _, err := decodeFirstFrame(data[:len(data)-12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 12 || b.Dy() != 9 {
+		t.Fatalf("bounds %v, want the 12x9 logical screen", b)
+	}
+}

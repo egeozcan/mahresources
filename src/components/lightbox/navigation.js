@@ -711,6 +711,7 @@ export const navigationMethods = {
     }
     this.pauseCurrentVideo();
     this._rememberClosedVideo();
+    this.cancelAudioCoverRetries();
     this.dismissFrameCard?.();
 
     if (this.isFullscreen) {
@@ -1428,21 +1429,49 @@ export const navigationMethods = {
   },
 
   // The <img> cannot read the answer's body, so ask again with fetch: only the server's JSON
-  // {"reason":"no-picture"} pins the placeholder for the session. Anything else (unavailable, a
-  // network error, a slow ffmpeg) keeps the placeholder for a short while and then retries.
+  // {"reason":"no-picture"} pins the placeholder for the session. A fetch that succeeds means the
+  // cover is there now, so the placeholder is lifted at once and the <img> remounts. Anything else
+  // (unavailable, a network error, a slow ffmpeg) keeps the placeholder for AUDIO_COVER_RETRY_MS;
+  // a timer then drops the entry, which is what re-renders the card (Date.now() is not reactive).
   async onAudioCoverError(item) {
     const key = this.audioCoverKey(item);
+    // A cover that fetches fine but still fails to render must not remount forever.
+    this._audioCoverLifts = this._audioCoverLifts || {};
+    const clear = () => this._clearAudioCoverRetry(key);
     this.audioCoverRetryAt = { ...this.audioCoverRetryAt, [key]: Date.now() + AUDIO_COVER_RETRY_MS };
+    this._audioCoverTimers = this._audioCoverTimers || {};
+    clearTimeout(this._audioCoverTimers[key]);
+    this._audioCoverTimers[key] = setTimeout(clear, AUDIO_COVER_RETRY_MS);
     try {
       const response = await fetch(this.audioCoverUrl(item), { credentials: 'same-origin' });
-      if (response.ok) return;
+      if (response.ok) {
+        if ((this._audioCoverLifts[key] = (this._audioCoverLifts[key] || 0) + 1) <= 2) clear();
+        return;
+      }
       const reason = await response.json().then((body) => body?.reason, () => '');
       if (reason === 'no-picture') {
+        clearTimeout(this._audioCoverTimers[key]);
         this.audioCoverMissing = { ...this.audioCoverMissing, [key]: true };
       }
     } catch {
       // Offline or aborted: the cool-down above stands.
     }
+  },
+
+  _clearAudioCoverRetry(key) {
+    clearTimeout(this._audioCoverTimers?.[key]);
+    if (!(key in this.audioCoverRetryAt)) return;
+    const next = { ...this.audioCoverRetryAt };
+    delete next[key];
+    this.audioCoverRetryAt = next;
+  },
+
+  // Closing drops the cool-downs with the card they belong to; a reopen asks afresh.
+  cancelAudioCoverRetries() {
+    for (const timer of Object.values(this._audioCoverTimers || {})) clearTimeout(timer);
+    this._audioCoverTimers = {};
+    this._audioCoverLifts = {};
+    this.audioCoverRetryAt = {};
   },
 
   // The media only renders while the viewer is open (lightbox.tpl), so closing

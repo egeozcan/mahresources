@@ -26,6 +26,7 @@ export const cropPanelState = {
 const RASTER_EDITABLE_CONTENT_TYPES = new Set([
   'image/jpeg',
   'image/png',
+  'image/vnd.mozilla.apng',
   'image/gif',
   'image/webp',
   'image/bmp',

@@ -137,6 +137,51 @@ test.describe.serial('Lightbox: audio', () => {
     await expect(lightbox.locator('[data-audio-placeholder]')).toHaveCount(0);
   });
 
+  test('a transient cover failure shows the placeholder, then the cover returns after the cool-down', async ({ page }) => {
+    test.skip(!hasFfmpeg(), 'cover extraction needs ffmpeg on PATH');
+    // The <img> request and the retry fetch both fail once; later requests reach the server.
+    let failures = 0;
+    await page.route(new RegExp(`/v1/resource/preview\\?id=${coverId}&.*fallback=none`), async (route) => {
+      if (failures < 2) {
+        failures++;
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{"reason":"unavailable"}' });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.clock.install();
+    await page.goto(`/resources?OwnerId=${ownerGroupId}`);
+    await page.locator(`[data-lightbox-item][data-resource-id="${coverId}"]`).click();
+    const lightbox = page.locator(LIGHTBOX);
+    await expect(lightbox.locator('[data-audio-card]')).toBeVisible();
+    await expect(lightbox.locator('[data-audio-placeholder]')).toBeVisible();
+    await expect(lightbox.locator('img[data-audio-cover]')).toHaveCount(0);
+    // Nothing else changes on the page: the cool-down alone must bring the cover back.
+    await page.clock.fastForward(31_000);
+    const cover = lightbox.locator('img[data-audio-cover]');
+    await expect(cover).toBeVisible();
+    await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(lightbox.locator('[data-audio-placeholder]')).toHaveCount(0);
+  });
+
+  test('a cover that is available again on the retry fetch replaces the placeholder at once', async ({ page }) => {
+    test.skip(!hasFfmpeg(), 'cover extraction needs ffmpeg on PATH');
+    let failures = 0;
+    await page.route(new RegExp(`/v1/resource/preview\\?id=${coverId}&.*fallback=none`), async (route) => {
+      if (failures < 1) {
+        failures++;
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{"reason":"unavailable"}' });
+      } else {
+        await route.continue();
+      }
+    });
+    const lightbox = await openAudio(page, coverId);
+    const cover = lightbox.locator('img[data-audio-cover]');
+    await expect(cover).toBeVisible();
+    await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(lightbox.locator('[data-audio-placeholder]')).toHaveCount(0);
+  });
+
   test('a file without art shows the music-note placeholder', async ({ page }) => {
     const lightbox = await openAudio(page, oggId);
     await expect(lightbox.locator('audio')).toHaveAttribute('aria-label', `Audio: ${names.ogg}`);

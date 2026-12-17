@@ -100,6 +100,19 @@ test.describe('Lightbox: animated images', () => {
   const playPause = (page: Page) => page.locator(`${LIGHTBOX} [data-media-playpause]`);
   const frame = async (page: Page) => Number(await page.locator(`${LIGHTBOX} ${CANVAS}`).getAttribute('data-anim-frame'));
 
+  test('an uploaded APNG is stored as animated PNG, served inline and opens animated', async ({ page }) => {
+    const res = await page.request.get(`/v1/resource/view?id=${ids.apng}`);
+    expect(res.status()).toBe(200);
+    const row = await (await page.request.get(`/v1/resource?id=${ids.apng}`)).json();
+    expect(row.ContentType).toBe('image/vnd.mozilla.apng');
+    // Inline-safe like a PNG: no sandbox policy and no download disposition.
+    expect(res.headers()['content-security-policy'] ?? '').not.toContain('sandbox');
+    expect(res.headers()['content-disposition'] ?? '').not.toContain('attachment');
+    await open(page, 'apng');
+    const canvas = await opened(page);
+    await expect(canvas).toHaveAttribute('data-anim-state', 'playing');
+  });
+
   test('opens playing, pauses and resumes with P and with the button', async ({ page }) => {
     await open(page, 'gif');
     const canvas = await opened(page);

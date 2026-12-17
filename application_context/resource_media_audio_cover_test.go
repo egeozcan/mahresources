@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/afero"
+
+	"mahresources/idlock"
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -330,5 +333,123 @@ func TestVideoThumbnail_TransientFailureIsNotCached(t *testing.T) {
 	p, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 600, 0, context.Background())
 	if err != nil || p == nil {
 		t.Fatalf("preview=%v err=%v, want a thumbnail on the retry", p, err)
+	}
+}
+
+// writeAudioWrapper installs an ffmpeg stand-in script and points the context at it.
+func writeAudioWrapper(t *testing.T, ctx *MahresourcesContext, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ffmpeg")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Config.FfmpegPath = path
+}
+
+func TestAudioCover_LocalFileIsReadInPlace(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "audio_cover_inplace")
+	dir := t.TempDir()
+	argsLog := filepath.Join(t.TempDir(), "args.log")
+	real, _ := exec.LookPath("ffmpeg")
+	writeAudioWrapper(t, ctx, fmt.Sprintf("echo \"$@\" >> %q\nexec %q \"$@\"\n", argsLog, real))
+	data, err := os.ReadFile(audioWithCoverFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tune.mp3"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := &models.Resource{Location: "/tune.mp3"}
+	png, err := ctx.extractAudioCoverPNG(context.Background(), afero.NewBasePathFs(afero.NewOsFs(), dir), res)
+	if err != nil || len(png) == 0 {
+		t.Fatalf("extract: %d bytes, %v", len(png), err)
+	}
+	logged, _ := os.ReadFile(argsLog)
+	if !strings.Contains(string(logged), filepath.Join(dir, "tune.mp3")) || strings.Contains(string(logged), "audio-cover-") {
+		t.Fatalf("ffmpeg should read the stored file in place, args: %s", logged)
+	}
+}
+
+func TestAudioCover_OversizedOutputIsUnavailableNotNoCover(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "audio_cover_bigout")
+	old := audioCoverMaxBytes
+	audioCoverMaxBytes = 16
+	t.Cleanup(func() { audioCoverMaxBytes = old })
+	res := addAudioResource(t, ctx, audioWithCoverFixture, "bigout")
+
+	p, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 48, 0, context.Background())
+	if err != nil || p != nil {
+		t.Fatalf("want no preview and no error, got %v, %v", p, err)
+	}
+	if n := nullPreviewRows(t, ctx, res.ID); n != 0 {
+		t.Fatalf("an oversized cover must not be stored, got %d rows", n)
+	}
+	if kind, ok := ctx.audioCoverMisses.lookup(res.ID, res.Hash); !ok || kind != coverMissUnavailable {
+		t.Fatalf("miss = %v/%v, want unavailable", kind, ok)
+	}
+}
+
+func TestAudioCover_OversizedPixelsAreRefusedBeforeDecode(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "audio_cover_bigpix")
+	old := audioCoverMaxPixels
+	audioCoverMaxPixels = 100 // the fixture cover is 96x96
+	t.Cleanup(func() { audioCoverMaxPixels = old })
+	res := addAudioResource(t, ctx, audioWithCoverFixture, "bigpix")
+
+	p, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 48, 0, context.Background())
+	if err != nil || p != nil {
+		t.Fatalf("want no preview and no error, got %v, %v", p, err)
+	}
+	if n := nullPreviewRows(t, ctx, res.ID); n != 0 {
+		t.Fatalf("a too-large cover must not be stored, got %d rows", n)
+	}
+}
+
+func TestAudioCover_GlobalConcurrencyBoundHolds(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "audio_cover_bound")
+	ctx.locks.VideoThumbnailGenerationLock = idlock.New[uint](2, nil)
+	real, _ := exec.LookPath("ffmpeg")
+	state := t.TempDir()
+	// Each run registers itself, records how many are registered, lingers, then leaves.
+	writeAudioWrapper(t, ctx, fmt.Sprintf(`mkdir -p %[1]q/run
+touch %[1]q/run/$$
+ls %[1]q/run | wc -l >> %[1]q/count.log
+sleep 0.3
+%[2]q "$@"
+rc=$?
+rm -f %[1]q/run/$$
+exit $rc
+`, state, real))
+
+	var ids []uint
+	for i := 0; i < 8; i++ {
+		ids = append(ids, addAudioResource(t, ctx, audioWithCoverFixture, fmt.Sprintf("bound-%d", i), byte(i+1)).ID)
+	}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id uint) {
+			defer wg.Done()
+			// The shared-cache test DB can refuse a concurrent save; only the
+			// number of simultaneous ffmpeg runs is under test here.
+			_, _ = ctx.LoadOrCreateThumbnailForResource(id, 48, 0, context.Background())
+		}(id)
+	}
+	wg.Wait()
+
+	raw, err := os.ReadFile(filepath.Join(state, "count.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peak := 0
+	for _, f := range strings.Fields(string(raw)) {
+		var n int
+		fmt.Sscan(f, &n)
+		if n > peak {
+			peak = n
+		}
+	}
+	if peak == 0 || peak > 2 {
+		t.Fatalf("peak concurrent ffmpeg runs = %d, want 1..2", peak)
 	}
 }

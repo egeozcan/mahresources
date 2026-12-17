@@ -371,14 +371,22 @@ func encodeDisplayImage(img image.Image, orientation, origW, origH int) (*contra
 // cappedBuffer is a bytes.Buffer that refuses to grow past max.
 type cappedBuffer struct {
 	bytes.Buffer
-	max int
+	max        int
+	overflowed bool
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
 	if c.Len()+len(p) > c.max {
+		c.overflowed = true
 		return 0, errors.New("output exceeds limit")
 	}
 	return c.Buffer.Write(p)
+}
+
+// ReadFrom must be overridden: io.Copy (what os/exec uses) prefers the embedded
+// Buffer's own ReadFrom, which would skip the cap in Write.
+func (c *cappedBuffer) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{c}, r)
 }
 
 // runMagick runs one ImageMagick command with the file on stdin.

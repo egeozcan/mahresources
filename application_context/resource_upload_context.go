@@ -1276,9 +1276,7 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		if _, err = tempFile.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		head := make([]byte, 64<<10)
-		n, _ := io.ReadFull(tempFile, head)
-		contentType = apngContentType(contentType, head[:n])
+		contentType = apngContentTypeFromReader(contentType, tempFile)
 	}
 
 	_, err = tempFile.Seek(0, io.SeekStart)

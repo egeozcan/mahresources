@@ -241,3 +241,14 @@ describe('frameStepDisabled', () => {
     expect(store({ isNovideo: () => true }).frameStepDisabled()).toBe(true);
   });
 });
+
+describe('a skipped frame callback', () => {
+  it('is cancelled when its wait times out, so it cannot fire into a later step', async () => {
+    const v = new FakeVideo(24, 24 * 3, true, true);
+    const cancelled: number[] = [];
+    (v as any).cancelVideoFrameCallback = (h: number) => cancelled.push(h);
+    // A seek inside the shown frame never calls back on this engine; the stepper's wait gives up.
+    await stepper(v).step(1).catch(() => {});
+    expect(cancelled.length).toBeGreaterThan(0);
+  });
+});

@@ -1035,6 +1035,12 @@ func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 		return nil, nil
 	}
 
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(coverPNG))
+	if cfgErr != nil || int64(cfg.Width)*int64(cfg.Height) > audioCoverMaxPixels {
+		log.Printf("audio cover for resource %d is unreadable or too large: %v", resource.ID, cfgErr)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		return nil, nil
+	}
 	img, _, decErr := image.Decode(bytes.NewReader(coverPNG))
 	if decErr != nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
 		log.Printf("audio cover for resource %d did not decode: %v", resource.ID, decErr)
@@ -1069,10 +1075,23 @@ func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 	return resized, nil
 }
 
-// extractAudioCoverPNG copies the audio file to a temp file (many containers need
-// seeking) and asks ffmpeg for its first video stream, the attached picture, as a
-// PNG on stdout. PNG avoids the pixel-format range errors an mjpeg encode raises
-// for PNG or alpha covers. An *exec.ExitError means ffmpeg ran and found nothing.
+// Bounds on an audio cover picture. They are variables so a test can lower them.
+var (
+	// audioCoverMaxBytes caps the PNG ffmpeg may write to stdout.
+	audioCoverMaxBytes = 64 << 20
+	// audioCoverMaxPixels caps the decoded cover, checked from the header first.
+	audioCoverMaxPixels int64 = 40_000_000
+)
+
+// errAudioCoverTooLarge marks a cover that exceeds a bound; it is "unavailable",
+// not "no cover", so it is retried after the short TTL like any other failure.
+var errAudioCoverTooLarge = errors.New("audio cover exceeds the size limit")
+
+// extractAudioCoverPNG asks ffmpeg for the audio file's first video stream, the
+// attached picture, as a PNG on stdout. A local file is read in place; any other
+// filesystem is copied to a temp file first (many containers need seeking). PNG
+// avoids the pixel-format range errors an mjpeg encode raises for PNG or alpha
+// covers. An *exec.ExitError means ffmpeg ran and found nothing.
 func (ctx *MahresourcesContext) extractAudioCoverPNG(
 	httpContext context.Context, // already bounded by the run timeout
 	fs afero.Fs,
@@ -1081,44 +1100,51 @@ func (ctx *MahresourcesContext) extractAudioCoverPNG(
 	if err := ctx.requireFfmpeg(); err != nil {
 		return nil, err
 	}
-	file, err := fs.Open(resource.GetCleanLocation())
-	if err != nil {
-		return nil, fmt.Errorf("failed to open audio file: %w", err)
-	}
-	defer file.Close()
+	inputPath, ok := resolveLocalFilePath(fs, resource.GetCleanLocation())
+	if !ok {
+		file, err := fs.Open(resource.GetCleanLocation())
+		if err != nil {
+			return nil, fmt.Errorf("failed to open audio file: %w", err)
+		}
+		defer file.Close()
 
-	ext := filepath.Ext(resource.GetCleanLocation())
-	tempFile, err := os.CreateTemp("", "audio-cover-*"+ext)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temp file: %w", err)
-	}
-	tempPath := tempFile.Name()
-	defer os.Remove(tempPath)
-	if _, err := io.Copy(tempFile, file); err != nil {
-		tempFile.Close()
-		return nil, fmt.Errorf("failed to copy to temp file: %w", err)
-	}
-	if err := tempFile.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close temp file: %w", err)
+		ext := filepath.Ext(resource.GetCleanLocation())
+		tempFile, err := os.CreateTemp("", "audio-cover-*"+ext)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create temp file: %w", err)
+		}
+		inputPath = tempFile.Name()
+		defer os.Remove(inputPath)
+		if _, err := io.Copy(tempFile, file); err != nil {
+			tempFile.Close()
+			return nil, fmt.Errorf("failed to copy to temp file: %w", err)
+		}
+		if err := tempFile.Close(); err != nil {
+			return nil, fmt.Errorf("failed to close temp file: %w", err)
+		}
 	}
 
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-v", "error",
-		"-i", tempPath,
+		"-i", inputPath,
 		"-map", "0:v:0",
 		"-frames:v", "1",
 		"-c:v", "png",
 		"-f", "image2pipe",
 		"pipe:1",
 	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	stdout := &cappedBuffer{max: audioCoverMaxBytes}
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		// A process killed by the timeout also reports an ExitError; the context
 		// tells the two apart, so a timeout is never read as "no cover".
 		if httpContext.Err() != nil {
 			return nil, httpContext.Err()
+		}
+		if stdout.overflowed {
+			return nil, errAudioCoverTooLarge
 		}
 		return nil, err
 	}

@@ -386,7 +386,11 @@ export const mediaPlaybackMethods = {
       for (const bitmap of old.bitmaps?.values() ?? []) bitmap.close();
       old.bitmaps?.clear();
       if (old.mq) old.mq.removeEventListener('change', old.onMotionChange);
-      if (old.stillImage) old.stillImage.onload = old.stillImage.onerror = null;
+      if (old.stillImage) {
+        old.stillImage.onload = old.stillImage.onerror = null;
+        // A detached Image keeps downloading; dropping its source stops it.
+        old.stillImage.removeAttribute('src');
+      }
       if (old.firstBlobUrl) URL.revokeObjectURL(old.firstBlobUrl);
       if (old.stillUrl) URL.revokeObjectURL(old.stillUrl);
       if (old.originalUrl) URL.revokeObjectURL(old.originalUrl);

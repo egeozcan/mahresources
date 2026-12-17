@@ -18,15 +18,12 @@ func decodeFirstFrame(data []byte) (image.Image, string, error) {
 	if err != nil || format != "gif" {
 		return img, format, err
 	}
-	all, gifErr := gif.DecodeAll(bytes.NewReader(data))
-	if gifErr != nil || len(all.Image) == 0 {
+	// image.Decode stopped after the first frame; only the header is read again for the screen size.
+	cfg, cfgErr := gif.DecodeConfig(bytes.NewReader(data))
+	if cfgErr != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return img, format, nil
 	}
-	w, h := all.Config.Width, all.Config.Height
-	if w <= 0 || h <= 0 {
-		return img, format, nil
-	}
-	canvas := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(canvas, all.Image[0].Bounds(), all.Image[0], all.Image[0].Bounds().Min, draw.Over)
+	canvas := image.NewRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
+	draw.Draw(canvas, img.Bounds(), img, img.Bounds().Min, draw.Over)
 	return canvas, format, nil
 }

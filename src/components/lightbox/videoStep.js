@@ -83,10 +83,16 @@ export function createVideoStepper(video, { hash } = {}) {
   const seekFrame = (g, t, wait = FRAME_CALLBACK_WAIT_MS) =>
     new Promise((resolve) => {
       let done = false;
+      let handle;
       const timer = setTimeout(() => {
-        if (!done) { done = true; resolve({ fired: false }); }
+        if (!done) {
+          done = true;
+          // A skipped callback must not fire later into a step that has moved on.
+          if (handle !== undefined) video.cancelVideoFrameCallback?.(handle);
+          resolve({ fired: false });
+        }
       }, wait);
-      video.requestVideoFrameCallback((_now, metadata) => {
+      handle = video.requestVideoFrameCallback((_now, metadata) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
