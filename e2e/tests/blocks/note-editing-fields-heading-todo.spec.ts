@@ -208,6 +208,33 @@ test.describe('Heading and to-do edit views (milestone 2a)', () => {
     await expect(heading).not.toHaveValue(/\n/);
   });
 
+  test('the first move after the page loads keeps the sheet on screen and the page where it was', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: `Move keeps scroll ${Date.now()}` });
+    noteIds.push(note.ID);
+    for (let i = 0; i < 30; i++) {
+      await apiClient.createBlock(note.ID, 'heading', `a${String(i).padStart(2, '0')}`, { text: `Heading ${i}`, level: 2 });
+    }
+    await page.goto(`/note?id=${note.ID}`);
+    await enterEdit(page);
+    const field = page.getByRole('textbox', { name: 'Heading, level 2' }).nth(20);
+    await field.scrollIntoViewIfNeeded();
+    await field.focus();
+    const before = await page.evaluate(() => {
+      const sheet = document.querySelector('.note-sheet') as HTMLElement;
+      (window as any).__sheetHidden = false;
+      new MutationObserver(() => {
+        if (getComputedStyle(sheet).display === 'none') (window as any).__sheetHidden = true;
+      }).observe(sheet, { attributes: true, attributeFilter: ['style'] });
+      return window.scrollY;
+    });
+    expect(before).toBeGreaterThan(300);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect.poll(async () => (await serverOrder(apiClient, note.ID))[21]).toBe('Heading 20');
+    await expect(page.locator('.block-card').nth(21).locator('textarea')).toBeFocused();
+    expect(await page.evaluate(() => (window as any).__sheetHidden)).toBe(false);
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(120);
+  });
+
   test('Alt+Arrow moves the block from a heading or a to-do field and the field keeps focus and caret', async ({ page, apiClient }) => {
     const note = await apiClient.createNote({ name: `Alt moves ${Date.now()}` });
     noteIds.push(note.ID);

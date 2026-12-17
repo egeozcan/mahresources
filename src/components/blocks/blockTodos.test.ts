@@ -237,3 +237,23 @@ describe('heading keys', () => {
     expect(keyOps.deleteEmpty).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('to-do item ids outside a secure context', () => {
+  test('the first character of an empty list still makes an item when crypto.randomUUID is missing (plain http)', () => {
+    const original = globalThis.crypto.randomUUID;
+    (globalThis.crypto as any).randomUUID = undefined;
+    try {
+      const { c } = todos([]);
+      const el: any = document.createElement('textarea');
+      el.value = 'm';
+      document.createElement('div').appendChild(el);
+      c.startList({ target: el });
+      expect(c.items).toHaveLength(1);
+      expect(c.items[0].label).toBe('m');
+      expect(typeof c.items[0].id).toBe('string');
+      expect(c.items[0].id.length).toBeGreaterThan(0);
+    } finally {
+      (globalThis.crypto as any).randomUUID = original;
+    }
+  });
+});

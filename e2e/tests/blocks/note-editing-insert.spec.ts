@@ -382,6 +382,25 @@ test.describe('Insert blocks: gaps, picker and focus (milestone 3a)', () => {
     await expect(card(page, 1).locator('.cm-content')).toBeFocused();
   });
 
+  test('a click on another gap while the picker is open moves the picker there, and keeps the focus in it', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await focusText(page, 1);
+    await card(page, 2).locator('[data-block-gap]').click();
+    await expect(search(page)).toBeFocused();
+    await card(page, 1).locator('[data-block-gap]').click();
+    await expect(picker(page)).toBeVisible();
+    // The first picker's focus return runs a tick later: it must not take the focus back.
+    await page.waitForTimeout(150);
+    await expect(search(page)).toBeFocused();
+    await page.keyboard.type('head');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => typesOnServer(apiClient, noteId)).toEqual(['heading', 'text', 'text', 'text']);
+    const first = await card(page, 2).locator('[data-markdown-editor]').evaluate((el: any) => el._cmView?.state.doc.toString() ?? null);
+    expect(first === null || first === 'Alpha paragraph').toBe(true);
+  });
+
   test('a gap strip opened with nothing focused sends Escape to the next block\'s handle', async ({ page, apiClient }) => {
     const noteId = await makeNote(apiClient);
     await page.goto(`/note?id=${noteId}`);

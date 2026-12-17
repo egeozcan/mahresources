@@ -5,6 +5,12 @@ import { fitField, isComposing } from '../blockFields.js';
 
 const blank = (item) => String(item?.label ?? '').trim() === '';
 
+// crypto.randomUUID exists only in secure contexts: a note opened over plain
+// http (a LAN host) still gets item ids.
+const newItemId = () => (globalThis.crypto?.randomUUID
+  ? globalThis.crypto.randomUUID()
+  : `todo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
 export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveContentDebouncedFn, registerLeaveEditHook = null, keyOps = null) {
   return {
     block,
@@ -83,7 +89,7 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
       const label = el.value;
       const start = el.selectionStart;
       const end = el.selectionEnd;
-      const fresh = { id: crypto.randomUUID(), label: label.slice(end) };
+      const fresh = { id: newItemId(), label: label.slice(end) };
       item.label = label.slice(0, start);
       this.items = [...this.items.slice(0, idx + 1), fresh, ...this.items.slice(idx + 1)];
       this._focusItem(el.closest('.block-card'), idx + 1, 0);
@@ -112,7 +118,7 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
       const start = row ? 0 : el.selectionStart;
       const end = row ? 0 : el.selectionEnd;
       const label = row ? '' : el.value;
-      const fresh = rest.map((line) => ({ id: crypto.randomUUID(), label: line }));
+      const fresh = rest.map((line) => ({ id: newItemId(), label: line }));
       const caret = fresh[fresh.length - 1].label.length;
       fresh[fresh.length - 1].label += label.slice(end);
       if (row) {
@@ -131,7 +137,7 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
       const el = event.target;
       if (el.value === '' || this.items.length > 0) return;
       const label = el.value;
-      this.items = [{ id: crypto.randomUUID(), label }];
+      this.items = [{ id: newItemId(), label }];
       this._focusItem(el.closest('.block-card'), 0, label.length);
       this.saveContentDebounced();
     },
@@ -198,7 +204,7 @@ export function blockTodos(block, saveContentFn, saveStateFn, getEditMode, saveC
 
     // The "+ Add item" button: a new, empty item with the caret in it.
     addItem(event) {
-      const newItem = { id: crypto.randomUUID(), label: '' };
+      const newItem = { id: newItemId(), label: '' };
       this.items = [...this.items, newItem];
       if (event?.currentTarget) this._focusItem(event.currentTarget.closest('.block-card'), this.items.length - 1, 0);
       this.saveContentFn(this.block.id, { items: this._snapshot() });

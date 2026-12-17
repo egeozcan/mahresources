@@ -126,7 +126,9 @@ export function blockEditor(noteId, initialBlocks = []) {
     pickerOpenerKey: '',
     pickerBlockId: null,
     loading: false,
-    _blocksLoadedOnce: false,
+    // Blocks that came with the page count as the first load: a reload after a
+    // move or insert must not swap the sheet for the spinner.
+    _blocksLoadedOnce: (initialBlocks || []).length > 0,
     error: null,
     _pendingUpdates: {}, // Track pending updates for optimistic UI
     _prevContent: {}, // Snapshot of pre-edit content per block for rollback on save failure
@@ -202,8 +204,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       // A rendering the user has touched is theirs: a widget in it may hold a
       // draft or be saving one, by whatever means it saves (a click, a key, a
       // request still in flight). A background render never replaces it; see
-      // _applyRenderedText. The mark lives on the element, which leaving edit
-      // mode creates afresh.
+      // _applyRenderedText. Leaving edit mode clears the mark (toggleEditMode).
       const touch = (event) => {
         const rendered = event.target.closest?.('[data-text-block-rendered]');
         if (rendered) rendered._touched = true;
@@ -960,6 +961,9 @@ export function blockEditor(noteId, initialBlocks = []) {
         this._returnPickerFocus(saved);
       } else if (focus === 'lost') {
         this.$nextTick(() => {
+          // The click that closed it opened another picker (a second gap, the end
+          // button): that one has the focus now.
+          if (this.pickerOpen) return;
           const active = document.activeElement;
           const gone = !active || active === document.body || !!active.closest?.('[data-block-picker]');
           if (gone) this._returnPickerFocus(saved);
@@ -1357,6 +1361,9 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.closePicker('none');
         this.editMode = false;
         this.shortcutsOpen = false;
+        // The renderings stay across modes now: what was touched while editing is
+        // saved, so the next render may repaint it.
+        for (const el of this._root?.querySelectorAll('[data-text-block-rendered]') ?? []) el._touched = false;
         this.editingBlocks.clear();
         this._resetTextBlocks();
         this.currentBlockId = null;
