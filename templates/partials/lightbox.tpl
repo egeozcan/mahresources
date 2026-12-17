@@ -1,6 +1,14 @@
 <div
     x-data="{
         rendered: false,
+        // WCAG 2.1.4 'turn off': the header Settings menu's 'Single-key viewer shortcuts'.
+        // Read like hoverCard.js previewsEnabled(): unset or null is on, and the value is a
+        // boolean or a 'true'/'false' string.
+        singleKeysOn() {
+            const v = this.$store.savedSetting?.localSettings?.lightboxSingleKeys;
+            if (v === undefined || v === null) return true;
+            return v === true || v === 'true';
+        },
         canNavigate(paging = false) {
             // A nested modal owns the keyboard while open.
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
@@ -44,6 +52,9 @@
             // but bail in a text field, the edit panel, or the auto-focused 'Add tag?' confirm
             // UI — which would otherwise eat the keystroke (BH: H3).
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
+            // Single-key shortcuts turned off in Settings. The Cmd/Ctrl+Z bindings pass no
+            // event, so they stay available.
+            if (event && !this.singleKeysOn()) return false;
             // A bare letter/digit must not fire as part of a browser chord: Cmd/Ctrl+R
             // re-applied the previous image's tags on every page reload, and Ctrl+U undid a
             // tag change on view-source. The bindings that ARE chords (the meta/ctrl+z undo)
@@ -56,6 +67,27 @@
             if (el.isContentEditable) return false;
             if (el.closest && el.closest('[data-edit-panel]')) return false;
             if (el.closest && el.closest('[data-tag-confirm-ui]')) return false;
+            return true;
+        },
+        canMediaShortcut(event) {
+            // Gate for the media keys (P , . < >), passed to $store.lightbox.handleMediaKeydown.
+            // Shares canPanelShortcut's element checks, not its modifier rule.
+            if (!this.singleKeysOn()) return false;
+            if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
+            if (this.$store.lightbox.isExpanded()) return false;
+            if (event.metaKey) return false;
+            // Browser chords stay browser chords, but AltGr (Windows reports it as ctrl+alt)
+            // produces '<' and '>' on some layouts.
+            if ((event.ctrlKey || event.altKey) && !event.getModifierState?.('AltGraph')) return false;
+            if (event.repeat && (event.key === 'p' || event.key === 'P')) return false;
+            // Active only while the viewer itself has focus (WCAG 2.1.4, 'active only on focus'),
+            // and never inside a field, the edit panel, the confirm UI, or a native player,
+            // whose own keys win.
+            const el = document.activeElement;
+            if (!el || !this.$root.contains(el)) return false;
+            if (['INPUT', 'TEXTAREA', 'SELECT', 'VIDEO', 'AUDIO'].includes(el.tagName)) return false;
+            if (el.isContentEditable) return false;
+            if (el.closest('[data-edit-panel], [data-tag-confirm-ui]')) return false;
             return true;
         },
         canCollectionEnter(event) {
@@ -86,7 +118,7 @@
     {# from inside the Description field threw the edit away.                         #}
     @keydown.page-up.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.prev())"
     @keydown.page-down.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.next())"
-    @keydown.space.window="$store.lightbox.isOpen && canShortcut() && ($event.preventDefault(), $store.lightbox.next())"
+    @keydown.space.window="$store.lightbox.isOpen && singleKeysOn() && canShortcut() && ($event.preventDefault(), $store.lightbox.next())"
     {# With a tag collection open, Enter applies all of its tags instead of toggling fullscreen. A held #}
     {# Enter toggles nothing: its repeats would flip fullscreen right after applying a collection. #}
     @keydown.enter.window="$store.lightbox.isOpen && ($store.lightbox.isExpanded() ? (canCollectionEnter($event) && ($event.preventDefault(), $store.lightbox.applyExpandedCollection())) : (!$event.repeat && canShortcut() && $store.lightbox.toggleFullscreen()))"
@@ -118,7 +150,8 @@
     {# reject them for holding the very modifier they are bound to.                     #}
     @keydown.meta.z.window="$store.lightbox.isOpen && canPanelShortcut() && !$event.repeat && ($event.preventDefault(), $store.lightbox.undoLastTagAction())"
     @keydown.ctrl.z.window="$store.lightbox.isOpen && canPanelShortcut() && !$event.repeat && ($event.preventDefault(), $store.lightbox.undoLastTagAction())"
-    @keydown.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && ($store.lightbox.handleCollectionLetterKeydown($event) || $store.lightbox.handleSuggestedTagKeydown($event))"
+    {# Media keys first (they work with or without the quick-tag panel); handleMediaKeydown returns true only when it consumed the key. #}
+    @keydown.window="$store.lightbox.isOpen && ($store.lightbox.handleMediaKeydown($event, canMediaShortcut($event)) || ($store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && ($store.lightbox.handleCollectionLetterKeydown($event) || $store.lightbox.handleSuggestedTagKeydown($event))))"
     @touchstart="$store.lightbox.handleTouchStart($event)"
     @touchmove="$store.lightbox.handleTouchMove($event)"
     @touchend="$store.lightbox.handleTouchEnd($event)"

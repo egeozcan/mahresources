@@ -415,6 +415,7 @@ export const navigationMethods = {
       this._stampHistoryItem();
     }
     this.isOpen = true;
+    this._moveLiveRegion(document.querySelector('[role="dialog"][aria-modal="true"]'));
     this._armMediaLoad();
 
     // WS4 finding 74. There used to be a pre-emptive
@@ -664,6 +665,12 @@ export const navigationMethods = {
     }, 1000);
   },
 
+  // Re-parents the live region (same element, so anything that queries it keeps working).
+  _moveLiveRegion(parent) {
+    const region = this.liveRegion;
+    if (region && parent && region.parentNode !== parent) parent.appendChild(region);
+  },
+
   close() {
     // Back closes without moving focus, so a Name or Description edit would only blur once
     // the panel is gone, after the details its save reads have been dropped. Blurring now
@@ -806,6 +813,10 @@ export const navigationMethods = {
       });
     }
 
+    // The region sits inside the modal dialog while it is open (VoiceOver can ignore a live
+    // region outside an aria-modal dialog). The dialog is about to be hidden, and a region
+    // inside a hidden dialog never speaks, so it goes back to the body before this message.
+    this._moveLiveRegion(document.body);
     this.announce('Media viewer closed');
 
     requestAnimationFrame(() => {

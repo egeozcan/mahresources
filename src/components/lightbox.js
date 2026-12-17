@@ -7,6 +7,7 @@ import { quickTagPanelState, quickTagPanelMethods } from './lightbox/quickTagPan
 import { versionPanelState, versionPanelMethods } from './lightbox/versionPanel.js';
 import { cropPanelState, cropPanelMethods } from './lightbox/cropPanel.js';
 import { frameCaptureState, frameCaptureMethods } from './lightbox/frameCapture.js';
+import { mediaKeysMethods } from './lightbox/mediaKeys.js';
 
 /**
  * Register the lightbox Alpine store
@@ -137,5 +138,6 @@ export function registerLightboxStore(Alpine) {
     ...cropPanelMethods,
     ...frameCaptureMethods,
     ...versionPanelMethods,
+    ...mediaKeysMethods,
   });
 }

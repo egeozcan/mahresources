@@ -70,7 +70,8 @@ test.describe('Lightbox adversary-review fixes', () => {
   test('loading spinner is exposed as a status region with a label', async ({ page }) => {
     const lightbox = await openLightbox(page);
 
-    const spinner = lightbox.locator('[role="status"]');
+    // Not the viewer's announcement region, which also lives inside the dialog now.
+    const spinner = lightbox.locator('[role="status"]:not([aria-live])');
     await expect(spinner).toHaveAttribute('role', 'status');
     // The sr-only text is present in the DOM regardless of the spinner's visibility.
     await expect(spinner.locator('.sr-only')).toHaveText('Loading media');

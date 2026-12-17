@@ -5,7 +5,7 @@ import { FOCUSABLE_IN_CONTAINER, focusFirstIn, focusOn, focusedElement } from '.
 import * as userSettings from '../../userSettings.js';
 
 // Letter keys for the tags of an open collection, in order: the home row, A to L.
-const COLLECTION_KEYS = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
+export const COLLECTION_KEYS = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'];
 
 // Tags in a collection are often one family ("Kamera Ölçeği: Yakın", "Kamera Ölçeği: Uzak"),
 // so their names only differ past the width a slot or a drawer button can show. This lifts
