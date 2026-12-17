@@ -9,6 +9,7 @@ import { cropPanelState, cropPanelMethods } from './lightbox/cropPanel.js';
 import { frameCaptureState, frameCaptureMethods } from './lightbox/frameCapture.js';
 import { mediaKeysMethods } from './lightbox/mediaKeys.js';
 import { mediaFallbackState, mediaFallbackMethods } from './lightbox/mediaFallback.js';
+import { openAnimation } from './lightbox/anim/animClient.js';
 
 /**
  * Register the lightbox Alpine store
@@ -26,6 +27,10 @@ export function registerLightboxStore(Alpine) {
     ...frameCaptureState,
     ...versionPanelState,
     ...mediaFallbackState,
+
+    // The animation Worker client. Not called by the viewer yet; holding it here keeps the Worker
+    // asset (emitted through animClient's new Worker(new URL(...))) in the build until it is wired in.
+    _openAnimation: openAnimation,
 
     // Live region for screen reader announcements
     _liveRegion: null,
