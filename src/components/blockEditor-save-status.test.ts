@@ -618,13 +618,12 @@ describe('unsubmitted fields', () => {
     expect(listeners).not.toContain('beforeunload');
   });
 
-  it('ignores a field in a block whose edit UI is closed, counts it once open', () => {
+  it('counts a field in edit mode even when the block edit UI is closed, as with a calendar Add Event form', () => {
     const ed = pluginEditor();
     const { input, type } = withRoot(ed);
-    ed.editMode = true;
     type(input);
     expect(ed.unsubmitted[7]).toBeUndefined();
-    ed.editingBlocks.add('7');
+    ed.editMode = true;
     type(input);
     expect(ed.unsubmitted[7]).toBe(true);
     expect(ed.saveStatus[7]).toBe('unsubmitted');

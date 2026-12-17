@@ -3874,9 +3874,9 @@ export function blockEditor(noteId, initialBlocks = []) {
           : el.matches(NATIVE_FIELD) && (!!el.closest('form') || el.hasAttribute('name'));
         if (!holdsData) return;
         const block = this.blocks.find((b) => String(b.id) === card.dataset.blockId);
-        // Only a field in a block's edit UI counts: in view mode nothing could submit it
-        // and no Done press would clear it.
-        if (block && this.blockEditing(block.id)) this._markUnsubmitted(block.id, el);
+        // Only a field typed in edit mode counts: in view mode no Done press would clear
+        // it. Not blockEditing(): a calendar's Add Event form opens without its edit UI.
+        if (block && this.editMode) this._markUnsubmitted(block.id, el);
       };
       this._root.addEventListener('input', onField, true);
       this._root.addEventListener('change', onField, true);
