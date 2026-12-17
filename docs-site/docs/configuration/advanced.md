@@ -574,7 +574,12 @@ deferred. A link row another transaction is changing is skipped without waiting
 and left for a later sweep too, but it is not counted as deferred. On SQLite each
 delete, like any write, waits for the database's write lock, up to the busy
 timeout. Either way, a write to the linked tables or to the same link waits for
-at most one batch's delete. When it removes rows, it logs how many
+at most one batch's delete; on PostgreSQL a batch's delete is stopped after 2
+seconds, then tried again and left for a later sweep like a batch whose locks
+were refused. On PostgreSQL the sweep turns row-level security off for its own
+queries: if a row-level security policy would hide rows of a table it checks
+from the database user, that table fails and is reported in the server log,
+rather than the hidden rows being taken for deleted ones. When it removes rows, it logs how many
 per table to the server log and, unless the sweep was cut short by shutdown, to
 the [log viewer](../features/activity-log.md) as a `system` entry with entity
 type `join_row`.
@@ -757,6 +762,7 @@ Each plugin lives in a subdirectory of the plugin path and must contain a `plugi
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Browser origins `/mcp` accepts |
 | `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make note app approval browser-only (needs `-auth`) |
 | `-cleanup-logs-days` | `CLEANUP_LOGS_DAYS` | `0` (disabled) | Delete old logs on startup |
+| `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` (`0` disables) | Delete links to deleted items |
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Plugin directory |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable plugin system |
 | `-plugin-command-path` | `PLUGIN_COMMAND_PATH` | startup `PATH` | Trusted command executable directories |

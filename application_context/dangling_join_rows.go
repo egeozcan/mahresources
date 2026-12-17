@@ -43,9 +43,9 @@ var danglingJoinRowsTableStart func(table string)
 var errDanglingJoinRowSweepInTransaction = errors.New("the dangling join row sweep runs its own transactions and cannot run inside one")
 
 // danglingJoinRowLockRefused, when set, runs each time a PostgreSQL batch's
-// table lock is refused, after its transaction has rolled back and before the
-// batch is tried again or deferred. Tests use it to end the contention at a
-// known point.
+// table lock is refused or its delete runs past danglingJoinRowDeleteTimeout,
+// after its transaction has rolled back and before the batch is tried again or
+// deferred. Tests use it to end the contention at a known point.
 var danglingJoinRowLockRefused func(table string)
 
 // StartDanglingJoinRowSweep runs DeleteDanglingJoinRows after
@@ -127,13 +127,20 @@ func withoutCancellation(err error) error {
 // transaction, so it never holds the writer lock; on PostgreSQL it runs in a
 // short READ ONLY transaction, so its ACCESS SHARE lock on the tables it reads
 // lasts only as long as the read. That lock waits only behind ACCESS EXCLUSIVE
-// (ALTER TABLE, VACUUM FULL, a plain REINDEX's table lock), and the
-// transaction's lock_timeout (danglingJoinRowReadLockTimeout; it bounds the
-// wait for a lock, not the scan) ends the wait: the table fails and the sweep
-// goes on to the next. The primary key's columns are read from the catalog the
-// same way. The delete then names the positions the read found and checks
-// again that a side is missing, so a row whose missing side appeared in
-// between survives.
+// on a table (ALTER TABLE, VACUUM FULL) or on an index the read uses (a
+// REINDEX rebuilding it), and the transaction's lock_timeout
+// (danglingJoinRowReadLockTimeout; it bounds the wait for a lock, not the
+// scan) ends the wait: the table fails and the sweep goes on to the next. The
+// primary key's columns are read from the catalog the same way. The delete
+// then names the positions the read found and checks again that a side is
+// missing, so a row whose missing side appeared in between survives.
+//
+// Both PostgreSQL transactions, the read and the batch, set row_security off.
+// An existence check sees only the rows the role may see, so under row-level
+// security a parent a policy hides would look missing, and its live links
+// would be deleted. With row_security off, a statement a policy would filter
+// fails instead (PostgreSQL grants no bypass by it), and the table is reported
+// as failed.
 //
 // On SQLite the delete removes, at the batch's rowids, the rows that are
 // dangling when it runs: at most danglingJoinRowBatch rows, never a live one.
@@ -147,13 +154,16 @@ func withoutCancellation(err error) error {
 // On PostgreSQL the read also returns each row's ctid, and the delete looks
 // the rows up by ctid (a TID scan: a few hundred tuple fetches, whatever
 // indexes the planner would otherwise pick) and deletes a row only if the
-// tuple at that ctid still holds the key read there and is dangling. A row
-// updated or moved since the read (an UPDATE, VACUUM FULL) is no longer at its
-// ctid and is left for a later sweep; no other row is deleted in its place. A
-// ctid names a tuple within one physical table, so in a partitioned join table
-// each partition can have a tuple at it; the delete removes the tuples its
-// check passed by table oid and ctid together, never another partition's tuple
-// at the same ctid.
+// tuple at that ctid still holds the key read there and that key is still
+// dangling. A row updated or moved since the read (an UPDATE, VACUUM FULL) is
+// no longer at its ctid and is left for a later sweep; a row with another key
+// at that ctid is not deleted in its place. The check is on the key, not on
+// the tuple version: a row deleted and inserted again with the same key that
+// lands at the same ctid (after VACUUM FULL) is deleted if, like the row read
+// there, it is dangling, which no live link is. A ctid names a tuple within
+// one physical table, so in a partitioned join table each partition can have
+// a tuple at it; the delete removes the tuples its check passed by table oid
+// and ctid together, never another partition's tuple at the same ctid.
 //
 // The delete's check reads its statement snapshot, which misses a side another
 // transaction has written but not committed (a tag recreated with its old id,
@@ -183,9 +193,16 @@ func withoutCancellation(err error) error {
 // or a join row, and cannot deadlock with one. A lock the statements take
 // implicitly (on an index a REINDEX is rebuilding, say) waits at most the
 // batch's lock_timeout of one second, and then the batch is retried or
-// deferred like a refused lock. A write to the parent tables waits for at most
-// one batch's delete, and only for a batch that held dangling rows when it was
-// read.
+// deferred like a refused lock. lock_timeout bounds lock waits only, not
+// planning or execution, so the batch also runs with JIT off and a
+// statement_timeout of danglingJoinRowDeleteTimeout: a delete cancelled by it
+// (SQLSTATE 57014, while c is not done) is rolled back, retried and deferred
+// like a refused lock, while a cancellation of c ends the sweep. The app
+// creates no partitioned join tables, where planning alone (JIT compiling a
+// delete over a hundred partitions) has taken seconds, but the bound holds
+// whatever the plan. A write to the parent tables waits for at most one
+// batch's delete, so at most danglingJoinRowDeleteTimeout, and only for a
+// batch that held dangling rows when it was read.
 //
 // A table that fails is reported in the returned error and the sweep goes on
 // to the next; only cancellation of c ends it early. Either way the counts of
@@ -215,6 +232,13 @@ func (ctx *MahresourcesContext) deleteDanglingJoinRows(c context.Context) (remov
 	removed, deferred = map[string]int64{}, map[string]int64{}
 	var errs []error
 	for _, jt := range tables {
+		// A table that returned without an error (a short batch that succeeded
+		// or was deferred) may have seen the cancellation only after its last
+		// statement.
+		if err := c.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		if danglingJoinRowsTableStart != nil {
 			danglingJoinRowsTableStart(jt.Name)
 		}
@@ -328,16 +352,34 @@ const (
 // scan itself.
 const danglingJoinRowReadLockTimeout = "5s"
 
+// danglingJoinRowDeleteTimeout is the statement_timeout of a PostgreSQL batch,
+// and so bounds how long a batch holds the parent tables whatever its plan. A
+// variable only so tests that hold a delete at a gate can raise it.
+var danglingJoinRowDeleteTimeout = 2 * time.Second
+
 // readJoinRowsPostgres runs read in a READ ONLY transaction whose lock_timeout
 // is danglingJoinRowReadLockTimeout, so its locks last no longer than the read
-// and it waits for none of them without bound.
+// and it waits for none of them without bound. row_security is off, so a
+// policy that would hide a row fails the read instead.
 func readJoinRowsPostgres(db *gorm.DB, read func(tx *gorm.DB) error) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(fmt.Sprintf("SET LOCAL lock_timeout = '%s'", danglingJoinRowReadLockTimeout)).Error; err != nil {
-			return err
+		for _, set := range []string{
+			fmt.Sprintf("SET LOCAL lock_timeout = '%s'", danglingJoinRowReadLockTimeout),
+			"SET LOCAL row_security = off",
+		} {
+			if err := tx.Exec(set).Error; err != nil {
+				return err
+			}
 		}
 		return read(tx)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+}
+
+// isStatementTimeoutError reports a statement PostgreSQL cancelled (SQLSTATE
+// 57014). That is also how a cancellation of the caller's context can end a
+// statement, so the caller checks its context too.
+func isStatementTimeoutError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "57014")
 }
 
 // joinRowPosition is a Postgres join row as a batch's read found it: its ctid
@@ -429,12 +471,22 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		var n int64
 		attempt := func() error {
 			return db.Transaction(func(tx *gorm.DB) error {
-				// Bounds every other lock the batch waits for while it holds
-				// the parents (the delete's own, implicit ones): a timeout is
-				// lock_not_available too, so it is retried and deferred like a
-				// refused LOCK TABLE.
-				if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
-					return err
+				// lock_timeout bounds every other lock the batch waits for
+				// while it holds the parents (the delete's own, implicit
+				// ones): a timeout is lock_not_available too, so it is retried
+				// and deferred like a refused LOCK TABLE. statement_timeout
+				// bounds the rest (planning, execution), and JIT, whose
+				// compilation can take seconds, is not worth it for a batch.
+				// row_security: see readJoinRowsPostgres.
+				for _, set := range []string{
+					"SET LOCAL lock_timeout = '1s'",
+					fmt.Sprintf("SET LOCAL statement_timeout = %d", danglingJoinRowDeleteTimeout.Milliseconds()),
+					"SET LOCAL jit = off",
+					"SET LOCAL row_security = off",
+				} {
+					if err := tx.Exec(set).Error; err != nil {
+						return err
+					}
 				}
 				for _, lock := range locks {
 					if err := tx.Exec(lock).Error; err != nil {
@@ -447,7 +499,7 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 					}
 				}
 				res := tx.Exec(del, args...)
-				if isLockContentionError(res.Error) {
+				if isLockContentionError(res.Error) || (isStatementTimeoutError(res.Error) && c.Err() == nil) {
 					return errJoinRowBatchDeferred
 				}
 				n = res.RowsAffected

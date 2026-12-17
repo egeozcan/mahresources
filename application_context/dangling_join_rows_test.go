@@ -468,13 +468,14 @@ func testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t *testing.T, ctx *Mahr
 
 // testDanglingJoinRowRecheckedAtDelete: a row the read found dangling is
 // deleted only if a side is still missing when the delete runs. Here the
-// missing resource appears (with that id) between the read and the delete.
+// missing resource appears (with that id) between the read and the delete; a
+// second row in the same batch stays dangling and is deleted.
 func testDanglingJoinRowRecheckedAtDelete(t *testing.T, ctx *MahresourcesContext) {
 	tag := &models.Tag{Name: "join-sweep-recheck"}
 	if err := ctx.db.Create(tag).Error; err != nil {
 		t.Fatalf("create tag: %v", err)
 	}
-	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID)
+	insertDanglingResourceTags(t, ctx, tag.ID, 2)
 	hooked := false
 	danglingJoinRowsBeforeDelete = func(table string) {
 		if table != "resource_tags" || hooked {
@@ -494,11 +495,14 @@ func testDanglingJoinRowRecheckedAtDelete(t *testing.T, ctx *MahresourcesContext
 	if !hooked {
 		t.Fatal("the read did not report the dangling row, so the delete was never reached")
 	}
-	if got := removed["resource_tags"]; got != 0 {
-		t.Fatalf("removed %d rows, want 0", got)
+	if got := removed["resource_tags"]; got != 1 {
+		t.Fatalf("removed %d rows, want only the row still dangling", got)
 	}
 	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", missingJoinRefID, tag.ID); n != 1 {
 		t.Fatal("the delete removed a row whose resource exists by then")
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ?", missingJoinRefID+1); n != 0 {
+		t.Fatal("the row still dangling survived")
 	}
 }
 
@@ -718,6 +722,33 @@ func TestDanglingJoinRowWithMalformedKeyRemoved_ProductionSQLite(t *testing.T) {
 
 func TestDanglingJoinRowSweepRunsPeriodically(t *testing.T) {
 	testDanglingJoinRowSweepRunsPeriodically(t, createTestContext(t))
+}
+
+// An interval shorter than the first-run delay starts the first sweep after
+// one interval: with the production delay of minutes and an interval of 50 ms,
+// the row is gone within seconds, and the sweep stops on cancellation.
+func TestDanglingJoinRowSweepFirstRunWaitsAtMostOneInterval(t *testing.T) {
+	ctx := createTestContext(t)
+	if danglingJoinRowSweepFirstRun < time.Minute {
+		t.Fatalf("first-run delay %v, want the production delay of minutes", danglingJoinRowSweepFirstRun)
+	}
+	tag := &models.Tag{Name: "join-sweep-first-run"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := ctx.StartDanglingJoinRowSweep(stop, 50*time.Millisecond)
+	waitForJoinRowCount(t, ctx, 0, "after the first sweep")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep did not stop after cancellation")
+	}
 }
 
 // An interval of 0 turns the sweep off: it returns a closed channel and never
