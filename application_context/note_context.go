@@ -99,22 +99,53 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 	// CreateGroup for the one deliberate behaviour change — a panic now
 	// propagates instead of being swallowed into a (nil, nil) return.
 	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Every note write sets the owner, so for a group-limited principal it
-		// is a containment change: judge the note and its owner against the
-		// current tree, not the request's allow-list snapshot, which can predate
-		// an admin moving either out of the subtree. The owner check above ran
-		// on that snapshot, so it is repeated here. The account is re-read for
-		// every principal (see rescopeTx).
-		var err error
-		if tx, err = ctx.rescopeTx(tx); err != nil {
+		// Placing a note in a group (a create with an owner, or an update that
+		// changes or clears it) takes the group tree lock in shared mode, so a
+		// group move, merge or delete in flight commits first and the checks
+		// below see the tree it leaves. The stored owner is read without a row
+		// lock, so the lock still comes before any row lock (see
+		// group_tree_lock.go), and read again under it. A save that keeps the
+		// owner takes no lock and writes no owner column, so it neither queues
+		// behind a long delete or merge nor undoes the re-own one does. The
+		// wait is bounded (ErrGroupTreeBusy).
+		base := tx
+		storedOwner := func() (*uint, error) {
+			if noteQuery.ID == 0 {
+				return nil, nil
+			}
+			var current struct{ OwnerId *uint }
+			err := base.Raw("SELECT owner_id FROM notes WHERE id = ?", noteQuery.ID).Scan(&current).Error
+			return current.OwnerId, err
+		}
+		stored, err := storedOwner()
+		if err != nil {
 			return err
 		}
-		if ctx.isScopedPrincipal() {
-			if ownerId != nil {
-				var ownerCheck models.Group
-				if err := tx.Select("id").First(&ownerCheck, *ownerId).Error; err != nil {
-					return errors.New("owner group not found")
-				}
+		ownerChanged := !sameOptionalUint(stored, ownerId)
+		if ownerChanged {
+			if err := ctx.lockGroupTreeSharedBounded(base); err != nil {
+				return err
+			}
+			if stored, err = storedOwner(); err != nil {
+				return err
+			}
+			ownerChanged = !sameOptionalUint(stored, ownerId)
+		}
+
+		// Judge the note and a new owner against the current tree, not the
+		// request's allow-list snapshot, which can predate an admin moving
+		// either out of the subtree. The owner check above ran on that
+		// snapshot and before the lock, so it is repeated here for every
+		// account: a group deleted while this waited is gone for an admin too,
+		// and Postgres has no foreign key to refuse the dangling owner_id. The
+		// account is re-read for every principal (see rescopeTx).
+		if tx, err = ctx.rescopeTx(base); err != nil {
+			return err
+		}
+		if ownerChanged && ownerId != nil {
+			var ownerCheck models.Group
+			if err := tx.Select("id").First(&ownerCheck, *ownerId).Error; err != nil {
+				return errors.New("owner group not found")
 			}
 		}
 		if noteQuery.ID == 0 {
@@ -144,12 +175,17 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			note.Name = noteQuery.Name
 			note.Description = noteQuery.Description
 			note.Meta = []byte(noteQuery.Meta)
-			note.OwnerId = ownerId
 			note.StartDate = parseHTMLTime(noteQuery.StartDate)
 			note.EndDate = parseHTMLTime(noteQuery.EndDate)
 			note.NoteTypeId = noteTypeId
 
-			if err := tx.Save(&note).Error; err != nil {
+			save := tx
+			if ownerChanged {
+				note.OwnerId = ownerId
+			} else {
+				save = tx.Omit("OwnerId")
+			}
+			if err := save.Save(&note).Error; err != nil {
 				if isForeignKeyError(err) {
 					return errors.New("referenced note type or owner does not exist")
 				}

@@ -22,3 +22,10 @@ func TestOwnerCreateError(t *testing.T) {
 	assert.Equal(t, "internal error", raw.Err)
 	assert.NotContains(t, raw.Body()["message"], "hunter2")
 }
+
+// A note owner change that gave up waiting for the group tree lock wrote
+// nothing and may be retried: 503, like every other ErrGroupTreeBusy.
+func TestOwnerCreateErrorGroupTreeBusyIs503(t *testing.T) {
+	e := ownerCreateError(fmt.Errorf("%w (waited 5s)", ErrGroupTreeBusy))
+	assert.Equal(t, http.StatusServiceUnavailable, e.Status)
+}
