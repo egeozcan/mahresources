@@ -1072,7 +1072,7 @@ func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 		ContentType: "image/jpeg",
 		ResourceId:  &resource.ID,
 	}
-	if err := ctx.db.WithContext(httpContext).Save(nullPreview).Error; err != nil {
+	if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
 		log.Printf("Warning: failed to save audio cover for resource %d: %v", resource.ID, err)
 		// Continue anyway: this request can still be answered from the bytes.
 	}
