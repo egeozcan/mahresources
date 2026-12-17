@@ -50,6 +50,11 @@ func newOwnerLockFixture(t *testing.T, ctx *MahresourcesContext) *ownerLockFixtu
 	if err := ctx.db.Create(f.note).Error; err != nil {
 		t.Fatalf("create note: %v", err)
 	}
+	// The default resource category, which a server creates at startup: a
+	// resource edit checks the category it writes.
+	if err := ctx.db.FirstOrCreate(&models.ResourceCategory{ID: 1, Name: "Default"}).Error; err != nil {
+		t.Fatalf("create the default resource category: %v", err)
+	}
 	f.resource = &models.Resource{Name: "owned resource", OwnerId: &aID, ResourceCategoryId: 1}
 	if err := ctx.db.Create(f.resource).Error; err != nil {
 		t.Fatalf("create resource: %v", err)
