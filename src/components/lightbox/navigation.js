@@ -9,6 +9,9 @@ import { animKindOf } from './mediaPlayback.js';
  * Navigation and pagination state/methods for the lightbox store.
  * All methods use `this` which is bound to the Alpine store.
  */
+/** How long a transient audio-cover failure keeps the placeholder before the cover is asked for again. */
+const AUDIO_COVER_RETRY_MS = 30000;
+
 export const navigationState = {
   // Core state
   isOpen: false,
@@ -96,6 +99,8 @@ export const navigationState = {
   // Audio items (resource id + hash) whose cover art came back 404: the card shows its
   // music-note placeholder for them without asking again this session.
   audioCoverMissing: {},
+  // Transient cover failures: key -> the time the cover may be asked for again.
+  audioCoverRetryAt: {},
 };
 
 export const navigationMethods = {
@@ -1408,12 +1413,36 @@ export const navigationMethods = {
     return item ? `${item.id}:${item.hash || ''}` : '';
   },
 
+  // The placeholder shows while a cover is pinned as absent (the server said no-picture, which will
+  // not change) or while a transient failure is cooling down (so the broken <img> is not left on
+  // screen, yet the cover is asked for again after AUDIO_COVER_RETRY_MS).
   audioCoverMissingFor(item) {
-    return !!this.audioCoverMissing[this.audioCoverKey(item)];
+    const key = this.audioCoverKey(item);
+    if (this.audioCoverMissing[key]) return true;
+    const retryAt = this.audioCoverRetryAt[key];
+    return !!retryAt && Date.now() < retryAt;
   },
 
-  onAudioCoverError(item) {
-    this.audioCoverMissing = { ...this.audioCoverMissing, [this.audioCoverKey(item)]: true };
+  audioCoverUrl(item) {
+    return `/v1/resource/preview?id=${item?.id}&width=600&v=${encodeURIComponent(item?.hash || '')}&fallback=none`;
+  },
+
+  // The <img> cannot read the answer's body, so ask again with fetch: only the server's JSON
+  // {"reason":"no-picture"} pins the placeholder for the session. Anything else (unavailable, a
+  // network error, a slow ffmpeg) keeps the placeholder for a short while and then retries.
+  async onAudioCoverError(item) {
+    const key = this.audioCoverKey(item);
+    this.audioCoverRetryAt = { ...this.audioCoverRetryAt, [key]: Date.now() + AUDIO_COVER_RETRY_MS };
+    try {
+      const response = await fetch(this.audioCoverUrl(item), { credentials: 'same-origin' });
+      if (response.ok) return;
+      const reason = await response.json().then((body) => body?.reason, () => '');
+      if (reason === 'no-picture') {
+        this.audioCoverMissing = { ...this.audioCoverMissing, [key]: true };
+      }
+    } catch {
+      // Offline or aborted: the cool-down above stands.
+    }
   },
 
   // The media only renders while the viewer is open (lightbox.tpl), so closing

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createVideoStepper } from './videoStep.js';
+import { createVideoStepper, videoStepMethods } from './videoStep.js';
 
 /**
  * A video element reduced to what the stepper touches. Frame k covers [k/fps, (k+1)/fps).
@@ -225,5 +225,19 @@ describe('cancelling', () => {
     s.reset();
     const r = await p;
     expect(r.cancelled).toBe(true);
+  });
+});
+
+describe('frameStepDisabled', () => {
+  const store = (extra: Record<string, unknown>) => ({ ...videoStepMethods, animMode: null, currentMediaKind: () => 'video', videoFrameReady: true, isNovideo: () => false, isUnplayable: () => false, ...extra }) as any;
+
+  it('is off for a video with a decoded frame and for a decoder-mode animation', () => {
+    expect(store({}).frameStepDisabled()).toBe(false);
+    expect(store({ animMode: 'decoder', videoFrameReady: false }).frameStepDisabled()).toBe(false);
+  });
+
+  it('is on while a video has no frame yet or shows no picture', () => {
+    expect(store({ videoFrameReady: false }).frameStepDisabled()).toBe(true);
+    expect(store({ isNovideo: () => true }).frameStepDisabled()).toBe(true);
   });
 });

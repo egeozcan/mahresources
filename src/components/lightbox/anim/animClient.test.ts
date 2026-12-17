@@ -168,14 +168,14 @@ describe('failure channels', () => {
     expect(animDecoderEnabled()).toBe(true);
     for (let i = 0; i < 2; i++) {
       const { worker } = setup();
-      worker.emit({ type: 'error', reason: 'x' });
+      worker.emit({ type: 'error', reason: 'worker-error: x' });
       expect(animDecoderEnabled()).toBe(i === 0);
     }
     resetAnimBreaker();
-    setup().worker.emit({ type: 'error', reason: 'x' });
+    setup().worker.emit({ type: 'error', reason: 'worker-error: x' });
     const ok = setup();
     ok.worker.emit({ type: 'frame', index: 0, seq: ok.anim.request(0), bitmap: bitmap() });
-    setup().worker.emit({ type: 'error', reason: 'x' });
+    setup().worker.emit({ type: 'error', reason: 'worker-error: x' });
     expect(animDecoderEnabled()).toBe(true);
     recordAnimResult(false);
     expect(animDecoderEnabled()).toBe(false);
@@ -199,5 +199,74 @@ describe('close', () => {
     expect(calls.error).toHaveLength(0);
     anim.request(1);
     expect(worker.frames()).toHaveLength(1);
+  });
+});
+
+describe('breaker counts environment failures only', () => {
+  it('content errors never trip it', () => {
+    for (const reason of ['too-large', 'too-many-frames', 'bad-ihdr', 'truncated', 'http-404', 'not-animated', 'too-large', 'too-large']) {
+      setup().worker.emit({ type: 'error', reason });
+    }
+    expect(animDecoderEnabled()).toBe(true);
+  });
+
+  it('worker-unavailable, worker-error, worker-messageerror, worker: and timeout do', async () => {
+    setup().worker.onerror?.({ message: 'x' });
+    setup().worker.onmessageerror?.();
+    expect(animDecoderEnabled()).toBe(false);
+    resetAnimBreaker();
+    setup().worker.emit({ type: 'error', reason: 'worker: boom' });
+    const { anim } = setup();
+    anim.request(0);
+    vi.advanceTimersByTime(5001);
+    expect(animDecoderEnabled()).toBe(false);
+  });
+
+  it('a content error between two environment failures does not reset the count either way', () => {
+    setup().worker.emit({ type: 'error', reason: 'worker-error: x' });
+    setup().worker.emit({ type: 'error', reason: 'too-large' });
+    expect(animDecoderEnabled()).toBe(true);
+  });
+});
+
+describe('first-frame clock for whole-file kinds', () => {
+  it('starts when the body has arrived, not at the first request', () => {
+    const { worker, anim, calls } = setup({ kind: 'webp' });
+    anim.request(0);
+    vi.advanceTimersByTime(60000); // a slow download
+    expect(calls.error).toEqual([]);
+    worker.emit({ type: 'loaded' });
+    vi.advanceTimersByTime(4999);
+    expect(calls.error).toEqual([]);
+    vi.advanceTimersByTime(2);
+    expect(calls.error).toEqual(['timeout']);
+  });
+
+  it('a request made after loading starts the clock at once; a frame cancels it', () => {
+    const { worker, anim, calls } = setup({ kind: 'apng' });
+    worker.emit({ type: 'loaded' });
+    vi.advanceTimersByTime(20000);
+    expect(calls.error).toEqual([]);
+    const s = anim.request(0);
+    worker.emit({ type: 'frame', index: 0, seq: s, bitmap: bitmap() });
+    vi.advanceTimersByTime(60000);
+    expect(calls.error).toEqual([]);
+  });
+
+  it('a download that never finishes fails with download-timeout, which is not an environment failure', () => {
+    const { anim, calls } = setup({ kind: 'avif', downloadTimeoutMs: 30000 });
+    anim.request(0);
+    vi.advanceTimersByTime(30001);
+    expect(calls.error).toEqual(['download-timeout']);
+    expect(animDecoderEnabled()).toBe(true);
+  });
+
+  it('bytes handed over in hand count as loaded (first-frame clock from the request)', () => {
+    const worker = new FakeWorker();
+    const onError = vi.fn();
+    const anim = openAnimation({ kind: 'webp', bytes: new ArrayBuffer(8), createWorker: (() => worker) as any, onError });
+    anim.request(0);
+    vi.advanceTimersByTime(5001);
+    expect(onError).toHaveBeenCalledWith('timeout');
   });
 });

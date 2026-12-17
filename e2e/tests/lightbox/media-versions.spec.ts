@@ -108,6 +108,42 @@ test.describe('Lightbox: versions of animated and unviewable resources', () => {
     expect(px[0]).toBeLessThan(60);
   });
 
+  test('Save frame on a historical video version sends that version while the current file is a PNG', async ({ page, apiClient }) => {
+    const resource = await apiClient.createResource({ filePath: path.join(ASSETS, 'sample-image-38.png'), name: `Versioned clip ${runId}`, ownerId: ownerGroupId });
+    created.push(resource.ID);
+    await addVersion(page.request, resource.ID, 'clip.webm', 'video/webm', fs.readFileSync(path.join(ASSETS, 'sample-video-vp9.webm')));
+    const versions = await addVersion(page.request, resource.ID, 'now.png', 'image/png', fs.readFileSync(uniqueAssetFile(path.join(ASSETS, 'sample-image-36.png'))));
+    const historical = versions.find((v: any) => v.contentType.startsWith('video/'));
+    expect(historical).toBeTruthy();
+    expect(versions.at(-1).contentType).toBe('image/png');
+
+    await openVersion(page, resource.ID, historical.versionNumber);
+    const video = page.locator(`${LIGHTBOX} [data-lightbox-media] video`);
+    await expect(video).toBeVisible();
+    await page.evaluate(async () => {
+      const el = document.querySelector('[data-lightbox-media] video') as HTMLVideoElement;
+      el.pause();
+      await new Promise<void>((resolve) => {
+        if (el.readyState >= 2) return resolve();
+        el.addEventListener('loadeddata', () => resolve(), { once: true });
+      });
+    });
+    const capture = page.locator(`${LIGHTBOX} [data-capture-frame]`);
+    await expect(capture).toBeEnabled();
+
+    let body = '';
+    await page.route('**/v1/resources/frame', async (route) => {
+      body = route.request().postDataBuffer()?.toString('latin1') ?? '';
+      await route.continue();
+    });
+    const response = page.waitForResponse((r) => r.url().includes('/v1/resources/frame'));
+    await capture.click();
+    const result = await response;
+    expect(body).toMatch(new RegExp(`name="versionId"\\r\\n\\r\\n${historical.id}\\r\\n`));
+    expect(result.status(), await result.text()).toBe(200);
+    created.push((await result.json()).id as number);
+  });
+
   test('the "Current Version cannot be displayed" card offers Download and the resource page', async ({ page, apiClient }) => {
     const resource = await apiClient.createResource({ filePath: path.join(ASSETS, 'sample-image-39.png'), name: `Versioned PDF ${runId}`, ownerId: ownerGroupId });
     created.push(resource.ID);

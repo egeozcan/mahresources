@@ -303,3 +303,32 @@ func TestAudioCover_MissCacheKeepsItsKindAndTTL(t *testing.T) {
 		t.Errorf("kind after re-add = %v", k)
 	}
 }
+
+// A transient failure on a video (here: ffmpeg outlives the run timeout) must not pin the placeholder:
+// the next request runs ffmpeg again and gets the frame. A definitive rejection of the file stays cached
+// (api_tests TestPreviewFallbackNoneSaysUnavailableForAVideoFFmpegFailsOn).
+func TestVideoThumbnail_TransientFailureIsNotCached(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "video_thumb_transient")
+	res := addAudioResource(t, ctx, "../e2e/test-assets/sample-video.mp4", "transient-video")
+
+	good := ctx.Config.FfmpegPath
+	broken := filepath.Join(t.TempDir(), "ffmpeg")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Config.FfmpegPath = broken
+	ctx.Config.VideoThumbnailTimeout = 300 * time.Millisecond
+	if p, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 600, 0, context.Background()); p != nil || err == nil {
+		t.Fatalf("preview=%v err=%v, want nil and an error from the timed-out ffmpeg", p, err)
+	}
+	ctx.Config.VideoThumbnailTimeout = 20 * time.Second
+	if ctx.audioCoverMisses.has(res.ID, res.Hash) {
+		t.Fatal("a transient video failure was remembered in the shared miss cache")
+	}
+
+	ctx.Config.FfmpegPath = good
+	p, err := ctx.LoadOrCreateThumbnailForResource(res.ID, 600, 0, context.Background())
+	if err != nil || p == nil {
+		t.Fatalf("preview=%v err=%v, want a thumbnail on the retry", p, err)
+	}
+}

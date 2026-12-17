@@ -62,3 +62,28 @@ describe('frame card', () => {
     expect(store.frameCard).toMatchObject({ status: 'error' });
   });
 });
+
+describe('_captureSource for a video', () => {
+  const video = { readyState: 4, videoWidth: 4, videoHeight: 3, currentTime: 1.5 };
+  const make = () => ({
+    ...frameCaptureState,
+    ...frameCaptureMethods,
+    animMode: null,
+    announce: vi.fn(),
+    _currentVideoElement: () => video,
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {} }) }) });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names a displayed historical version so the server does not judge it by the current file', () => {
+    const src = make()._captureSource({ id: 7, displayedVersion: { id: 42 } });
+    expect(src.fields).toEqual({ time: '1.5', versionId: '42' });
+  });
+
+  it('sends no versionId when no version is displayed', () => {
+    expect(make()._captureSource({ id: 7 }).fields).toEqual({ time: '1.5' });
+  });
+});

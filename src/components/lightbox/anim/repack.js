@@ -27,7 +27,7 @@
  * @property {boolean} oriented the file carries orientation metadata the frames would lose
  * @property {RepackedFrame[]} frames
  */
-import { AnimParseError, MAX_BYTES, MAX_FRAMES, MAX_PIXELS, normalizeDelay } from './guards.js';
+import { AnimParseError, MAX_BYTES, MAX_FRAMES, MAX_OUTPUT_FACTOR, MAX_PIXELS, normalizeDelay } from './guards.js';
 
 const CRC = (() => {
   const t = new Uint32Array(256);
@@ -88,6 +88,7 @@ export function splitApng(b, limits = {}) {
   const maxBytes = limits.maxBytes ?? MAX_BYTES;
   const maxPixels = limits.maxPixels ?? MAX_PIXELS;
   const maxFrames = limits.maxFrames ?? MAX_FRAMES;
+  const maxOutput = limits.maxOutputBytes ?? maxBytes * MAX_OUTPUT_FACTOR;
   if (b.length > maxBytes) throw new AnimParseError('too-large');
   if (b.length < 8 || PNG_SIG.some((v, i) => b[i] !== v)) throw new AnimParseError('not-png');
   let p = 8;
@@ -152,6 +153,12 @@ export function splitApng(b, limits = {}) {
   if (frames.length === 0) throw new AnimParseError(truncated ? 'truncated' : 'no-frames');
   const W = be32(ihdr, 0);
   const H = be32(ihdr, 4);
+  // Every frame repeats the shared pre-IDAT chunks, so a large iCCP times the frame count can dwarf
+  // the input. Refuse before building anything.
+  const sharedBytes = pre.reduce((n, [, d]) => n + 12 + d.length, 0);
+  let outputBytes = 0;
+  for (const f of frames) outputBytes += 8 + 25 + 12 + sharedBytes + f.parts.reduce((n, d) => n + 12 + d.length, 0);
+  if (outputBytes > maxOutput) throw new AnimParseError('too-large');
   const sig = new Uint8Array(PNG_SIG);
   const iend = pngChunk('IEND', new Uint8Array(0));
   const out = frames.map((f, i) => {
@@ -197,6 +204,8 @@ export function splitWebp(b, limits = {}) {
   const maxPixels = limits.maxPixels ?? MAX_PIXELS;
   const maxFrames = limits.maxFrames ?? MAX_FRAMES;
   const copyIccp = limits.copyIccp ?? true;
+  const maxOutput = limits.maxOutputBytes ?? maxBytes * MAX_OUTPUT_FACTOR;
+  let outputBytes = 0;
   if (b.length > maxBytes) throw new AnimParseError('too-large');
   if (b.length < 12 || fourcc(b, 0) !== 'RIFF' || fourcc(b, 8) !== 'WEBP') throw new AnimParseError('not-webp');
   let p = 12;
@@ -255,6 +264,9 @@ export function splitWebp(b, limits = {}) {
         q += 8 + ss + (ss & 1);
       }
       if (!hasImage) throw new AnimParseError('empty-frame');
+      // Each frame repeats the ICCP chunk: bound the total before copying it again.
+      outputBytes += 12 + 18 + (iccp && copyIccp ? 8 + iccp.length + 1 : 0) + d.length;
+      if (outputBytes > maxOutput) throw new AnimParseError('too-large');
       // The alpha flag is always set: Chromium treats a lossless frame whose alpha lives in the
       // bitstream as opaque without it (spike).
       const x8 = new Uint8Array(10);

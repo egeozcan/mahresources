@@ -107,7 +107,12 @@ export const frameCaptureMethods = {
     // After a step the presented frame's own timestamp names it; otherwise wherever the video sits.
     const time = this.videoPresentedTime?.(video) ?? video.currentTime;
     const label = formatFrameTime(time);
-    return { canvas, label, fields: { time: String(time) }, saved: `Frame at ${label} saved as a new image` };
+    // A historical version names its own file: without versionId the server judges the capture by the
+    // resource's current type (a PNG now, or a different video).
+    const fields = { time: String(time) };
+    const versionId = item.displayedVersion?.id;
+    if (versionId) fields.versionId = String(versionId);
+    return { canvas, label, fields, saved: `Frame at ${label} saved as a new image` };
   },
 
   async captureFrame() {

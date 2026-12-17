@@ -338,3 +338,20 @@ func TestSaveFrame_ScopedPrincipalCannotUseAVersionOutsideItsSubtree(t *testing.
 	assert.Equal(t, http.StatusNotFound, res.code, string(res.body))
 	frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(f.rInID), "frameIndex": "1"}, createTestPNG(t, 12, 15), scoped))
 }
+
+// A resource whose current file is a PNG but whose older version is an MP4: a frame saved from that
+// version is named by its time, and without the version the PNG is refused.
+func TestSaveFrame_VersionIdOfAVideoVersion(t *testing.T) {
+	tc := SetupTestEnv(t)
+	current := seedAnimated(t, tc, "became-a-png.png", "image/png")
+	mp4 := &models.ResourceVersion{ResourceID: current.ID, VersionNumber: 1, Hash: "v-mp4-" + t.Name(), ContentType: "video/mp4", Location: "/x/v1.mp4"}
+	require.NoError(t, tc.DB.Create(mp4).Error)
+
+	res := postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "time": "1.5"}, createTestPNG(t, 17, 15), nil)
+	assert.Equal(t, http.StatusBadRequest, res.code, string(res.body))
+
+	id := frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "time": "1.5", "versionId": fmt.Sprint(mp4.ID)}, createTestPNG(t, 18, 15), nil))
+	var saved models.Resource
+	require.NoError(t, tc.DB.First(&saved, id).Error)
+	assert.Contains(t, saved.Name, "frame 0:01.500")
+}

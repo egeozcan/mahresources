@@ -14,12 +14,22 @@
  * Native objects stay in plain fields here, never in Alpine state (a proxied native object
  * breaks transfer): the caller keeps this controller in a module-level Map, not on the store.
  */
-import { FIRST_FRAME_TIMEOUT_MS, MAX_BYTES } from './guards.js';
+import { DOWNLOAD_TIMEOUT_MS, FIRST_FRAME_TIMEOUT_MS, MAX_BYTES } from './guards.js';
 
 const MAX_IN_FLIGHT = 2;
 const BREAKER_LIMIT = 2;
 
 let consecutiveFailures = 0;
+
+/**
+ * Only environment failures trip the breaker: the Worker could not start or crashed, or it stalled
+ * after the whole file arrived. A content error (too-large, too-many-frames, bad-*, truncated,
+ * http-*, not-animated, ...) says something about one file, not about whether the decoder works
+ * here, so a run of oversized files must not switch decoder mode off for the session.
+ */
+export function isEnvironmentFailure(reason) {
+  return /^(worker-|worker:|timeout$)/.test(String(reason));
+}
 
 /** False once two consecutive items failed in the Worker: the viewer then skips decoder mode for the session. */
 export function animDecoderEnabled() {
@@ -49,7 +59,8 @@ function defaultCreateWorker() {
  * @property {boolean} [useImageDecoder] decided on the UI side: ImageDecoder exists and the context is secure
  * @property {boolean} [copyIccp] WebP only: copy the ICCP chunk into every frame (default true)
  * @property {() => Worker} [createWorker] injectable for tests
- * @property {number} [firstFrameTimeoutMs]
+ * @property {number} [firstFrameTimeoutMs] measured from the first request (GIF) or from the Worker's 'loaded' message (whole-file kinds)
+ * @property {number} [downloadTimeoutMs] whole-file kinds: the longest the body may take after the first request
  * @property {(animated: boolean) => void} [onVerdict]
  * @property {(meta: { width: number, height: number, loop: number, oriented: boolean }) => void} [onMeta]
  * @property {(count: { count: number, delays: Array<number|null>, final: boolean }) => void} [onCount]
@@ -67,6 +78,10 @@ export function openAnimation(o) {
   let failed = false;
   let gotFrame = false;
   let timer = null;
+  let downloadTimer = null;
+  // Whole-file kinds (APNG, WebP, AVIF) deliver nothing until the body is complete, so the
+  // first-frame clock must not include the download: it starts on the Worker's 'loaded' message.
+  let loaded = o.kind === 'gif' || !!o.bytes;
   /** @type {Set<string>} seq:index of in-flight decode-ahead requests */
   const ahead = new Set();
   /** @type {Worker | null} */
@@ -76,6 +91,7 @@ export function openAnimation(o) {
     closed = true;
     queued = null;
     if (timer) { clearTimeout(timer); timer = null; }
+    if (downloadTimer) { clearTimeout(downloadTimer); downloadTimer = null; }
     if (worker) {
       try { worker.postMessage({ type: 'close' }); } catch { /* already gone */ }
       worker.terminate();
@@ -87,8 +103,18 @@ export function openAnimation(o) {
     if (closed || failed) return;
     failed = true;
     shutdown();
-    recordAnimResult(false);
+    if (isEnvironmentFailure(reason)) recordAnimResult(false);
     o.onError?.(reason);
+  }
+
+  function startTimers() {
+    if (gotFrame || seq === 0) return;
+    if (loaded) {
+      if (downloadTimer) { clearTimeout(downloadTimer); downloadTimer = null; }
+      if (!timer) timer = setTimeout(() => fail('timeout'), o.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS);
+    } else if (!downloadTimer) {
+      downloadTimer = setTimeout(() => fail('download-timeout'), o.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+    }
   }
 
   function send(index, isAhead) {
@@ -116,6 +142,7 @@ export function openAnimation(o) {
       case 'meta': o.onMeta?.(m); break;
       case 'count': o.onCount?.(m); break;
       case 'original': o.onOriginal?.(m.bytes); break;
+      case 'loaded': loaded = true; startTimers(); break;
       case 'error': fail(m.reason); break;
       case 'frame': {
         inFlight = Math.max(0, inFlight - 1);
@@ -160,9 +187,7 @@ export function openAnimation(o) {
     request(index) {
       if (closed) return seq;
       seq++;
-      if (!timer && !gotFrame) {
-        timer = setTimeout(() => fail('timeout'), o.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS);
-      }
+      startTimers();
       if (inFlight < MAX_IN_FLIGHT) { queued = null; send(index, false); } else queued = { index };
       return seq;
     },

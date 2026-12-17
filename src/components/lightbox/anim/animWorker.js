@@ -12,6 +12,7 @@
  *   {type:'meta', width, height, loop, oriented}
  *   {type:'count', count, delays, final}             again whenever streaming adds frames
  *   {type:'frame', index, seq, bitmap, delay?}       bitmap is null when the request was skipped as stale
+ *   {type:'loaded'}                                  APNG/WebP/AVIF: the whole body has arrived (starts the first-frame clock)
  *   {type:'original', bytes}                         the whole file, once held: the UI hands it to the hidden <img>
  *                                                    so "Save image as" / "Copy image" / drag-out yield the original animation
  *   {type:'error', reason}
@@ -161,6 +162,7 @@ async function gifFrame(m) {
 
 async function openContainer(m) {
   const bytes = m.bytes ? new Uint8Array(m.bytes) : await readAll(m);
+  post({ type: 'loaded' });
   const split = m.kind === 'apng' ? splitApng : splitWebp;
   const anim = split(bytes, { maxBytes: session.maxBytes, copyIccp: m.copyIccp !== false });
   const canvas = new OffscreenCanvas(anim.width, anim.height);
@@ -252,6 +254,7 @@ async function openAvif(m) {
   if (!m.useImageDecoder || typeof ImageDecoder !== 'function') throw new AnimParseError('no-imagedecoder');
   session.avifBytes = m.bytes ? new Uint8Array(m.bytes) : await readAll(m);
   if (session.avifBytes.length > session.maxBytes) throw new AnimParseError('too-large');
+  post({ type: 'loaded' });
   const decoder = newAvifDecoder();
   await decoder.tracks.ready;
   await decoder.completed;

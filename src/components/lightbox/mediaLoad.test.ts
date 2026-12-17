@@ -180,13 +180,40 @@ describe('lightbox audio', () => {
     expect(store.isZoomable()).toBe(false);
   });
 
-  it('remembers a cover that 404ed per resource and hash only', () => {
+  const answer = (status: number, body: unknown) =>
+    vi.fn(async () => ({ ok: status < 400, status, json: async () => body }));
+
+  it('pins a cover only when the server says no-picture, per resource and hash', async () => {
+    (globalThis as any).fetch = answer(404, { reason: 'no-picture' });
     const store = makeStore([audioItem(1), audioItem(2)]);
     expect(store.audioCoverMissingFor(store.items[0])).toBe(false);
-    store.onAudioCoverError(store.items[0]);
+    await store.onAudioCoverError(store.items[0]);
+    expect((globalThis as any).fetch.mock.calls[0][0]).toContain('fallback=none');
     expect(store.audioCoverMissingFor(store.items[0])).toBe(true);
+    expect(store.audioCoverMissing[store.audioCoverKey(store.items[0])]).toBe(true);
     expect(store.audioCoverMissingFor(store.items[1])).toBe(false);
     expect(store.audioCoverMissingFor({ ...store.items[0], hash: 'changed' })).toBe(false);
+  });
+
+  it('a transient failure shows the placeholder briefly but is not pinned, and is retried later', async () => {
+    vi.useFakeTimers();
+    try {
+      (globalThis as any).fetch = answer(404, { reason: 'unavailable' });
+      const store = makeStore([audioItem(1)]);
+      const pending = store.onAudioCoverError(store.items[0]);
+      expect(store.audioCoverMissingFor(store.items[0])).toBe(true); // no broken image meanwhile
+      await pending;
+      expect(store.audioCoverMissing[store.audioCoverKey(store.items[0])]).toBeUndefined();
+      expect(store.audioCoverMissingFor(store.items[0])).toBe(true);
+      vi.advanceTimersByTime(31000);
+      expect(store.audioCoverMissingFor(store.items[0])).toBe(false);
+
+      (globalThis as any).fetch = vi.fn(async () => { throw new Error('offline'); });
+      await store.onAudioCoverError(store.items[0]);
+      expect(store.audioCoverMissing[store.audioCoverKey(store.items[0])]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

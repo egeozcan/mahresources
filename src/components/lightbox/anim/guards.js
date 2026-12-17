@@ -19,6 +19,10 @@ export const FRAME_CACHE_MIN = 2;
 export const FRAME_CACHE_MAX = 8;
 /** The Worker has this long to deliver its first frame before the viewer falls back. */
 export const FIRST_FRAME_TIMEOUT_MS = 5000;
+/** Whole-file kinds (APNG, WebP, AVIF): the body must finish arriving within this, then FIRST_FRAME_TIMEOUT_MS applies. */
+export const DOWNLOAD_TIMEOUT_MS = 120000;
+/** Repacked APNG/WebP frames (each a standalone file) may total at most this many times the input cap. */
+export const MAX_OUTPUT_FACTOR = 2;
 
 /** Thrown by the demuxers for malformed or over-limit input; anything else is a bug. */
 export class AnimParseError extends Error {

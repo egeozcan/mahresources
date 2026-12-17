@@ -446,8 +446,13 @@ origins; none of them needs ImageDecoder. Only animated AVIF depends on ImageDec
     renders the canvas), so the canvas is never blank when it appears.
   - Worker failures are caught on every channel: the constructor's try/catch, `worker.onerror` (a module Worker
     that fails to load reports asynchronously, not by throwing), `worker.onmessageerror`, `{type:'error'}`
-    messages, and the 5 s first-frame timeout; each routes to the same pause-only fallback and counts toward the
-    circuit breaker.
+    messages, and the 5 s first-frame timeout; each routes to the same pause-only fallback. Only environment
+    failures (worker-unavailable, worker-error, worker-messageerror, an unexpected `worker:` exception, the
+    first-frame timeout) count toward the circuit breaker; a content error (too-large, bad-*, truncated, http-*)
+    says something about one file and does not. For APNG, WebP and AVIF the Worker reads the whole body before it
+    can answer, so the 5 s clock starts at its `loaded` message, with a separate 120 s download limit
+    (`download-timeout`, not an environment failure). The repacked per-frame files of an APNG or WebP are bounded
+    to twice the input cap in total (`too-large`), since each frame repeats the shared iCCP/PLTE chunks.
   - The hit-target img's transition list excludes opacity (an explicit `transition-[max-width,width,height,
     transform]` replaces `transition-all` while an animation is displayed), so the opacity flip between modes is
     instant, and it carries `motion-reduce:transition-none` like the other stage media.

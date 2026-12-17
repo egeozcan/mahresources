@@ -279,6 +279,11 @@ export const videoStepMethods = {
     return this.currentMediaKind() === 'video' && this.videoFrameReady && !this.isNovideo?.() && !this.isUnplayable?.();
   },
 
+  // The frame-step buttons are shown for a video but inert until it has a decoded frame to step.
+  frameStepDisabled() {
+    return this.animMode ? false : !this.videoStepAvailable();
+  },
+
   // The `,` `.` keys and the Previous/Next frame buttons. False (key left alone) when nothing steps.
   frameStep(direction) {
     if (this.animMode) return this.animStep(direction);

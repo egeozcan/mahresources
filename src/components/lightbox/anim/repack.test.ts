@@ -196,3 +196,23 @@ describe('splitWebp', () => {
     expect(reason(() => splitWebp(fixture('tw.webp'), { maxBytes: 1000 }))).toBe('too-large');
   });
 });
+
+describe('repacked output budget', () => {
+  const reason = (f: () => unknown) => { try { f(); } catch (e) { expect(e).toBeInstanceOf(AnimParseError); return (e as AnimParseError).reason; } return 'no error'; };
+
+  it('APNG: a large shared chunk repeated into every frame is refused, not materialised', () => {
+    const frames = Array.from({ length: 20 }, () => ({ w: 2, h: 2 }));
+    const big = apng({ frames, extra: chunk('iCCP', new Uint8Array(300 * 1024)) });
+    // 300 KB x 20 frames = 6 MB of output from a ~300 KB file; the default budget is 2x maxBytes.
+    expect(reason(() => splitApng(big, { maxBytes: 1024 * 1024 }))).toBe('too-large');
+    const small = apng({ frames, extra: chunk('iCCP', new Uint8Array(100)) });
+    expect(splitApng(small, { maxBytes: 1024 * 1024 }).frames).toHaveLength(20);
+  });
+
+  it('WebP: the ICCP chunk repeated into every frame counts against the budget; copyIccp:false does not', () => {
+    const b = fixture('twicc.webp');
+    expect(splitWebp(b).frames.length).toBeGreaterThan(1);
+    expect(reason(() => splitWebp(b, { maxOutputBytes: b.length / 2 }))).toBe('too-large');
+    expect(splitWebp(b, { maxOutputBytes: b.length * 4 }).frames.length).toBeGreaterThan(1);
+  });
+});

@@ -197,7 +197,13 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 				case errors.Is(err, errNoVideoStream):
 					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
 					return nil, nil
+				case errors.Is(err, errTransientVideoThumbnail):
+					// A timeout or a busy generation lock says nothing about the file: it is not
+					// remembered, so the next request tries again instead of pinning the placeholder
+					// for ten minutes. This request still answers "unavailable" through the error.
 				default:
+					// ffmpeg ran and rejected the file: remembered like a coverless audio file, so a
+					// list of broken videos does not run ffmpeg again on every view.
 					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
 				}
 				return nil, fmt.Errorf("error generating video thumbnail: %w", err)
@@ -534,6 +540,14 @@ func truncateStderr(stderr string, maxLen int) string {
 		return stderr
 	}
 	return stderr[:maxLen] + "... (truncated)"
+}
+
+// errTransientVideoThumbnail marks a thumbnail failure that is about the server's moment (the run
+// timed out, the generation lock stayed busy) and not about the file.
+var errTransientVideoThumbnail = errors.New("transient video thumbnail failure")
+
+func errVideoThumbnailTransient(msg string) error {
+	return fmt.Errorf("%s: %w", msg, errTransientVideoThumbnail)
 }
 
 // errNoVideoStream marks an ffmpeg failure that means the file has no video
@@ -927,13 +941,13 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 
 	// Check if the lock was successfully acquired
 	if !lockAcquired {
-		return nil, errors.New("failed to acquire video thumbnail generation lock")
+		return nil, errVideoThumbnailTransient("failed to acquire video thumbnail generation lock")
 	}
 
 	// Handle potential errors from thumbnail generation
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errors.New("video thumbnail generation timed out")
+			return nil, errVideoThumbnailTransient("video thumbnail generation timed out")
 		}
 		return nil, fmt.Errorf("video thumbnail generation error: %w", err)
 	}

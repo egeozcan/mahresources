@@ -131,7 +131,7 @@ test.describe('finding 79 (rejected) — the grid checkboxes track the bulk-sele
     expect(await storeCount(page)).toBe(0);
   });
 
-  test("the page's two unnamed checked checkboxes are the header settings toggles", async ({ page }) => {
+  test("the page's unnamed checked checkboxes are the header settings toggles", async ({ page }) => {
     await page.goto(`/resources?OwnerId=${ownerGroupId}`);
     await expect(page.locator('input.card-checkbox')).toHaveCount(RESOURCE_COUNT);
 
@@ -152,11 +152,12 @@ test.describe('finding 79 (rejected) — the grid checkboxes track the bulk-sele
         })),
     );
 
-    // The report counted two. They are these two, they are hidden inside the
-    // collapsed gear dropdown, and they are on by default.
-    expect(probed.map((c) => c.name).sort()).toEqual(['showDescriptions', 'showHoverPreviews']);
+    // The report counted two. They are those two, plus the viewer's single-key
+    // shortcut setting added since; all are hidden inside the collapsed gear
+    // dropdown and on by default.
+    expect(probed.map((c) => c.name).sort()).toEqual(['lightboxSingleKeys', 'showDescriptions', 'showHoverPreviews']);
     expect(probed.every((c) => !c.visible)).toBe(true);
-    expect(probed.map((c) => c.labelText).sort()).toEqual(['Show Descriptions', 'Show Hover Previews']);
+    expect(probed.map((c) => c.labelText).sort()).toEqual(['Show Descriptions', 'Show Hover Previews', 'Single-key viewer shortcuts']);
 
     // Positive control: the row checkboxes on the same page *are* named, so
     // "nothing on this page has a name" cannot be what the probe saw.

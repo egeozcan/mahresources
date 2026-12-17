@@ -374,7 +374,7 @@
                     <template x-if="!$store.lightbox.audioCoverMissingFor($store.lightbox.getCurrentItem())">
                         <img
                             data-audio-cover
-                            :src="'/v1/resource/preview?id=' + $store.lightbox.getCurrentItem()?.id + '&width=600&v=' + ($store.lightbox.getCurrentItem()?.hash || '') + '&fallback=none'"
+                            :src="$store.lightbox.audioCoverUrl($store.lightbox.getCurrentItem())"
                             :alt="'Cover art for ' + ($store.lightbox.getCurrentItem()?.name || 'this track')"
                             class="w-full aspect-square object-cover rounded-lg bg-black"
                             @error="$store.lightbox.onAudioCoverError($store.lightbox.getCurrentItem())"
@@ -406,7 +406,7 @@
                         @emptied="$store.lightbox.syncPlaying($event)"
                         @error="$store.lightbox.onMediaError($event)"
                     ></audio>
-                    <p class="text-xs text-stone-300">P play/pause &middot; Space next item</p>
+                    <p x-show="singleKeysOn()" class="text-xs text-stone-300">P play/pause &middot; Space next item</p>
                 </div>
             </template>
 
@@ -716,10 +716,12 @@
             </button>
             <button
                 type="button"
-                x-show="$store.lightbox.animMode === 'decoder' || $store.lightbox.mediaControlsKind() === 'video'"
+                x-show="$store.lightbox.animMode === 'decoder' || ($store.lightbox.mediaControlsKind() === 'video' && !$store.lightbox.isNovideo())"
+                :disabled="$store.lightbox.frameStepDisabled()"
+                :aria-disabled="$store.lightbox.frameStepDisabled() ? 'true' : 'false'"
                 data-media-prev-frame
                 @click.stop="$store.lightbox.frameStep(-1)"
-                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/50"
                 title="Previous frame (,)"
                 aria-label="Previous frame"
                 aria-keyshortcuts=","
@@ -730,10 +732,12 @@
             </button>
             <button
                 type="button"
-                x-show="$store.lightbox.animMode === 'decoder' || $store.lightbox.mediaControlsKind() === 'video'"
+                x-show="$store.lightbox.animMode === 'decoder' || ($store.lightbox.mediaControlsKind() === 'video' && !$store.lightbox.isNovideo())"
+                :disabled="$store.lightbox.frameStepDisabled()"
+                :aria-disabled="$store.lightbox.frameStepDisabled() ? 'true' : 'false'"
                 data-media-next-frame
                 @click.stop="$store.lightbox.frameStep(1)"
-                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/50"
                 title="Next frame (.)"
                 aria-label="Next frame"
                 aria-keyshortcuts="."
