@@ -604,6 +604,27 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
       const p = el.closest('[data-testid="note-shortcuts"]')!.getBoundingClientRect();
       return r.bottom <= p.bottom + 1 && r.top >= p.top - 1;
     })).toBe(true);
+    // Escape closes it and puts focus back on the button that opened it.
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(page.getByTestId('note-shortcuts-button')).toBeFocused();
+    // Done closes it for good: the next edit session starts without it.
+    await page.getByTestId('note-shortcuts-button').click();
+    await expect(panel).toBeVisible();
+    await page.getByRole('button', { name: 'Done' }).click();
+    await enterEdit(page);
+    await expect(panel).toBeHidden();
+  });
+
+  test('a text block\'s editor is named for its current position after the block moves', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient, [['heading', { text: 'Top', level: 2 }], ['text', { text: 'Alpha' }]]);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await focusText(page, 2);
+    await expect(card(page, 2).locator('.cm-content')).toHaveAccessibleName('Text block 2');
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(card(page, 1)).toHaveAttribute('data-block-type', 'text');
+    await expect(card(page, 1).locator('.cm-content')).toHaveAccessibleName('Text block 1');
   });
 });
 

@@ -5,7 +5,7 @@
     {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
     <div class="note-mode-bar"
          data-note-mode-bar
-         @keydown.escape="shortcutsOpen = false"
+         @keydown.escape="closeShortcuts()"
          @click.outside="shortcutsOpen = false"
          :class="{ 'is-editing': editMode }"
          :role="editMode ? 'region' : null"

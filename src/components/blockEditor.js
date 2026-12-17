@@ -613,6 +613,19 @@ export function blockEditor(noteId, initialBlocks = []) {
       this.$nextTick(() => this.moveMoreMenuFocus('first'));
     },
 
+    // Escape closes the Shortcuts panel. Focus inside it goes back to what
+    // opened it: the Shortcuts button, or below sm the More button.
+    closeShortcuts() {
+      if (!this.shortcutsOpen) return;
+      const panel = this._root.querySelector('#note-shortcuts');
+      const inside = panel?.contains(document.activeElement);
+      this.shortcutsOpen = false;
+      if (!inside) return;
+      const opener = [this._root.querySelector('[data-testid="note-shortcuts-button"]'), this._root.querySelector('[data-testid="note-more-button"]')]
+        .find((el) => el && el.getClientRects().length > 0);
+      opener?.focus();
+    },
+
     closeMoreMenu(restoreFocus) {
       if (!this.moreMenuOpen) return;
       this.moreMenuOpen = false;
@@ -1343,6 +1356,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         this.closePicker('none');
         this.editMode = false;
+        this.shortcutsOpen = false;
         this.editingBlocks.clear();
         this._resetTextBlocks();
         this.currentBlockId = null;

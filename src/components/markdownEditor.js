@@ -126,8 +126,14 @@ export function markdownEditor({
 
       const contentAttributes = { 'aria-multiline': 'true' };
       if (this._labelId) contentAttributes['aria-labelledby'] = this._labelId;
-      else if (source.getAttribute('aria-label')) contentAttributes['aria-label'] = source.getAttribute('aria-label');
       if (source.getAttribute('aria-describedby')) contentAttributes['aria-describedby'] = source.getAttribute('aria-describedby');
+      // The name is read from the textarea on every update, not once: a text
+      // block's label carries its position, which a move or insert changes
+      // (the observer below asks for that update).
+      const liveAttributes = () => {
+        const label = !this._labelId && source.getAttribute('aria-label');
+        return label ? { ...contentAttributes, 'aria-label': label } : contentAttributes;
+      };
 
       // Read now, not before the imports: text typed into the textarea while
       // CodeMirror loaded is part of the document.
@@ -160,7 +166,7 @@ export function markdownEditor({
           ...defaultKeymap.filter((binding) => !DROPPED_DEFAULT_KEYS.has(binding.key) && binding.mac !== 'Ctrl-k'),
           ...historyKeymap,
         ]),
-        EditorView.contentAttributes.of(contentAttributes),
+        EditorView.contentAttributes.of(liveAttributes),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
           source.value = update.state.doc.toString();
@@ -196,6 +202,10 @@ export function markdownEditor({
         parent: this._container,
       });
       this._container._cmView = this.view;
+      if (!this._labelId) {
+        this._labelObserver = new MutationObserver(() => this.view?.dispatch({}));
+        this._labelObserver.observe(source, { attributes: true, attributeFilter: ['aria-label'] });
+      }
       if (compactMod) {
         // A compact editor never scrolls (no maximum height, lines wrap), so it is
         // one tab stop, not two: no scroller tab stop. The caret-crossing helpers
@@ -413,6 +423,7 @@ ${links}
 
     destroy() {
       this._destroyed = true;
+      this._labelObserver?.disconnect();
       this._liveRegion?.destroy();
       if (this.view) {
         this.view.destroy();
