@@ -335,12 +335,13 @@ func runGroupOwnerIdHiddenParentNested(t *testing.T, tc *TestContext) {
 	assert.Equal(t, "NMine json", jsonRenamed.Name)
 	require.NotNil(t, jsonRenamed.OwnerId, "the JSON rename detached the root")
 	assert.Equal(t, parent.ID, *jsonRenamed.OwnerId)
-	// An explicit OwnerId=0 or any other value cannot move the root either.
-	for _, owner := range []string{"0", q(kid1.ID)} {
+	// An explicit OwnerId=0 asks to detach the root, which a group-limited
+	// caller may not do (403, #104); any other value cannot move it either.
+	for owner, want := range map[string]int{"0": http.StatusForbidden, q(kid1.ID): http.StatusOK} {
 		rr = doReq(tc, http.MethodPost, "/v1/group",
 			map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Authorization": user},
 			nil, strings.NewReader(url.Values{"ID": {q(mine.ID)}, "Name": {"NMine again"}, "OwnerId": {owner}}.Encode()))
-		require.Equal(t, http.StatusOK, rr.Code, "OwnerId=%s: %s", owner, rr.Body.String())
+		require.Equal(t, want, rr.Code, "OwnerId=%s: %s", owner, rr.Body.String())
 	}
 	var stored models.Group
 	require.NoError(t, tc.DB.First(&stored, mine.ID).Error)
