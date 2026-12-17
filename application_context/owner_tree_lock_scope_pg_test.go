@@ -251,19 +251,37 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 
 // Note and resource owner changes take the tree lock in shared mode: they only
 // need the tree to hold still, so they do not serialise against each other.
+// Each writer gets a fixture of its own, so each one really moves its note or
+// resource from A to B beside the shared holder.
 func TestNoteAndResourceOwnerChangesShareTheTreeLock_Postgres(t *testing.T) {
-	ctx, dsn := newOwnerLockPGContextWithDSN(t)
-	f := newOwnerLockFixture(t, ctx)
-	holdTreeLock(t, dsn, true)
-
-	scoped := ctx.WithPrincipal(f.p)
-	for _, pl := range ownerPlacements() {
-		if err := finishWithin(t, pl.name, 5*time.Second, func() error { return pl.place(scoped, f, f.b.ID) }); err != nil {
-			t.Fatalf("%s beside a shared holder of the tree lock failed: %v", pl.name, err)
-		}
+	placedInB := map[string]func(t *testing.T, f *ownerLockFixture){
+		"note create": func(t *testing.T, f *ownerLockFixture) {
+			var n models.Note
+			if err := f.ctx.db.Where("name = ?", "placed note").First(&n).Error; err != nil {
+				t.Fatalf("reload the created note: %v", err)
+			}
+			wantOwner(t, "created note", n.OwnerId, f.b.ID)
+		},
+		"note update":        func(t *testing.T, f *ownerLockFixture) { wantOwner(t, "note", f.noteOwner(t), f.b.ID) },
+		"note mass edit":     func(t *testing.T, f *ownerLockFixture) { wantOwner(t, "note", f.noteOwner(t), f.b.ID) },
+		"resource edit":      func(t *testing.T, f *ownerLockFixture) { wantOwner(t, "resource", f.resourceOwner(t), f.b.ID) },
+		"resource mass edit": func(t *testing.T, f *ownerLockFixture) { wantOwner(t, "resource", f.resourceOwner(t), f.b.ID) },
 	}
-	wantOwner(t, "note", f.noteOwner(t), f.b.ID)
-	wantOwner(t, "resource", f.resourceOwner(t), f.b.ID)
+	for _, pl := range ownerPlacements() {
+		t.Run(pl.name, func(t *testing.T) {
+			placed, ok := placedInB[pl.name]
+			if !ok {
+				t.Fatalf("no check for %q (new placement? add it here)", pl.name)
+			}
+			ctx, dsn := newOwnerLockPGContextWithDSN(t)
+			f := newOwnerLockFixture(t, ctx)
+			holdTreeLock(t, dsn, true)
+			if err := finishWithin(t, pl.name, 5*time.Second, func() error { return pl.place(ctx.WithPrincipal(f.p), f, f.b.ID) }); err != nil {
+				t.Fatalf("%s beside a shared holder of the tree lock failed: %v", pl.name, err)
+			}
+			placed(t, f)
+		})
+	}
 }
 
 // saveQueuedBehindScopedDeleteOfA runs save as the scoped account while its

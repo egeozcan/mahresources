@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -263,27 +264,82 @@ func TestScopedOwnerClearDoesNotRevealHiddenResources(t *testing.T) {
 
 // The owner checks answer "owner group not found" only when the group is not
 // there. Any other failure of the lookup is returned as itself, so it is not
-// reported to the client as a correctable request error.
+// reported to the client as a correctable request error. A note save checks
+// its owner twice: once up front on the context's handle, and again under the
+// tree lock inside the write's transaction. Each check is failed on its own.
 func TestOwnerCheckReturnsALookupFailureAsItself(t *testing.T) {
 	f := newOwnerLockFixture(t, newOwnerLockSQLiteContext(t))
 	injected := errors.New("injected owner lookup failure")
-	// Fails the owner check inside the write's transaction: a Select("id")
-	// read of a group on a transaction handle.
+	// failInTx picks the check that fails: a Select("id") read of a group on a
+	// transaction handle (the check under the lock), or on one outside any
+	// transaction (CreateOrUpdateNote's first check).
+	var failInTx bool
 	if err := f.ctx.db.Callback().Query().Before("gorm:query").Register("test:fail-owner-check", func(db *gorm.DB) {
 		_, inTx := db.Statement.ConnPool.(gorm.TxCommitter)
-		if inTx && db.Statement.Table == "groups" && len(db.Statement.Selects) == 1 && db.Statement.Selects[0] == "id" {
+		if inTx == failInTx && db.Statement.Table == "groups" && len(db.Statement.Selects) == 1 && db.Statement.Selects[0] == "id" {
 			_ = db.AddError(injected)
 		}
 	}); err != nil {
 		t.Fatalf("register callback: %v", err)
 	}
-	for _, pl := range ownerPlacements() {
-		if pl.name != "note update" && pl.name != "resource edit" {
-			continue
+	for _, check := range []struct {
+		name       string
+		inTx       bool
+		placements []string
+	}{
+		{"the check under the lock", true, []string{"note create", "note update", "resource edit"}},
+		{"the first check", false, []string{"note create", "note update"}},
+	} {
+		failInTx = check.inTx
+		ran := 0
+		for _, pl := range ownerPlacements() {
+			if !slices.Contains(check.placements, pl.name) {
+				continue
+			}
+			ran++
+			if err := pl.place(f.ctx, f, f.b.ID); !errors.Is(err, injected) {
+				t.Fatalf("%s whose owner lookup failed at %s returned %v, want the lookup's error", pl.name, check.name, err)
+			}
+			pl.check(t, f)
 		}
-		if err := pl.place(f.ctx, f, f.b.ID); !errors.Is(err, injected) {
-			t.Fatalf("%s whose owner lookup failed returned %v, want the lookup's error", pl.name, err)
+		if ran != len(check.placements) {
+			t.Fatalf("%s: ran %d of the placements %v (renamed? update this test)", check.name, ran, check.placements)
 		}
-		pl.check(t, f)
+	}
+}
+
+// The dimension writers read the resource and then write its width and height.
+// If the resource is deleted, or moved out of the caller's subtree, between the
+// two, the write matches no row. It must answer not found, as the read would
+// have, rather than report dimensions it never stored.
+func TestDimensionWriteToAMissingOrHiddenResourceReportsNotFound(t *testing.T) {
+	f := newOwnerLockFixture(t, newOwnerLockSQLiteContext(t))
+	outID := f.out.ID
+	hidden := &models.Resource{Name: "hidden resource", OwnerId: &outID, ResourceCategoryId: 1, Width: 7, Height: 5}
+	if err := f.ctx.db.Create(hidden).Error; err != nil {
+		t.Fatalf("create hidden resource: %v", err)
+	}
+	var maxID uint
+	if err := f.ctx.db.Model(&models.Resource{}).Select("MAX(id)").Scan(&maxID).Error; err != nil {
+		t.Fatalf("read max resource id: %v", err)
+	}
+
+	// The positive control: a visible resource's write succeeds.
+	scoped := f.ctx.WithPrincipal(f.p)
+	if err := scoped.writeResourceDimensions(f.resource.ID, 3, 2); err != nil {
+		t.Fatalf("writing a visible resource's dimensions failed: %v", err)
+	}
+	if err := f.ctx.writeResourceDimensions(maxID+1000, 3, 2); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("writing a missing resource's dimensions returned %v, want not found", err)
+	}
+	if err := scoped.writeResourceDimensions(hidden.ID, 3, 2); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("writing a hidden resource's dimensions returned %v, want not found", err)
+	}
+	var r models.Resource
+	if err := f.ctx.db.First(&r, hidden.ID).Error; err != nil {
+		t.Fatalf("reload hidden resource: %v", err)
+	}
+	if r.Width != 7 || r.Height != 5 {
+		t.Fatalf("hidden resource dimensions = %dx%d, want 7x5 unchanged", r.Width, r.Height)
 	}
 }
