@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -49,11 +50,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 
 	var ownerId *uint
 	if noteQuery.OwnerId != 0 {
-		var ownerCheck models.Group
-		if err := ctx.db.Select("id").First(&ownerCheck, noteQuery.OwnerId).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, errors.New("owner group not found")
-			}
+		if err := checkOwnerGroupExists(ctx.db, noteQuery.OwnerId); err != nil {
 			return nil, err
 		}
 		ownerId = &noteQuery.OwnerId
@@ -146,11 +143,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			return err
 		}
 		if ownerChanged && ownerId != nil {
-			var ownerCheck models.Group
-			if err := tx.Select("id").First(&ownerCheck, *ownerId).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return errors.New("owner group not found")
-				}
+			if err := checkOwnerGroupExists(tx, *ownerId); err != nil {
 				return err
 			}
 		}
@@ -304,6 +297,24 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 
 	ctx.InvalidateSearchCacheByType(EntityTypeNote)
 	return &note, nil
+}
+
+// checkOwnerGroupExists answers "owner group not found" when no group has id,
+// and returns any other failure of the lookup as itself. An id above
+// math.MaxInt64 fits a uint but no BIGINT column, so no group can have it; it
+// is not queried, because Postgres would fail to encode it.
+func checkOwnerGroupExists(db *gorm.DB, id uint) error {
+	if uint64(id) > math.MaxInt64 {
+		return errors.New("owner group not found")
+	}
+	var ownerCheck models.Group
+	if err := db.Select("id").First(&ownerCheck, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("owner group not found")
+		}
+		return err
+	}
+	return nil
 }
 
 func (ctx *MahresourcesContext) GetNote(id uint) (*models.Note, error) {

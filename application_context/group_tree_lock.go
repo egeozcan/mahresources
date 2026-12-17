@@ -130,8 +130,9 @@ func withBoundedLockWait(tx *gorm.DB, wait time.Duration, take func() error) err
 var groupTreeLockWait = 5 * time.Second
 
 // ErrGroupTreeBusy is returned when an interactive owner change (of a group,
-// note or resource) gave up waiting for the tree lock. Nothing was written, so
-// the caller may retry.
+// note or resource) gave up waiting for the tree lock. The write itself made no
+// change. A before-hook that already ran is not undone: hooks run outside the
+// write's transaction, as for any other refusal.
 var ErrGroupTreeBusy = errors.New("another group move, merge or delete is in progress; try again")
 
 // lockGroupTreeMutationBounded is lockGroupTreeMutation with the wait bounded

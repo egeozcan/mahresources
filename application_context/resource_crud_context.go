@@ -585,11 +585,7 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// validated nor written.
 		if ownerChanged {
 			if resourceQuery.OwnerId != 0 {
-				var ownerCheck models.Group
-				if err := tx.Select("id").First(&ownerCheck, resourceQuery.OwnerId).Error; err != nil {
-					if errors.Is(err, gorm.ErrRecordNotFound) {
-						return errors.New("owner group not found")
-					}
+				if err := checkOwnerGroupExists(tx, resourceQuery.OwnerId); err != nil {
 					return err
 				}
 			} else if altCtx.isScopedPrincipal() {

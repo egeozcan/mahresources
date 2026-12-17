@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"testing"
 
@@ -306,6 +307,34 @@ func TestOwnerCheckReturnsALookupFailureAsItself(t *testing.T) {
 			t.Fatalf("%s: ran %d of the placements %v (renamed? update this test)", check.name, ran, check.placements)
 		}
 	}
+}
+
+// runOwnerIDAboveMaxInt64IsAMissingOwner: an owner id above math.MaxInt64 fits
+// a uint but no BIGINT column, so no group can have it. A note or resource save
+// naming it answers "owner group not found", as for any other missing group,
+// rather than the driver's failure to encode it (Postgres).
+func runOwnerIDAboveMaxInt64IsAMissingOwner(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	f := newOwnerLockFixture(t, newCtx(t))
+	placements := []string{"note create", "note update", "resource edit"}
+	ran := 0
+	for _, pl := range ownerPlacements() {
+		if !slices.Contains(placements, pl.name) {
+			continue
+		}
+		ran++
+		err := pl.place(f.ctx, f, uint(math.MaxInt64)+1)
+		if err == nil || err.Error() != ownerGroupNotFound {
+			t.Errorf("%s with owner id MaxInt64+1 returned %v, want %q", pl.name, err, ownerGroupNotFound)
+		}
+		pl.check(t, f)
+	}
+	if ran != len(placements) {
+		t.Fatalf("ran %d of the placements %v (renamed? update this test)", ran, placements)
+	}
+}
+
+func TestOwnerIDAboveMaxInt64IsAMissingOwner(t *testing.T) {
+	runOwnerIDAboveMaxInt64IsAMissingOwner(t, newOwnerLockSQLiteContext)
 }
 
 // The dimension writers read the resource and then write its width and height.

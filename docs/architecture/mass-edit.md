@@ -32,11 +32,14 @@ bulk bar's per-page, per-op shape.
   snapshot. For a group-limited principal that snapshot is re-derived on the
   transaction (`rescopeTx`) after the tree lock (taken exclusively for a group
   owner op, shared for a note or resource owner op, whenever an owner op is
-  given, whether or not it changes any target's owner, since the targets are
-  resolved under it; at most `groupTreeLockWait` and then `ErrGroupTreeBusy`,
+  given, whether or not it changes any target's owner, since the op is an
+  explicit placement request; at most `groupTreeLockWait` and then `ErrGroupTreeBusy`,
   503 to a JSON client) and before the lock-and-verify phase, so a target or owner an admin moved out of the subtree after the
   request was bound fails that phase with its not-found error; the owner UPDATE
-  still does not refresh it. Owner/group re-parent validation runs on `tx`,
+  still does not refresh it. The target ids themselves are chosen before the
+  transaction and the lock (`resolveMassEditTargets`); under the lock that
+  phase checks those ids again (existence, visibility, dependencies), not
+  whether a filter would still match them. Owner/group re-parent validation runs on `tx`,
   and group cycles are **refused, never repaired** — unlike `MergeGroups`, where
   breaking an incidental cycle is cleanup (an unscoped merge NULLs the
   winner's owner; a scoped one moves the winner to the parent of the highest

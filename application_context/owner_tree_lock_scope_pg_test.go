@@ -44,6 +44,10 @@ func TestScopedOwnerClearDoesNotRevealHiddenResources_Postgres(t *testing.T) {
 	runScopedOwnerClearDoesNotRevealHiddenResources(t, newOwnerLockPGContext)
 }
 
+func TestOwnerIDAboveMaxInt64IsAMissingOwner_Postgres(t *testing.T) {
+	runOwnerIDAboveMaxInt64IsAMissingOwner(t, newOwnerLockPGContext)
+}
+
 // waitForTreeLockWaiterOr returns once some backend waits for the tree lock.
 // It fails the test if the write under test finishes first: then the write
 // did not queue behind the group change in flight.
@@ -184,8 +188,9 @@ func finishWithin(t *testing.T, name string, limit time.Duration, run func() err
 
 // A group delete or merge holds the tree lock for its whole transaction. A
 // note or resource save that keeps the owner takes no tree lock, so it does
-// not queue behind one; an owner change waits at most groupTreeLockWait and
-// then answers ErrGroupTreeBusy, with nothing written.
+// not queue behind one; an owner change, a permitted clear included, waits at
+// most groupTreeLockWait and then answers ErrGroupTreeBusy, with nothing
+// written.
 func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) {
 	ctx, dsn := newOwnerLockPGContextWithDSN(t)
 	f := newOwnerLockFixture(t, ctx)
@@ -225,6 +230,15 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 		}
 	}
 
+	// A permitted owner clear is an owner change too.
+	for _, cl := range ownerClears() {
+		err := finishWithin(t, "admin: "+cl.name, 5*time.Second, func() error { return cl.clear(ctx, f) })
+		if !errors.Is(err, ErrGroupTreeBusy) {
+			t.Fatalf("admin: %s behind the held tree lock returned %v, want ErrGroupTreeBusy", cl.name, err)
+		}
+		wantOwner(t, cl.name, cl.owner(f, t), f.a.ID)
+	}
+
 	// An unowned note is no placement at all.
 	if err := finishWithin(t, "an unowned note create", 5*time.Second, func() error {
 		_, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: "unowned"}})
@@ -252,7 +266,8 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 // Note and resource owner changes take the tree lock in shared mode: they only
 // need the tree to hold still, so they do not serialise against each other.
 // Each writer gets a fixture of its own, so each one really moves its note or
-// resource from A to B beside the shared holder.
+// resource from A to B, or (an unscoped clear) out of A, beside the shared
+// holder.
 func TestNoteAndResourceOwnerChangesShareTheTreeLock_Postgres(t *testing.T) {
 	placedInB := map[string]func(t *testing.T, f *ownerLockFixture){
 		"note create": func(t *testing.T, f *ownerLockFixture) {
@@ -281,6 +296,49 @@ func TestNoteAndResourceOwnerChangesShareTheTreeLock_Postgres(t *testing.T) {
 			}
 			placed(t, f)
 		})
+	}
+	for _, cl := range ownerClears() {
+		t.Run("clear by "+cl.name, func(t *testing.T) {
+			ctx, dsn := newOwnerLockPGContextWithDSN(t)
+			f := newOwnerLockFixture(t, ctx)
+			holdTreeLock(t, dsn, true)
+			if err := finishWithin(t, cl.name, 5*time.Second, func() error { return cl.clear(ctx, f) }); err != nil {
+				t.Fatalf("an owner clear by %s beside a shared holder of the tree lock failed: %v", cl.name, err)
+			}
+			if owner := cl.owner(f, t); owner != nil {
+				t.Fatalf("%s left the owner %d, want it cleared", cl.name, *owner)
+			}
+		})
+	}
+}
+
+// ownerClear is an unscoped account's owner clear, which is permitted: an
+// owner change that puts the note or resource in no group. owner reads back
+// the owner of the row it clears.
+type ownerClear struct {
+	name  string
+	clear func(ctx *MahresourcesContext, f *ownerLockFixture) error
+	owner func(f *ownerLockFixture, t *testing.T) *uint
+}
+
+func ownerClears() []ownerClear {
+	return []ownerClear{
+		{"note update", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			_, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: f.note.ID, NoteCreator: query_models.NoteCreator{Name: f.note.Name}})
+			return err
+		}, (*ownerLockFixture).noteOwner},
+		{"resource edit", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			_, err := ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{Name: f.resource.Name}})
+			return err
+		}, (*ownerLockFixture).resourceOwner},
+		{"note mass edit", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			_, err := ctx.MassEditNotes(&query_models.MassEditQuery{ID: []uint{f.note.ID}, OwnerOp: "clear"})
+			return err
+		}, (*ownerLockFixture).noteOwner},
+		{"resource mass edit", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			_, err := ctx.MassEditResources(&query_models.MassEditQuery{ID: []uint{f.resource.ID}, OwnerOp: "clear"})
+			return err
+		}, (*ownerLockFixture).resourceOwner},
 	}
 }
 
