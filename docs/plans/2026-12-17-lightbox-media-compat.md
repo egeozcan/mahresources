@@ -1,6 +1,6 @@
 # Lightbox media compatibility
 
-Worktree: /Users/egecan/Code/mahresources-lightbox-media (branch feat/lightbox-media-compat, base a76d929cc)
+Worktree: /Users/egecan/Code/mahresources-lightbox-media (branch feat/lightbox-media-compat, base 6440cd2df)
 
 ## Executive summary (read first; the sections below are the detailed spec)
 
