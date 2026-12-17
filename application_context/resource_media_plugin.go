@@ -198,6 +198,7 @@ func (ctx *MahresourcesContext) ExtractVideoFrame(reqCtx context.Context, resour
 				// Before -i: input seeking, which jumps rather than decoding
 				// everything up to the timestamp.
 				"-ss", fmt.Sprintf("%.3f", atSeconds),
+				"-protocol_whitelist", ffmpegLocalInputProtocols,
 				"-i", path,
 				"-frames:v", "1",
 			}

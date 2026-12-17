@@ -399,6 +399,9 @@ export const mediaPlaybackMethods = {
     this.animPhase = '';
     this.animMode = '';
     this.animPlaying = false;
+    // The toolbar button follows the item on screen; a video or audio element reports its own
+    // state through syncPlaying once it exists, and nothing is playing before that.
+    this.mediaPlaying = false;
     this.animFrameIndex = 0;
     this.animFrameCount = 0;
     this.animCountFinal = false;

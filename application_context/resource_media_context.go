@@ -550,6 +550,15 @@ func errVideoThumbnailTransient(msg string) error {
 	return fmt.Errorf("%s: %w", msg, errTransientVideoThumbnail)
 }
 
+// The protocols ffmpeg may open for an input that is a stored file. Without a whitelist a file
+// that probes as a playlist (HLS, concat) can name http, tcp or other targets and make the
+// server fetch them, with none of the egress policy applied; see hls/mux.go, which does the same.
+// A stdin input needs pipe as well. Whitelisting is per input and must precede its -i.
+const (
+	ffmpegLocalInputProtocols = "file,crypto"
+	ffmpegPipeInputProtocols  = "file,pipe,crypto"
+)
+
 // errNoVideoStream marks an ffmpeg failure that means the file has no video
 // stream to take a frame from (an Opus-only WebM labelled video/webm). It is not a
 // generation failure: the file has no picture.
@@ -1126,6 +1135,7 @@ func (ctx *MahresourcesContext) extractAudioCoverPNG(
 
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-v", "error",
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", inputPath,
 		"-map", "0:v:0",
 		"-frames:v", "1",
@@ -1227,6 +1237,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 
 	// Construct the ffmpeg command with context support
 	cmd := exec.CommandContext(context, ctx.Config.FfmpegPath,
+		"-protocol_whitelist", ffmpegPipeInputProtocols,
 		"-i", "pipe:0", // input from stdin
 		"-ss", fmt.Sprintf("00:00:%02d", secondsIn), // capture frame at secondsIn
 		"-vframes", "1", // grab one frame
@@ -1339,6 +1350,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 	// Construct ffmpeg command with -ss BEFORE -i for fast seeking
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-ss", fmt.Sprintf("%d", secondsIn), // Seek BEFORE input (fast input seeking)
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", filePath, // File input (enables seeking)
 		"-vframes", "1", // Grab one frame
 		"-vf", "scale=640:-1", // Scale the image
@@ -2599,6 +2611,7 @@ func (ctx *MahresourcesContext) trimVideoFile(
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-y",
 		"-ss", start,
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", filePath,
 		"-t", duration,
 		"-c:v", "libx264",
@@ -2645,6 +2658,7 @@ func (ctx *MahresourcesContext) trimVideoReader(
 
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-y",
+		"-protocol_whitelist", ffmpegPipeInputProtocols,
 		"-i", "pipe:0",
 		"-ss", start,
 		"-t", duration,

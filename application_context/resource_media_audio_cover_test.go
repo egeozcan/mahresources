@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -452,4 +453,73 @@ exit $rc
 	if peak == 0 || peak > 2 {
 		t.Fatalf("peak concurrent ffmpeg runs = %d, want 1..2", peak)
 	}
+}
+
+// Every ffmpeg that reads a stored file names the protocols it may open, ahead of -i, so a
+// crafted file that probes as a playlist cannot make ffmpeg fetch anything but local files.
+func TestFfmpegReadsOfStoredFilesAreProtocolWhitelisted(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "ffmpeg_protocol_whitelist")
+	real, _ := exec.LookPath("ffmpeg")
+	argsLog := filepath.Join(t.TempDir(), "args.log")
+	writeAudioWrapper(t, ctx, fmt.Sprintf("echo \"$@\" >> %q\nexec %q \"$@\"\n", argsLog, real))
+
+	lastArgs := func(t *testing.T) string {
+		t.Helper()
+		data, err := os.ReadFile(argsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		return lines[len(lines)-1]
+	}
+	assertWhitelisted := func(t *testing.T, args string) {
+		t.Helper()
+		w := strings.Index(args, "-protocol_whitelist ")
+		i := strings.Index(args, "-i ")
+		if w < 0 || i < 0 || w > i {
+			t.Fatalf("-protocol_whitelist must precede -i, args: %s", args)
+		}
+		if strings.Contains(args[w:], "http") || strings.Contains(args[w:], "tcp") {
+			t.Fatalf("the whitelist admits a network protocol, args: %s", args)
+		}
+	}
+
+	t.Run("audio cover from a stored file", func(t *testing.T) {
+		dir := t.TempDir()
+		data, err := os.ReadFile(audioWithCoverFixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tune.mp3"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		png, err := ctx.extractAudioCoverPNG(context.Background(), afero.NewBasePathFs(afero.NewOsFs(), dir), &models.Resource{Location: "/tune.mp3"})
+		if err != nil || len(png) == 0 {
+			t.Fatalf("extract: %d bytes, %v", len(png), err)
+		}
+		assertWhitelisted(t, lastArgs(t))
+	})
+
+	video, err := os.ReadFile("../e2e/test-assets/sample-video.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("video thumbnail from a file path", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "clip.mp4")
+		if err := os.WriteFile(path, video, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := ctx.createThumbFromVideoFileAtTime(context.Background(), path, &out, 0); err != nil || out.Len() == 0 {
+			t.Fatalf("thumbnail: %d bytes, %v", out.Len(), err)
+		}
+		assertWhitelisted(t, lastArgs(t))
+	})
+	t.Run("video thumbnail from stdin", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := ctx.createThumbFromVideoAtGivenTime(context.Background(), bytes.NewReader(video), &out, 0); err != nil || out.Len() == 0 {
+			t.Fatalf("thumbnail: %d bytes, %v", out.Len(), err)
+		}
+		assertWhitelisted(t, lastArgs(t))
+	})
 }

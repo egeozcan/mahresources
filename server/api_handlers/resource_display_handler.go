@@ -12,8 +12,11 @@ import (
 )
 
 // displayParamsTag names the conversion's output parameters (long edge 2560,
-// JPEG 85). It is part of the ETag, so changing either makes every cached copy
-// revalidate to a fresh body.
+// JPEG 85). It is part of the ETag, so changing either makes a copy that
+// revalidates (the "private, no-cache" responses) fetch a fresh body. It does
+// not reach a copy cached as immutable: that one is never revalidated and its
+// URL (?v=<hash>) does not carry the tag, so a change to the conversion's
+// parameters needs the URL to change too.
 const displayParamsTag = "disp1-2560-q85"
 
 // GetResourceDisplayHandler serves GET /v1/resource/display: a resource's (or one

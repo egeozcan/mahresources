@@ -553,6 +553,7 @@ test('version rows show image previews, clickable video icons, and plain documen
   const resource = await apiClient.createResource({ filePath: path.join(__dirname, '../test-assets/sample-image-39.png'), name: `Version thumbnails ${Date.now()}` });
   for (const [name, mimeType, buffer] of [
     ['movie.mp4', 'video/mp4', fs.readFileSync(path.join(__dirname, '../test-assets/sample-video.mp4'))],
+    ['sound.mp3', 'audio/mpeg', fs.readFileSync(path.join(__dirname, '../test-assets/sample-audio-nocover.mp3'))],
     ['document.pdf', 'application/pdf', Buffer.from('%PDF-1.4\nversion document')],
   ] as const) {
     const result = await apiClient.request.post(`/v1/resource/versions?resourceId=${resource.ID}`, { multipart: { file: { name, mimeType, buffer } } });
@@ -568,6 +569,10 @@ test('version rows show image previews, clickable video icons, and plain documen
   const videoRow = page.locator(`[data-resource-version="${videoVersion.id}"]`);
   await expect(videoRow.getByRole('button', { name: `View version ${videoVersion.versionNumber}`, exact: true })).toBeVisible();
   await expect(videoRow.locator('img')).toHaveCount(0);
+  const audioVersion = versions.find((v: any) => v.contentType.startsWith('audio/'));
+  const audioRow = page.locator(`[data-resource-version="${audioVersion.id}"]`);
+  await expect(audioRow.getByRole('button', { name: `View version ${audioVersion.versionNumber}`, exact: true })).toBeVisible();
+  await expect(audioRow.locator('img')).toHaveCount(0);
   const pdfVersion = versions.find((v: any) => v.contentType === 'application/pdf');
   const pdfRow = page.locator(`[data-resource-version="${pdfVersion.id}"]`);
   await expect(pdfRow.locator('img')).toHaveCount(0);
@@ -582,5 +587,7 @@ test('version rows show image previews, clickable video icons, and plain documen
   await videoRow.getByRole('button', { name: `View version ${videoVersion.versionNumber}`, exact: true }).click();
   await expect(page.locator('[data-lightbox-media] video')).toHaveAttribute('src', `/v1/resource/version/file?versionId=${videoVersion.id}`);
   await expect.poll(() => page.locator('[data-lightbox-media] video').evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThan(0);
-
+  await page.keyboard.press('Escape');
+  await audioRow.getByRole('button', { name: `View version ${audioVersion.versionNumber}`, exact: true }).click();
+  await expect(page.locator('[data-lightbox-media] audio')).toHaveAttribute('src', `/v1/resource/version/file?versionId=${audioVersion.id}`);
 });

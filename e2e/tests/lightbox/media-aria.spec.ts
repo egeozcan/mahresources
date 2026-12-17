@@ -88,6 +88,23 @@ test.describe('Lightbox: accessibility tree of the media states', () => {
     `);
   });
 
+  test('the play button follows the item on screen: a playing video, then a decoder animation that opens paused', async ({ page }) => {
+    await open(page, 'video');
+    const playPause = page.locator(`${LIGHTBOX} [data-media-playpause]`);
+    await focusViewer(page);
+    await page.keyboard.press('p');
+    await expect(playPause).toHaveAttribute('aria-label', 'Pause video');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (let i = 0; i < 8 && (await group(page, 'Animation controls').count()) === 0; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+    }
+    await expect(page.locator(`${LIGHTBOX} [data-anim-canvas]`)).toHaveAttribute('data-anim-frame', /^\d+$/);
+    await expect(playPause).toHaveAttribute('aria-label', 'Play animation');
+    await expect(playPause).toHaveAttribute('title', 'Play (P)');
+  });
+
   test('an animation exposes exactly one image: the img with its alt, never the canvas', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page, 'gif');
