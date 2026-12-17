@@ -27,6 +27,10 @@ import { formatFrameTime } from './frameCapture.js';
 const EPS = 1e-6;
 const FRAME_CALLBACK_WAIT_MS = 150;
 const BASE_CALLBACK_WAIT_MS = 400;
+// How far to leave the frame on screen to learn its time (see ensureBase), tried in turn.
+const BASE_AWAY = [0.05, 0.25, 1];
+// How far before the presented frame's start Previous seeks, tried in turn.
+const PREVIOUS_REACH = [0.001, 0.003, 0.008];
 const SEEKED_WAIT_MS = 500;
 const PICTURE_SEEK_STEP = 1 / 240;
 const PICTURE_MAX_SEEKS = 120;
@@ -111,8 +115,26 @@ export function createVideoStepper(video, { hash } = {}) {
       mt = video.currentTime;
       return;
     }
-    const r = await seekFrame(g, video.currentTime, BASE_CALLBACK_WAIT_MS);
-    mt = r.fired ? r.mt : video.currentTime;
+    const at = video.currentTime;
+    const r = await seekFrame(g, at, BASE_CALLBACK_WAIT_MS);
+    if (r.fired) {
+      mt = r.mt;
+      return;
+    }
+    // WebKit drops the callback for a seek that stays inside the frame on screen, and currentTime is
+    // not that frame's time: after playing through, the video sits at its duration while the last
+    // frame starts a frame earlier, and Previous from there would seek inside the same frame and
+    // report "first frame". Leave the frame and come back: the return seek must present it again.
+    const total = video.duration;
+    for (const away of BASE_AWAY) {
+      const t = at - away >= 0 ? at - away : Number.isFinite(total) && at + away <= total ? at + away : null;
+      if (t === null) continue;
+      if (!(await seekFrame(g, t, BASE_CALLBACK_WAIT_MS)).fired) continue;
+      const back = await seekFrame(g, at, BASE_CALLBACK_WAIT_MS);
+      mt = back.fired ? back.mt : at;
+      return;
+    }
+    mt = at;
   }
 
   async function detect(g) {
@@ -140,10 +162,17 @@ export function createVideoStepper(video, { hash } = {}) {
 
   async function previousByTime(g) {
     if (mt <= EPS) return parkedResult(false, 'first');
-    const r = await seekFrame(g, mt - 0.001);
-    if (!r.fired || r.mt >= mt - EPS) return parkedResult(false, 'first');
-    mt = r.mt;
-    return parkedResult(true, null);
+    // WebKit snaps a seek this close below a frame's start back onto that frame and fires no callback
+    // (it does when the video is parked just inside the frame, as after a Next, but not at its exact
+    // start, as after the first step's learning seeks). A longer reach, still well under a frame,
+    // gets past it; only a miss at every reach is the first frame.
+    for (const reach of PREVIOUS_REACH) {
+      const r = await seekFrame(g, mt - reach);
+      if (!r.fired || r.mt >= mt - EPS) continue;
+      mt = r.mt;
+      return parkedResult(true, null);
+    }
+    return parkedResult(false, 'first');
   }
 
   async function nextByTime(g) {

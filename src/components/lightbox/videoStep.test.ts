@@ -15,6 +15,8 @@ class FakeVideo {
   private seekedListeners: Array<() => void> = [];
   private shown = 0;
   seeks = 0;
+  // A seek this close below a frame's start lands on that frame (WebKit snaps to its time scale).
+  snap = 0;
   constructor(public fps: number, frames: number, public quantized = true, public skipSameFrame = false, rvfc = true) {
     this.duration = frames / fps;
     if (!rvfc) (this as any).requestVideoFrameCallback = undefined;
@@ -25,7 +27,8 @@ class FakeVideo {
   set currentTime(v: number) {
     this.seeks++;
     const t = Math.min(Math.max(0, v), this.duration);
-    const frame = Math.min(this.frameCount - 1, Math.floor(t * this.fps + 1e-9));
+    let frame = Math.min(this.frameCount - 1, Math.floor(t * this.fps + 1e-9));
+    if (this.snap && (frame + 1) / this.fps - t < this.snap) frame = Math.min(this.frameCount - 1, frame + 1);
     const same = frame === this.shown;
     this.t = t;
     this.shown = frame;
@@ -134,6 +137,23 @@ describe('stepping details', () => {
     const back = await walk(v, -1, 4, s);
     expect(back).toEqual([4, 3, 2, 1, 0]);
   }, 20000);
+
+  it('steps back from the ended state to the last-but-one frame when the engine skips the callback for a seek inside the same frame (WebKit)', async () => {
+    const v = new FakeVideo(25, 75, true, true);
+    v.snap = 0.0015;
+    v.currentTime = v.duration;
+    await new Promise((r) => setTimeout(r, 5));
+    expect(v.frame).toBe(74);
+    const s = stepper(v);
+    // The first step has no callback to learn the frame on screen from: it must not take the end
+    // of the clip for that frame's time and report "first frame" from there.
+    expect(await s.step(-1)).toMatchObject({ moved: true, edge: null });
+    expect(v.frame).toBe(73);
+    expect(s.presentedTime()).toBeCloseTo(73 / 25, 6);
+    expect(await s.step(1)).toMatchObject({ moved: true, edge: null });
+    expect(v.frame).toBe(74);
+    expect(await s.step(1)).toMatchObject({ moved: false, edge: 'last' });
+  });
 
   it('learns a variable frame rate by checking every step against the media time', async () => {
     // Alternating 40 and 80 ms frames: frame k starts at the cumulative sum.

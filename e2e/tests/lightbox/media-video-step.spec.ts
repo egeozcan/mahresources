@@ -215,6 +215,66 @@ test.describe.serial('Lightbox: video frame stepping and speed', () => {
     expect((await shown(page)).ct).toBeLessThanOrEqual(3);
   });
 
+  /** Parks the video at its very end, which makes it `ended` (the state a clip is in after playing through). */
+  const seekToEnd = (page: Page) =>
+    page.evaluate(async (sel) => {
+      const v = document.querySelector(sel) as HTMLVideoElement;
+      v.pause();
+      await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = v.duration; });
+      return { ended: v.ended, ct: v.currentTime, duration: v.duration };
+    }, VIDEO);
+
+  test('Previous from the ended state goes to the last-but-one frame, and Next returns to the last', async ({ page, browserName }) => {
+    await openVideo(page, 'v25');
+    const end = await seekToEnd(page);
+    // Firefox leaves `ended` false after a seek to the end; the position is the same.
+    if (!isFirefox(browserName)) expect(end.ended).toBe(true);
+    const last = await shown(page);
+
+    await press(page, ',');
+    const before = await shown(page);
+    // One frame back: one frame's worth of grey less, and no longer at the end.
+    expect(last.grey - before.grey, `last ${last.grey}, then ${before.grey}`).toBeGreaterThanOrEqual(ONE_FRAME.min);
+    expect(last.grey - before.grey).toBeLessThanOrEqual(ONE_FRAME.max);
+    expect(before.ct).toBeLessThan(end.duration);
+    expect(await page.evaluate((sel) => (document.querySelector(sel) as HTMLVideoElement).ended, VIDEO)).toBe(false);
+    await expect(status(page)).toHaveText(/^Frame at \d:\d{2}\.\d{3}$/);
+    if (!isFirefox(browserName)) {
+      // The clip's last frame is 1/25 s after the one now shown.
+      const t = await presentedTime(page);
+      expect(Math.round(t! * 25)).toBe(Math.round(end.duration * 25) - 2);
+    }
+
+    // Next steps forward again onto the very picture the ended state showed.
+    await press(page, '.');
+    expect((await shown(page)).grey).toBe(last.grey);
+    await press(page, '.');
+    await expect(status(page)).toHaveText('Last frame');
+    expect((await shown(page)).grey).toBe(last.grey);
+  });
+
+  test('Next on the last frame, reached by stepping, says so and stays put', async ({ page }) => {
+    await openVideo(page, 'v25');
+    // Walk to the end with Next presses from a few frames before it.
+    await page.evaluate(async ([sel]) => {
+      const v = document.querySelector(sel as string) as HTMLVideoElement;
+      await new Promise((r) => { v.addEventListener('seeked', r, { once: true }); v.currentTime = Math.max(0, v.duration - 0.16); });
+    }, [VIDEO] as const);
+    // The clip has 25 frames a second: eight presses are more than enough to run out of frames.
+    for (let i = 0; i < 8; i++) await press(page, '.');
+    // The end is announced once the presses find no frame after the one on screen.
+    await expect(status(page)).toHaveText('Last frame');
+    const atEnd = await shown(page);
+    await press(page, '.');
+    await expect(status(page)).toHaveText('Last frame');
+    const again = await shown(page);
+    expect(again.grey).toBe(atEnd.grey);
+    expect(again.ct).toBeLessThanOrEqual(await page.evaluate((sel) => (document.querySelector(sel) as HTMLVideoElement).duration, VIDEO));
+    // Next at the end never leaves the viewer or starts playing.
+    expect(again.paused).toBe(true);
+    await expect(page.locator(LIGHTBOX)).toBeVisible();
+  });
+
   test('a step is announced once, as the frame time', async ({ page }) => {
     await openVideo(page, 'v25');
     for (let i = 0; i < 3; i++) await page.keyboard.press('.');
