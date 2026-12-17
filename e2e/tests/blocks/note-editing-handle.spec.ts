@@ -282,6 +282,9 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     // Focus entering a block's content makes that block's handle the stop, and Shift+Tab reaches it.
     await card(page, 2).locator('[data-block-input]').focus();
     expect(await tabbable()).toEqual([2, 4]);
+    // A heading's level control sits between its handle and its field.
+    await page.keyboard.press('Shift+Tab');
+    await expect(card(page, 2).getByRole('radio', { name: /^H2/ })).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(handle(page, 2)).toBeFocused();
 

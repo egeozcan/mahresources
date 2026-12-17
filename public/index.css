@@ -7504,29 +7504,140 @@ progress.export-progress-bar::-moz-progress-bar {
     display: none;
 }
 
-/* The formatting buttons float in the 1.5rem gap above the block, right-aligned,
-   on an opaque background, exactly as tall as the gap, so they add no height. */
-.block-text-toolbar {
+/* The block toolbar (docs/plans/2026-12-17-note-editing-ux.md, section 1): the
+   current text block's formatting buttons or the current heading's level radios.
+   It floats in the gap above the block, right-aligned, on an opaque background,
+   exactly as tall as the gap, so it adds no height and moves nothing. A shadow
+   ring outlines it (an outline in forced colors, where shadows are dropped).
+   While the block's top edge is under the sticky bar the same markup renders in
+   the bar instead (.note-bar-toolbar). */
+.block-context-toolbar {
     position: absolute;
     right: 0;
     bottom: 100%;
     z-index: 5;
     height: max(1.5rem, 24px);
+    max-width: calc(100% - 2rem);
+    overflow-x: auto;
+    scrollbar-width: none;
     background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
 }
 
-.block-text-toolbar [data-markdown-toolbar] {
-    margin: 0;
-    height: 100%;
-    flex-wrap: nowrap;
-    gap: 2px;
+.block-context-toolbar::-webkit-scrollbar {
+    display: none;
 }
 
-.block-text-toolbar [data-markdown-toolbar] button {
+/* The card's top edge, for the dock observer. It has no height and no effect on layout. */
+.block-toolbar-sentinel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 0;
+    pointer-events: none;
+}
+
+/* Docked: in the bar between the status and the actions. It scrolls sideways when
+   the bar is too narrow for it, as one row. */
+.note-bar-toolbar {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 1.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.note-bar-toolbar::-webkit-scrollbar {
+    display: none;
+}
+
+.note-bar-toolbar-inner {
+    display: flex;
+    justify-content: flex-end;
+    width: max-content;
+    min-width: 100%;
     height: 100%;
-    min-width: 24px;
-    padding-top: 0;
-    padding-bottom: 0;
+}
+
+.note-bar-toolbar-inner > [data-note-context-toolbar] {
+    margin-left: auto;
+}
+
+.block-context-toolbar [role="radio"][aria-checked="true"] {
+    outline: 1px solid transparent;
+}
+
+@media (forced-colors: active) {
+    .block-context-toolbar,
+    .note-bar-toolbar [data-note-context-toolbar] {
+        outline: 1px solid CanvasText;
+    }
+
+    .block-context-toolbar [role="radio"][aria-checked="true"],
+    .note-bar-toolbar [role="radio"][aria-checked="true"] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+/* The active heading's level, under its handle in the gutter: a 24px pointer
+   shortcut that opens the block's menu at its level items. Below sm the gutter
+   is too narrow for the stack beside the shortest headings, and the level is
+   still in the toolbar's radiogroup, so the chip is not drawn there. */
+.block-level-chip {
+    position: absolute;
+    top: 1.75rem;
+    left: 0.25rem;
+    display: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6875rem;
+    line-height: 1;
+    font-weight: 600;
+    color: #b45309;
+    background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
+    cursor: pointer;
+}
+
+@media (min-width: 640px) {
+    .block-level-chip {
+        display: inline-flex;
+    }
+}
+
+.block-level-chip:hover {
+    background: #f5f5f4;
+}
+
+@media (forced-colors: active) {
+    .block-level-chip {
+        outline: 1px solid CanvasText;
+    }
+}
+
+/* The Shortcuts disclosure's panel: under the bar, over the sheet. */
+.note-shortcuts-panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 30;
+    width: min(26rem, calc(100vw - 2rem));
+    margin-top: 0.25rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #44403c;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.375rem;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
 }
 
 /* The handle: a 24px menu button in the gutter, lined up with the block's first

@@ -94,6 +94,12 @@ export function blockEditor(noteId, initialBlocks = []) {
     handlesAlways: false,
     _handlesToggled: false,
     moreMenuOpen: false, // The below-sm "More" menu in the mode bar
+    shortcutsOpen: false, // The mode bar's Shortcuts disclosure
+    // The block toolbar is drawn in the mode bar instead of on its block while the
+    // block's top edge is scrolled under the bar. toolbarIndex is the roving stop
+    // of the text toolbar's buttons.
+    toolbarDocked: false,
+    toolbarIndex: 0,
     addBlockPickerOpen: false, // State for add block dropdown
     activePickerIndex: 0, // Roving tabindex for add-block picker
     loading: false,
@@ -163,6 +169,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._setupActiveBlock();
       this._setupFieldSizing();
       this._setupBlockKeys();
+      this._setupToolbarDock();
       this._setupTextObserver();
       const onPage = this._root.querySelector('[data-rendered-text-blocks]');
       this.renderedText = this._readRenderedText(onPage);
@@ -269,6 +276,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._barObservers = null;
       this._fieldObserver?.disconnect();
       this._textObserver?.disconnect();
+      this._dockObserver?.disconnect();
+      if (this._onDockResize) window.removeEventListener('resize', this._onDockResize);
       this._cancelEntryHold?.();
       const doc = document.documentElement;
       doc.classList.remove('note-editing');
@@ -335,6 +344,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     _setupBlockKeys() {
       this._root.addEventListener('keydown', (event) => {
         if (!this.editMode || event.defaultPrevented || isComposing(event)) return;
+        if (event.key === 'F10' || event.key === 'ContextMenu') {
+          this._contentChord(event);
+          return;
+        }
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         const target = event.target;
         const card = target.closest?.('.block-card');
@@ -364,6 +377,43 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.moveBlockFromKey(card.dataset.blockId, event.key === 'ArrowUp' ? 'up' : 'down', saved.el);
       };
       document.addEventListener('keydown', this._onBodyMoveKey);
+      // Firefox also fires `contextmenu` for a Shift+F10 the keydown already
+      // handled: swallow that one (a keyboard-made event, or one within a second
+      // of the handled key), never a real right-click, which keeps the browser's
+      // own menu (spellcheck, paste).
+      this._root.addEventListener('contextmenu', (event) => {
+        if (!this._menuKeyAt) return;
+        const fresh = Date.now() - this._menuKeyAt < 1000;
+        this._menuKeyAt = 0;
+        if (event.button === -1 || fresh) event.preventDefault();
+      });
+    },
+
+    /**
+     * Alt+F10 and Shift+F10 / the ContextMenu key in a block's own input or editor.
+     * Alt+F10 goes to the block toolbar (a text block's formatting buttons, a
+     * heading's level radiogroup), wherever it is drawn. Shift+F10 opens the
+     * block's menu, and Escape in it comes back to where it was opened from.
+     */
+    _contentChord(event) {
+      const target = event.target;
+      if (!target.closest?.('[data-block-input], [data-markdown-editor], [data-markdown-field="block-text"] textarea')) return;
+      const card = target.closest('.block-card');
+      if (!card || !this._root.contains(card)) return;
+      const id = card.dataset.blockId;
+      const block = this.blocks.find((b) => String(b.id) === String(id));
+      if (!block) return;
+      if (event.key === 'F10' && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        if (block.type !== 'text' && block.type !== 'heading') return;
+        event.preventDefault();
+        this.focusToolbar(id);
+        return;
+      }
+      const menuKey = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey);
+      if (!menuKey) return;
+      event.preventDefault();
+      this._menuKeyAt = Date.now();
+      this.openBlockMenu(id, 'first', target);
     },
 
     // Alt+Arrow: move the block, keep the caret where it was. A move from the
@@ -462,7 +512,10 @@ export function blockEditor(noteId, initialBlocks = []) {
      * pressed before then wins over the stored value.
      */
     _setupActiveBlock() {
-      const cardOf = (el) => el?.closest?.('.block-card') || null;
+      // The docked block toolbar lives in the mode bar, outside every card, but it
+      // belongs to the current block: focus in it counts as focus in that block.
+      const cardOf = (el) => el?.closest?.('.block-card')
+        || (el?.closest?.('[data-note-context-toolbar]') && this.currentBlockId !== null ? this._blockCard(this.currentBlockId) : null);
       this._root.addEventListener('focusin', (event) => {
         const card = cardOf(event.target);
         this.focusBlockId = card ? card.dataset.blockId : null;
@@ -1354,6 +1407,196 @@ export function blockEditor(noteId, initialBlocks = []) {
       return true;
     },
 
+    // ---- The block toolbar (docs/plans/2026-12-17-note-editing-ux.md, section 1) ----
+
+    /** The block the toolbar acts on: the current text or heading block while it holds focus (or its toolbar does). */
+    toolbarBlockId() {
+      if (!this.editMode || this.currentBlockId === null) return null;
+      const block = this.blocks.find((b) => String(b.id) === String(this.currentBlockId));
+      if (!block || (block.type !== 'text' && block.type !== 'heading')) return null;
+      return this.isBlockActive(block) ? String(block.id) : null;
+    },
+
+    toolbarBlock() {
+      const id = this.toolbarBlockId();
+      return id === null ? null : this.blocks.find((b) => String(b.id) === id) || null;
+    },
+
+    toolbarKind() {
+      return this.toolbarBlock()?.type ?? null;
+    },
+
+    toolbarBlockNumber() {
+      const id = this.toolbarBlockId();
+      return this.blocks.findIndex((b) => String(b.id) === id) + 1;
+    },
+
+    // On its block's card, unless it is docked in the bar.
+    toolbarFloatsOn(block) {
+      return !this.toolbarDocked && this.toolbarBlockId() === String(block.id);
+    },
+
+    // Dimmed (aria-disabled, never disabled) while the block's editor is still loading.
+    toolbarReady() {
+      return this.textStage(this.toolbarBlockId() ?? '') === 'editor';
+    },
+
+    // The text toolbar's buttons run the current text block's own editor command.
+    formatCurrent(action) {
+      if (!this.toolbarReady()) return;
+      this.formatText(this.toolbarBlockId(), action);
+    },
+
+    toolbarTabindex(i) {
+      return i === this.toolbarIndex ? 0 : -1;
+    },
+
+    toolbarFocusin(event) {
+      const buttons = [...event.currentTarget.querySelectorAll('button')];
+      const at = buttons.indexOf(event.target.closest('button'));
+      if (at >= 0) this.toolbarIndex = at;
+      // A toolbar that scrolls sideways (narrow screens) shows the focused button,
+      // without scrolling the page.
+      const box = event.target.closest('[data-note-bar-toolbar], [data-block-context-toolbar]');
+      if (!box || at < 0) return;
+      const b = buttons[at].getBoundingClientRect();
+      const c = box.getBoundingClientRect();
+      if (b.left < c.left) box.scrollLeft -= c.left - b.left;
+      else if (b.right > c.right) box.scrollLeft += b.right - c.right;
+    },
+
+    // Roving tabindex: arrows move and wrap, Home and End jump, Escape goes back to the block.
+    toolbarKeydown(event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const buttons = [...event.currentTarget.querySelectorAll('button')];
+      const at = buttons.indexOf(document.activeElement);
+      let to = null;
+      switch (event.key) {
+        case 'ArrowRight': to = (at + 1) % buttons.length; break;
+        case 'ArrowLeft': to = (at - 1 + buttons.length) % buttons.length; break;
+        case 'Home': to = 0; break;
+        case 'End': to = buttons.length - 1; break;
+        case 'Escape': event.preventDefault(); event.stopPropagation(); this.returnFromToolbar(); return;
+        default: return;
+      }
+      event.preventDefault();
+      this.toolbarIndex = to;
+      buttons[to]?.focus({ preventScroll: true });
+    },
+
+    toolbarHeadingLevel() {
+      const block = this.toolbarBlock();
+      return block?.type === 'heading' ? this.headingLevelOf(block) : 0;
+    },
+
+    setToolbarHeadingLevel(level) {
+      const id = this.toolbarBlockId();
+      if (id === null || this.toolbarKind() !== 'heading') return;
+      this.requestHeadingLevel(id, level);
+      this.announce(`Heading level ${level}`);
+    },
+
+    // The APG radio group: arrows move focus and select, wrapping at the ends.
+    levelToolbarKeydown(event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.returnFromToolbar();
+        return;
+      }
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = ((this.toolbarHeadingLevel() - 1 + step + 6) % 6) + 1;
+      this.setToolbarHeadingLevel(next);
+      // The radios exist already, so focus moves now: a later Escape must win.
+      event.currentTarget.querySelector(`[data-level="${next}"]`)?.focus({ preventScroll: true });
+    },
+
+    /** Alt+F10 and the menu item: focus goes to the toolbar's roving stop, first button for text. */
+    focusToolbar(blockId) {
+      this._enterBlock(blockId);
+      this.toolbarIndex = 0;
+      const go = (tries) => {
+        const bar = this._root?.querySelector('[data-note-context-toolbar]');
+        const el = bar?.querySelector('[tabindex="0"]');
+        // The docked toolbar is always on screen: focusing it must not scroll the page.
+        if (el) el.focus({ preventScroll: !!el.closest('[data-note-bar-toolbar]') });
+        else if (tries > 0) setTimeout(() => go(tries - 1), 20);
+      };
+      this.$nextTick(() => go(10));
+    },
+
+    // Escape in the toolbar: back to the block's editor or field, caret where it was.
+    returnFromToolbar() {
+      const id = this.toolbarBlockId() ?? this.currentBlockId;
+      if (id === null) return;
+      const key = String(id);
+      const view = textEditors.get(key)?.view;
+      if (view) view.focus();
+      else if (this.blocks.find((b) => String(b.id) === key)?.type === 'text') this.focusTextEditor(key, 'down');
+      else this._blockCard(key)?.querySelector('[data-block-input]')?.focus();
+    },
+
+    menuFocusToolbar(block) {
+      this.closeBlockMenu(false);
+      const key = String(block.id);
+      // The block becomes current, with its editor focused if focus was elsewhere.
+      if (!textEditors.get(key)?.view) this.focusTextEditor(key, 'down');
+      this.focusToolbar(key);
+    },
+
+    /**
+     * Docking: an IntersectionObserver on the current block's zero-height
+     * sentinel (its top edge) says when the toolbar's slot, the 24px above that
+     * edge, is hidden under the sticky bar. Then the same toolbar renders in the
+     * bar. The swap is applied only while focus is not inside the toolbar, so a
+     * keyboard user's focus never disappears, and again when focus leaves it.
+     */
+    _setupToolbarDock() {
+      this._dockWanted = false;
+      this.$watch(() => this.toolbarBlockId(), (id) => this._observeToolbarBlock(id));
+      this.$watch('editMode', () => this._observeToolbarBlock(this.toolbarBlockId()));
+      this._root.addEventListener('focusout', (event) => {
+        if (!event.target.closest?.('[data-note-context-toolbar]')) return;
+        if (event.relatedTarget?.closest?.('[data-note-context-toolbar]')) return;
+        requestAnimationFrame(() => this._applyDock());
+      });
+      this._onDockResize = () => this._observeToolbarBlock(this.toolbarBlockId());
+      window.addEventListener('resize', this._onDockResize);
+    },
+
+    _observeToolbarBlock(id) {
+      this._dockObserver?.disconnect();
+      this._dockObserver = null;
+      this._dockObserved = id;
+      if (id === null || typeof IntersectionObserver !== 'function') {
+        this._dockWanted = false;
+        this._applyDock();
+        return;
+      }
+      this.$nextTick(() => {
+        const sentinel = this._blockCard(id)?.querySelector('[data-block-sentinel]');
+        if (!sentinel || this._dockObserved !== id) return;
+        const style = document.documentElement.style;
+        const barBottom = (parseFloat(style.getPropertyValue('--note-bar-top')) || 36) + (parseFloat(style.getPropertyValue('--note-bar-height')) || 44);
+        // The toolbar sits in the 24px above the edge, so it is hidden as soon as
+        // that much of the block is still above the bar's bottom.
+        this._dockObserver = new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          this._dockWanted = !entry.isIntersecting && entry.boundingClientRect.bottom < (entry.rootBounds?.top ?? 0);
+          this._applyDock();
+        }, { rootMargin: `-${Math.ceil(barBottom + 24)}px 0px 0px 0px` });
+        this._dockObserver.observe(sentinel);
+      });
+    },
+
+    _applyDock() {
+      if (document.activeElement?.closest?.('[data-note-context-toolbar]')) return;
+      this.toolbarDocked = this._dockWanted && this.toolbarBlockId() !== null;
+    },
+
     crossFromEditor(view, direction) {
       return this.crossBlockEdge(view.contentDOM, direction);
     },
@@ -1656,18 +1899,27 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     // Opens the block's menu with focus on its first (or last) item.
-    openBlockMenu(blockId, where = 'first') {
+    // `where` is 'first', 'last' or 'level' (the checked heading level). `from` is
+    // where focus returns on close when it was not the handle (Shift+F10 in a field).
+    openBlockMenu(blockId, where = 'first', from = null) {
       this.popupBlockId = blockId;
+      this._menuFrom = from;
       this.$nextTick(() => {
         const items = this._menuItems(blockId);
-        (where === 'last' ? items[items.length - 1] : items[0])?.focus({ preventScroll: true });
+        let item = where === 'last' ? items[items.length - 1] : items[0];
+        if (where === 'level') item = items.find((el) => el.getAttribute('aria-checked') === 'true') || items.find((el) => el.dataset.blockControl?.startsWith('heading-level')) || item;
+        item?.focus({ preventScroll: true });
       });
     },
 
     closeBlockMenu(restoreFocus = true) {
       const id = this.popupBlockId;
       if (id === null) return;
-      if (restoreFocus) this._blockCard(id)?.querySelector('[data-block-control="menu"]')?.focus({ preventScroll: true });
+      if (restoreFocus) {
+        const from = this._menuFrom?.isConnected ? this._menuFrom : null;
+        (from || this._blockCard(id)?.querySelector('[data-block-control="menu"]'))?.focus({ preventScroll: true });
+      }
+      this._menuFrom = null;
       this.popupBlockId = null;
     },
 

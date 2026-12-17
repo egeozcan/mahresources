@@ -5,6 +5,8 @@
     {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
     <div class="note-mode-bar"
          data-note-mode-bar
+         @keydown.escape="shortcutsOpen = false"
+         @click.outside="shortcutsOpen = false"
          :class="{ 'is-editing': editMode }"
          :role="editMode ? 'region' : null"
          :aria-label="editMode ? 'Note editing' : null">
@@ -12,7 +14,27 @@
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
             <span>Editing</span>
         </div>
+        {# The block toolbar docks here while its block's top edge is scrolled under this bar (blockEditor.js, "The block toolbar"). #}
+        <div class="note-bar-toolbar" data-note-bar-toolbar x-show="editMode && toolbarDocked" x-cloak>
+            <template x-if="editMode && toolbarDocked && toolbarBlockId() !== null">
+                <div class="note-bar-toolbar-inner">
+                    {% include "/partials/blockContextToolbar.tpl" %}
+                </div>
+            </template>
+        </div>
         <div class="note-bar-actions">
+            {# A disclosure listing the chords. Below sm it moves into the More menu. #}
+            <button type="button"
+                    x-show="editMode" x-cloak
+                    x-ref="shortcutsButton"
+                    @click="shortcutsOpen = !shortcutsOpen"
+                    :aria-expanded="shortcutsOpen.toString()"
+                    aria-controls="note-shortcuts"
+                    data-testid="note-shortcuts-button"
+                    class="hidden sm:inline-flex items-center px-2 min-h-6 text-xs rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                    :class="shortcutsOpen ? 'bg-stone-100 text-stone-800 border-stone-400' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'">
+                Shortcuts
+            </button>
             {# From sm up the handles toggle sits in the bar; below it, in the More menu. #}
             <button type="button"
                     x-show="editMode" x-cloak
@@ -55,6 +77,15 @@
                         <span aria-hidden="true" class="inline-block w-4" x-text="handlesAlways ? '✓' : ''"></span>
                         <span>Always show block handles</span>
                     </button>
+                    <button type="button"
+                            role="menuitem"
+                            tabindex="-1"
+                            data-testid="note-shortcuts-menuitem"
+                            @click="closeMoreMenu(true); shortcutsOpen = true"
+                            class="w-full min-h-8 px-3 text-left text-sm text-stone-700 hover:bg-stone-50 focus-visible:ring-2 ring-inset ring-amber-600 focus:outline-hidden flex items-center gap-2">
+                        <span aria-hidden="true" class="inline-block w-4"></span>
+                        <span>Shortcuts</span>
+                    </button>
                 </div>
             </div>
             <button
@@ -67,6 +98,18 @@
             >
                 <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
             </button>
+        </div>
+        <div id="note-shortcuts" class="note-shortcuts-panel font-sans"
+             x-show="editMode && shortcutsOpen" x-cloak
+             role="region" aria-label="Keyboard shortcuts"
+             data-testid="note-shortcuts">
+            <ul class="space-y-1.5">
+                <li><span class="font-semibold">Shift+Tab</span> from a block's editor reaches its handle (past its toolbar). <span class="font-semibold">Enter</span> there opens the block's menu.</li>
+                <li><span class="font-semibold">Shift+F10</span> or the <span class="font-semibold">ContextMenu</span> key in a block opens its menu.</li>
+                <li><span class="font-semibold">Alt+Up</span> and <span class="font-semibold">Alt+Down</span> move the block. On ChromeOS use Move up and Move down in the menu.</li>
+                <li><span class="font-semibold">Alt+F10</span> in a text block reaches its formatting toolbar, in a heading its level control. <span class="font-semibold">Escape</span> comes back. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same.</li>
+                <li><span class="font-semibold">Escape</span> in a block moves to its handle. In a text block with selected text, press it twice.</li>
+            </ul>
         </div>
     </div>
 
@@ -132,6 +175,15 @@
                             <circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>
                         </svg>
                     </button>
+                    {# The active heading's level, on the block: a pointer shortcut (tabindex -1) that opens the menu at its Heading level items. #}
+                    <button type="button"
+                            x-show="editMode && block.type === 'heading' && isBlockActive(block)" x-cloak
+                            tabindex="-1"
+                            class="block-level-chip focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                            data-block-level-chip
+                            :aria-label="'Change heading level, currently H' + headingLevelOf(block)"
+                            @click="openBlockMenu(block.id, 'level', $el)"
+                            x-text="'H' + headingLevelOf(block)"></button>
                     {# The popup: a header naming the block, then the menu, whose only children are menu items. #}
                     <div class="block-menu-popup font-sans"
                          x-show="editMode && popupBlockId !== null && String(popupBlockId) === String(block.id)" x-cloak
@@ -158,7 +210,15 @@
                                     :aria-label="'Edit block ' + (index + 1)"
                                     @click="menuEditBlock(block)"
                                     class="block-menu-item">Edit block</button>
-                            {# A heading's level, until the block toolbar carries it: menuitemradio items in a labelled group, the current level checked. #}
+                            <template x-if="block.type === 'text'">
+                                <button type="button" role="menuitem" tabindex="-1"
+                                        data-block-control="toolbar"
+                                        aria-keyshortcuts="Alt+F10"
+                                        :aria-label="'Formatting toolbar, block ' + (index + 1)"
+                                        @click="menuFocusToolbar(block)"
+                                        class="block-menu-item">Formatting toolbar</button>
+                            </template>
+                            {# A heading's level, also in the block toolbar: menuitemradio items in a labelled group, the current level checked. #}
                             <template x-if="block.type === 'heading'">
                                 <div role="group" aria-label="Heading level">
                                     <template x-for="n in [1, 2, 3, 4, 5, 6]" :key="n">
@@ -192,20 +252,13 @@
                         @click="activateBlock(block.id, { focus: true })"
                         x-text="blockEditText(block)"></button>
 
-                {# A text block's formatting buttons, until the block toolbar replaces them (they are the same actions): they float in the gap above the block while its editor is the active thing, so they add no height. Outside .block-body, which scrolls and would clip them. The shim scope gives the shared partial the methods it calls. #}
-                <template x-if="editMode && block.type === 'text'">
-                    <div class="block-text-toolbar"
-                         x-show="isBlockActive(block) && textStage(block.id) === 'editor'" x-cloak
-                         x-data="{ previewing: false, failed: false,
-                                   get ready() { return !!textShown[block.id] },
-                                   bold() { formatText(block.id, 'bold') },
-                                   italic() { formatText(block.id, 'italic') },
-                                   link() { formatText(block.id, 'link') },
-                                   heading() { formatText(block.id, 'heading') },
-                                   bulletList() { formatText(block.id, 'bulletList') },
-                                   numberedList() { formatText(block.id, 'numberedList') },
-                                   inlineCode() { formatText(block.id, 'inlineCode') } }">
-                        {% include "/partials/form/markdownToolbar.tpl" with toolbar_label="Text block" %}
+                {# The block toolbar floats in the gap above the current text or heading block. It is rendered here, between the handle and the body, so focus order matches drawing order, and nowhere while it is docked in the mode bar. The sentinel is what the dock observer watches: the card's top edge. #}
+                <template x-if="editMode && (block.type === 'text' || block.type === 'heading')">
+                    <div class="block-toolbar-sentinel" data-block-sentinel aria-hidden="true"></div>
+                </template>
+                <template x-if="toolbarFloatsOn(block)">
+                    <div class="block-context-toolbar font-sans" data-block-context-toolbar>
+                        {% include "/partials/blockContextToolbar.tpl" %}
                     </div>
                 </template>
 
@@ -221,7 +274,7 @@
                                  @pointerdown="onTextRenderingPress($event)"
                                  @focus="onTextRenderingFocus($event, block)"></div>
                             <template x-if="editMode && textWanted[block.id]">
-                                {# Saves at once when focus leaves the block's editor, not when it moves to the toolbar (whose buttons keep focus anyway) or a completion popup (inside the editor). The kept height is released then too. While the editor is parked it is clip-hidden, inert and out of the accessibility tree. #}
+                                {# Saves at once when focus leaves the block's editor, not when it moves into the block toolbar (floating or docked: [data-note-context-toolbar]; the debounced save still runs) or a completion popup (inside the editor). The kept height is released then too. While the editor is parked it is clip-hidden, inert and out of the accessibility tree. #}
                                 <div class="block-text-editor font-sans"
                                      :class="{ 'is-parked': !textShown[block.id] }"
                                      :inert="!textShown[block.id]"
@@ -229,7 +282,7 @@
                                      x-init="registerTextEditorEl($el, block.id)"
                                      x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
                                      @click="textWrapperClick($event, block.id)"
-                                     @focusout="if (!$el.contains($event.relatedTarget)) { saveBlock(); releaseTextHeight(block.id) }">
+                                     @focusout="if (!$el.contains($event.relatedTarget) && !$event.relatedTarget?.closest?.('[data-note-context-toolbar]')) { saveBlock(); releaseTextHeight(block.id) }">
                                     {# The markup of partials/form/markdownEditorCore.tpl, minus the preview pane: leaving edit mode is the preview. CodeMirror's own listbox ids are unique per editor. #}
                                     <div x-data="markdownEditor({ shortcodes: true, compact: true,
                                                                   onMounted: (component, info) => textEditorMounted(block.id, component, info),
