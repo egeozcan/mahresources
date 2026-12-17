@@ -49,6 +49,18 @@ export const cropPanelMethods = {
     if (this.isHistoricalVersion?.()) return;
     const item = this.getCurrentItem();
     if (!item || !this._isRasterImage(item.contentType)) return;
+    // An animation keeps only its first frame: say so first. Cancel leaves everything as it was.
+    if (this.animationWouldBeLost()) {
+      const token = this._animToken;
+      this.confirmLoseAnimation('Cropping', () => document.querySelector('[role="dialog"] button[aria-label="Crop image"]')).then((ok) => {
+        if (ok && this.isOpen && this.getCurrentItem()?.id === item.id && token === this._animToken) this._openCropNow();
+      });
+      return;
+    }
+    this._openCropNow();
+  },
+
+  _openCropNow() {
     // On narrow viewports the side panels and the crop overlay compete for the
     // same space; close them so the crop UI gets the full width.
     if (window.innerWidth < 1024) {
@@ -101,6 +113,10 @@ export const cropPanelMethods = {
     if (this.isHistoricalVersion?.()) return;
     const item = this.getCurrentItem();
     if (!item || !this.isImage(item.contentType) || this.rotating) return;
+    if (this.animationWouldBeLost()) {
+      const ok = await this.confirmLoseAnimation('Rotating', () => document.querySelector('[role="dialog"] button[aria-label="Rotate 90 degrees clockwise"]'));
+      if (!ok || !this.isOpen || this.getCurrentItem()?.id !== item.id || this.rotating) return;
+    }
 
     const targetId = item.id;
     this.rotating = true;

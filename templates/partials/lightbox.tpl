@@ -144,7 +144,7 @@
     @keydown.b.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.switchTab(4)"
     @keydown.r.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.repeatPreviousTags()"
     {# S saves the video frame on screen. Not while a tag collection is open, where S picks a tag. #}
-    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.currentMediaKind() === 'video' && ($event.preventDefault(), $store.lightbox.captureFrame())"
+    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.hasFrameSource() && ($event.preventDefault(), $store.lightbox.captureFrame())"
     @keydown.u.window="$store.lightbox.isOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.undoLastTagAction()"
     {# These two ARE the chord, so they pass no event: canPanelShortcut would otherwise #}
     {# reject them for holding the very modifier they are bound to.                     #}
@@ -235,19 +235,38 @@
             {# so it is dropped when the gesture settles and the image re-rasters sharp.         #}
             {# A file the browser cannot decode would show a broken-image box while it is probed and converted: #}
             {# invisible, not display:none, so the zoom readout still measures the element once it is shown.   #}
-            <template x-if="$store.lightbox.isOpen && !$store.lightbox.isUnplayable() && ($store.lightbox.currentMediaKind() === 'image' || ($store.lightbox.isHistoricalVersion() && $store.lightbox.currentMediaKind() === 'svg'))">
+            {# An animation candidate renders no <img> while its verdict or first frame is pending (animHoldsImg), #}
+            {# so the file is not downloaded twice. In decoder mode the <img> stays in layout at opacity 0: it is #}
+            {# the hit target, the alt text and the source of the natural size, and a <canvas> draws the frames. #}
+            <template x-if="$store.lightbox.isOpen && !$store.lightbox.isUnplayable() && !$store.lightbox.animHoldsImg() && ($store.lightbox.currentMediaKind() === 'image' || ($store.lightbox.isHistoricalVersion() && $store.lightbox.currentMediaKind() === 'svg'))">
                 <img
                     :src="$store.lightbox.currentDisplayedUrl()"
 
                     :alt="$store.lightbox.getCurrentItem()?.name || 'Image'"
                     tabindex="-1"
                     class="max-h-[90vh] object-contain"
-                    :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.animationsDisabled ? '' : 'transition-all duration-300', $store.lightbox.isProbing() ? 'invisible' : '']"
-                    :style="{ imageOrientation: 'from-image', transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center', willChange: $store.lightbox.isGesturing() ? 'transform' : 'auto' }"
+                    :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.mediaTransitionClass(), $store.lightbox.isProbing() ? 'invisible' : '', $store.lightbox.animMode === 'decoder' ? 'opacity-0' : '']"
+                    :style="{ imageOrientation: 'from-image', ...$store.lightbox.mediaTransformStyle() }"
+                    :data-anim-mode="$store.lightbox.animMode || null"
+                    :data-anim-state="$store.lightbox.animMode === 'pause-only' ? ($store.lightbox.animPlaying ? 'playing' : 'paused') : null"
                     x-init="$nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
                     @load="$store.lightbox.onMediaLoaded($event)"
                     @error="$store.lightbox.onMediaError($event)"
                 >
+            </template>
+
+            {# Decoder mode's frames. A sibling of the <img> inside the shrink-wrapping media box, so #}
+            {# inset-0 is exactly the img's layout box; it shares the img's transform through one helper. #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.animMode === 'decoder'">
+                <canvas
+                    data-anim-canvas
+                    aria-hidden="true"
+                    :data-anim-state="$store.lightbox.animPlaying ? 'playing' : 'paused'"
+                    class="absolute inset-0 w-full h-full object-contain pointer-events-none transition-[transform] duration-300 motion-reduce:transition-none"
+                    :class="$store.lightbox.animationsDisabled ? '!transition-none' : ''"
+                    :style="$store.lightbox.mediaTransformStyle()"
+                    x-init="$store.lightbox._animAttachCanvas($el, $store.lightbox._animToken)"
+                ></canvas>
             </template>
 
             {# The converted preview says what it is. After the <img>, outside the zoom transform. #}
@@ -476,6 +495,7 @@
                     }[$store.lightbox.frameCard?.status]"></p>
                     <p class="text-stone-300 text-xs truncate">
                         <span class="tabular-nums" x-text="$store.lightbox.frameCard?.label"></span>
+                        <span x-show="$store.lightbox.frameCard?.status === 'duplicate'">&middot; identical pixels already exist as</span>
                         <template x-if="$store.lightbox.frameCard?.status === 'error' && $store.lightbox.frameCard?.message">
                             <span x-text="'\u00b7 ' + $store.lightbox.frameCard?.message"></span>
                         </template>
@@ -666,11 +686,11 @@
             <span>Crop</span>
         </button>
 
-        <!-- Media controls: Play/Pause for video and audio (later stages add the rest of the group) -->
+        <!-- Media controls: one flex unit that wraps as a whole. Play/Pause for video, audio and animations; frame stepping and the counter for decoder-mode animations. -->
         <div
-            x-show="['video', 'audio'].includes($store.lightbox.currentMediaKind()) && !$store.lightbox.cropOpen && !$store.lightbox.isUnplayable()"
+            x-show="$store.lightbox.mediaControlsKind()"
             role="group"
-            :aria-label="$store.lightbox.currentMediaKind() === 'audio' ? 'Audio controls' : 'Video controls'"
+            :aria-label="{ video: 'Video controls', audio: 'Audio controls', animation: 'Animation controls' }[$store.lightbox.mediaControlsKind()] || 'Media controls'"
             class="flex items-center gap-1 whitespace-nowrap"
         >
             <button
@@ -678,8 +698,10 @@
                 data-media-playpause
                 @click.stop="$store.lightbox.togglePlayback()"
                 class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
-                :title="$store.lightbox.mediaPlaying ? 'Pause (P)' : 'Play (P)'"
-                :aria-label="($store.lightbox.mediaPlaying ? 'Pause ' : 'Play ') + ($store.lightbox.currentMediaKind() === 'audio' ? 'audio' : 'video')"
+                :title="$store.lightbox.mediaPlaying ? ($store.lightbox.animMode === 'pause-only' ? 'Pause (P). Shows the first frame' : 'Pause (P)') : 'Play (P)'"
+                :aria-label="$store.lightbox.mediaControlsKind() === 'animation'
+                    ? ($store.lightbox.mediaPlaying ? ($store.lightbox.animMode === 'pause-only' ? 'Pause animation (shows first frame)' : 'Pause animation') : 'Play animation')
+                    : ($store.lightbox.mediaPlaying ? 'Pause ' : 'Play ') + ($store.lightbox.currentMediaKind() === 'audio' ? 'audio' : 'video')"
                 aria-keyshortcuts="P"
             >
                 <svg x-show="!$store.lightbox.mediaPlaying" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -689,11 +711,47 @@
                     <path d="M6 5h4v14H6zM14 5h4v14h-4z"></path>
                 </svg>
             </button>
+            <button
+                type="button"
+                x-show="$store.lightbox.animMode === 'decoder'"
+                data-media-prev-frame
+                @click.stop="$store.lightbox.animStep(-1)"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                title="Previous frame (,)"
+                aria-label="Previous frame"
+                aria-keyshortcuts=","
+            >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"></path>
+                </svg>
+            </button>
+            <button
+                type="button"
+                x-show="$store.lightbox.animMode === 'decoder'"
+                data-media-next-frame
+                @click.stop="$store.lightbox.animStep(1)"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                title="Next frame (.)"
+                aria-label="Next frame"
+                aria-keyshortcuts="."
+            >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"></path>
+                </svg>
+            </button>
+            {# aria-live off: the counter is visual. announce() speaks the frame after a step settles. #}
+            <output
+                x-show="$store.lightbox.animMode === 'decoder'"
+                data-media-frame-counter
+                aria-live="off"
+                class="bg-black/50 px-3 py-1.5 rounded tabular-nums"
+                x-text="$store.lightbox.animCounterText()"
+            ></output>
         </div>
 
-        <!-- Save frame (videos only) -->
+        <!-- Save frame (videos, and animations in decoder mode) -->
         <button
-            x-show="$store.lightbox.currentMediaKind() === 'video' && !$store.lightbox.isUnplayable() && !$store.lightbox.isNovideo()"
+            x-show="$store.lightbox.hasFrameSource() && !$store.lightbox.isUnplayable() && !$store.lightbox.isNovideo() && !$store.lightbox.cropOpen"
             @click.stop="$store.lightbox.captureFrame()"
             :disabled="!$store.lightbox.canCaptureFrame()"
             :aria-busy="$store.lightbox.frameUploads > 0 ? 'true' : 'false'"
@@ -1933,7 +1991,7 @@
                 class="bg-stone-900 text-white rounded-lg shadow-xl border border-stone-700 w-full max-w-4xl max-h-[90vh] overflow-auto"
                 x-data="imageCropper({
                     resourceId: $store.lightbox.getCurrentItem()?.id,
-                    imageUrl: $store.lightbox.getCurrentItem()?.viewUrl,
+                    imageUrl: $store.lightbox.cropSourceUrl(),
                     initialWidth: $store.lightbox.getCurrentItem()?.width || 0,
                     initialHeight: $store.lightbox.getCurrentItem()?.height || 0,
                     onSuccess: (croppedId) => $store.lightbox.onCropSuccess(croppedId),

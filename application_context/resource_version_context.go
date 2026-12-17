@@ -356,7 +356,7 @@ func computeSHA1(content []byte) string {
 }
 
 func detectContentType(content []byte) string {
-	return models.SanitizeSniffedContentType(mimetype.Detect(content).String())
+	return apngContentType(models.SanitizeSniffedContentType(mimetype.Detect(content).String()), content)
 }
 
 func getDimensionsFromContent(content []byte, contentType string) (uint, uint) {
@@ -373,6 +373,9 @@ func getDimensionsFromContent(content []byte, contentType string) (uint, uint) {
 	reader := bytes.NewReader(content)
 	config, _, err := image.DecodeConfig(reader)
 	if err != nil {
+		if w, h, ok := webpAnimatedDimensions(content); ok {
+			return uint(w), uint(h)
+		}
 		return 0, 0
 	}
 	return uint(config.Width), uint(config.Height)

@@ -211,3 +211,130 @@ func TestSaveVideoFrame_ScopeAndRole(t *testing.T) {
 	res = postFrame(tc, f.rInID, "2", createTestPNG(t, 14, 14), guest)
 	require.Equal(t, http.StatusForbidden, res.code, string(res.body))
 }
+
+// postFrameFields is postFrame with the text fields spelled out, for the animated-image fields
+// (frameIndex, versionId) beside id and time.
+func postFrameFields(tc *TestContext, fields map[string]string, frame []byte, headers map[string]string) frameResult {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = w.WriteField(k, v)
+	}
+	if frame != nil {
+		part, _ := w.CreateFormFile("frame", "frame.png")
+		_, _ = part.Write(frame)
+	}
+	_ = w.Close()
+	h := map[string]string{"Content-Type": w.FormDataContentType(), "Accept": "application/json"}
+	for k, v := range headers {
+		h[k] = v
+	}
+	rr := doReq(tc, http.MethodPost, "/v1/resources/frame", h, nil, &buf)
+	return frameResult{code: rr.Code, body: rr.Body.Bytes()}
+}
+
+func seedAnimated(t *testing.T, tc *TestContext, name, contentType string) *models.Resource {
+	t.Helper()
+	owner := tc.CreateDummyGroup("anim-owner-" + t.Name())
+	r := &models.Resource{
+		Name: name, Hash: "a41" + fmt.Sprint(len(t.Name())) + name, HashType: "SHA1",
+		Location: "/resources/an/im/00/" + name, ContentType: contentType, OwnerId: &owner.ID,
+	}
+	require.NoError(t, tc.DB.Create(r).Error)
+	return r
+}
+
+func TestSaveFrame_AnimatedImageTakesAFrameIndex(t *testing.T) {
+	tc := SetupTestEnv(t)
+	gif := seedAnimated(t, tc, "dance.gif", "image/gif")
+
+	id := frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(gif.ID), "frameIndex": "12"}, createTestPNG(t, 30, 20), nil))
+	var created models.Resource
+	require.NoError(t, tc.DB.First(&created, id).Error)
+	assert.Equal(t, "dance (frame 12)", created.Name)
+	assert.Equal(t, "dance-frame-12.png", created.OriginalName)
+	assert.Contains(t, created.Description, "Frame 12 of dance.gif (#")
+	assert.Equal(t, "image/png", created.ContentType)
+
+	// The same pixels again name the holder.
+	res := postFrameFields(tc, map[string]string{"id": fmt.Sprint(gif.ID), "frameIndex": "12"}, createTestPNG(t, 30, 20), nil)
+	require.Equal(t, http.StatusConflict, res.code, string(res.body))
+
+	for i, ct := range []string{"image/webp", "image/avif", "image/apng", "image/vnd.mozilla.apng"} {
+		src := seedAnimated(t, tc, "a-"+ct[6:]+".bin", ct)
+		frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(src.ID), "frameIndex": "2"}, createTestPNG(t, 40+i, 9), nil))
+	}
+}
+
+func TestSaveFrame_FrameIndexRules(t *testing.T) {
+	tc := SetupTestEnv(t)
+	gif := seedAnimated(t, tc, "rules.gif", "image/gif")
+	video := seedFrameVideo(t, tc, "rules.mp4")
+	pdf := seedAnimated(t, tc, "doc.pdf", "application/pdf")
+	png := seedAnimated(t, tc, "plain.png", "image/png")
+	frame := createTestPNG(t, 17, 17)
+	id := fmt.Sprint(gif.ID)
+
+	cases := []struct {
+		name   string
+		fields map[string]string
+		code   int
+	}{
+		{"missing frameIndex for an image", map[string]string{"id": id}, http.StatusBadRequest},
+		{"frameIndex zero", map[string]string{"id": id, "frameIndex": "0"}, http.StatusBadRequest},
+		{"frameIndex too large", map[string]string{"id": id, "frameIndex": "100001"}, http.StatusBadRequest},
+		{"frameIndex not a number", map[string]string{"id": id, "frameIndex": "x"}, http.StatusBadRequest},
+		{"frameIndex on a video", map[string]string{"id": fmt.Sprint(video.ID), "time": "1", "frameIndex": "3"}, http.StatusBadRequest},
+		{"a PDF source", map[string]string{"id": fmt.Sprint(pdf.ID), "frameIndex": "1"}, http.StatusBadRequest},
+		{"a still PNG source", map[string]string{"id": fmt.Sprint(png.ID), "frameIndex": "1"}, http.StatusBadRequest},
+		{"a video without time", map[string]string{"id": fmt.Sprint(video.ID)}, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := postFrameFields(tc, c.fields, frame, nil)
+			assert.Equal(t, c.code, res.code, string(res.body))
+		})
+	}
+}
+
+func TestSaveFrame_VersionId(t *testing.T) {
+	tc := SetupTestEnv(t)
+	// The resource is a JPEG now; its first version was a GIF.
+	current := seedAnimated(t, tc, "evolved.jpg", "image/jpeg")
+	other := seedAnimated(t, tc, "other.gif", "image/gif")
+	gifVersion := &models.ResourceVersion{ResourceID: current.ID, VersionNumber: 1, Hash: "v-gif-" + t.Name(), ContentType: "image/gif", Location: "/x/v1.gif"}
+	otherVersion := &models.ResourceVersion{ResourceID: other.ID, VersionNumber: 1, Hash: "v-other-" + t.Name(), ContentType: "image/gif", Location: "/x/v2.gif"}
+	require.NoError(t, tc.DB.Create(gifVersion).Error)
+	require.NoError(t, tc.DB.Create(otherVersion).Error)
+	frame := createTestPNG(t, 19, 15)
+
+	// Without a version the JPEG is not an animation.
+	res := postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "frameIndex": "2"}, frame, nil)
+	assert.Equal(t, http.StatusBadRequest, res.code, string(res.body))
+
+	// With the GIF version it is.
+	frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "frameIndex": "2", "versionId": fmt.Sprint(gifVersion.ID)}, frame, nil))
+
+	// A version of another resource is refused, and so is one that does not exist.
+	res = postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "frameIndex": "2", "versionId": fmt.Sprint(otherVersion.ID)}, createTestPNG(t, 21, 15), nil)
+	assert.Equal(t, http.StatusBadRequest, res.code, string(res.body))
+	res = postFrameFields(tc, map[string]string{"id": fmt.Sprint(current.ID), "frameIndex": "2", "versionId": "99999999"}, createTestPNG(t, 22, 15), nil)
+	assert.Equal(t, http.StatusNotFound, res.code, string(res.body))
+}
+
+func TestSaveFrame_ScopedPrincipalCannotUseAVersionOutsideItsSubtree(t *testing.T) {
+	tc := setupAuthEnv(t)
+	f := buildScopingFixture(t, tc)
+	for _, id := range []uint{f.rInID, f.rOutID} {
+		require.NoError(t, tc.DB.Model(&models.Resource{ID: id}).Update("content_type", "image/gif").Error)
+	}
+	outVersion := &models.ResourceVersion{ResourceID: f.rOutID, VersionNumber: 1, Hash: "v-out", ContentType: "image/gif", Location: "/x/o.gif"}
+	require.NoError(t, tc.DB.Create(outVersion).Error)
+	scoped := map[string]string{"Authorization": f.bearer}
+
+	res := postFrameFields(tc, map[string]string{"id": fmt.Sprint(f.rInID), "frameIndex": "1", "versionId": fmt.Sprint(outVersion.ID)}, createTestPNG(t, 12, 13), scoped)
+	assert.Equal(t, http.StatusNotFound, res.code, string(res.body))
+	res = postFrameFields(tc, map[string]string{"id": fmt.Sprint(f.rOutID), "frameIndex": "1"}, createTestPNG(t, 12, 14), scoped)
+	assert.Equal(t, http.StatusNotFound, res.code, string(res.body))
+	frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(f.rInID), "frameIndex": "1"}, createTestPNG(t, 12, 15), scoped))
+}

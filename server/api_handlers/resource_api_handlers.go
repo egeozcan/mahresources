@@ -1176,9 +1176,10 @@ func GetCropResourceHandler(ctx contracts.ResourceMediaProcessor) func(writer ht
 	}
 }
 
-// GetSaveVideoFrameHandler saves a frame the client captured from a video as a
-// new image resource. Multipart: id, time (seconds), frame (PNG or JPEG) and an
-// optional comment. A frame whose bytes already exist answers 409 with the
+// GetSaveVideoFrameHandler saves a frame the client captured from a video or an
+// animated image as a new image resource. Multipart: id, time (seconds, for a
+// video) or frameIndex (for an animated image), an optional versionId, frame
+// (PNG or JPEG) and an optional comment. A frame whose bytes already exist answers 409 with the
 // holder's id in existingId, so the lightbox can link to it.
 func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSize func() int64) func(http.ResponseWriter, *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
@@ -1202,10 +1203,30 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 			http_utils.HandleError(errors.New("resource id is required"), writer, request, http.StatusBadRequest)
 			return
 		}
-		timeSeconds, err := strconv.ParseFloat(request.FormValue("time"), 64)
-		if err != nil {
-			http_utils.HandleError(errors.New("frame time must be a number of seconds"), writer, request, http.StatusBadRequest)
-			return
+		var source query_models.FrameSource
+		if raw := request.FormValue("time"); raw != "" {
+			source.TimeSeconds, err = strconv.ParseFloat(raw, 64)
+			if err != nil {
+				http_utils.HandleError(errors.New("frame time must be a number of seconds"), writer, request, http.StatusBadRequest)
+				return
+			}
+			source.HasTime = true
+		}
+		if raw := request.FormValue("frameIndex"); raw != "" {
+			index, err := strconv.Atoi(raw)
+			if err != nil {
+				http_utils.HandleError(errors.New("frameIndex must be a whole number"), writer, request, http.StatusBadRequest)
+				return
+			}
+			source.FrameIndex, source.HasFrameIndex = index, true
+		}
+		if raw := request.FormValue("versionId"); raw != "" {
+			versionID, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil || versionID == 0 {
+				http_utils.HandleError(errors.New("versionId must be a positive whole number"), writer, request, http.StatusBadRequest)
+				return
+			}
+			source.VersionID = uint(versionID)
 		}
 		frame, _, err := request.FormFile("frame")
 		if err != nil {
@@ -1214,7 +1235,7 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 		}
 		defer frame.Close()
 
-		created, err := ctx.SaveVideoFrameAsResource(uint(resourceID), timeSeconds, frame, request.FormValue("comment"))
+		created, err := ctx.SaveVideoFrameAsResource(uint(resourceID), source, frame, request.FormValue("comment"))
 		if err != nil {
 			var existsErr *application_context.ResourceExistsError
 			if errors.As(err, &existsErr) {

@@ -107,6 +107,8 @@ export const mediaFallbackMethods = {
   // The URL the media element shows: the item's file, or its converted copy as a blob.
   currentDisplayedUrl() {
     const item = this.getCurrentItem();
+    // An animation shows the frame-1 blob or a still of it (the runtime is keyed by the item's URL).
+    if (this.animImgSrc && this._animKey && this._animKey === displayedUrl(item)) return this.animImgSrc;
     const converted = this._convertedFor(item);
     return converted && this.isConverted() ? converted.blobUrl : displayedUrl(item);
   },

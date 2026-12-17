@@ -561,6 +561,7 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 	if err != nil {
 		return nil, err
 	}
+	contentType = apngContentType(contentType, fileBytes)
 
 	h := sha1.New()
 	h.Write(fileBytes)
@@ -573,6 +574,8 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 			bounds := img.Bounds()
 			width = bounds.Max.X
 			height = bounds.Max.Y
+		} else if w, h, ok := webpAnimatedDimensions(fileBytes); ok {
+			width, height = w, h
 		}
 	}
 
@@ -1269,6 +1272,14 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 	// written against it compare verbatim; the stored value is sanitized.
 	rawContentType := fileMime.String()
 	contentType := models.SanitizeSniffedContentType(rawContentType)
+	if contentType == "image/png" {
+		if _, err = tempFile.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		head := make([]byte, 64<<10)
+		n, _ := io.ReadFull(tempFile, head)
+		contentType = apngContentType(contentType, head[:n])
+	}
 
 	_, err = tempFile.Seek(0, io.SeekStart)
 	if err != nil {
@@ -1304,7 +1315,10 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 			// valid images, we just can't extract dimensions here. Accept
 			// them and store with Width=0/Height=0; the thumbnail pipeline
 			// handles them via ffmpeg/libreoffice downstream.
-			if errors.Is(decErr, image.ErrFormat) {
+			if w, h, animated := animatedWebpHeader(tempFile, contentType); animated {
+				// Go's WebP decoder refuses animation; the VP8X header still carries the canvas size.
+				preWidth, preHeight = w, h
+			} else if errors.Is(decErr, image.ErrFormat) {
 				preWidth = 0
 				preHeight = 0
 				// An SVG does carry its natural size, in its viewBox. Reading

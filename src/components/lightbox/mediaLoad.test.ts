@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { navigationMethods, navigationState } from './navigation.js';
+import { mediaPlaybackMethods, mediaPlaybackState } from './mediaPlayback.js';
 import { mediaFallbackMethods, mediaFallbackState } from './mediaFallback.js';
 
 function makeStore(items: any[]) {
@@ -9,6 +10,8 @@ function makeStore(items: any[]) {
     ...navigationMethods,
     ...mediaFallbackState,
     ...mediaFallbackMethods,
+    ...mediaPlaybackState,
+    ...mediaPlaybackMethods,
     items,
     currentIndex: 0,
     loadedPages: new Set<number>(),

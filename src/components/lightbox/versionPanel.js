@@ -164,6 +164,7 @@ export const versionPanelMethods = {
     this.loading = this.isVersionDisplayable({ contentType: this.getCurrentItem()?.contentType });
     this._resetMediaState();
     this._armStallWatch();
+    this._animBegin();
     this.scheduleMediaCheck();
   },
 };

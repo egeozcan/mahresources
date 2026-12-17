@@ -56,8 +56,15 @@ export const frameCaptureMethods = {
     return document.querySelector('[data-lightbox-media] video');
   },
 
+  // Save frame has a source: a video with a decoded frame, or a decoder-mode animation with a
+  // composited current frame. The button and the S key both read this.
   canCaptureFrame() {
-    return this.videoFrameReady && this.isVideo(this.getCurrentItem()?.contentType);
+    return this.currentMediaKind() === 'video' ? this.videoFrameReady : this.animFrameReady && this.animMode === 'decoder';
+  },
+
+  // Whether the viewer offers Save frame for the item on screen at all.
+  hasFrameSource() {
+    return this.currentMediaKind() === 'video' || this.animMode === 'decoder';
   },
 
   // Called from the video's loadeddata, emptied and error events, and once when
@@ -69,35 +76,60 @@ export const frameCaptureMethods = {
     this.videoFrameReady = video.readyState >= 2 && video.videoWidth > 0;
   },
 
-  async captureFrame() {
-    const item = this.getCurrentItem();
-    if (!item || !this.isVideo(item.contentType)) return;
+  // Where the pixels of the next capture come from, read now before any await: the canvas, the
+  // label that names it on the card, and the form fields that tell the server what it is a frame of.
+  // Null (after announcing why) when there is nothing to capture.
+  _captureSource(item) {
+    if (this.animMode === 'decoder') {
+      const frame = this._animCurrentFrame();
+      if (!frame) {
+        this.announce('The animation has no frame to save yet');
+        return null;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = frame.width;
+      canvas.height = frame.height;
+      canvas.getContext('2d').drawImage(frame.bitmap, 0, 0);
+      const fields = { frameIndex: String(frame.index + 1) };
+      const versionId = item.displayedVersion?.id;
+      if (versionId) fields.versionId = String(versionId);
+      return { canvas, label: `Frame ${frame.index + 1}`, fields, saved: `Frame ${frame.index + 1} saved as a new image` };
+    }
     const video = this._currentVideoElement();
     if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
       this.announce('The video has no frame to save yet');
-      return;
+      return null;
     }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const time = video.currentTime;
+    const label = formatFrameTime(time);
+    return { canvas, label, fields: { time: String(time) }, saved: `Frame at ${label} saved as a new image` };
+  },
+
+  async captureFrame() {
+    const item = this.getCurrentItem();
+    if (!item || !this.hasFrameSource()) return;
 
     // Everything that describes this capture is read now, before any await:
     // the video keeps playing and the viewer can move on while the upload is out.
-    const time = video.currentTime;
-    const label = formatFrameTime(time);
     const sourceId = item.id;
     const historical = this.isHistoricalVersion?.() ? this.displayedVersionLabel?.() : '';
     const seq = ++this._frameSeq;
 
-    let canvas;
+    let source;
     try {
-      canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      source = this._captureSource(item);
     } catch (err) {
-      console.error('Failed to capture video frame:', err);
-      this._setFrameCard({ seq, status: 'error', label, message: 'This frame could not be captured.' });
+      console.error('Failed to capture frame:', err);
+      this._setFrameCard({ seq, status: 'error', label: '', message: 'This frame could not be captured.' });
       this.announce('Could not capture the frame');
       return;
     }
+    if (!source) return;
+    const { canvas, label, fields } = source;
     this._playShutter();
     // The card is claimed now, in click order. Encoding takes a moment and two
     // encodes can finish out of order; everything after this only patches the
@@ -124,7 +156,7 @@ export const frameCaptureMethods = {
     try {
       const body = new FormData();
       body.set('id', String(sourceId));
-      body.set('time', String(time));
+      for (const [name, value] of Object.entries(fields)) body.set(name, value);
       if (historical) body.set('comment', `Captured from ${historical}.`);
       body.set('frame', blob, 'frame.png');
 
@@ -142,7 +174,7 @@ export const frameCaptureMethods = {
         if (this.isOpen) this.needsRefreshOnClose = true;
         else this.refreshPageContent?.();
         this._finishFrameCard(seq, { status: 'saved', resourceId: Number(data?.id) || 0 });
-        this.announce(`Frame at ${label} saved as a new image`);
+        this.announce(source.saved);
       } else if (response.status === 409 && data?.existingId) {
         this._finishFrameCard(seq, { status: 'duplicate', resourceId: Number(data.existingId) });
         this.announce(`This frame is already saved as resource ${data.existingId}`);

@@ -65,11 +65,25 @@ describe('handleMediaKeydown', () => {
     expect(preventDefault).toHaveBeenCalledTimes(2);
   });
 
-  it('the keys of later stages are not consumed yet', () => {
+  it('the rate keys of a later stage are not consumed yet', () => {
     const s = store();
-    for (const key of [',', '.', '<', '>', 't']) {
+    for (const key of ['<', '>', 't']) {
       expect(s.handleMediaKeydown({ key }, true)).toBe(false);
     }
+  });
+
+  it('the frame keys step an animation and are left alone when there is none', () => {
+    const s = store();
+    const preventDefault = vi.fn();
+    s.animStep = vi.fn(() => true);
+    expect(s.handleMediaKeydown({ key: '.', preventDefault }, true)).toBe(true);
+    expect(s.handleMediaKeydown({ key: ',', preventDefault }, true)).toBe(true);
+    expect(s.animStep.mock.calls).toEqual([[1], [-1]]);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+
+    s.animStep = vi.fn(() => false);
+    expect(s.handleMediaKeydown({ key: '.', preventDefault }, true)).toBe(false);
+    expect(preventDefault).toHaveBeenCalledTimes(2);
   });
 
   it('does not run an action while the gate is closed', () => {

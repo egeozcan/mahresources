@@ -3,6 +3,7 @@ import { captureTrigger, focusedElement, restoreFocus, visibleFocus } from '../.
 import { selectionForElement } from '../bulkSelection.js';
 import { findListContainer, listRendering } from '../../utils/listContainer.js';
 import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
+import { animKindOf } from './mediaPlayback.js';
 
 /**
  * Navigation and pagination state/methods for the lightbox store.
@@ -459,14 +460,10 @@ export const navigationMethods = {
       const item = this.items[i];
       if (!item || !this.isImage(item.contentType)) continue;
       if (this._preloadedUrls.has(item.viewUrl)) continue;
-      this._preloadedUrls.add(item.viewUrl);
-      const img = new Image();
-      img.decoding = 'async';
-      // Track the (relative) viewUrl separately: img.src resolves to an absolute URL,
-      // so we cannot use it to delete the matching entry from _preloadedUrls (BH: L6).
-      img._viewUrl = item.viewUrl;
-      img.src = item.viewUrl;
-      this._preloadedImages.push(img);
+      // A preloaded GIF would download and animate off-screen and then download again for the
+      // Worker. An animation candidate is preloaded only once it is known to be still.
+      if (animKindOf(item.contentType) && !this._animPreloadable(item)) continue;
+      this._preloadImage(item);
     }
     // Cap retained references so the cache cannot grow unboundedly during long sessions.
     // Keep _preloadedUrls in lock-step with the retained images: evicting a URL also lets
@@ -482,6 +479,18 @@ export const navigationMethods = {
     // Warm tag details for the same upcoming window so navigating to a neighbour
     // paints quick-slot colors instantly instead of round-tripping per image.
     this._preloadDetailsUpcoming();
+  },
+
+  _preloadImage(item) {
+    if (this._preloadedUrls.has(item.viewUrl)) return;
+    this._preloadedUrls.add(item.viewUrl);
+    const img = new Image();
+    img.decoding = 'async';
+    // Track the (relative) viewUrl separately: img.src resolves to an absolute URL,
+    // so we cannot use it to delete the matching entry from _preloadedUrls (BH: L6).
+    img._viewUrl = item.viewUrl;
+    img.src = item.viewUrl;
+    this._preloadedImages.push(img);
   },
 
   _preloadDetailsUpcoming() {
@@ -774,7 +783,9 @@ export const navigationMethods = {
       this.requestAborter();
       this.requestAborter = null;
     }
-    // A probe, conversion or poster lookup belongs to this viewing; the stalled-load timer too.
+    // A probe, conversion or poster lookup belongs to this viewing; the stalled-load timer too;
+    // so does an animation's Worker and its decoded frames.
+    this._animTeardown();
     this._cancelMediaWork();
     this._clearStallWatch();
 
@@ -1227,6 +1238,8 @@ export const navigationMethods = {
     // load, and a converted copy or novideo layout is rebuilt from what was kept.
     this.loading = !['error', 'unplayable', 'converted', 'novideo'].includes(state);
     this._armStallWatch();
+    // Whatever is now displayed may be an animation: decide, and start its runtime.
+    this._animBegin();
   },
 
   // The URL a media element is actually showing, as an absolute URL. <object> carries it on
@@ -1366,6 +1379,7 @@ export const navigationMethods = {
 
   // Play/Pause for the P key and the toolbar button. Returns false when nothing is playable.
   togglePlayback() {
+    if (this.animMode) return this.toggleAnimation();
     const player = this._currentPlayer();
     if (!player) return false;
     if (player.paused) {

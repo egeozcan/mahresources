@@ -1647,7 +1647,7 @@ func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, reso
 		return fmt.Errorf("failed to read source image: %w", readErr)
 	}
 
-	img, format, decodeErr := image.Decode(bytes.NewReader(srcBytes))
+	img, format, decodeErr := decodeFirstFrame(srcBytes)
 	if decodeErr != nil {
 		// Same fallback CropResource uses, so the allowlist above can honestly
 		// include the formats Go has no native decoder for (HEIC, AVIF, …).
@@ -1849,7 +1849,7 @@ func (ctx *MahresourcesContext) cropResourceImage(
 			fmt.Errorf("the stored file at %q is empty (recorded size %d)", resource.GetCleanLocation(), resource.FileSize))
 	}
 
-	img, format, decodeErr := image.Decode(bytes.NewReader(srcBytes))
+	img, format, decodeErr := decodeFirstFrame(srcBytes)
 	if decodeErr != nil {
 		// Fall back to ImageMagick for formats Go doesn't handle natively
 		// (HEIC, AVIF, etc.) — same path used by the thumbnail pipeline.
@@ -2148,34 +2148,68 @@ func (ctx *MahresourcesContext) addDerivedResource(source models.Resource, data 
 	return ctx.AddResource(io.NopCloser(bytes.NewReader(data)), fileName, creator)
 }
 
-// SaveVideoFrameAsResource stores one frame of a video as a new image
-// Resource, leaving the video untouched. The caller supplies the frame's pixels
-// (the lightbox draws the paused <video> onto a canvas) rather than the server
-// extracting it with ffmpeg: a paused player sits between two frame timestamps
-// and `ffmpeg -ss` returns the first frame at or after the time it is given, so
-// a server-side extraction usually saved the frame after the one on screen.
-// timeSeconds is where the frame sits in the video; it names the result and
-// goes into its description.
+// SaveVideoFrameAsResource stores one frame of a video or an animated image as a
+// new image Resource, leaving the source untouched. The caller supplies the
+// frame's pixels (the lightbox draws the paused <video>, or the composited
+// animation frame, onto a canvas) rather than the server extracting it with
+// ffmpeg: a paused player sits between two frame timestamps and `ffmpeg -ss`
+// returns the first frame at or after the time it is given, so a server-side
+// extraction usually saved the frame after the one on screen. A video's frame is
+// named by its time in seconds, an animation's by its 1-based frame index (which
+// only names the result: the server does not check it against the animation).
 //
-// The video is read through the caller's scoped handle, so a group-scoped
-// principal can only save frames of videos it can see. Everything else, the
+// The source is read through the caller's scoped handle, so a group-scoped
+// principal can only save frames of what it can see. source.VersionID captures
+// from one of the resource's historical versions; its content type, not the
+// resource's current one, decides what the source is. Everything else, the
 // carry-over and the duplicate refusal, is the crop-as-new-resource path.
 func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 	resourceId uint,
-	timeSeconds float64,
+	frameSource query_models.FrameSource,
 	frame io.Reader,
 	userComment string,
 ) (*models.Resource, error) {
-	if math.IsNaN(timeSeconds) || math.IsInf(timeSeconds, 0) || timeSeconds < 0 {
-		return nil, errors.New("frame time must be a non-negative number of seconds")
-	}
-
 	var source models.Resource
 	if err := ctx.db.First(&source, resourceId).Error; err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(source.ContentType, "video/") {
-		return nil, fmt.Errorf("the source resource must be a video, but its content type is %q", source.ContentType)
+
+	sourceType := source.ContentType
+	if frameSource.VersionID != 0 {
+		version, err := ctx.GetVersion(frameSource.VersionID)
+		if err != nil {
+			return nil, err
+		}
+		if version.ResourceID != source.ID {
+			return nil, errors.New("the version must be one of this resource's versions")
+		}
+		sourceType = version.ContentType
+	}
+
+	var label, fileLabel, description string
+	switch {
+	case strings.HasPrefix(sourceType, "video/"):
+		if !frameSource.HasTime {
+			return nil, errors.New("frame time is required for a video")
+		}
+		if frameSource.HasFrameIndex {
+			return nil, errors.New("frameIndex cannot be used with a video; send time")
+		}
+		timeSeconds := frameSource.TimeSeconds
+		if math.IsNaN(timeSeconds) || math.IsInf(timeSeconds, 0) || timeSeconds < 0 {
+			return nil, errors.New("frame time must be a non-negative number of seconds")
+		}
+		label, fileLabel = formatFrameTime(timeSeconds)
+		description = fmt.Sprintf("Frame at %s of %s (#%d)", label, source.Name, source.ID)
+	case isAnimatedImageContentType(sourceType):
+		if !frameSource.HasFrameIndex || frameSource.FrameIndex < 1 || frameSource.FrameIndex > maxFrameIndex {
+			return nil, fmt.Errorf("frameIndex must be a number from 1 to %d for an animated image", maxFrameIndex)
+		}
+		label = strconv.Itoa(frameSource.FrameIndex)
+		fileLabel = label
+		description = fmt.Sprintf("Frame %s of %s (#%d)", label, source.Name, source.ID)
+	default:
+		return nil, fmt.Errorf("the source resource must be a video or an animated image, but its content type is %q", sourceType)
 	}
 
 	// Bounded independently of the upload limit, which may be unlimited: the
@@ -2200,12 +2234,10 @@ func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 		ext = ".jpg"
 	}
 
-	label, fileLabel := formatFrameTime(timeSeconds)
 	baseName := derivedBaseName(source)
 	name := TrimEntityName(baseName + " (frame " + label + ")")
 	fileName := baseName + "-frame-" + fileLabel + ext
 
-	description := fmt.Sprintf("Frame at %s of %s (#%d)", label, source.Name, source.ID)
 	if comment := strings.TrimSpace(userComment); comment != "" {
 		description += "\n\n" + comment
 	}
@@ -2217,7 +2249,19 @@ func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 const (
 	maxVideoFrameBytes  = 256 << 20
 	maxVideoFramePixels = 16384 * 16384
+	// maxFrameIndex bounds the 1-based index that names a frame saved from an animated image.
+	maxFrameIndex = 100000
 )
+
+// isAnimatedImageContentType reports the types the viewer can step through frame by frame: GIF,
+// WebP, AVIF and APNG (stored as image/vnd.mozilla.apng, or image/apng).
+func isAnimatedImageContentType(contentType string) bool {
+	switch models.BaseContentType(contentType) {
+	case "image/gif", "image/webp", "image/avif", "image/apng", "image/vnd.mozilla.apng":
+		return true
+	}
+	return false
+}
 
 // formatFrameTime renders a position in a video to the millisecond, once for
 // reading ("1:23.457", "1:02:03.040") and once for a file name, which cannot

@@ -153,11 +153,28 @@ type CropResourceQuery struct {
 
 // SaveVideoFrameQuery describes the multipart fields of POST
 // /v1/resources/frame beside the frame image itself. Time is the frame's
-// position in the video, in seconds.
+// position in a video, in seconds; FrameIndex is its 1-based position in an
+// animated image. Exactly one of them applies, by the source's content type.
 type SaveVideoFrameQuery struct {
-	ID      uint    `json:"id" openapi:"required"`
-	Time    float64 `json:"time" openapi:"required"`
-	Comment string  `json:"comment"`
+	ID uint `json:"id" openapi:"required"`
+	// Time is required for a video and ignored for an animated image.
+	Time float64 `json:"time"`
+	// FrameIndex (1 to 100000) is required for an animated GIF, WebP, AVIF or APNG and rejected for a video.
+	// It only names the saved resource; the server does not check it against the animation.
+	FrameIndex int `json:"frameIndex"`
+	// VersionId captures from one of the resource's historical versions instead of its current file.
+	VersionId uint   `json:"versionId"`
+	Comment   string `json:"comment"`
+}
+
+// FrameSource says where a saved frame sits in its source: a time for a video, a 1-based frame
+// index for an animated image, optionally in one of the resource's versions.
+type FrameSource struct {
+	TimeSeconds   float64
+	HasTime       bool
+	FrameIndex    int
+	HasFrameIndex bool
+	VersionID     uint
 }
 
 type TrimVideoQuery struct {
