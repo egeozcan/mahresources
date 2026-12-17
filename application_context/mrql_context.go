@@ -1831,7 +1831,7 @@ func (ctx *MahresourcesContext) UpdateSavedMRQLQuery(id uint, name, query, descr
 	saved.Query = query
 	saved.Description = description
 
-	if err := ctx.db.Save(&saved).Error; err != nil {
+	if err := saveExisting(ctx.db, &saved); err != nil {
 		return nil, friendlyUniqueError("saved MRQL query", err)
 	}
 

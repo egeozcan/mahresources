@@ -138,7 +138,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 			ContentType: "image/jpeg",
 			ResourceId:  &resource.ID,
 		}
-		if err := ctx.db.WithContext(httpContext).Save(preview).Error; err != nil {
+		if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
 			return nil, fmt.Errorf("error saving custom thumbnail variant: %w", err)
 		}
 		return preview, nil
@@ -291,7 +291,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 		ResourceId:  &resource.ID,
 	}
 
-	if err := ctx.db.WithContext(httpContext).Save(preview).Error; err != nil {
+	if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
 		return nil, fmt.Errorf("error saving new thumbnail to database: %w", err)
 	}
 
@@ -392,7 +392,7 @@ func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 		}
 
 		// Save the null thumbnail to the database
-		if saveErr := ctx.db.WithContext(httpContext).Save(&nullThumbnail).Error; saveErr != nil {
+		if saveErr := ctx.db.WithContext(httpContext).Create(&nullThumbnail).Error; saveErr != nil {
 			return nullThumbnail, fileBytes, fmt.Errorf("failed to save null thumbnail to database: %w", saveErr)
 		}
 	} else if err != nil {
@@ -932,7 +932,7 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				ResourceId:  &resource.ID,
 			}
 
-			if err := ctx.db.WithContext(httpContext).Save(nullPreview).Error; err != nil {
+			if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
 				log.Printf("Warning: failed to save null thumbnail for resource %d: %v", resource.ID, err)
 				// Continue anyway - we can still resize for this request
 			}

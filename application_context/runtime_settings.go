@@ -15,6 +15,7 @@ import (
 	"mahresources/models/types"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -227,7 +228,8 @@ func (s *RuntimeSettings) ApplyAs(values map[string]string, reset []string, reas
 	err := s.db.Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
 		for _, key := range keys {
 			if row, set := rows[key]; set {
-				if err := tx.Save(&row).Error; err != nil {
+				// Insert the setting, or overwrite the stored one.
+				if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 					return err
 				}
 			} else if err := tx.Delete(&models.RuntimeSetting{}, "key = ?", key).Error; err != nil {

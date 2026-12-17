@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"mahresources/auth"
+	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
@@ -934,8 +936,34 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 
 // CreateNoteApp creates the note when none is named and appends the app block,
 // with any proposed grants (always pending), in one transaction: a refusal at
-// any step leaves nothing behind.
+// any step leaves none of the note, block, dedicated groups or grants behind.
+// What a before-hook wrote through mah.db is the hook's own and survives a
+// later refusal (the hooks run before the transaction; see below).
+//
+// The plugin hooks the steps fire run outside that transaction, as on every
+// other entity path. The before-hooks (before_note_create, and
+// before_group_create for each group a grant asks to have created) run first,
+// with nothing open: a hook may write through mah.db, call out, or veto,
+// exactly as it may for any other create. The transaction then writes with the
+// hooks' changes applied, and its after-hooks wait for the commit
+// (deferredPluginHooks) and are dropped on a rollback, so no plugin hears of a
+// note or group that was never committed. No hook therefore runs while the
+// transaction holds a lock: neither the group tree lock (a hook that moves or
+// deletes a group would wait on its own caller, #226) nor, on SQLite, the
+// writer lock.
+//
+// The transaction takes the group tree lock in shared mode first and
+// re-derives the caller's scope under it, so the note (an existing one, or the
+// new one's owner) and the grants' groups are judged against the tree that
+// holds when it commits, and validates the grants again there: a before-hook,
+// or anyone else, may have changed what they name.
 func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNoteAppResult, *NoteAppOwnerError) {
+	// It commits its own transaction and dispatches after-hooks once that has
+	// committed, and runs its before-hooks with nothing open; nested in a
+	// caller's transaction it could do neither.
+	if _, inTransaction := ctx.db.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+		return nil, ownerInternal(errNoteAppCreateInTransaction)
+	}
 	if !ctx.AuthEnabled() || ctx.principal != nil {
 		if p := ctx.principal; p != nil && !p.CanWrite() {
 			return nil, ownerFromGuard(ErrNoteNotEditable)
@@ -952,43 +980,98 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	if err != nil {
 		return nil, appContentError(err)
 	}
+	validateGrants := func(c *MahresourcesContext, noteID uint) ([]AppGrant, *NoteAppOwnerError) {
+		if len(in.Grants) == 0 || string(in.Grants) == "null" {
+			return nil, nil
+		}
+		grants, verrs := ValidateAppGrants(c.NoteAppGrantEnv(), AppGrantValidation{NoteID: noteID, AllowNewGroup: true}, in.Grants)
+		if len(verrs) > 0 {
+			return nil, grantErrorsToOwner(verrs)
+		}
+		return grants, nil
+	}
+
+	// Before the transaction: everything that can be refused is refused before
+	// a hook runs, then the before-hooks. A new note has no other blocks, so
+	// validating its grants against note 0 loses nothing.
+	var noteName string
+	var noteOwner *uint
+	if in.NoteID != 0 {
+		if e := ownerFromGuard(ctx.RequireNoteEditable(in.NoteID)); e != nil {
+			return nil, e
+		}
+		var note models.Note
+		if err := ctx.db.First(&note, in.NoteID).Error; err != nil {
+			return nil, noteLookupError(err)
+		}
+		noteName, noteOwner = noteNameOf(&note), note.OwnerId
+		if e := noteAppBlockCapError(ctx.unscopedDB(), in.NoteID); e != nil {
+			return nil, e
+		}
+	}
+	// The block is new on both paths, so it has no grants of its own yet.
+	if err := ctx.lintAppBlock(contentJSON, 0); err != nil {
+		return nil, appContentError(err)
+	}
+	grants, refusal := validateGrants(ctx, in.NoteID)
+	if refusal != nil {
+		return nil, refusal
+	}
+	var noteQuery query_models.NoteEditor
+	var preparedNote noteWrite
+	if in.NoteID == 0 && in.OwnerID == 0 && ctx.isScopedPrincipal() {
+		// The note's insert would be refused (a group-limited account places a
+		// new row inside its subtree); refuse before any hook runs.
+		return nil, ownerErr(http.StatusForbidden, "a group-limited account must choose the group a new note goes in", "")
+	}
+	if in.NoteID == 0 {
+		name := strings.TrimSpace(in.Name)
+		if name == "" {
+			name = parsed.Title
+		}
+		noteQuery = query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}}
+		if preparedNote, err = ctx.prepareNoteWrite(&noteQuery); err != nil {
+			return nil, ownerCreateError(err)
+		}
+		noteName, noteOwner = noteQuery.Name, preparedNote.ownerId
+	}
+	// The groups grants asked to have created, by grant name, with their
+	// before_group_create already run.
+	newGroups := map[string]*query_models.GroupCreator{}
+	for _, g := range grants {
+		if !g.NewGroup || g.Collection == nil {
+			continue
+		}
+		var owner uint
+		if noteOwner != nil {
+			owner = *noteOwner
+		}
+		gq := &query_models.GroupCreator{Name: noteAppDedicatedGroupName(noteName, g), OwnerId: owner}
+		if err := ctx.prepareGroupCreate(gq); err != nil {
+			return nil, ownerCreateError(fmt.Errorf("could not create the group for grant %q: %w", g.Name, err))
+		}
+		newGroups[g.Name] = gq
+	}
 
 	var result *CreateNoteAppResult
-	var refusal *NoteAppOwnerError
+	afterHooks := &deferredPluginHooks{}
 	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		if err := tx.lockGroupTreeSharedBounded(tx.db); err != nil {
+			refusal = ownerCreateError(err)
+			return errNoteAppRefusal
+		}
+		tx.deferredHooks = afterHooks
+		scoped, err := tx.rescopeTx(tx.db)
+		if err != nil {
+			refusal = ownerCreateError(err)
+			return errNoteAppRefusal
+		}
+		tx.db = scoped
+
 		noteID := in.NoteID
 		var note models.Note
-		var grants []AppGrant
-		validateGrants := func() bool {
-			if len(in.Grants) == 0 || string(in.Grants) == "null" {
-				return true
-			}
-			var verrs AppGrantErrors
-			grants, verrs = ValidateAppGrants(tx.NoteAppGrantEnv(), AppGrantValidation{NoteID: noteID, AllowNewGroup: true}, in.Grants)
-			if len(verrs) > 0 {
-				refusal = grantErrorsToOwner(verrs)
-				return false
-			}
-			return true
-		}
 		if noteID == 0 {
-			// Everything that can be refused is refused before the note exists:
-			// creating it logs and fires after_note_create at once, and a
-			// rollback later would leave that hook run (and its side effects)
-			// describing a note that is gone. A new note has no other blocks,
-			// so validating its grants against note 0 loses nothing.
-			if err := tx.lintAppBlock(contentJSON, 0); err != nil {
-				refusal = appContentError(err)
-				return errNoteAppRefusal
-			}
-			if !validateGrants() {
-				return errNoteAppRefusal
-			}
-			name := strings.TrimSpace(in.Name)
-			if name == "" {
-				name = parsed.Title
-			}
-			n, err := tx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}})
+			n, err := tx.writeNote(&noteQuery, preparedNote)
 			if err != nil {
 				refusal = ownerCreateError(err)
 				return errNoteAppRefusal
@@ -999,20 +1082,28 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 				refusal = e
 				return errNoteAppRefusal
 			}
-			if err := tx.db.First(&note, noteID).Error; err != nil {
-				refusal = ownerNotFound()
+			// Locked, so the owner and name the dedicated groups were prepared
+			// with (and their before_group_create saw) hold until the commit.
+			lookup := tx.db
+			if tx.Config.DbType == constants.DbTypePosgres {
+				lookup = lookup.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			if err := lookup.First(&note, noteID).Error; err != nil {
+				refusal = noteLookupError(err)
+				return errNoteAppRefusal
+			}
+			if len(newGroups) > 0 && (!sameOptionalUint(note.OwnerId, noteOwner) || noteNameOf(&note) != noteName) {
+				refusal = ownerErr(http.StatusConflict, "the note was moved or renamed while the app was being created; try again", "")
+				return errNoteAppRefusal
+			}
+			if e := noteAppBlockCapError(tx.unscopedDB(), noteID); e != nil {
+				refusal = e
 				return errNoteAppRefusal
 			}
 		}
-		var existing int64
-		if err := tx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&existing).Error; err != nil {
-			return err
-		}
-		if existing >= AppMaxBlocksPerNote {
-			refusal = ownerErr(http.StatusUnprocessableEntity, fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote), "")
-			return errNoteAppRefusal
-		}
-		if in.NoteID != 0 && !validateGrants() {
+		current, e := validateGrants(tx, in.NoteID)
+		if e != nil {
+			refusal = e
 			return errNoteAppRefusal
 		}
 
@@ -1021,12 +1112,25 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			refusal = appContentError(err)
 			return errNoteAppRefusal
 		}
-		if err := tx.noteAppCreateNewGroups(grants, &note); err != nil {
-			refusal = ownerCreateError(err)
-			return errNoteAppRefusal
+		for i := range current {
+			g := &current[i]
+			if !g.NewGroup || g.Collection == nil {
+				continue
+			}
+			gq, ok := newGroups[g.Name]
+			if !ok {
+				return fmt.Errorf("grant %q asks for a new group, which it did not before the transaction", g.Name)
+			}
+			grp, err := tx.writeGroup(gq)
+			if err != nil {
+				refusal = ownerCreateError(fmt.Errorf("could not create the group for grant %q: %w", g.Name, err))
+				return errNoteAppRefusal
+			}
+			g.Collection.GroupID = grp.ID
+			g.NewGroup = false
 		}
-		if len(grants) > 0 {
-			if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {
+		if len(current) > 0 {
+			if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, current); err != nil {
 				return err
 			}
 		}
@@ -1062,11 +1166,42 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	if txErr != nil {
 		return nil, ownerInternal(txErr)
 	}
+	// Each write cleared its search cache entries before the commit, where a
+	// concurrent search could repopulate them from the old state (see
+	// runBoundTransaction); clear them again now that it has committed.
+	ctx.ClearSearchCache()
+	afterHooks.drain(ctx)
 	d := map[string]interface{}{"blockId": result.BlockID, "contentHash": result.ContentHash, "grants": grantNamesOf(result.Grants)}
 	id := result.NoteID
 	ctx.Logger().Info(models.LogActionCreate, "note", &id, "", "Created a note app", d)
 	return result, nil
 }
+
+// noteLookupError maps a failed read of the carrier note: 404 when it is gone
+// (or outside the caller's scope), otherwise a server failure.
+func noteLookupError(err error) *NoteAppOwnerError {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ownerNotFound()
+	}
+	return ownerInternal(err)
+}
+
+// noteAppBlockCapError refuses a note that already has AppMaxBlocksPerNote app
+// blocks (CreateBlock counts again, under its lock).
+func noteAppBlockCapError(db *gorm.DB, noteID uint) *NoteAppOwnerError {
+	var existing int64
+	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&existing).Error; err != nil {
+		return ownerInternal(err)
+	}
+	if existing >= AppMaxBlocksPerNote {
+		return ownerErr(http.StatusUnprocessableEntity, fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote), "")
+	}
+	return nil
+}
+
+// errNoteAppCreateInTransaction refuses a CreateNoteApp on a context bound to
+// a transaction.
+var errNoteAppCreateInTransaction = errors.New("a note app is created in a transaction of its own and cannot be created inside one")
 
 // errNoteAppRefusal rolls a transaction back when the refusal is already held in
 // a closure variable.
@@ -1158,12 +1293,14 @@ var noteAppCreateErrors = map[string]bool{
 // ownerCreateError maps an error from creating the note or the dedicated group
 // of a grant: 422 with its own words when the caller can fix it (anything in the
 // chain is one of noteAppCreateErrors), 403 and 404 for a reference outside
-// their scope or a missing row, 503 for an owner change that gave up waiting
-// for the group tree lock (ErrGroupTreeBusy), and otherwise the generic 500, the cause only in
-// the server log: a driver error can carry a DSN fragment or another caller's data.
+// their scope or a missing row, 403 for an account changed since the request
+// was bound (ErrAccountChanged, matched before the not-found it wraps), 503
+// for an owner change that gave up waiting for the group tree lock
+// (ErrGroupTreeBusy), and otherwise the generic 500, the cause only in the server log: a driver error
+// can carry a DSN fragment or another caller's data.
 func ownerCreateError(err error) *NoteAppOwnerError {
 	switch {
-	case errors.Is(err, ErrBlockReferenceOutOfScope):
+	case errors.Is(err, ErrBlockReferenceOutOfScope), errors.Is(err, ErrAccountChanged):
 		return ownerErr(http.StatusForbidden, err.Error(), "")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return ownerNotFound()

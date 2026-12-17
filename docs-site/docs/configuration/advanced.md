@@ -563,8 +563,11 @@ groups" count. A background sweep deletes such rows.
 |------|--------------|---------|-------------|
 | `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
 
-The sweep only deletes a link whose item on one side no longer exists. It checks
-again inside each delete and works in batches of 500. It goes through each link
+The sweep only deletes a link whose item on one side no longer exists. It reads
+each link table in windows of 10,000 rows, one statement per window, however few
+dangling links the table holds, and deletes what the windows find in batches of
+500 (fewer than 500 are carried into the next window). It checks again inside
+each delete. It goes through each link
 table up to the last row the table held when the sweep reached it. On SQLite,
 rows with a higher rowid than that last row are left for the next sweep; a row
 that reuses the rowid of a deleted row may be examined in the same sweep, and is
@@ -583,7 +586,7 @@ deferred. A link row another transaction is changing is skipped without waiting
 and left for a later sweep too, but it is not counted as deferred. So on PostgreSQL a
 write to the linked tables or to the same link waits for at most one batch. On SQLite each
 delete, like any write, waits for the database's write lock, up to the busy
-timeout, and releases it before the sweep reads the next batch. SQLite does not
+timeout, and releases it when that delete statement ends. SQLite does not
 hand the lock to waiting writers in turn, so a write competing with the sweep is
 still subject to its own busy timeout. On PostgreSQL a batch's delete statement is stopped after 2
 seconds, then tried again and left for a later sweep like a batch whose locks

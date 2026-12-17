@@ -15,6 +15,7 @@ import (
 	"github.com/flosch/pongo2/v8"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
+	"gorm.io/gorm"
 	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/models/block_types"
@@ -377,6 +378,12 @@ func (s *ShareServer) handleBlockStateUpdate(w http.ResponseWriter, r *http.Requ
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		// The block was deleted after the lookup above found it: the same
+		// answer as a block that was never on the note.
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			http.Error(w, "Block not found", http.StatusNotFound)
 			return
 		}
 		http.Error(w, err.Error(), http.StatusBadRequest)

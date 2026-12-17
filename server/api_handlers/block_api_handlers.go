@@ -156,7 +156,7 @@ func UpdateBlockContentHandler(ctx contracts.BlockWriter) func(http.ResponseWrit
 
 		block, err := ctx.UpdateBlockContent(id, body.Content)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, blockWriteErrorStatus(err))
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, blockWriteErrorStatus(err)))
 			return
 		}
 
@@ -208,7 +208,7 @@ func UpdateBlockStateHandler(ctx contracts.BlockStateWriter) func(http.ResponseW
 
 		block, err := ctx.UpdateBlockState(id, body.State)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			http_utils.HandleError(err, writer, request, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

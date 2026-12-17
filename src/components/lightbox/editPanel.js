@@ -405,6 +405,10 @@ export const editPanelMethods = {
 
         window.scrollTo(scrollX, scrollY);
         this.updateItemsFromDOM();
+        // updateItemsFromDOM only patches items it already holds. A card the refresh brought
+        // in (a saved video frame) needs the full scan, or clicking it opens a gallery of one
+        // and its neighbours step straight past it.
+        this.initFromDOM();
       }
     } catch (err) {
       console.error('Failed to refresh page content:', err);

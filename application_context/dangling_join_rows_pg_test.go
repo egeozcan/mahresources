@@ -1747,3 +1747,24 @@ func TestDanglingJoinRowSweepWalksTheWholeCompositeKey_Postgres(t *testing.T) {
 		t.Errorf("rows left %v, want the live links %v", left, want)
 	}
 }
+
+func TestDanglingJoinRowsFoundAcrossWindows_Postgres(t *testing.T) {
+	testDanglingJoinRowsFoundAcrossWindows(t, newJoinSweepPGContext(t))
+}
+
+func TestDanglingJoinRowsAcrossBatchesInSmallWindows_Postgres(t *testing.T) {
+	withDanglingJoinRowWindow(t, 97)
+	testDanglingJoinRowsAcrossBatches(t, newJoinSweepPGContext(t))
+}
+
+func TestDanglingJoinRowWindowHoldsWhileItsGapsFill_Postgres(t *testing.T) {
+	testDanglingJoinRowWindowHoldsWhileItsGapsFill(t, newJoinSweepPGContext(t))
+}
+
+func TestDanglingJoinRowsDenseTableReadOnce_Postgres(t *testing.T) {
+	testDanglingJoinRowsDenseTableReadOnce(t, newJoinSweepPGContext(t))
+}
+
+func TestDanglingJoinRowsExactMultipleOfWindowsReadOnceEach_Postgres(t *testing.T) {
+	testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t, newJoinSweepPGContext(t))
+}

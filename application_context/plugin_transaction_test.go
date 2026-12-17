@@ -23,7 +23,29 @@ import (
 // re-entry guard deliberately does not notify a plugin of its own writes.
 func newTwoPluginContext(t *testing.T, sources map[string]string) *MahresourcesContext {
 	t.Helper()
+	ctx := createTestContextWithPlugins(t, writePluginSources(t, sources))
+	enablePluginSources(t, ctx, sources)
+	return ctx
+}
 
+// newProductionSQLitePluginContext is newTwoPluginContext on the server's own
+// SQLite driver (openProductionSQLiteFile), whose transactions begin
+// IMMEDIATE: one holds the writer lock from its BEGIN, so a hook that writes
+// through mah.db while it is open waits busy_timeout on its own caller.
+// createTestContextWithPlugins opens the plain driver, whose transactions take
+// that lock only at their first write.
+func newProductionSQLitePluginContext(t *testing.T, sources map[string]string) *MahresourcesContext {
+	t.Helper()
+	db, _ := openProductionSQLiteFile(t)
+	ctx := newPluginTestContextOn(t, db, writePluginSources(t, sources))
+	enablePluginSources(t, ctx, sources)
+	return ctx
+}
+
+// writePluginSources writes each source as a plugin directory of its own and
+// returns the plugin path.
+func writePluginSources(t *testing.T, sources map[string]string) string {
+	t.Helper()
 	pluginDir := t.TempDir()
 	for name, src := range sources {
 		if err := os.MkdirAll(filepath.Join(pluginDir, name), 0o755); err != nil {
@@ -33,8 +55,12 @@ func newTwoPluginContext(t *testing.T, sources map[string]string) *MahresourcesC
 			t.Fatalf("write plugin %s: %v", name, err)
 		}
 	}
+	return pluginDir
+}
 
-	ctx := createTestContextWithPlugins(t, pluginDir)
+// enablePluginSources enables the plugins writePluginSources wrote.
+func enablePluginSources(t *testing.T, ctx *MahresourcesContext, sources map[string]string) {
+	t.Helper()
 	pm := ctx.PluginManager()
 	if pm == nil {
 		t.Fatal("plugin manager was not wired: the test context has no plugin path")
@@ -45,7 +71,6 @@ func newTwoPluginContext(t *testing.T, sources map[string]string) *MahresourcesC
 		}
 	}
 	t.Cleanup(pm.Close)
-	return ctx
 }
 
 // runSlot renders the "page_bottom" slot, which is how these plugins are triggered. The

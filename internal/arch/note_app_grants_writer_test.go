@@ -108,9 +108,57 @@ func noteAppWriteOffenders(t *testing.T, name, src string) []string {
 			}
 			return true
 		})
+		// chainTargets reports a Model or Table call naming a note-app table
+		// anywhere in the db chain cur, written through by verb.
+		chainTargets := func(cur ast.Expr, verb string) {
+			for {
+				c, ok := cur.(*ast.CallExpr)
+				if !ok {
+					return
+				}
+				s, ok := c.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return
+				}
+				if s.Sel.Name == "Model" || s.Sel.Name == "Table" {
+					for _, a := range c.Args {
+						if m := modelNameOf(a); m != "" {
+							out = append(out, name+": "+fd.Name.Name+" calls "+verb+" on Model(models."+m+")")
+						} else if id, ok := unwrapAddr(a).(*ast.Ident); ok && typed[id.Name] != "" {
+							out = append(out, name+": "+fd.Name.Name+" calls "+verb+" on Model("+id.Name+")")
+						} else if lit, ok := a.(*ast.BasicLit); ok {
+							if s, err := strconv.Unquote(lit.Value); err == nil && (strings.HasPrefix(s, "note_app_") || s == "app_entries") {
+								out = append(out, name+": "+fd.Name.Name+" calls "+verb+" on table "+s)
+							}
+						}
+					}
+				}
+				cur = s.X
+			}
+		}
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
+				return true
+			}
+			// saveExisting(db, value) (application_context/save_existing.go)
+			// is the update path of Save as a plain function: its second
+			// argument is the row it writes.
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "saveExisting" {
+				// Its first argument is the handle it writes through, so a
+				// Table or Model naming a note-app table there makes the write
+				// one to that table whatever type the row has.
+				if len(call.Args) >= 1 {
+					chainTargets(call.Args[0], "saveExisting")
+				}
+				if len(call.Args) >= 2 {
+					a := call.Args[1]
+					if m := modelNameOf(a); m != "" {
+						out = append(out, name+": "+fd.Name.Name+" calls saveExisting on models."+m)
+					} else if v, ok := unwrapAddr(a).(*ast.Ident); ok && typed[v.Name] != "" {
+						out = append(out, name+": "+fd.Name.Name+" calls saveExisting on a models."+typed[v.Name]+" value")
+					}
+				}
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -133,30 +181,7 @@ func noteAppWriteOffenders(t *testing.T, name, src string) []string {
 				}
 			}
 			// Model(&models.X{}).Delete(...) and Table("note_app_grants").Update...
-			for cur := sel.X; ; {
-				c, ok := cur.(*ast.CallExpr)
-				if !ok {
-					break
-				}
-				s, ok := c.Fun.(*ast.SelectorExpr)
-				if !ok {
-					break
-				}
-				if s.Sel.Name == "Model" || s.Sel.Name == "Table" {
-					for _, a := range c.Args {
-						if m := modelNameOf(a); m != "" {
-							out = append(out, name+": "+fd.Name.Name+" calls "+sel.Sel.Name+" on Model(models."+m+")")
-						} else if id, ok := unwrapAddr(a).(*ast.Ident); ok && typed[id.Name] != "" {
-							out = append(out, name+": "+fd.Name.Name+" calls "+sel.Sel.Name+" on Model("+id.Name+")")
-						} else if lit, ok := a.(*ast.BasicLit); ok {
-							if s, err := strconv.Unquote(lit.Value); err == nil && (strings.HasPrefix(s, "note_app_") || s == "app_entries") {
-								out = append(out, name+": "+fd.Name.Name+" calls "+sel.Sel.Name+" on table "+s)
-							}
-						}
-					}
-				}
-				cur = s.X
-			}
+			chainTargets(sel.X, sel.Sel.Name)
 			return true
 		})
 	}
@@ -221,6 +246,19 @@ func f(db D) { db.Table("note_app_controls").Where("a").Delete(nil) }`,
 func f(db D) { db.Exec("DELETE FROM app_entries WHERE note_id = ?", 1) }`,
 		"slice param": `package p
 func f(db D, rows []models.NoteAppHealth) { db.Create(rows) }`,
+		"saveExisting typed var": `package p
+func f(tx D) error { var g models.NoteAppGrant; return saveExisting(tx, &g) }`,
+		"saveExisting literal": `package p
+func f(tx D) error { return saveExisting(tx, &models.NoteAppControl{ID: 1}) }`,
+		"saveExisting through Table": `package p
+type grantState struct{ ID uint; State string }
+func f(db D) error { return saveExisting(db.Table("note_app_grants"), &grantState{ID: 1, State: "granted"}) }`,
+		"saveExisting through Model": `package p
+type grantState struct{ ID uint; State string }
+func f(db D) error { row := grantState{ID: 1}; return saveExisting(db.Model(&models.NoteAppGrant{}), &row) }`,
+		"saveExisting through a chained Table": `package p
+type entry struct{ ID uint }
+func f(db D) error { return saveExisting(db.Table("app_entries").Where("id = ?", 1), &entry{ID: 1}) }`,
 	}
 	for name, src := range bad {
 		t.Run("flags "+name, func(t *testing.T) {
@@ -236,6 +274,11 @@ func f(db D) { var g []models.NoteAppGrant; db.Where("a").Find(&g); db.Model(&mo
 func f(db D) { db.Exec("DELETE FROM notes WHERE id = ?", 1); db.Create(&models.Note{}) }`,
 		"select sql": `package p
 func f(db D) { db.Raw("SELECT * FROM note_app_grants").Scan(&x) }`,
+		"saveExisting other model": `package p
+func f(tx D, g models.NoteAppGrant) error { var n models.Note; _ = g; return saveExisting(tx, &n) }`,
+		"saveExisting through another table": `package p
+type noteRow struct{ ID uint }
+func f(db D) error { return saveExisting(db.Table("notes"), &noteRow{ID: 1}) }`,
 	}
 	for name, src := range good {
 		t.Run("passes "+name, func(t *testing.T) {

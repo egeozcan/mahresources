@@ -22,13 +22,25 @@ import (
 var ErrScopedOwnerClear = errors.New("a group-limited account cannot remove an owner")
 
 func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreator) (*models.Group, error) {
+	if err := ctx.prepareGroupCreate(groupQuery); err != nil {
+		return nil, err
+	}
+	return ctx.writeGroup(groupQuery)
+}
+
+// prepareGroupCreate is the part of CreateGroup that runs before its
+// transaction: it checks the request and runs before_group_create, applying
+// the hook's changes to groupQuery. writeGroup is the rest. A caller that
+// creates a group inside a transaction of its own (CreateNoteApp) runs this
+// first, outside it, so the hook never runs with that transaction open.
+func (ctx *MahresourcesContext) prepareGroupCreate(groupQuery *query_models.GroupCreator) error {
 	groupQuery.Name = strings.TrimSpace(groupQuery.Name)
 	if groupQuery.Name == "" {
-		return nil, errors.New("group name needed")
+		return errors.New("group name needed")
 	}
 
 	if err := ValidateEntityName(groupQuery.Name, "group"); err != nil {
-		return nil, err
+		return err
 	}
 
 	if groupQuery.Meta == "" {
@@ -36,7 +48,7 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 	}
 
 	if err := ValidateMeta(groupQuery.Meta); err != nil {
-		return nil, err
+		return err
 	}
 
 	hookData := map[string]any{
@@ -49,7 +61,7 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 	}
 	hookData, hookErr := ctx.RunBeforePluginHooks("before_group_create", hookData)
 	if hookErr != nil {
-		return nil, hookErr
+		return hookErr
 	}
 	if name, ok := hookData["name"].(string); ok {
 		groupQuery.Name = name
@@ -60,7 +72,12 @@ func (ctx *MahresourcesContext) CreateGroup(groupQuery *query_models.GroupCreato
 	if hMeta, ok := hookData["meta"].(string); ok {
 		groupQuery.Meta = hMeta
 	}
+	return nil
+}
 
+// writeGroup is the part of CreateGroup after its before-hook: the transaction,
+// the log entry and after_group_create.
+func (ctx *MahresourcesContext) writeGroup(groupQuery *query_models.GroupCreator) (*models.Group, error) {
 	var groupUrl *types.URL
 	if groupQuery.URL != "" {
 		parsedURL, err := url.Parse(groupQuery.URL)
