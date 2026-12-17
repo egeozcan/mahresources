@@ -70,6 +70,9 @@ test.describe.serial('Lightbox: audio', () => {
     const lightbox = page.locator(LIGHTBOX);
     await expect(lightbox).toBeVisible();
     await expect(lightbox.locator('[data-audio-card]')).toBeVisible();
+    // Let the viewer's own open-time focus land first, or it can move focus onto a button
+    // after a test's lightbox.focus(), and Space then activates that button.
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
     return lightbox;
   }
 
@@ -255,8 +258,9 @@ test.describe.serial('Lightbox: audio', () => {
     await lightbox.focus();
     await page.keyboard.press('e');
     await expect(lightbox.locator('[data-edit-panel]')).toBeVisible();
-    await lightbox.focus();
-    await page.keyboard.press('e');
+    // The opened panel takes focus a moment later, and E is (by design) inert inside it, so
+    // close it with F2, which toggles the panel from anywhere.
+    await page.keyboard.press('F2');
     await expect(lightbox.locator('[data-edit-panel]')).toBeHidden();
     await expect(lightbox).toBeVisible();
 
