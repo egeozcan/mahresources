@@ -581,6 +581,30 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     });
     expect(focused).toEqual({ item: true, value: 'm' });
   });
+
+  test('the Shortcuts panel fits a short viewport and scrolls from the keyboard to its last entry', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient, Array.from({ length: 8 }, () => ['text', { text: 'A paragraph that runs on. '.repeat(12) }] as [string, Record<string, unknown>]));
+    await page.setViewportSize({ width: 800, height: 360 });
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    // Into the note, where the bar has stuck under the header: the page no longer moves the panel.
+    await page.evaluate(() => window.scrollBy(0, 400));
+    await page.getByTestId('note-shortcuts-button').click();
+    const panel = page.getByTestId('note-shortcuts');
+    await expect(panel).toBeVisible();
+    await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(360);
+    expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    // A keyboard user can scroll it: it takes focus, and End reaches the last entry.
+    await panel.focus();
+    await expect(panel).toBeFocused();
+    await page.keyboard.press('End');
+    const last = panel.locator('li').last();
+    await expect.poll(() => last.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const p = el.closest('[data-testid="note-shortcuts"]')!.getBoundingClientRect();
+      return r.bottom <= p.bottom + 1 && r.top >= p.top - 1;
+    })).toBe(true);
+  });
 });
 
 test.describe('The one-line hint on a touch screen', () => {

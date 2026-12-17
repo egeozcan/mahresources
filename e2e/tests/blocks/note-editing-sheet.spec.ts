@@ -430,6 +430,34 @@ test.describe('Note editing sheet (milestone 1a)', () => {
       }
     });
 
+    test('in edit mode the lead description editor keeps its Save and Cancel clear of the first block\'s gap', async ({ page, apiClient }) => {
+      const note = await apiClient.createNote({ name: 'Sheet Lead Save Note', description: 'Lead to edit', ownerId: ownerGroupId });
+      try {
+        await apiClient.createBlock(note.ID, 'todos', 'a', { items: [{ id: 'x1', label: 'Only a to-do' }] });
+        await page.goto(`/note?id=${note.ID}`);
+        await page.getByRole('button', { name: 'Edit Blocks' }).click();
+        await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+        await page.locator('.note-sheet [data-description-display]').dblclick();
+        const lead = page.getByTestId('note-sheet-description');
+        const save = lead.getByRole('button', { name: 'Save' });
+        await expect(save).toBeVisible();
+        // Nothing of the first card's gap strip lies over the buttons.
+        for (const button of [save, lead.getByRole('button', { name: 'Cancel' })]) {
+          const hit = await button.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.bottom - 2);
+            return !!top && el.contains(top);
+          });
+          expect(hit).toBe(true);
+        }
+        await save.click();
+        await expect(page.getByRole('dialog', { name: 'Insert block' })).toHaveCount(0);
+        await expect(save).toBeHidden();
+      } finally {
+        await apiClient.deleteNote(note.ID);
+      }
+    });
+
     test('a note with a text block shows no description in the sheet', async ({ page }) => {
       await page.goto(`/note?id=${noteId}`);
       await expect(page.locator('.note-sheet .block-card')).not.toHaveCount(0);

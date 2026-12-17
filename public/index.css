@@ -7642,6 +7642,11 @@ progress.export-progress-bar::-moz-progress-bar {
     border: 1px solid #e7e5e4;
     border-radius: 0.375rem;
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+    /* Under the sticky bar, so page scrolling cannot bring its end into view
+       (a short or zoomed viewport): it scrolls itself instead. */
+    max-height: calc(100dvh - max(3rem, var(--note-bar-top, 2.25rem)) - var(--note-bar-height, 2.75rem) - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 /* The handle: a 24px menu button in the gutter, lined up with the block's first
@@ -7934,6 +7939,13 @@ html.no-field-sizing .block-field {
    display: none until then, so a hidden control is never focusable. It is centred
    in the gap, or left-aligned (beside the gutter) where the block's own toolbar or
    Edit pill takes the right. Heights track the gap: 1.5rem, 2.25rem above a heading. */
+/* The space between the sheet's lead description and the first block, kept
+   while the description is edited too: the first card's gap strip lies in it,
+   never over the editor's Save and Cancel. */
+.note-sheet-lead {
+    padding-bottom: max(1.5rem, 24px);
+}
+
 .block-gap {
     position: absolute;
     left: 0;

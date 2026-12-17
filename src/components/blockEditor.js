@@ -2327,6 +2327,22 @@ export function blockEditor(noteId, initialBlocks = []) {
       });
     },
 
+    // The Shortcuts panel hangs under the sticky bar, so scrolling the page
+    // cannot bring its end into view: cap it at the viewport, measured from
+    // where it actually starts (the bar is lower until it sticks), and it
+    // scrolls itself. Measured a frame later, once x-show has drawn it.
+    fitShortcuts(el, tries = 2) {
+      requestAnimationFrame(() => {
+        if (!this.shortcutsOpen) return;
+        const top = el.getBoundingClientRect().top;
+        if (!el.getClientRects().length) {
+          if (tries > 0) this.fitShortcuts(el, tries - 1);
+          return;
+        }
+        el.style.maxHeight = `${Math.max(96, window.innerHeight - top - 8)}px`;
+      });
+    },
+
     // ---- The block handle and its action menu (docs/plans/2026-12-17-note-editing-ux.md, section 3) ----
 
     blockOptionsLabel(block, index) {

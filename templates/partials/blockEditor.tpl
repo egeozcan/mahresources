@@ -101,8 +101,12 @@
                 <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
             </button>
         </div>
-        <div id="note-shortcuts" class="note-shortcuts-panel font-sans"
-             x-show="editMode && shortcutsOpen" x-cloak
+        {# Focusable so the keyboard can scroll it when it is taller than the viewport. #}
+        <div id="note-shortcuts" class="note-shortcuts-panel font-sans focus:outline-hidden focus-visible:ring-2 ring-amber-600"
+             x-show="editMode && shortcutsOpen" x-cloak tabindex="0"
+             x-effect="shortcutsOpen && fitShortcuts($el)"
+             @scroll.window.passive="shortcutsOpen && fitShortcuts($el)"
+             @resize.window="shortcutsOpen && fitShortcuts($el)"
              role="region" aria-label="Keyboard shortcuts"
              data-testid="note-shortcuts">
             {# One list item per entry of BLOCK_SHORTCUTS (src/components/blockShortcuts.js), with its key names in bold spans: blockShortcuts.test.ts compares them. #}
@@ -141,7 +145,7 @@
         </div>
         {% elif leadDescriptionWide %}
         {% autoescape off %}
-        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans mb-6" data-testid="note-sheet-description" x-show="!leadRetired">
+        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans" data-testid="note-sheet-description" x-show="!leadRetired">
         {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
         </div>
         {% endautoescape %}
@@ -215,7 +219,7 @@
                                     :aria-label="'Insert below, block ' + (index + 1)"
                                     @click="menuInsert(block, 'below')"
                                     class="block-menu-item">Insert below&hellip;<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('insert-below')"></span></button>
-                            {# Placeholder until blockEditing(id) lands: it focuses the block's content. #}
+                            {# Activates a widget into its edit view, or focuses a text, heading or to-do block's own field (menuEditBlock). #}
                             <button type="button" role="menuitem" tabindex="-1"
                                     data-block-control="edit"
                                     :aria-label="'Edit block ' + (index + 1)"
