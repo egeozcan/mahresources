@@ -21,7 +21,8 @@ import (
 const DefaultDanglingJoinRowSweepInterval = 24 * time.Hour
 
 // danglingJoinRowBatch bounds one delete statement, so it holds few row locks
-// and, on SQLite, the writer lock only briefly.
+// and only briefly holds the SQLite writer lock or, on PostgreSQL, the lock on
+// the tables the join table points at.
 const danglingJoinRowBatch = 500
 
 // danglingJoinRowSweepFirstRun delays the first sweep after start (or one
@@ -30,7 +31,8 @@ const danglingJoinRowBatch = 500
 var danglingJoinRowSweepFirstRun = 5 * time.Minute
 
 // danglingJoinRowsBeforeDelete, when set, runs between a batch's read and its
-// delete. Tests use it to change the database in that window.
+// delete (on PostgreSQL, before the batch's transaction begins). Tests use it to
+// change the database in that window.
 var danglingJoinRowsBeforeDelete func(table string)
 
 // StartDanglingJoinRowSweep runs DeleteDanglingJoinRows after
@@ -79,48 +81,68 @@ func (ctx *MahresourcesContext) StartDanglingJoinRowSweep(stop context.Context, 
 //
 // A row whose two sides both exist is never deleted. Each table is walked once,
 // a batch of danglingJoinRowBatch rows at a time: on PostgreSQL in its primary
-// key's order, on SQLite in rowid order, which also reaches rows whose key is
-// NULL or not an integer (SQLite tables are not STRICT); such a key points at
-// no row, so the row is dangling. Each batch is read first with a plain query,
-// outside any transaction, so on SQLite the scan does not hold the writer lock.
-// The delete then names those exact rows and checks again that a side is
-// missing, so a row whose missing side appeared in between survives. A link
-// committed after the read is not in the batch at all. On SQLite the delete is
-// one statement, and writers are serialized, so nothing changes under it; it
-// waits, up to busy_timeout, for the writer lock like any other write.
+// key's order, on SQLite in rowid order from the lowest rowid (zero and
+// negative included), which also reaches rows whose key is NULL or not an
+// integer (SQLite tables are not STRICT); such a key points at no row, so the
+// row is dangling. Each batch is read first with a plain query,
+// outside any transaction, so the scan takes no lock (on SQLite, not the writer
+// lock). The delete then names those exact rows and checks again that a side
+// is missing, so a row whose missing side appeared in between survives. A link
+// committed after the read is not in the batch at all.
 //
-// On PostgreSQL the delete's check reads its statement snapshot, which a side
-// can reappear after (a tag recreated with its old id, which a Save on a tag
-// deleted under it does). So the batch runs in one READ COMMITTED transaction:
-// the delete returns the pairs it removed, and a second statement, with a newer
-// snapshot, puts back every pair whose two sides both exist by then. A link
-// writer that reaches such a pair after the delete waits for that transaction
-// (the pair's row is deleted but not committed) and writes the row after it;
-// one that reached the pair before validated a side committed before that
-// point, which the second statement sees. The delete takes its rows FOR UPDATE
-// SKIP LOCKED: it never waits on a row lock another transaction holds, so it
-// cannot stall behind or deadlock with an unlink. A row the delete skips,
-// locked or no longer dangling, is left for a later sweep, and the walk goes on
-// past it.
+// On SQLite the delete is one statement and writers are serialized: a
+// transaction with uncommitted writes holds the writer lock, so the delete
+// waits for it to commit (up to busy_timeout, like any other write) and then
+// sees what it wrote, and nothing changes under the delete.
+//
+// On PostgreSQL the delete's check reads its statement snapshot, which misses
+// a side another transaction has written but not committed (a tag recreated
+// with its old id, which a Save on a tag deleted under it does, in a
+// transaction that then finds its link already there), and one committed after
+// the snapshot. So each batch runs in one READ COMMITTED transaction that first
+// locks the tables the join table points at IN SHARE MODE NOWAIT. SHARE
+// conflicts with the ROW EXCLUSIVE lock that an insert, update or delete holds
+// on its table until its transaction ends. While any transaction that wrote to
+// one of those tables is still open, the lock is refused at once: the batch is
+// rolled back, counted as deferred and left for a later sweep, and the walk
+// goes on past it. Once the lock is granted, every earlier write to those
+// tables has committed and no new one can start until the batch commits, so
+// the delete, a later statement with a newer snapshot, sees exactly the rows
+// that exist while it runs. The delete takes its rows FOR UPDATE SKIP LOCKED,
+// so it does not wait on a row lock either (an unlink or a delete holding the
+// row): such a row is skipped and left for a later sweep. The sweep thus never
+// waits on a writer, so it cannot queue behind one or deadlock with one; a
+// write to those tables waits for at most one batch's delete, and only for a
+// batch that held dangling rows when it was read.
 //
 // A table that fails is reported in the returned error and the sweep goes on
 // to the next; only cancellation of c ends it early. Either way the counts of
 // what was removed are returned.
 func (ctx *MahresourcesContext) DeleteDanglingJoinRows(c context.Context) (map[string]int64, error) {
+	removed, _, err := ctx.deleteDanglingJoinRows(c)
+	return removed, err
+}
+
+// deleteDanglingJoinRows is DeleteDanglingJoinRows that also returns, per
+// table, how many rows of batches it deferred (PostgreSQL only).
+func (ctx *MahresourcesContext) deleteDanglingJoinRows(c context.Context) (removed, deferred map[string]int64, err error) {
 	tables, err := models.ManyToManyJoinTables(ctx.db)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	removed := map[string]int64{}
+	removed, deferred = map[string]int64{}, map[string]int64{}
 	var errs []error
 	for _, jt := range tables {
 		deleteDangling := ctx.deleteDanglingRowsSQLite
 		if ctx.Config.DbType == constants.DbTypePosgres {
 			deleteDangling = ctx.deleteDanglingRowsPostgres
 		}
-		n, err := deleteDangling(c, jt)
+		n, d, err := deleteDangling(c, jt)
 		if n > 0 {
 			removed[jt.Name] = n
+		}
+		if d > 0 {
+			deferred[jt.Name] = d
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", jt.Name, err))
@@ -129,8 +151,8 @@ func (ctx *MahresourcesContext) DeleteDanglingJoinRows(c context.Context) (map[s
 			}
 		}
 	}
-	reportDanglingJoinRows(c, ctx, removed)
-	return removed, errors.Join(errs...)
+	reportDanglingJoinRows(c, ctx, removed, deferred)
+	return removed, deferred, errors.Join(errs...)
 }
 
 // parentExists is the condition that the row key points at, in col's table,
@@ -161,55 +183,85 @@ func joinKeyOrder(db *gorm.DB, jt models.JoinTable) ([2]models.JoinColumn, error
 	return cols, nil
 }
 
-func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt models.JoinTable) (int64, error) {
+func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt models.JoinTable) (removed, deferred int64, err error) {
 	db := ctx.db.WithContext(c)
 	table := db.Statement.Quote(jt.Name)
 	col := func(i int) string { return "j." + db.Statement.Quote(jt.Columns[i].Column) }
 	dangling := fmt.Sprintf("(NOT %s OR NOT %s)", parentExists(db, jt.Columns[0], col(0), ""), parentExists(db, jt.Columns[1], col(1), ""))
-	// GORM's join tables are rowid tables, and SQLite gives a row a positive
-	// rowid unless the insert names one.
-	read := fmt.Sprintf("SELECT j.rowid FROM %s j WHERE j.rowid > ? AND %s ORDER BY j.rowid LIMIT %d", table, dangling, danglingJoinRowBatch)
+	// The first read has no lower bound: an insert that names a rowid can give
+	// a row zero, a negative rowid or the smallest int64.
+	selectBatch := func(after string) string {
+		return fmt.Sprintf("SELECT j.rowid FROM %s j WHERE %s%s ORDER BY j.rowid LIMIT %d", table, after, dangling, danglingJoinRowBatch)
+	}
+	selectFirst, selectNext := selectBatch(""), selectBatch("j.rowid > ? AND ")
 	del := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT j.rowid FROM %s j WHERE j.rowid IN ? AND %s)", table, table, dangling)
-	var total, cursor int64
+	var cursor *int64
 	for {
 		var batch []int64
-		if err := db.Raw(read, cursor).Scan(&batch).Error; err != nil {
-			return total, err
+		read := db.Raw(selectFirst)
+		if cursor != nil {
+			read = db.Raw(selectNext, *cursor)
+		}
+		if err := read.Scan(&batch).Error; err != nil {
+			return removed, 0, err
 		}
 		if len(batch) == 0 {
-			return total, nil
+			return removed, 0, nil
 		}
 		// The next batch starts after this one, whatever its delete removed.
-		cursor = batch[len(batch)-1]
+		cursor = &batch[len(batch)-1]
 		if danglingJoinRowsBeforeDelete != nil {
 			danglingJoinRowsBeforeDelete(jt.Name)
 		}
 		res := db.Exec(del, batch)
 		if res.Error != nil {
-			return total, res.Error
+			return removed, 0, res.Error
 		}
-		total += res.RowsAffected
+		removed += res.RowsAffected
 		// A short batch was the last one.
 		if len(batch) < danglingJoinRowBatch {
-			return total, nil
+			return removed, 0, nil
 		}
 	}
 }
 
-func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt models.JoinTable) (int64, error) {
+// errJoinRowBatchDeferred rolls back a Postgres batch whose parent tables
+// another transaction is writing to.
+var errJoinRowBatchDeferred = errors.New("join row batch deferred")
+
+// A Postgres batch whose parent tables cannot be locked is tried this many
+// times, this far apart, before it is deferred. Variables so tests can shorten
+// the wait.
+var (
+	danglingJoinRowLockAttempts   = 5
+	danglingJoinRowLockRetryDelay = 200 * time.Millisecond
+)
+
+func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt models.JoinTable) (removed, deferred int64, err error) {
 	db := ctx.db.WithContext(c)
 	cols, err := joinKeyOrder(db, jt)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	q := func(name string) string { return db.Statement.Quote(name) }
 	table, a, b := q(jt.Name), q(cols[0].Column), q(cols[1].Column)
 	// OFFSET 0 keeps each check a lookup in the parent's primary key per row.
 	// Without it the planner may hash the whole parent table, every batch.
 	dangling := fmt.Sprintf("(NOT %s OR NOT %s)", parentExists(db, cols[0], "j."+a, " OFFSET 0"), parentExists(db, cols[1], "j."+b, " OFFSET 0"))
+	// The tables the join table points at, each once (group_related_groups
+	// points at groups twice), in name order.
+	parents := []string{cols[0].RefTable}
+	if cols[1].RefTable != cols[0].RefTable {
+		parents = append(parents, cols[1].RefTable)
+	}
+	sort.Strings(parents)
+	for i, p := range parents {
+		parents[i] = q(p)
+	}
+	lock := fmt.Sprintf("LOCK TABLE %s IN SHARE MODE NOWAIT", strings.Join(parents, ", "))
 	// Keyset pagination: each batch starts after the last pair of the one
-	// before, whatever its delete removed. The casts keep Postgres from typing
-	// the parameters as text.
+	// before, whatever its delete removed or deferred. The casts keep Postgres
+	// from typing the parameters as text.
 	selectBatch := func(after string) string {
 		return fmt.Sprintf("SELECT j.%s AS a, j.%s AS b FROM %s j WHERE %s%s ORDER BY j.%s, j.%s LIMIT %d",
 			a, b, table, dangling, after, a, b, danglingJoinRowBatch)
@@ -217,7 +269,6 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 	selectFirst := selectBatch("")
 	selectNext := selectBatch(fmt.Sprintf(" AND (j.%s, j.%s) > (CAST(? AS BIGINT), CAST(? AS BIGINT))", a, b))
 
-	var total int64
 	var cursor *struct{ A, B int64 }
 	for {
 		var batch []struct{ A, B int64 }
@@ -226,10 +277,10 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 			read = db.Raw(selectNext, cursor.A, cursor.B)
 		}
 		if err := read.Scan(&batch).Error; err != nil {
-			return total, err
+			return removed, deferred, err
 		}
 		if len(batch) == 0 {
-			return total, nil
+			return removed, deferred, nil
 		}
 		cursor = &batch[len(batch)-1]
 		if danglingJoinRowsBeforeDelete != nil {
@@ -242,49 +293,63 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 			args = append(args, row.A, row.B)
 		}
 		del := fmt.Sprintf(
-			"DELETE FROM %s WHERE (%s, %s) IN (SELECT j.%s, j.%s FROM %s j WHERE (j.%s, j.%s) IN (VALUES %s) AND %s FOR UPDATE SKIP LOCKED) RETURNING %s AS a, %s AS b",
-			table, a, b, a, b, table, a, b, strings.Join(pairs, ", "), dangling, a, b,
+			"DELETE FROM %s WHERE (%s, %s) IN (SELECT j.%s, j.%s FROM %s j WHERE (j.%s, j.%s) IN (VALUES %s) AND %s FOR UPDATE SKIP LOCKED)",
+			table, a, b, a, b, table, a, b, strings.Join(pairs, ", "), dangling,
 		)
 		var n int64
-		err := db.Transaction(func(tx *gorm.DB) error {
-			var deleted []struct{ A, B int64 }
-			if err := tx.Raw(del, args...).Scan(&deleted).Error; err != nil {
-				return err
-			}
-			if len(deleted) == 0 {
-				return nil
-			}
-			back := make([]any, 0, 2*len(deleted))
-			for _, row := range deleted {
-				back = append(back, row.A, row.B)
-			}
-			restore := fmt.Sprintf(
-				"INSERT INTO %s (%s, %s) SELECT v.a, v.b FROM (VALUES %s) AS v(a, b) WHERE %s AND %s ON CONFLICT DO NOTHING",
-				table, a, b, strings.Join(pairs[:len(deleted)], ", "), parentExists(tx, cols[0], "v.a", ""), parentExists(tx, cols[1], "v.b", ""),
-			)
-			res := tx.Exec(restore, back...)
-			if res.Error != nil {
+		attempt := func() error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(lock).Error; err != nil {
+					// SQLSTATE 55P03, lock_not_available: a transaction that
+					// wrote to a parent table is still open.
+					if strings.Contains(err.Error(), "55P03") {
+						return errJoinRowBatchDeferred
+					}
+					return err
+				}
+				res := tx.Exec(del, args...)
+				n = res.RowsAffected
 				return res.Error
-			}
-			n = int64(len(deleted)) - res.RowsAffected
-			return nil
-		}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-		if err != nil {
-			return total, err
+			}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		}
-		total += n
+		// Writes to the parent tables are usually short, so a refused lock is
+		// tried again a few times before the batch is deferred; otherwise a
+		// steady stream of unrelated writes (the hash and thumbnail workers
+		// update resources) could defer every batch.
+		err := attempt()
+		for i := 1; i < danglingJoinRowLockAttempts && errors.Is(err, errJoinRowBatchDeferred); i++ {
+			select {
+			case <-c.Done():
+				return removed, deferred, c.Err()
+			case <-time.After(danglingJoinRowLockRetryDelay):
+			}
+			err = attempt()
+		}
+		switch {
+		case errors.Is(err, errJoinRowBatchDeferred):
+			deferred += int64(len(batch))
+		case err != nil:
+			return removed, deferred, err
+		default:
+			removed += n
+		}
 		// A short batch was the last one.
 		if len(batch) < danglingJoinRowBatch {
-			return total, nil
+			return removed, deferred, nil
 		}
 	}
 }
 
-// reportDanglingJoinRows prints what a sweep removed and records it at /logs.
-// The /logs insert ignores cancellation, so it is skipped once c is done: a
-// sweep cut short by shutdown must not leave a write behind it.
-func reportDanglingJoinRows(c context.Context, ctx *MahresourcesContext, removed map[string]int64) {
-	if len(removed) == 0 {
+// reportDanglingJoinRows prints what a sweep removed and deferred, and records
+// what it removed at /logs. The /logs insert ignores cancellation, so it is
+// skipped once c is done: a sweep cut short by shutdown must not leave a write
+// behind it.
+func reportDanglingJoinRows(c context.Context, ctx *MahresourcesContext, removed, deferred map[string]int64) {
+	var postponed int64
+	for _, n := range deferred {
+		postponed += n
+	}
+	if len(removed) == 0 && postponed == 0 {
 		return
 	}
 	var total int64
@@ -301,8 +366,15 @@ func reportDanglingJoinRows(c context.Context, ctx *MahresourcesContext, removed
 		parts[i] = fmt.Sprintf("%s=%d", name, removed[name])
 	}
 	message := fmt.Sprintf("Removed %d dangling join rows", total)
-	log.Printf("%s (%s)", message, strings.Join(parts, ", "))
-	if c.Err() != nil {
+	line := message
+	if len(parts) > 0 {
+		line += fmt.Sprintf(" (%s)", strings.Join(parts, ", "))
+	}
+	if postponed > 0 {
+		line += fmt.Sprintf(" (%d rows deferred)", postponed)
+	}
+	log.Print(line)
+	if total == 0 || c.Err() != nil {
 		return
 	}
 	ctx.Logger().Info(models.LogActionSystem, "join_row", nil, "", message, details)

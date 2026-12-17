@@ -21,8 +21,26 @@ func TestDanglingJoinRowsAcrossBatches_Postgres(t *testing.T) {
 	testDanglingJoinRowsAcrossBatches(t, newMassEditPGContext(t))
 }
 
+// The shared body checks the repaired row is there after the sweep. Here a
+// row trigger also records every row a delete on resource_tags removes, so the
+// test fails if the delete removed the repaired row at any point, even if
+// something put it back.
 func TestDanglingJoinRowRecheckedAtDelete_Postgres(t *testing.T) {
-	testDanglingJoinRowRecheckedAtDelete(t, newMassEditPGContext(t))
+	ctx := newMassEditPGContext(t)
+	for _, sql := range []string{
+		"CREATE TABLE join_sweep_deleted (resource_id BIGINT, tag_id BIGINT)",
+		`CREATE FUNCTION join_sweep_record() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN INSERT INTO join_sweep_deleted VALUES (OLD.resource_id, OLD.tag_id); RETURN OLD; END $$`,
+		"CREATE TRIGGER join_sweep_record BEFORE DELETE ON resource_tags FOR EACH ROW EXECUTE FUNCTION join_sweep_record()",
+	} {
+		if err := ctx.db.Exec(sql).Error; err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	testDanglingJoinRowRecheckedAtDelete(t, ctx)
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM join_sweep_deleted WHERE resource_id = ?", missingJoinRefID); n != 0 {
+		t.Fatal("the sweep's delete removed the repaired row")
+	}
 }
 
 func TestDanglingJoinRowsPastARepairedFullBatch_Postgres(t *testing.T) {
@@ -175,16 +193,15 @@ func TestDanglingJoinRowSweepKeepsALinkInsertedConcurrently_Postgres(t *testing.
 const joinSweepGateKey = 727_001
 
 // gateJoinRowDeletes makes every DELETE on table wait, at the statement's
-// start (when "BEFORE") or end ("AFTER"), until no other session holds the
-// advisory lock joinSweepGateKey. A BEFORE gate holds the delete after its
-// snapshot is taken but before it reads a row; an AFTER gate holds it with its
-// rows deleted and its transaction open. The returned release lets go of the
-// lock the gate waits on, which a session of dsn now holds.
-func gateJoinRowDeletes(t *testing.T, ctx *MahresourcesContext, dsn, table, when string) (release func()) {
+// start, until no other session holds the advisory lock joinSweepGateKey: the
+// sweep's delete then waits inside its transaction, after it has locked the
+// parent tables. The returned release lets go of the lock the gate waits on,
+// which a session of dsn now holds.
+func gateJoinRowDeletes(t *testing.T, ctx *MahresourcesContext, dsn, table string) (release func()) {
 	t.Helper()
 	fn := fmt.Sprintf(`CREATE FUNCTION join_sweep_gate() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_advisory_lock(%d); PERFORM pg_advisory_unlock(%d); RETURN NULL; END $$`, joinSweepGateKey, joinSweepGateKey)
-	trigger := fmt.Sprintf("CREATE TRIGGER join_sweep_gate %s DELETE ON %s FOR EACH STATEMENT EXECUTE FUNCTION join_sweep_gate()", when, table)
+	trigger := fmt.Sprintf("CREATE TRIGGER join_sweep_gate BEFORE DELETE ON %s FOR EACH STATEMENT EXECUTE FUNCTION join_sweep_gate()", table)
 	for _, sql := range []string{fn, trigger} {
 		if err := ctx.db.Exec(sql).Error; err != nil {
 			t.Fatalf("%s: %v", sql, err)
@@ -230,8 +247,9 @@ func startJoinSweep(ctx *MahresourcesContext) <-chan joinSweepResult {
 }
 
 // waitForJoinSweepLockWaiter waits until pg_locks shows a session of this
-// database waiting for a lock of locktype, failing if sweep returns first.
-func waitForJoinSweepLockWaiter(t *testing.T, ctx *MahresourcesContext, locktype, what string, sweep <-chan joinSweepResult) {
+// database waiting for a lock that matches where (a condition on pg_locks l),
+// failing if sweep returns first.
+func waitForJoinSweepLockWaiter(t *testing.T, ctx *MahresourcesContext, where, what string, sweep <-chan joinSweepResult) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
@@ -242,7 +260,7 @@ func waitForJoinSweepLockWaiter(t *testing.T, ctx *MahresourcesContext, locktype
 		}
 		var n int64
 		if err := ctx.db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-			WHERE a.datname = current_database() AND l.locktype = ? AND NOT l.granted`, locktype).Scan(&n).Error; err != nil {
+			WHERE a.datname = current_database() AND NOT l.granted AND ` + where).Scan(&n).Error; err != nil {
 			t.Fatalf("poll pg_locks: %v", err)
 		}
 		if n > 0 {
@@ -290,63 +308,74 @@ func newDanglingNoteTag(t *testing.T, ctx *MahresourcesContext) (*models.Note, *
 	return note, tag
 }
 
-// A row the sweep's delete removes because its snapshot predates the missing
-// side's return is put back when both sides exist after all. Here the tag
-// comes back with its old id (UpdateTag's Save recreates a tag deleted under
-// it) and AddTagsToNote links it again, which the still present row satisfies,
-// while the sweep's delete waits between taking its snapshot and reading its
-// rows. Without the put-back the sweep deletes a link whose note and tag both
-// exist.
-func TestDanglingJoinRowSweepKeepsALinkWhoseSideReturnsDuringItsDelete_Postgres(t *testing.T) {
-	ctx, dsn := newMassEditPGContextWithDSN(t)
+// A transaction still open while the sweep runs has re-created a deleted tag
+// with its old id (UpdateTag's Save on a tag deleted under it inserts it) and
+// linked it to a note, which the dangling row already satisfied. Neither the
+// sweep's read nor its delete can see the uncommitted tag, so the batch must
+// not delete: the transaction holds a write lock on tags, the sweep's
+// LOCK TABLE ... NOWAIT is refused, and the batch is deferred without waiting.
+// Once the writer commits, the link is live.
+func TestDanglingJoinRowSweepDefersWhileATagIsRecreatedInAnOpenTransaction_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
 	note, tag := newDanglingNoteTag(t, ctx)
-	release := gateJoinRowDeletes(t, ctx, dsn, "note_tags", "BEFORE")
-
-	sweep := startJoinSweep(ctx)
-	waitForJoinSweepLockWaiter(t, ctx, "advisory", "the sweep's delete waiting at the gate", sweep)
-	if err := ctx.db.Create(&models.Tag{ID: tag.ID, Name: tag.Name}).Error; err != nil {
-		t.Fatalf("recreate the tag: %v", err)
+	var removed, deferred map[string]int64
+	var sweepErr error
+	err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		stale := models.Tag{ID: tag.ID, Name: tag.Name}
+		if err := tx.db.Save(&stale).Error; err != nil {
+			return fmt.Errorf("save the stale tag: %w", err)
+		}
+		if err := tx.AddTagsToNote(note.ID, []uint{tag.ID}); err != nil {
+			return fmt.Errorf("link: %w", err)
+		}
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		removed, deferred, sweepErr = ctx.deleteDanglingJoinRows(c)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("writer: %v", err)
 	}
-	if err := ctx.AddTagsToNote(note.ID, []uint{tag.ID}); err != nil {
-		t.Fatalf("link again: %v", err)
+	if sweepErr != nil {
+		t.Fatalf("DeleteDanglingJoinRows (it must not wait on the writer): %v", sweepErr)
 	}
-	release()
-
-	removed := awaitJoinSweep(t, sweep)
 	if got := removed["note_tags"]; got != 0 {
 		t.Errorf("removed %d note_tags rows, want 0", got)
 	}
+	if got := deferred["note_tags"]; got != 1 {
+		t.Errorf("deferred %d note_tags rows, want the 1 dangling when read", got)
+	}
 	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM note_tags WHERE note_id = ? AND tag_id = ?", note.ID, tag.ID); n != 1 {
-		t.Fatal("the sweep deleted a link whose note and tag both exist")
+		t.Fatal("the sweep deleted a link whose note and tag both exist once the writer commits")
 	}
 }
 
-// A link writer that reaches a pair after the sweep's delete removed it waits
-// for the sweep's transaction to end, then writes its row. Here the writer
-// recreates the tag and links it in one transaction while the sweep's delete
-// waits at its end: its insert waits on the sweep's transaction (seen in
-// pg_locks), the sweep does not put the row back (the tag is not committed)
-// and counts it, and the writer's link is there once both commit.
-func TestDanglingJoinRowSweepKeepsALinkWrittenAfterItsDelete_Postgres(t *testing.T) {
+// While the sweep's delete runs it holds the parent tables in SHARE mode, so a
+// tag cannot come back under it. Here the delete waits at a gate, after the
+// lock is granted; a Save re-creating the tag with its old id waits on the
+// sweep's lock on tags (seen in pg_locks) instead of committing. The sweep
+// deletes the row, dangling while it ran, and commits; the re-creation then
+// commits, and linking the tag again writes a new row.
+func TestDanglingJoinRowSweepHoldsOffARecreatedTagDuringItsDelete_Postgres(t *testing.T) {
 	ctx, dsn := newMassEditPGContextWithDSN(t)
 	note, tag := newDanglingNoteTag(t, ctx)
-	release := gateJoinRowDeletes(t, ctx, dsn, "note_tags", "AFTER")
+	release := gateJoinRowDeletes(t, ctx, dsn, "note_tags")
 
 	sweep := startJoinSweep(ctx)
-	waitForJoinSweepLockWaiter(t, ctx, "advisory", "the sweep's delete waiting at the gate", sweep)
-	writer := ctx.db.Begin()
-	if writer.Error != nil {
-		t.Fatalf("begin: %v", writer.Error)
+	waitForJoinSweepLockWaiter(t, ctx, "l.locktype = 'advisory'", "the sweep's delete waiting at the gate", sweep)
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM pg_locks WHERE relation = 'tags'::regclass AND mode = 'ShareLock' AND granted"); n != 1 {
+		t.Fatalf("%d SHARE locks granted on tags, want the sweep's", n)
 	}
-	t.Cleanup(func() { writer.Rollback() })
-	if err := writer.Create(&models.Tag{ID: tag.ID, Name: tag.Name}).Error; err != nil {
-		t.Fatalf("recreate the tag: %v", err)
-	}
-	linked := make(chan error, 1)
+	recreated := make(chan error, 1)
 	go func() {
-		linked <- writer.Exec("INSERT INTO note_tags (note_id, tag_id) VALUES (?, ?) ON CONFLICT DO NOTHING", note.ID, tag.ID).Error
+		recreated <- ctx.db.Save(&models.Tag{ID: tag.ID, Name: tag.Name}).Error
 	}()
-	waitForJoinSweepLockWaiter(t, ctx, "transactionid", "the link insert waiting on the sweep's transaction", sweep)
+	waitForJoinSweepLockWaiter(t, ctx, "l.locktype = 'relation' AND l.relation = 'tags'::regclass", "the tag's re-creation waiting on the sweep's lock", sweep)
+	select {
+	case err := <-recreated:
+		t.Fatalf("the tag was re-created while the sweep's delete ran (%v)", err)
+	default:
+	}
 	release()
 
 	removed := awaitJoinSweep(t, sweep)
@@ -354,17 +383,105 @@ func TestDanglingJoinRowSweepKeepsALinkWrittenAfterItsDelete_Postgres(t *testing
 		t.Errorf("removed %d note_tags rows, want the 1 dangling when the sweep ran", got)
 	}
 	select {
-	case err := <-linked:
+	case err := <-recreated:
 		if err != nil {
-			t.Fatalf("link: %v", err)
+			t.Fatalf("recreate the tag: %v", err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("the link insert never returned")
+		t.Fatal("the tag's re-creation never returned")
 	}
+	if err := ctx.AddTagsToNote(note.ID, []uint{tag.ID}); err != nil {
+		t.Fatalf("link again: %v", err)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM note_tags WHERE note_id = ? AND tag_id = ?", note.ID, tag.ID); n != 1 {
+		t.Fatal("the link written after the sweep is missing")
+	}
+}
+
+// A transaction with any uncommitted write to a table the join table points at
+// (here a new, unrelated resource) defers the batch: the sweep does not wait
+// for it. The next sweep, after it commits, removes the rows.
+func TestDanglingJoinRowSweepDefersBehindAnOpenWriteToAParentTable_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-open-parent-write"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 3)
+	writer := ctx.db.Begin()
+	if writer.Error != nil {
+		t.Fatalf("begin: %v", writer.Error)
+	}
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Create(&models.Resource{Name: "join-sweep-unrelated"}).Error; err != nil {
+		t.Fatalf("create resource: %v", err)
+	}
+
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	removed, deferred, err := ctx.deleteDanglingJoinRows(c)
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows waited on the open write: %v (after %v)", err, time.Since(start))
+	}
+	if got := removed["resource_tags"]; got != 0 {
+		t.Errorf("removed %d resource_tags rows, want 0", got)
+	}
+	if got := deferred["resource_tags"]; got != 3 {
+		t.Errorf("deferred %d resource_tags rows, want 3", got)
+	}
+
 	if err := writer.Commit().Error; err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM note_tags WHERE note_id = ? AND tag_id = ?", note.ID, tag.ID); n != 1 {
-		t.Fatal("the link written after the sweep's delete is missing")
+	removed, deferred, err = ctx.deleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 3 {
+		t.Errorf("the next sweep removed %d, want the 3 deferred before", got)
+	}
+	if len(deferred) != 0 {
+		t.Errorf("the next sweep deferred %v, want nothing", deferred)
+	}
+}
+
+// A write to a parent table that commits while the batch is retrying its
+// lock does not defer the batch: the sweep tries the lock again and removes
+// the rows in the same sweep.
+func TestDanglingJoinRowSweepRetriesALockHeldBrieflyByAParentWrite_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-brief-parent-write"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 3)
+	writer := ctx.db.Begin()
+	if writer.Error != nil {
+		t.Fatalf("begin: %v", writer.Error)
+	}
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Create(&models.Resource{Name: "join-sweep-brief"}).Error; err != nil {
+		t.Fatalf("create resource: %v", err)
+	}
+	// Commit after the first refused attempt, well inside the retries.
+	committed := make(chan error, 1)
+	go func() {
+		time.Sleep(danglingJoinRowLockRetryDelay / 2)
+		committed <- writer.Commit().Error
+	}()
+
+	removed, deferred, err := ctx.deleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if err := <-committed; err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 3 {
+		t.Errorf("removed %d resource_tags rows, want 3", got)
+	}
+	if len(deferred) != 0 {
+		t.Errorf("deferred %v, want nothing", deferred)
 	}
 }

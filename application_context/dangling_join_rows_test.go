@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -244,10 +245,10 @@ func testDanglingJoinRowsAcrossBatches(t *testing.T, ctx *MahresourcesContext) {
 	}
 	total := danglingJoinRowBatch*2 + 7
 	insertDanglingResourceTags(t, ctx, tag.ID, total)
-	batches := 0
+	var before []int64
 	danglingJoinRowsBeforeDelete = func(table string) {
 		if table == "resource_tags" {
-			batches++
+			before = append(before, countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"))
 		}
 	}
 	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
@@ -259,8 +260,9 @@ func testDanglingJoinRowsAcrossBatches(t *testing.T, ctx *MahresourcesContext) {
 	if got := removed["resource_tags"]; got != int64(total) {
 		t.Fatalf("removed %d, want %d", got, total)
 	}
-	if batches != 3 {
-		t.Errorf("deleted in %d batches, want 3", batches)
+	want := []int64{int64(total), int64(total - danglingJoinRowBatch), int64(total - 2*danglingJoinRowBatch)}
+	if fmt.Sprint(before) != fmt.Sprint(want) {
+		t.Errorf("rows left before each delete: %v, want %v (one delete of at most %d rows a batch)", before, want, danglingJoinRowBatch)
 	}
 	if left := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); left != 0 {
 		t.Fatalf("%d rows left", left)
@@ -627,4 +629,37 @@ func TestDanglingJoinRowSweepDisabledByZeroInterval(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	waitForJoinRowCount(t, ctx, 1, "with the sweep off")
+}
+
+// testDanglingJoinRowsAtNonPositiveRowidsRemoved: SQLite gives a row a positive
+// rowid unless the insert names one, and an insert may name zero, a negative
+// rowid or the smallest int64. The walk starts below all of them.
+func testDanglingJoinRowsAtNonPositiveRowidsRemoved(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-rowids"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	rowids := []int64{math.MinInt64, -1, 0, 1}
+	for i, rowid := range rowids {
+		seedJoinRows(t, ctx, "INSERT INTO resource_tags (rowid, resource_id, tag_id) VALUES (?, ?, ?)", rowid, missingJoinRefID+i, tag.ID)
+	}
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != int64(len(rowids)) {
+		t.Errorf("removed %d, want %d", got, len(rowids))
+	}
+	var left []int64
+	if err := ctx.db.Raw("SELECT rowid FROM resource_tags ORDER BY rowid").Scan(&left).Error; err != nil {
+		t.Fatalf("read rowids: %v", err)
+	}
+	if len(left) != 0 {
+		t.Errorf("rows at rowids %v survived", left)
+	}
+}
+
+func TestDanglingJoinRowsAtNonPositiveRowidsRemoved_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsAtNonPositiveRowidsRemoved(t, newProductionSQLiteJoinSweepContext(t))
 }
