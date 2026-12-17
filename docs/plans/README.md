@@ -99,6 +99,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-16-category-template-overrides.md](2026-12-16-category-template-overrides.md)
 - [2026-12-16-http-login-session-fixes.md](2026-12-16-http-login-session-fixes.md)
 - [2026-12-16-shortcode-chart.md](2026-12-16-shortcode-chart.md)
+- [2026-12-17-note-editing-ux-gate.md](2026-12-17-note-editing-ux-gate.md)
 - [2026-12-17-note-editing-ux.md](2026-12-17-note-editing-ux.md)
 
 ## Archive

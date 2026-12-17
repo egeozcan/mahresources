@@ -1,0 +1,10 @@
+/** The text-block fixtures of the compact-editor gate (docs/plans/2026-12-17-note-editing-ux-gate.md). */
+export const FIXTURES: Record<string, string> = {
+  B: 'Fly out on Friday morning, rent a car at the airport, and drive along the coast road to the cabin before it gets dark.\n\nPack light: the cabin has linens, a kettle and a stove, so the list below is the whole of it.\n\n- Book the hotel for the last night\n- Pack hiking gear and rain jackets\n- Download offline maps for the coast road\n\nCall the owner on Thursday to confirm the key box code.',
+  F: 'Remember **the key box code** is `4471`, the **wifi password** is `driftwood-22`, and the **spare key** is under the `third` flower pot by the **back door**, next to the `blue` watering can and the **garden hose** reel near the `shed`.',
+  G: '## Section\n\nA paragraph that follows the section heading and explains what this part of the trip covers in some detail.',
+  G2: '## Arrival\n\nWe land at noon and pick up the car from the rental desk in the arrivals hall.\n\n- Passport\n- Driving licence\n- Booking reference\n\n## Day two\n\nA long walk along the cliffs, then lunch in the harbour.\n\n- Water\n- Snacks\n\nIf it rains we visit the museum instead.\n\n1. Museum\n2. Cafe\n3. Bookshop',
+  D: 'The booking is at https://example.com/bookings/2026/12/coastal-cabin-reservation-confirmation?ref=ABCDEF123456&lang=en for reference.',
+  E: '> Leave the cabin as you found it, and take the rubbish with you when you go.\n\n```\nkey box: 4471\nwifi: driftwood-22\n```',
+  L: "See the [booking confirmation](https://example.com/bookings/2026/12/coastal-cabin-reservation-confirmation?ref=ABCDEF123456) and the [ferry timetable](https://example.com/ferries/timetable/winter-2026) before **Friday**, and check `gate 4` at the [harbour office](https://example.com/harbour) for the parking permit, which needs the car's registration and a card.\n\nThe second paragraph has a [short link](https://example.com/a) and *emphasis* in it, then more words so that it wraps across a couple of lines at the narrow width we measure at.",
+};

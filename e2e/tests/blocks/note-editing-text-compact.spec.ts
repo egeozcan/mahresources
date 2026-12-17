@@ -10,17 +10,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
-
-// The prototype's fixtures (scratchpad proto/fixtures.json).
-const FIXTURES: Record<string, string> = {
-  B: 'Fly out on Friday morning, rent a car at the airport, and drive along the coast road to the cabin before it gets dark.\n\nPack light: the cabin has linens, a kettle and a stove, so the list below is the whole of it.\n\n- Book the hotel for the last night\n- Pack hiking gear and rain jackets\n- Download offline maps for the coast road\n\nCall the owner on Thursday to confirm the key box code.',
-  F: 'Remember **the key box code** is `4471`, the **wifi password** is `driftwood-22`, and the **spare key** is under the `third` flower pot by the **back door**, next to the `blue` watering can and the **garden hose** reel near the `shed`.',
-  G: '## Section\n\nA paragraph that follows the section heading and explains what this part of the trip covers in some detail.',
-  G2: '## Arrival\n\nWe land at noon and pick up the car from the rental desk in the arrivals hall.\n\n- Passport\n- Driving licence\n- Booking reference\n\n## Day two\n\nA long walk along the cliffs, then lunch in the harbour.\n\n- Water\n- Snacks\n\nIf it rains we visit the museum instead.\n\n1. Museum\n2. Cafe\n3. Bookshop',
-  D: 'The booking is at https://example.com/bookings/2026/12/coastal-cabin-reservation-confirmation?ref=ABCDEF123456&lang=en for reference.',
-  E: '> Leave the cabin as you found it, and take the rubbish with you when you go.\n\n```\nkey box: 4471\nwifi: driftwood-22\n```',
-  L: "See the [booking confirmation](https://example.com/bookings/2026/12/coastal-cabin-reservation-confirmation?ref=ABCDEF123456) and the [ferry timetable](https://example.com/ferries/timetable/winter-2026) before **Friday**, and check `gate 4` at the [harbour office](https://example.com/harbour) for the parking permit, which needs the car's registration and a card.\n\nThe second paragraph has a [short link](https://example.com/a) and *emphasis* in it, then more words so that it wraps across a couple of lines at the narrow width we measure at.",
-};
+import { FIXTURES } from '../../helpers/note-text-fixtures';
 
 const card = (page: Page, n: number) => page.locator('.block-card').nth(n - 1);
 const handle = (page: Page, n: number) => card(page, n).locator('[data-block-control="menu"]');
@@ -425,5 +415,120 @@ test.describe('Compact text-block editor (milestone 2b)', () => {
     // Then Escape reaches the block's handle.
     await page.keyboard.press('Escape');
     await expect(handle(page, 2)).toBeFocused();
+  });
+
+  // More text shapes for the gate: some have sources taller than their renderings, and
+  // those are held, so on entry every one of them moves at most 4px.
+  const MORE: Record<string, string> = {
+    nested: '- Pack\n  - Boots\n  - Rain jacket\n- Book\n  - Hotel\n  - Car\n\nThen go.',
+    tasks: '- [ ] Book the hotel\n- [x] Pack hiking gear\n- [ ] Download offline maps',
+    image: 'Before the picture.\n\n![A small logo](/public/favicon/android-icon-144x144.png)\n\nAfter the picture.',
+    table: '| Day | Plan |\n| --- | --- |\n| Fri | Fly out |\n| Sat | Drive the coast road |\n| Sun | Rest |',
+    links: 'Read [the booking](https://example.com/bookings/2026/12/coastal-cabin-reservation-confirmation?ref=ABCDEF123456&lang=en) and [the timetable](https://example.com/ferries/timetable/winter-2026/harbour-office/parking-permit?lang=en) today.',
+    mrql: "[mrql query='type = note' scope=\"global\" limit=\"5\"]",
+  };
+  for (const [name, text] of Object.entries(MORE)) {
+    test(`more fixtures: ${name} moves no block by more than 4px on entering edit mode`, async ({ page, apiClient }) => {
+      const noteId = await noteWith(apiClient, [text]);
+      await page.goto(`/note?id=${noteId}`);
+      await fontsReady(page);
+      const view = await measure(page);
+      await enterEdit(page);
+      await fontsReady(page);
+      await page.waitForTimeout(600);
+      const edit = await measure(page);
+      console.log(`GATE more ${name}`, JSON.stringify({ stage: edit.stages[1], dTop: edit.tops.map((t, i) => +(t - view.tops[i]).toFixed(2)), dX: edit.firstX[1] == null || view.firstX[1] == null ? null : +(edit.firstX[1] - view.firstX[1]).toFixed(2) }));
+      view.tops.forEach((top, i) => expect(Math.abs(edit.tops[i] - top), `block ${i + 1} moved`).toBeLessThanOrEqual(4));
+    });
+  }
+
+  test('a short source in a tall kept box shows a caption; the height is released on blur, never while typing', async ({ page, apiClient }) => {
+    const noteId = await noteWith(apiClient, [MORE.mrql, 'Another block']);
+    await page.goto(`/note?id=${noteId}`);
+    await fontsReady(page);
+    await expect.poll(async () => (await measure(page)).heights[1]).toBeGreaterThan(100);
+    const view = await measure(page);
+    await enterEdit(page);
+    await expect(editorOf(page, 2)).toBeVisible();
+    const edit = await measure(page);
+    expect(Math.abs(edit.heights[1] - view.heights[1])).toBeLessThanOrEqual(4);
+    await expect(card(page, 2).locator('[data-text-caption]')).toBeVisible();
+    // Typing keeps the height.
+    await editorOf(page, 2).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    expect(Math.abs((await measure(page)).heights[1] - view.heights[1])).toBeLessThanOrEqual(4);
+    // Focus leaving the block releases it: the block shrinks to its source.
+    await editorOf(page, 3).click();
+    await expect.poll(async () => (await measure(page)).heights[1]).toBeLessThan(view.heights[1] - 50);
+    await expect(card(page, 2).locator('[data-text-caption]')).toBeHidden();
+  });
+
+  test('entering edit mode keeps the block the reader is looking at where it is on screen', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: `Compact text anchor ${Date.now()}` });
+    noteIds.push(note.ID);
+    for (let i = 0; i < 60; i++) {
+      await apiClient.createBlock(note.ID, 'text', `${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`, {
+        text: i % 7 === 0 ? FIXTURES.G2 : i % 5 === 0 ? FIXTURES.E : `Paragraph ${i + 1}. ${'Some more words in it. '.repeat(8)}`,
+      });
+    }
+    await page.goto(`/note?id=${note.ID}`);
+    await fontsReady(page);
+    await page.evaluate(() => window.scrollTo(0, 5000));
+    await page.waitForTimeout(100);
+    await page.getByRole('button', { name: 'Edit Blocks' }).evaluate((el: HTMLElement) => el.click());
+    await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+    const anchor = page.locator('[data-block-anchor]');
+    await expect(anchor).toHaveCount(1);
+    const before = await anchor.evaluate((el) => el.getBoundingClientRect().top);
+    // Entry and every swap that follows (fonts, measuring) hold the anchor.
+    await page.waitForTimeout(1000);
+    const after = await anchor.evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+  });
+
+  test('arrows and the block menu reach a block that is far away and has no editor yet', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: `Compact text far ${Date.now()}` });
+    noteIds.push(note.ID);
+    for (let i = 0; i < 100; i++) {
+      await apiClient.createBlock(note.ID, 'text', `${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`, { text: `Block ${i + 1}: ${'words '.repeat(30)}` });
+    }
+    await page.goto(`/note?id=${note.ID}`);
+    await fontsReady(page);
+    await enterEdit(page);
+    await expect(card(page, 90).locator('.block-text-editor')).toHaveCount(0);
+    // ArrowDown from the block above reaches it with the caret at its start.
+    await card(page, 89).locator('[data-text-block-rendered]').focus();
+    await expect(editorOf(page, 89)).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('ArrowDown');
+    await expect(editorOf(page, 90)).toBeFocused();
+    expect(await page.evaluate(() => (document.querySelectorAll('.block-card')[89].querySelector('[data-markdown-editor]') as any)._cmView.state.selection.main.head)).toBe(0);
+    // The block menu's "Edit block" does the same for another far block.
+    await expect(card(page, 20).locator('.block-text-editor')).toHaveCount(0);
+    await handle(page, 20).evaluate((el: HTMLElement) => el.focus({ preventScroll: true }));
+    await page.keyboard.press('Enter');
+    await card(page, 20).getByRole('menuitem', { name: /Edit block/ }).click();
+    await expect(editorOf(page, 20)).toBeFocused();
+  });
+
+  test('a compact editor and a description editor keep their own metrics', async ({ page, apiClient }) => {
+    const noteId = await noteWith(apiClient, ['Some text']);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await expect(editorOf(page, 2)).toBeVisible();
+    const compact = await card(page, 2).locator('.cm-editor').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { min: cs.minHeight, max: cs.maxHeight, size: cs.fontSize };
+    });
+    expect(compact).toEqual({ min: '0px', max: 'none', size: '16px' });
+    await page.goto('/note/new');
+    const description = await page.locator('[data-markdown-editor] .cm-editor').first().evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { min: cs.minHeight, max: cs.maxHeight, size: cs.fontSize };
+    });
+    expect(description.size).toBe('14px');
+    expect(description.min).toBe('144px');
+    expect(description.max).not.toBe('none');
   });
 });
