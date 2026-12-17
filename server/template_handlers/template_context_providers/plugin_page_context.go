@@ -11,6 +11,7 @@ import (
 	"github.com/flosch/pongo2/v8"
 	"mahresources/auth"
 	"mahresources/plugin_system"
+	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
 )
 
@@ -207,8 +208,14 @@ func PluginPageContextProvider(pm PluginPages) func(request *http.Request) pongo
 				body = string(bodyBytes)
 				// Parse URL-encoded form data into params
 				ct := request.Header.Get("Content-Type")
-				if strings.HasPrefix(ct, "application/x-www-form-urlencoded") || (ct == "" && len(bodyBytes) > 0) {
-					if formValues, parseErr := url.ParseQuery(body); parseErr == nil {
+				if http_utils.IsURLEncodedForm(ct) || (ct == "" && len(bodyBytes) > 0) {
+					// Params come from the original bytes, so Go's field-count
+					// limit applies to the form as sent. The credential pairs are
+					// dropped from the parsed map (StripCredentialParams) and
+					// from the raw body (RedactCredentialBody) below, whichever
+					// way the request authenticated.
+					formValues, parseErr := url.ParseQuery(body)
+					if parseErr == nil {
 						for k, v := range formValues {
 							if len(v) == 1 {
 								paramsMap[k] = v[0]

@@ -950,6 +950,8 @@ func PluginAPIHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Requ
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": "request body too large"})
 				return
 			}
+			// Past the size checks, so the limit applies to the request as
+			// sent; RedactCredentialBody below drops the credential fields.
 			body = string(bodyBytes)
 		}
 

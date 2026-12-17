@@ -1,7 +1,9 @@
 package application_context
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -296,5 +298,270 @@ func TestRevokeUserSessionsAndCleanup(t *testing.T) {
 	}
 	if n < 1 {
 		t.Errorf("expected at least one expired session removed, got %d", n)
+	}
+}
+
+func newSweepTestContext(t *testing.T) (*MahresourcesContext, *models.User) {
+	t.Helper()
+	ctx := newAuthTestContext(t)
+	// The test database is a private in-memory one: a second pooled connection
+	// would see an empty database, and the sweep runs on its own goroutine.
+	sqlDB, err := ctx.db.DB()
+	if err != nil {
+		t.Fatalf("sql db: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	u, err := ctx.CreateUser(&UserInput{Username: "sweep", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return ctx, u
+}
+
+func waitSessionCount(t *testing.T, ctx *MahresourcesContext, userID uint, want int64, what string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int64
+		if err := ctx.db.Model(&models.Session{}).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+			t.Fatalf("count sessions: %v", err)
+		}
+		if n == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %d rows, want %d", what, n, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func stopSweep(t *testing.T, cancel context.CancelFunc, done <-chan struct{}) {
+	t.Helper()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sweep did not stop after cancellation")
+	}
+}
+
+// The sweep purges expired sessions as soon as it starts (#116). The interval
+// is far longer than the assertion deadline, so only the immediate pass can
+// satisfy it, and live sessions survive.
+func TestStartExpiredSessionSweepPurgesImmediately(t *testing.T) {
+	ctx, u := newSweepTestContext(t)
+	if _, _, err := ctx.CreateSession(u.ID, -time.Minute, "", ""); err != nil {
+		t.Fatalf("create expired session: %v", err)
+	}
+	live, _, err := ctx.CreateSession(u.ID, time.Hour, "", "")
+	if err != nil {
+		t.Fatalf("create live session: %v", err)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := ctx.StartExpiredSessionSweep(stop, time.Hour)
+	waitSessionCount(t, ctx, u.ID, 1, "expired session still present after the startup sweep")
+	stopSweep(t, cancel, done)
+	if _, _, err := ctx.ValidateSession(live); err != nil {
+		t.Fatalf("live session was purged: %v", err)
+	}
+}
+
+// A session that expires after the first pass is removed by a later tick. The
+// row is inserted only after the startup pass has emptied the table.
+func TestStartExpiredSessionSweepPurgesPeriodically(t *testing.T) {
+	ctx, u := newSweepTestContext(t)
+	if _, _, err := ctx.CreateSession(u.ID, -time.Minute, "", ""); err != nil {
+		t.Fatalf("create expired session: %v", err)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := ctx.StartExpiredSessionSweep(stop, 20*time.Millisecond)
+	waitSessionCount(t, ctx, u.ID, 0, "expired session still present after the startup sweep")
+	if _, _, err := ctx.CreateSession(u.ID, -time.Minute, "", ""); err != nil {
+		t.Fatalf("create second expired session: %v", err)
+	}
+	waitSessionCount(t, ctx, u.ID, 0, "expired session still present after a periodic sweep")
+	stopSweep(t, cancel, done)
+}
+
+// More expired rows than one batch are all purged, and the total is reported.
+func TestDeleteExpiredSessionsLoopsAcrossBatches(t *testing.T) {
+	ctx, u := newSweepTestContext(t)
+	total := expiredSessionBatch*2 + 7
+	rows := make([]models.Session, total)
+	for i := range rows {
+		rows[i] = models.Session{
+			UserId: u.ID, TokenHash: fmt.Sprintf("%064d", i), CsrfToken: "c",
+			ExpiresAt: time.Now().Add(-time.Minute), LastSeenAt: time.Now(),
+		}
+	}
+	if err := ctx.db.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	live, _, err := ctx.CreateSession(u.ID, time.Hour, "", "")
+	if err != nil {
+		t.Fatalf("create live session: %v", err)
+	}
+	n, err := ctx.DeleteExpiredSessions()
+	if err != nil {
+		t.Fatalf("delete expired: %v", err)
+	}
+	if n != int64(total) {
+		t.Fatalf("removed %d, want %d", n, total)
+	}
+	if _, _, err := ctx.ValidateSession(live); err != nil {
+		t.Fatalf("live session was purged: %v", err)
+	}
+}
+
+// Expired rows must not take the kept slots at the cap: after a TTL change a
+// newer row can be expired while an older one is still valid (#116).
+func TestAuthenticateAndCreateSessionExpiredRowsDoNotDisplaceLiveSessions(t *testing.T) {
+	ctx := newAuthTestContext(t)
+	prev := maxSessionsPerUser
+	maxSessionsPerUser = 3
+	t.Cleanup(func() { maxSessionsPerUser = prev })
+	u, err := ctx.CreateUser(&UserInput{Username: "ttl", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	now := time.Now()
+	seed := func(i int, expires, seen time.Time) {
+		if err := ctx.db.Create(&models.Session{
+			UserId: u.ID, TokenHash: fmt.Sprintf("%064d", i), CsrfToken: "c",
+			ExpiresAt: expires, LastSeenAt: seen,
+		}).Error; err != nil {
+			t.Fatalf("seed session: %v", err)
+		}
+	}
+	seed(0, now.Add(time.Hour), now.Add(-3*time.Hour))    // older, still live
+	seed(1, now.Add(-time.Minute), now.Add(-2*time.Hour)) // newer, expired
+	seed(2, now.Add(-time.Minute), now.Add(-1*time.Hour)) // newest, expired
+	_, raw, _, err := ctx.AuthenticateAndCreateSession("ttl", "password1", time.Hour, "", "")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if _, _, err := ctx.ValidateSession(raw); err != nil {
+		t.Fatalf("the cookie just issued must validate: %v", err)
+	}
+	var live, expired int64
+	ctx.db.Model(&models.Session{}).Where("user_id = ? AND token_hash = ?", u.ID, fmt.Sprintf("%064d", 0)).Count(&live)
+	ctx.db.Model(&models.Session{}).Where("user_id = ? AND julianday(expires_at) <= julianday(?)", u.ID, time.Now().UTC()).Count(&expired)
+	if live != 1 {
+		t.Fatal("the older but still-valid session was evicted in favour of expired rows")
+	}
+	if expired != 0 {
+		t.Fatalf("%d expired rows survived the eviction", expired)
+	}
+}
+
+// A user holds at most maxSessionsPerUser browser sessions; a login past the
+// cap evicts the least recently seen one instead of refusing (#116).
+func TestAuthenticateAndCreateSessionCapsSessionsPerUser(t *testing.T) {
+	ctx := newAuthTestContext(t)
+	prev := maxSessionsPerUser
+	maxSessionsPerUser = 3
+	t.Cleanup(func() { maxSessionsPerUser = prev })
+	u, err := ctx.CreateUser(&UserInput{Username: "capped", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	var raws []string
+	for i := 0; i < 4; i++ {
+		_, raw, _, err := ctx.AuthenticateAndCreateSession("capped", "password1", time.Hour, "", "")
+		if err != nil {
+			t.Fatalf("login %d: %v", i+1, err)
+		}
+		raws = append(raws, raw)
+	}
+	var n int64
+	if err := ctx.db.Model(&models.Session{}).Where("user_id = ?", u.ID).Count(&n).Error; err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("user holds %d sessions, want the cap of 3", n)
+	}
+	if _, _, err := ctx.ValidateSession(raws[0]); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("oldest session should have been evicted, err=%v", err)
+	}
+	if _, _, err := ctx.ValidateSession(raws[3]); err != nil {
+		t.Fatalf("newest session must be valid: %v", err)
+	}
+}
+
+// The login that trips the cap must keep its own session even when the user's
+// existing rows sort ahead of it (a backward clock correction leaves their
+// last_seen_at in the future) (#116).
+func TestAuthenticateAndCreateSessionKeepsItsOwnSessionWhenOthersSortAhead(t *testing.T) {
+	ctx := newAuthTestContext(t)
+	prev := maxSessionsPerUser
+	maxSessionsPerUser = 3
+	t.Cleanup(func() { maxSessionsPerUser = prev })
+	u, err := ctx.CreateUser(&UserInput{Username: "ahead", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	future := time.Now().Add(24 * time.Hour)
+	for i := 0; i < 3; i++ {
+		if err := ctx.db.Create(&models.Session{
+			UserId: u.ID, TokenHash: fmt.Sprintf("%064d", i), CsrfToken: "c",
+			ExpiresAt: future, LastSeenAt: future.Add(time.Duration(i) * time.Minute),
+		}).Error; err != nil {
+			t.Fatalf("seed session: %v", err)
+		}
+	}
+	_, raw, _, err := ctx.AuthenticateAndCreateSession("ahead", "password1", time.Hour, "", "")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if _, _, err := ctx.ValidateSession(raw); err != nil {
+		t.Fatalf("the cookie just issued must validate: %v", err)
+	}
+	var n int64
+	if err := ctx.db.Model(&models.Session{}).Where("user_id = ?", u.ID).Count(&n).Error; err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("user holds %d sessions, want the cap of 3", n)
+	}
+}
+
+// An account that predates the cap may hold more sessions than fit in one
+// statement's bind-parameter list; the login must still succeed and trim it
+// (#116).
+func TestAuthenticateAndCreateSessionTrimsLegacyBacklogAboveBindLimit(t *testing.T) {
+	ctx := newAuthTestContext(t)
+	u, err := ctx.CreateUser(&UserInput{Username: "legacy", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	const backlog = 40000
+	past := time.Now().Add(-time.Hour)
+	rows := make([]models.Session, backlog)
+	for i := range rows {
+		rows[i] = models.Session{
+			UserId: u.ID, TokenHash: fmt.Sprintf("%064d", i), CsrfToken: "c",
+			ExpiresAt: time.Now().Add(time.Hour), LastSeenAt: past.Add(time.Duration(i) * time.Second),
+		}
+	}
+	if err := ctx.db.CreateInBatches(rows, 1000).Error; err != nil {
+		t.Fatalf("seed backlog: %v", err)
+	}
+	_, raw, _, err := ctx.AuthenticateAndCreateSession("legacy", "password1", time.Hour, "", "")
+	if err != nil {
+		t.Fatalf("login with a legacy backlog: %v", err)
+	}
+	if _, _, err := ctx.ValidateSession(raw); err != nil {
+		t.Fatalf("the cookie just issued must validate: %v", err)
+	}
+	var n int64
+	if err := ctx.db.Model(&models.Session{}).Where("user_id = ?", u.ID).Count(&n).Error; err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if n != int64(maxSessionsPerUser) {
+		t.Fatalf("user holds %d sessions, want %d", n, maxSessionsPerUser)
 	}
 }

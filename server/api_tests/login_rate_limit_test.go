@@ -156,3 +156,54 @@ func TestLoginSessionIP_UsesRightmostXFF(t *testing.T) {
 		t.Fatalf("session IP %q, want 203.0.113.9", s.IP)
 	}
 }
+
+// With -trust-proxy-headers off (the default) a client-supplied X-Forwarded-For
+// must not pick the per-IP bucket at either login endpoint, nor the IP stored
+// on the session: all three call sites must pass the flag, not a constant.
+func TestLoginRateLimit_UntrustedXFFIgnored(t *testing.T) {
+	tc := setupRateLimitedAuthEnv(t, 3)
+	for i := 1; i <= 3; i++ {
+		if code := loginWithXFF(tc, fmt.Sprintf("victim%d", i), "wrong", fmt.Sprintf("10.0.0.%d", i)); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: want 401, got %d", i, code)
+		}
+	}
+	if code := loginWithXFF(tc, "victim4", "wrong", "10.0.0.4"); code != http.StatusTooManyRequests {
+		t.Fatalf("rotating untrusted XFF evaded the IP bucket: got %d, want 429", code)
+	}
+}
+
+func TestLoginFormRateLimit_UntrustedXFFIgnored(t *testing.T) {
+	tc := setupRateLimitedAuthEnv(t, 3)
+	formLogin := func(username, xff string) string {
+		rr := doReq(tc, http.MethodPost, "/login", map[string]string{
+			"Content-Type":    "application/x-www-form-urlencoded",
+			"X-Forwarded-For": xff,
+		}, nil, strings.NewReader("username="+username+"&password=wrong"))
+		if rr.Code != http.StatusFound {
+			t.Fatalf("form login %s: want 302, got %d", username, rr.Code)
+		}
+		return rr.Header().Get("Location")
+	}
+	for i := 1; i <= 3; i++ {
+		if loc := formLogin(fmt.Sprintf("victim%d", i), fmt.Sprintf("10.0.0.%d", i)); !strings.HasPrefix(loc, "/login?error=1") {
+			t.Fatalf("attempt %d: want error=1 redirect, got %q", i, loc)
+		}
+	}
+	if loc := formLogin("victim4", "10.0.0.4"); !strings.HasPrefix(loc, "/login?error=rate") {
+		t.Fatalf("rotating untrusted XFF evaded the form's IP bucket: got %q, want error=rate", loc)
+	}
+}
+
+func TestLoginSessionIP_IgnoresUntrustedXFF(t *testing.T) {
+	tc := setupRateLimitedAuthEnv(t, 5)
+	if code := loginWithXFF(tc, "admin", "adminpw1", "6.6.6.6"); code != http.StatusOK {
+		t.Fatalf("login: %d", code)
+	}
+	var s models.Session
+	if err := tc.DB.Order("id DESC").First(&s).Error; err != nil {
+		t.Fatal(err)
+	}
+	if s.IP != "192.0.2.1" {
+		t.Fatalf("session IP %q, want the socket address 192.0.2.1", s.IP)
+	}
+}

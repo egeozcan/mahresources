@@ -193,7 +193,9 @@ func userErrorStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, application_context.ErrInvalidCredentials):
 		return http.StatusUnauthorized
-	case errors.Is(err, application_context.ErrAccountChanged):
+	case errors.Is(err, application_context.ErrAccountChanged),
+		// An administrator disabled the account while its own request ran.
+		errors.Is(err, application_context.ErrUserDisabled):
 		return http.StatusForbidden
 	case errors.Is(err, application_context.ErrInvalidRole),
 		errors.Is(err, application_context.ErrScopeGroupRequired),

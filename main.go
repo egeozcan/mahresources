@@ -124,6 +124,89 @@ func parseUint64Env(envVar string, defaultVal uint64) uint64 {
 	return v
 }
 
+// parseBoolEnv reads a boolean environment variable with strconv.ParseBool
+// (1, t, T, TRUE, true, True and 0, f, F, FALSE, false, False). Unset or
+// empty is false. Any other value is an error naming the variable.
+func parseBoolEnv(name string) (bool, error) {
+	val := os.Getenv(name)
+	if val == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(val)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s=%q: use 1/true or 0/false", name, val)
+	}
+	return b, nil
+}
+
+// envBool is parseBoolEnv's value; an invalid value reads as false, and
+// invalidSecurityBoolEnv refuses to start on one.
+func envBool(name string) bool {
+	b, _ := parseBoolEnv(name)
+	return b
+}
+
+// securityBoolEnvs are the boolean switches whose misread value fails open:
+// AUTH_ENABLED=yes once read as false and served every request as an
+// administrator, with nothing in the log to say so.
+var securityBoolEnvs = []struct{ flag, env string }{
+	{"auth", "AUTH_ENABLED"},
+	{"session-cookie-secure", "SESSION_COOKIE_SECURE"},
+	{"trust-proxy-headers", "TRUST_PROXY_HEADERS"},
+}
+
+// invalidSecurityBoolEnv reports an unrecognised value in a security switch's
+// variable, skipping switches whose flag fs was given (the flag wins, so the
+// variable is not used).
+func invalidSecurityBoolEnv(fs *flag.FlagSet) error {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for _, s := range securityBoolEnvs {
+		if given[s.flag] {
+			continue
+		}
+		if _, err := parseBoolEnv(s.env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// securityBoolEnvWarnings names each security switch whose variable now turns
+// it on but did not before #131: until then only the literal "1" enabled these
+// switches, so AUTH_ENABLED=true ran with authentication off and silently
+// switches it on after an upgrade (an instance whose only administrator is the
+// auto-created root, whose random password is never printed, locks everyone
+// out), SESSION_COOKIE_SECURE=true breaks sign-in over plain
+// HTTP, and TRUST_PROXY_HEADERS=true without a proxy lets clients forge
+// X-Forwarded-For. Switches whose flag fs was given are skipped, as in
+// invalidSecurityBoolEnv.
+func securityBoolEnvWarnings(fs *flag.FlagSet) []string {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	var warnings []string
+	for _, s := range securityBoolEnvs {
+		if given[s.flag] {
+			continue
+		}
+		val := os.Getenv(s.env)
+		if b, err := parseBoolEnv(s.env); err != nil || !b || val == "1" {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"WARNING: %s=%s is now honoured as true; before this release only 1 enabled it", s.env, val))
+	}
+	return warnings
+}
+
+// authModeLine is the startup log line that says which auth mode runs.
+func authModeLine(enabled bool) string {
+	if enabled {
+		return "authentication: ENABLED"
+	}
+	return "authentication: DISABLED (every request runs as an administrator)"
+}
+
 // getEnvOrDefault returns the value of the environment variable or a default if not set
 func getEnvOrDefault(envVar string, defaultVal string) string {
 	val := os.Getenv(envVar)
@@ -296,17 +379,19 @@ func main() {
 
 	// Authentication options (opt-in). When disabled (default) every request runs
 	// as an implicit administrator, matching the historical no-auth deployment.
-	authEnabled := flag.Bool("auth", os.Getenv("AUTH_ENABLED") == "1", "Enable user accounts + RBAC (env: AUTH_ENABLED=1)")
+	authEnabled := flag.Bool("auth", envBool("AUTH_ENABLED"), "Enable user accounts + RBAC (env: AUTH_ENABLED=1)")
 	sessionTTL := flag.Duration("session-ttl", parseDurationEnv("SESSION_TTL", 30*24*time.Hour), "How long a browser login session stays valid (env: SESSION_TTL)")
-	sessionCookieSecure := flag.Bool("session-cookie-secure", os.Getenv("SESSION_COOKIE_SECURE") == "1", "Mark the session cookie Secure (HTTPS-only) (env: SESSION_COOKIE_SECURE=1)")
+	sessionCookieSecure := flag.Bool("session-cookie-secure", envBool("SESSION_COOKIE_SECURE"), "Mark the session cookie Secure (HTTPS-only) (env: SESSION_COOKIE_SECURE=1)")
 	createAdminUser := flag.String("create-admin-user", os.Getenv("CREATE_ADMIN_USER"), "Bootstrap: create or reset this admin username at startup (env: CREATE_ADMIN_USER)")
 	createAdminPassword := flag.String("create-admin-password", os.Getenv("CREATE_ADMIN_PASSWORD"), "Bootstrap: password for -create-admin-user (env: CREATE_ADMIN_PASSWORD)")
 	loginMaxAttempts := flag.Int("login-max-attempts", parseIntEnv("LOGIN_MAX_ATTEMPTS", 0), "Max failed login or current-password attempts per client IP and per account within -login-attempt-window before throttling with HTTP 429; 0 disables (env: LOGIN_MAX_ATTEMPTS)")
 	loginAttemptWindow := flag.Duration("login-attempt-window", parseDurationEnv("LOGIN_ATTEMPT_WINDOW", 15*time.Minute), "Sliding window for -login-max-attempts and the lockout duration once it is hit (env: LOGIN_ATTEMPT_WINDOW)")
 	printReadOnlyRoleSQL := flag.String("print-readonly-role-sql", "", "Print the PostgreSQL SQL that creates a read-only role with this name for DB_READONLY_DSN, restricted to the tables saved SQL queries may read, and exit")
-	trustProxyHeaders := flag.Bool("trust-proxy-headers", os.Getenv("TRUST_PROXY_HEADERS") == "1", "Trust the rightmost X-Forwarded-For entry (appended by the proxy in front of this server) for the client IP (login rate-limiting, audit-log IP, AI-generation limiter keys); enable only behind a trusted reverse proxy (env: TRUST_PROXY_HEADERS=1)")
+	trustProxyHeaders := flag.Bool("trust-proxy-headers", envBool("TRUST_PROXY_HEADERS"), "Trust the rightmost X-Forwarded-For entry (appended by the proxy in front of this server) for the client IP (login rate-limiting, audit-log IP, AI-generation limiter keys); enable only behind a trusted reverse proxy (env: TRUST_PROXY_HEADERS=1)")
 
 	flag.Parse()
+	// The offline SQL generator never starts the server, so server-only
+	// settings are validated after it.
 	if *printReadOnlyRoleSQL != "" {
 		script, err := models.PostgresReadOnlyRoleSQL(*printReadOnlyRoleSQL)
 		if err != nil {
@@ -315,6 +400,13 @@ func main() {
 		}
 		fmt.Print(script)
 		return
+	}
+	if err := invalidSecurityBoolEnv(flag.CommandLine); err != nil {
+		fail("%v", err)
+		return
+	}
+	for _, w := range securityBoolEnvWarnings(flag.CommandLine) {
+		log.Print(w)
 	}
 	if *noteAppsBrowserApproval && !*authEnabled {
 		fail("-note-apps-browser-approval needs -auth: with sign-in off there are no browser sessions to tell apart from a script")
@@ -795,6 +887,11 @@ func main() {
 		log.Printf("auto-created root administrator %q (id=%d) with a random password", rootUser.Username, rootUser.ID)
 	}
 
+	log.Println(authModeLine(context.Config.AuthEnabled))
+	if cfg.CreateAdminUser != "" && !context.Config.AuthEnabled {
+		log.Printf("admin user %q bootstrapped, but -auth is off; credentials are not enforced", cfg.CreateAdminUser)
+	}
+
 	// Lockout guard: under -auth, if every enabled admin has an auto-generated
 	// (operator-unknown) password, warn on every boot with remediation. This
 	// persists across boots until an operator sets a real password.
@@ -1099,6 +1196,7 @@ func main() {
 	// This allows long-lived handlers (e.g. SSE) to detect shutdown and return.
 	serverCtx, serverCancel := gocontext.WithCancel(gocontext.Background())
 	context.StartMetadataIndexer(serverCtx)
+	sessionSweepDone := context.StartExpiredSessionSweep(serverCtx, application_context.ExpiredSessionSweepInterval)
 	// A manifest row that comes due later (a failed file step's backoff) or whose drain
 	// died is retried here, not only at the next start.
 	manifestReplayDone := context.StartResourceManifestReplay(serverCtx, application_context.ResourceManifestReplayInterval)
@@ -1144,10 +1242,17 @@ func main() {
 	}
 
 	serverCancel()
-	select {
-	case <-manifestReplayDone:
-	case <-time.After(5 * time.Second):
+	stopWait := time.NewTimer(5 * time.Second)
+waitBackground:
+	for _, done := range []<-chan struct{}{manifestReplayDone, sessionSweepDone} {
+		select {
+		case <-done:
+		case <-stopWait.C:
+			// One shared deadline: once it fires, stop waiting for the rest.
+			break waitBackground
+		}
 	}
+	stopWait.Stop()
 
 	shutdownCtx, shutdownCancel := gocontext.WithTimeout(gocontext.Background(), 30*time.Second)
 	defer shutdownCancel()

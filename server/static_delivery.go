@@ -3,8 +3,10 @@ package server
 import (
 	"compress/gzip"
 	"io"
+	"io/fs"
 	"mahresources/storedfile"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -371,4 +373,62 @@ func (w *storedFileSafetyWriter) ReadFrom(src io.Reader) (int64, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return readFrom(w.ResponseWriter, src)
+}
+
+// publicAssetFileServer serves the static asset tree under root (both servers
+// mount it at /public/). Every file is world-readable, but a directory without
+// an index.html answers 404: http.FileServer would otherwise list it, or
+// redirect a slashless directory URL to the listing, and let anyone enumerate
+// the asset tree. A directory with an index.html opens as before, so
+// http.FileServer serves that file (and redirects an explicit .../index.html
+// URL to the directory).
+func publicAssetFileServer(root string) http.Handler {
+	return http.FileServer(noDirectoryFS{http.Dir(root)})
+}
+
+type noDirectoryFS struct{ fs http.FileSystem }
+
+func (n noDirectoryFS) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.IsDir() {
+		return f, nil
+	}
+	if !n.hasIndex(name) {
+		f.Close()
+		return nil, os.ErrNotExist
+	}
+	// http.FileServer opens index.html again to serve it; if that second open
+	// fails (the file was replaced in between) it falls back to a listing, so
+	// the directory handle refuses to enumerate.
+	return unlistableDir{f}, nil
+}
+
+// unlistableDir is a directory whose entries cannot be read, so
+// http.FileServer can serve its index.html but never list it.
+type unlistableDir struct{ http.File }
+
+func (unlistableDir) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrPermission }
+
+// ReadDir hides the embedded file's fs.ReadDirFile method, which
+// http.FileServer prefers to Readdir.
+func (unlistableDir) ReadDir(int) ([]fs.DirEntry, error) { return nil, os.ErrPermission }
+
+// hasIndex reports whether directory name holds a regular index.html file,
+// which http.FileServer serves in place of a listing.
+func (n noDirectoryFS) hasIndex(name string) bool {
+	f, err := n.fs.Open(path.Join(name, "index.html"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	return err == nil && !info.IsDir()
 }

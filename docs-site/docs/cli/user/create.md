@@ -6,7 +6,7 @@ sidebar_label: create
 
 # mr user create
 
-Create a new user account with a username, password, and role (admin, editor, user, or guest). Guests require a scope group; users may optionally have one; a scope group passed for an admin or editor is dropped rather than refused. Passwords must be at least 8 characters and at most 72 bytes.
+Create a new user account with a username, password, and role (admin, editor, user, or guest). Guests require a scope group; users may optionally have one; a scope group passed for an admin or editor is dropped rather than refused. Passwords must be at least 8 characters and at most 72 bytes. Without --password, a terminal prompts for the password twice without echo; --password-stdin reads it from the first line of standard input instead. A --password value is visible in shell history and the process list.
 
 ## Usage
 
@@ -16,16 +16,16 @@ mr user create
 
 ## Examples
 
-**Create an editor**
+**Create an editor (prompts for the password twice)**
 
 ```bash
-mr user create --username alice --password password1 --role editor
+mr user create --username alice --role editor
 ```
 
 **Create a guest confined to group 7**
 
 ```bash
-mr user create --username bob --password password1 --role guest --scope-group 7
+mr user create --username bob --role guest --scope-group 7 --password-stdin < bob-password.txt
 ```
 
 
@@ -34,7 +34,8 @@ mr user create --username bob --password password1 --role guest --scope-group 7
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--username` | string | `` | Username (required, unique) **(required)** |
-| `--password` | string | `` | Password (required) **(required)** |
+| `--password` | string | `` | Password (prompted for when omitted). Visible in shell history and the process list; prefer --password-stdin or the prompt |
+| `--password-stdin` | bool | `false` | Read the password from the first line of standard input. Required on platforms without a no-echo terminal prompt (Windows); there it must be piped, not typed |
 | `--role` | string | `` | Role: admin, editor, user, or guest (required) **(required)** |
 | `--display-name` | string | `` | Optional display name |
 | `--scope-group` | uint | `0` | Scope group id (required for guest, optional for user) |

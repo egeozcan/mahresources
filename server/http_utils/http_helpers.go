@@ -443,3 +443,14 @@ func GetQueryParameter(request *http.Request, paramName string, defVal string) s
 
 	return defVal
 }
+
+// IsURLEncodedForm reports whether a Content-Type header value names
+// application/x-www-form-urlencoded, exactly as net/http's ParseForm decides
+// it: ParseForm takes the media type as the text before the first ';',
+// trimmed and lowercased, and parses the body whatever the parameters after it
+// hold (a malformed or duplicated charset included). A type that merely starts
+// with the form type does not match.
+func IsURLEncodedForm(contentType string) bool {
+	base, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(base), "application/x-www-form-urlencoded")
+}

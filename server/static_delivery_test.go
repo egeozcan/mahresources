@@ -297,3 +297,28 @@ func TestStaticWrappersKeepTheReadFromFastPath(t *testing.T) {
 		}
 	}
 }
+
+type statFailFS struct{ closed *bool }
+
+func (s statFailFS) Open(string) (http.File, error) { return statFailFile(s), nil }
+
+type statFailFile struct{ closed *bool }
+
+func (f statFailFile) Close() error                     { *f.closed = true; return nil }
+func (statFailFile) Read([]byte) (int, error)           { return 0, io.EOF }
+func (statFailFile) Seek(int64, int) (int64, error)     { return 0, nil }
+func (statFailFile) Readdir(int) ([]os.FileInfo, error) { return nil, nil }
+func (statFailFile) Stat() (os.FileInfo, error)         { return nil, errStatFault }
+
+var errStatFault = io.ErrUnexpectedEOF
+
+func TestNoDirectoryFSStatFailureIsNotNotFound(t *testing.T) {
+	closed := false
+	f, err := noDirectoryFS{statFailFS{&closed}}.Open("/x.js")
+	if f != nil || err != errStatFault {
+		t.Fatalf("Open = %v, %v; want nil, the Stat error", f, err)
+	}
+	if !closed {
+		t.Fatal("file must be closed when Stat fails")
+	}
+}

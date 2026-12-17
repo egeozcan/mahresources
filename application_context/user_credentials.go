@@ -47,10 +47,25 @@ func (ctx *MahresourcesContext) SetUserPassword(id uint, newPassword string) err
 // browser session making the request. A nil keepSessionTokenHash (including a
 // bearer-authenticated request) revokes all browser sessions. API tokens remain
 // valid for self-service password changes.
+//
+// As in AuthenticateAndCreateSession, the current password is checked with
+// bcrypt before the transaction opens, and the locked re-read only compares the
+// stored hash with the one that was verified. Holding the user-management lock
+// (on SQLite, the writer lock) across the compare let any account, a guest
+// included, stall every writer by looping wrong guesses. A reset that commits
+// between the check and the lock changes the hash, and one that disables the account sets Disabled; either
+// refuses the change.
 func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, newPassword string, keepSessionTokenHash *string) error {
 	hash, err := validatedPasswordHash(newPassword)
 	if err != nil {
 		return err
+	}
+	verified, err := ctx.GetUser(userID)
+	if err != nil {
+		return err
+	}
+	if !auth.CheckPassword(verified.PasswordHash, currentPassword) {
+		return ErrInvalidCredentials
 	}
 	var name string
 	err = ctx.db.Transaction(func(tx *gorm.DB) error {
@@ -62,7 +77,14 @@ func (ctx *MahresourcesContext) ChangeOwnPassword(userID uint, currentPassword, 
 			return err
 		}
 		name = current.Username
-		if !auth.CheckPassword(current.PasswordHash, currentPassword) {
+		// An administrator may have disabled the account (revoking its sessions
+		// and tokens, hash untouched) while bcrypt ran unlocked. Login rejects a
+		// disabled account the same way.
+		if current.Disabled {
+			return ErrUserDisabled
+		}
+		// Both operands are server-side values; no constant-time compare needed.
+		if current.PasswordHash != verified.PasswordHash {
 			return ErrInvalidCredentials
 		}
 		if err := replaceUserPassword(tx, userID, hash, false); err != nil {

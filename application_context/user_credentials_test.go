@@ -2,9 +2,13 @@ package application_context
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
+	"mahresources/auth"
 	"mahresources/models"
 )
 
@@ -123,5 +127,114 @@ func TestChangeOwnPasswordPreservesCurrentSessionOnly(t *testing.T) {
 	}
 	if _, _, err := ctx.ValidateApiToken(tokenRaw); err != nil {
 		t.Fatalf("API token should remain valid: %v", err)
+	}
+}
+
+// pauseAtFirstUserRead parks the first users query on ctx until released.
+func pauseAtFirstUserRead(t *testing.T, ctx *MahresourcesContext, name string) (reached chan struct{}, release func()) {
+	t.Helper()
+	reached = make(chan struct{})
+	releaseChannel := make(chan struct{})
+	release = releaseBarrier(t, releaseChannel)
+	var once sync.Once
+	if err := ctx.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" {
+			once.Do(func() {
+				close(reached)
+				<-releaseChannel
+			})
+		}
+	}); err != nil {
+		t.Fatalf("register user-read barrier: %v", err)
+	}
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(name) })
+	return reached, release
+}
+
+// ChangeOwnPassword verifies the current password before it takes the
+// user-management lock (#96), as login does: a guest looping wrong guesses
+// must not hold the process-wide lock across bcrypt.
+func TestChangeOwnPasswordVerifiesOutsideTheMutationLock(t *testing.T) {
+	contexts := newConcurrentApiTokenTestContexts(t, 2)
+	user, err := contexts[0].CreateUser(&UserInput{Username: "self-verify", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	read, release := pauseAtFirstUserRead(t, contexts[0], "test:pause_change_own_password_read")
+	changeDone := make(chan error, 1)
+	go func() { changeDone <- contexts[0].ChangeOwnPassword(user.ID, "password1", "password3", nil) }()
+	waitBarrier(t, read, "ChangeOwnPassword never read the stored credential")
+
+	resetDone := make(chan error, 1)
+	go func() { resetDone <- contexts[1].SetUserPassword(user.ID, "password2") }()
+	assertCompletes(t, resetDone, "password reset was blocked while ChangeOwnPassword verified the current password")
+	release()
+
+	if err := <-changeDone; !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("change against a superseded password err=%v, want ErrInvalidCredentials", err)
+	}
+	if _, err := contexts[0].AuthenticateUser("self-verify", "password2"); err != nil {
+		t.Fatalf("the reset must stay authoritative: %v", err)
+	}
+}
+
+// The locked re-check compares the hash that was verified, never re-runs
+// bcrypt: a reset to the same plaintext changes the salted hash, so the change
+// is refused. Re-verifying the password under the lock would accept it.
+func TestChangeOwnPasswordComparesTheHashItVerifiedNotThePassword(t *testing.T) {
+	contexts := newConcurrentApiTokenTestContexts(t, 2)
+	user, err := contexts[0].CreateUser(&UserInput{Username: "self-rehash", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	read, release := pauseAtFirstUserRead(t, contexts[0], "test:pause_change_own_password_rehash")
+	changeDone := make(chan error, 1)
+	go func() { changeDone <- contexts[0].ChangeOwnPassword(user.ID, "password1", "password3", nil) }()
+	waitBarrier(t, read, "ChangeOwnPassword never read the stored credential")
+
+	resetDone := make(chan error, 1)
+	go func() { resetDone <- contexts[1].SetUserPassword(user.ID, "password1") }()
+	assertCompletes(t, resetDone, "password reset to the same plaintext")
+	release()
+
+	if err := <-changeDone; !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("change whose verified hash was replaced err=%v, want ErrInvalidCredentials", err)
+	}
+}
+
+// A disable that commits after the credential read but before the locked
+// re-read leaves the hash untouched, so the hash compare alone would let the
+// stale request replace a disabled account's password (R4-6).
+func TestChangeOwnPasswordRefusesAccountDisabledDuringVerification(t *testing.T) {
+	contexts := newConcurrentApiTokenTestContexts(t, 2)
+	user, err := contexts[0].CreateUser(&UserInput{Username: "self-disabled", Password: "password1", Role: models.RoleUser})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	read, release := pauseAtFirstUserRead(t, contexts[0], "test:pause_change_own_password_disable")
+	changeDone := make(chan error, 1)
+	go func() { changeDone <- contexts[0].ChangeOwnPassword(user.ID, "password1", "password3", nil) }()
+	waitBarrier(t, read, "ChangeOwnPassword never read the stored credential")
+
+	disableDone := make(chan error, 1)
+	go func() {
+		_, err := contexts[1].UpdateUser(user.ID, &UserUpdate{Disabled: UserField[bool]{Set: true, Value: true}})
+		disableDone <- err
+	}()
+	assertCompletes(t, disableDone, "disabling the account was blocked while ChangeOwnPassword verified")
+	release()
+
+	if err := <-changeDone; !errors.Is(err, ErrUserDisabled) {
+		t.Fatalf("change on an account disabled mid-verification err=%v, want ErrUserDisabled", err)
+	}
+	stored, err := contexts[0].GetUser(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !auth.CheckPassword(stored.PasswordHash, "password1") {
+		t.Fatal("the stale request replaced a disabled account's password")
 	}
 }

@@ -20,7 +20,17 @@ With auth off, Mahresources has no login and no permission checks: anyone who ca
 
 ## Enabling authentication
 
-Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`:
+Turn auth on with the `-auth` flag or `AUTH_ENABLED=1`. `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS` accept `1`, `t`, `T`, `TRUE`, `true` or `True` to turn on and `0`, `f`, `F`, `FALSE`, `false` or `False` to turn off (the spellings `strconv.ParseBool` accepts; other mixed case such as `tRuE` is rejected). Unset or empty means off. Any other value (`yes`, `on`, a trailing space) stops startup with an error naming the variable instead of quietly leaving the switch off, unless the matching flag (`-auth`, `-session-cookie-secure`, `-trust-proxy-headers`) is given on the command line: the flag overrides the variable, so an invalid value there does not stop startup. Startup logs `authentication: ENABLED` or `authentication: DISABLED`, and notes when `-create-admin-user` is given while auth is off.
+
+:::warning Upgrading: `true` now turns these switches on
+Before this release only the value `1` turned on `AUTH_ENABLED`, `SESSION_COOKIE_SECURE` and `TRUST_PROXY_HEADERS`; `true` or `TRUE` left the switch off. Those values now turn it on, and startup logs a warning such as `WARNING: AUTH_ENABLED=true is now honoured as true; before this release only 1 enabled it` for each variable that is on but not set to exactly `1`. Check each one before you upgrade:
+
+- **`AUTH_ENABLED=true`** turns sign-in on. If no administrator has a password you set, nobody can sign in: the [root administrator](#the-root-administrator) created while auth was off has a random password that is never printed. Start once with `-create-admin-user` and `-create-admin-password` to set one.
+- **`SESSION_COOKIE_SECURE=true`** makes the browser send the session cookie only over HTTPS, so sign-in fails if Mahresources is served over plain HTTP.
+- **`TRUST_PROXY_HEADERS=true`** takes the client address from `X-Forwarded-For`. Without a reverse proxy that sets that header, any client can forge it and choose the address used for login throttling and the audit log.
+
+To keep the old behavior, unset the variable or set it to `0`.
+:::
 
 ```bash
 ./mahresources \
@@ -50,7 +60,7 @@ This step is idempotent: on each startup it creates the account if it is missing
 The bootstrap runs whether or not `-auth` is set, so you can seed an administrator on a running no-auth instance before turning authentication on.
 
 :::tip Rotate the bootstrap credentials out of your launch command
-Once the admin account exists and you have logged in, remove `-create-admin-password` from your start command (and your shell history / process list) and manage further accounts through the UI or the [`mr user`](../cli/user/index.md) CLI commands.
+Once the admin account exists and you have logged in, remove `-create-admin-password` from your start command (and your shell history / process list) and manage further accounts through the UI or the [`mr user`](../cli/user/index.md) CLI commands. Give `mr user` and `mr auth login` passwords through the no-echo prompt or `--password-stdin`, not `--password`, which has the same exposure. The no-echo prompt exists on Linux, macOS and the BSDs; on other systems such as Windows, `mr` refuses to prompt and the password must be piped with `--password-stdin`. The prompt keeps tabs and other password bytes exactly as typed, and rejects a line containing control characters or escape sequences (arrow keys, for example) instead of altering it.
 :::
 
 ### The root administrator
@@ -122,6 +132,8 @@ Browser login sessions are governed by two settings:
 - **`SESSION_TTL`** (`-session-ttl`) controls how long a session stays valid. The default is `720h` -- 30 days.
 - **`SESSION_COOKIE_SECURE`** (`-session-cookie-secure`) marks the session cookie `Secure`, so the browser only sends it over HTTPS. Enable this whenever Mahresources is served behind TLS.
 
+Expired sessions are deleted at startup and then once an hour. One account holds at most 50 sessions. The cap is applied when the account signs in: a login past it signs out the account's least recently used sessions rather than refusing the login. An account that already holds more than 50 live sessions keeps them until its next login. "Least recently used" goes by the last-seen time the server records, which it updates at most once a minute per session.
+
 ## CSRF protection
 
 The session cookie is set `SameSite=Lax`, which by itself blocks cross-site state-changing requests (POST / PUT / DELETE). On top of that baseline, each session carries a random synchronizer token (defense-in-depth):
@@ -145,6 +157,7 @@ To check the account first, the server reads the whole body before handling the 
 - A body is held in memory up to 8 MiB, and all bodies held at once use at most 64 MiB of memory. Beyond that a body is written to a temporary file in the operating system's temporary directory (`TMPDIR` on Linux and macOS), which is removed when the request ends.
 - All such temporary files together use at most 1 GiB. A request that would pass that is answered `503` with `Retry-After`.
 - A body larger than its route's limit is answered `413`. A route without its own limit accepts up to 64 MiB; plugin API endpoints accept 1 MiB.
+- A form body (`application/x-www-form-urlencoded`) sent with a session cookie and without the `X-CSRF-Token` header is read in memory to find its `csrf_token` field, and that one copy is the one held for the check. It counts against the same 64 MiB of memory and is never written to a temporary file: a form larger than 10 MiB is answered `413`, and one that does not fit in the memory left is answered `503` with `Retry-After`.
 
 ## Login rate-limiting
 
@@ -153,7 +166,7 @@ To slow down password guessing, you can throttle failed logins:
 - **`LOGIN_MAX_ATTEMPTS`** (`-login-max-attempts`) is the number of failed attempts allowed within the window before further attempts are refused: API callers get HTTP 429, and the browser form is redirected to `/login?error=rate`. The default is `0`, which **disables** rate-limiting. Only a real credential rejection counts against the limit; contention answers HTTP 503 with `Retry-After` and any other failure answers HTTP 500, and neither is charged.
 - **`LOGIN_ATTEMPT_WINDOW`** (`-login-attempt-window`) is the sliding window for counting attempts, and also the lockout duration once the limit is hit. The default is `15m`.
 
-Throttling is keyed on **both** the client IP **and** the target username, so neither a single IP nor a single account can be brute-forced past the limit. Counters are in-memory and per-process: they reset when the server restarts.
+Throttling is keyed on **both** the client IP **and** the target username, so a single IP or a single account is throttled once it reaches the limit. An IPv6 client is counted by its /64 network rather than its full address, because one subscriber or server usually holds a whole /64. Counters are in-memory and per-process: they reset when the server restarts. They are bounded at 25,000 client keys and 25,000 username keys. When the client keys are full, the least recently used one is dropped. A username with failures inside the window is never dropped; when those are full and none has expired, a new username is counted by client only. A full table therefore does not lock out a client it has no record of, at a cost: an attacker who controls enough addresses to cycle the client keys also drops the counts held against them, and a username first seen while the username keys are full is not counted until room frees. The only refusal at capacity is when every client key has a login in progress; that client is refused as rate-limited (HTTP 429, or `/login?error=rate` for the form) until one finishes.
 
 :::warning Only trust proxy headers behind a trusted proxy
 By default Mahresources derives the client IP from the connection itself. If it sits behind a reverse proxy, the connection IP is the proxy, so per-IP throttling needs the real client IP from `X-Forwarded-For`. Set **`-trust-proxy-headers`** (`TRUST_PROXY_HEADERS=1`) to use that header; the **rightmost** entry is used (the address the proxy directly in front of Mahresources appended), so exactly one trusted proxy must sit in front and overwrite or append to the header (a bare IP, or `ip:port` / `[ipv6]:port`). The flag governs every client-IP use: login throttling, the IP recorded in the audit log (`/logs`), and the AI-generation rate-limit key when auth is off. Without it, a proxied deployment records the proxy address in `/logs`.

@@ -64,7 +64,7 @@ func BuildPrimaryRouter(appContext *application_context.MahresourcesContext, fs 
 	// These assets are auth-exempt static files, so the wildcard exposes
 	// nothing that was not already world-readable.
 	router.PathPrefix("/public/").Handler(compressStatic(corsStaticAssets(cacheHashedBuildAssets(
-		http.StripPrefix("/public/", mimeTypeHandler(http.FileServer(http.Dir("./public"))))))))
+		http.StripPrefix("/public/", mimeTypeHandler(publicAssetFileServer("./public")))))))
 
 	for key, systemName := range altFs {
 		system := createCachedStorage(systemName)

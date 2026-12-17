@@ -225,3 +225,30 @@ func TestSafeRequestHeadersStripTheCSRFTokenFromReferer(t *testing.T) {
 		t.Fatalf("referer changed beyond the token: %q", got)
 	}
 }
+
+// The urlencoded half of RedactCredentialBody (#98, #118).
+func TestStripCredentialPairs(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"&&&", "&&&"},
+		{"csrf_token", ""},
+		{"csrf_token=", ""},
+		{"csrf_token=abc", ""},
+		{"a=1&csrf_token=abc", "a=1"},
+		{"csrf_token=abc&a=1", "a=1"},
+		{"a=1&csrf_token=abc&b=x%20y", "a=1&b=x%20y"},
+		{"a=1&csrf%5Ftoken=abc&b=2", "a=1&b=2"},
+		{"a=1&CSRF_TOKEN=abc&b=2&Csrf_Token=z", "a=1&b=2"},
+		{"csrf_token=a&csrf_token=b", ""},
+		{"a=1&&csrf_token=x&&b=2", "a=1&&&b=2"},
+		{"&csrf_token=x", ""},
+		{"a=1&", "a=1&"},
+		{"csrf_tokens=1&xcsrf_token=2&a=%zz", "csrf_tokens=1&xcsrf_token=2&a=%zz"},
+		{"%zz=1&csrf_token=x", "%zz=1"},
+	}
+	for _, c := range cases {
+		if got := stripCredentialPairs(c.in); got != c.want {
+			t.Errorf("stripCredentialPairs(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

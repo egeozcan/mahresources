@@ -199,22 +199,22 @@ const (
 // is the one predicate both server/csrf.go (where it reads the token from) and
 // RedactCredentialBody (what it strips before a plugin sees the body) use, so
 // the two cannot disagree. It follows Go's own form parsing: the media type is
-// compared case-insensitively, an urlencoded type with malformed parameters
-// still counts (net/http parses that body), and a multipart type counts only
-// with parameters that parse and name a boundary (the multipart reader needs
-// one). The boundary is returned for CSRFBodyMultipart.
+// compared case-insensitively; an urlencoded type is the text before the first
+// ';', as ParseForm takes it, so one with malformed or duplicated parameters
+// still counts (net/http parses that body, and mime.ParseMediaType refuses a
+// duplicated one); and a multipart type counts only with parameters that parse
+// and name a boundary (the multipart reader needs one). The boundary is
+// returned for CSRFBodyMultipart.
 func CSRFTokenBodyKind(contentType string) (CSRFBodyKind, string) {
+	if base, _, _ := strings.Cut(contentType, ";"); strings.EqualFold(strings.TrimSpace(base), "application/x-www-form-urlencoded") {
+		return CSRFBodyURLEncoded, ""
+	}
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
 		return CSRFBodyNone, ""
 	}
-	switch mediaType {
-	case "application/x-www-form-urlencoded":
-		return CSRFBodyURLEncoded, ""
-	case "multipart/form-data":
-		if err == nil && params["boundary"] != "" {
-			return CSRFBodyMultipart, params["boundary"]
-		}
+	if mediaType == "multipart/form-data" && err == nil && params["boundary"] != "" {
+		return CSRFBodyMultipart, params["boundary"]
 	}
 	return CSRFBodyNone, ""
 }

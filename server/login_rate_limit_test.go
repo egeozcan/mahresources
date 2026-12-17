@@ -110,30 +110,29 @@ func TestLoginRateLimiter_BoundsKeys(t *testing.T) {
 
 	for i := 0; i < 100; i++ {
 		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:%d", i)})
-		if ok {
-			attempt.complete(false)
+		if !ok {
+			t.Fatalf("untracked key %d refused at capacity; the least recently used key should make room", i)
 		}
+		attempt.complete(false)
 	}
 
 	l.mu.Lock()
 	got := len(l.fails)
 	l.mu.Unlock()
-	if got > l.maxKeys {
-		t.Fatalf("tracked %d keys with configured bound %d", got, l.maxKeys)
-	}
 	if got != l.maxKeys {
 		t.Fatalf("tracked %d keys, want the configured bound %d", got, l.maxKeys)
 	}
-	if _, ok := l.reserve([]string{"ip:fresh"}); ok {
-		t.Fatal("an untracked key must fail closed while the map contains live failures")
+	// The newest keys are the ones kept: the last one is still charged.
+	for i := 1; i < 100; i++ {
+		attempt, ok := l.reserve([]string{"ip:99"})
+		if !ok {
+			t.Fatalf("ip:99 refused after %d attempts with limit 100", i)
+		}
+		attempt.complete(false)
 	}
-
-	now = base.Add(2 * time.Hour)
-	attempt, ok := l.reserve([]string{"ip:fresh"})
-	if !ok {
-		t.Fatal("a fresh key should be admitted after stale failures are swept")
+	if _, ok := l.reserve([]string{"ip:99"}); ok {
+		t.Fatal("a tracked key must still be throttled at its limit")
 	}
-	attempt.complete(false)
 }
 
 func TestLoginRateLimiter_BoundsKeysRetainsPendingReservations(t *testing.T) {
@@ -288,13 +287,15 @@ func TestLoginRateLimiter_VeryLongUsernameUsesFixedSizeKeys(t *testing.T) {
 	}
 }
 
-func TestLoginRateLimiter_CapacityRejectionsDoNotSweepEveryTime(t *testing.T) {
+// Making room at capacity must not scan the whole key table: each admission
+// evicts from the front of a recency list.
+func TestLoginRateLimiter_CapacityEvictionDoesNotScanTheTable(t *testing.T) {
 	l := newLoginRateLimiter(100, time.Hour)
-	l.maxKeys = 4
+	l.maxKeys = 64
 	base := time.Unix(1_700_000_000, 0)
 	l.now = func() time.Time { return base }
-	var sweepVisits int
-	l.onSweepVisit = func() { sweepVisits++ }
+	var visits int
+	l.onEvictVisit = func() { visits++ }
 
 	for i := 0; i < l.maxKeys; i++ {
 		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:full-%d", i)})
@@ -304,12 +305,245 @@ func TestLoginRateLimiter_CapacityRejectionsDoNotSweepEveryTime(t *testing.T) {
 		attempt.complete(false)
 	}
 	for i := 0; i < 20; i++ {
-		if _, ok := l.reserve([]string{fmt.Sprintf("ip:rejected-%d", i)}); ok {
-			t.Fatalf("new key %d should fail closed at capacity", i)
+		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:new-%d", i)})
+		if !ok {
+			t.Fatalf("new key %d refused at capacity", i)
+		}
+		attempt.complete(false)
+	}
+	if visits > 20 {
+		t.Fatalf("20 admissions at capacity visited %d entries, want at most one each", visits)
+	}
+}
+
+// Keys with an authentication in flight are pinned outside the recency list, so
+// a pending prefix at the front of the old order cannot make each admission
+// walk past it.
+func TestLoginRateLimiter_PendingPrefixDoesNotSlowEviction(t *testing.T) {
+	l := newLoginRateLimiter(100, time.Hour)
+	l.maxKeys = 64
+	base := time.Unix(1_700_000_000, 0)
+	l.now = func() time.Time { return base }
+	var visits int
+	l.onEvictVisit = func() { visits++ }
+
+	var pending []*loginReservation
+	for i := 0; i < l.maxKeys; i++ {
+		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:full-%d", i)})
+		if !ok {
+			t.Fatalf("key %d should fill available capacity", i)
+		}
+		if i < l.maxKeys/2 {
+			pending = append(pending, attempt) // oldest half stays in flight
+		} else {
+			attempt.complete(false)
 		}
 	}
-	if sweepVisits != l.maxKeys {
-		t.Fatalf("capacity rejections visited %d keys, want one bounded sweep of %d keys", sweepVisits, l.maxKeys)
+	for i := 0; i < 20; i++ {
+		before := visits
+		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:new-%d", i)})
+		if !ok {
+			t.Fatalf("new key %d refused at capacity with evictable keys available", i)
+		}
+		attempt.complete(false)
+		if got := visits - before; got > 1 {
+			t.Fatalf("admission %d visited %d entries, want at most 1", i, got)
+		}
+	}
+	for _, p := range pending {
+		p.complete(false)
+	}
+}
+
+// When every IP key is in flight there is nothing to evict: the new client is
+// refused, and the refusal costs O(1), not a walk of the whole table.
+func TestLoginRateLimiter_AllPendingRefusesNewIPKeyInConstantTime(t *testing.T) {
+	l := newLoginRateLimiter(100, time.Hour)
+	l.maxKeys = 64
+	base := time.Unix(1_700_000_000, 0)
+	l.now = func() time.Time { return base }
+	var visits int
+	l.onEvictVisit = func() { visits++ }
+
+	var pending []*loginReservation
+	for i := 0; i < l.maxKeys; i++ {
+		attempt, ok := l.reserve([]string{fmt.Sprintf("ip:full-%d", i)})
+		if !ok {
+			t.Fatalf("key %d should fill available capacity", i)
+		}
+		pending = append(pending, attempt)
+	}
+	if _, ok := l.reserve([]string{"ip:newcomer"}); ok {
+		t.Fatal("a new IP key was admitted although every tracked key is in flight")
+	}
+	if visits > 1 {
+		t.Fatalf("refusal visited %d entries, want at most 1", visits)
+	}
+	pending[0].complete(false)
+	if attempt, ok := l.reserve([]string{"ip:newcomer"}); !ok {
+		t.Fatal("a resolved key should be evictable again")
+	} else {
+		attempt.complete(false)
+	}
+	for _, p := range pending[1:] {
+		p.complete(false)
+	}
+}
+
+// Recency is not expiry order: an abandoned reservation moves a username to the
+// back without restoring its earlier failures' position, so an expired key can
+// sit behind a live front entry. The full-table admission still reclaims it,
+// but sweeps at most once per interval.
+func TestLoginRateLimiter_ExpiredUsernameBehindLiveFrontIsReclaimed(t *testing.T) {
+	l := newLoginRateLimiter(5, 10*time.Second)
+	l.maxKeys = 2
+	base := time.Unix(1_700_000_000, 0)
+	now := base
+	l.now = func() time.Time { return now }
+	var sweepVisits int
+	l.onSweepVisit = func() { sweepVisits++ }
+
+	fail := func(ip, user string) {
+		t.Helper()
+		attempt, ok := l.reserve([]string{"ip:" + ip, "user:" + user})
+		if !ok {
+			t.Fatalf("attempt for %s refused", user)
+		}
+		attempt.complete(false)
+	}
+	fail("1", "old") // fails at t=0, expires at t=10
+	now = base.Add(5 * time.Second)
+	fail("2", "live") // fails at t=5, expires at t=15
+	// Reserving then abandoning "old" moves it behind "live" without
+	// refreshing its t=0 failure.
+	attempt, ok := l.reserve([]string{"ip:3", "user:old"})
+	if !ok {
+		t.Fatal("reserve for old refused")
+	}
+	attempt.abandon()
+
+	tracked := func(user string) bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		_, ok := l.fails[fixedLoginKeys([]string{"user:" + user})[0]]
+		return ok
+	}
+
+	now = base.Add(11 * time.Second) // "old" expired, "live" (front) still live
+	fail("4", "fresh1")
+	if !tracked("fresh1") {
+		t.Fatal("an expired username behind a live front key was not reclaimed for a new username")
+	}
+	if tracked("old") {
+		t.Fatal("the expired username should have been dropped")
+	}
+	if !tracked("live") {
+		t.Fatal("a live username must never be evicted")
+	}
+	if sweepVisits == 0 {
+		t.Fatal("expected the reclaim to sweep the username list")
+	}
+
+	// Table is full of live keys again; a second admission in the same second
+	// must not sweep again and admits the new username untracked.
+	swept := sweepVisits
+	fail("5", "fresh2")
+	if sweepVisits != swept {
+		t.Fatalf("second full-table admission within the interval swept %d more entries", sweepVisits-swept)
+	}
+	if tracked("fresh2") {
+		t.Fatal("no slot was reclaimable, so the new username should be admitted untracked")
+	}
+
+	now = now.Add(2 * loginRateLimiterSweepInterval)
+	fail("6", "fresh3")
+	if sweepVisits == swept {
+		t.Fatal("a later admission after the interval should sweep again")
+	}
+}
+
+// A full key table must not lock fresh clients out of login (#173), and the
+// per-account key of an account under attack survives the churn of IP keys.
+func TestLoginRateLimiter_FullTableAdmitsFreshClientsAndKeepsAccountLimits(t *testing.T) {
+	l := newLoginRateLimiter(3, time.Hour)
+	l.maxKeys = 12
+	base := time.Unix(1_700_000_000, 0)
+	l.now = func() time.Time { return base }
+
+	for i := 1; i <= 3; i++ {
+		attempt, ok := l.reserve(loginKeys(fmt.Sprintf("198.51.100.%d", i), "victim"))
+		if !ok {
+			t.Fatalf("victim attempt %d refused", i)
+		}
+		attempt.complete(false)
+	}
+	// Fill the table with failures from distinct /64s and made-up usernames.
+	for i := 0; i < 200; i++ {
+		ip := fmt.Sprintf("2001:db8:%x::1", i)
+		attempt, ok := l.reserve(loginKeys(ip, fmt.Sprintf("fake-%d", i)))
+		if !ok {
+			t.Fatalf("attacker attempt %d refused; the table should evict rather than fail closed", i)
+		}
+		attempt.complete(false)
+	}
+
+	attempt, ok := l.reserve(loginKeys("203.0.113.50", "admin"))
+	if !ok {
+		t.Fatal("a fresh client with the correct password was locked out by a full key table")
+	}
+	attempt.complete(true)
+	if _, ok := l.reserve(loginKeys("203.0.113.51", "victim")); ok {
+		t.Fatal("an account at its limit must stay throttled while the table is full")
+	}
+}
+
+// One IPv6 allocation (a /64) is one client for the per-IP bucket (#168).
+func TestLoginRateLimiter_IPv6KeyedBySlash64(t *testing.T) {
+	l := newLoginRateLimiter(3, time.Hour)
+	for i := 1; i <= 3; i++ {
+		attempt, ok := l.reserve(loginKeys(fmt.Sprintf("2001:db8:1:2::%d", i), fmt.Sprintf("user%d", i)))
+		if !ok {
+			t.Fatalf("attempt %d should be allowed", i)
+		}
+		attempt.complete(false)
+	}
+	if _, ok := l.reserve(loginKeys("2001:db8:1:2:ffff::4", "user4")); ok {
+		t.Fatal("a fourth address in the same /64 must share the exhausted IP bucket")
+	}
+	attempt, ok := l.reserve(loginKeys("2001:db8:1:3::1", "user5"))
+	if !ok {
+		t.Fatal("an address in a different /64 must have its own bucket")
+	}
+	attempt.complete(false)
+
+	// An IPv4 address and its IPv4-mapped form are one client.
+	for i := 0; i < 3; i++ {
+		attempt, ok := l.reserve(loginKeys("192.0.2.9", fmt.Sprintf("v4user%d", i)))
+		if !ok {
+			t.Fatalf("v4 attempt %d should be allowed", i)
+		}
+		attempt.complete(false)
+	}
+	if _, ok := l.reserve(loginKeys("::ffff:192.0.2.9", "v4user4")); ok {
+		t.Fatal("the IPv4-mapped form must share the IPv4 bucket")
+	}
+
+	// The same holds for a trusted proxy's rightmost IPv6 hop.
+	req := func(xff string) *http.Request {
+		r := httptest.NewRequest("POST", "/login", nil)
+		r.RemoteAddr = "127.0.0.1:1111"
+		r.Header.Set("X-Forwarded-For", xff)
+		return r
+	}
+	for i := 1; i <= 3; i++ {
+		attempt, ok := l.reserve(loginKeys(clientIP(req(fmt.Sprintf("2001:db8:7::%x", i)), true), fmt.Sprintf("p%d", i)))
+		if !ok {
+			t.Fatalf("proxied attempt %d should be allowed", i)
+		}
+		attempt.complete(false)
+	}
+	if _, ok := l.reserve(loginKeys(clientIP(req("2001:db8:7::e"), true), "p4")); ok {
+		t.Fatal("proxied addresses in one /64 must share the IP bucket")
 	}
 }
 

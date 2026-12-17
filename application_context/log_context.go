@@ -322,6 +322,28 @@ func ClientIP(r *http.Request, trustProxy bool) string {
 	return truncateString(ip, 45)
 }
 
+// RateLimitAddress names the client that an IP-keyed rate limit charges. IPv4
+// (including the IPv4-mapped IPv6 form) stays the full address. Native IPv6 is
+// masked to its /64, the smallest block one subscriber or VM normally holds,
+// so rotating through one allocation does not mint fresh buckets. Audit rows
+// and session IPs keep the full address from ClientIP; only limiter keys use
+// this. A value that is not an IP is returned unchanged.
+func RateLimitAddress(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return prefix.String()
+}
+
 // parseForwardedHop parses one X-Forwarded-For entry as an IP. Some proxies
 // (Azure Application Gateway by default, IIS ARR when configured) append the
 // client as "ip:port" or "[v6]:port", so when the entry is not a bare IP its

@@ -338,12 +338,13 @@ func safeLocalPath(target, def string) string {
 }
 
 // loginKeys returns the rate-limit keys for a login attempt: one for the source
-// IP and one for the target username. Throttling on both means neither an IP nor
+// IP (its /64 for native IPv6, see application_context.RateLimitAddress) and one
+// for the target username. Throttling on both means neither an IP nor
 // an account can be brute-forced past the limit, and rotating the source (e.g.
 // spoofed XFF behind a proxy) still can't grant unlimited guesses against one
 // account.
 func loginKeys(ip, username string) []string {
-	keys := []string{"ip:" + ip}
+	keys := []string{"ip:" + application_context.RateLimitAddress(ip)}
 	if u := strings.TrimSpace(strings.ToLower(username)); u != "" {
 		keys = append(keys, "user:"+u)
 	}

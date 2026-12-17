@@ -38,17 +38,21 @@ func NewAuthCmd(c *client.Client, opts *output.Options) *cobra.Command {
 }
 
 func newAuthLoginCmd(c *client.Client, opts *output.Options) *cobra.Command {
-	var username, password, tokenName string
+	var username, tokenName string
+	var password passwordInput
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Authenticate and store an API token",
-		Long:  "Authenticate with a username and password, mint a personal API token, and store it in the credentials file. The server must be running with `-auth`; with authentication disabled every caller is already an implicit administrator with no account of its own, and the mint step answers HTTP 400. The token is written to `$MR_TOKEN_FILE`, or `$XDG_CONFIG_HOME/mahresources/token`, or `~/.config/mahresources/token`, mode 0600 and keyed by the server's origin, so a token stored for one server is never sent to another (a redirect to a different origin is refused). The temporary login session is signed out once the token is minted; the token itself stays valid. Subsequent mr commands read that token automatically; override it any time with the MR_TOKEN environment variable.",
+		Long:  "Authenticate with a username and password, mint a personal API token, and store it in the credentials file. The server must be running with `-auth`; with authentication disabled every caller is already an implicit administrator with no account of its own, and the mint step answers HTTP 400. The token is written to `$MR_TOKEN_FILE`, or `$XDG_CONFIG_HOME/mahresources/token`, or `~/.config/mahresources/token`, mode 0600 and keyed by the server's origin, so a token stored for one server is never sent to another (a redirect to a different origin is refused). The temporary login session is signed out once the token is minted; the token itself stays valid. Subsequent mr commands read that token automatically; override it any time with the MR_TOKEN environment variable. Without --password, a terminal prompts for the password without echo; --password-stdin reads it from the first line of standard input instead. A --password value is visible in shell history and the process list.",
 		Example: strings.Join([]string{
-			"  # Log in to the default server",
-			"  mr auth login --username alice --password password1",
+			"  # Log in to the default server (prompts for the password)",
+			"  mr auth login --username alice",
 			"",
 			"  # Log in to a specific server and name the token",
-			"  mr --server https://mr.example.com auth login --username alice --password password1 --name laptop",
+			"  mr --server https://mr.example.com auth login --username alice --name laptop",
+			"",
+			"  # Log in from a script, reading the password from standard input",
+			"  mr auth login --username alice --password-stdin < ~/.config/mr-password",
 			"",
 			// The doctest runs only in the auth pass: an auth-off server answers the
 			// mint step with 400, because it makes every caller a super-user and the
@@ -91,15 +95,19 @@ func newAuthLoginCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			"    return 0",
 			"  }",
 			"  trap cleanup EXIT",
-			"  mr auth login --username \"$MR_DOCTEST_USERNAME\" --password \"$MR_DOCTEST_PASSWORD\" --name \"$N\"",
+			"  printf '%s\\n' \"$MR_DOCTEST_PASSWORD\" | mr auth login --username \"$MR_DOCTEST_USERNAME\" --password-stdin --name \"$N\"",
 			"  mr auth whoami --json | jq -e '.isAdmin' > /dev/null",
 		}, "\n"),
 		Annotations: authExitCodes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if username == "" || password == "" {
-				return fmt.Errorf("--username and --password are required")
+			if username == "" {
+				return fmt.Errorf("--username is required")
 			}
-			token, err := loginAndMintToken(c.BaseURL, username, password, tokenName)
+			pw, err := password.resolve(cmd, false)
+			if err != nil {
+				return err
+			}
+			token, err := loginAndMintToken(c.BaseURL, username, pw, tokenName)
 			if err != nil {
 				return err
 			}
@@ -111,7 +119,7 @@ func newAuthLoginCmd(c *client.Client, opts *output.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&username, "username", "", "Account username")
-	cmd.Flags().StringVar(&password, "password", "", "Account password")
+	addPasswordFlags(cmd, &password, "Account password", false)
 	cmd.Flags().StringVar(&tokenName, "name", "mr cli", "Label for the minted API token")
 	return cmd
 }

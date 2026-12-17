@@ -175,3 +175,60 @@ func (s *spooledBody) spill(buf *bytes.Buffer) error {
 	*buf = bytes.Buffer{}
 	return nil
 }
+
+// holdInMemory reads all of src into memory, counting it against the same total
+// memory budget as spool, for a reader that needs the whole body as bytes (the
+// CSRF check parses an urlencoded form for its token). A body past max is
+// refused with errSpoolTooLarge; one that does not fit in what is left of the
+// memory budget is refused with errSpoolBusy, as it cannot spill to disk. On any
+// error nothing is held.
+//
+// The returned body replays the bytes and holds their share of the budget until
+// Close. withAccountRecheckAfterBody adopts it as the request's spooled body
+// instead of reading it a second time.
+func (sp *bodySpooler) holdInMemory(src io.Reader, max int64) (*spooledBody, []byte, error) {
+	s := &spooledBody{sp: sp}
+	fail := func(err error) (*spooledBody, []byte, error) {
+		_ = s.Close()
+		return nil, nil, err
+	}
+	var buf bytes.Buffer
+	chunk := make([]byte, spoolChunk)
+	for {
+		n, rerr := src.Read(chunk)
+		if n > 0 {
+			if int64(buf.Len()+n) > max {
+				return fail(errSpoolTooLarge)
+			}
+			if !reserve(&sp.mem, sp.totalMemory, int64(n)) {
+				return fail(errSpoolBusy)
+			}
+			s.memHeld += int64(n)
+			buf.Write(chunk[:n])
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fail(rerr)
+		}
+	}
+	s.size = int64(buf.Len())
+	s.Reader = bytes.NewReader(buf.Bytes())
+	return s, buf.Bytes(), nil
+}
+
+// heldInMemory reports whether body is a body sp already holds in full in
+// memory (holdInMemory), which the account recheck can use without reading it
+// again.
+func (sp *bodySpooler) heldInMemory(body io.Reader) (*spooledBody, bool) {
+	s, ok := body.(*spooledBody)
+	if !ok || s.sp != sp || s.file != nil {
+		return nil, false
+	}
+	// Only a body nothing has read from yet stands for the whole request.
+	if r, ok := s.Reader.(*bytes.Reader); !ok || int64(r.Len()) != s.size {
+		return nil, false
+	}
+	return s, true
+}
