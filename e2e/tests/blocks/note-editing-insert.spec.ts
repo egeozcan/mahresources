@@ -479,6 +479,24 @@ test.describe('Insert blocks: gaps, picker and focus (milestone 3a)', () => {
     }).toBe('Charlie paragraph plus unsent words');
   });
 
+  test('if the block the picker was opened beside is gone, nothing is added and the user is told', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await focusText(page, 2);
+    await page.keyboard.press(`${MOD}+Enter`);
+    await expect(search(page)).toBeFocused();
+    // Block 2 disappears from under the open picker (deleted elsewhere, then reloaded here).
+    await page.evaluate(() => {
+      const data = (window as any).Alpine.$data(document.querySelector('.note-sheet'));
+      data.blocks = data.blocks.filter((_: unknown, i: number) => i !== 1);
+    });
+    await page.keyboard.press('h');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('The block you were inserting next to no longer exists. Nothing was added.')).toBeVisible();
+    expect(await typesOnServer(apiClient, noteId)).toEqual(['text', 'text', 'text']);
+  });
+
   test('a lost add response is found by comparing ids: one block, focused, no error', async ({ page, apiClient }) => {
     const noteId = await makeNote(apiClient);
     await page.goto(`/note?id=${noteId}`);

@@ -59,6 +59,12 @@ export function blockEditor(noteId, initialBlocks = []) {
   return {
     noteId,
     blocks: initialBlocks,
+    // The server renders the note's Description as the sheet's lead only while the
+    // note has no text block. Once one exists here (added in edit mode), the server
+    // has seeded it with that Description, so the lead would show it twice; it stays
+    // hidden for the rest of the page's life, since a later Description is no longer
+    // what the server rendered.
+    leadRetired: (initialBlocks || []).some((b) => b.type === 'text'),
     editMode: false,
     // The block that holds focus (a card's id as it reads in the DOM), or the
     // one a touch pointer last pressed. It drives the active block's
@@ -139,6 +145,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     // deleted block.
     _structuralEpoch: 0,
     _listGeneration: 0,
+    _latestLoad: null,
     // Saves and structural mutations still in flight; leaving edit mode waits
     // for all of them.
     _inFlight: new Set(),
@@ -294,6 +301,9 @@ export function blockEditor(noteId, initialBlocks = []) {
     _setupModeBar() {
       const doc = document.documentElement;
       this.$watch('editMode', (on) => doc.classList.toggle('note-editing', on));
+      this.$watch('blocks', (blocks) => {
+        if (!this.leadRetired && (blocks || []).some((b) => b.type === 'text')) this.leadRetired = true;
+      });
       const bar = this._root.querySelector('[data-note-mode-bar]');
       const header = document.querySelector('.header');
       const publish = (name, el) => {
@@ -986,7 +996,14 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (target.mode === 'start') id = await this.addBlock(option.type, null, { atStart: true });
       else if (target.mode === 'after') {
         const after = this.blocks.find((b) => String(b.id) === String(target.afterId));
-        id = await this.addBlock(option.type, after ? after.position : null);
+        // The block it was opened beside is gone (deleted elsewhere and reloaded):
+        // adding at the end instead would put the block somewhere the user didn't choose.
+        if (!after) {
+          this.error = 'The block you were inserting next to no longer exists. Nothing was added.';
+          this._returnPickerFocus(saved);
+          return;
+        }
+        id = await this.addBlock(option.type, after.position);
       } else id = await this.addBlock(option.type);
       // The add failed (its message is in the banner): focus comes back as for Escape.
       if (id === undefined || id === null) {
@@ -1187,7 +1204,15 @@ export function blockEditor(noteId, initialBlocks = []) {
       return icons[type] || '📦';
     },
 
-    async loadBlocks() {
+    // A load that a newer one supersedes settles with the newer one, so a
+    // caller awaiting it (a queued move) never goes on from stale positions.
+    loadBlocks() {
+      const load = this._loadBlocksOnce();
+      this._latestLoad = load;
+      return load;
+    },
+
+    async _loadBlocksOnce() {
       const generation = ++this._listGeneration;
       const epoch = this._structuralEpoch;
       const revisionsAtStart = { ...this._revisions };
@@ -1202,7 +1227,7 @@ export function blockEditor(noteId, initialBlocks = []) {
           throw new Error(`Failed to load blocks: ${res.status}`);
         }
         const loaded = await res.json();
-        if (generation !== this._listGeneration) return;
+        if (generation !== this._listGeneration) return this._latestLoad;
         if (epoch !== this._structuralEpoch) {
           // An add, delete or reorder completed after this snapshot was taken.
           return this.loadBlocks();
@@ -1214,7 +1239,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         });
         this.refreshRenderedText();
       } catch (err) {
-        if (generation !== this._listGeneration) return;
+        if (generation !== this._listGeneration) return this._latestLoad;
         this.error = err.message;
         console.error('Error loading blocks:', err);
       } finally {

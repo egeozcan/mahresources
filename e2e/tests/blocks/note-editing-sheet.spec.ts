@@ -411,6 +411,25 @@ test.describe('Note editing sheet (milestone 1a)', () => {
       }
     });
 
+    test('adding the first text block hides the lead description, so the seeded text shows once', async ({ page, apiClient }) => {
+      const note = await apiClient.createNote({ name: 'Sheet Lead Retire Note', description: 'Seeded lead text', ownerId: ownerGroupId });
+      try {
+        await apiClient.createBlock(note.ID, 'todos', 'a', { items: [{ id: 'x1', label: 'Only a to-do' }] });
+        await page.goto(`/note?id=${note.ID}`);
+        await expect(page.getByTestId('note-sheet-description')).toBeVisible();
+        await page.getByRole('button', { name: 'Edit Blocks' }).click();
+        await page.getByTestId('add-block-trigger').click();
+        const search = page.getByRole('dialog', { name: 'Insert block' }).getByRole('combobox');
+        await search.fill('text');
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.note-sheet .block-card')).toHaveCount(2);
+        await expect(page.getByTestId('note-sheet-description')).toBeHidden();
+        await expect(page.locator('.note-sheet').getByText('Seeded lead text').filter({ visible: true })).toHaveCount(1);
+      } finally {
+        await apiClient.deleteNote(note.ID);
+      }
+    });
+
     test('a note with a text block shows no description in the sheet', async ({ page }) => {
       await page.goto(`/note?id=${noteId}`);
       await expect(page.locator('.note-sheet .block-card')).not.toHaveCount(0);

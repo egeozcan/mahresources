@@ -288,7 +288,12 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 
 	// Use transaction to ensure atomicity of content update and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&block).Error; err != nil {
+		// Write the content column only: a whole-row Save would put back the
+		// position read above over a reorder that committed since.
+		if err := tx.Model(&block).Select("Content", "UpdatedAt").Updates(&block).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&block, block.ID).Error; err != nil {
 			return err
 		}
 
@@ -343,7 +348,11 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	}
 
 	block.State = types.JSON(state)
-	return &block, ctx.db.Save(&block).Error
+	// The state column only, so a concurrent reorder keeps its position.
+	if err := ctx.db.Model(&block).Select("State", "UpdatedAt").Updates(&block).Error; err != nil {
+		return nil, err
+	}
+	return &block, ctx.db.First(&block, block.ID).Error
 }
 
 // unshareWhenLastAppGone stops sharing a note that no longer has an app block.
@@ -601,8 +610,10 @@ func descriptionSourceTextBlockTx(tx *gorm.DB, noteID uint) (*models.NoteBlock, 
 		var content struct {
 			Text string `json:"text"`
 		}
+		// A block whose content doesn't parse can't be the source; skipping it keeps
+		// the description following the blocks that do, instead of failing the sync.
 		if err := json.Unmarshal(blocks[i].Content, &content); err != nil {
-			return nil, "", err
+			continue
 		}
 		if content.Text != "" {
 			return &blocks[i], content.Text, nil

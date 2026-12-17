@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -349,4 +350,66 @@ func TestCreateBlock_RejectsNullContent(t *testing.T) {
 		Content: json.RawMessage(`null`),
 	})
 	assert.Error(t, err, "explicit null content on create must be rejected")
+}
+
+// injectReorderBeforeBlockUpdate moves the block to newPos inside the write's
+// own transaction, just before its UPDATE runs: a reorder that committed after
+// the content or state save read the row.
+func injectReorderBeforeBlockUpdate(t *testing.T, ctx *MahresourcesContext, blockID uint, newPos string) {
+	t.Helper()
+	const name = "test:reorder_between_read_and_write"
+	fired := false
+	require.NoError(t, ctx.db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		if fired || tx.Statement.Table != "note_blocks" {
+			return
+		}
+		fired = true
+		if err := tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE note_blocks SET position = ? WHERE id = ?", newPos, blockID).Error; err != nil {
+			tx.AddError(err)
+		}
+	}))
+	t.Cleanup(func() { _ = ctx.db.Callback().Update().Remove(name) })
+}
+
+// A content save writes only the content: it never puts back the position a
+// reorder gave the block after the save read it (Alt+Arrow from a heading
+// moves the block while the heading's field saves).
+func TestUpdateBlockContent_KeepsAConcurrentReorder(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	block, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "heading", Position: "b", Content: json.RawMessage(`{"text":"Alpha","level":2}`),
+	})
+	require.NoError(t, err)
+
+	injectReorderBeforeBlockUpdate(t, ctx, block.ID, "d")
+	saved, err := ctx.UpdateBlockContent(block.ID, json.RawMessage(`{"text":"Alpha!","level":2}`))
+	require.NoError(t, err)
+
+	var got models.NoteBlock
+	require.NoError(t, ctx.db.First(&got, block.ID).Error)
+	assert.Equal(t, "d", got.Position, "the reorder survives the content save")
+	assert.JSONEq(t, `{"text":"Alpha!","level":2}`, string(got.Content))
+	assert.Equal(t, "d", saved.Position, "the response carries the stored position")
+}
+
+// The same for a state save (a to-do's checked items).
+func TestUpdateBlockState_KeepsAConcurrentReorder(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	block, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "todos", Position: "b", Content: json.RawMessage(`{"items":[{"id":"t1","label":"Delta"}]}`),
+	})
+	require.NoError(t, err)
+
+	injectReorderBeforeBlockUpdate(t, ctx, block.ID, "d")
+	_, err = ctx.UpdateBlockState(block.ID, json.RawMessage(`{"checked":["t1"]}`))
+	require.NoError(t, err)
+
+	var got models.NoteBlock
+	require.NoError(t, ctx.db.First(&got, block.ID).Error)
+	assert.Equal(t, "d", got.Position, "the reorder survives the state save")
+	assert.JSONEq(t, `{"checked":["t1"]}`, string(got.State))
 }

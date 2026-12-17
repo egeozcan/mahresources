@@ -136,12 +136,12 @@
     {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
     <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
         {% if leadDescription %}
-        <div class="note-sheet-lead" data-testid="note-sheet-description">
+        <div class="note-sheet-lead" data-testid="note-sheet-description" x-show="!leadRetired">
             {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false inSheet=true %}
         </div>
         {% elif leadDescriptionWide %}
         {% autoescape off %}
-        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans mb-6" data-testid="note-sheet-description">
+        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans mb-6" data-testid="note-sheet-description" x-show="!leadRetired">
         {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
         </div>
         {% endautoescape %}
