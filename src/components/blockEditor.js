@@ -302,8 +302,10 @@ export function blockEditor(noteId, initialBlocks = []) {
     _setupModeBar() {
       const doc = document.documentElement;
       this.$watch('editMode', (on) => doc.classList.toggle('note-editing', on));
-      this.$watch('blocks', (blocks) => {
-        if (!this.leadRetired && (blocks || []).some((b) => b.type === 'text')) this.leadRetired = true;
+      // A boolean, not the list: $watch stringifies what it watches on every
+      // change, and the list changes on every keystroke.
+      this.$watch(() => !this.leadRetired && (this.blocks || []).some((b) => b.type === 'text'), (has) => {
+        if (has) this.leadRetired = true;
       });
       const bar = this._root.querySelector('[data-note-mode-bar]');
       const header = document.querySelector('.header');
