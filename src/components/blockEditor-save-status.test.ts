@@ -128,6 +128,29 @@ describe('transient retry', () => {
     expect(pending).toHaveLength(2);
   });
 
+  it('a Retry-After over a minute is not waited out: the block stays failed', async () => {
+    const ed = editor();
+    const done = ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(429, { error: 'slow down' }, { 'Retry-After': '3600' }));
+    expect(await done).toBe(false);
+    expect(ed.saveStatus[7]).toBe('error');
+    expect(ed.saveRetrying[7]).toBeUndefined();
+    await tick(3600000);
+    expect(pending).toHaveLength(1);
+  });
+
+  it('a Retry-After of exactly a minute is still honoured', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(429, { error: 'slow down' }, { 'Retry-After': '60' }));
+    await tick(59999);
+    expect(pending).toHaveLength(1);
+    await tick(1);
+    expect(pending).toHaveLength(2);
+  });
+
   it('401 and 403 are permanent and say what to do', async () => {
     const ed = editor();
     const a = ed.updateBlockContent(7, { text: 'a' });
@@ -514,6 +537,26 @@ describe('the beforeunload prompt', () => {
     expect(armed()).toBe(false);
   });
 
+  it('the guard decision is the same for nested, escaped and multibyte content', async () => {
+    const heavy = (n: number, ch: string) => ({ items: [{ label: ch.repeat(n), done: false }], text: ch.repeat(n) });
+    // Small: well under the budget either way.
+    let ed = editor();
+    ed.updateBlockContentDebounced(7, heavy(100, 'a'));
+    expect(ed._unloadWorthy()).toBe(false);
+    // Multibyte: 12k characters of 3 bytes each x2 fields is over 60 KiB in UTF-8, under in UTF-16 units.
+    ed = editor();
+    ed.updateBlockContentDebounced(7, heavy(12000, '€'));
+    expect(ed._unloadWorthy()).toBe(true);
+    // Ceiling over the budget but the real size under it: the exact size decides.
+    ed = editor();
+    ed.updateBlockContentDebounced(7, heavy(8000, 'a'));
+    expect(ed._unloadWorthy()).toBe(false);
+    // Escapes make the real JSON longer than the text.
+    ed = editor();
+    ed.updateBlockContentDebounced(7, { text: '\n'.repeat(31 * 1024) });
+    expect(ed._unloadWorthy()).toBe(true);
+  });
+
   it('a pending edit while offline arms it', async () => {
     vi.stubGlobal('navigator', { onLine: false });
     const ed = editor();
@@ -527,5 +570,20 @@ describe('the beforeunload prompt', () => {
     const event = new Event('beforeunload', { cancelable: true });
     win.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe('startWriting', () => {
+  it('releases the key hold when entering edit mode throws', async () => {
+    const doc = new EventTarget();
+    vi.stubGlobal('document', doc);
+    const ed = editor([]);
+    ed.toggleEditMode = vi.fn(async () => { throw new Error('boom'); });
+    await expect(ed.startWriting()).rejects.toThrow('boom');
+    expect(ed._keyHold).toBeFalsy();
+    const key = new Event('keydown', { cancelable: true });
+    Object.assign(key, { key: 'a' });
+    doc.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
   });
 });

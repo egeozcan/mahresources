@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { reactive } from '@vue/reactivity';
 import { blockEditor } from './blockEditor.js';
-import { DRAFT_MAX_AGE_MS, DRAFT_MAX_BYTES, draftKey, clearAllDrafts, isLogoutForm, installLogoutDraftClear } from './blockDrafts.js';
+import { DRAFT_MAX_AGE_MS, DRAFT_MAX_BYTES, draftKey, clearAllDrafts, isLogoutForm, installLogoutDraftClear, resetLoggingOutForTests } from './blockDrafts.js';
 
 type Pending = { url: string; body: any; init: any; resolve: (r: Response) => void };
 let pending: Pending[];
@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetLoggingOutForTests();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -239,6 +240,22 @@ describe('logout', () => {
     Object.defineProperty(event, 'target', { value: { getAttribute: () => '/logout' } });
     doc.dispatchEvent(event);
     expect(store.size).toBe(0);
+  });
+
+  it('a pagehide flush after the logout submit writes no draft back', () => {
+    vi.stubGlobal('location', { href: 'http://x.test/note?id=1' });
+    const doc = new EventTarget();
+    installLogoutDraftClear(doc as any);
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'typed' });
+    const event: any = new Event('submit');
+    Object.defineProperty(event, 'target', { value: { getAttribute: () => '/logout' } });
+    doc.dispatchEvent(event);
+    ed._flushDrafts();
+    ed.onPageHidden();
+    ed.updateBlockContentDebounced(7, { text: 'typed more' });
+    ed._flushDrafts();
+    expect([...store.keys()].filter((k) => k.startsWith('mah-block-draft:'))).toEqual([]);
   });
 });
 

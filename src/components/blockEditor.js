@@ -20,6 +20,23 @@ const DRAFT_WRITE_MS = 500;
 // A save that fails with a network error, a 408, 429 or 5xx is retried after
 // these waits before the block turns to `error`; meanwhile it stays `saving`.
 const RETRY_DELAYS_MS = [2000, 10000];
+// The longest Retry-After the save queue waits out on its own.
+const RETRY_AFTER_MAX_MS = 60000;
+
+// An upper bound of JSON.stringify(value).length in UTF-16 units, without allocating:
+// strings and keys count 6 units a character (the \uXXXX escape), the rest a fixed cost.
+function jsonSizeCeiling(value, depth = 0) {
+  if (typeof value === 'string') return value.length * 6 + 2;
+  if (value === null || typeof value !== 'object') return 32;
+  if (depth > 32) return Infinity;
+  let total = 2;
+  if (Array.isArray(value)) {
+    for (const item of value) total += jsonSizeCeiling(item, depth + 1) + 1;
+  } else {
+    for (const key of Object.keys(value)) total += key.length * 6 + 4 + jsonSizeCeiling(value[key], depth + 1);
+  }
+  return total;
+}
 // The gutter dot and the bar's "Saving..." show only once a save has taken this
 // long, and the gutter check clears after SAVED_MARK_MS, so continuous typing
 // with fast saves shows nothing until the burst settles.
@@ -782,12 +799,18 @@ export function blockEditor(noteId, initialBlocks = []) {
     async startWriting() {
       if (this.blocks.length > 0) return;
       this._holdKeys();
-      if (!this.editMode) {
-        await this.toggleEditMode();
-        // Edit mode's own entry focus (the end button) settles first.
-        await this.$nextTick();
+      try {
+        if (!this.editMode) {
+          await this.toggleEditMode();
+          // Edit mode's own entry focus (the end button) settles first.
+          await this.$nextTick();
+        }
+        await this.addBlock('text');
+      } catch (e) {
+        // No block is coming for the held keys to land in.
+        this._releaseKeys();
+        throw e;
       }
-      await this.addBlock('text');
     },
 
     // The block entry focus lands on: the first whose top is at or below the
@@ -3507,7 +3530,11 @@ export function blockEditor(noteId, initialBlocks = []) {
           let delay = RETRY_DELAYS_MS[attempt++];
           if (status === 429) {
             const after = Number(res.headers?.get?.('Retry-After'));
-            if (Number.isFinite(after) && after > 0) delay = after * 1000;
+            if (Number.isFinite(after) && after > 0) {
+              // A wait this long is not a retry: the block stays failed, with Retry.
+              if (after * 1000 > RETRY_AFTER_MAX_MS) throw await this._failure(res, netErr, 'Failed to update block');
+              delay = after * 1000;
+            }
           }
           this.saveRetrying[blockId] = true;
           const outcome = await new Promise((resolve) => {
@@ -4120,10 +4147,18 @@ export function blockEditor(noteId, initialBlocks = []) {
         if (!save.deleted && (this._sending[id] || 0) > 0 && save.editSeq > save.sentEditSeq) return true;
       }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      let bytes = 0;
+      // A cheap walk gives a ceiling for the serialized size; only content that might
+      // be near the budget pays for the exact JSON.stringify below.
+      let ceiling = 0;
       for (const [id, content] of Object.entries(this._pendingUpdates)) {
         if (this.saveStatus[id] !== 'pending') continue;
         if (offline) return true;
+        ceiling += 16 + jsonSizeCeiling(content);
+      }
+      if (ceiling <= KEEPALIVE_BUDGET_BYTES) return false;
+      let bytes = 0;
+      for (const [id, content] of Object.entries(this._pendingUpdates)) {
+        if (this.saveStatus[id] !== 'pending') continue;
         const text = JSON.stringify({ content });
         bytes += text.length > KEEPALIVE_BUDGET_BYTES / 3 ? new TextEncoder().encode(text).length : text.length;
         if (bytes > KEEPALIVE_BUDGET_BYTES) return true;

@@ -56,9 +56,17 @@ export function draftText(type, content) {
   return JSON.stringify(content, null, 2);
 }
 
+// Set by the logout form's submit listener. From then on nothing writes a draft,
+// so the pagehide flush cannot bring back what the logout just cleared.
+let loggingOut = false;
+export const isLoggingOut = () => loggingOut;
+export function resetLoggingOutForTests() {
+  loggingOut = false;
+}
+
 // Returns true when the draft was written.
 export function writeDraft(storage, key, entry) {
-  if (!storage) return false;
+  if (!storage || loggingOut) return false;
   try {
     const text = JSON.stringify(entry);
     if (text.length > DRAFT_MAX_BYTES / 4 && new TextEncoder().encode(text).length > DRAFT_MAX_BYTES) {
@@ -150,6 +158,8 @@ export function isLogoutForm(form, base = globalThis.location?.href) {
 // both post that way).
 export function installLogoutDraftClear(doc = globalThis.document) {
   doc?.addEventListener('submit', (event) => {
-    if (isLogoutForm(event.target)) clearAllDrafts();
+    if (!isLogoutForm(event.target)) return;
+    loggingOut = true;
+    clearAllDrafts();
   }, true);
 }
