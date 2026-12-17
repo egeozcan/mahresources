@@ -357,13 +357,14 @@ Some blocks have interactive features available in view mode:
 
 ### Description Field Synchronization
 
-The note's **Description** field (shown in the main content area and note lists) automatically stays synchronized with the first text block in the block editor:
+The note's **Description** field (shown in the main content area and note lists) automatically stays synchronized with the first text block in the block editor that has any text. Empty text blocks are skipped; if every text block is empty, the first one is used.
 
-- When you edit the first text block, the Description field updates to match
-- When you create a new text block and it becomes the first one, its content becomes the Description
-- If you delete the first text block, the next text block's content becomes the Description
+- When you edit that text block, the Description field updates to match
+- When you type into an empty text block above it, that block becomes the one the Description follows
+- If you delete that text block, the next text block with text becomes the Description
 - If you delete the last text block, the Description is cleared
-- A new empty text block that becomes the first one is pre-filled from the current Description, rather than clearing it
+- An empty text block inserted above it leaves the Description as it is, and is not pre-filled
+- When a note that has a Description but no text blocks gets its first text block, the block starts with the Description's text
 - This ensures backward compatibility with notes that do not use the block editor
 
 ## Notes in Context

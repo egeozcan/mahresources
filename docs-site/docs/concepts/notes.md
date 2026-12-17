@@ -14,7 +14,7 @@ A Note stores text content with optional start and end dates, a type classificat
 | Property | Type | Description |
 |----------|------|-------------|
 | `name` | string | Title of the Note (required, non-empty) |
-| `description` | string | Main text content, syncs with first text block |
+| `description` | string | Main text content, syncs with the first text block that has text |
 | `meta` | JSON | Arbitrary key-value metadata (defaults to `{}`) |
 | `startDate` | datetime | Optional start date for temporal filtering |
 | `endDate` | datetime | Optional end date for temporal filtering |

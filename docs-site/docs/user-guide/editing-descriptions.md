@@ -81,4 +81,4 @@ Outside edit mode, text blocks are rendered on the server, like a Description on
 
 A block you have interacted with since leaving edit mode is not re-rendered in the background, so a draft in a widget inside it is not lost. A block that contains an embedded frame (an `<iframe>`) is never re-rendered in the background, because the page cannot see what you do inside the frame. Such a block shows its newer rendering when you edit it or reload the page.
 
-The first text block also writes the Note's Description. See [Description Field Synchronization](./managing-notes.md#description-field-synchronization).
+The first text block with text also writes the Note's Description. See [Description Field Synchronization](./managing-notes.md#description-field-synchronization).

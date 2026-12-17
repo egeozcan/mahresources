@@ -549,17 +549,18 @@ func seedFirstTextBlockFromDescription(db *gorm.DB, editor *query_models.NoteBlo
 		return nil
 	}
 
-	// The new block becomes the first text block only if no existing text block
-	// sorts at or before its position. Counting positions (not just existence)
-	// is what makes inserting an empty block *before* the current first block
-	// safe — it, too, must inherit the description rather than clear it.
-	var earlierTextBlocks int64
+	// Only a note with no text block yet migrates its description into the new
+	// one. When text blocks exist, the description already mirrors one of them
+	// (descriptionSourceTextBlockTx), and an empty block inserted above it is not
+	// the source, so it neither clears the description nor needs a copy of it: a
+	// copy would show the same text twice.
+	var textBlocks int64
 	if err := db.Model(&models.NoteBlock{}).
-		Where("note_id = ? AND type = ? AND position <= ?", editor.NoteID, "text", editor.Position).
-		Count(&earlierTextBlocks).Error; err != nil {
+		Where("note_id = ? AND type = ?", editor.NoteID, "text").
+		Count(&textBlocks).Error; err != nil {
 		return err
 	}
-	if earlierTextBlocks > 0 {
+	if textBlocks > 0 {
 		return nil
 	}
 
@@ -581,27 +582,44 @@ func seedFirstTextBlockFromDescription(db *gorm.DB, editor *query_models.NoteBlo
 	return nil
 }
 
-// syncFirstTextBlockToDescriptionTx syncs the first text block's content to the note's Description
-// within an existing transaction. This ensures atomicity between block operations and description sync.
-func syncFirstTextBlockToDescriptionTx(tx *gorm.DB, noteID uint) error {
+// descriptionSourceTextBlockTx returns the text block the note's Description
+// mirrors, and its text: the first text block (by position) whose text is not
+// empty, or the first text block when all are empty. Skipping empty blocks is
+// what lets the editor insert an empty text block above the first one without
+// clearing the description or copying it. Returns nil when the note has no
+// text block.
+func descriptionSourceTextBlockTx(tx *gorm.DB, noteID uint) (*models.NoteBlock, string, error) {
 	var blocks []models.NoteBlock
 	if err := tx.Where("note_id = ? AND type = ?", noteID, "text").
-		Order("position ASC, id ASC").Limit(1).Find(&blocks).Error; err != nil {
-		return err
+		Order("position ASC, id ASC").Find(&blocks).Error; err != nil {
+		return nil, "", err
 	}
-
 	if len(blocks) == 0 {
-		return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", "").Error
+		return nil, "", nil
 	}
+	for i := range blocks {
+		var content struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(blocks[i].Content, &content); err != nil {
+			return nil, "", err
+		}
+		if content.Text != "" {
+			return &blocks[i], content.Text, nil
+		}
+	}
+	return &blocks[0], "", nil
+}
 
-	var content struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(blocks[0].Content, &content); err != nil {
+// syncFirstTextBlockToDescriptionTx syncs the description source block's text
+// (descriptionSourceTextBlockTx) to the note's Description within an existing
+// transaction. This ensures atomicity between block operations and description sync.
+func syncFirstTextBlockToDescriptionTx(tx *gorm.DB, noteID uint) error {
+	_, text, err := descriptionSourceTextBlockTx(tx, noteID)
+	if err != nil {
 		return err
 	}
-
-	return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", content.Text).Error
+	return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", text).Error
 }
 
 // rebalanceThreshold is the maximum position-string length tolerated before a

@@ -36,7 +36,7 @@ Ten built-in block types ship with Mahresources. Plugins can register additional
 
 ### Text
 
-Markdown text, rendered on the server for display (shortcodes included) and edited in the [Markdown editor](../user-guide/editing-descriptions.md#text-blocks). The first text block syncs bidirectionally with the Note's `description` field.
+Markdown text, rendered on the server for display (shortcodes included) and edited in the [Markdown editor](../user-guide/editing-descriptions.md#text-blocks). The first text block with text syncs bidirectionally with the Note's `description` field.
 
 ```json
 {"text": "This is a paragraph of text."}
@@ -217,11 +217,12 @@ Positions are rebalanced automatically after a block is created and after a reor
 
 ## Description Synchronization
 
-The Note's `description` field and the first text block stay in sync:
+The Note's `description` field stays in sync with the first text block that has text (empty text blocks are skipped; if all are empty, the first text block is used):
 
-- Editing the first text block updates `description`
-- Editing `description` updates the first text block
-- Deleting the first text block promotes the next text block
+- Editing that text block updates `description`
+- Editing `description` updates that text block
+- Deleting it promotes the next text block with text
+- An empty text block inserted above it changes nothing until text is typed into it
 - Notes without blocks render `description` directly
 
 ## API Operations

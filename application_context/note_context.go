@@ -204,10 +204,11 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			}
 		}
 
-		// Sync description to first text block if blocks exist (backward compatibility)
+		// Sync description to the text block it mirrors, if blocks exist (backward
+		// compatibility): the first non-empty text block (descriptionSourceTextBlockTx).
 		if noteQuery.ID != 0 {
-			var blocks []models.NoteBlock
-			if err := tx.Where("note_id = ? AND type = ?", note.ID, "text").Order("position ASC, id ASC").Limit(1).Find(&blocks).Error; err == nil && len(blocks) > 0 {
+			if source, _, err := descriptionSourceTextBlockTx(tx, note.ID); err == nil && source != nil {
+				blocks := []models.NoteBlock{*source}
 				content, _ := json.Marshal(map[string]string{"text": noteQuery.Description})
 				// The error is logged rather than returned, keeping the existing
 				// behaviour: this is a backward-compatibility sync, and failing a

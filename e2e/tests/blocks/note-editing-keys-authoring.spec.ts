@@ -139,7 +139,6 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
   });
 
   test('Enter on an empty last item leaves the list: the item goes and a text block below has the caret', async ({ page, apiClient }) => {
-    // An intro text block first: a new empty text block placed before the note's first text block would be seeded from the description (server rule).
     const noteId = await makeNote(apiClient, [['text', { text: 'Intro' }], todo('one', 'two'), ['text', { text: 'After' }]]);
     await page.goto(`/note?id=${noteId}`);
     await enterEdit(page);
@@ -206,6 +205,25 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     }
     await expect(page.locator('.block-card')).toHaveCount(2);
     await expect(fields(page, 2)).toHaveCount(1);
+  });
+
+  test('Enter in a heading above the first text block adds an empty block, not a copy of the description', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient, [['heading', { text: 'Title', level: 2 }], ['text', { text: 'Hello' }]]);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await fields(page, 1).focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.block-card')).toHaveCount(3);
+    await expect(card(page, 2).locator('.cm-content')).toBeFocused();
+    expect(await docOf(page, 2)).toBe('');
+    const blocks = await blocksOnServer(apiClient, noteId);
+    expect(blocks.map((b) => b.content.text ?? b.type)).toEqual(['Title', '', 'Hello']);
+    expect((await apiClient.getNote(noteId)).Description).toBe('Hello');
+
+    // Typing into the new block makes it the one the description follows.
+    await page.keyboard.type('Intro');
+    await expect.poll(async () => (await apiClient.getNote(noteId)).Description).toBe('Intro');
   });
 
   test('(e) Enter in a heading adds a text block below with the caret in it, wherever the caret was', async ({ page, apiClient }) => {

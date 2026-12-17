@@ -95,8 +95,58 @@ func TestCreateBlock_EmptyTextBlockInsertedBeforeFirstPreservesDescription(t *te
 		Text string `json:"text"`
 	}
 	require.NoError(t, json.Unmarshal(inserted.Content, &content))
-	assert.Equal(t, "Hello", content.Text,
-		"the new first text block should be seeded from the description")
+	assert.Equal(t, "", content.Text,
+		"the new empty block must not be seeded: the text already lives in the next block, and a copy would duplicate it")
+
+	// Typing into the new top block makes it the description source.
+	_, err = ctx.UpdateBlockContent(inserted.ID, json.RawMessage(`{"text":"Intro"}`))
+	require.NoError(t, err)
+	var n3 models.Note
+	require.NoError(t, ctx.db.First(&n3, note.ID).Error)
+	assert.Equal(t, "Intro", n3.Description, "the first non-empty text block is the description source")
+}
+
+// Editing the note's description updates the block the description mirrors: the
+// first non-empty text block, not an empty one inserted above it.
+func TestUpdateNoteDescription_TargetsFirstNonEmptyTextBlock(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	filled, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "h", Content: json.RawMessage(`{"text":"Hello"}`),
+	})
+	require.NoError(t, err)
+	empty, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "d", Content: json.RawMessage(`{"text":""}`),
+	})
+	require.NoError(t, err)
+
+	_, err = ctx.CreateOrUpdateNote(&query_models.NoteEditor{
+		ID:          note.ID,
+		NoteCreator: query_models.NoteCreator{Name: "n", Description: "Changed"},
+	})
+	require.NoError(t, err)
+
+	var got models.NoteBlock
+	require.NoError(t, ctx.db.First(&got, filled.ID).Error)
+	assert.JSONEq(t, `{"text":"Changed"}`, string(got.Content))
+	var top models.NoteBlock
+	require.NoError(t, ctx.db.First(&top, empty.ID).Error)
+	assert.JSONEq(t, `{"text":""}`, string(top.Content), "the empty block above is left alone")
+}
+
+// A note with a description and no text blocks still migrates the description
+// into its first text block.
+func TestCreateBlock_FirstTextBlockOfNoteIsSeededFromDescription(t *testing.T) {
+	ctx := createBlockTestContext(t)
+	note, err := createTestNote(ctx, "n")
+	require.NoError(t, err)
+	require.NoError(t, ctx.db.Model(&models.Note{}).Where("id = ?", note.ID).Update("description", "Legacy").Error)
+	inserted, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+		NoteID: note.ID, Type: "text", Position: "h", Content: json.RawMessage(`{"text":""}`),
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"text":"Legacy"}`, string(inserted.Content))
 }
 
 // B2: ReorderBlocks must reject empty-string positions (which sort first and can
