@@ -27,9 +27,14 @@ counts can be off. Nothing removes it.
   NULL or not an integer, and rows at zero or negative rowids. A walk ends at
   the greatest key (SQLite: rowid) the table held when the walk started it,
   read before the first batch (Postgres: in the read-only transaction that
-  reads the key's column order); an empty table is not walked. Rows written
-  later wait for the next sweep, so dangling rows written ahead of the cursor
-  as fast as the walk removes them cannot keep it from the later tables.
+  reads the key's column order); an empty table is not walked. A row written
+  later with a greater key waits for the next sweep. On SQLite a new row
+  normally gets a greater rowid; on Postgres the key is a pair, and a row
+  written later can sort below the bound and after the cursor (`resource_tags`
+  is keyed `tag_id` first, so a new link to a lower tag id does), where the
+  same walk reaches it. A dangling row arises only from a delete that commits
+  while a link to the deleted row is written, so ordinary use does not write
+  them fast enough to keep the walk on one table.
   1. A read picks up to 500 rows with a missing side: on Postgres each row's
      ctid and key, on SQLite its rowid. On SQLite it is a plain query outside
      any transaction, so it never holds the writer lock. On Postgres it runs
@@ -137,8 +142,9 @@ counts can be off. Nothing removes it.
   join table are removed and counted; live rows survive; more than one batch is
   removed, at most 500 rows a delete; a parent that reappears between read and
   delete is spared (on Postgres a row trigger shows the row was never deleted);
-  the periodic start removes rows; dangling rows written ahead of the cursor
-  during a sweep wait for the next one, and the sweep reaches the later tables;
+  the periodic start removes rows; dangling rows written during a sweep with
+  keys past the walk's bound wait for the next one, and the sweep reaches the
+  later tables;
   a sweep cancelled in a table in the middle
   starts no later table; a sweep called inside `WithTransaction` returns an
   error and deletes nothing; a table failure in a periodic sweep that shutdown

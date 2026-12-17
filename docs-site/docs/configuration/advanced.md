@@ -565,8 +565,13 @@ groups" count. A background sweep deletes such rows.
 
 The sweep only deletes a link whose item on one side no longer exists. It checks
 again inside each delete and works in batches of 500. It goes through each link
-table up to the last row the table held when the sweep reached it; rows written
-after that are left for the next sweep. On PostgreSQL each batch
+table up to the last row the table held when the sweep reached it. On SQLite,
+rows written after that are left for the next sweep. On PostgreSQL the rows are
+ordered by their pair of ids, so a row written during the sweep that sorts after
+that last row is left for the next sweep, but one that sorts before it (a new
+link to a lower-numbered tag, say) may be removed in the same sweep. Dangling
+links only appear when a delete races with a link being written, so in ordinary
+use this does not hold the sweep up on one table. On PostgreSQL each batch
 first locks the link table and then the two tables the links point at, without
 waiting for either lock. If another transaction is in the way (one that wrote to
 the linked tables and has not committed yet, or one building an index on the

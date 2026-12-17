@@ -4,6 +4,8 @@ package application_context
 
 import (
 	"errors"
+	"image"
+	"image/png"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +19,29 @@ import (
 // Postgres parity for owner_tree_lock_scope_test.go, plus the races SQLite
 // cannot show: its writers serialise, and the tree lock is a no-op there.
 
+// newOwnerLockPGContext is newMassEditPGContext whose context's workers (the
+// download manager's cleanup loop among them) are stopped when the test ends.
+func newOwnerLockPGContext(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	ctx, _ := newOwnerLockPGContextWithDSN(t)
+	return ctx
+}
+
+// newOwnerLockPGContextWithDSN is newMassEditPGContextWithDSN with the same
+// cleanup, registered after the fixture's own so it runs first.
+func newOwnerLockPGContextWithDSN(t *testing.T) (*MahresourcesContext, string) {
+	t.Helper()
+	ctx, dsn := newMassEditPGContextWithDSN(t)
+	cleanupMahresourcesTestContext(t, ctx)
+	return ctx, dsn
+}
+
 func TestStaleScopeCannotPlaceContentInARevokedGroup_Postgres(t *testing.T) {
-	runStaleScopeCannotPlaceContentInARevokedGroup(t, newMassEditPGContext)
+	runStaleScopeCannotPlaceContentInARevokedGroup(t, newOwnerLockPGContext)
+}
+
+func TestScopedOwnerClearDoesNotRevealHiddenResources_Postgres(t *testing.T) {
+	runScopedOwnerClearDoesNotRevealHiddenResources(t, newOwnerLockPGContext)
 }
 
 // waitForTreeLockWaiterOr returns once some backend waits for the tree lock.
@@ -74,7 +97,7 @@ func runOwnerChangeQueuedBehindGroupChange(t *testing.T, revocations []groupRevo
 	for _, rev := range revocations {
 		for _, pl := range ownerPlacements() {
 			t.Run(rev.name+"/"+pl.name, func(t *testing.T) {
-				f := newOwnerLockFixture(t, newMassEditPGContext(t))
+				f := newOwnerLockFixture(t, newOwnerLockPGContext(t))
 				as := writer(f)
 
 				written := make(chan struct{})
@@ -108,19 +131,12 @@ func runOwnerChangeQueuedBehindGroupChange(t *testing.T, revocations []groupRevo
 				go func() { placed <- pl.place(as, f, f.b.ID) }()
 				waitForTreeLockWaiterOr(t, f.ctx, placed)
 				releaseAdmin()
-				if err := <-adminDone; err != nil {
-					t.Fatalf("admin %s: %v", rev.name, err)
-				}
+				assertCompletes(t, adminDone, "admin "+rev.name)
 
 				select {
 				case err := <-placed:
-					if err == nil {
-						t.Fatalf("the queued owner change placed content in B after the admin's %s", rev.name)
-					}
 					// Refused for B's new state, not for giving up on the lock.
-					if errors.Is(err, ErrGroupTreeBusy) {
-						t.Fatalf("the queued owner change gave up on the lock instead of judging B: %v", err)
-					}
+					wantRefusedForB(t, "the queued "+pl.name+" after the admin's "+rev.name, err)
 				case <-time.After(10 * time.Second):
 					t.Fatal("the queued owner change never finished")
 				}
@@ -171,7 +187,7 @@ func finishWithin(t *testing.T, name string, limit time.Duration, run func() err
 // not queue behind one; an owner change waits at most groupTreeLockWait and
 // then answers ErrGroupTreeBusy, with nothing written.
 func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) {
-	ctx, dsn := newMassEditPGContextWithDSN(t)
+	ctx, dsn := newOwnerLockPGContextWithDSN(t)
 	f := newOwnerLockFixture(t, ctx)
 	previousWait := groupTreeLockWait
 	groupTreeLockWait = 300 * time.Millisecond
@@ -236,7 +252,7 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 // Note and resource owner changes take the tree lock in shared mode: they only
 // need the tree to hold still, so they do not serialise against each other.
 func TestNoteAndResourceOwnerChangesShareTheTreeLock_Postgres(t *testing.T) {
-	ctx, dsn := newMassEditPGContextWithDSN(t)
+	ctx, dsn := newOwnerLockPGContextWithDSN(t)
 	f := newOwnerLockFixture(t, ctx)
 	holdTreeLock(t, dsn, true)
 
@@ -250,73 +266,149 @@ func TestNoteAndResourceOwnerChangesShareTheTreeLock_Postgres(t *testing.T) {
 	wantOwner(t, "resource", f.resourceOwner(t), f.b.ID)
 }
 
+// saveQueuedBehindScopedDeleteOfA runs save as the scoped account while its
+// delete of A, which re-owns A's note and resource to S, is in flight: save
+// starts, queues on a lock behind the delete, and finishes once the delete
+// commits. It returns save's error.
+func saveQueuedBehindScopedDeleteOfA(t *testing.T, f *ownerLockFixture, save func(scoped *MahresourcesContext) error) error {
+	t.Helper()
+	scoped := f.ctx.WithPrincipal(f.p)
+
+	deleted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseDelete := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseDelete)
+	deleteDone := make(chan error, 1)
+	go func() {
+		deleteDone <- scoped.WithTransaction(func(txc *MahresourcesContext) error {
+			if err := txc.DeleteGroup(f.a.ID); err != nil {
+				return err
+			}
+			close(deleted)
+			select {
+			case <-release:
+			case <-time.After(60 * time.Second):
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-deleted:
+	case err := <-deleteDone:
+		t.Fatalf("scoped delete of A: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("scoped delete of A never ran")
+	}
+
+	saveDone := make(chan error, 1)
+	go func() { saveDone <- save(scoped) }()
+	waitForLockWaiter(t, f.ctx)
+	releaseDelete()
+	assertCompletes(t, deleteDone, "scoped delete of A")
+	select {
+	case err := <-saveDone:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the save queued behind the delete never finished")
+		return nil
+	}
+}
+
 // A save that keeps the owner takes no tree lock, so it must not write the
 // owner column either: a scoped delete of A, in flight, re-owns A's note and
 // resource to S. The save queues on the row behind it and must leave S in
-// place, not write back A, a group that no longer exists.
+// place, not write back A, a group that no longer exists. Nor may it hand A
+// back to its caller (and the after-update hook, built from the same value)
+// as the owner it saved.
 func TestOwnerKeepingSaveDoesNotUndoAConcurrentReown_Postgres(t *testing.T) {
 	saves := []struct {
 		name  string
-		save  func(ctx *MahresourcesContext, f *ownerLockFixture) error
+		save  func(ctx *MahresourcesContext, f *ownerLockFixture) (returned *uint, err error)
 		owner func(f *ownerLockFixture, t *testing.T) *uint
 	}{
-		{"note", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
-			_, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: f.note.ID, NoteCreator: query_models.NoteCreator{Name: "renamed", OwnerId: f.a.ID}})
-			return err
+		{"note", func(ctx *MahresourcesContext, f *ownerLockFixture) (*uint, error) {
+			n, err := ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: f.note.ID, NoteCreator: query_models.NoteCreator{Name: "renamed", OwnerId: f.a.ID}})
+			if err != nil {
+				return nil, err
+			}
+			return n.OwnerId, nil
 		}, (*ownerLockFixture).noteOwner},
-		{"resource", func(ctx *MahresourcesContext, f *ownerLockFixture) error {
-			_, err := ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{Name: "renamed", OwnerId: f.a.ID}})
-			return err
+		{"resource", func(ctx *MahresourcesContext, f *ownerLockFixture) (*uint, error) {
+			r, err := ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{Name: "renamed", OwnerId: f.a.ID}})
+			if err != nil {
+				return nil, err
+			}
+			if r.Owner == nil || r.OwnerId == nil || r.Owner.ID != *r.OwnerId {
+				t.Errorf("the returned resource's Owner %+v does not match its OwnerId %v", r.Owner, r.OwnerId)
+			}
+			return r.OwnerId, nil
 		}, (*ownerLockFixture).resourceOwner},
 	}
 	for _, s := range saves {
 		t.Run(s.name, func(t *testing.T) {
-			f := newOwnerLockFixture(t, newMassEditPGContext(t))
-			scoped := f.ctx.WithPrincipal(f.p)
-
-			deleted := make(chan struct{})
-			release := make(chan struct{})
-			var releaseOnce sync.Once
-			releaseDelete := func() { releaseOnce.Do(func() { close(release) }) }
-			t.Cleanup(releaseDelete)
-			deleteDone := make(chan error, 1)
-			go func() {
-				deleteDone <- scoped.WithTransaction(func(txc *MahresourcesContext) error {
-					if err := txc.DeleteGroup(f.a.ID); err != nil {
-						return err
-					}
-					close(deleted)
-					select {
-					case <-release:
-					case <-time.After(60 * time.Second):
-					}
-					return nil
-				})
-			}()
-			select {
-			case <-deleted:
-			case err := <-deleteDone:
-				t.Fatalf("scoped delete of A: %v", err)
-			case <-time.After(10 * time.Second):
-				t.Fatal("scoped delete of A never ran")
-			}
-
-			saveDone := make(chan error, 1)
-			go func() { saveDone <- s.save(scoped, f) }()
-			waitForLockWaiter(t, f.ctx)
-			releaseDelete()
-			if err := <-deleteDone; err != nil {
-				t.Fatalf("scoped delete of A: %v", err)
-			}
-			select {
-			case err := <-saveDone:
-				if err != nil {
-					t.Fatalf("the save that keeps the owner failed: %v", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("the save that keeps the owner never finished")
+			f := newOwnerLockFixture(t, newOwnerLockPGContext(t))
+			var returned *uint
+			if err := saveQueuedBehindScopedDeleteOfA(t, f, func(scoped *MahresourcesContext) error {
+				var err error
+				returned, err = s.save(scoped, f)
+				return err
+			}); err != nil {
+				t.Fatalf("the save that keeps the owner failed: %v", err)
 			}
 			wantOwner(t, s.name, s.owner(f, t), f.s.ID)
+			wantOwner(t, "the returned "+s.name, returned, f.s.ID)
+		})
+	}
+}
+
+// The dimension writers read the resource and then write its width and height.
+// Queued on the row behind a scoped delete of A that re-owns the resource to S,
+// they must write only those two columns: writing back the whole row they read
+// puts the resource back in A, a group that no longer exists.
+func TestDimensionWriteDoesNotUndoAConcurrentReown_Postgres(t *testing.T) {
+	writers := []struct {
+		name  string
+		setup func(t *testing.T, f *ownerLockFixture)
+		write func(ctx *MahresourcesContext, f *ownerLockFixture) error
+	}{
+		{"SetResourceDimensions", func(t *testing.T, f *ownerLockFixture) {}, func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			return ctx.SetResourceDimensions(f.resource.ID, 3, 2)
+		}},
+		{"RecalculateResourceDimensions", func(t *testing.T, f *ownerLockFixture) {
+			file, err := f.ctx.fs.Create("/dimensions.png")
+			if err != nil {
+				t.Fatalf("create image: %v", err)
+			}
+			if err := png.Encode(file, image.NewGray(image.Rect(0, 0, 3, 2))); err != nil {
+				t.Fatalf("encode image: %v", err)
+			}
+			_ = file.Close()
+			if err := f.ctx.db.Model(&models.Resource{}).Where("id = ?", f.resource.ID).
+				Updates(map[string]any{"location": "/dimensions.png", "content_type": "image/png"}).Error; err != nil {
+				t.Fatalf("point the resource at the image: %v", err)
+			}
+		}, func(ctx *MahresourcesContext, f *ownerLockFixture) error {
+			return ctx.RecalculateResourceDimensions(&query_models.EntityIdQuery{ID: f.resource.ID})
+		}},
+	}
+	for _, w := range writers {
+		t.Run(w.name, func(t *testing.T) {
+			f := newOwnerLockFixture(t, newOwnerLockPGContext(t))
+			w.setup(t, f)
+			if err := saveQueuedBehindScopedDeleteOfA(t, f, func(scoped *MahresourcesContext) error {
+				return w.write(scoped, f)
+			}); err != nil {
+				t.Fatalf("%s failed: %v", w.name, err)
+			}
+			wantOwner(t, "resource", f.resourceOwner(t), f.s.ID)
+			var r models.Resource
+			if err := f.ctx.db.First(&r, f.resource.ID).Error; err != nil {
+				t.Fatalf("reload resource: %v", err)
+			}
+			if r.Width != 3 || r.Height != 2 {
+				t.Fatalf("resource dimensions = %dx%d, want 3x2", r.Width, r.Height)
+			}
 		})
 	}
 }

@@ -354,18 +354,25 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// read without a row lock and again under the lock. A save that keeps
 		// the owner takes no lock and writes no owner column (see the Save
 		// below). The wait is bounded (ErrGroupTreeBusy).
+		//
+		// The first read goes through the caller's scope (First runs the
+		// scope callback; Raw does not), so a resource outside its subtree is
+		// not found, as a missing one is, before the clear refusal below can
+		// tell the two apart.
 		ownerChanged := false
 		if fieldProvided("owner_id") {
 			base := altCtx.db
 			requested := uintPtrOrNil(resourceQuery.OwnerId)
+			var visible models.Resource
+			err := base.Select("owner_id").First(&visible, resourceQuery.ID).Error
+			if err != nil {
+				return err
+			}
+			stored := visible.OwnerId
 			storedOwner := func() (*uint, error) {
 				var current struct{ OwnerId *uint }
 				err := base.Raw("SELECT owner_id FROM resources WHERE id = ?", resourceQuery.ID).Scan(&current).Error
 				return current.OwnerId, err
-			}
-			stored, err := storedOwner()
-			if err != nil {
-				return err
 			}
 			ownerChanged = !sameOptionalUint(stored, requested)
 			if ownerChanged && requested == nil && altCtx.isScopedPrincipal() {
@@ -580,7 +587,10 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			if resourceQuery.OwnerId != 0 {
 				var ownerCheck models.Group
 				if err := tx.Select("id").First(&ownerCheck, resourceQuery.OwnerId).Error; err != nil {
-					return errors.New("owner group not found")
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return errors.New("owner group not found")
+					}
+					return err
 				}
 			} else if altCtx.isScopedPrincipal() {
 				return ErrScopedOwnerClear

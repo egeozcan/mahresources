@@ -145,7 +145,10 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 		if ownerChanged && ownerId != nil {
 			var ownerCheck models.Group
 			if err := tx.Select("id").First(&ownerCheck, *ownerId).Error; err != nil {
-				return errors.New("owner group not found")
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errors.New("owner group not found")
+				}
+				return err
 			}
 		}
 		if noteQuery.ID == 0 {
@@ -190,6 +193,17 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 					return errors.New("referenced note type or owner does not exist")
 				}
 				return err
+			}
+			if !ownerChanged {
+				// The owner was read before the save, which may have waited on
+				// the row behind a group delete that re-owned the note. The
+				// save now holds the row, so read the owner it kept: the note
+				// returned and the after-update hook report that one.
+				var kept struct{ OwnerId *uint }
+				if err := tx.Raw("SELECT owner_id FROM notes WHERE id = ?", note.ID).Scan(&kept).Error; err != nil {
+					return err
+				}
+				note.OwnerId = kept.OwnerId
 			}
 
 			// The lists below come from the caller's scoped view, so groups and

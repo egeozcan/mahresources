@@ -1,7 +1,10 @@
 package application_context
 
 import (
+	"errors"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"mahresources/auth"
 	"mahresources/models"
@@ -87,6 +90,23 @@ type ownerPlacement struct {
 	name  string
 	place func(ctx *MahresourcesContext, f *ownerLockFixture, owner uint) error
 	check func(t *testing.T, f *ownerLockFixture)
+}
+
+// ownerGroupNotFound is every placement's answer when B is gone from the tree
+// the write judges it against, or out of the writer's subtree.
+const ownerGroupNotFound = "owner group not found"
+
+// wantRefusedForB fails unless err is a placement's refusal of B as an owner,
+// not some other failure (a broken statement, an aborted transaction) that
+// also happens to leave the owner unchanged.
+func wantRefusedForB(t *testing.T, what string, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s placed content in B", what)
+	}
+	if err.Error() != ownerGroupNotFound {
+		t.Fatalf("%s was refused with %q, want %q", what, err, ownerGroupNotFound)
+	}
 }
 
 func ownerPlacements() []ownerPlacement {
@@ -178,17 +198,92 @@ func runStaleScopeCannotPlaceContentInARevokedGroup(t *testing.T, newCtx func(t 
 				if err := f.ctx.WithTransaction(func(txc *MahresourcesContext) error { return rev.revoke(txc, f) }); err != nil {
 					t.Fatalf("admin %s: %v", rev.name, err)
 				}
-				if err := pl.place(stale, f, f.b.ID); err == nil {
-					t.Fatalf("a stale binding placed content in B after the admin's %s", rev.name)
-				}
+				wantRefusedForB(t, "a stale binding's "+pl.name+" after the admin's "+rev.name, pl.place(stale, f, f.b.ID))
 				pl.check(t, f)
 			})
 		}
 	}
 }
 
+// newOwnerLockSQLiteContext is createTestContextWithPlugins whose workers are
+// stopped, and database closed, when the test ends.
+func newOwnerLockSQLiteContext(t *testing.T) *MahresourcesContext {
+	t.Helper()
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	cleanupMahresourcesTestContext(t, ctx)
+	return ctx
+}
+
 func TestStaleScopeCannotPlaceContentInARevokedGroup(t *testing.T) {
-	runStaleScopeCannotPlaceContentInARevokedGroup(t, func(t *testing.T) *MahresourcesContext {
-		return createTestContextWithPlugins(t, t.TempDir())
-	})
+	runStaleScopeCannotPlaceContentInARevokedGroup(t, newOwnerLockSQLiteContext)
+}
+
+// runScopedOwnerClearDoesNotRevealHiddenResources: a group-limited account
+// that edits a resource with no owner is refused a clear (403) only for a
+// resource it can see. One outside its subtree answers exactly as one that
+// does not exist does, or the refusal tells it which ids exist elsewhere.
+func runScopedOwnerClearDoesNotRevealHiddenResources(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	f := newOwnerLockFixture(t, newCtx(t))
+	outID := f.out.ID
+	hidden := &models.Resource{Name: "hidden resource", OwnerId: &outID, ResourceCategoryId: 1}
+	if err := f.ctx.db.Create(hidden).Error; err != nil {
+		t.Fatalf("create hidden resource: %v", err)
+	}
+	var maxID uint
+	if err := f.ctx.db.Model(&models.Resource{}).Select("MAX(id)").Scan(&maxID).Error; err != nil {
+		t.Fatalf("read max resource id: %v", err)
+	}
+	scoped := f.ctx.WithPrincipal(f.p)
+	clear := func(id uint) error {
+		_, err := scoped.EditResource(&query_models.ResourceEditor{ID: id, ResourceQueryBase: query_models.ResourceQueryBase{Name: "cleared"}})
+		return err
+	}
+
+	// The positive control: a visible resource's clear is refused as a clear.
+	if err := clear(f.resource.ID); !errors.Is(err, ErrScopedOwnerClear) {
+		t.Fatalf("clearing a visible resource's owner returned %v, want ErrScopedOwnerClear", err)
+	}
+	hiddenErr, missingErr := clear(hidden.ID), clear(maxID+1000)
+	if !errors.Is(missingErr, gorm.ErrRecordNotFound) {
+		t.Fatalf("clearing a missing resource's owner returned %v, want not found", missingErr)
+	}
+	if !errors.Is(hiddenErr, gorm.ErrRecordNotFound) || hiddenErr.Error() != missingErr.Error() {
+		t.Fatalf("clearing a hidden resource's owner returned %v; a missing one returned %v", hiddenErr, missingErr)
+	}
+	var r models.Resource
+	if err := f.ctx.db.First(&r, hidden.ID).Error; err != nil {
+		t.Fatalf("reload hidden resource: %v", err)
+	}
+	wantOwner(t, "hidden resource", r.OwnerId, f.out.ID)
+}
+
+func TestScopedOwnerClearDoesNotRevealHiddenResources(t *testing.T) {
+	runScopedOwnerClearDoesNotRevealHiddenResources(t, newOwnerLockSQLiteContext)
+}
+
+// The owner checks answer "owner group not found" only when the group is not
+// there. Any other failure of the lookup is returned as itself, so it is not
+// reported to the client as a correctable request error.
+func TestOwnerCheckReturnsALookupFailureAsItself(t *testing.T) {
+	f := newOwnerLockFixture(t, newOwnerLockSQLiteContext(t))
+	injected := errors.New("injected owner lookup failure")
+	// Fails the owner check inside the write's transaction: a Select("id")
+	// read of a group on a transaction handle.
+	if err := f.ctx.db.Callback().Query().Before("gorm:query").Register("test:fail-owner-check", func(db *gorm.DB) {
+		_, inTx := db.Statement.ConnPool.(gorm.TxCommitter)
+		if inTx && db.Statement.Table == "groups" && len(db.Statement.Selects) == 1 && db.Statement.Selects[0] == "id" {
+			_ = db.AddError(injected)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	for _, pl := range ownerPlacements() {
+		if pl.name != "note update" && pl.name != "resource edit" {
+			continue
+		}
+		if err := pl.place(f.ctx, f, f.b.ID); !errors.Is(err, injected) {
+			t.Fatalf("%s whose owner lookup failed returned %v, want the lookup's error", pl.name, err)
+		}
+		pl.check(t, f)
+	}
 }
