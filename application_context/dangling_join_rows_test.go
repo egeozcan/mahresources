@@ -20,9 +20,13 @@ import (
 )
 
 // The join-row sweep removes link rows whose resource, note, group or tag is
-// gone (#124's tradeoff in PR #222: join tables carry no foreign keys, so a
-// delete that wins the race against a link insert leaves one behind). The
-// bodies below run on SQLite here and on Postgres in dangling_join_rows_pg_test.go.
+// gone (#124's tradeoff in PR #222: Postgres join tables carry no foreign keys,
+// so a delete that wins the race against a link insert leaves one behind).
+// SQLite join tables created by GORM do have ON DELETE CASCADE foreign keys,
+// so on the server's driver, which turns foreign keys on, a dangling row comes
+// only from data written with them off: seedJoinRows writes the fixtures' rows
+// that way, turning them off for its own statement only. The bodies below run
+// on SQLite here and on Postgres in dangling_join_rows_pg_test.go.
 
 // missingJoinRefID is an id no test row has.
 const missingJoinRefID = 9_000_001
@@ -131,6 +135,28 @@ func countDanglingSweepRows(t *testing.T, ctx *MahresourcesContext, sql string, 
 		t.Fatalf("%s: %v", sql, err)
 	}
 	return n
+}
+
+// stopJoinSweepAtCleanup ends a sweep a test runs in a goroutine before the
+// test's earlier cleanups run (cleanups run last first, so call it once the
+// hooks the sweep calls are set, after their restoring cleanups): even on a
+// failure it cancels the sweep, runs release (letting go of a writer or gate
+// the sweep may be waiting on), and waits for done to close. Without it a
+// failed test could leave the sweep calling a hook another test set, or using
+// a fixture already closed.
+func stopJoinSweepAtCleanup(t *testing.T, cancel context.CancelFunc, done <-chan struct{}, release ...func()) {
+	t.Helper()
+	t.Cleanup(func() {
+		cancel()
+		for _, r := range release {
+			r()
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Minute):
+			t.Error("the sweep did not end")
+		}
+	})
 }
 
 // insertDanglingResourceTags links tag to n resource ids from missingJoinRefID
@@ -315,6 +341,86 @@ func testDanglingJoinRowsPastARepairedFullBatch(t *testing.T, ctx *MahresourcesC
 	}
 }
 
+// seedDanglingNoteTags writes, in one statement, n note_tags rows with note
+// ids first to first+n-1 and tag id first, none of which exists.
+func seedDanglingNoteTags(t *testing.T, ctx *MahresourcesContext, first, n int) {
+	t.Helper()
+	seedJoinRows(t, ctx, "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO note_tags (note_id, tag_id) SELECT CAST(? AS BIGINT) + i, CAST(? AS BIGINT) FROM n", n-1, first, first)
+}
+
+// testDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor: a table is walked
+// up to the last row it held when the sweep started it; rows written after
+// that wait for the next sweep. Here each delete in note_tags is preceded by a
+// full batch of new dangling rows ahead of the cursor (note and tag ids above
+// every row there, so later in either key order, and later rowids). Without the
+// bound each new batch fills the next read, and the sweep never reaches
+// resource_tags; the hook stops adding after appendCap batches, so that shows
+// as appendCap batches instead of one.
+func testDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor(t *testing.T, ctx *MahresourcesContext) {
+	tables, err := models.ManyToManyJoinTables(ctx.db)
+	if err != nil {
+		t.Fatalf("ManyToManyJoinTables: %v", err)
+	}
+	order := map[string]int{}
+	for i, jt := range tables {
+		order[jt.Name] = i
+	}
+	if order["note_tags"] >= order["resource_tags"] {
+		t.Fatalf("join tables %v, want note_tags before resource_tags", tables)
+	}
+	tag := &models.Tag{Name: "join-sweep-ahead"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	// A full batch, so the walk reads note_tags again after it.
+	seedDanglingNoteTags(t, ctx, missingJoinRefID, danglingJoinRowBatch)
+	const appendCap = 10
+	appended := 0
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table != "note_tags" || appended == appendCap {
+			return
+		}
+		appended++
+		seedDanglingNoteTags(t, ctx, missingJoinRefID+appended*100_000, danglingJoinRowBatch)
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if appended != 1 {
+		t.Errorf("note_tags was read in %d full batches, want 1: the walk went on into rows written after it started the table", appended)
+	}
+	if got := removed["note_tags"]; got != danglingJoinRowBatch {
+		t.Errorf("removed %d note_tags rows, want the %d there when the table started", got, danglingJoinRowBatch)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d resource_tags rows, want 1", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM note_tags"); n != int64(appended*danglingJoinRowBatch) {
+		t.Errorf("%d note_tags rows left, want the %d written during the sweep", n, appended*danglingJoinRowBatch)
+	}
+
+	danglingJoinRowsBeforeDelete = nil
+	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["note_tags"]; got != int64(appended*danglingJoinRowBatch) {
+		t.Errorf("the next sweep removed %d note_tags rows, want the %d written during the first", got, appended*danglingJoinRowBatch)
+	}
+}
+
+func TestDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor(t *testing.T) {
+	testDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowSweepLeavesRowsWrittenAheadOfItsCursor(t, newProductionSQLiteJoinSweepContext(t))
+}
+
 // testDanglingJoinRowSweepContinuesPastAFailingTable: a table the sweep cannot
 // read does not stop it from cleaning the tables after it, and the error names
 // that table.
@@ -438,7 +544,6 @@ func testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t *testing.T, ctx *Mahr
 		t.Fatalf("drop table: %v", err)
 	}
 	stop, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	danglingJoinRowsBeforeDelete = func(table string) {
 		if table == "resource_tags" {
 			cancel()
@@ -451,6 +556,7 @@ func testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t *testing.T, ctx *Mahr
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	done := ctx.StartDanglingJoinRowSweep(stop, time.Hour)
+	stopJoinSweepAtCleanup(t, cancel, done)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
@@ -543,8 +649,8 @@ func testDanglingJoinRowSweepRunsPeriodically(t *testing.T, ctx *MahresourcesCon
 	}
 	insert(missingJoinRefID)
 	stop, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	done := ctx.StartDanglingJoinRowSweep(stop, 20*time.Millisecond)
+	stopJoinSweepAtCleanup(t, cancel, done)
 	waitForJoinRowCount(t, ctx, 0, "after the first sweep")
 	insert(missingJoinRefID + 1)
 	waitForJoinRowCount(t, ctx, 0, "after a later sweep")
@@ -740,8 +846,8 @@ func TestDanglingJoinRowSweepFirstRunWaitsAtMostOneInterval(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 	stop, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	done := ctx.StartDanglingJoinRowSweep(stop, 50*time.Millisecond)
+	stopJoinSweepAtCleanup(t, cancel, done)
 	waitForJoinRowCount(t, ctx, 0, "after the first sweep")
 	cancel()
 	select {
@@ -913,12 +1019,14 @@ func testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter(t *testing.T, commit boo
 		err     error
 	}
 	sweep := make(chan result, 1)
+	c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	done := make(chan struct{})
 	go func() {
-		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		defer close(done)
 		removed, err := ctx.DeleteDanglingJoinRows(c)
 		sweep <- result{removed, err}
 	}()
+	stopJoinSweepAtCleanup(t, cancel, done, func() { writer.Rollback() })
 	select {
 	case <-reached:
 	case r := <-sweep:

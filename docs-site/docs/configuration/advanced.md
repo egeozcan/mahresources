@@ -564,17 +564,21 @@ groups" count. A background sweep deletes such rows.
 | `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
 
 The sweep only deletes a link whose item on one side no longer exists. It checks
-again inside each delete and works in batches of 500. On PostgreSQL each batch
+again inside each delete and works in batches of 500. It goes through each link
+table up to the last row the table held when the sweep reached it; rows written
+after that are left for the next sweep. On PostgreSQL each batch
 first locks the link table and then the two tables the links point at, without
 waiting for either lock. If another transaction is in the way (one that wrote to
 the linked tables and has not committed yet, or one building an index on the
 link table), the batch is tried again, five attempts in all, 200 ms apart, and
 then left for a later sweep; the server log counts the rows of such batches as
 deferred. A link row another transaction is changing is skipped without waiting
-and left for a later sweep too, but it is not counted as deferred. On SQLite each
+and left for a later sweep too, but it is not counted as deferred. So on PostgreSQL a
+write to the linked tables or to the same link waits for at most one batch. On SQLite each
 delete, like any write, waits for the database's write lock, up to the busy
-timeout. Either way, a write to the linked tables or to the same link waits for
-at most one batch. On PostgreSQL a batch's delete statement is stopped after 2
+timeout, and releases it before the sweep reads the next batch. SQLite does not
+hand the lock to waiting writers in turn, so a write competing with the sweep is
+still subject to its own busy timeout. On PostgreSQL a batch's delete statement is stopped after 2
 seconds, then tried again and left for a later sweep like a batch whose locks
 were refused, and if the sweep stalls for 2 seconds between a batch's
 statements, PostgreSQL ends its connection, which releases the locks, and the

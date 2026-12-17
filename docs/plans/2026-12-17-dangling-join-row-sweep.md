@@ -24,7 +24,12 @@ counts can be off. Nothing removes it.
 - Each table is walked once in batches of 500. Postgres walks by keyset in
   primary-key order (each read starts after the last pair of the one before);
   SQLite walks by rowid from the lowest, so it also reaches rows whose key is
-  NULL or not an integer, and rows at zero or negative rowids.
+  NULL or not an integer, and rows at zero or negative rowids. A walk ends at
+  the greatest key (SQLite: rowid) the table held when the walk started it,
+  read before the first batch (Postgres: in the read-only transaction that
+  reads the key's column order); an empty table is not walked. Rows written
+  later wait for the next sweep, so dangling rows written ahead of the cursor
+  as fast as the walk removes them cannot keep it from the later tables.
   1. A read picks up to 500 rows with a missing side: on Postgres each row's
      ctid and key, on SQLite its rowid. On SQLite it is a plain query outside
      any transaction, so it never holds the writer lock. On Postgres it runs
@@ -43,7 +48,10 @@ counts can be off. Nothing removes it.
        rows, each dangling when it runs, and never a live one. Writers are
        serialized: a transaction with uncommitted writes holds the writer
        lock, so the delete waits for it (up to `busy_timeout`) and then sees
-       what it committed.
+       what it committed. Each delete releases the writer lock before the
+       next read; SQLite does not grant the lock to waiting writers in turn,
+       so a competing write stays subject to its own `busy_timeout` (there is
+       no "at most one batch" bound as on Postgres).
      - Postgres: the delete looks the rows up by ctid (a TID scan, whatever
        index the planner would otherwise pick) and deletes a row only if the
        tuple at that ctid still holds the key read there and that key is still
@@ -95,7 +103,9 @@ counts can be off. Nothing removes it.
        the table is reported as failed.
   3. Repeat until a read returns less than a full batch.
 - A table that fails is reported in the returned error and the sweep goes on to
-  the next; only cancellation ends it early, checked before each table starts,
+  the next; only cancellation ends it early (a commit that fails with
+  `sql.ErrTxDone` because the cancellation rolled its transaction back reports
+  the cancellation, not a table failure), checked before each table starts,
   so a table that returned without an error after the cancellation is the
   last. The periodic sweep logs those
   failures even when shutdown interrupted it; it does not log the
@@ -127,7 +137,9 @@ counts can be off. Nothing removes it.
   join table are removed and counted; live rows survive; more than one batch is
   removed, at most 500 rows a delete; a parent that reappears between read and
   delete is spared (on Postgres a row trigger shows the row was never deleted);
-  the periodic start removes rows; a sweep cancelled in a table in the middle
+  the periodic start removes rows; dangling rows written ahead of the cursor
+  during a sweep wait for the next one, and the sweep reaches the later tables;
+  a sweep cancelled in a table in the middle
   starts no later table; a sweep called inside `WithTransaction` returns an
   error and deletes nothing; a table failure in a periodic sweep that shutdown
   interrupted is still logged, the cancellation is not.
@@ -135,7 +147,12 @@ counts can be off. Nothing removes it.
   delay starts the first sweep after one interval; rows with a NULL or
   malformed key, and rows at zero, negative and the smallest rowids, are
   removed.
-- Postgres only: a sweep does not wait on a row another transaction holds; a
+- Postgres only: a sweep does not wait on a row another transaction holds and
+  counts the rows it skips neither as removed nor as deferred; the keyset walk
+  compares the whole key in its order (several tags over overlapping resource
+  ids, batch boundaries inside a tag, in `resource_tags`, keyed `tag_id` first);
+  a cancellation after a batch's delete and before its commit is reported as
+  the cancellation; a
   link inserted in a transaction still open while the sweep runs survives; a
   tag re-created with its old id and linked in a still open transaction defers
   the batch and keeps the link; a tag re-created while the delete runs waits on
@@ -193,3 +210,22 @@ counts can be off. Nothing removes it.
 - Correction to #222's note: a SQLite join table created by GORM does carry
   `ON DELETE CASCADE` foreign keys (`PRAGMA foreign_key_list(resource_tags)`).
   Postgres join tables do not. `bulk-resource-uploads.md` now says so.
+- Review loop (pi, GPT-6.3-astra, 8 rounds). Blocking findings per round:
+  3, 2, 2, 1, 2, 2, 2, 0.
+  - Round 1-2: keyset walks, per-table error isolation, SQLite rowid walk
+    (NULL and malformed keys), indexed parent checks.
+  - Rounds 2-3 showed a parent can come back under its old id (GORM `Save`
+    falls back to `Create`, e.g. `UpdateTag`), so a recheck alone cannot be
+    exact on Postgres. Redesigned: each batch takes `SHARE NOWAIT` on its
+    parent tables and `ROW EXCLUSIVE NOWAIT` on the join table, then deletes.
+  - Rounds 4-7 hardened the guard rails: ctid/tableoid addressing, refusing a
+    transaction-bound handle, `row_security`, `jit`, statement and idle
+    timeouts, bounded reads.
+  - Declined: SQLite busy_timeout vs the 5 s shutdown wait (same as the other
+    sweeps); a blocked `/logs` insert under an operator-held lock; an
+    unreachable model redeclaring a join table; temporary tables and a
+    user-added `rowid` column shadowing the schema (nothing in the app creates
+    either); a sparse-table read under an operator `statement_timeout`.
+  - Follow-ups: the `Save`-to-`Create` resurrection of concurrently deleted
+    rows (pre-existing, 57 call sites); windowed candidate reads for very
+    sparse tables.

@@ -126,7 +126,11 @@ func withoutCancellation(err error) error {
 // key's order, on SQLite in rowid order from the lowest rowid (zero and
 // negative included), which also reaches rows whose key is NULL or not an
 // integer (SQLite tables are not STRICT); such a key points at no row, so the
-// row is dangling. Each batch is read first, apart from its delete, and the
+// row is dangling. The walk ends at the greatest key (on SQLite, rowid) the
+// table holds when the walk starts it, and an empty table is not walked: a row
+// written later waits for the next sweep, so new dangling rows written ahead
+// of the walk as fast as it removes them cannot keep it from the tables after.
+// Each batch is read first, apart from its delete, and the
 // read takes no write lock: on SQLite it is a plain query, outside any
 // transaction, so it never holds the writer lock; on PostgreSQL it runs in a
 // short READ ONLY transaction, so its ACCESS SHARE lock on the tables it reads
@@ -135,7 +139,8 @@ func withoutCancellation(err error) error {
 // REINDEX rebuilding it), and the transaction's lock_timeout
 // (danglingJoinRowReadLockTimeout; it bounds the wait for a lock, not the
 // scan) ends the wait: the table fails and the sweep goes on to the next. The
-// primary key's columns are read from the catalog the same way. The delete
+// primary key's columns, from the catalog, and the greatest key are read the
+// same way, in one such transaction. The delete
 // then names the positions the read found and checks again that a side is
 // missing, so a row whose missing side appeared in between survives.
 //
@@ -307,10 +312,19 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 	table := db.Statement.Quote(jt.Name)
 	col := func(i int) string { return "j." + db.Statement.Quote(jt.Columns[i].Column) }
 	dangling := fmt.Sprintf("(NOT %s OR NOT %s)", parentExists(db, jt.Columns[0], col(0), ""), parentExists(db, jt.Columns[1], col(1), ""))
+	// The walk ends at the highest rowid the table holds now (see
+	// DeleteDanglingJoinRows); an empty table has nothing to walk.
+	var last sql.NullInt64
+	if err := db.Raw(fmt.Sprintf("SELECT MAX(rowid) FROM %s", table)).Row().Scan(&last); err != nil {
+		return 0, 0, err
+	}
+	if !last.Valid {
+		return 0, 0, nil
+	}
 	// The first read has no lower bound: an insert that names a rowid can give
 	// a row zero, a negative rowid or the smallest int64.
 	selectBatch := func(after string) string {
-		return fmt.Sprintf("SELECT j.rowid FROM %s j WHERE %s%s ORDER BY j.rowid LIMIT %d", table, after, dangling, danglingJoinRowBatch)
+		return fmt.Sprintf("SELECT j.rowid FROM %s j WHERE %sj.rowid <= ? AND %s ORDER BY j.rowid LIMIT %d", table, after, dangling, danglingJoinRowBatch)
 	}
 	selectFirst, selectNext := selectBatch(""), selectBatch("j.rowid > ? AND ")
 	// The delete names rowids only. One reused since the read holds another
@@ -319,9 +333,9 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 	var cursor *int64
 	for {
 		var batch []int64
-		read := db.Raw(selectFirst)
+		read := db.Raw(selectFirst, last.Int64)
 		if cursor != nil {
-			read = db.Raw(selectNext, *cursor)
+			read = db.Raw(selectNext, *cursor, last.Int64)
 		}
 		if err := read.Scan(&batch).Error; err != nil {
 			return removed, 0, err
@@ -380,7 +394,7 @@ const danglingJoinRowIdleTimeout = 2 * time.Second
 // and it waits for none of them without bound. row_security is off, so a
 // policy that would hide a row fails the read instead.
 func readJoinRowsPostgres(db *gorm.DB, read func(tx *gorm.DB) error) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+	return sweepTransactionError(db.Statement.Context, db.Transaction(func(tx *gorm.DB) error {
 		for _, set := range []string{
 			fmt.Sprintf("SET LOCAL lock_timeout = '%s'", danglingJoinRowReadLockTimeout),
 			"SET LOCAL row_security = off",
@@ -390,7 +404,20 @@ func readJoinRowsPostgres(db *gorm.DB, read func(tx *gorm.DB) error) error {
 			}
 		}
 		return read(tx)
-	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true}))
+}
+
+// sweepTransactionError returns err, the result of a transaction the sweep
+// began on c, with c's error in place of sql.ErrTxDone once c is done.
+// database/sql rolls a transaction back on its own when its context is
+// cancelled, so a cancellation after the last statement and before the commit
+// makes the commit fail with sql.ErrTxDone: that is the cancellation, not a
+// failure of the table. Any other error is returned as it is.
+func sweepTransactionError(c context.Context, err error) error {
+	if errors.Is(err, sql.ErrTxDone) && c.Err() != nil {
+		return c.Err()
+	}
+	return err
 }
 
 // PostgreSQL error codes a batch handles: a lock it was refused or waited
@@ -422,15 +449,27 @@ type joinRowPosition struct {
 
 func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt models.JoinTable) (removed, deferred int64, err error) {
 	db := ctx.db.WithContext(c)
+	q := func(name string) string { return db.Statement.Quote(name) }
+	table := q(jt.Name)
 	var cols [2]models.JoinColumn
+	var a, b string
+	// The walk ends at the greatest key the table holds now (see
+	// DeleteDanglingJoinRows), read with the key's columns; an empty table has
+	// nothing to walk.
+	var last []joinRowPosition
 	if err := readJoinRowsPostgres(db, func(tx *gorm.DB) (err error) {
-		cols, err = joinKeyOrder(tx, jt)
-		return err
+		if cols, err = joinKeyOrder(tx, jt); err != nil {
+			return err
+		}
+		a, b = q(cols[0].Column), q(cols[1].Column)
+		return tx.Raw(fmt.Sprintf("SELECT j.%s AS a, j.%s AS b FROM %s j ORDER BY j.%s DESC, j.%s DESC LIMIT 1", a, b, table, a, b)).Scan(&last).Error
 	}); err != nil {
 		return 0, 0, err
 	}
-	q := func(name string) string { return db.Statement.Quote(name) }
-	table, a, b := q(jt.Name), q(cols[0].Column), q(cols[1].Column)
+	if len(last) == 0 {
+		return 0, 0, nil
+	}
+	end := last[0]
 	// OFFSET 0 keeps each check a lookup in the parent's primary key per row.
 	// Without it the planner may hash the whole parent table, every batch.
 	dangling := fmt.Sprintf("(NOT %s OR NOT %s)", parentExists(db, cols[0], "j."+a, " OFFSET 0"), parentExists(db, cols[1], "j."+b, " OFFSET 0"))
@@ -451,22 +490,23 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		fmt.Sprintf("LOCK TABLE %s IN SHARE MODE NOWAIT", strings.Join(parents, ", ")),
 	}
 	// Keyset pagination: each batch starts after the last pair of the one
-	// before, whatever its delete removed or deferred. The casts keep Postgres
-	// from typing the parameters as text.
+	// before, whatever its delete removed or deferred, and none goes past end.
+	// The casts keep Postgres from typing the parameters as text.
+	pair := fmt.Sprintf("(j.%s, j.%s)", a, b)
 	selectBatch := func(after string) string {
-		return fmt.Sprintf("SELECT j.ctid::text AS tid, j.%s AS a, j.%s AS b FROM %s j WHERE %s%s ORDER BY j.%s, j.%s LIMIT %d",
-			a, b, table, dangling, after, a, b, danglingJoinRowBatch)
+		return fmt.Sprintf("SELECT j.ctid::text AS tid, j.%s AS a, j.%s AS b FROM %s j WHERE %s%s AND %s <= (CAST(? AS BIGINT), CAST(? AS BIGINT)) ORDER BY j.%s, j.%s LIMIT %d",
+			a, b, table, dangling, after, pair, a, b, danglingJoinRowBatch)
 	}
 	selectFirst := selectBatch("")
-	selectNext := selectBatch(fmt.Sprintf(" AND (j.%s, j.%s) > (CAST(? AS BIGINT), CAST(? AS BIGINT))", a, b))
+	selectNext := selectBatch(fmt.Sprintf(" AND %s > (CAST(? AS BIGINT), CAST(? AS BIGINT))", pair))
 
 	var cursor *joinRowPosition
 	for {
 		var batch []joinRowPosition
 		if err := readJoinRowsPostgres(db, func(tx *gorm.DB) error {
-			read := tx.Raw(selectFirst)
+			read := tx.Raw(selectFirst, end.A, end.B)
 			if cursor != nil {
-				read = tx.Raw(selectNext, cursor.A, cursor.B)
+				read = tx.Raw(selectNext, cursor.A, cursor.B, end.A, end.B)
 			}
 			return read.Scan(&batch).Error
 		}); err != nil {
@@ -501,7 +541,7 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		)
 		var n int64
 		attempt := func() error {
-			return db.Transaction(func(tx *gorm.DB) error {
+			return sweepTransactionError(c, db.Transaction(func(tx *gorm.DB) error {
 				// lock_timeout bounds every other lock the batch waits for
 				// while it holds the parents (the delete's own, implicit
 				// ones): a timeout is lock_not_available too, so it is retried
@@ -541,7 +581,7 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 				}
 				n = res.RowsAffected
 				return res.Error
-			}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+			}, &sql.TxOptions{Isolation: sql.LevelReadCommitted}))
 		}
 		// Writes to the parent tables are usually short, so a refused lock is
 		// tried again a few times before the batch is deferred; otherwise a
