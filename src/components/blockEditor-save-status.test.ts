@@ -587,3 +587,82 @@ describe('startWriting', () => {
     expect(key.defaultPrevented).toBe(false);
   });
 });
+
+describe('unsubmitted fields', () => {
+  // A root that records its capture listeners, and a plugin input inside a plugin block's card.
+  function withRoot(ed: any) {
+    const handlers: Record<string, (e: any) => void> = {};
+    ed._root = {
+      contains: () => true,
+      addEventListener: (type: string, fn: any) => { if (!handlers[type]) handlers[type] = fn; },
+      dataset: {},
+    };
+    ed._setupUnsubmitted();
+    const card = { dataset: { blockType: 'plugin:x', blockId: '7' } };
+    const input: any = {
+      nodeType: 1,
+      isConnected: true,
+      closest: (sel: string) => (sel === '.block-card' ? card : null),
+      matches: () => true,
+    };
+    return { input, type: (el: any) => handlers.input({ target: el }) };
+  }
+  const pluginEditor = () => editor([{ id: 7, type: 'plugin:x', content: {} }, { id: 8, type: 'text', content: { text: 'o' } }]);
+
+  it('ignores a plugin field in view mode and arms no beforeunload', () => {
+    const ed = pluginEditor();
+    const { input, type } = withRoot(ed);
+    type(input);
+    expect(ed.unsubmitted[7]).toBeUndefined();
+    expect(ed.saveStatus[7]).toBeUndefined();
+    expect(listeners).not.toContain('beforeunload');
+  });
+
+  it('ignores a field in a block whose edit UI is closed, counts it once open', () => {
+    const ed = pluginEditor();
+    const { input, type } = withRoot(ed);
+    ed.editMode = true;
+    type(input);
+    expect(ed.unsubmitted[7]).toBeUndefined();
+    ed.editingBlocks.add('7');
+    type(input);
+    expect(ed.unsubmitted[7]).toBe(true);
+    expect(ed.saveStatus[7]).toBe('unsubmitted');
+    expect(listeners).toContain('beforeunload');
+  });
+
+  it('the bar names unsubmitted blocks after failed and saving, and the settle announcement waits', async () => {
+    const ed = pluginEditor();
+    const region = ed.$refs.liveRegion;
+    const { input, type } = withRoot(ed);
+    ed.editMode = true;
+    ed.editingBlocks.add('7');
+    ed.lastSavedAt = '14:02';
+    type(input);
+    expect(ed.saveSummary).toBe('1 block not submitted');
+    ed._burstOpen = true;
+    ed.updateBlockContent(8, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(3000);
+    expect(ed.saveSummary).toBe('1 block not submitted');
+    expect(region.textContent).not.toBe('All changes saved');
+    ed._clearUnsubmitted(7);
+    await tick(2500);
+    expect(ed.saveSummary).toMatch(/^All changes saved/);
+    expect(region.textContent).toBe('All changes saved');
+  });
+
+  it('a failed block outranks the unsubmitted count', () => {
+    const ed = pluginEditor();
+    ed.saveStatus = { ...ed.saveStatus, 7: 'unsubmitted', 8: 'error' };
+    ed.failedCount = 1;
+    expect(ed.saveSummary).toBe("Couldn't save 1 block");
+  });
+
+  it('counts several blocks in the plural', () => {
+    const ed = pluginEditor();
+    ed.saveStatus = { ...ed.saveStatus, 7: 'unsubmitted', 8: 'unsubmitted' };
+    expect(ed.saveSummary).toBe('2 blocks not submitted');
+  });
+});

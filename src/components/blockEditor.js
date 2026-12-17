@@ -3868,7 +3868,9 @@ export function blockEditor(noteId, initialBlocks = []) {
           : el.matches(NATIVE_FIELD) && (!!el.closest('form') || el.hasAttribute('name'));
         if (!holdsData) return;
         const block = this.blocks.find((b) => String(b.id) === card.dataset.blockId);
-        if (block) this._markUnsubmitted(block.id, el);
+        // Only a field in a block's edit UI counts: in view mode nothing could submit it
+        // and no Done press would clear it.
+        if (block && this.blockEditing(block.id)) this._markUnsubmitted(block.id, el);
       };
       this._root.addEventListener('input', onField, true);
       this._root.addEventListener('change', onField, true);
@@ -4128,14 +4130,18 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (busy || failed) {
         clearTimeout(settleTimer);
         settleTimer = null;
-      } else if (this._burstOpen && settleTimer === null) {
+      } else if (this._burstOpen && settleTimer === null && !this._unsubmittedCount()) {
         settleTimer = this._later(() => {
           settleTimer = null;
-          if (!this._burstOpen || this._anyBusy() || this.failedCount) return;
+          if (!this._burstOpen || this._anyBusy() || this.failedCount || this._unsubmittedCount()) return;
           this._burstOpen = false;
           this.announce('All changes saved');
         }, SETTLE_ANNOUNCE_MS);
       }
+    },
+
+    _unsubmittedCount() {
+      return Object.values(this.saveStatus).filter((s) => s === 'unsubmitted').length;
     },
 
     _anyBusy() {
@@ -4153,6 +4159,8 @@ export function blockEditor(noteId, initialBlocks = []) {
       const n = this.failedCount;
       if (n > 0) return this.barNotice || `Couldn't save ${n} block${n === 1 ? '' : 's'}`;
       if (this.barSaving) return 'Saving…';
+      const unsent = this._unsubmittedCount();
+      if (unsent > 0) return `${unsent} block${unsent === 1 ? '' : 's'} not submitted`;
       if (this.lastSavedAt) return `All changes saved · ${this.lastSavedAt}`;
       return 'Editing';
     },
