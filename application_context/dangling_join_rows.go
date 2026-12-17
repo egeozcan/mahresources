@@ -35,6 +35,12 @@ var danglingJoinRowSweepFirstRun = 5 * time.Minute
 // change the database in that window.
 var danglingJoinRowsBeforeDelete func(table string)
 
+// danglingJoinRowLockRefused, when set, runs each time a PostgreSQL batch's
+// table lock is refused, after its transaction has rolled back and before the
+// batch is tried again or deferred. Tests use it to end the contention at a
+// known point.
+var danglingJoinRowLockRefused func(table string)
+
 // StartDanglingJoinRowSweep runs DeleteDanglingJoinRows after
 // danglingJoinRowSweepFirstRun (or interval, if shorter) and then every interval
 // until stop is done; the returned channel closes when it has stopped. An
@@ -84,36 +90,53 @@ func (ctx *MahresourcesContext) StartDanglingJoinRowSweep(stop context.Context, 
 // key's order, on SQLite in rowid order from the lowest rowid (zero and
 // negative included), which also reaches rows whose key is NULL or not an
 // integer (SQLite tables are not STRICT); such a key points at no row, so the
-// row is dangling. Each batch is read first with a plain query,
-// outside any transaction, so the scan takes no lock (on SQLite, not the writer
-// lock). The delete then names those exact rows and checks again that a side
-// is missing, so a row whose missing side appeared in between survives. A link
-// committed after the read is not in the batch at all.
+// row is dangling. Each batch is read first with a plain query, outside any
+// transaction, so the scan takes no lock (on SQLite, not the writer lock). The
+// delete then names the positions the read found and checks again that a side
+// is missing, so a row whose missing side appeared in between survives.
 //
-// On SQLite the delete is one statement and writers are serialized: a
-// transaction with uncommitted writes holds the writer lock, so the delete
-// waits for it to commit (up to busy_timeout, like any other write) and then
-// sees what it wrote, and nothing changes under the delete.
+// On SQLite the delete removes, at the batch's rowids, the rows that are
+// dangling when it runs: at most danglingJoinRowBatch rows, never a live one.
+// SQLite reuses the rowid of a deleted row with the highest rowid, so the row
+// at one of those rowids may by then be another link than the one read; it is
+// deleted only if it is dangling too. The delete is one statement and writers
+// are serialized: a transaction with uncommitted writes holds the writer lock,
+// so the delete waits for it to commit (up to busy_timeout, like any other
+// write) and then sees what it wrote, and nothing changes under the delete.
 //
-// On PostgreSQL the delete's check reads its statement snapshot, which misses
-// a side another transaction has written but not committed (a tag recreated
-// with its old id, which a Save on a tag deleted under it does, in a
-// transaction that then finds its link already there), and one committed after
-// the snapshot. So each batch runs in one READ COMMITTED transaction that first
-// locks the tables the join table points at IN SHARE MODE NOWAIT. SHARE
-// conflicts with the ROW EXCLUSIVE lock that an insert, update or delete holds
-// on its table until its transaction ends. While any transaction that wrote to
-// one of those tables is still open, the lock is refused at once: the batch is
-// rolled back, counted as deferred and left for a later sweep, and the walk
-// goes on past it. Once the lock is granted, every earlier write to those
-// tables has committed and no new one can start until the batch commits, so
-// the delete, a later statement with a newer snapshot, sees exactly the rows
-// that exist while it runs. The delete takes its rows FOR UPDATE SKIP LOCKED,
-// so it does not wait on a row lock either (an unlink or a delete holding the
-// row): such a row is skipped and left for a later sweep. The sweep thus never
-// waits on a writer, so it cannot queue behind one or deadlock with one; a
-// write to those tables waits for at most one batch's delete, and only for a
-// batch that held dangling rows when it was read.
+// On PostgreSQL the read also returns each row's ctid, and the delete looks
+// the rows up by ctid (a TID scan: a few hundred tuple fetches, whatever
+// indexes the planner would otherwise pick) and deletes a row only if the
+// tuple at that ctid still holds the key read there and is dangling. A row
+// updated or moved since the read (an UPDATE, VACUUM FULL) is no longer at its
+// ctid and is left for a later sweep; no other row is deleted in its place.
+// The delete's check reads its statement snapshot, which misses a side another
+// transaction has written but not committed (a tag recreated with its old id,
+// which a Save on a tag deleted under it does, in a transaction that then
+// finds its link already there), and one committed after the snapshot. So
+// each batch runs in one READ COMMITTED transaction that first locks the join
+// table IN ROW EXCLUSIVE MODE NOWAIT, the lock its delete needs, and then the
+// tables it points at IN SHARE MODE NOWAIT. SHARE conflicts with the ROW
+// EXCLUSIVE lock that an insert, update or delete holds on its table until its
+// transaction ends; ROW EXCLUSIVE on the join table conflicts with the SHARE
+// lock of a non-concurrent CREATE INDEX on it. Either refused lock rolls the
+// batch back, and it is tried again (danglingJoinRowLockAttempts attempts in
+// all, danglingJoinRowLockRetryDelay apart) and then counted as deferred and
+// left for a later sweep; the walk goes on past it. Taking the join table
+// first means the sweep never holds the parent tables while waiting for it.
+// Once the parent lock is granted, every earlier write to those tables has
+// committed and no new one can start until the batch commits, so the delete,
+// a later statement with a newer snapshot, sees exactly the rows that exist
+// while it runs. The delete takes its rows FOR UPDATE SKIP LOCKED, so it does
+// not wait on a row lock either (an unlink or a delete holding the row): such
+// a row is skipped, not counted (neither removed nor deferred), and left for a
+// later sweep. So none of the locks the batch takes explicitly waits: the sweep
+// does not queue behind a writer's lock on the join table, its parent tables
+// or a join row, and cannot deadlock with one. A lock the statements take
+// implicitly (on an index a REINDEX is rebuilding, say) waits at most the
+// batch's lock_timeout of one second, and then the batch is retried or
+// deferred like a refused lock. A write to the parent tables waits for at most one batch's delete, and only
+// for a batch that held dangling rows when it was read.
 //
 // A table that fails is reported in the returned error and the sweep goes on
 // to the next; only cancellation of c ends it early. Either way the counts of
@@ -194,6 +217,8 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 		return fmt.Sprintf("SELECT j.rowid FROM %s j WHERE %s%s ORDER BY j.rowid LIMIT %d", table, after, dangling, danglingJoinRowBatch)
 	}
 	selectFirst, selectNext := selectBatch(""), selectBatch("j.rowid > ? AND ")
+	// The delete names rowids only. One reused since the read holds another
+	// link, deleted only if it is dangling too (see DeleteDanglingJoinRows).
 	del := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT j.rowid FROM %s j WHERE j.rowid IN ? AND %s)", table, table, dangling)
 	var cursor *int64
 	for {
@@ -225,17 +250,23 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 	}
 }
 
-// errJoinRowBatchDeferred rolls back a Postgres batch whose parent tables
-// another transaction is writing to.
+// errJoinRowBatchDeferred rolls back a Postgres batch whose join table or
+// parent tables another transaction holds in a conflicting mode.
 var errJoinRowBatchDeferred = errors.New("join row batch deferred")
 
-// A Postgres batch whose parent tables cannot be locked is tried this many
-// times, this far apart, before it is deferred. Variables so tests can shorten
-// the wait.
-var (
+// A Postgres batch whose tables cannot be locked is tried this many times in
+// all, this far apart, before it is deferred.
+const (
 	danglingJoinRowLockAttempts   = 5
 	danglingJoinRowLockRetryDelay = 200 * time.Millisecond
 )
+
+// joinRowPosition is a Postgres join row as a batch's read found it: its ctid
+// (as text) and its key.
+type joinRowPosition struct {
+	Tid  string
+	A, B int64
+}
 
 func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt models.JoinTable) (removed, deferred int64, err error) {
 	db := ctx.db.WithContext(c)
@@ -258,20 +289,25 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 	for i, p := range parents {
 		parents[i] = q(p)
 	}
-	lock := fmt.Sprintf("LOCK TABLE %s IN SHARE MODE NOWAIT", strings.Join(parents, ", "))
+	// The join table first: its delete needs ROW EXCLUSIVE, and waiting for
+	// that with the parents held would hold up every write to them.
+	locks := []string{
+		fmt.Sprintf("LOCK TABLE %s IN ROW EXCLUSIVE MODE NOWAIT", table),
+		fmt.Sprintf("LOCK TABLE %s IN SHARE MODE NOWAIT", strings.Join(parents, ", ")),
+	}
 	// Keyset pagination: each batch starts after the last pair of the one
 	// before, whatever its delete removed or deferred. The casts keep Postgres
 	// from typing the parameters as text.
 	selectBatch := func(after string) string {
-		return fmt.Sprintf("SELECT j.%s AS a, j.%s AS b FROM %s j WHERE %s%s ORDER BY j.%s, j.%s LIMIT %d",
+		return fmt.Sprintf("SELECT j.ctid::text AS tid, j.%s AS a, j.%s AS b FROM %s j WHERE %s%s ORDER BY j.%s, j.%s LIMIT %d",
 			a, b, table, dangling, after, a, b, danglingJoinRowBatch)
 	}
 	selectFirst := selectBatch("")
 	selectNext := selectBatch(fmt.Sprintf(" AND (j.%s, j.%s) > (CAST(? AS BIGINT), CAST(? AS BIGINT))", a, b))
 
-	var cursor *struct{ A, B int64 }
+	var cursor *joinRowPosition
 	for {
-		var batch []struct{ A, B int64 }
+		var batch []joinRowPosition
 		read := db.Raw(selectFirst)
 		if cursor != nil {
 			read = db.Raw(selectNext, cursor.A, cursor.B)
@@ -286,28 +322,47 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		if danglingJoinRowsBeforeDelete != nil {
 			danglingJoinRowsBeforeDelete(jt.Name)
 		}
-		pairs := make([]string, len(batch))
-		args := make([]any, 0, 2*len(batch))
+		// The ctids twice as an array, so both the delete and its subquery
+		// are TID scans, and each with its key, so a tuple at a read ctid is
+		// deleted only if it still holds the key read there.
+		tids := make([]string, len(batch))
+		rows := make([]string, len(batch))
+		keyed := make([]any, 0, 3*len(batch))
 		for i, row := range batch {
-			pairs[i] = "(CAST(? AS BIGINT), CAST(? AS BIGINT))"
-			args = append(args, row.A, row.B)
+			tids[i] = `"` + row.Tid + `"`
+			rows[i] = "(CAST(? AS tid), CAST(? AS BIGINT), CAST(? AS BIGINT))"
+			keyed = append(keyed, row.Tid, row.A, row.B)
 		}
+		tidArray := "{" + strings.Join(tids, ",") + "}"
+		args := append([]any{tidArray, tidArray}, keyed...)
 		del := fmt.Sprintf(
-			"DELETE FROM %s WHERE (%s, %s) IN (SELECT j.%s, j.%s FROM %s j WHERE (j.%s, j.%s) IN (VALUES %s) AND %s FOR UPDATE SKIP LOCKED)",
-			table, a, b, a, b, table, a, b, strings.Join(pairs, ", "), dangling,
+			"DELETE FROM %s WHERE ctid = ANY(CAST(? AS tid[])) AND ctid IN (SELECT j.ctid FROM %s j WHERE j.ctid = ANY(CAST(? AS tid[])) AND (j.ctid, j.%s, j.%s) IN (VALUES %s) AND %s FOR UPDATE SKIP LOCKED)",
+			table, table, a, b, strings.Join(rows, ", "), dangling,
 		)
 		var n int64
 		attempt := func() error {
 			return db.Transaction(func(tx *gorm.DB) error {
-				if err := tx.Exec(lock).Error; err != nil {
-					// SQLSTATE 55P03, lock_not_available: a transaction that
-					// wrote to a parent table is still open.
-					if strings.Contains(err.Error(), "55P03") {
-						return errJoinRowBatchDeferred
-					}
+				// Bounds every other lock the batch waits for while it holds
+				// the parents (the delete's own, implicit ones): a timeout is
+				// lock_not_available too, so it is retried and deferred like a
+				// refused LOCK TABLE.
+				if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
 					return err
 				}
+				for _, lock := range locks {
+					if err := tx.Exec(lock).Error; err != nil {
+						// lock_not_available: another transaction holds the
+						// table in a conflicting mode.
+						if isLockContentionError(err) {
+							return errJoinRowBatchDeferred
+						}
+						return err
+					}
+				}
 				res := tx.Exec(del, args...)
+				if isLockContentionError(res.Error) {
+					return errJoinRowBatchDeferred
+				}
 				n = res.RowsAffected
 				return res.Error
 			}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -316,14 +371,21 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		// tried again a few times before the batch is deferred; otherwise a
 		// steady stream of unrelated writes (the hash and thumbnail workers
 		// update resources) could defer every batch.
-		err := attempt()
-		for i := 1; i < danglingJoinRowLockAttempts && errors.Is(err, errJoinRowBatchDeferred); i++ {
-			select {
-			case <-c.Done():
-				return removed, deferred, c.Err()
-			case <-time.After(danglingJoinRowLockRetryDelay):
+		var err error
+		for i := 0; i < danglingJoinRowLockAttempts; i++ {
+			if i > 0 {
+				select {
+				case <-c.Done():
+					return removed, deferred, c.Err()
+				case <-time.After(danglingJoinRowLockRetryDelay):
+				}
 			}
-			err = attempt()
+			if err = attempt(); !errors.Is(err, errJoinRowBatchDeferred) {
+				break
+			}
+			if danglingJoinRowLockRefused != nil {
+				danglingJoinRowLockRefused(jt.Name)
+			}
 		}
 		switch {
 		case errors.Is(err, errJoinRowBatchDeferred):

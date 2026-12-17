@@ -5,12 +5,14 @@ package application_context
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"mahresources/models"
 
 	"github.com/jmoiron/sqlx"
+	"gorm.io/gorm"
 )
 
 func TestDanglingJoinRowsRemovedEverywhere_Postgres(t *testing.T) {
@@ -446,9 +448,97 @@ func TestDanglingJoinRowSweepDefersBehindAnOpenWriteToAParentTable_Postgres(t *t
 	}
 }
 
+// A transaction holding SHARE on the join table itself (a non-concurrent
+// CREATE INDEX on it, as EnsureSupplementalIndexes issues at startup) defers
+// the batch. The sweep's delete needs ROW EXCLUSIVE on the join table, which
+// SHARE refuses; were it to wait for that while holding the parent tables in
+// SHARE mode, every write to those tables would queue behind it. So the join
+// table is locked first, without waiting, and a write to a parent table goes
+// through throughout.
+func TestDanglingJoinRowSweepDefersBehindAJoinTableIndexBuild_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-index-build"}
+	res := &models.Resource{Name: "join-sweep-index-build"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 3)
+	builder := ctx.db.Begin()
+	if builder.Error != nil {
+		t.Fatalf("begin: %v", builder.Error)
+	}
+	t.Cleanup(func() { builder.Rollback() })
+	if err := builder.Exec("CREATE INDEX join_sweep_index_build ON resource_tags (resource_id)").Error; err != nil {
+		t.Fatalf("build the index: %v", err)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM pg_locks WHERE relation = 'resource_tags'::regclass AND mode = 'ShareLock' AND granted"); n != 1 {
+		t.Fatalf("%d SHARE locks granted on resource_tags, want the index build's", n)
+	}
+
+	var refusals []string
+	danglingJoinRowLockRefused = func(table string) { refusals = append(refusals, table) }
+	t.Cleanup(func() { danglingJoinRowLockRefused = nil })
+
+	type result struct {
+		removed, deferred map[string]int64
+		err               error
+	}
+	sweep := make(chan result, 1)
+	go func() {
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		removed, deferred, err := ctx.deleteDanglingJoinRows(c)
+		sweep <- result{removed, deferred, err}
+	}()
+	// Until the sweep returns, keep writing to resources, each write allowed to
+	// wait one second for its lock.
+	var r result
+	for done := false; !done; {
+		select {
+		case r = <-sweep:
+			done = true
+		default:
+		}
+		err := ctx.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '1s'").Error; err != nil {
+				return err
+			}
+			return tx.Exec("UPDATE resources SET name = name WHERE id = ?", res.ID).Error
+		})
+		if err != nil {
+			t.Fatalf("a write to resources waited for the sweep: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.err != nil {
+		t.Fatalf("DeleteDanglingJoinRows (it must not wait on the index build): %v", r.err)
+	}
+	if got := r.removed["resource_tags"]; got != 0 {
+		t.Errorf("removed %d resource_tags rows, want 0", got)
+	}
+	if got := r.deferred["resource_tags"]; got != 3 {
+		t.Errorf("deferred %d resource_tags rows, want 3", got)
+	}
+	if want := strings.Repeat("resource_tags ", danglingJoinRowLockAttempts); strings.Join(refusals, " ")+" " != want {
+		t.Errorf("locks refused for %v, want resource_tags on each of %d attempts", refusals, danglingJoinRowLockAttempts)
+	}
+
+	builder.Rollback()
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 3 {
+		t.Errorf("the next sweep removed %d, want the 3 deferred before", got)
+	}
+}
+
 // A write to a parent table that commits while the batch is retrying its
 // lock does not defer the batch: the sweep tries the lock again and removes
-// the rows in the same sweep.
+// the rows in the same sweep. The writer commits when the first attempt is
+// refused, so without the retry the batch would be deferred.
 func TestDanglingJoinRowSweepRetriesALockHeldBrieflyByAParentWrite_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	tag := &models.Tag{Name: "join-sweep-brief-parent-write"}
@@ -464,24 +554,141 @@ func TestDanglingJoinRowSweepRetriesALockHeldBrieflyByAParentWrite_Postgres(t *t
 	if err := writer.Create(&models.Resource{Name: "join-sweep-brief"}).Error; err != nil {
 		t.Fatalf("create resource: %v", err)
 	}
-	// Commit after the first refused attempt, well inside the retries.
-	committed := make(chan error, 1)
-	go func() {
-		time.Sleep(danglingJoinRowLockRetryDelay / 2)
-		committed <- writer.Commit().Error
-	}()
+	var refusals []string
+	danglingJoinRowLockRefused = func(table string) {
+		refusals = append(refusals, table)
+		if len(refusals) == 1 {
+			if err := writer.Commit().Error; err != nil {
+				t.Errorf("commit: %v", err)
+			}
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowLockRefused = nil })
 
 	removed, deferred, err := ctx.deleteDanglingJoinRows(context.Background())
 	if err != nil {
 		t.Fatalf("DeleteDanglingJoinRows: %v", err)
 	}
-	if err := <-committed; err != nil {
-		t.Fatalf("commit: %v", err)
+	if fmt.Sprint(refusals) != "[resource_tags]" {
+		t.Errorf("locks refused for %v, want once for resource_tags", refusals)
 	}
 	if got := removed["resource_tags"]; got != 3 {
 		t.Errorf("removed %d resource_tags rows, want 3", got)
 	}
 	if len(deferred) != 0 {
 		t.Errorf("deferred %v, want nothing", deferred)
+	}
+}
+
+// joinRowCtid returns the ctid of the resource_tags row with resourceID.
+func joinRowCtid(t *testing.T, ctx *MahresourcesContext, resourceID int) string {
+	t.Helper()
+	var tid string
+	if err := ctx.db.Raw("SELECT ctid::text FROM resource_tags WHERE resource_id = ?", resourceID).Scan(&tid).Error; err != nil {
+		t.Fatalf("read ctid: %v", err)
+	}
+	return tid
+}
+
+// A dangling row updated between the read and the delete has a new ctid. The
+// delete looks it up at the ctid the read returned, finds no live tuple there
+// and leaves the row; the next sweep removes it.
+func TestDanglingJoinRowMovedSinceTheReadIsLeft_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-moved"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 2)
+	var before, after string
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table != "resource_tags" || before != "" {
+			return
+		}
+		before = joinRowCtid(t, ctx, missingJoinRefID)
+		if err := ctx.db.Exec("UPDATE resource_tags SET tag_id = tag_id WHERE resource_id = ?", missingJoinRefID).Error; err != nil {
+			t.Errorf("update the row: %v", err)
+		}
+		after = joinRowCtid(t, ctx, missingJoinRefID)
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if before == "" || before == after {
+		t.Fatalf("the row's ctid went from %q to %q, want it moved", before, after)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d, want only the row that did not move", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ?", missingJoinRefID); n != 1 {
+		t.Fatal("the row that moved was deleted")
+	}
+
+	danglingJoinRowsBeforeDelete = nil
+	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("the next sweep removed %d, want the row that moved", got)
+	}
+}
+
+// After VACUUM FULL between the read and the delete, a ctid the read returned
+// may hold another row. Here the row read there was unlinked and another
+// dangling row, written after the read, was compacted into its place. The
+// delete checks the key at each ctid, so it deletes nothing: only rows the read
+// found are deleted. The next sweep removes the new row.
+func TestDanglingJoinRowReplacedAtItsCtidIsLeft_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-replaced"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	read := joinRowCtid(t, ctx, missingJoinRefID)
+	replacement := missingJoinRefID + 1
+	var landed string
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table != "resource_tags" || landed != "" {
+			return
+		}
+		for _, sql := range []string{
+			fmt.Sprintf("DELETE FROM resource_tags WHERE resource_id = %d", missingJoinRefID),
+			fmt.Sprintf("INSERT INTO resource_tags (resource_id, tag_id) VALUES (%d, %d)", replacement, tag.ID),
+			"VACUUM FULL resource_tags",
+		} {
+			if err := ctx.db.Exec(sql).Error; err != nil {
+				t.Errorf("%s: %v", sql, err)
+			}
+		}
+		landed = joinRowCtid(t, ctx, replacement)
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if landed != read {
+		t.Fatalf("the new row is at %q, want the read row's ctid %q", landed, read)
+	}
+	if got := removed["resource_tags"]; got != 0 {
+		t.Errorf("removed %d, want 0", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ?", replacement); n != 1 {
+		t.Fatal("the delete removed a row the read never returned")
+	}
+
+	danglingJoinRowsBeforeDelete = nil
+	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("the next sweep removed %d, want the new row", got)
 	}
 }

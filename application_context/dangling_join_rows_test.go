@@ -562,7 +562,15 @@ func TestDanglingJoinRowWithMalformedKeyRemoved(t *testing.T) {
 // cascading foreign keys. createTestContext opens the plain driver instead.
 func newProductionSQLiteJoinSweepContext(t *testing.T) *MahresourcesContext {
 	t.Helper()
-	db, _ := openProductionSQLiteFile(t)
+	ctx, _ := newProductionSQLiteJoinSweepContextAt(t)
+	return ctx
+}
+
+// newProductionSQLiteJoinSweepContextAt is newProductionSQLiteJoinSweepContext
+// that also returns the database file's path.
+func newProductionSQLiteJoinSweepContextAt(t *testing.T) (*MahresourcesContext, string) {
+	t.Helper()
+	db, path := openProductionSQLiteFile(t)
 	if err := db.AutoMigrate(
 		&models.Resource{}, &models.Note{}, &models.Tag{}, &models.Group{},
 		&models.Category{}, &models.NoteType{}, &models.TemplateRevision{},
@@ -583,7 +591,7 @@ func newProductionSQLiteJoinSweepContext(t *testing.T) *MahresourcesContext {
 	}
 	ctx := NewMahresourcesContext(afero.NewMemMapFs(), db, sqlx.NewDb(sqlDB, "sqlite3"), &MahresourcesConfig{DbType: constants.DbTypeSqlite})
 	cleanupMahresourcesTestContext(t, ctx)
-	return ctx
+	return ctx, path
 }
 
 func TestDanglingJoinRowsRemovedEverywhere_ProductionSQLite(t *testing.T) {
@@ -662,4 +670,165 @@ func testDanglingJoinRowsAtNonPositiveRowidsRemoved(t *testing.T, ctx *Mahresour
 
 func TestDanglingJoinRowsAtNonPositiveRowidsRemoved_ProductionSQLite(t *testing.T) {
 	testDanglingJoinRowsAtNonPositiveRowidsRemoved(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+// testDanglingJoinRowLiveAtAReusedRowidKept: SQLite gives a new row the
+// highest rowid plus one, so a row inserted once the highest-rowid row is gone
+// takes that row's rowid. Here, between the read and the delete, the dangling
+// row read at the highest rowid is unlinked and a live link is written, which
+// takes its rowid. The delete names rowids, so it reaches the live link, and
+// its recheck keeps it.
+func testDanglingJoinRowLiveAtAReusedRowidKept(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-reused-rowid"}
+	res := &models.Resource{Name: "join-sweep-reused-rowid"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID)
+	read := countDanglingSweepRows(t, ctx, "SELECT rowid FROM resource_tags WHERE resource_id = ?", missingJoinRefID)
+	var reused int64
+	hooked := false
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table != "resource_tags" || hooked {
+			return
+		}
+		hooked = true
+		if err := ctx.db.Exec("DELETE FROM resource_tags WHERE resource_id = ?", missingJoinRefID).Error; err != nil {
+			t.Errorf("unlink: %v", err)
+		}
+		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", res.ID, tag.ID).Error; err != nil {
+			t.Errorf("link: %v", err)
+		}
+		reused = countDanglingSweepRows(t, ctx, "SELECT rowid FROM resource_tags WHERE resource_id = ?", res.ID)
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if !hooked {
+		t.Fatal("the delete was never reached")
+	}
+	if reused != read {
+		t.Fatalf("the live link has rowid %d, want the dangling row's %d", reused, read)
+	}
+	if got := removed["resource_tags"]; got != 0 {
+		t.Errorf("removed %d, want 0", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID); n != 1 {
+		t.Fatal("the delete removed the live link at the reused rowid")
+	}
+}
+
+func TestDanglingJoinRowLiveAtAReusedRowidKept(t *testing.T) {
+	testDanglingJoinRowLiveAtAReusedRowidKept(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowLiveAtAReusedRowidKept_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowLiveAtAReusedRowidKept(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+// testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter: another connection has a
+// transaction open (BEGIN IMMEDIATE, so it holds the writer lock) that creates
+// the resource a dangling row points at, with that row's id. The sweep's read
+// does not see the uncommitted resource, so the row is in the batch; its delete
+// then waits for the writer lock (busy_timeout, 10 s on the server's driver)
+// and runs once the writer ends. If the writer commits, the row is a live link
+// and survives; if it rolls back, the row is still dangling and is removed.
+func testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter(t *testing.T, commit bool) {
+	ctx, path := newProductionSQLiteJoinSweepContextAt(t)
+	tag := &models.Tag{Name: "join-sweep-open-writer"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID)
+
+	other, _, err := models.CreateDatabaseConnection(constants.DbTypeSqlite, "file:"+path+"?_journal_mode=WAL", "", 0)
+	if err != nil {
+		t.Fatalf("open the writer's connection: %v", err)
+	}
+	otherDB, err := other.DB()
+	if err != nil {
+		t.Fatalf("writer pool: %v", err)
+	}
+	t.Cleanup(func() { otherDB.Close() })
+	writer := other.Begin()
+	if writer.Error != nil {
+		t.Fatalf("begin: %v", writer.Error)
+	}
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Create(&models.Resource{ID: missingJoinRefID, Name: "join-sweep-open-writer"}).Error; err != nil {
+		t.Fatalf("create the missing resource: %v", err)
+	}
+
+	reached := make(chan struct{})
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			close(reached)
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+	type result struct {
+		removed map[string]int64
+		err     error
+	}
+	sweep := make(chan result, 1)
+	go func() {
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		removed, err := ctx.DeleteDanglingJoinRows(c)
+		sweep <- result{removed, err}
+	}()
+	select {
+	case <-reached:
+	case r := <-sweep:
+		t.Fatalf("the sweep returned (%v, %v) before its delete", r.removed, r.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep never reached its delete")
+	}
+	// The delete cannot finish while the writer holds the lock, and its
+	// busy_timeout is far longer than this.
+	select {
+	case r := <-sweep:
+		t.Fatalf("the sweep returned (%v, %v) while the writer was open", r.removed, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	end := writer.Rollback
+	if commit {
+		end = writer.Commit
+	}
+	if err := end().Error; err != nil {
+		t.Fatalf("end the writer: %v", err)
+	}
+
+	var r result
+	select {
+	case r = <-sweep:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the sweep never returned")
+	}
+	if r.err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", r.err)
+	}
+	want := int64(1)
+	if commit {
+		want = 0
+	}
+	if got := r.removed["resource_tags"]; got != want {
+		t.Errorf("removed %d, want %d", got, want)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", missingJoinRefID, tag.ID); n != 1-want {
+		t.Errorf("%d rows left, want %d", n, 1-want)
+	}
+}
+
+func TestDanglingJoinRowSweepKeepsALinkAnOpenSQLiteWriterCommits_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter(t, true)
+}
+
+func TestDanglingJoinRowSweepRemovesARowAnOpenSQLiteWriterRollsBack_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter(t, false)
 }

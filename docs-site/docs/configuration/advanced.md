@@ -564,14 +564,17 @@ groups" count. A background sweep deletes such rows.
 | `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
 
 The sweep only deletes a link whose item on one side no longer exists. It checks
-again inside each delete and works in batches of 500. On PostgreSQL it never
-waits on another write: each batch first locks the two tables the links point
-at without waiting, and if a transaction that wrote to one of them is still
-open, it tries again up to five times, 200 ms apart, and then leaves the batch
-for a later sweep (the server log counts those rows as deferred); a row another transaction is working on is skipped the same way. On
-SQLite each delete, like any write, waits for the database's write lock, up to
-the busy timeout. Either way, a write to the linked tables or to the same link
-waits for at most one batch's delete. When it removes rows, it logs how many
+again inside each delete and works in batches of 500. On PostgreSQL each batch
+first locks the link table and then the two tables the links point at, without
+waiting for either lock. If another transaction is in the way (one that wrote to
+the linked tables and has not committed yet, or one building an index on the
+link table), the batch is tried again, five attempts in all, 200 ms apart, and
+then left for a later sweep; the server log counts the rows of such batches as
+deferred. A link row another transaction is changing is skipped without waiting
+and left for a later sweep too, but it is not counted as deferred. On SQLite each
+delete, like any write, waits for the database's write lock, up to the busy
+timeout. Either way, a write to the linked tables or to the same link waits for
+at most one batch's delete. When it removes rows, it logs how many
 per table to the server log and, unless the sweep was cut short by shutdown, to
 the [log viewer](../features/activity-log.md) as a `system` entry with entity
 type `join_row`.

@@ -26,32 +26,48 @@ counts can be off. Nothing removes it.
   SQLite walks by rowid from the lowest, so it also reaches rows whose key is
   NULL or not an integer, and rows at zero or negative rowids.
   1. A plain read (no transaction, so no lock, and on SQLite no writer lock)
-     picks up to 500 rows with a missing side.
-  2. One `DELETE` removes exactly those rows, and only while a side is still
-     missing: the anti-join is evaluated again inside the delete.
-     - SQLite: writers are serialized. A transaction with uncommitted writes
-       holds the writer lock, so the delete waits for it (up to
-       `busy_timeout`) and then sees what it committed.
-     - Postgres: the batch is one READ COMMITTED transaction that first runs
-       `LOCK TABLE <the one or two parent tables> IN SHARE MODE NOWAIT`. SHARE
-       conflicts with the ROW EXCLUSIVE lock every uncommitted insert, update
-       or delete holds, so while a writer to a parent table is open the lock
-       is refused (55P03): the batch is rolled back and tried again up to five
-       times, 200 ms apart, then counted as deferred and left for a later
-       sweep. Once granted, every earlier parent write has
+     picks up to 500 rows with a missing side: on Postgres each row's ctid and
+     key, on SQLite its rowid.
+  2. One `DELETE` removes, at those positions, the rows that still have a
+     missing side: the anti-join is evaluated again inside the delete.
+     - SQLite: the delete names rowids. SQLite reuses the highest rowid once
+       its row is gone, so a rowid may by then hold another link; that link
+       is deleted only if it is dangling too. So a delete removes at most 500
+       rows, each dangling when it runs, and never a live one. Writers are
+       serialized: a transaction with uncommitted writes holds the writer
+       lock, so the delete waits for it (up to `busy_timeout`) and then sees
+       what it committed.
+     - Postgres: the delete looks the rows up by ctid (a TID scan, whatever
+       index the planner would otherwise pick) and deletes a row only if the
+       tuple at that ctid still holds the key read there. A row updated or
+       moved since the read (UPDATE, VACUUM FULL) is not at its ctid any more
+       and is left for a later sweep; no other row is deleted in its place.
+       The batch is one READ COMMITTED transaction that first runs
+       `LOCK TABLE <join table> IN ROW EXCLUSIVE MODE NOWAIT` (the lock the
+       delete needs; a non-concurrent `CREATE INDEX` on the join table holds
+       SHARE, which refuses it) and then `LOCK TABLE <the one or two parent
+       tables> IN SHARE MODE NOWAIT`. SHARE conflicts with the ROW EXCLUSIVE
+       lock every uncommitted insert, update or delete holds, so while a
+       writer to a parent table is open the lock is refused (55P03). A refused
+       lock rolls the batch back; it is tried five times in all, 200 ms apart,
+       and then counted as deferred and left for a later sweep. The join table
+       is locked first so the sweep never holds the parents while waiting for
+       it. Once both locks are granted, every earlier parent write has
        committed and none can start before the batch commits, so the delete's
        own snapshot is exact. The delete takes its rows `FOR UPDATE SKIP
-       LOCKED`; a skipped row is left for a later sweep. The sweep never waits
-       on a writer, so it cannot queue behind or deadlock with one; a writer
-       to the parent tables waits for at most one batch's delete.
+       LOCKED`; a skipped row is counted neither as removed nor as deferred,
+       and a later sweep reaches it. None of the locks the batch takes
+       explicitly waits, so the sweep does not queue behind a writer's table
+       or row lock and cannot deadlock with one; a writer to the parent tables
+       waits for at most one batch's delete.
   3. Repeat until a read returns less than a full batch.
 - A table that fails is reported in the returned error and the sweep goes on to
   the next; only cancellation ends it early.
 - A join row whose two rows both exist is never deleted: an uncommitted link
   is invisible to the read, a parent that appears between the read and the
-  delete is seen by the delete's check, and on Postgres a parent written by a
-  still open transaction defers the batch, while one written during the
-  delete waits for it.
+  delete, or a live link at a reused SQLite rowid, is seen by the delete's
+  check, and on Postgres a parent written by a still open transaction defers
+  the batch, while one written during the delete waits for it.
 - When rows were removed or deferred, the counts are written to the server log
   (`log.Printf`, stderr). When rows were removed, the count per table also goes,
   unless the sweep was cancelled, to the application log (`/logs`, action
@@ -74,7 +90,13 @@ counts can be off. Nothing removes it.
   tag re-created with its old id and linked in a still open transaction defers
   the batch and keeps the link; a tag re-created while the delete runs waits on
   the sweep's table lock; an open, unrelated write to a parent table defers the
-  batch, and the next sweep removes its rows.
+  batch, and the next sweep removes its rows; an index build holding the
+  join table defers the batch without holding up writes to a parent table; a
+  parent write that commits after the first refused lock lets the retry
+  succeed; a row moved since the read, or another row at its ctid, is left.
+- SQLite (server driver): a live link at a reused rowid survives; a delete
+  behind an open writer that re-creates the missing parent waits for it and
+  keeps the link on commit, removes the row on rollback.
 - Docs: `docs/architecture/configuration.md`, docs-site configuration overview
   and advanced pages.
 - Go suites (SQLite, Postgres) and the E2E suites pass; CI green.
@@ -91,7 +113,9 @@ counts can be off. Nothing removes it.
 ## Review
 
 - Red first: the batch test caught an OR chain of 500 pairs exceeding SQLite's
-  expression depth (1000); the delete now names pairs with a `VALUES` list.
+  expression depth (1000). SQLite's delete now names a list of rowids; only
+  Postgres names rows with a `VALUES` list, of (ctid, key) triples beside a
+  ctid array for the TID scan.
 - Mutation checks: dropping the recheck inside the delete fails
   `TestDanglingJoinRowRecheckedAtDelete`; dropping `SKIP LOCKED` makes
   `TestDanglingJoinRowSweepSkipsALockedRow_Postgres` time out.
