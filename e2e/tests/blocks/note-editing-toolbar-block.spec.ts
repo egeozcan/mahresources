@@ -365,6 +365,8 @@ test.describe('The block toolbar (milestone 2c)', () => {
     await headingField(page, 1).click();
     await page.keyboard.press('Shift+F10');
     await expect(card(page, 1).getByRole('menu')).toBeVisible();
+    // The menu is drawn before focus moves into it; an Escape sent earlier goes to the field, not the menu.
+    await expect(card(page, 1).getByRole('menuitem').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(headingField(page, 1)).toBeFocused();
   });
