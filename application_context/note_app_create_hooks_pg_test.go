@@ -237,16 +237,7 @@ func TestNoteAppCreatePG_TreeLockHeldExclusivelyRefusesWith503AndLeavesNothing(t
 func runNoteAppCreateTreeLockHeldExclusively(t *testing.T, owned bool) {
 	ctx, owner, other := newNoteAppLockPGContext(t, map[string]string{"hookcounter": noteAppHookCounterPlugin})
 	withGroupTreeLockWait(t, 300*time.Millisecond)
-	type counts struct{ notes, blocks, grants, groups int64 }
-	count := func() counts {
-		var c counts
-		require.NoError(t, ctx.db.Model(&models.Note{}).Count(&c.notes).Error)
-		require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Count(&c.blocks).Error)
-		require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Count(&c.grants).Error)
-		require.NoError(t, ctx.db.Model(&models.Group{}).Count(&c.groups).Error)
-		return c
-	}
-	before := count()
+	before := countNoteAppCreateRows(t, ctx)
 
 	blockerConn, err := other.Connx(context.Background())
 	require.NoError(t, err)
@@ -275,14 +266,14 @@ func runNoteAppCreateTreeLockHeldExclusively(t *testing.T, owned bool) {
 	require.Equal(t, http.StatusServiceUnavailable, refusal.Status, "refusal: %v", refusal)
 	require.Contains(t, refusal.Err, ErrGroupTreeBusy.Error())
 	require.Less(t, elapsed, 10*time.Second, "the creation's lock wait was not bounded by groupTreeLockWait")
-	require.Equal(t, before, count(), "a note, block, grant or dedicated group survived the 503")
+	require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or dedicated group survived the 503")
 	require.Equal(t, "2/0", runSlot(ctx, "page_top"), "want both before-hooks run and no after-hook fired for the refused creation")
 
 	release()
 	res, refusal = ctx.CreateNoteApp(in)
 	require.Nil(t, refusal)
 	require.NotNil(t, res)
-	require.Equal(t, counts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1}, count())
+	require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1}, countNoteAppCreateRows(t, ctx))
 	require.Equal(t, "4/2", runSlot(ctx, "page_top"), "want after_note_create and after_group_create fired once the creation committed")
 }
 
@@ -424,4 +415,141 @@ func TestNoteAppCreatePG_ACarrierReOwnedBeforeTheTransactionIsRefused(t *testing
 	require.NotNil(t, got.OwnerId)
 	require.Equal(t, elsewhere.ID, *got.OwnerId, "the other session's re-own did not commit")
 	require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a block, grant or dedicated group survived the refusal")
+}
+
+// R6-4: the creation's transaction reads the existing note FOR UPDATE and
+// compares its owner and name with the ones the dedicated group was prepared
+// with. That row lock is what keeps the comparison true until the commit: a
+// competing owner change that arrives after the comparison must wait for the
+// creation to commit, and only then apply. Without it the change could commit
+// between the comparison and CreateBlock's later note lock, and the dedicated
+// group would be created under an owner the note no longer has.
+//
+// The creation is paused right after its carrier lookup; another session's
+// re-own of the note must then be seen waiting on a lock. Once the creation is
+// let go it commits with the dedicated group under the owner it compared, and
+// the re-own applies after it.
+func TestNoteAppCreatePG_TheCarrierLockHoldsOffACompetingReOwn(t *testing.T) {
+	ctx, owner, other := newNoteAppLockPGContext(t, map[string]string{"hookcounter": noteAppHookCounterPlugin})
+	elsewhere := naGroup(t, ctx, "elsewhere", nil)
+	ownerID := owner.ID
+	carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+	require.NoError(t, ctx.db.Create(carrier).Error)
+	before := countNoteAppCreateRows(t, ctx)
+
+	paused := make(chan struct{})
+	resume := make(chan struct{})
+	var resumeOnce sync.Once
+	resumeCreation := func() { resumeOnce.Do(func() { close(resume) }) }
+	t.Cleanup(resumeCreation)
+	// The carrier lookup is the transaction's first full read of a note: its
+	// scope check and CreateBlock's existence check select the id alone. It is
+	// matched by that, not by its FOR UPDATE, so the test still pauses there
+	// when the lock is missing.
+	var fired sync.Once
+	name := "test:pause-after-carrier-lookup-" + t.Name()
+	require.NoError(t, ctx.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Error != nil || tx.Statement.Table != "notes" || len(tx.Statement.Selects) != 0 {
+			return
+		}
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			return
+		}
+		fired.Do(func() {
+			close(paused)
+			select {
+			case <-resume:
+			case <-time.After(60 * time.Second):
+			}
+		})
+	}))
+	t.Cleanup(func() { _ = ctx.db.Callback().Query().Remove(name) })
+
+	type outcome struct {
+		res     *CreateNoteAppResult
+		refusal *NoteAppOwnerError
+	}
+	created := make(chan outcome, 1)
+	go func() {
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: noteAppLockTestGrants})
+		created <- outcome{res, refusal}
+	}()
+	select {
+	case <-paused:
+	case o := <-created:
+		t.Fatalf("the creation finished without reading the carrier in its transaction (result %+v, refusal %v)", o.res, o.refusal)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the creation never read the carrier in its transaction")
+	}
+
+	reOwnConn, err := other.Connx(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { reOwnConn.Close() })
+	var reOwnPID int64
+	require.NoError(t, reOwnConn.GetContext(context.Background(), &reOwnPID, "SELECT pg_backend_pid()"))
+	reOwned := make(chan error, 1)
+	go func() {
+		_, err := reOwnConn.ExecContext(context.Background(), "UPDATE notes SET owner_id = $1 WHERE id = $2", elsewhere.ID, carrier.ID)
+		reOwned <- err
+	}()
+
+	// The re-own must be waiting on a lock (the creation's row lock on the
+	// carrier) while the creation is paused after its comparison.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var waiting int64
+		require.NoError(t, other.Get(&waiting, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, reOwnPID))
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-reOwned:
+			resumeCreation()
+			t.Fatalf("the competing re-own committed (err %v) while the creation held its carrier past the owner comparison", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the competing re-own neither committed nor waited on a lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var blockers []int64
+	require.NoError(t, other.Select(&blockers, "SELECT unnest(pg_blocking_pids($1::int))", reOwnPID))
+	require.NotEmpty(t, blockers, "the re-own waits on a lock no backend holds")
+	select {
+	case err := <-reOwned:
+		t.Fatalf("the re-own finished (err %v) before the creation was let go", err)
+	default:
+	}
+
+	resumeCreation()
+	var o outcome
+	select {
+	case o = <-created:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the creation never finished")
+	}
+	require.Nil(t, o.refusal, "the creation was refused")
+	require.NotNil(t, o.res)
+	select {
+	case err := <-reOwned:
+		require.NoError(t, err, "the competing re-own")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the competing re-own never applied after the creation committed")
+	}
+
+	require.Equal(t, noteAppCreateCounts{notes: before.notes, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+		countNoteAppCreateRows(t, ctx))
+	stored, err := ListNoteAppGrants(ctx.db, o.res.BlockID)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.NotNil(t, stored[0].Grant.Collection)
+	var dedicated models.Group
+	require.NoError(t, ctx.db.First(&dedicated, stored[0].Grant.Collection.GroupID).Error)
+	require.NotNil(t, dedicated.OwnerId, "the dedicated group has no owner")
+	require.Equal(t, owner.ID, *dedicated.OwnerId, "the dedicated group is not under the owner the creation compared")
+	var got models.Note
+	require.NoError(t, ctx.db.First(&got, carrier.ID).Error)
+	require.NotNil(t, got.OwnerId)
+	require.Equal(t, elsewhere.ID, *got.OwnerId, "the competing re-own did not apply after the creation")
 }

@@ -1011,6 +1011,11 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	}
 	var noteQuery query_models.NoteEditor
 	var preparedNote noteWrite
+	if in.NoteID == 0 && in.OwnerID == 0 && ctx.isScopedPrincipal() {
+		// The note's insert would be refused (a group-limited account places a
+		// new row inside its subtree); refuse before any hook runs.
+		return nil, ownerErr(http.StatusForbidden, "a group-limited account must choose the group a new note goes in", "")
+	}
 	if in.NoteID == 0 {
 		name := strings.TrimSpace(in.Name)
 		if name == "" {

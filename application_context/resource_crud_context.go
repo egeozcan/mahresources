@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 
 	"gorm.io/gorm"
@@ -405,14 +406,20 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// that comes later waits and then reassigns this resource with the rest.
 		// The lock is taken before any Series or Resource lock, the order
 		// DeleteResourceCategory uses (category, then its resources).
+		// A request that did not name a category (KeepResourceCategory) keeps
+		// the one the locked row has: the id it carries is a preliminary read's.
 		var newCategory *models.ResourceCategory
-		if fieldProvided("resource_category_id") {
+		if fieldProvided("resource_category_id") && !resourceQuery.KeepResourceCategory {
+			categoryID := ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)
+			if uint64(categoryID) > math.MaxInt64 {
+				return errors.New("resource category not found")
+			}
 			categoryQuery := tx
 			if tx.Dialector.Name() == "postgres" {
 				categoryQuery = categoryQuery.Clauses(clause.Locking{Strength: "SHARE"})
 			}
 			var category models.ResourceCategory
-			if err := categoryQuery.First(&category, ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)).Error; err != nil {
+			if err := categoryQuery.First(&category, categoryID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return errors.New("resource category not found")
 				}

@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"mahresources/models"
@@ -218,4 +219,31 @@ func TestEditResourceRefusesAMissingResourceCategory(t *testing.T) {
 	if stored.ResourceCategoryId != 1 || stored.Name != "categorised" || stored.Description != "before" {
 		t.Errorf("refused edit wrote the resource: category %d, name %q, description %q", stored.ResourceCategoryId, stored.Name, stored.Description)
 	}
+}
+
+// runEditResourceCategoryIDAboveMaxInt64IsAMissingCategory (R6-3): a
+// resource category id no row can have (above MaxInt64, the largest id a
+// database column holds) is refused as a missing category, which the HTTP
+// layer answers with 404, and changes nothing. PostgreSQL's driver refused to
+// encode the id, a 500.
+func runEditResourceCategoryIDAboveMaxInt64IsAMissingCategory(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	f := newOwnerLockFixture(t, newCtx(t))
+	for _, id := range []uint{uint(math.MaxInt64) + 1, uint(math.MaxUint64)} {
+		_, err := f.ctx.EditResource(&query_models.ResourceEditor{ID: f.resource.ID, ResourceQueryBase: query_models.ResourceQueryBase{
+			Name: "renamed", Description: "after", OwnerId: f.a.ID, ResourceCategoryId: id}})
+		if err == nil || err.Error() != "resource category not found" {
+			t.Errorf("EditResource to category %d: err = %v, want \"resource category not found\"", id, err)
+		}
+		var stored models.Resource
+		if err := f.ctx.db.First(&stored, f.resource.ID).Error; err != nil {
+			t.Fatalf("read back: %v", err)
+		}
+		if stored.ResourceCategoryId != f.resource.ResourceCategoryId || stored.Name != f.resource.Name || stored.Description != f.resource.Description {
+			t.Errorf("refused edit to category %d wrote the resource: category %d, name %q, description %q", id, stored.ResourceCategoryId, stored.Name, stored.Description)
+		}
+	}
+}
+
+func TestEditResourceCategoryIDAboveMaxInt64IsAMissingCategory(t *testing.T) {
+	runEditResourceCategoryIDAboveMaxInt64IsAMissingCategory(t, newOwnerLockSQLiteContext)
 }

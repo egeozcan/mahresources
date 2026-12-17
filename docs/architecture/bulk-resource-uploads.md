@@ -220,5 +220,5 @@ that measured 0 in 4,400 uploads.
 Phase 3 is still retried a bounded number of times on `isLockContentionError`,
 for a `busy_timeout` that expires under a long write elsewhere; that is safe
 because a failed attempt rolled back and the file is already on disk, and
-`res.ID` is reset each attempt or a re-run `Save` would be an UPDATE of a row the
-rollback removed.
+each attempt builds a fresh resource, so the id a rolled-back insert assigned is
+not sent again with the next `Create`.

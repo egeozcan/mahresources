@@ -224,3 +224,7 @@ func TestEditResourceToCategoryBeingDeletedIsRefused_Postgres(t *testing.T) {
 		t.Errorf("resource_category_id = %d, want the default %d it had", got, f.ctx.DefaultResourceCategoryID)
 	}
 }
+
+func TestEditResourceCategoryIDAboveMaxInt64IsAMissingCategory_Postgres(t *testing.T) {
+	runEditResourceCategoryIDAboveMaxInt64IsAMissingCategory(t, newOwnerLockPGContext)
+}

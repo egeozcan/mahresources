@@ -152,17 +152,6 @@ func requireGrantRefusal(t *testing.T, refusal *NoteAppOwnerError, path, message
 // again (422), and commits nothing. The hook's delete is not undone: it ran
 // outside the transaction, as any other create's before-hook does.
 func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
-	type counts struct{ notes, blocks, grants, groups int64 }
-	count := func(t *testing.T, ctx *MahresourcesContext) counts {
-		t.Helper()
-		var c counts
-		require.NoError(t, ctx.db.Model(&models.Note{}).Count(&c.notes).Error)
-		require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Count(&c.blocks).Error)
-		require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Count(&c.grants).Error)
-		require.NoError(t, ctx.db.Model(&models.Group{}).Count(&c.groups).Error)
-		return c
-	}
-
 	// A new note does not exist yet when before_group_create runs, so the
 	// carrier is an existing note the app is added to.
 	t.Run("the carrier note", func(t *testing.T) {
@@ -172,7 +161,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		ownerID := owner.ID
 		carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
 		require.NoError(t, ctx.db.Create(carrier).Error)
-		before := count(t, ctx)
+		before := countNoteAppCreateRows(t, ctx)
 
 		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
 		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
@@ -182,7 +171,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		require.Equal(t, http.StatusNotFound, refusal.Status, "refusal: %v", refusal)
 
 		require.ErrorIs(t, ctx.db.First(&models.Note{}, carrier.ID).Error, gorm.ErrRecordNotFound, "the carrier note is back")
-		require.Equal(t, counts{notes: before.notes - 1, blocks: before.blocks, grants: before.grants, groups: before.groups}, count(t, ctx),
+		require.Equal(t, noteAppCreateCounts{notes: before.notes - 1, blocks: before.blocks, grants: before.grants, groups: before.groups}, countNoteAppCreateRows(t, ctx),
 			"a block, grant or dedicated group was written for a note the hook deleted")
 	})
 
@@ -191,7 +180,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		migrateNoteAppTables(t, ctx.db)
 		owner := naGroup(t, ctx, "owner", nil)
 		doomed := naGroup(t, ctx, "doomed", nil)
-		before := count(t, ctx)
+		before := countNoteAppCreateRows(t, ctx)
 
 		// The "new" grant's dedicated group is what fires before_group_create.
 		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "," +
@@ -202,7 +191,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		requireGrantRefusal(t, refusal, "grants[1].config.groupId", fmt.Sprintf("group %d does not exist", doomed.ID))
 
 		require.ErrorIs(t, ctx.db.First(&models.Group{}, doomed.ID).Error, gorm.ErrRecordNotFound, "the granted group is back")
-		require.Equal(t, counts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, count(t, ctx),
+		require.Equal(t, noteAppCreateCounts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, countNoteAppCreateRows(t, ctx),
 			"a note, block, grant or dedicated group survived the refusal")
 	})
 
@@ -211,7 +200,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		migrateNoteAppTables(t, ctx.db)
 		owner := naGroup(t, ctx, "owner", nil)
 		doomed := naGroup(t, ctx, "doomed", nil)
-		before := count(t, ctx)
+		before := countNoteAppCreateRows(t, ctx)
 
 		query := fmt.Sprintf(`{"name": "scoped", "kind": "query", "label": "Scoped", "config": {
 			"mrql": "type = note", "fields": ["id", "name"], "scopeGroupId": %d, "limit": 10}}`, doomed.ID)
@@ -222,7 +211,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		requireGrantRefusal(t, refusal, "grants[1].config.scopeGroupId", fmt.Sprintf("group %d does not exist", doomed.ID))
 
 		require.ErrorIs(t, ctx.db.First(&models.Group{}, doomed.ID).Error, gorm.ErrRecordNotFound, "the scope group is back")
-		require.Equal(t, counts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, count(t, ctx),
+		require.Equal(t, noteAppCreateCounts{notes: before.notes, blocks: before.blocks, grants: before.grants, groups: before.groups - 1}, countNoteAppCreateRows(t, ctx),
 			"a note, block, grant or dedicated group survived the refusal")
 	})
 
@@ -233,7 +222,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		kept := naGroup(t, ctx, "kept", nil)
 		nt := &models.NoteType{Name: "doomed"}
 		require.NoError(t, ctx.db.Create(nt).Error)
-		before := count(t, ctx)
+		before := countNoteAppCreateRows(t, ctx)
 
 		typed := fmt.Sprintf(`{"name": "typed", "kind": "collection", "label": "Typed", "config": {
 			"groupId": %d, "noteTypeId": %d, "titleField": "name", "permissions": ["list", "create"],
@@ -245,7 +234,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		requireGrantRefusal(t, refusal, "grants[1].config.noteTypeId", fmt.Sprintf("note type %d does not exist", nt.ID))
 
 		require.ErrorIs(t, ctx.db.First(&models.NoteType{}, nt.ID).Error, gorm.ErrRecordNotFound, "the note type is back")
-		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or dedicated group survived the refusal")
 	})
 
 	t.Run("a collection grant's tag", func(t *testing.T) {
@@ -255,7 +244,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		kept := naGroup(t, ctx, "kept", nil)
 		tag := &models.Tag{Name: "doomed"}
 		require.NoError(t, ctx.db.Create(tag).Error)
-		before := count(t, ctx)
+		before := countNoteAppCreateRows(t, ctx)
 
 		tagged := fmt.Sprintf(`{"name": "tagged", "kind": "collection", "label": "Tagged", "config": {
 			"groupId": %d, "tags": [%d], "titleField": "name", "permissions": ["list", "create"],
@@ -267,7 +256,7 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		requireGrantRefusal(t, refusal, "grants[1].config.tags", fmt.Sprintf("tag %d does not exist", tag.ID))
 
 		require.ErrorIs(t, ctx.db.First(&models.Tag{}, tag.ID).Error, gorm.ErrRecordNotFound, "the tag is back")
-		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or dedicated group survived the refusal")
 	})
 }
 
@@ -546,5 +535,58 @@ func TestNoteAppCreateOnAnExistingNoteRefusesBeforeAnyHook(t *testing.T) {
 		require.Nil(t, refusal)
 		require.NotNil(t, res)
 		require.Equal(t, "1", runSlot(ctx, "page_top"))
+	})
+}
+
+// noteAppBeforeHookCounterPlugin counts before_note_create and
+// before_group_create and reports them on page_top as "notes/groups".
+const noteAppBeforeHookCounterPlugin = `plugin = { name = "beforehookcounter", version = "1.0", description = "counts a note app creation's before-hooks" }
+local notes, groups = 0, 0
+function init()
+    mah.on("before_note_create", function(data) notes = notes + 1; return data end)
+    mah.on("before_group_create", function(data) groups = groups + 1; return data end)
+    mah.inject("page_top", function(ctx) return notes .. "/" .. groups end)
+end
+`
+
+// R6-1: a group-limited account creating a new note app without choosing the
+// group the note goes in is refused (403) before any hook runs. The note's
+// insert would be refused anyway (a scoped account places a new row inside its
+// subtree), but that refusal came after before_note_create and the "new"
+// grant's before_group_create had run, as a 500. The control, the same request
+// with an owner inside the account's subtree, runs both hooks and succeeds.
+func TestNoteAppCreateByAScopedAccountWithoutAnOwnerRefusesBeforeAnyHook(t *testing.T) {
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+	newScoped := func(t *testing.T) (*MahresourcesContext, *MahresourcesContext, *ownerLockFixture) {
+		ctx := newTwoPluginContext(t, map[string]string{"beforehookcounter": noteAppBeforeHookCounterPlugin})
+		migrateNoteAppTables(t, ctx.db)
+		f := newOwnerLockFixture(t, ctx)
+		return ctx, requestHandle(t, ctx, f.p), f
+	}
+
+	t.Run("no owner", func(t *testing.T) {
+		ctx, scoped, _ := newScoped(t)
+		before := countNoteAppCreateRows(t, ctx)
+		res, refusal := scoped.CreateNoteApp(CreateNoteAppInput{Name: "Unplaced", Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Nil(t, res, "a group-limited account created a note app with no owner")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusForbidden, refusal.Status, "refusal: %v", refusal)
+		require.Equal(t, "0/0", runSlot(ctx, "page_top"), "want neither before_note_create nor before_group_create run for the refused request")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or group survived the refusal")
+	})
+
+	t.Run("control: an owner in the subtree", func(t *testing.T) {
+		ctx, scoped, f := newScoped(t)
+		before := countNoteAppCreateRows(t, ctx)
+		res, refusal := scoped.CreateNoteApp(CreateNoteAppInput{Name: "Placed", Title: "Party", HTML: "<p>hi</p>", OwnerID: f.b.ID, Grants: grants})
+		require.Nil(t, refusal)
+		require.NotNil(t, res)
+		require.Equal(t, "1/1", runSlot(ctx, "page_top"), "want before_note_create and before_group_create run once each")
+		require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+			countNoteAppCreateRows(t, ctx))
+		var note models.Note
+		require.NoError(t, ctx.db.First(&note, res.NoteID).Error)
+		require.NotNil(t, note.OwnerId)
+		require.Equal(t, f.b.ID, *note.OwnerId)
 	})
 }

@@ -570,6 +570,7 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 				}
 				if editor.ResourceCategoryId == 0 && existing.ResourceCategoryId != 0 && !formHasField(request, "ResourceCategoryId") {
 					editor.ResourceCategoryId = existing.ResourceCategoryId
+					editor.KeepResourceCategory = true
 				}
 				if editor.SeriesId == 0 && editor.SeriesSlug == "" && existing.SeriesID != nil && !formHasField(request, "SeriesId") {
 					editor.SeriesId = *existing.SeriesID
