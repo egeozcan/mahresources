@@ -38,6 +38,8 @@ test.describe('Lightbox: a GIF undecided after the sniff window', () => {
       nonLooping: buildGif(SIDE, SIDE, [big(0), big(1)], null),
       // One big frame and nothing else: a large still.
       still: buildGif(SIDE, SIDE, [big(2)], null),
+      // Two big frames with NETSCAPE2.0: animated at once from the window, but the Worker has to fetch the file.
+      looping: buildGif(SIDE, SIDE, [{ ...big(0), delayCs: 5 }, { ...big(1), delayCs: 5 }], 0),
     };
     for (const [key, bytes] of Object.entries(files)) {
       expect(bytes.length, `${key} must exceed the 64 KB sniff window`).toBeGreaterThan(70 * 1024);
@@ -97,5 +99,42 @@ test.describe('Lightbox: a GIF undecided after the sniff window', () => {
     await expect(img(page)).toBeVisible();
     await expect.poll(() => img(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(SIDE);
     await expect(playPause(page)).toBeHidden();
+  });
+
+  const store = (page: Page, what: string) => page.evaluate((w) => (window as any).Alpine.store('lightbox')[w], what);
+
+  test('reduced motion with a failing confirming read shows a still, never the animating image', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // Only the confirming read fails; the still's own fetch of the file goes through.
+    let aborted = false;
+    await page.route(/\/v1\/resource\/view\?id=\d+/, async (route) => {
+      if (route.request().headers()['range'] || aborted) await route.continue();
+      else { aborted = true; await route.abort(); }
+    });
+    await open(page, 'nonLooping');
+    await expect(img(page)).toHaveAttribute('data-anim-mode', 'pause-only');
+    await expect(img(page)).toHaveAttribute('data-anim-state', 'paused');
+    await expect(img(page)).toHaveAttribute('src', /^blob:/);
+  });
+
+  test('reduced motion turned on while the decoder is opening still opens paused on frame 1', async ({ page }) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/v1\/resource\/view\?id=\d+/, async (route) => {
+      if (!route.request().headers()['range']) await gate;
+      await route.continue().catch(() => {});
+    });
+    await open(page, 'looping');
+    await expect.poll(() => store(page, 'animPhase')).toBe('starting');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // Let the media-query change reach the page before the held fetch resumes.
+    await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    release();
+    const canvas = page.locator(`${LIGHTBOX} [data-anim-canvas]`);
+    await expect(canvas).toHaveAttribute('data-anim-frame', '1');
+    await page.waitForTimeout(1200);
+    await expect(canvas).toHaveAttribute('data-anim-frame', '1');
+    expect(await store(page, 'animPlaying')).toBe(false);
+    await expect(playPause(page)).toHaveAttribute('aria-label', 'Play animation');
   });
 });

@@ -814,7 +814,7 @@ A video frame is named after the video and the timestamp (`Beach walk (frame 1:2
 
 #### Errors
 
-- 400: Missing `id`, `time` or `frameIndex`; a negative or non-numeric `time`; a `frameIndex` that is not a whole number from 1 to 100000, or that is sent for a video; a `versionId` that is not a positive whole number or belongs to another resource; a frame that is not a PNG or JPEG image; or a source that is neither a video nor an animated image
+- 400: Missing `id`, `time` or `frameIndex`; a negative or non-numeric `time` for a video (an animated image ignores `time`); a `frameIndex` that is not a whole number from 1 to 100000, or that is sent for a video; a `versionId` that is not a positive whole number or belongs to another resource; a frame that is not a PNG or JPEG image; or a source that is neither a video nor an animated image
 - 404: Resource not found or outside the caller's scope, or no version with that `versionId`
 - 409: A resource with identical content already exists. The JSON body names it: `{"error": "...", "existingId": 4212}`
 

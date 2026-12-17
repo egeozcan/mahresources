@@ -1205,12 +1205,14 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 		}
 		var source query_models.FrameSource
 		if raw := request.FormValue("time"); raw != "" {
+			// Only a video uses `time`, and the source's type is known further in: an unreadable value is
+			// remembered here and refused for a video, while an animated image ignores it as documented.
 			source.TimeSeconds, err = strconv.ParseFloat(raw, 64)
 			if err != nil {
-				http_utils.HandleError(errors.New("frame time must be a number of seconds"), writer, request, http.StatusBadRequest)
-				return
+				source.TimeInvalid = true
+			} else {
+				source.HasTime = true
 			}
-			source.HasTime = true
 		}
 		if raw := request.FormValue("frameIndex"); raw != "" {
 			index, err := strconv.Atoi(raw)

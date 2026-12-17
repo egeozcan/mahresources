@@ -170,8 +170,10 @@ type SaveVideoFrameQuery struct {
 // FrameSource says where a saved frame sits in its source: a time for a video, a 1-based frame
 // index for an animated image, optionally in one of the resource's versions.
 type FrameSource struct {
-	TimeSeconds   float64
-	HasTime       bool
+	TimeSeconds float64
+	HasTime     bool
+	// TimeInvalid is a `time` that was sent but is not a number. Only a video reads it, so only a video refuses it.
+	TimeInvalid   bool
 	FrameIndex    int
 	HasFrameIndex bool
 	VersionID     uint

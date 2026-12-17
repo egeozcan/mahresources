@@ -104,6 +104,10 @@ test.describe('Lightbox: animations without ImageDecoder and with a failing snif
     const img = page.locator(`${LIGHTBOX} [data-lightbox-media] img`);
     await expect(img).toBeVisible();
     await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    // The still is a drawn copy of frame 1: the file itself is never given to the <img> to play.
+    await expect(img).toHaveAttribute('data-anim-mode', 'pause-only');
+    await expect(img).toHaveAttribute('data-anim-state', 'paused');
+    await expect(img).toHaveAttribute('src', /^blob:/);
     await expect(page.locator(`${LIGHTBOX} [data-fallback-card]`)).toHaveCount(0);
     await expect(page.locator(`${LIGHTBOX} [data-converted-pill]`)).toHaveCount(0);
     expect(displayRequests).toEqual([]);

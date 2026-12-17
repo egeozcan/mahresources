@@ -328,9 +328,16 @@ export const mediaPlaybackMethods = {
       if (token !== this._animToken) return;
       if (rt?.abort === abort) rt.abort = null;
       if (!result.verdict) {
-        // Unreachable, or a GIF the window could not decide: the plain <img> takes over.
-        this.animPhase = '';
-        if (result.undecided) this._animUndecided(token, key);
+        // Unreachable, or a GIF the window could not decide: the plain <img> takes over, except
+        // under reduced motion, where an unreadable file that may animate shows its still instead.
+        if (result.undecided) {
+          this.animPhase = '';
+          this._animUndecided(token, key);
+        } else if (reducedMotionQuery()?.matches) {
+          this._animPauseOnly(token, true);
+        } else {
+          this.animPhase = '';
+        }
         return;
       }
       verdicts.set(key, { verdict: result.verdict, oriented: !!result.oriented });
@@ -377,6 +384,11 @@ export const mediaPlaybackMethods = {
       rt.undecided = null;
       if (!verdict || verdict === 'static') {
         if (verdict) verdicts.set(pending.key, { verdict: 'static', oriented: false });
+        if (!verdict && reducedMotionQuery()?.matches) {
+          // The read failed and the file may animate: never let the plain <img> play it.
+          this._animPauseOnly(token, true);
+          return;
+        }
         this.animPhase = '';
         return;
       }
@@ -510,7 +522,16 @@ export const mediaPlaybackMethods = {
   // The file turned out to hold one frame: drop to the plain image, no controls.
   _animBeStatic(token) {
     if (token !== this._animToken) return;
+    const before = this.currentDisplayedUrl();
     this._animTeardown();
+    // An <img> already on screen with the file's own URL has loaded and will not load again: the
+    // spinner would never clear. Re-arm it only when the element will (re)load, that is when it was
+    // held out of sight (reduced motion) or showed a frame-1 blob and now returns to the URL.
+    const el = document.querySelector('[data-lightbox-media] img');
+    if (el && el.complete && before === this.currentDisplayedUrl()) {
+      this.checkIfMediaLoaded(el);
+      return;
+    }
     this.loading = true;
   },
 
@@ -786,7 +807,15 @@ export const mediaPlaybackMethods = {
   },
 
   _animPauseForMotion(token) {
-    if (token !== this._animToken || !this.animMode || !this.animPlaying) return;
+    if (token !== this._animToken) return;
+    if (!this.animMode && rt?.token === token) {
+      // The decoder is still opening: remember the preference so its first frame opens paused, and
+      // take the early <img> off screen so the file is not left playing natively meanwhile.
+      rt.reduced = true;
+      this.animImgEarly = false;
+      return;
+    }
+    if (!this.animMode || !this.animPlaying) return;
     if (this.animMode === 'decoder') this._animPause();
     else this._animMakeStill(token, true);
   },

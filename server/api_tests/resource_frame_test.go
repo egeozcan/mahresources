@@ -266,6 +266,16 @@ func TestSaveFrame_AnimatedImageTakesAFrameIndex(t *testing.T) {
 	}
 }
 
+// `time` belongs to videos: an animated image ignores it, even when it is not a number.
+func TestSaveFrame_AnimatedImageIgnoresAnInvalidTime(t *testing.T) {
+	tc := SetupTestEnv(t)
+	gif := seedAnimated(t, tc, "ignore-time.gif", "image/gif")
+	id := frameID(t, postFrameFields(tc, map[string]string{"id": fmt.Sprint(gif.ID), "frameIndex": "4", "time": "not-a-number"}, createTestPNG(t, 31, 21), nil))
+	var created models.Resource
+	require.NoError(t, tc.DB.First(&created, id).Error)
+	assert.Equal(t, "ignore-time (frame 4)", created.Name)
+}
+
 func TestSaveFrame_FrameIndexRules(t *testing.T) {
 	tc := SetupTestEnv(t)
 	gif := seedAnimated(t, tc, "rules.gif", "image/gif")

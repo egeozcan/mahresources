@@ -528,3 +528,52 @@ func TestFfmpegReadsOfStoredFilesAreProtocolWhitelisted(t *testing.T) {
 		assertWhitelisted(t, lastArgs(t))
 	})
 }
+
+// ffprobe opens the stored file too, so it takes the same whitelist: a file that probes as a
+// playlist must not be able to name an http or tcp target.
+func TestFfprobeReadsOfStoredFilesAreProtocolWhitelisted(t *testing.T) {
+	realProbe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe not found in PATH")
+	}
+	ctx, _ := newAudioCoverContext(t, "ffprobe_protocol_whitelist")
+	video, err := os.ReadFile("../e2e/test-assets/sample-video.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := ctx.GetFsForStorageLocation(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := afero.WriteFile(fs, "/probe-whitelist.mp4", video, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := &models.Resource{Name: "probe-whitelist.mp4", Location: "/probe-whitelist.mp4", ContentType: "video/mp4"}
+	if err := ctx.db.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// ffprobePath() swaps "ffmpeg" for "ffprobe" in the configured path's base name.
+	argsLog := filepath.Join(t.TempDir(), "args.log")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ffprobe"), []byte(fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %q\nexec %q \"$@\"\n", argsLog, realProbe)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Config.FfmpegPath = filepath.Join(dir, "ffmpeg")
+
+	if _, err := ctx.ProbeMedia(context.Background(), row.ID); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	data, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := string(data)
+	w := strings.Index(args, "-protocol_whitelist ")
+	if w < 0 || !strings.Contains(args[w:], ffmpegLocalInputProtocols) {
+		t.Fatalf("ffprobe ran without the local-input whitelist, args: %s", args)
+	}
+	if strings.Contains(args[w:], "http") || strings.Contains(args[w:], "tcp") {
+		t.Fatalf("the whitelist admits a network protocol, args: %s", args)
+	}
+}

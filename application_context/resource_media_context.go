@@ -2241,6 +2241,9 @@ func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 	var label, fileLabel, description string
 	switch {
 	case strings.HasPrefix(sourceType, "video/"):
+		if frameSource.TimeInvalid {
+			return nil, errors.New("frame time must be a number of seconds")
+		}
 		if !frameSource.HasTime {
 			return nil, errors.New("frame time is required for a video")
 		}
@@ -2729,6 +2732,7 @@ func (ctx *MahresourcesContext) ProbeVideoDuration(resourceId uint) (float64, er
 		"-v", "error",
 		"-show_entries", "format=duration",
 		"-of", "csv=p=0",
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		localPath,
 	)
 
