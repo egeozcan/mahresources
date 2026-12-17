@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import { expectComponentNoViolations } from '../../helpers/accessibility/axe-helper';
 import { hasFfmpeg } from '../../helpers/mediaTools';
+import { keepUiSettingsLocal } from '../../helpers/localUiSettings';
 import type { Page } from '@playwright/test';
 import fs from 'fs';
 import os from 'os';
@@ -100,27 +101,25 @@ test.describe.serial('Lightbox: audio', () => {
   });
 
   test('the keyboard hint is hidden while single-key shortcuts are turned off', async ({ page }) => {
-    try {
-      await page.goto(`/resources?OwnerId=${ownerGroupId}`);
-      const toggle = page.getByRole('button', { name: 'Settings' });
-      const box = page.locator('input[name="lightboxSingleKeys"]');
-      await expect(async () => {
-        if (!(await box.isVisible())) await toggle.click();
-        await expect(box).toBeVisible({ timeout: 500 });
-        await box.setChecked(false, { timeout: 1000 });
-      }).toPass();
-      await expect(async () => {
-        if (await box.isVisible()) await toggle.click();
-        await expect(box).toBeHidden({ timeout: 1000 });
-      }).toPass();
-      await page.locator(`[data-lightbox-item][data-resource-id="${coverId}"]`).click();
-      const card = page.locator(LIGHTBOX).locator('[data-audio-card]');
-      await expect(card).toBeVisible();
-      await expect(card).toContainText(names.cover);
-      await expect(card.getByText('P play/pause')).toBeHidden();
-    } finally {
-      await page.request.delete('/v1/account/settings/uiSettings').catch(() => {});
-    }
+    // Every worker shares one account: keep the toggle on this page.
+    await keepUiSettingsLocal(page);
+    await page.goto(`/resources?OwnerId=${ownerGroupId}`);
+    const toggle = page.getByRole('button', { name: 'Settings' });
+    const box = page.locator('input[name="lightboxSingleKeys"]');
+    await expect(async () => {
+      if (!(await box.isVisible())) await toggle.click();
+      await expect(box).toBeVisible({ timeout: 500 });
+      await box.setChecked(false, { timeout: 1000 });
+    }).toPass();
+    await expect(async () => {
+      if (await box.isVisible()) await toggle.click();
+      await expect(box).toBeHidden({ timeout: 1000 });
+    }).toPass();
+    await page.locator(`[data-lightbox-item][data-resource-id="${coverId}"]`).click();
+    const card = page.locator(LIGHTBOX).locator('[data-audio-card]');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText(names.cover);
+    await expect(card.getByText('P play/pause')).toBeHidden();
   });
 
   test('the spinner clears on loadedmetadata', async ({ page }) => {

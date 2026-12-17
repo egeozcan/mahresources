@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { keepUiSettingsLocal } from '../../helpers/localUiSettings';
 
 /**
  * The media keys (P , . < >) beyond a US keyboard, the WCAG 2.1.4 "turn off" setting for them, and the
@@ -45,9 +46,9 @@ test.describe('Lightbox: media keys, layouts and the live region', () => {
     if (categoryId) await apiClient.deleteCategory(categoryId).catch(() => {});
   });
 
-  // The setting is server-backed; put it back so other specs see the default.
-  test.afterEach(async ({ page }) => {
-    await page.request.delete('/v1/account/settings/uiSettings').catch(() => {});
+  // The setting is server-backed and every worker shares one account: keep these toggles on this page.
+  test.beforeEach(async ({ page }) => {
+    await keepUiSettingsLocal(page);
   });
 
   async function setSingleKeys(page: Page, on: boolean) {

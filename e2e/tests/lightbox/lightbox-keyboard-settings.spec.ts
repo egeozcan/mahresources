@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import type { Locator, Page } from '@playwright/test';
 import path from 'path';
+import { keepUiSettingsLocal } from '../../helpers/localUiSettings';
 
 const LIGHTBOX = '[role="dialog"][x-show="$store.lightbox.isOpen"]';
 const SETTING = 'input[name="lightboxSingleKeys"]';
@@ -50,9 +51,9 @@ test.describe('Lightbox single-key shortcuts setting and live region', () => {
     if (categoryId) await apiClient.deleteCategory(categoryId);
   });
 
-  // The setting is server-backed ("uiSettings"); put it back so other specs see the default.
-  test.afterEach(async ({ page }) => {
-    await page.request.delete('/v1/account/settings/uiSettings').catch(() => {});
+  // The setting is server-backed and every worker shares one account: keep these toggles on this page.
+  test.beforeEach(async ({ page }) => {
+    await keepUiSettingsLocal(page);
   });
 
   async function setSingleKeys(page: Page, on: boolean) {
