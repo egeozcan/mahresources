@@ -227,8 +227,11 @@ test.describe.serial('Lightbox: video frame stepping and speed', () => {
   test('Previous from the ended state goes to the last-but-one frame, and Next returns to the last', async ({ page, browserName }) => {
     await openVideo(page, 'v25');
     const end = await seekToEnd(page);
-    // Firefox leaves `ended` false after a seek to the end; the position is the same.
-    if (!isFirefox(browserName)) expect(end.ended).toBe(true);
+    // Firefox leaves `ended` false after a seek to the end; the position is the same. Chromium
+    // can fire `seeked` a moment before it flags `ended`, so wait for the flag there.
+    if (!isFirefox(browserName)) {
+      await expect.poll(() => page.evaluate((sel) => (document.querySelector(sel) as HTMLVideoElement).ended, VIDEO)).toBe(true);
+    }
     const last = await shown(page);
 
     await press(page, ',');
