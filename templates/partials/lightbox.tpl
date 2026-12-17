@@ -273,7 +273,7 @@
             <template x-if="$store.lightbox.isOpen && $store.lightbox.isConverted()">
                 <div
                     data-converted-pill
-                    class="absolute top-2 left-2 z-10 pointer-events-none px-2 py-1 rounded bg-stone-900/95 text-stone-100 text-xs font-medium ring-1 ring-white/15"
+                    class="absolute top-2 left-2 z-10 pointer-events-none px-2 py-1 rounded border border-transparent bg-stone-900/95 text-stone-100 text-xs font-medium ring-1 ring-white/15"
                 >Converted preview</div>
             </template>
 
@@ -785,7 +785,7 @@
                     hidden
                     @keydown="$store.lightbox.onSpeedMenuKey($event)"
                     @mousedown.prevent
-                    class="absolute bottom-full right-0 mb-2 min-w-28 py-1 rounded bg-stone-900/95 text-white ring-1 ring-white/15 shadow-lg z-50"
+                    class="absolute bottom-full right-0 mb-2 min-w-28 py-1 rounded border border-transparent bg-stone-900/95 text-white ring-1 ring-white/15 shadow-lg z-50"
                 >
                     <template x-for="rate in $store.lightbox.speedRates()" :key="rate">
                         <button
