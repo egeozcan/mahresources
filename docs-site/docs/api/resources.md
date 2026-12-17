@@ -380,7 +380,18 @@ GET /v1/resource/preview?ID={id}
 | `ID` | integer | **Required.** Resource ID |
 | `Width` | integer | Desired thumbnail width |
 | `Height` | integer | Desired thumbnail height |
-| `Fallback` | string | `none` answers `404` (with `Cache-Control: no-cache`) instead of redirecting to the generic placeholder when the resource has no preview |
+| `Fallback` | string | `none` answers `404` (with `Cache-Control: no-cache`) instead of redirecting to the generic placeholder when the resource has no preview. The body is JSON with a `reason`, described below |
+
+### Fallback `none` response
+
+With `Fallback=none` a resource that has no preview gets `404`, `Content-Type: application/json` and one of two bodies:
+
+| Body | Meaning |
+|------|---------|
+| `{"reason":"no-picture"}` | The file has no picture: ffmpeg ran and found none (an audio file with no embedded cover, or an audio-only file labelled `video/*`), or the content type has no preview. Asking again gives the same answer. |
+| `{"reason":"unavailable"}` | The preview could not be generated: ffmpeg is missing, timed out or failed. Asking again later may succeed. |
+
+The server remembers both outcomes in memory, so a repeat request does not run ffmpeg again: 24 hours for `no-picture` and 10 minutes for `unavailable`. This applies to video files as well as audio files.
 
 ### Example
 
@@ -390,6 +401,63 @@ curl http://localhost:8181/v1/resource/preview?ID=123 -o thumb.jpg
 
 # Get specific size
 curl "http://localhost:8181/v1/resource/preview?ID=123&Width=200&Height=200" -o thumb.jpg
+```
+
+## Get Converted Image for Display
+
+Get a resource's image, or one of its versions, converted to a JPEG or PNG that a browser can decode. The lightbox uses it for image types that some browsers cannot display.
+
+```
+GET /v1/resource/display?id={id}
+```
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | integer | **Required.** Resource ID |
+| `v` | string | The file's hash. Without sign-in, a value equal to the hash of the file being converted makes the response cacheable for a year |
+| `versionId` | integer | Convert this version's file instead of the current file. The version must belong to the resource |
+
+### Convertible Types
+
+| Stored content type | Decoded by |
+|---------------------|------------|
+| `image/tiff`, `image/bmp` | Go first; ImageMagick (`tiff:` or `bmp:` coder) when Go cannot read the file |
+| `image/heic`, `image/heif`, `image/vnd.adobe.photoshop`, `image/x-photoshop`, `image/jxl`, `image/jp2`, `image/avif` | ImageMagick only |
+
+Every other content type answers `415`, including JPEG, PNG, GIF, WebP and SVG, which browsers decode themselves.
+
+The result is the first frame or page, upright (EXIF orientation applied), as 8-bit sRGB, scaled so the longer edge is at most 2560 px (never enlarged). It is a JPEG at quality 85, or a PNG when the image has an alpha channel. An embedded CMYK profile is not applied, so CMYK colors are approximate. ImageMagick reads the file from standard input with an explicit coder chosen from the content type, with memory, disk, area, time and thread limits and a 30 second timeout. At most two conversions run at once; a request waits for a slot until the client disconnects.
+
+### Response Headers
+
+| Header | Value |
+|--------|-------|
+| `Content-Type` | `image/jpeg` or `image/png` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Original-Width`, `X-Original-Height` | Pixel size of the stored file, upright. Listed in `Access-Control-Expose-Headers`. The database often lacks these dimensions for the formats converted here |
+| `Content-Length` | Size of the body |
+| `ETag` | Names the file's hash and the conversion settings |
+| `Cache-Control` | `private, max-age=31536000, immutable` when authentication is off and `v` equals the file's hash; otherwise `private, no-cache`. Error responses carry `no-store` |
+
+A request whose `If-None-Match` matches the `ETag` answers `304` only after the same lookup as `/v1/resource/view` has passed, so an account confined to another group subtree still gets `404`. With authentication on, the response is never cached without revalidation, because a browser's cache is shared by every account that signs in on it.
+
+### Status Codes
+
+| Status | When |
+|--------|------|
+| `200` | The converted image |
+| `304` | `If-None-Match` matched |
+| `400` | `id` is missing or not a number |
+| `404` | No such resource or version, outside the caller's group scope, the version belongs to another resource, or the file is missing or in private storage |
+| `415` | The content type is not in the convertible list |
+| `422` | The file is over 200 MB, over 200 megapixels (100 megapixels when Go decodes it), cannot be decoded, or needs ImageMagick and the server has none |
+
+### Example
+
+```bash
+curl -D - "http://localhost:8181/v1/resource/display?id=123" -o display.jpg
 ```
 
 ## Get Resource Meta Keys

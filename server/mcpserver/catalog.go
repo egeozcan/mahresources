@@ -66,9 +66,11 @@ var linkOnly = map[string]bool{
 	"openCanonicalJobOutput": true,
 }
 
-// inlineImages operations return thumbnails small enough to inline.
+// inlineImages operations return thumbnails (or a converted copy) small enough to
+// inline; a body over the inline limit is answered with a link instead.
 var inlineImages = map[string]bool{
 	"getResourcePreview":  true,
+	"getResourceDisplay":  true,
 	"getVersionThumbnail": true,
 }
 

@@ -158,9 +158,12 @@ export const versionPanelMethods = {
   },
 
   _versionMediaChanged() {
+    this._rescueFocus();
+    this._cancelMediaWork();
     this.resetZoom();
     this.loading = this.isVersionDisplayable({ contentType: this.getCurrentItem()?.contentType });
     this._resetMediaState();
+    this._armStallWatch();
     this.scheduleMediaCheck();
   },
 };

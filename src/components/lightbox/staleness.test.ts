@@ -14,6 +14,7 @@ vi.mock('../../userSettings.js', () => ({
 import { editPanelMethods, editPanelState } from './editPanel.js';
 import { quickTagPanelMethods, quickTagPanelState } from './quickTagPanel.js';
 import { navigationMethods, navigationState } from './navigation.js';
+import { mediaFallbackMethods, mediaFallbackState } from './mediaFallback.js';
 import { cropPanelMethods } from './cropPanel.js';
 import { noteListRender } from '../../utils/listContainer.js';
 
@@ -42,6 +43,8 @@ function makeStore(items: any[] = []) {
     ...editPanelState,
     ...quickTagPanelState,
     ...navigationMethods,
+    ...mediaFallbackState,
+    ...mediaFallbackMethods,
     ...editPanelMethods,
     ...quickTagPanelMethods,
     // Fresh per-store collections: the module state objects are shared module singletons,

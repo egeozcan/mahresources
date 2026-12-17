@@ -1705,6 +1705,32 @@ func registerResourceRoutes(r *openapi.Registry) {
 
 	r.Register(openapi.RouteInfo{
 		Method:       http.MethodGet,
+		Path:         "/v1/resource/display",
+		OperationID:  "getResourceDisplay",
+		Summary:      "Get a resource's image converted to a browser-decodable JPEG or PNG",
+		Description:  "Converts a TIFF, HEIC, HEIF, PSD, JPEG XL, JPEG 2000, BMP or AVIF file to a JPEG, or a PNG when the image has alpha, whose long edge is at most 2560 px (never enlarged), upright and in 8-bit sRGB. JPEG, PNG, GIF, WebP and SVG are not converted (415). TIFF and BMP are decoded in Go, and fall back to ImageMagick when Go cannot read the file; the other types need ImageMagick on the server (422 without it). Files over 200 MB or 200 megapixels are refused with 422 (100 megapixels for the Go-decoded types). The response is not cached on error. Without sign-in, `v` equal to the file's hash makes the response cacheable for a year (`private, max-age=31536000, immutable`); otherwise, and always with sign-in, it is `private, no-cache` with an ETag, and a matching If-None-Match answers 304 only after the same scoped lookup as /v1/resource/view has passed.",
+		Tags:         []string{"resources"},
+		IDQueryParam: "id",
+		IDRequired:   true,
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "v", Type: "string", Description: "The file's hash. When it matches (and sign-in is off) the response is cached for a year."},
+			{Name: "versionId", Type: "integer", Description: "Convert this version's file instead of the current one. It must belong to the resource, or the answer is 404."},
+		},
+		ResponseContentTypes: []openapi.ContentType{"image/jpeg", "image/png"},
+		SuccessResponseHeaders: map[string]string{
+			"X-Original-Width":  "Pixel width of the stored file, upright. The database often lacks it for these formats.",
+			"X-Original-Height": "Pixel height of the stored file, upright.",
+		},
+		ErrorResponses: map[int]string{
+			http.StatusBadRequest:           "Missing or invalid id",
+			http.StatusNotFound:             "No such resource or version, outside the caller's group scope, or its file is missing",
+			http.StatusUnsupportedMediaType: "The file is not one of the convertible image types",
+			http.StatusUnprocessableEntity:  "The file is over 200 MB or 200 megapixels, cannot be decoded, or needs ImageMagick and the server has none. Sent with Cache-Control: no-store",
+		},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:       http.MethodGet,
 		Path:         "/v1/resource/preview",
 		OperationID:  "getResourcePreview",
 		Summary:      "Get a preview image for a resource",
@@ -1714,7 +1740,7 @@ func registerResourceRoutes(r *openapi.Registry) {
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "Width", Type: "integer"},
 			{Name: "Height", Type: "integer"},
-			{Name: "Fallback", Type: "string", Description: `"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview`},
+			{Name: "Fallback", Type: "string", Description: `"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview. The body is JSON: {"reason":"no-picture"} when the file has no picture (ffmpeg ran and found none, or the type has no preview) or {"reason":"unavailable"} when ffmpeg is missing, timed out or failed, so asking again later may succeed`},
 		},
 	})
 

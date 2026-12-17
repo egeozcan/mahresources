@@ -190,7 +190,7 @@ func TestAudioCover_UnavailableFfmpegIsCachedForTenMinutes(t *testing.T) {
 
 func TestAudioCover_ChangedContentIsNotShadowedByAStaleMiss(t *testing.T) {
 	cache := newAudioCoverMissCache(8)
-	cache.add(1, "hash-a", time.Hour)
+	cache.add(1, "hash-a", coverMissNone)
 	if !cache.has(1, "hash-a") {
 		t.Fatal("expected a hit for the same resource and hash")
 	}
@@ -202,7 +202,7 @@ func TestAudioCover_ChangedContentIsNotShadowedByAStaleMiss(t *testing.T) {
 func TestAudioCover_MissCacheIsBoundedOldestFirst(t *testing.T) {
 	cache := newAudioCoverMissCache(3)
 	for i := uint(1); i <= 5; i++ {
-		cache.add(i, "h", time.Hour)
+		cache.add(i, "h", coverMissNone)
 	}
 	if cache.has(1, "h") || cache.has(2, "h") {
 		t.Fatal("the two oldest entries should have been evicted")
@@ -253,5 +253,53 @@ func TestAudioCover_TwentyConcurrentPreviewsAllComplete(t *testing.T) {
 		if want := i%2 == 0; r.cover != want {
 			t.Fatalf("preview %d: cover=%v, want %v", i, r.cover, want)
 		}
+	}
+}
+
+func TestAudioCover_ThumbnailUnavailableTellsNoPictureFromAFailure(t *testing.T) {
+	ctx, _ := newAudioCoverContext(t, "audio_cover_reason")
+	coverless := addAudioResource(t, ctx, audioWithoutCoverFixture, "reason-none")
+	if p, err := ctx.LoadOrCreateThumbnailForResource(coverless.ID, 600, 0, context.Background()); p != nil || err != nil {
+		t.Fatalf("coverless: %v, %v", p, err)
+	}
+	if ctx.ThumbnailUnavailable(coverless.ID, coverless.Hash) {
+		t.Error("a coverless file has no picture; it is not unavailable")
+	}
+
+	good := ctx.Config.FfmpegPath
+	ctx.Config.FfmpegPath = filepath.Join(t.TempDir(), "missing-ffmpeg")
+	broken := addAudioResource(t, ctx, audioWithCoverFixture, "reason-unavailable")
+	if p, err := ctx.LoadOrCreateThumbnailForResource(broken.ID, 600, 0, context.Background()); p != nil || err != nil {
+		t.Fatalf("no ffmpeg: %v, %v", p, err)
+	}
+	ctx.Config.FfmpegPath = good
+	if !ctx.ThumbnailUnavailable(broken.ID, broken.Hash) {
+		t.Error("a missing ffmpeg should be reported as unavailable")
+	}
+	if ctx.ThumbnailUnavailable(broken.ID, "another-hash") {
+		t.Error("a different file hash must not inherit the miss")
+	}
+}
+
+func TestAudioCover_MissCacheKeepsItsKindAndTTL(t *testing.T) {
+	cache := newAudioCoverMissCache(8)
+	clock := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return clock }
+	cache.add(1, "h", coverMissUnavailable)
+	cache.add(2, "h", coverMissNone)
+	if k, ok := cache.lookup(1, "h"); !ok || k != coverMissUnavailable {
+		t.Fatalf("lookup(1) = %v, %v", k, ok)
+	}
+	clock = clock.Add(11 * time.Minute)
+	if cache.has(1, "h") {
+		t.Error("an unavailable miss should expire after 10 minutes")
+	}
+	if k, ok := cache.lookup(2, "h"); !ok || k != coverMissNone {
+		t.Errorf("a no-picture miss should outlive 11 minutes: %v, %v", k, ok)
+	}
+	// Re-adding with another kind replaces both kind and expiry.
+	cache.add(2, "h", coverMissUnavailable)
+	if k, _ := cache.lookup(2, "h"); k != coverMissUnavailable {
+		t.Errorf("kind after re-add = %v", k)
 	}
 }

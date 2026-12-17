@@ -37,8 +37,14 @@ jobs:
       # WebM-source container guard and video thumbnail generation have never
       # actually run here. See ffmpegAvailable() in resource_trim_test.go and
       # the FfmpegPath check in resource_context_test.go.
+      #
+      # imagemagick and libheif1 are for GET /v1/resource/display: its Go tests
+      # run the real ImageMagick (the distro's version 6, convert and identify)
+      # on TIFF, PSD, HEIC, AVIF, JPEG 2000 and BMP, skipping a format only when
+      # the installed build cannot read or write it. The plan's merge gate for
+      # that endpoint is that these pass here.
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg imagemagick libheif1
 
       - name: Run tests
         run: scripts/go-test-shard.sh ${{ matrix.shard }} 3
@@ -311,8 +317,10 @@ jobs:
       # 'failed to trim video: ffmpeg error: exec: no command' and failing
       # resource-trim.spec.ts. This job and the Go `test` job above are the
       # two that need it; the auth and cli projects run no video work.
+      # imagemagick and libheif1 let the lightbox conversion specs convert PSD and
+      # HEIC through GET /v1/resource/display; without them those two specs skip.
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg imagemagick libheif1
 
       - name: Install frontend deps
         run: npm ci

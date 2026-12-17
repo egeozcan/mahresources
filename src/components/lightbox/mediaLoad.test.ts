@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { navigationMethods, navigationState } from './navigation.js';
+import { mediaFallbackMethods, mediaFallbackState } from './mediaFallback.js';
 
 function makeStore(items: any[]) {
   const store: any = {
     ...navigationState,
     ...navigationMethods,
+    ...mediaFallbackState,
+    ...mediaFallbackMethods,
     items,
     currentIndex: 0,
     loadedPages: new Set<number>(),

@@ -232,7 +232,8 @@ export const zoomMethods = {
     if (!media) return null;
 
     const el = media.element;
-    const naturalW = el.naturalWidth;
+    // A converted preview is smaller than the file it stands for: 100% means the original's pixels.
+    const naturalW = this.convertedOriginalSize()?.width || el.naturalWidth;
     const displayedW = el.clientWidth;
     const displayedH = el.clientHeight;
     if (!naturalW || !displayedW || !displayedH) return null;

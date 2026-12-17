@@ -13,3 +13,8 @@ function onPath(binary: string): boolean {
 export function hasFfmpeg(): boolean {
   return onPath('ffmpeg');
 }
+
+/** ImageMagick 7 (`magick`) or 6 (`convert` plus `identify`), the same detection the server makes. */
+export function hasImageMagick(): boolean {
+  return onPath('magick') || (onPath('convert') && onPath('identify'));
+}

@@ -509,12 +509,27 @@ func (r *Registry) generateSuccessResponse(route RouteInfo) *openapi3.ResponseRe
 			if ct == ContentTypeJSON {
 				// JSON without a schema - empty response
 				resp.Content[string(ct)] = &openapi3.MediaType{}
+			} else if strings.HasPrefix(string(ct), "image/") {
+				// Image bytes, not text.
+				resp.Content[string(ct)] = &openapi3.MediaType{
+					Schema: openapi3.NewSchemaRef("", openapi3.NewStringSchema().WithFormat("binary")),
+				}
 			} else {
 				// Non-JSON (e.g., HTML) - string schema
 				resp.Content[string(ct)] = &openapi3.MediaType{
 					Schema: openapi3.NewSchemaRef("", openapi3.NewStringSchema()),
 				}
 			}
+		}
+	}
+
+	if len(route.SuccessResponseHeaders) > 0 {
+		resp.Headers = openapi3.Headers{}
+		for name, description := range route.SuccessResponseHeaders {
+			resp.Headers[name] = &openapi3.HeaderRef{Value: &openapi3.Header{Parameter: openapi3.Parameter{
+				Description: description,
+				Schema:      openapi3.NewSchemaRef("", openapi3.NewStringSchema()),
+			}}}
 		}
 	}
 

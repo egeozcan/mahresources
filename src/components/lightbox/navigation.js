@@ -17,14 +17,15 @@ export const navigationState = {
   items: [],
   loading: false,
   pageLoading: false,
-  // Load state of the media on screen: 'loading' | 'ready' | 'error', valid only for the URL
+  // Load state of the media on screen: 'loading' | 'probing' | 'ready' | 'error' | 'converted' |
+  // 'unplayable' | 'novideo' (see mediaFallback.js), valid only for the URL
   // in mediaStateUrl (see _mediaStateFor), so a state recorded for one displayed URL can never
   // be read as another's. Reconciliation deliberately keeps entries the DOM no longer lists,
   // because "paged off the first page" and "deleted elsewhere" are indistinguishable there —
   // so a resource deleted from another session stays in the list and 404s when reached.
   // Announcing that was not enough; the viewer showed a broken image with no on-screen
   // explanation. Close does not reset it, so a reopened failed item goes straight back to
-  // the overlay.
+  // its overlay or card.
   mediaState: 'loading',
   mediaStateUrl: '',
 
@@ -438,7 +439,7 @@ export const navigationMethods = {
 
     const item = this.getCurrentItem();
     const mediaType = this._mediaTypeLabel(item);
-    this.announce(`Opened ${mediaType}: ${item?.name || 'media'}. ${this.currentIndex + 1} of ${this.items.length}`);
+    this.announce(`Opened ${mediaType}: ${item?.name || 'media'}. ${this.currentIndex + 1} of ${this.items.length}${this._unsupportedNote(item)}`);
 
     this.scheduleMediaCheck();
     this._preloadUpcoming();
@@ -773,6 +774,9 @@ export const navigationMethods = {
       this.requestAborter();
       this.requestAborter = null;
     }
+    // A probe, conversion or poster lookup belongs to this viewing; the stalled-load timer too.
+    this._cancelMediaWork();
+    this._clearStallWatch();
 
     // Release the preloaded-image cache so decoded bitmaps are not held between sessions.
     // (`items`/`loadedPages` are reassigned wholesale by every open() path, so they do not
@@ -888,6 +892,7 @@ export const navigationMethods = {
   // both up front, so ArrowRight on the last item (or a failed page load) stopped the video
   // and threw away the zoom while the viewer stayed where it was.
   _stepTo(index, announcePrefix = '') {
+    this._rescueFocus();
     this.pauseCurrentVideo();
     this.resetZoom();
     this.currentIndex = index;
@@ -938,7 +943,12 @@ export const navigationMethods = {
 
   announcePosition(prefix = '') {
     const item = this.getCurrentItem();
-    this.announce(`${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}`);
+    this.announce(`${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}${this._unsupportedNote(item)}`);
+  },
+
+  // The card for a type the viewer does not open says so through the live region, not a role of its own.
+  _unsupportedNote(item) {
+    return mediaKind(item) === 'unsupported' ? '. This file type cannot be displayed in this viewer. Download is available.' : '';
   },
 
   async loadNextPage() {
@@ -1181,11 +1191,24 @@ export const navigationMethods = {
   },
 
   _setMediaState(item, state) {
+    const url = displayedUrl(item);
+    // Another file takes the state: the converted copy and cover of the previous one go.
+    if (url !== this.mediaStateUrl) this._dropFallbackAssets();
+    if (state !== this.mediaState) this._rescueFocus();
     this.mediaState = state;
-    this.mediaStateUrl = displayedUrl(item);
+    this.mediaStateUrl = url;
+  },
+
+  // The media loaded. A converted preview or a novideo card is already the presentation, so the
+  // state stays; the load only ends the spinner.
+  _markMediaReady(item) {
+    const state = this._mediaStateFor(item);
+    if (state === 'converted' || state === 'novideo') return;
+    this._setMediaState(item, 'ready');
   },
 
   _resetMediaState() {
+    this._dropFallbackAssets();
     this.mediaState = 'loading';
     this.mediaStateUrl = '';
   },
@@ -1198,7 +1221,12 @@ export const navigationMethods = {
   // "Could not load ..." message for good (repro: close and reopen on a deleted file).
   // Navigating away and back does change the URL, so it still re-requests and still retries.
   _armMediaLoad() {
-    this.loading = !this.hasMediaError();
+    this._cancelMediaWork();
+    const state = this._mediaStateFor(this.getCurrentItem());
+    // A state with a presentation of its own needs no spinner: the card has no element left to
+    // load, and a converted copy or novideo layout is rebuilt from what was kept.
+    this.loading = !['error', 'unplayable', 'converted', 'novideo'].includes(state);
+    this._armStallWatch();
   },
 
   // The URL a media element is actually showing, as an absolute URL. <object> carries it on
@@ -1219,7 +1247,7 @@ export const navigationMethods = {
   // perfectly good image as broken. Fails open: when either URL is unknown we handle the
   // event, because a stuck spinner is worse than a mis-attributed one.
   _isEventForCurrentMedia(event) {
-    const wanted = displayedUrl(this.getCurrentItem());
+    const wanted = this.currentDisplayedUrl();
     const actual = this._mediaEventUrl(event);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;
@@ -1228,7 +1256,7 @@ export const navigationMethods = {
   onMediaLoaded(event) {
     if (!this._isEventForCurrentMedia(event)) return;
     this.loading = false;
-    this._setMediaState(this.getCurrentItem(), 'ready');
+    this._markMediaReady(this.getCurrentItem());
     // Re-clamp against the bitmap that just arrived. Pan bounds come from the live media
     // element, so a pan still holding limits computed for the previous image can translate
     // this one outside the media column and read as a blank viewer.
@@ -1238,6 +1266,9 @@ export const navigationMethods = {
   onMediaError(event) {
     if (!this._isEventForCurrentMedia(event)) return;
     const item = this.getCurrentItem();
+    // An element the browser cannot decode or play may still be shown another way: probe the
+    // file, then convert it or show the fallback card. The spinner stays while that runs.
+    if (this._tryRecoverMediaError(event, item)) return;
     // A broken/404 media file otherwise leaves the spinner silently vanishing with no
     // signal to assistive tech that the load failed (BH: M8).
     this.loading = false;
@@ -1258,7 +1289,7 @@ export const navigationMethods = {
       const isSvg = this.currentMediaKind() === 'svg';
       if (isSvg || el.naturalWidth > 0) {
         this.loading = false;
-        this._setMediaState(this.getCurrentItem(), 'ready');
+        this._markMediaReady(this.getCurrentItem());
         return;
       }
     }
@@ -1271,26 +1302,26 @@ export const navigationMethods = {
       // only ever reject — which is exactly how it stranded the SVG spinner.
       if (el.contentDocument && this._isElementShowingCurrentMedia(el)) {
         this.loading = false;
-        this._setMediaState(this.getCurrentItem(), 'ready');
+        this._markMediaReady(this.getCurrentItem());
       }
       return;
     }
     if (el.tagName === 'VIDEO' && el.readyState >= 3) {
       if (!this._isElementShowingCurrentMedia(el)) return;
       this.loading = false;
-      this._setMediaState(this.getCurrentItem(), 'ready');
+      this._markMediaReady(this.getCurrentItem());
     }
     // preload="metadata" stops an audio element at HAVE_METADATA (1): it never fires
     // loadeddata, so metadata is "loaded" for the card.
     if (el.tagName === 'AUDIO' && el.readyState >= 1) {
       if (!this._isElementShowingCurrentMedia(el)) return;
       this.loading = false;
-      this._setMediaState(this.getCurrentItem(), 'ready');
+      this._markMediaReady(this.getCurrentItem());
     }
   },
 
   _isElementShowingCurrentMedia(el) {
-    const wanted = displayedUrl(this.getCurrentItem());
+    const wanted = this.currentDisplayedUrl();
     const actual = this._mediaElementUrl(el);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;

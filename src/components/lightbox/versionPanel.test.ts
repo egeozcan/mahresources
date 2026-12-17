@@ -15,6 +15,7 @@ import { editPanelMethods, editPanelState } from './editPanel.js';
 import { quickTagPanelMethods, quickTagPanelState } from './quickTagPanel.js';
 import { versionPanelMethods, versionPanelState } from './versionPanel.js';
 import { navigationMethods, navigationState } from './navigation.js';
+import { mediaFallbackMethods, mediaFallbackState } from './mediaFallback.js';
 import { cropPanelMethods } from './cropPanel.js';
 
 function jsonResponse(body: unknown) {
@@ -30,6 +31,8 @@ function makeStore(items: any[] = []) {
     ...editPanelState,
     ...quickTagPanelState,
     ...navigationMethods,
+    ...mediaFallbackState,
+    ...mediaFallbackMethods,
     ...editPanelMethods,
     ...quickTagPanelMethods,
     ...cropPanelMethods,

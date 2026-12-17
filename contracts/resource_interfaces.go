@@ -128,6 +128,11 @@ type ResourceThumbnailLoader interface {
 	// preview blob on each request, a 304 revalidation included.
 	GetResourceByID(id uint) (*models.Resource, error)
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
+	// ThumbnailUnavailable reports, right after LoadOrCreateThumbnailForResource
+	// answered nil, nil for a file with this hash, whether that was a transient
+	// failure (ffmpeg missing, timed out or failed) rather than a file that has no
+	// picture.
+	ThumbnailUnavailable(resourceId uint, hash string) bool
 	// RasterPreviewMatchesRequest reports, from a metadata-only read (no data
 	// column, no generation lock, no generation), whether the preview row
 	// belongs to the resource, is a raster image, and is stored at the size the

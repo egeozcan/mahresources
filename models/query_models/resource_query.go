@@ -123,6 +123,16 @@ type ResourceThumbnailQuery struct {
 	Fallback string
 }
 
+// ResourceDisplayQuery selects the file GET /v1/resource/display converts.
+type ResourceDisplayQuery struct {
+	ID uint
+	// V is the hash the caller expects the file to have. It only decides whether
+	// the response may be cached for good.
+	V string
+	// VersionId converts that version's file instead of the current one.
+	VersionId uint
+}
+
 type RotateResourceQuery struct {
 	ID      uint
 	Degrees int

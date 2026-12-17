@@ -8,6 +8,7 @@ import { versionPanelState, versionPanelMethods } from './lightbox/versionPanel.
 import { cropPanelState, cropPanelMethods } from './lightbox/cropPanel.js';
 import { frameCaptureState, frameCaptureMethods } from './lightbox/frameCapture.js';
 import { mediaKeysMethods } from './lightbox/mediaKeys.js';
+import { mediaFallbackState, mediaFallbackMethods } from './lightbox/mediaFallback.js';
 
 /**
  * Register the lightbox Alpine store
@@ -24,6 +25,7 @@ export function registerLightboxStore(Alpine) {
     ...cropPanelState,
     ...frameCaptureState,
     ...versionPanelState,
+    ...mediaFallbackState,
 
     // Live region for screen reader announcements
     _liveRegion: null,
@@ -139,5 +141,6 @@ export function registerLightboxStore(Alpine) {
     ...frameCaptureMethods,
     ...versionPanelMethods,
     ...mediaKeysMethods,
+    ...mediaFallbackMethods,
   });
 }

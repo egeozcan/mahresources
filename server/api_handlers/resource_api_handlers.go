@@ -717,8 +717,18 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			// A fallback is not a preview, so it carries no ETag.
 			writer.Header().Set("Cache-Control", "no-cache")
 			if query.Fallback == "none" {
-				// The caller draws its own placeholder from the failed load.
-				http.Error(writer, "no preview", http.StatusNotFound)
+				// The caller draws its own placeholder from the failed load, and
+				// the body tells it whether to ask again later: "unavailable"
+				// (ffmpeg missing, timed out or failed) may clear, "no-picture"
+				// (the file has none) will not.
+				reason := "no-picture"
+				if err != nil || ctx.ThumbnailUnavailable(query.ID, resource.Hash) {
+					reason = "unavailable"
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				writer.Header().Set("X-Content-Type-Options", "nosniff")
+				writer.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(writer).Encode(map[string]string{"reason": reason})
 				return
 			}
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)

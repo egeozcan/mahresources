@@ -14157,6 +14157,62 @@ paths:
             summary: Delete a resource
             tags:
                 - resources
+    /v1/resource/display:
+        get:
+            description: Converts a TIFF, HEIC, HEIF, PSD, JPEG XL, JPEG 2000, BMP or AVIF file to a JPEG, or a PNG when the image has alpha, whose long edge is at most 2560 px (never enlarged), upright and in 8-bit sRGB. JPEG, PNG, GIF, WebP and SVG are not converted (415). TIFF and BMP are decoded in Go, and fall back to ImageMagick when Go cannot read the file; the other types need ImageMagick on the server (422 without it). Files over 200 MB or 200 megapixels are refused with 422 (100 megapixels for the Go-decoded types). The response is not cached on error. Without sign-in, `v` equal to the file's hash makes the response cacheable for a year (`private, max-age=31536000, immutable`); otherwise, and always with sign-in, it is `private, no-cache` with an ETag, and a matching If-None-Match answers 304 only after the same scoped lookup as /v1/resource/view has passed.
+            operationId: getResourceDisplay
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The file's hash. When it matches (and sign-in is off) the response is cached for a year.
+                  in: query
+                  name: v
+                  schema:
+                    type: string
+                - description: Convert this version's file instead of the current one. It must belong to the resource, or the answer is 404.
+                  in: query
+                  name: versionId
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        image/jpeg:
+                            schema:
+                                format: binary
+                                type: string
+                        image/png:
+                            schema:
+                                format: binary
+                                type: string
+                    description: Successful response
+                    headers:
+                        X-Original-Height:
+                            description: Pixel height of the stored file, upright.
+                            schema:
+                                type: string
+                        X-Original-Width:
+                            description: Pixel width of the stored file, upright. The database often lacks it for these formats.
+                            schema:
+                                type: string
+                "400":
+                    description: Missing or invalid id
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: No such resource or version, outside the caller's group scope, or its file is missing
+                "415":
+                    description: The file is not one of the convertible image types
+                "422":
+                    description: 'The file is over 200 MB or 200 megapixels, cannot be decoded, or needs ImageMagick and the server has none. Sent with Cache-Control: no-store'
+            summary: Get a resource's image converted to a browser-decodable JPEG or PNG
+            tags:
+                - resources
     /v1/resource/edit:
         post:
             operationId: editResource
@@ -14351,7 +14407,7 @@ paths:
                   name: Height
                   schema:
                     type: integer
-                - description: '"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview'
+                - description: '"none" answers 404 (Cache-Control: no-cache) instead of redirecting to the generic placeholder when the resource has no preview. The body is JSON: {"reason":"no-picture"} when the file has no picture (ffmpeg ran and found none, or the type has no preview) or {"reason":"unavailable"} when ffmpeg is missing, timed out or failed, so asking again later may succeed'
                   in: query
                   name: Fallback
                   schema:
@@ -14708,6 +14764,7 @@ paths:
                     content:
                         image/jpeg:
                             schema:
+                                format: binary
                                 type: string
                     description: Successful response
                 "401":

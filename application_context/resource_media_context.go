@@ -183,8 +183,23 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 				return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
 			}
 		} else {
+			// A video that failed to give a frame is remembered like a coverless
+			// audio file (in memory only), so a list of audio-only files labelled
+			// video/* does not run ffmpeg again on every view.
+			if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
+				return nil, nil
+			}
 			fileBytes, err = ctx.generateVideoThumbnail(resource, fs, targetW, targetH, httpContext)
 			if err != nil {
+				switch {
+				case httpContext.Err() != nil:
+					// The client went away: say nothing about the file.
+				case errors.Is(err, errNoVideoStream):
+					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
+					return nil, nil
+				default:
+					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+				}
 				return nil, fmt.Errorf("error generating video thumbnail: %w", err)
 			}
 		}
@@ -275,6 +290,16 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 	}
 
 	return preview, nil
+}
+
+// ThumbnailUnavailable reports whether the empty answer for this file (a nil
+// preview) is a transient failure (ffmpeg missing, timed out or failed), as
+// opposed to a file that has no picture. It reads the in-memory miss cache that
+// LoadOrCreateThumbnailForResource fills, so it is only meaningful right after
+// that call returned nil, nil; a file with no remembered miss is "no picture".
+func (ctx *MahresourcesContext) ThumbnailUnavailable(resourceId uint, hash string) bool {
+	kind, ok := ctx.audioCoverMisses.lookup(resourceId, hash)
+	return ok && kind == coverMissUnavailable
 }
 
 // discardPoisonedPreviews removes the degenerate rows left behind by the old
@@ -509,6 +534,30 @@ func truncateStderr(stderr string, maxLen int) string {
 		return stderr
 	}
 	return stderr[:maxLen] + "... (truncated)"
+}
+
+// errNoVideoStream marks an ffmpeg failure that means the file has no video
+// stream to take a frame from (an Opus-only WebM labelled video/webm). It is not a
+// generation failure: the file has no picture.
+var errNoVideoStream = errors.New("the file has no video stream")
+
+// noVideoStreamError is the ffmpeg error with the message it always had, plus
+// errNoVideoStream for errors.Is.
+type noVideoStreamError struct{ err error }
+
+func (e *noVideoStreamError) Error() string { return e.err.Error() }
+func (e *noVideoStreamError) Unwrap() []error {
+	return []error{e.err, errNoVideoStream}
+}
+
+// ffmpegVideoError tags err as errNoVideoStream when ffmpeg's own stderr says it
+// had nothing to write: with a video-only mapping and no video stream it ends
+// "Output file does not contain any stream".
+func ffmpegVideoError(err error, stderr string) error {
+	if strings.Contains(strings.ToLower(stderr), "does not contain any stream") {
+		return &noVideoStreamError{err}
+	}
+	return err
 }
 
 // parseFFmpegError analyzes ffmpeg stderr to determine if the error indicates
@@ -819,6 +868,11 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				}
 			}
 
+			// A file with no video stream says so the same way on every path.
+			if resultBuffer.Len() == 0 && errors.Is(extractErr, errNoVideoStream) {
+				return fmt.Errorf("failed to create thumbnail from video: %w", extractErr)
+			}
+
 			// Priority 2: Fall back to stdin-based approach (non-local filesystems or if local failed)
 			if resultBuffer.Len() == 0 {
 				resultBuffer.Reset()
@@ -948,29 +1002,29 @@ func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 	}
 	if !lockAcquired || err != nil {
 		// Lock wait or run timeout: the file may be fine, so try again soon.
-		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
 		return nil, nil
 	}
 	if extractErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(extractErr, &exitErr) {
 			// ffmpeg ran and produced nothing: no attached picture.
-			ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverNoneTTL)
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
 		} else {
 			log.Printf("audio cover for resource %d unavailable: %v", resource.ID, extractErr)
-			ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
 		}
 		return nil, nil
 	}
 	if len(coverPNG) == 0 {
-		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverNoneTTL)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
 		return nil, nil
 	}
 
 	img, _, decErr := image.Decode(bytes.NewReader(coverPNG))
 	if decErr != nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
 		log.Printf("audio cover for resource %d did not decode: %v", resource.ID, decErr)
-		ctx.audioCoverMisses.add(resource.ID, resource.Hash, audioCoverUnavailableTTL)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
 		return nil, nil
 	}
 	// Flatten alpha onto black, as the video path's JPEG would have.
@@ -1160,7 +1214,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 		if context.Err() != nil {
 			return context.Err()
 		}
-		return fmt.Errorf("ffmpeg error: %w, stderr: %s", err, stderr.String())
+		return ffmpegVideoError(fmt.Errorf("ffmpeg error: %w, stderr: %s", err, stderr.String()), stderr.String())
 	}
 
 	return nil
@@ -1264,7 +1318,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 		if httpContext.Err() != nil {
 			return httpContext.Err()
 		}
-		return fmt.Errorf("ffmpeg error: %w, stderr: %s", err, truncateStderr(stderr.String(), 500))
+		return ffmpegVideoError(fmt.Errorf("ffmpeg error: %w, stderr: %s", err, truncateStderr(stderr.String(), 500)), stderr.String())
 	}
 
 	return nil
