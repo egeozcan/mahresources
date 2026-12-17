@@ -672,7 +672,7 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 	// Omit the association targets: Save would otherwise upsert every preloaded
 	// tag, note, resource and group, recreating one deleted since the preload
 	// as a blank stub on Postgres (#124). Only the join rows are written.
-	if err := ctx.db.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Save(result).Error; err != nil {
+	if err := ctx.db.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Create(result).Error; err != nil {
 		return nil, err
 	}
 

@@ -598,15 +598,11 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 		res, err := effectiveCtx.EditResource(&editor)
 
 		if err != nil {
-			if http_utils.RequestAcceptsHTML(request) {
-				redirectTarget := "/resource/new"
-				if editor.ID != 0 {
-					redirectTarget = fmt.Sprintf("/resource/edit?id=%d", editor.ID)
-				}
-				http_utils.HandleFormError(writer, request, redirectTarget, err, request.PostForm)
-			} else {
-				http_utils.HandleError(err, writer, request, errorStatusCode(err))
+			redirectTarget := "/resource/new"
+			if editor.ID != 0 {
+				redirectTarget = fmt.Sprintf("/resource/edit?id=%d", editor.ID)
 			}
+			http_utils.HandleFormErrorWithStatus(writer, request, redirectTarget, err, request.PostForm, errorStatusCode(err))
 			return
 		}
 

@@ -110,7 +110,7 @@ func (ctx *MahresourcesContext) UpdateSeries(editor *query_models.SeriesEditor) 
 		// Resources were preloaded only to recompute their effective metadata.
 		// Never save the association with the Series row: a concurrent membership
 		// move is governed by the shared row lock and its own Resource write.
-		if err := tx.Omit("Resources").Save(&series).Error; err != nil {
+		if err := saveExisting(tx.Omit("Resources"), &series); err != nil {
 			return err
 		}
 

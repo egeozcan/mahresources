@@ -158,3 +158,46 @@ func runNoteAppDemoteIsConditionalOnTheVersionItJudged(t *testing.T, newCtx naNe
 func TestNoteAppPrivate_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
 	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppWALContext)
 }
+
+// vetoGroupCreatePlugin counts after_note_create and vetoes every group create.
+const vetoGroupCreatePlugin = `plugin = { name = "vetogroups", version = "1.0", description = "counts note creates, vetoes group creates" }
+local fired = 0
+function init()
+    mah.on("after_note_create", function(data)
+        fired = fired + 1
+        return data
+    end)
+    mah.on("before_group_create", function(data)
+        mah.abort("no groups here")
+    end)
+    mah.inject("page_top", function(ctx) return tostring(fired) end)
+end
+`
+
+// A refusal found after the note exists (here the dedicated group's
+// before_group_create veto) rolls the note back, and the note's
+// after_note_create, which waits for the commit, never fires: no plugin hears
+// of a note that never existed. A creation that commits fires it once.
+func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit(t *testing.T) {
+	ctx := newTwoPluginContext(t, map[string]string{"vetogroups": vetoGroupCreatePlugin})
+	migrateNoteAppTables(t, ctx.db)
+	owner := naGroup(t, ctx, "owner", nil)
+	var notes0 int64
+	require.NoError(t, ctx.db.Model(&models.Note{}).Count(&notes0).Error)
+
+	grants := []byte(`[{"name": "rsvps", "kind": "collection", "label": "RSVPs", "config": {
+		"groupId": "new", "titleField": "name", "permissions": ["list", "create"],
+		"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}]`)
+	res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+	require.Nil(t, res)
+	require.NotNil(t, refusal, "the group veto refuses the creation")
+	var notes1 int64
+	require.NoError(t, ctx.db.Model(&models.Note{}).Count(&notes1).Error)
+	require.Equal(t, notes0, notes1, "the note was rolled back")
+	require.Equal(t, "0", runSlot(ctx, "page_top"), "after_note_create fired for a note that was rolled back")
+
+	res, refusal = ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID})
+	require.Nil(t, refusal)
+	require.NotNil(t, res)
+	require.Equal(t, "1", runSlot(ctx, "page_top"), "after_note_create fires once the creation commits")
+}

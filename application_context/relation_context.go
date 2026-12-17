@@ -221,7 +221,7 @@ func (ctx *MahresourcesContext) EditRelationWithOptions(query query_models.Group
 			if !opts.KeepDescription {
 				relation.Description = query.Description
 			}
-			return tx.Save(&relation).Error
+			return saveExisting(tx, &relation)
 		})
 	})
 	if err != nil {
@@ -271,7 +271,7 @@ func (ctx *MahresourcesContext) AddRelation(fromGroupId, toGroupId, relationType
 			// transaction that reads first holds a snapshot, and a commit landing before
 			// its write makes promoting it fail at once with "database is locked"
 			// (SQLITE_BUSY_SNAPSHOT never reaches the busy handler).
-			if err := tx.Save(&relation).Error; err != nil {
+			if err := tx.Create(&relation).Error; err != nil {
 				return err
 			}
 			// Then the endpoints are checked against what this transaction commits with:
@@ -288,7 +288,7 @@ func (ctx *MahresourcesContext) AddRelation(fromGroupId, toGroupId, relationType
 					ToGroupId:      &fromGroupId,
 					RelationTypeId: relationType.BackRelationId,
 				}
-				return tx.Save(backRelation).Error
+				return tx.Create(backRelation).Error
 			}
 			return nil
 		})
@@ -443,7 +443,7 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 	}
 
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&relationType).Error; err != nil {
+		if err := tx.Create(&relationType).Error; err != nil {
 			if isForeignKeyError(err) {
 				return errors.New("fromCategory and toCategory must reference existing categories")
 			}
@@ -458,7 +458,7 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 
 				relationType.BackRelationId = &relationType.ID
 
-				return tx.Save(&relationType).Error
+				return saveExisting(tx, &relationType)
 			}
 
 			backRelationType := models.GroupRelationType{
@@ -501,7 +501,7 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 				backRelationType.BackRelationId = &relationType.ID
 			case errors.Is(lookupErr, gorm.ErrRecordNotFound):
 				backRelationType.BackRelationId = &relationType.ID
-				if err := tx.Save(&backRelationType).Error; err != nil {
+				if err := tx.Create(&backRelationType).Error; err != nil {
 					return err
 				}
 			default:
@@ -510,7 +510,7 @@ func (ctx *MahresourcesContext) AddRelationType(query *query_models.Relationship
 
 			relationType.BackRelationId = &backRelationType.ID
 
-			return tx.Save(&relationType).Error
+			return saveExisting(tx, &relationType)
 		}
 
 		return nil
@@ -629,7 +629,7 @@ func (ctx *MahresourcesContext) EditRelationTypeWithOptions(query *query_models.
 				}
 			}
 
-			return tx.Save(&relationType).Error
+			return saveExisting(tx, &relationType)
 		})
 	})
 

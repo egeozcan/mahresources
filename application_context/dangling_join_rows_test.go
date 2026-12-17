@@ -1077,3 +1077,92 @@ func TestDanglingJoinRowSweepKeepsALinkAnOpenSQLiteWriterCommits_ProductionSQLit
 func TestDanglingJoinRowSweepRemovesARowAnOpenSQLiteWriterRollsBack_ProductionSQLite(t *testing.T) {
 	testDanglingJoinRowSweepWaitsForAnOpenSQLiteWriter(t, false)
 }
+
+// withDanglingJoinRowWindow shrinks the sweep's read window for one test.
+func withDanglingJoinRowWindow(t *testing.T, rows int) {
+	t.Helper()
+	previous := danglingJoinRowWindow
+	danglingJoinRowWindow = rows
+	t.Cleanup(func() { danglingJoinRowWindow = previous })
+}
+
+// testDanglingJoinRowsFoundAcrossWindows: in a table with few dangling rows
+// among many live ones, no read covers more than a window of rows. 1,000
+// resource_tags rows, one in a hundred dangling, read in windows of 40 rows:
+// at least 25 reads, where an unwindowed walk reads the whole table in one,
+// since it stops early only on a full batch. The ten rows the windows find are
+// still deleted together, in one batch, and the live rows are kept.
+func testDanglingJoinRowsFoundAcrossWindows(t *testing.T, ctx *MahresourcesContext) {
+	const total, every, window = 1000, 100, 40
+	withDanglingJoinRowWindow(t, window)
+	tag := &models.Tag{Name: "join-sweep-windows"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	const first = 5_000_001
+	var live []models.Resource
+	for i := 0; i < total; i++ {
+		if i%every != 0 {
+			live = append(live, models.Resource{ID: uint(first + i), Name: "join-sweep-windows"})
+		}
+	}
+	if err := ctx.db.CreateInBatches(live, 200).Error; err != nil {
+		t.Fatalf("create resources: %v", err)
+	}
+	// One statement in resource id order, so rowid order (SQLite) and key
+	// order (PostgreSQL, tag first) agree: the dangling rows are spread evenly.
+	seedJoinRows(t, ctx, "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO resource_tags (resource_id, tag_id) SELECT CAST(? AS BIGINT) + i, CAST(? AS BIGINT) FROM n", total-1, first, tag.ID)
+	var reads, deletes int
+	danglingJoinRowsBeforeRead = func(table string) {
+		if table == "resource_tags" {
+			reads++
+		}
+	}
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			deletes++
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeRead, danglingJoinRowsBeforeDelete = nil, nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got, want := removed["resource_tags"], int64(total/every); got != want {
+		t.Errorf("removed %d, want %d", got, want)
+	}
+	if reads < total/window {
+		t.Errorf("%d reads, want at least %d: a read covered more than %d rows", reads, total/window, window)
+	}
+	if deletes != 1 {
+		t.Errorf("%d deletes, want 1: the windows' rows make one batch", deletes)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != int64(len(live)) {
+		t.Errorf("%d rows left, want the %d live ones", n, len(live))
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id IN (SELECT id FROM resources)"); n != int64(len(live)) {
+		t.Errorf("%d live rows left, want %d", n, len(live))
+	}
+}
+
+func TestDanglingJoinRowsFoundAcrossWindows(t *testing.T) {
+	testDanglingJoinRowsFoundAcrossWindows(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowsFoundAcrossWindows_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsFoundAcrossWindows(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+// A window smaller than a batch, and not a divisor of one: the batches are
+// still danglingJoinRowBatch rows each, filled across window boundaries and,
+// when a batch fills, part way through a window.
+func TestDanglingJoinRowsAcrossBatchesInSmallWindows(t *testing.T) {
+	withDanglingJoinRowWindow(t, 97)
+	testDanglingJoinRowsAcrossBatches(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowsWithNullKeysRemovedInSmallWindows(t *testing.T) {
+	withDanglingJoinRowWindow(t, 97)
+	testDanglingJoinRowsWithNullKeysRemovedInBatches(t, createTestContext(t))
+}

@@ -193,11 +193,15 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 // this check and the _Postgres tests in application_context
 // (owner_tree_lock_scope_pg_test.go) see it.
 //
-// Three checks, over *MahresourcesContext methods in application_context:
-//   - CreateOrUpdateNote and EditResource have an `if ownerChanged { ... }`
-//     branch that starts with the shared tree lock followed by a
-//     storedOwner() re-read, and leave "OwnerId" out of the save when the
-//     owner is unchanged;
+// Four checks, over *MahresourcesContext methods in application_context:
+//   - createOrUpdateNote (CreateOrUpdateNote's body) and EditResource have an
+//     `if ownerChanged { ... }` branch that starts with the shared tree lock
+//     followed by a storedOwner() re-read, and leave "OwnerId" out of the
+//     save when the owner is unchanged. createOrUpdateNote's branch may read
+//     `if ownerChanged && !ownerLockedAtCommit`: a caller that passes true
+//     takes the lock itself before it commits;
+//   - only CreateNoteApp passes anything but false there, and it takes the
+//     shared lock (last, so no plugin hook it runs waits on it);
 //   - massEdit takes the shared lock (its note and resource owner op);
 //   - every other method whose comment-stripped body writes notes.owner_id or
 //     resources.owner_id takes the exclusive tree lock itself (which also
@@ -209,8 +213,9 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 // docs/architecture/authentication-and-roles.md accepts; group import's note
 // and resource GUID merge is refused to group-limited principals at the route.
 func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
-	gated := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true}
-	pinned := map[string]bool{"CreateOrUpdateNote": true, "EditResource": true, "massEdit": true}
+	gated := map[string]bool{"createOrUpdateNote": true, "EditResource": true}
+	pinned := map[string]bool{"createOrUpdateNote": true, "EditResource": true, "massEdit": true, "CreateNoteApp": true}
+	lockAtCommit := map[string]bool{"CreateNoteApp": true}
 	exempt := map[string]string{
 		"deleteGroupInTransaction": "group delete helper that re-owns the deleted group's notes and resources; its callers (DeleteGroup, BulkDeleteGroups, MergeGroups) take the exclusive tree lock first",
 	}
@@ -246,6 +251,23 @@ func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
 			}
 			fname := fn.Name.Name
 			body := roleGuardSlice(t, fset, stripped, fn)
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) != 2 {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "createOrUpdateNote" {
+					return true
+				}
+				if id, ok := call.Args[1].(*ast.Ident); ok && id.Name == "false" {
+					return true
+				}
+				if !lockAtCommit[fname] {
+					t.Errorf("%s (%s) asks createOrUpdateNote to leave the tree lock to it. Only a caller pinned in lockAtCommit "+
+						"may, because it must take the shared lock itself and check the owner again under it before it commits.", fname, name)
+				}
+				return true
+			})
 			if pinned[fname] {
 				found[fname] = true
 				if !strings.Contains(body, "lockGroupTreeShared(") && !strings.Contains(body, "lockGroupTreeSharedBounded(") {
@@ -315,7 +337,7 @@ func checkOwnerChangeTakesSharedTreeLock(t *testing.T, fn *ast.FuncDecl, file st
 		if !ok {
 			return true
 		}
-		if isIdent(ifStmt.Cond, "ownerChanged") {
+		if isIdent(ifStmt.Cond, "ownerChanged") || isOwnerChangedUnlessLockedAtCommit(ifStmt.Cond) {
 			list := ifStmt.Body.List
 			if len(list) >= 2 && isSharedTreeLockStmt(list[0]) && callsFunc(list[1], "storedOwner") {
 				locks = true
@@ -357,4 +379,23 @@ func isSharedTreeLockStmt(stmt ast.Stmt) bool {
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	return ok && (sel.Sel.Name == "lockGroupTreeShared" || sel.Sel.Name == "lockGroupTreeSharedBounded")
+}
+
+// isOwnerChangedUnlessLockedAtCommit reports whether cond is exactly
+// `ownerChanged && !ownerLockedAtCommit`.
+func isOwnerChangedUnlessLockedAtCommit(cond ast.Expr) bool {
+	and, ok := cond.(*ast.BinaryExpr)
+	if !ok || and.Op != token.LAND {
+		return false
+	}
+	left, ok := and.X.(*ast.Ident)
+	if !ok || left.Name != "ownerChanged" {
+		return false
+	}
+	not, ok := and.Y.(*ast.UnaryExpr)
+	if !ok || not.Op != token.NOT {
+		return false
+	}
+	right, ok := not.X.(*ast.Ident)
+	return ok && right.Name == "ownerLockedAtCommit"
 }

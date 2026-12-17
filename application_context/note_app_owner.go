@@ -935,6 +935,17 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 // CreateNoteApp creates the note when none is named and appends the app block,
 // with any proposed grants (always pending), in one transaction: a refusal at
 // any step leaves nothing behind.
+//
+// The after-hooks the steps raise (after_note_create, the dedicated groups'
+// after_group_create) are held until the transaction commits, as in a plugin
+// transaction (deferredPluginHooks), and dropped if it rolls back. A new note
+// with an owner is placed without the group tree lock, which is taken last,
+// after the dedicated groups' before_group_create hooks have run, and the
+// owner is checked again under it (createOrUpdateNote). No hook runs while the
+// lock is held, so one that moves, merges or deletes a group through mah.db
+// does not wait on this transaction's own lock. The rows written before the
+// lock are rows this transaction inserted, which no other transaction can see
+// or wait on, so taking it after them inverts no lock order.
 func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNoteAppResult, *NoteAppOwnerError) {
 	if !ctx.AuthEnabled() || ctx.principal != nil {
 		if p := ctx.principal; p != nil && !p.CanWrite() {
@@ -955,7 +966,12 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 
 	var result *CreateNoteAppResult
 	var refusal *NoteAppOwnerError
+	var afterHooks *deferredPluginHooks
 	txErr := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		if tx.deferredHooks == nil {
+			afterHooks = &deferredPluginHooks{}
+			tx.deferredHooks = afterHooks
+		}
 		noteID := in.NoteID
 		var note models.Note
 		var grants []AppGrant
@@ -973,10 +989,10 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 		}
 		if noteID == 0 {
 			// Everything that can be refused is refused before the note exists:
-			// creating it logs and fires after_note_create at once, and a
-			// rollback later would leave that hook run (and its side effects)
-			// describing a note that is gone. A new note has no other blocks,
-			// so validating its grants against note 0 loses nothing.
+			// creating it runs before_note_create, whose side effects a later
+			// rollback cannot take back (after_note_create waits for the
+			// commit). A new note has no other blocks, so validating its grants
+			// against note 0 loses nothing.
 			if err := tx.lintAppBlock(contentJSON, 0); err != nil {
 				refusal = appContentError(err)
 				return errNoteAppRefusal
@@ -988,7 +1004,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			if name == "" {
 				name = parsed.Title
 			}
-			n, err := tx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}})
+			n, err := tx.createOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}}, true)
 			if err != nil {
 				refusal = ownerCreateError(err)
 				return errNoteAppRefusal
@@ -1030,6 +1046,25 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 				return err
 			}
 		}
+		// The new note's placement, judged under the tree lock against the tree
+		// a move, merge or delete committed meanwhile leaves (see above). The
+		// dedicated groups share the note's owner, so this judges them too.
+		if in.NoteID == 0 && note.OwnerId != nil {
+			if err := tx.lockGroupTreeSharedBounded(tx.db); err != nil {
+				refusal = ownerCreateError(err)
+				return errNoteAppRefusal
+			}
+			scoped, err := tx.rescopeTx(tx.db)
+			if err != nil {
+				refusal = ownerCreateError(err)
+				return errNoteAppRefusal
+			}
+			var owner models.Group
+			if err := scoped.Select("id").First(&owner, *note.OwnerId).Error; err != nil {
+				refusal = ownerCreateError(errors.New("owner group not found"))
+				return errNoteAppRefusal
+			}
+		}
 		stored, err := ListNoteAppGrants(tx.unscopedDB(), block.ID)
 		if err != nil {
 			return err
@@ -1062,6 +1097,7 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	if txErr != nil {
 		return nil, ownerInternal(txErr)
 	}
+	afterHooks.drain(ctx)
 	d := map[string]interface{}{"blockId": result.BlockID, "contentHash": result.ContentHash, "grants": grantNamesOf(result.Grants)}
 	id := result.NoteID
 	ctx.Logger().Info(models.LogActionCreate, "note", &id, "", "Created a note app", d)

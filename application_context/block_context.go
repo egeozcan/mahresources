@@ -288,7 +288,7 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 
 	// Use transaction to ensure atomicity of content update and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&block).Error; err != nil {
+		if err := saveExisting(tx, &block); err != nil {
 			return err
 		}
 
@@ -343,7 +343,7 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	}
 
 	block.State = types.JSON(state)
-	return &block, ctx.db.Save(&block).Error
+	return &block, saveExisting(ctx.db, &block)
 }
 
 // unshareWhenLastAppGone stops sharing a note that no longer has an app block.

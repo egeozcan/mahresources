@@ -35,7 +35,8 @@ func TestContainmentWritersRederiveTheirScope(t *testing.T) {
 		"MergeGroups":           true,
 		"massEdit":              true,
 		"EditResource":          true,
-		"CreateOrUpdateNote":    true,
+		"createOrUpdateNote":    true, // CreateOrUpdateNote's body
+		"CreateNoteApp":         true, // re-derives it again under the tree lock it takes last
 		"MergeResourcesLocking": true,
 		"DeleteGroup":           true,
 		"BulkDeleteGroups":      true,

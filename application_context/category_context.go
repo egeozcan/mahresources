@@ -200,7 +200,7 @@ func (ctx *MahresourcesContext) UpdateCategory(categoryQuery *query_models.Categ
 		}
 		before := models.NewTemplateSnapshot(models.TemplateCarrierCategory, &category)
 		applyCategoryEditor(&category, categoryQuery)
-		if err := tx.Save(&category).Error; err != nil {
+		if err := saveExisting(tx, &category); err != nil {
 			return friendlyUniqueError("category", err)
 		}
 		_, err := ctx.recordTemplateRevision(tx, models.RevisionKindUpdate, models.TemplateCarrierCategory, category.ID,

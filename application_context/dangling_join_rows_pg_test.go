@@ -1747,3 +1747,12 @@ func TestDanglingJoinRowSweepWalksTheWholeCompositeKey_Postgres(t *testing.T) {
 		t.Errorf("rows left %v, want the live links %v", left, want)
 	}
 }
+
+func TestDanglingJoinRowsFoundAcrossWindows_Postgres(t *testing.T) {
+	testDanglingJoinRowsFoundAcrossWindows(t, newJoinSweepPGContext(t))
+}
+
+func TestDanglingJoinRowsAcrossBatchesInSmallWindows_Postgres(t *testing.T) {
+	withDanglingJoinRowWindow(t, 97)
+	testDanglingJoinRowsAcrossBatches(t, newJoinSweepPGContext(t))
+}

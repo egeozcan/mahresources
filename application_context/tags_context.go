@@ -180,7 +180,7 @@ func (ctx *MahresourcesContext) UpdateTag(tagQuery *query_models.TagCreator) (*m
 	}
 	tag.Description = tagQuery.Description
 
-	if err := ctx.db.Save(&tag).Error; err != nil {
+	if err := saveExisting(ctx.db, &tag); err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, fmt.Errorf("a tag named %q already exists", tag.Name)
 		}

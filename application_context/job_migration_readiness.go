@@ -516,7 +516,7 @@ func (ctx *MahresourcesContext) rearmRestoredSources(now time.Time) (int, error)
 							return nil
 						}
 						mapping.ScrubbedAt, mapping.PostScrubHash, mapping.UpdatedAt = nil, "", now
-						if err := tx.Save(&mapping).Error; err != nil {
+						if err := saveExisting(tx, &mapping); err != nil {
 							return errors.New("job migration purge scrub marker could not be reset")
 						}
 						rearmed = true
@@ -540,7 +540,7 @@ func (ctx *MahresourcesContext) rearmRestoredSources(now time.Time) (int, error)
 					fullHash, valid, err := verifyRestoredMigrationSource(ctx, tx, kind, mapping)
 					if err != nil {
 						mapping.Status, mapping.BlockerCode, mapping.UpdatedAt = models.JobSourceMappingQuarantined, "restored-source-not-proven", now
-						if saveErr := tx.Save(&mapping).Error; saveErr != nil {
+						if saveErr := saveExisting(tx, &mapping); saveErr != nil {
 							return errors.New("job migration restored source blocker could not be saved")
 						}
 						rearmed = true
@@ -556,7 +556,7 @@ func (ctx *MahresourcesContext) rearmRestoredSources(now time.Time) (int, error)
 					mapping.SourceHash, mapping.Status, mapping.BlockerCode = fullHash, models.JobSourceMappingVerified, ""
 					mapping.VerifiedAt, mapping.ScrubbedAt, mapping.PostScrubHash = &now, nil, ""
 					mapping.CopiedAt, mapping.UpdatedAt = now, now
-					if err := tx.Save(&mapping).Error; err != nil {
+					if err := saveExisting(tx, &mapping); err != nil {
 						return errors.New("job migration restored source verification could not be saved")
 					}
 					rearmed = true
@@ -672,7 +672,7 @@ func expireMappingOfGoneJob(db *gorm.DB, mapping *models.JobSourceMapping, now t
 	at := now
 	mapping.Status, mapping.PurgedAt, mapping.PurgeReason = models.JobSourceMappingPurged, &at, models.JobReplayPurgeExpired
 	mapping.ScrubbedAt, mapping.PostScrubHash, mapping.BlockerCode, mapping.UpdatedAt = nil, "", "", now
-	return true, db.Save(mapping).Error
+	return true, saveExisting(db, mapping)
 }
 
 // migrationJobReplayReady reports whether a mapped source's Job can still run from

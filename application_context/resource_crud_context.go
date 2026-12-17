@@ -630,15 +630,19 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// which rejects the edit for a group-limited principal even when the new
 		// owner is inside its subtree. Groups, Notes and Tags were written above
 		// through appendLinks and are omitted whole: Save would otherwise upsert
-		// their rows (#124) and re-insert their join rows. When the owner does
+		// their rows (#124) and re-insert their join rows. The other preloaded
+		// associations are omitted too, and their foreign key columns are still
+		// written: saving the preloaded category wrote its id back over the
+		// edit's resource_category_id, and saving the previews and versions put
+		// back any deleted since the preload. When the owner does
 		// not change, the owner_id column is omitted too: this save took no tree
 		// lock, and writing back the owner it read would undo a group delete's
 		// re-own that committed while it waited on the row.
-		omit := []string{"Owner", "Series", "Groups", "Notes", "Tags"}
+		omit := []string{"Owner", "Series", "Groups", "Notes", "Tags", "ResourceCategory", "CurrentVersion", "Previews", "Versions", "ImageHash"}
 		if !ownerChanged {
 			omit = append(omit, "OwnerId")
 		}
-		if err := tx.Omit(omit...).Save(&resource).Error; err != nil {
+		if err := saveExisting(tx.Omit(omit...), &resource); err != nil {
 			return err
 		}
 

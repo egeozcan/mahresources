@@ -19,6 +19,16 @@ import (
 )
 
 func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteEditor) (*models.Note, error) {
+	return ctx.createOrUpdateNote(noteQuery, false)
+}
+
+// createOrUpdateNote is CreateOrUpdateNote. With ownerLockedAtCommit it places
+// the note in its new owner without taking the group tree lock: the caller
+// runs it inside a transaction of its own, takes the shared lock itself last,
+// after every plugin hook that transaction runs, and checks the owner again
+// under it before committing (CreateNoteApp). A hook run under the lock that
+// moves, merges or deletes a group would wait on its own caller's lock.
+func (ctx *MahresourcesContext) createOrUpdateNote(noteQuery *query_models.NoteEditor, ownerLockedAtCommit bool) (*models.Note, error) {
 	noteQuery.Name = strings.TrimSpace(noteQuery.Name)
 	if noteQuery.Name == "" {
 		return nil, errors.New("note name needed")
@@ -122,7 +132,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			return err
 		}
 		ownerChanged := !sameOptionalUint(stored, ownerId)
-		if ownerChanged {
+		if ownerChanged && !ownerLockedAtCommit {
 			if err := ctx.lockGroupTreeSharedBounded(base); err != nil {
 				return err
 			}
@@ -185,7 +195,7 @@ func (ctx *MahresourcesContext) CreateOrUpdateNote(noteQuery *query_models.NoteE
 			} else {
 				save = tx.Omit("OwnerId")
 			}
-			if err := save.Save(&note).Error; err != nil {
+			if err := saveExisting(save, &note); err != nil {
 				if isForeignKeyError(err) {
 					return errors.New("referenced note type or owner does not exist")
 				}
@@ -697,10 +707,16 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 			before = models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType)
 		}
 		applyNoteTypeEditor(&noteType, query)
-		if err := tx.Save(&noteType).Error; err != nil {
+		var err error
+		if isNew {
+			err = tx.Create(&noteType).Error
+		} else {
+			err = saveExisting(tx, &noteType)
+		}
+		if err != nil {
 			return err
 		}
-		_, err := ctx.recordTemplateRevision(tx, kind, models.TemplateCarrierNoteType, noteType.ID,
+		_, err = ctx.recordTemplateRevision(tx, kind, models.TemplateCarrierNoteType, noteType.ID,
 			before, models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType), query.RevisionApplied)
 		return err
 	})

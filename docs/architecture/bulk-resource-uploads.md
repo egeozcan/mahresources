@@ -183,9 +183,11 @@ The other association writers (`EditResource`, `CreateOrUpdateNote`,
 (#124). They validate the ids with the plain `ValidateAssociationIDs` and write
 only the join rows through `appendLinks`, which is `Association.Append` with the
 target omitted (`Omit("<Assoc>.*")`); `UpdateGroup`'s tag `Replace` omits its
-targets the same way, and `EditResource`'s final `Save` omits `Groups`, `Notes`
-and `Tags`, and `DuplicateGroup`'s `Save` omits its tags, notes, resources and
-related groups. A delete that commits between the check and the write can then at
+targets the same way, `EditResource`'s final save (`saveExisting`) omits every
+association it preloads (it writes `Groups`, `Notes` and `Tags` through
+`appendLinks`; saving the others put back previews and versions deleted since
+the preload and wrote the preloaded category's id over the edit's), and
+`DuplicateGroup`'s `Create` omits its tags, notes, resources and related groups. A delete that commits between the check and the write can then at
 most leave a join row whose far row is gone, wherever the join table has no
 foreign key (Postgres migrates without them; a SQLite join table created by
 GORM has `ON DELETE CASCADE` keys); a preload fetches the far rows by id and so
