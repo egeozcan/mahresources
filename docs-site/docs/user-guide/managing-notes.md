@@ -248,33 +248,69 @@ The block editor appears below the main content area on note detail pages. It le
 ### Entering and Exiting Edit Mode
 
 - Click **Edit Blocks** in the top-right corner of the block editor to enter edit mode.
+- Double-click a text block or a heading while you are reading the note. Edit mode starts with the caret at the start of the block you double-clicked. The double-click's word selection is cleared. These blocks show "Double-click to edit" as a tooltip. A double-click on a link, button, form field, label, disclosure summary, embedded frame, editable element, interactive shortcode or editable `[meta]` value, or on an element with a `tabindex` or the button role, keeps its own behaviour and does not enter edit mode. Other block types do not respond to a double-click. In edit mode a double-click does nothing extra.
+- On a note with no blocks, click **Start writing**. It enters edit mode, adds a text block and puts the caret in it. See [Empty notes](#empty-notes).
 - The button changes to **Done**. Click it to return to view mode. Focus goes back to **Edit Blocks**.
 - Changes to block content are saved automatically. See each block type below for when.
 
-On entering edit mode, focus goes to the handle of the block you were looking at, without scrolling. On a note with no blocks, it goes to the **+ Add Block** button.
+When you enter edit mode with the **Edit Blocks** button, focus goes to the handle of the block you were looking at, without scrolling. On a note with no blocks, it goes to the **+ Add Block** button.
 
 In edit mode the page shows a sticky bar under the site header, labelled "Note editing". It holds:
 
-- **Editing**, the mode label.
+- The save status. It reads "Editing" until the first save, then "Saving…" while a save is running and "All changes saved" with the clock time when every save has finished. See [Saving](#saving).
 - A one-line hint from medium screens up, except on touch screens: "Hover between blocks to insert · Ctrl Enter adds a block" (on a Mac, the Command symbol replaces Ctrl). From the 2xl breakpoint up, it starts with "Click a table or other widget to edit it · ". The hint gives way to the block toolbar while the toolbar is docked in the bar (see [The Block Toolbar](#the-block-toolbar)). Where the bar hint is not shown (below medium screens, and on touch screens), the wording for touch shows under **+ Add Block**: "Tap a table or other widget to edit it · Tap Add Block to insert".
-- **Shortcuts**, which opens a list of the block editor's keys.
-- **Always show block handles**, a toggle. Off, a block's handle is drawn only on the block you are working on or hovering. On, every handle is drawn. The setting is stored per account.
+- **Shortcuts**, which opens a list of the block editor's keys. See [Keyboard Reference](#keyboard-reference).
+- **Always show block handles**, a toggle. Off, a block's handle is drawn only on the block you are working on or hovering. On, every handle is drawn. The setting is stored per account. On a touch screen, and when the browser forces colors, the page also says so under **+ Add Block**.
 - **Done**.
 
 Below the small breakpoint, **Always show block handles** and **Shortcuts** move into a **More** menu in the bar.
 
 The editor lays out blocks the same way in both modes, so entering edit mode does not move them. Text blocks look like their rendering, and headings, to-dos and widgets keep the view's size and spacing.
 
+### Empty notes
+
+A note with no blocks shows a line instead of the blocks: "This note has no content yet." when it has no Description, or "No blocks yet." when it has one (the Description shows above it, see [The Description Lead](#the-description-lead)). While you are reading, the line has a **Start writing** button. It enters edit mode, adds a text block and puts the caret in it. If the note has a Description, the new block starts with its text. Printable keys you type while the block is being added are kept and typed into it, and Escape, Tab or a click drops them. In edit mode the line reads "Add a block below to get started." and **+ Add Block** is the way in.
 
 ### Saving
 
-Every change to a block shows its state in the sticky bar and in the block's gutter: Saving, All changes saved, or Not saved with a reason. A save that fails because the server was busy or the network dropped is tried again on its own, then shown as Not saved. A failed block shows an error line with **Retry**, **Copy text** (for text, heading and to-do blocks) and **Discard changes**. **Done** does not leave while a save has failed. Retry it, or discard the change.
+Edit mode shows every block's save state in the sticky bar and in the block's gutter.
 
-**Discard changes** asks for confirmation, then puts the block back to the version last saved on the server. The confirmation also offers **Copy text**, so you can keep what you typed before it goes.
+**In the bar**
 
-Text typed into a text, heading or to-do block is also kept as a draft in this browser's local storage while it is unsaved. If you reload or the page crashes before the save lands, the block offers **Restore**, **Copy text** and **Dismiss** the next time you open the note. If the block changed on the server in the meantime, **Restore** is not offered, so it cannot overwrite the newer version; copy the text instead. A draft is removed when its save succeeds, when you discard it, and when you log out. Drafts older than 30 days, or belonging to another account, are removed when a note opens. Anyone using the same browser profile while you are logged in can read a draft, so on a shared machine log out when you finish.
+| Text | Meaning |
+|------|---------|
+| Editing | Nothing has been saved since you entered edit mode |
+| Saving… | A save has been running for more than 0.4 s |
+| All changes saved · 14:32 | Every save has finished. The time is when the last one did. |
+| Couldn't save 2 blocks | One or more blocks failed to save. The text is a button that scrolls to the first failed block and focuses its **Retry**. A **Retry** button beside it retries every failed block. |
 
-Table, calendar and plugin blocks hold some fields that are sent only when you submit them, such as a new calendar event. If such a field has text in it, the block shows a hollow dot ("Not submitted"), the first **Done** stays in edit mode and moves focus to the field, and a second **Done** leaves without it. These fields are not drafted, so a crash loses them.
+**In the gutter**, under the block's handle: an amber dot once a save has taken more than 0.4 s, a check for 2 s after a save lands, a hollow dot when the block is "Not submitted" (see below), and a red rule while the block's last save failed. A state save, such as ticking a to-do or sorting a table, shows a failure on the block in view mode too.
+
+**Retries.** A save that fails with a network error, a 408, a 429 or a 5xx response is tried again on its own after 2 s, and once more after 10 s (a 429 with a `Retry-After` header waits that long). The block shows "Retrying…" meanwhile. Any other failure shows at once. A failed block is also retried when the browser comes back online and when the tab becomes visible again. **Done** does not wait for a scheduled retry: it retries failed blocks once at once.
+
+**A failed block** shows a red line, "Not saved." and the reason, with these buttons:
+
+- **Retry** sends the newest content again.
+- **Copy text** copies what you typed: the text of a text or heading block, one line per item for a to-do list, the content as JSON for other types. It shows only while the block holds unsaved content.
+- **Discard changes** shows only in edit mode. It asks for confirmation, and the dialog also offers **Copy text** when there is unsaved content. On confirming, the block goes back to the version last saved on the server. If that version cannot be loaded, the block stays failed and keeps your text.
+
+A 401 reads "You're signed out. Sign in again in another tab, then Retry", and a 403 reads "You can't edit this note any more". **Done** does not leave while a block is failed: the bar reads "Not saved: block N. Retry or discard changes on the block." and focus goes to that block's **Retry**.
+
+A failure to add, move or delete a block shows in a banner above the blocks instead, with **Try again** where it can be repeated.
+
+**Local drafts.** Text typed into a text, heading or to-do block is also kept as a draft in this browser's local storage while it is unsaved (written 500 ms after the first unsaved edit, and when the page is hidden or closed). A draft over 256 KiB is not kept. If you reload or the page crashes before the save lands, the block shows "Unsaved text from your last visit" with **Restore**, **Copy text** and **Dismiss** the next time you open the note. If the block changed on the server in the meantime, **Restore** is not offered, so it cannot overwrite the newer version; copy the text instead. A draft is removed when its save succeeds, when you discard or dismiss it, and when you log out. Drafts older than 30 days, or belonging to another account, are removed when a note opens. Anyone using the same browser profile while you are logged in can read a draft, so on a shared machine log out when you finish.
+
+**Not submitted fields.** Table, calendar and plugin blocks hold some fields that are sent only when you submit them, such as a new calendar event. In a plugin block every `input`, `textarea`, `select` and editable element counts. In a table or calendar a field counts when it is inside a form or has a name. A field marked `data-no-unsaved`, or inside an element marked so, never counts. If such a field has text in it, the block shows a hollow dot ("Not submitted"). The first **Done** stays in edit mode and moves focus to the field, and a second **Done** leaves without it. These fields are not drafted, so a crash loses them.
+
+**Leaving the page.** When you close, reload or leave the page, edits that have not been sent yet are sent as it goes. The browser asks you to confirm leaving only while one of these holds:
+
+- a block failed to save, or is marked "Not submitted";
+- a save has been running for more than 2 s;
+- you edited a block while an earlier save of it was still running;
+- you have unsent edits and the browser is offline;
+- the unsent edits add up to more than 60 KiB, close to the 64 KiB a closing page may send.
+
+Otherwise the page leaves without a prompt.
 
 Two tabs editing the same block do not merge. The last save wins.
 
@@ -299,24 +335,25 @@ The block editor supports ten built-in block types. Plugins can register additio
 
 In edit mode, every gap between blocks is an insertion point, and so are the gap above the first block and the **+ Add Block** button below the last.
 
-- **Hover between two blocks.** A line and an **Add block** button appear. Click anywhere on the gap to open the picker. Next to the block you are working on, a **+** mark in the gutter shows where a gap is, even at rest. On a touch screen the button shows in the two gaps next to the block you tapped.
+- **Hover between two blocks.** A line and an **Add block** button appear. Click anywhere on the gap to open the picker. Next to the block you are working on, a **+** mark in the gutter shows where a gap is, even at rest. On a touch screen the button shows in the two gaps next to the block you tapped. The button is not a tab stop: from the keyboard, use the chords below or the block menu.
 - **Click + Add Block** at the bottom of the list to add at the end.
-- **Press Ctrl/Cmd + Enter** in a text, heading or to-do field, or on a block's handle, to insert below that block. **Ctrl/Cmd + Shift + Enter** inserts above it. The block menu's **Insert above...** and **Insert below...** do the same.
+- **Press Ctrl+Enter** (⌘+Enter on a Mac) in a text, heading or to-do field, or on a block's handle, to insert below that block. **Ctrl+Shift+Enter** (⌘+Shift+Enter) inserts above it. The block menu's **Insert above...** and **Insert below...** do the same. In a spreadsheet cell the chords open no picker.
 - **Type `/`** in an empty text block. The block you choose replaces the empty text block. Escape closes the picker and types the slash.
 
-All of these open the same picker, a small dialog with a search field ("Type to find a block") over a list of block types in groups: Write, Media & links, Data, Build and Plugins. Focus stays in the search field.
+All of these open the same picker, a small dialog with a search field ("Type to find a block") over a list of block types in groups: Write, Media & links, Data, Build and Plugins. Focus stays in the search field. Each entry has an icon, a name and a one-line description. The picker lists only the types this note may add.
 
 | Key | Action |
 |-----|--------|
-| Type | Filter the list. Matches on the label rank first, then the type name and the description. A filter with no match says so. |
-| Up / Down arrow | Move through the list |
+| Type | Filter the list. A name that starts with what you typed ranks first, then a word in the name, then the name containing it, then the type identifier, then the description. The groups reorder to put the best match first. A filter with no match says so. |
+| Up / Down arrow | Move through the list, wrapping at the ends |
+| Home / End | Go to the first or last match |
 | Enter | Add the highlighted type |
 | Escape | Close the picker and return focus to what opened it |
 | Tab, Shift + Tab | Close the picker and move focus like Escape |
 
-Clicking outside the picker closes it and adds nothing. The picker lists only the types this note may add.
+Clicking outside the picker closes it and adds nothing.
 
-The new block is added next to the one you chose. For a text, heading or to-do block, focus goes to its field. For any other type, focus goes to the block's handle. A new table, calendar, gallery, references, spreadsheet, plugin or app block opens already in its edit UI.
+The new block is added next to the one you chose. For a text, heading or to-do block, focus goes to its field. For any other type, focus goes to the block's handle. A new table, calendar, gallery, references, spreadsheet, plugin or app block opens already in its edit UI. A new heading starts at level H2. Printable keys you type after choosing a type, before the new block has focus, are kept and typed into it.
 
 ### Editing Block Content
 
@@ -324,7 +361,7 @@ Each block type has its own editing interface:
 
 **Text blocks**: A Markdown source editor laid out like the block's rendering, with @-mention and shortcode autocomplete and a formatting toolbar ([The block toolbar](#the-block-toolbar)). The editor shows source, so shortcodes and images appear as text until you click **Done**. Changes save 500 ms after you stop typing. See [Editing Descriptions](./editing-descriptions.md#text-blocks).
 
-**Heading blocks**: A text field in the heading's own size, so it is as tall as when it is read. Set the level (H1-H6) from the block menu's **Heading level** items, from the block toolbar, or with the chip that shows the current level (for example **H2**) in the sheet's right margin beside the heading you are working on. The chip opens the block menu at the level items. It is hidden on screens narrower than the small breakpoint. A heading holds one line: pasted line breaks become spaces. While it has text, a heading field is exposed to screen readers as a heading, so heading navigation works in edit mode too. An empty one exposes none.
+**Heading blocks**: A text field in the heading's own size, so it is as tall as when it is read. A new heading is level H2. Set the level (H1-H6) from the block menu's **Heading level** items, from the **H1** to **H6** buttons in the block toolbar, or with the chip that shows the current level (for example **H2**) in the sheet's right margin beside the heading. The chip opens the block menu at the level items. It is not drawn while the heading's level buttons are showing in the toolbar, nor on screens narrower than the small breakpoint. A heading holds one line: pasted line breaks become spaces. **Enter** adds a text block below. Changes save 500 ms after you stop typing, and when focus leaves the field. While a heading has text, its field is exposed to screen readers as a heading, so heading navigation works in edit mode too. An empty one exposes none.
 
 **Divider blocks**: No content to edit - displays as a horizontal line.
 
@@ -348,6 +385,7 @@ A **spreadsheet** is the exception: its grid is editable as soon as edit mode st
 - **Backspace** in an empty item removes it and puts the caret at the end of the item before. In the first item of a longer list it does nothing. In a list with one empty item it deletes the block, if the note has other blocks.
 - **+ Add item** and the remove (**x**) buttons show on the block you are working on or hovering. They are pointer shortcuts and are not tab stops: use Enter and Backspace from the keyboard.
 - Items left blank are dropped when you click **Done**.
+- Label changes save 500 ms after you stop typing, and when focus leaves the item. A checkbox saves when you tick it, in edit mode and in view mode.
 
 **Table blocks**:
 - Add/remove columns with labels
@@ -400,12 +438,12 @@ In the menu, Up and Down arrow move between items, Home and End go to the first 
 ### Deleting Blocks
 
 1. Enter edit mode.
-2. Open the block's menu and choose **Delete block**, or press **Backspace** in an empty heading or text block.
+2. Open the block's menu and choose **Delete block**, or press **Backspace** in an empty heading or text block, or in the only item of an empty to-do list.
 3. For **Delete block**, confirm in the dialog that appears.
 
 After **Delete block**, focus goes to the handle of the block now in that position, or of the last block if the deleted one was last, or to **+ Add Block** if no block remains.
 
-Backspace in an empty heading or text block deletes it with no dialog and puts the caret at the end of the block before, or at the start of the next block if the deleted block was first. A held key deletes one block, and a note's only block stays.
+Backspace in an empty heading, text block or one-item to-do list deletes it with no dialog and puts the caret at the end of the block before, or at the start of the next block if the deleted block was first. A held key deletes one block, and a note's only block stays.
 
 :::warning
 
@@ -426,25 +464,35 @@ The toolbar is one tab stop. Tab from a block's handle goes to the toolbar first
 
 ### Keyboard Reference
 
-The **Shortcuts** button in the sticky bar lists the same keys. **Ctrl/Cmd** is Command on a Mac.
+The **Shortcuts** button in the sticky bar opens a list of the same keys. Escape or a click outside closes it. Where a key below says Ctrl, a Mac uses Command (⌘), and the list shows the key for your platform.
 
-| Key | Where | Action |
-|-----|-------|--------|
-| Shift+Tab | In a block's editor | Move back one stop at a time, through the block's toolbar (or a to-do's checkbox), to the block's handle. Enter there opens the block's menu. |
-| Escape | In a heading, a to-do item or a text editor | Move to the block's handle. In a text block with selected text, or with an autocomplete open, press it twice. |
-| Shift+F10, ContextMenu | On a handle, in a heading or to-do field, or in a text editor | Open the block menu. Escape returns focus to the field. |
-| Ctrl/Cmd + Enter | In a text, heading or to-do field, or on a handle | Open the picker to insert below |
-| Ctrl/Cmd + Shift + Enter | The same | Open the picker to insert above |
-| Enter | In a heading | Add a text block below, with the caret in it, wherever the caret was |
-| Enter | In a to-do item | Split the item at the caret. On an empty last item, leave the list for a text block below. |
-| Backspace | In an empty heading, text block or to-do item | Delete it and put the caret at the end of the block or item before |
-| `/` | In an empty text block | Open the picker; the type you choose replaces the block |
-| Alt+Up, Alt+Down | In a field or on a handle | Move the block |
-| Alt+F10 | In a text block or heading | Move to the block toolbar |
+| Keys | What they do |
+|------|--------------|
+| `Shift+Tab` | Reach the block's handle from its editor; `Enter` there opens its menu. |
+| `Shift+F10`, `ContextMenu` | Open the block's menu from inside it. |
+| `Ctrl+Enter`, `Ctrl+Shift+Enter` | Open the insert picker below or above the block, then `Enter` adds the type you found. |
+| `Enter` | In a heading, add a text block below. In a to-do item, split it or start a new one. |
+| `Backspace` | In an empty heading, text block or to-do item, delete it and go back one. |
+| `/`, `Escape` | In an empty text block, open the picker to change its type; Escape types the slash instead. |
+| `Alt+Up`, `Alt+Down` | Move the block up or down. |
+| `Alt+F10`, `Escape` | Reach the block's toolbar; Escape comes back. |
+| `Escape` | Move from a block to its handle. |
 
-In a spreadsheet cell, the grid's own keys apply and Ctrl/Cmd + Enter opens no picker.
+More about these keys, as the list says them:
 
-Arrow keys cross from one block's editor to the next, including into a text block whose editor is not yet created, and a to-do or heading field walks wrapped lines before leaving.
+- The first key of the insert chords is Ctrl on Windows and Linux and Command on a Mac. They work in a text, heading or to-do field and on a block's handle; the block menu's **Insert above...** and **Insert below...** do the same.
+- `Enter` in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.
+- `Backspace` in an empty item deletes it and puts the caret at the end of the one before. A held key deletes one, and a note's only block stays.
+- On ChromeOS, use **Move up** and **Move down** in the block's menu, since `Alt+Up` and `Alt+Down` are taken.
+- Where `Alt+F10` is taken (GNOME) or needs Fn (a Mac laptop), the menu's **Formatting toolbar** item does the same for a text block. In a heading, `Alt+F10` reaches the level buttons and the menu has no such item.
+- In a text block with selected text, or with an autocomplete open, press `Escape` twice to reach the handle.
+
+Other keys:
+
+- `Alt+Shift+Up` and `Alt+Shift+Down` are left to the browser in every field.
+- In a spreadsheet cell, the grid's own keys apply and `Ctrl+Enter` opens no picker.
+- Arrow keys cross from one block's editor to the next, including into a text block whose editor is not yet created, and a to-do or heading field walks wrapped lines before leaving.
+- The picker's keys are under [Adding Blocks](#adding-blocks), and the block menu's under [The Block Handle and Menu](#the-block-handle-and-menu).
 
 ### Text Blocks and the Rendering
 
@@ -465,6 +513,16 @@ Some blocks have interactive features available in view mode:
 **Gallery**: Click thumbnails to open the lightbox viewer.
 
 **References**: Click group links to navigate to the group detail page.
+
+### The Description Lead
+
+The note's Description is drawn as the first section of the sheet, above the blocks, when the note has no text block. This is the lead. It is the same text the first text block shows once there is one.
+
+- On the note detail page the lead is editable in place: double-click it to open the Description editor, as in [Editing Descriptions](./editing-descriptions.md#editing-in-place). The wide display page shows it in larger type and does not edit it.
+- A note with no Description and no blocks shows no lead, only the [empty note](#empty-notes) line. A note with no Description and only non-text blocks shows the lead as an italic "No description".
+- If the note's type has a custom description template, that template renders above the blocks and there is no lead.
+- The **Show Descriptions** preference in the settings menu hides the lead on the detail page.
+- Once the note has a text block, the lead is gone. When you add the first text block in edit mode, the lead stays on screen while its own editor is open and goes when that editor closes. An open lead editor is saved before the block is added, so the new block starts with what you typed. If that save fails, the editor stays open with its message and the block is still added.
 
 ### Description Field Synchronization
 
