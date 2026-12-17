@@ -300,6 +300,7 @@ func main() {
 	maxMassEditEntities := flag.Int("max-mass-edit-entities", int(parseInt64Env("MAX_MASS_EDIT_ENTITIES", 0)), "Maximum entities one mass edit may change; 0 selects the default of 10000 (env: MAX_MASS_EDIT_ENTITIES)")
 	maxUserTokens := flag.Int("max-user-tokens", parseIntEnv("MAX_USER_TOKENS", 100), "Maximum API tokens a single user may hold; 0 disables the cap (default: 100, env: MAX_USER_TOKENS)")
 	cleanupLogsDays := flag.Int("cleanup-logs-days", parseIntEnv("CLEANUP_LOGS_DAYS", 0), "Delete log entries older than N days on startup (0=disabled) (env: CLEANUP_LOGS_DAYS)")
+	joinRowSweepInterval := flag.Duration("join-row-sweep-interval", parseDurationEnv("JOIN_ROW_SWEEP_INTERVAL", application_context.DefaultDanglingJoinRowSweepInterval), "How often link rows whose resource, note, group or tag is gone are deleted; 0 disables the sweep (env: JOIN_ROW_SWEEP_INTERVAL)")
 
 	// Hash worker options
 	hashWorkerCount := flag.Int("hash-worker-count", parseIntEnv("HASH_WORKER_COUNT", 4), "Number of concurrent hash calculation workers (env: HASH_WORKER_COUNT)")
@@ -1200,6 +1201,9 @@ func main() {
 	// A manifest row that comes due later (a failed file step's backoff) or whose drain
 	// died is retried here, not only at the next start.
 	manifestReplayDone := context.StartResourceManifestReplay(serverCtx, application_context.ResourceManifestReplayInterval)
+	// Link rows left pointing at a deleted row: the join tables carry no foreign
+	// keys, so a delete that wins the race against a link insert leaves one.
+	joinRowSweepDone := context.StartDanglingJoinRowSweep(serverCtx, *joinRowSweepInterval)
 	srv.BaseContext = func(_ net.Listener) gocontext.Context {
 		return serverCtx
 	}
@@ -1244,7 +1248,7 @@ func main() {
 	serverCancel()
 	stopWait := time.NewTimer(5 * time.Second)
 waitBackground:
-	for _, done := range []<-chan struct{}{manifestReplayDone, sessionSweepDone} {
+	for _, done := range []<-chan struct{}{manifestReplayDone, sessionSweepDone, joinRowSweepDone} {
 		select {
 		case <-done:
 		case <-stopWait.C:

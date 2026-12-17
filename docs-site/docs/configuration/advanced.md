@@ -545,6 +545,32 @@ Automatically delete old log entries on startup:
 ./mahresources -cleanup-logs-days=90 ...
 ```
 
+## Link Cleanup
+
+Links between resources, notes, groups and tags are stored as rows in join
+tables. On PostgreSQL those tables have no foreign keys, so when a delete
+commits at the same moment as a new link to the deleted item, the link row can
+outlive the item. It is never shown, but it takes up space. A background sweep
+deletes such rows.
+
+| Flag | Env Variable | Default | Description |
+|------|--------------|---------|-------------|
+| `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
+
+The sweep only deletes a link whose item on one side no longer exists. It checks
+again inside each delete, works in batches of 500, and on PostgreSQL skips rows
+another transaction is working on (they are picked up by the next sweep), so it
+does not hold up normal edits. When it removes rows, it logs how many per table,
+both to the server output and to the [log viewer](../features/activity-log.md)
+as a `system` entry with entity type `join_row`.
+
+### Example
+
+```bash
+# Sweep every 6 hours
+./mahresources -join-row-sweep-interval=6h ...
+```
+
 ## Plugin Command Configuration
 
 Declared plugin commands are trusted host processes, not sandboxed Lua. They run

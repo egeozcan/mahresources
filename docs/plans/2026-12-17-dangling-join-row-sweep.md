@@ -1,0 +1,63 @@
+# Dangling join row sweep
+
+Follow-up from PR #222 (#124). Link writers write join rows only, through
+`appendLinks`, and the app's migrations create no join-table foreign keys, so a
+delete that wins the race against a link insert can leave a join row whose
+resource, note, group or tag no longer exists. Preloads fetch far rows by id, so
+it is never shown, but it is garbage. Nothing removes it.
+
+## Behaviour
+
+- A background sweep deletes join rows that point at a missing row on either
+  side, in every many2many join table.
+- The tables come from the models: `models.ManyToManyJoinTables` parses the
+  GORM schemas reachable from Resource, Note, Group and Tag and returns each
+  join table with its two columns and the table and key each column points at.
+  A test parses every `many2many:` tag in `models/*.go` and fails when the
+  enumeration misses one.
+- It runs 5 minutes after start (or after one interval, if that is shorter), then
+  every `-join-row-sweep-interval` / `JOIN_ROW_SWEEP_INTERVAL` (default `24h`).
+  `0` turns it off. Same shape as `-plugin-update-interval`.
+- Each table is swept in batches of 500:
+  1. A plain read (no transaction, so no SQLite writer lock) picks up to 500
+     rows with a missing side.
+  2. One `DELETE` removes exactly those pairs, and only while a side is still
+     missing: the anti-join is evaluated again inside the delete. On Postgres
+     the rows are picked `FOR UPDATE SKIP LOCKED`, so the sweep never waits on
+     a row lock (an unlink or a delete holding the row) and cannot deadlock
+     with one; a skipped row is left for the next sweep.
+  3. Repeat while a read returns a full batch and the delete removed something.
+- A join row whose two rows both exist is never deleted. That includes a link
+  committed while the sweep runs: an uncommitted link is invisible to the read,
+  and a parent that appears between the read and the delete (an id being
+  reused) is seen by the delete's own check.
+- The count removed per table is logged to stdout and, when nonzero, to the
+  application log (`/logs`, action `system`, entity type `join_row`).
+- Not exposed in `/admin/settings`: the comparable periodic sweeps (expired
+  sessions, delete-manifest replay, plugin update checks) are boot settings, and
+  the runtime settings hold retention periods, not intervals.
+
+## Done when
+
+- SQLite tests and `_Postgres` twins show: dangling rows on either side in every
+  join table are removed and counted; live rows survive; more than one batch is
+  removed; a parent that reappears between read and delete is spared; the
+  periodic start removes rows and `0` disables it.
+- Postgres only: a sweep does not wait on a row another transaction holds, and a
+  link inserted in a transaction still open while the sweep runs survives.
+- Docs: `docs/architecture/configuration.md`, docs-site configuration overview
+  and advanced pages.
+- Go suites (SQLite, Postgres) and the E2E suites pass; CI green.
+
+## Checklist
+
+- [x] `models.ManyToManyJoinTables` + source-scan test
+- [x] `DeleteDanglingJoinRows` + `StartDanglingJoinRowSweep`, tests first
+- [x] Postgres twins, SKIP LOCKED and open-transaction tests
+- [x] Flag, env var, wiring in `main.go` with shutdown wait
+- [x] Docs
+- [ ] Suites, PR, CI
+
+## Review
+
+(filled in when done)
