@@ -9,6 +9,7 @@
  */
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
+import { expectComponentNoViolations } from '../../helpers/accessibility/axe-helper';
 
 const LIVE = '.block-editor > [aria-live="polite"].sr-only';
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -130,6 +131,8 @@ test.describe('Insert blocks: gaps, picker and focus (milestone 3a)', () => {
     await page.keyboard.type('divider');
     await page.keyboard.press('Enter');
     await expect.poll(() => typesOnServer(apiClient, noteId)).toEqual(['text', 'text', 'text', 'heading', 'divider']);
+    // A divider has no field: its handle takes focus. Wait for that before moving on.
+    await expect(handle(page, 5)).toBeFocused();
 
     await card(page, 4).getByRole('textbox', { name: /^Heading, level/ }).focus();
     await page.keyboard.press(`${MOD}+Shift+Enter`);
@@ -163,6 +166,8 @@ test.describe('Insert blocks: gaps, picker and focus (milestone 3a)', () => {
     await page.keyboard.type('divider');
     await page.keyboard.press('Enter');
     await expect.poll(() => typesOnServer(apiClient, noteId)).toEqual(['divider', 'heading', 'text', 'text', 'text']);
+    // A divider has no field: its handle takes focus. Wait for that before moving on.
+    await expect(handle(page, 1)).toBeFocused();
 
     await handle(page, 2).focus();
     await page.keyboard.press('Enter');
@@ -493,5 +498,51 @@ test.describe('Insert blocks: gaps, picker and focus (milestone 3a)', () => {
     await expect(card(page, 2).getByRole('textbox', { name: /^Heading, level/ })).toBeFocused();
     await expect(page.locator('[role="alert"]').filter({ hasText: /Failed|failed/ })).toHaveCount(0);
     expect(await typesOnServer(apiClient, noteId)).toEqual(['text', 'heading', 'text', 'text']);
+  });
+
+  test('axe finds nothing on the open picker, unfiltered, filtered and with no match', async ({ page, apiClient }) => {
+    const noteId = await makeNote(apiClient);
+    await page.goto(`/note?id=${noteId}`);
+    await enterEdit(page);
+    await card(page, 2).locator('[data-block-gap]').hover();
+    await page.getByRole('button', { name: 'Add block after block 1' }).click();
+    await expect(search(page)).toBeFocused();
+    await expectComponentNoViolations(page, '.block-editor');
+    await page.keyboard.type('h');
+    await expect(option(page, 'heading')).toHaveAttribute('aria-selected', 'true');
+    await expectComponentNoViolations(page, '.block-editor');
+    await page.keyboard.type('zzzz');
+    await expect(picker(page).getByRole('status')).toContainText(/no block type matches/i);
+    await expectComponentNoViolations(page, '.block-editor');
+  });
+});
+
+test.describe('Insert blocks on a touch screen (milestone 3a)', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('a heading between blocks 1 and 2 takes 4 taps and key presses', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: `Insert touch ${Date.now()}` });
+    try {
+      await apiClient.createBlock(note.ID, 'text', 'a', { text: 'Alpha paragraph' });
+      await apiClient.createBlock(note.ID, 'text', 'b', { text: 'Bravo paragraph' });
+      await page.goto(`/note?id=${note.ID}`);
+      await page.getByRole('button', { name: 'Edit Blocks' }).tap();
+      await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+
+      await card(page, 1).locator('.block-body').tap();
+      const pill = page.getByRole('button', { name: 'Add block after block 1' });
+      await expect(pill).toBeVisible();
+      const box = (await pill.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(23.5);
+      await pill.tap();
+      await expect(picker(page)).toBeVisible();
+      await page.keyboard.press('h');
+      await page.keyboard.press('Enter');
+
+      await expect(card(page, 2)).toHaveAttribute('data-block-type', 'heading');
+      expect(await typesOnServer(apiClient, note.ID)).toEqual(['text', 'heading', 'text']);
+    } finally {
+      await apiClient.deleteNote(note.ID);
+    }
   });
 });

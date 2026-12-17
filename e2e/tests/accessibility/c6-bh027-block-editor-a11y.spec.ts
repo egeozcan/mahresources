@@ -114,7 +114,7 @@ test.describe('BH-027: block editor a11y', () => {
     const trigger = page.locator('[data-testid="add-block-trigger"]');
     await trigger.waitFor({ state: 'visible' });
 
-    await expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     await trigger.click();

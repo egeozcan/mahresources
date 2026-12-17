@@ -131,12 +131,12 @@ test.describe('Block handle and menu (milestone 1b)', () => {
     await page.keyboard.press('Enter');
     await expect(menu(page, 1)).toHaveAccessibleName(handleName!);
     const roles = await menu(page, 1).evaluate((m) => [...m.children].filter((c) => c.tagName !== 'TEMPLATE').map((c) => c.getAttribute('role')));
-    expect(roles).toEqual(['menuitem', 'menuitem', 'menuitem', 'separator', 'menuitem']);
+    expect(roles).toEqual(['menuitem', 'menuitem', 'menuitem', 'menuitem', 'menuitem', 'separator', 'menuitem']);
     for (const name of [/^Move up, block 1$/, /^Move down, block 1$/, /^Edit block 1$/, /^Delete block 1$/]) {
       await expect(item(page, 1, name)).toBeVisible();
     }
     // Each item's accessible name begins with its visible text (WCAG 2.5.3).
-    await expect(menu(page, 1).locator('[role="menuitem"]')).toHaveText(['Move up', 'Move down', 'Edit block', 'Delete block']);
+    await expect(menu(page, 1).locator('[role="menuitem"]')).toHaveText(['Move up', 'Move down', 'Insert above…', 'Insert below…', 'Edit block', 'Delete block']);
 
     // Tab closes the menu and moves on from the handle, into the block.
     await page.keyboard.press('Tab');

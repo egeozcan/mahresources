@@ -92,8 +92,8 @@ test.describe('adding an app from the block picker', () => {
     await page.getByTestId('add-block-trigger').click();
     const option = page.locator('[role="option"][data-block-type="app"]');
     await expect(option).toBeVisible();
-    await option.focus();
-    await option.press('Enter');
+    await page.getByRole('combobox', { name: /search block types/i }).fill('app');
+    await page.keyboard.press('Enter');
 
     await expect(panel(page)).toBeVisible();
     await expect(editors(page).getByTestId('app-title-input')).toHaveValue('My app');

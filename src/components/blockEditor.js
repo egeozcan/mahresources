@@ -1666,6 +1666,13 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (source) {
         source.hidden = false;
         await this.$nextTick();
+        // The editor may have mounted during that tick, after the source's focus was
+        // last looked at: it then takes the focus itself, not a textarea it replaced.
+        const late = textEditors.get(key);
+        if (late?.view) {
+          late.view.focus();
+          return late;
+        }
         source.focus();
         source.setSelectionRange(0, 0);
       }
@@ -2587,13 +2594,15 @@ export function blockEditor(noteId, initialBlocks = []) {
     // (a widget is already active). The list hides itself while it reloads, so this waits
     // for the field to be on screen.
     async _focusNewBlock(id, type) {
-      for (let tries = 0; tries < 40; tries++) {
+      for (let tries = 0; tries < 60; tries++) {
         await this.$nextTick();
         const card = this._blockCard(id);
         const shown = (el) => !!el && el.getClientRects().length > 0;
         if (card && !this.loading) {
           if (type === 'text') {
-            if (await this.focusTextEditor(id, 'down')) return;
+            // The editor can still be parked (measuring) when this first succeeds, and a
+            // hidden element takes no focus: only stop once focus is really in the card.
+            if (await this.focusTextEditor(id, 'down') && card.contains(document.activeElement)) return;
           } else {
             const field = type === 'heading' || type === 'todos' ? card.querySelector('textarea[data-block-input]') : null;
             const target = shown(field) ? field : card.querySelector('[data-block-control="menu"]');

@@ -7588,6 +7588,8 @@ progress.export-progress-bar::-moz-progress-bar {
    still in the toolbar's radiogroup, so the chip is not drawn there. */
 .block-level-chip {
     position: absolute;
+    /* Above the next block's gap strip, which reaches up over the end of a short heading. */
+    z-index: 2;
     top: 1.75rem;
     left: 0.25rem;
     display: none;
