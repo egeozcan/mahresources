@@ -97,6 +97,7 @@ Command-line flags take precedence over environment variables, so a flag overrid
 | `-share-bind-address` | `SHARE_BIND_ADDRESS` | Share server bind address | `0.0.0.0` |
 | `-share-public-url` | `SHARE_PUBLIC_URL` | Externally-routable base URL for shared notes | (relative path) |
 | `-cleanup-logs-days` | `CLEANUP_LOGS_DAYS` | Delete log entries older than N days on startup | `0` (disabled) |
+| `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | How often links to deleted resources, notes, groups or tags are cleaned up ([details](./advanced.md#link-cleanup)); `0` disables | `24h` |
 | `-plugin-path` | `PLUGIN_PATH` | Directory to scan for plugins | `./plugins` |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | Disable the plugin system entirely | `false` |
 | `-auth` | `AUTH_ENABLED=1` | Enable user accounts + RBAC | `false` |

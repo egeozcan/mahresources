@@ -545,6 +545,59 @@ Automatically delete old log entries on startup:
 ./mahresources -cleanup-logs-days=90 ...
 ```
 
+## Link Cleanup
+
+Links between resources, notes, groups and tags are stored as rows in join
+tables. On PostgreSQL those tables have no foreign keys, so when a delete
+commits at the same moment as a new link to the deleted item, the link row can
+outlive the item. (On SQLite, join tables created by the app have foreign keys
+that delete the links along with the item, so there the sweep normally finds
+nothing.) Such a row is not listed among an item's links, but counts read
+straight from the join tables include it. In the
+[admin overview](../features/admin-overview.md), a link to a deleted resource
+still counts toward its tag under Top Tags, and a link to a deleted tag or group
+keeps its resource out of the Orphaned Resources "without tags" or "without
+groups" count. A background sweep deletes such rows.
+
+| Flag | Env Variable | Default | Description |
+|------|--------------|---------|-------------|
+| `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
+
+The sweep only deletes a link whose item on one side no longer exists. It checks
+again inside each delete and works in batches of 500. It goes through each link
+table up to the last row the table held when the sweep reached it; rows written
+after that are left for the next sweep. On PostgreSQL each batch
+first locks the link table and then the two tables the links point at, without
+waiting for either lock. If another transaction is in the way (one that wrote to
+the linked tables and has not committed yet, or one building an index on the
+link table), the batch is tried again, five attempts in all, 200 ms apart, and
+then left for a later sweep; the server log counts the rows of such batches as
+deferred. A link row another transaction is changing is skipped without waiting
+and left for a later sweep too, but it is not counted as deferred. So on PostgreSQL a
+write to the linked tables or to the same link waits for at most one batch. On SQLite each
+delete, like any write, waits for the database's write lock, up to the busy
+timeout, and releases it before the sweep reads the next batch. SQLite does not
+hand the lock to waiting writers in turn, so a write competing with the sweep is
+still subject to its own busy timeout. On PostgreSQL a batch's delete statement is stopped after 2
+seconds, then tried again and left for a later sweep like a batch whose locks
+were refused, and if the sweep stalls for 2 seconds between a batch's
+statements, PostgreSQL ends its connection, which releases the locks, and the
+link table is reported as failed. The 2 seconds limit the delete statement,
+not how long a write waits in all. On PostgreSQL the sweep turns row-level
+security off for its own queries: if a row-level security policy would hide rows of a table it checks
+from the database user, that table fails and is reported in the server log,
+rather than the hidden rows being taken for deleted ones. When it removes rows, it logs how many
+per table to the server log and, unless the sweep was cut short by shutdown, to
+the [log viewer](../features/activity-log.md) as a `system` entry with entity
+type `join_row`.
+
+### Example
+
+```bash
+# Sweep every 6 hours
+./mahresources -join-row-sweep-interval=6h ...
+```
+
 ## Plugin Command Configuration
 
 Declared plugin commands are trusted host processes, not sandboxed Lua. They run
@@ -716,6 +769,7 @@ Each plugin lives in a subdirectory of the plugin path and must contain a `plugi
 | `-mcp-allowed-origins` | `MCP_ALLOWED_ORIGINS` | (empty) | Browser origins `/mcp` accepts |
 | `-note-apps-browser-approval` | `NOTE_APPS_BROWSER_APPROVAL=1` | `false` | Make note app approval browser-only (needs `-auth`) |
 | `-cleanup-logs-days` | `CLEANUP_LOGS_DAYS` | `0` (disabled) | Delete old logs on startup |
+| `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` (`0` disables) | Delete links to deleted items |
 | `-plugin-path` | `PLUGIN_PATH` | `./plugins` | Plugin directory |
 | `-plugins-disabled` | `PLUGINS_DISABLED=1` | `false` | Disable plugin system |
 | `-plugin-command-path` | `PLUGIN_COMMAND_PATH` | startup `PATH` | Trusted command executable directories |

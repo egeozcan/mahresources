@@ -186,9 +186,11 @@ target omitted (`Omit("<Assoc>.*")`); `UpdateGroup`'s tag `Replace` omits its
 targets the same way, and `EditResource`'s final `Save` omits `Groups`, `Notes`
 and `Tags`, and `DuplicateGroup`'s `Save` omits its tags, notes, resources and
 related groups. A delete that commits between the check and the write can then at
-most leave a join row whose far row is gone (the app's migrations create no
-join-table foreign keys, on Postgres or SQLite); a preload fetches the far rows
-by id and so skips it. The deleted row stays deleted
+most leave a join row whose far row is gone, wherever the join table has no
+foreign key (Postgres migrates without them; a SQLite join table created by
+GORM has `ON DELETE CASCADE` keys); a preload fetches the far rows by id and so
+skips it, and the periodic sweep (`DeleteDanglingJoinRows`,
+`-join-row-sweep-interval`) deletes it later. The deleted row stays deleted
 (`TestAssociationWritersDoNotResurrectADeletedTarget_Postgres`). On a database
 whose join tables do carry foreign keys the join insert fails instead, and
 `appendLinks` reports it as `ErrLinkTargetGone` (409;
