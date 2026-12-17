@@ -452,7 +452,7 @@ A request whose `If-None-Match` matches the `ETag` answers `304` only after the 
 | `400` | `id` is missing or not a number |
 | `404` | No such resource or version, outside the caller's group scope, the version belongs to another resource, or the file is missing or in private storage |
 | `415` | The content type is not in the convertible list |
-| `422` | The file is over 200 MB, over 200 megapixels (100 megapixels when Go decodes it), cannot be decoded, or needs ImageMagick and the server has none |
+| `422` | The file is over 200 MB, over 200 megapixels, cannot be decoded, or needs ImageMagick and the server has none |
 
 ### Example
 
