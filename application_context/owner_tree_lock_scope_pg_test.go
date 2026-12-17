@@ -30,7 +30,7 @@ func waitForTreeLockWaiterOr(t *testing.T, ctx *MahresourcesContext, done <-chan
 	for time.Now().Before(deadline) {
 		select {
 		case err := <-done:
-			t.Fatalf("the scoped owner change did not wait for the group tree lock: err=%v", err)
+			t.Fatalf("the owner change did not wait for the group tree lock: err=%v", err)
 		default:
 		}
 		if countAdvisoryLocks(t, ctx, groupTreeAdvisoryLockKey, false) > 0 {
@@ -38,7 +38,7 @@ func waitForTreeLockWaiterOr(t *testing.T, ctx *MahresourcesContext, done <-chan
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("the scoped owner change never waited for the group tree lock")
+	t.Fatal("the owner change never waited for the group tree lock")
 }
 
 // A scoped owner change that arrives while an admin's move or delete of B is
@@ -47,11 +47,35 @@ func waitForTreeLockWaiterOr(t *testing.T, ctx *MahresourcesContext, done <-chan
 // tree as it was, commits first, and puts a note or resource in a group that
 // is leaving the subtree (or, for a delete, one that is about to be gone).
 func TestScopedOwnerChangeQueuedBehindGroupChange_Postgres(t *testing.T) {
+	runOwnerChangeQueuedBehindGroupChange(t, groupRevocations(), func(f *ownerLockFixture) *MahresourcesContext {
+		return f.ctx.WithPrincipal(f.p)
+	})
+}
+
+// The same race for an unscoped account: it may place content anywhere, but
+// not in a group that is gone. Queued behind a delete of B, its owner change
+// must find B missing once the delete commits, not write an owner_id that
+// points at nothing.
+func TestUnscopedOwnerChangeQueuedBehindGroupDelete_Postgres(t *testing.T) {
+	var deletes []groupRevocation
 	for _, rev := range groupRevocations() {
+		if rev.name == "delete B" {
+			deletes = append(deletes, rev)
+		}
+	}
+	if len(deletes) != 1 {
+		t.Fatal("groupRevocations has no \"delete B\" (renamed? update this test)")
+	}
+	runOwnerChangeQueuedBehindGroupChange(t, deletes, func(f *ownerLockFixture) *MahresourcesContext { return f.ctx })
+}
+
+func runOwnerChangeQueuedBehindGroupChange(t *testing.T, revocations []groupRevocation, writer func(f *ownerLockFixture) *MahresourcesContext) {
+	t.Helper()
+	for _, rev := range revocations {
 		for _, pl := range ownerPlacements() {
 			t.Run(rev.name+"/"+pl.name, func(t *testing.T) {
 				f := newOwnerLockFixture(t, newMassEditPGContext(t))
-				stale := f.ctx.WithPrincipal(f.p)
+				as := writer(f)
 
 				written := make(chan struct{})
 				release := make(chan struct{})
@@ -80,21 +104,25 @@ func TestScopedOwnerChangeQueuedBehindGroupChange_Postgres(t *testing.T) {
 					t.Fatalf("admin %s never ran", rev.name)
 				}
 
-				scopedDone := make(chan error, 1)
-				go func() { scopedDone <- pl.place(stale, f, f.b.ID) }()
-				waitForTreeLockWaiterOr(t, f.ctx, scopedDone)
+				placed := make(chan error, 1)
+				go func() { placed <- pl.place(as, f, f.b.ID) }()
+				waitForTreeLockWaiterOr(t, f.ctx, placed)
 				releaseAdmin()
 				if err := <-adminDone; err != nil {
 					t.Fatalf("admin %s: %v", rev.name, err)
 				}
 
 				select {
-				case err := <-scopedDone:
+				case err := <-placed:
 					if err == nil {
-						t.Fatalf("the queued scoped owner change placed content in B after the admin's %s", rev.name)
+						t.Fatalf("the queued owner change placed content in B after the admin's %s", rev.name)
+					}
+					// Refused for B's new state, not for giving up on the lock.
+					if errors.Is(err, ErrGroupTreeBusy) {
+						t.Fatalf("the queued owner change gave up on the lock instead of judging B: %v", err)
 					}
 				case <-time.After(10 * time.Second):
-					t.Fatal("the queued scoped owner change never finished")
+					t.Fatal("the queued owner change never finished")
 				}
 				pl.check(t, f)
 			})

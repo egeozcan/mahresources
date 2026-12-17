@@ -368,6 +368,11 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				return err
 			}
 			ownerChanged = !sameOptionalUint(stored, requested)
+			if ownerChanged && requested == nil && altCtx.isScopedPrincipal() {
+				// Refused below as well; refused here so the 403 does not
+				// wait behind the lock.
+				return ErrScopedOwnerClear
+			}
 			if ownerChanged {
 				if err := altCtx.lockGroupTreeSharedBounded(base); err != nil {
 					return err
