@@ -813,7 +813,7 @@
             :disabled="!$store.lightbox.canCaptureFrame()"
             :aria-busy="$store.lightbox.frameUploads > 0 ? 'true' : 'false'"
             data-capture-frame
-            class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5"
+            class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             title="Save the frame on screen as a new image (S)"
             aria-keyshortcuts="S"
         >

@@ -53,11 +53,12 @@ test.describe('Lightbox: media keys, layouts and the live region', () => {
   async function setSingleKeys(page: Page, on: boolean) {
     const toggle = page.getByRole('button', { name: 'Settings' });
     const box = page.locator(SETTING);
+    // The menu's click-outside handler can close it just after it opens: retry the whole open-and-set.
     await expect(async () => {
       if (!(await box.isVisible())) await toggle.click();
       await expect(box).toBeVisible({ timeout: 500 });
+      await box.setChecked(on, { timeout: 1000 });
     }).toPass();
-    await box.setChecked(on);
     await toggle.click();
     await expect(box).toBeHidden();
   }
