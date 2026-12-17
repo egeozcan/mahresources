@@ -43,7 +43,7 @@ func TestNoGormSaveInProductionCode(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case "node_modules", ".git", "e2e", "docs-site", "public":
+			case "node_modules", ".git", ".worktrees", "vendor", "e2e", "docs-site", "public":
 				return filepath.SkipDir
 			}
 			return nil

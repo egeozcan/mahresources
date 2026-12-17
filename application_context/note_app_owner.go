@@ -956,6 +956,12 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 // holds when it commits, and validates the grants again there: a before-hook,
 // or anyone else, may have changed what they name.
 func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNoteAppResult, *NoteAppOwnerError) {
+	// It commits its own transaction and dispatches after-hooks once that has
+	// committed, and runs its before-hooks with nothing open; nested in a
+	// caller's transaction it could do neither.
+	if _, inTransaction := ctx.db.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+		return nil, ownerInternal(errNoteAppCreateInTransaction)
+	}
 	if !ctx.AuthEnabled() || ctx.principal != nil {
 		if p := ctx.principal; p != nil && !p.CanWrite() {
 			return nil, ownerFromGuard(ErrNoteNotEditable)
@@ -1192,6 +1198,10 @@ func noteAppBlockCapError(db *gorm.DB, noteID uint) *NoteAppOwnerError {
 	}
 	return nil
 }
+
+// errNoteAppCreateInTransaction refuses a CreateNoteApp on a context bound to
+// a transaction.
+var errNoteAppCreateInTransaction = errors.New("a note app is created in a transaction of its own and cannot be created inside one")
 
 // errNoteAppRefusal rolls a transaction back when the refusal is already held in
 // a closure variable.

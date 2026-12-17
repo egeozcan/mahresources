@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
@@ -156,7 +157,7 @@ func TestResourceEditHandlerKeepsTheCategoryTheEditLocks(t *testing.T) {
 // failPreliminaryRead makes the next read of the resource with its
 // associations preloaded outside a transaction (the edit handler's
 // GetResource, see afterPreliminaryRead) fail once, before it reaches the
-// database. The edit that follows runs normally.
+// database. Every later read runs normally.
 func (f *keepCategoryFixture) failPreliminaryRead(t *testing.T) *atomic.Bool {
 	t.Helper()
 	var fired atomic.Bool
@@ -175,11 +176,14 @@ func (f *keepCategoryFixture) failPreliminaryRead(t *testing.T) *atomic.Bool {
 	return &fired
 }
 
-// R7-3: the handler marked a request that left the category out as keeping it
-// only when its preliminary read succeeded. When that read failed (a transient
-// error) and the edit then succeeded, the editor carried no category and no
-// keep flag, and the rename moved the resource to the default category.
-func TestResourceEditHandlerKeepsTheCategoryWhenThePreliminaryReadFails(t *testing.T) {
+// R7-3 and R8-1: the handler copies the fields a request leaves out from its
+// preliminary read of the resource. When that read failed, the edit used to
+// proceed anyway: first the rename moved the resource to the default category
+// (R7-3), and with the category kept, posting only ID and Name still erased
+// the description, owner and series and removed every tag, note and group
+// link (R8-1). A failed preliminary read now refuses the edit, with the status
+// the read's error maps to (500 for the injected one), and nothing changes.
+func TestResourceEditHandlerRefusesTheEditWhenThePreliminaryReadFails(t *testing.T) {
 	send := map[string]func(f *keepCategoryFixture, fields map[string]any) int{
 		"form": func(f *keepCategoryFixture, fields map[string]any) int {
 			form := url.Values{}
@@ -195,13 +199,40 @@ func TestResourceEditHandlerKeepsTheCategoryWhenThePreliminaryReadFails(t *testi
 	for encoding, do := range send {
 		t.Run(encoding, func(t *testing.T) {
 			f := newKeepCategoryFixture(t)
+			owner := f.tc.CreateDummyGroup("owner")
+			linkedGroup := f.tc.CreateDummyGroup("linked")
+			note := f.tc.CreateDummyNote("linked note")
+			tag := models.Tag{Name: "linked tag"}
+			require.NoError(t, f.tc.DB.Create(&tag).Error)
+			series := models.Series{Name: "series", Slug: "series-" + encoding}
+			require.NoError(t, f.tc.DB.Create(&series).Error)
+			require.NoError(t, f.tc.DB.Model(&models.Resource{}).Where("id = ?", f.resource.ID).
+				Updates(map[string]any{"owner_id": owner.ID, "series_id": series.ID}).Error)
+			r := models.Resource{ID: f.resource.ID}
+			require.NoError(t, f.tc.DB.Model(&r).Association("Tags").Append(&tag))
+			require.NoError(t, f.tc.DB.Model(&r).Association("Notes").Append(note))
+			require.NoError(t, f.tc.DB.Model(&r).Association("Groups").Append(linkedGroup))
+
 			fired := f.failPreliminaryRead(t)
 			code := do(f, map[string]any{"ID": f.resource.ID, "Name": "renamed"})
 			require.True(t, fired.Load(), "the preliminary read never failed")
-			require.Equal(t, http.StatusOK, code)
-			got := f.stored(t)
-			require.Equal(t, "renamed", got.Name, "the edit did not run")
-			require.Equal(t, f.a.ID, got.ResourceCategoryId, "a rename that named no category moved the resource out of its category")
+			assert.Equal(t, http.StatusInternalServerError, code, "an edit whose preliminary read failed was not refused")
+
+			var got models.Resource
+			require.NoError(t, f.tc.DB.Preload("Tags").Preload("Notes").Preload("Groups").First(&got, f.resource.ID).Error)
+			require.Equal(t, "keeper", got.Name, "the refused edit renamed the resource")
+			require.Equal(t, "kept", got.Description, "the refused edit erased the description")
+			require.Equal(t, f.a.ID, got.ResourceCategoryId, "the refused edit moved the resource out of its category")
+			require.NotNil(t, got.OwnerId, "the refused edit cleared the owner")
+			require.Equal(t, owner.ID, *got.OwnerId)
+			require.NotNil(t, got.SeriesID, "the refused edit took the resource out of its series")
+			require.Equal(t, series.ID, *got.SeriesID)
+			require.Len(t, got.Tags, 1, "the refused edit removed the tag link")
+			require.Equal(t, tag.ID, got.Tags[0].ID)
+			require.Len(t, got.Notes, 1, "the refused edit removed the note link")
+			require.Equal(t, note.ID, got.Notes[0].ID)
+			require.Len(t, got.Groups, 1, "the refused edit removed the group link")
+			require.Equal(t, linkedGroup.ID, got.Groups[0].ID)
 		})
 	}
 }

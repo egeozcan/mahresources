@@ -199,7 +199,7 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 //     followed by a storedOwner() re-read, and leave "OwnerId" out of the save
 //     when the owner is unchanged; CreateNoteApp, which calls writeNote inside
 //     a transaction of its own, takes the shared lock as that transaction's
-//     first statement;
+//     first statement (checkSharedTreeLockFirstInTransaction);
 //   - massEdit takes the shared lock (its note and resource owner op);
 //   - every other method whose comment-stripped body writes notes.owner_id or
 //     resources.owner_id takes the exclusive tree lock itself (which also
@@ -213,6 +213,9 @@ func TestGroupImportOwnerWritersTakeTheTreeLock(t *testing.T) {
 func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
 	gated := map[string]bool{"writeNote": true, "EditResource": true}
 	pinned := map[string]bool{"writeNote": true, "EditResource": true, "massEdit": true, "CreateNoteApp": true}
+	// Methods whose transaction must take the shared lock before anything
+	// else it does (sharedTreeLockFirstProblems).
+	lockFirst := map[string]bool{"CreateNoteApp": true}
 	exempt := map[string]string{
 		"deleteGroupInTransaction": "group delete helper that re-owns the deleted group's notes and resources; its callers (DeleteGroup, BulkDeleteGroups, MergeGroups) take the exclusive tree lock first",
 	}
@@ -256,6 +259,11 @@ func TestNoteAndResourceOwnerWritersTakeTheTreeLock(t *testing.T) {
 				}
 				if gated[fname] {
 					checkOwnerChangeTakesSharedTreeLock(t, fn, name)
+				}
+				if lockFirst[fname] {
+					for _, p := range sharedTreeLockFirstProblems(fn) {
+						t.Errorf("%s (%s): %s", fname, name, p)
+					}
 				}
 				continue
 			}
@@ -359,4 +367,195 @@ func isSharedTreeLockStmt(stmt ast.Stmt) bool {
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	return ok && (sel.Sel.Name == "lockGroupTreeShared" || sel.Sel.Name == "lockGroupTreeSharedBounded")
+}
+
+// sharedTreeLockFirstProblems checks that every function literal fn passes to
+// a WithTransaction call starts with the shared tree lock taken on the
+// transaction's own handle: `if err := <tx>.lockGroupTreeSharedBounded(<tx>.db);
+// ...` (or lockGroupTreeShared), <tx> being the literal's parameter. A
+// statement ahead of the lock could read the tree, or run a hook, before the
+// transaction is ordered behind a group move, merge or delete in flight.
+//
+// The only statements allowed ahead of it are these two, which install the
+// transaction's deferred after-hooks and touch no database:
+//   - `<tx>.deferredHooks = <identifier or nil>`;
+//   - `if <tx>.deferredHooks == nil { <tx>.deferredHooks = <identifier> }`
+//     (no init, no else, and only such assignments in the body).
+//
+// It reports a problem when fn has no such literal at all.
+func sharedTreeLockFirstProblems(fn *ast.FuncDecl) []string {
+	var problems []string
+	literals := 0
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "WithTransaction" {
+			return true
+		}
+		for _, arg := range call.Args {
+			lit, ok := arg.(*ast.FuncLit)
+			if !ok {
+				continue
+			}
+			literals++
+			if p := sharedTreeLockFirstProblem(lit); p != "" {
+				problems = append(problems, p)
+			}
+		}
+		return true
+	})
+	if literals == 0 {
+		problems = append(problems, "has no function literal passed to WithTransaction; the check expects the transaction body inline")
+	}
+	return problems
+}
+
+// sharedTreeLockFirstProblem is sharedTreeLockFirstProblems for one
+// transaction body; it returns "" when the body is in order.
+func sharedTreeLockFirstProblem(lit *ast.FuncLit) string {
+	params := lit.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 {
+		return "its transaction body must take the transaction's context as its one parameter"
+	}
+	tx := params[0].Names[0].Name
+	isTxField := func(e ast.Expr, field string) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != field {
+			return false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Name == tx
+	}
+	isHookInstall := func(stmt ast.Stmt) bool {
+		a, ok := stmt.(*ast.AssignStmt)
+		if !ok || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1 || !isTxField(a.Lhs[0], "deferredHooks") {
+			return false
+		}
+		_, ok = a.Rhs[0].(*ast.Ident)
+		return ok
+	}
+	isGuardedHookInstall := func(stmt ast.Stmt) bool {
+		ifStmt, ok := stmt.(*ast.IfStmt)
+		if !ok || ifStmt.Init != nil || ifStmt.Else != nil || len(ifStmt.Body.List) == 0 {
+			return false
+		}
+		cond, ok := ifStmt.Cond.(*ast.BinaryExpr)
+		if !ok || cond.Op != token.EQL || !isTxField(cond.X, "deferredHooks") {
+			return false
+		}
+		if id, ok := cond.Y.(*ast.Ident); !ok || id.Name != "nil" {
+			return false
+		}
+		for _, s := range ifStmt.Body.List {
+			if !isHookInstall(s) {
+				return false
+			}
+		}
+		return true
+	}
+	isLockOnTx := func(stmt ast.Stmt) bool {
+		if !isSharedTreeLockStmt(stmt) {
+			return false
+		}
+		call := stmt.(*ast.IfStmt).Init.(*ast.AssignStmt).Rhs[0].(*ast.CallExpr)
+		recv, ok := call.Fun.(*ast.SelectorExpr).X.(*ast.Ident)
+		return ok && recv.Name == tx && len(call.Args) == 1 && isTxField(call.Args[0], "db")
+	}
+	for _, stmt := range lit.Body.List {
+		if isLockOnTx(stmt) {
+			return ""
+		}
+		if isHookInstall(stmt) || isGuardedHookInstall(stmt) {
+			continue
+		}
+		return "its transaction must take the shared tree lock " +
+			"(`if err := " + tx + ".lockGroupTreeSharedBounded(" + tx + ".db); err != nil { ... }`) before any other statement; " +
+			"only installing " + tx + ".deferredHooks may precede it (see sharedTreeLockFirstProblems)"
+	}
+	return "its transaction never takes the shared tree lock on " + tx + ".db"
+}
+
+func TestSharedTreeLockFirstFixtures(t *testing.T) {
+	wrap := func(body string) string {
+		return `package p
+func (ctx *MahresourcesContext) CreateNoteApp(in X) error {
+	hooks := &deferredPluginHooks{}
+	return ctx.WithTransaction(func(tx *MahresourcesContext) error {
+` + body + `
+		return nil
+	})
+}`
+	}
+	const lock = `		if err := tx.lockGroupTreeSharedBounded(tx.db); err != nil {
+			return err
+		}
+`
+	const guardedInstall = `		if tx.deferredHooks == nil {
+			tx.deferredHooks = hooks
+		}
+`
+	firstFunc := func(t *testing.T, src string) *ast.FuncDecl {
+		_, f := parseSource(t, "x.go", src)
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				return fn
+			}
+		}
+		t.Fatal("no function in fixture")
+		return nil
+	}
+	good := map[string]string{
+		"the lock first":                    wrap(lock + `		tx.db.First(&n, 1)`),
+		"a guarded hook install, then lock": wrap(guardedInstall + lock + `		tx.db.First(&n, 1)`),
+		"a plain hook install, then lock": wrap(`		tx.deferredHooks = hooks
+` + lock),
+	}
+	for name, src := range good {
+		t.Run("passes "+name, func(t *testing.T) {
+			if got := sharedTreeLockFirstProblems(firstFunc(t, src)); len(got) != 0 {
+				t.Fatalf("flagged an ordered transaction: %v\n%s", got, src)
+			}
+		})
+	}
+	bad := map[string]string{
+		"a query before the lock": wrap(guardedInstall + `		var n Note
+		if err := tx.db.First(&n, 1).Error; err != nil {
+			return err
+		}
+` + lock),
+		"a before-hook loop before the lock": wrap(guardedInstall + `		for _, g := range grants {
+			if err := ctx.prepareGroupCreate(g); err != nil {
+				return err
+			}
+		}
+` + lock),
+		"a call inside the hook guard": wrap(`		if tx.deferredHooks == nil {
+			tx.deferredHooks = hooks
+			tx.db.Exec("SELECT 1")
+		}
+` + lock),
+		"the hook guard with an init": wrap(`		if err := tx.db.Exec("SELECT 1").Error; tx.deferredHooks == nil {
+			tx.deferredHooks = hooks
+		}
+` + lock),
+		"a hook install from a call": wrap(`		tx.deferredHooks = newHooks(tx.db)
+` + lock),
+		"the lock on the outer handle": wrap(`		if err := ctx.lockGroupTreeSharedBounded(ctx.db); err != nil {
+			return err
+		}
+`),
+		"no lock": wrap(guardedInstall + `		tx.db.First(&n, 1)`),
+		"no transaction literal": `package p
+func (ctx *MahresourcesContext) CreateNoteApp(in X) error { return ctx.WithTransaction(body) }`,
+	}
+	for name, src := range bad {
+		t.Run("flags "+name, func(t *testing.T) {
+			if got := sharedTreeLockFirstProblems(firstFunc(t, src)); len(got) == 0 {
+				t.Fatalf("expected a problem in:\n%s", src)
+			}
+		})
+	}
 }

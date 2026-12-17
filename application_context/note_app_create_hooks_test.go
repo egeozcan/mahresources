@@ -1,8 +1,12 @@
 package application_context
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,37 +17,53 @@ import (
 	"mahresources/models/query_models"
 )
 
-// noteAppGroupMoverPlugin moves group movedID under targetID (before_group_create)
-// and group alsoMovedID under targetID (after_note_create) through mah.db: a
-// plugin that re-parents a group from the hooks a note app's creation fires.
-// Each move takes the group tree lock exclusively.
-func noteAppGroupMoverPlugin(movedID, alsoMovedID, targetID uint) string {
-	return fmt.Sprintf(`plugin = { name = "mover", version = "1.0", description = "moves groups from note app hooks" }
+// noteAppGroupMoverPlugin moves a group of its own under targetID from each
+// of the four hooks a note app's creation fires, through mah.db: a plugin that
+// re-parents groups from those hooks. Each move is a real write and takes the
+// group tree lock exclusively. hooks maps a hook name to the group it moves.
+func noteAppGroupMoverPlugin(hooks map[string]uint, targetID uint) string {
+	var handlers strings.Builder
+	for _, hook := range noteAppMoverHooks {
+		fmt.Fprintf(&handlers, `    mah.on(%q, function(data)
+        pcall(function() mah.db.update_group(%d, { name = "moved-%s", owner_id = %d }) end)
+        return data
+    end)
+`, hook, hooks[hook], hook, targetID)
+	}
+	return `plugin = { name = "mover", version = "1.0", description = "moves groups from note app hooks" }
 function init()
-    mah.on("before_group_create", function(data)
-        pcall(function() mah.db.update_group(%d, { name = "moved-before-group-create", owner_id = %d }) end)
-        return data
-    end)
-    mah.on("after_note_create", function(data)
-        pcall(function() mah.db.update_group(%d, { name = "moved-after-note-create", owner_id = %d }) end)
-        return data
-    end)
-end
-`, movedID, targetID, alsoMovedID, targetID)
+` + handlers.String() + `end
+`
 }
 
-// noteAppMoverGroupIDs are the ids a fresh database gives the groups
-// testNoteAppCreateHooksCanMoveGroups creates, which the plugin names.
-var noteAppMoverGroupIDs = map[string]uint{"owner": 1, "target": 2, "moved": 3, "also-moved": 4}
+// noteAppMoverHooks are the hooks a note app's creation with a new note and a
+// "groupId": "new" grant fires: two before its transaction, two after it
+// commits.
+var noteAppMoverHooks = []string{"before_note_create", "before_group_create", "after_note_create", "after_group_create"}
+
+// noteAppMoverGroups are the groups testNoteAppCreateHooksCanMoveGroups
+// creates, in order, and noteAppMoverGroupIDs the ids a fresh database gives
+// them, which the plugin names. The moved groups are named after the hook
+// that moves them.
+var noteAppMoverGroups = append([]string{"owner", "target"}, noteAppMoverHooks...)
+
+var noteAppMoverGroupIDs = func() map[string]uint {
+	ids := map[string]uint{}
+	for i, name := range noteAppMoverGroups {
+		ids[name] = uint(i + 1)
+	}
+	return ids
+}()
 
 func noteAppMoverPluginSources() map[string]string {
 	ids := noteAppMoverGroupIDs
-	return map[string]string{"mover": noteAppGroupMoverPlugin(ids["moved"], ids["also-moved"], ids["target"])}
+	return map[string]string{"mover": noteAppGroupMoverPlugin(ids, ids["target"])}
 }
 
 // testNoteAppCreateHooksCanMoveGroups: the hooks a note app's creation fires
-// (the dedicated group's before_group_create, the note's after_note_create)
-// can move groups through mah.db, at once. When those hooks ran while the
+// (before_note_create and the dedicated group's before_group_create, then
+// after_note_create and after_group_create) can each move a group through
+// mah.db, at once. When those hooks ran while the
 // creation's transaction held the group tree lock, the hook's move waited on
 // its own caller (#226): on PostgreSQL until groupTreeLockWait ran out (a
 // delete or merge would wait out the hook's timeout), on SQLite on the
@@ -55,7 +75,7 @@ func testNoteAppCreateHooksCanMoveGroups(t *testing.T, ctx *MahresourcesContext)
 	t.Cleanup(func() { groupTreeLockWait = previous })
 	ids := noteAppMoverGroupIDs
 	migrateNoteAppTables(t, ctx.db)
-	for _, name := range []string{"owner", "target", "moved", "also-moved"} {
+	for _, name := range noteAppMoverGroups {
 		g := naGroup(t, ctx, name, nil)
 		require.Equal(t, ids[name], g.ID, "group %s", name)
 	}
@@ -70,11 +90,12 @@ func testNoteAppCreateHooksCanMoveGroups(t *testing.T, ctx *MahresourcesContext)
 	require.NotNil(t, res)
 
 	require.Less(t, elapsed, groupTreeLockWait, "the creation waited on a hook that waited on the creation's own tree lock")
-	for _, name := range []string{"moved", "also-moved"} {
+	for _, hook := range noteAppMoverHooks {
 		var g models.Group
-		require.NoError(t, ctx.db.First(&g, ids[name]).Error)
-		require.NotNil(t, g.OwnerId, "group %s was not moved by its hook", name)
-		require.Equal(t, ids["target"], *g.OwnerId, "group %s", name)
+		require.NoError(t, ctx.db.First(&g, ids[hook]).Error)
+		require.NotNil(t, g.OwnerId, "%s did not move its group", hook)
+		require.Equal(t, ids["target"], *g.OwnerId, "%s", hook)
+		require.Equal(t, "moved-"+hook, g.Name, "%s", hook)
 	}
 	var note models.Note
 	require.NoError(t, ctx.db.First(&note, res.NoteID).Error)
@@ -84,6 +105,15 @@ func testNoteAppCreateHooksCanMoveGroups(t *testing.T, ctx *MahresourcesContext)
 
 func TestNoteAppCreateHooksCanMoveGroups(t *testing.T) {
 	testNoteAppCreateHooksCanMoveGroups(t, newTwoPluginContext(t, noteAppMoverPluginSources()))
+}
+
+// R8-5: on the server's own SQLite driver a transaction holds the writer lock
+// from its BEGIN, so a hook moved inside the creation's transaction, even
+// ahead of its first statement, would wait busy_timeout on its own caller and
+// its write would fail. The plain driver takes that lock only at the first
+// write, and could not see that.
+func TestNoteAppCreateHooksCanMoveGroups_ProductionSQLite(t *testing.T) {
+	testNoteAppCreateHooksCanMoveGroups(t, newProductionSQLitePluginContext(t, noteAppMoverPluginSources()))
 }
 
 // noteAppRowRemoverPlugin deletes, from before_group_create, every note named
@@ -588,5 +618,69 @@ func TestNoteAppCreateByAScopedAccountWithoutAnOwnerRefusesBeforeAnyHook(t *test
 		require.NoError(t, ctx.db.First(&note, res.NoteID).Error)
 		require.NotNil(t, note.OwnerId)
 		require.Equal(t, f.b.ID, *note.OwnerId)
+	})
+}
+
+// noteAppAllHooksCounterPlugin counts the four hooks a note app's creation
+// fires and reports them on page_top as
+// "before_note/before_group/after_note/after_group".
+const noteAppAllHooksCounterPlugin = `plugin = { name = "allhookcounter", version = "1.0", description = "counts a note app creation's hooks" }
+local bn, bg, an, ag = 0, 0, 0, 0
+function init()
+    mah.on("before_note_create", function(data) bn = bn + 1; return data end)
+    mah.on("before_group_create", function(data) bg = bg + 1; return data end)
+    mah.on("after_note_create", function(data) an = an + 1; return data end)
+    mah.on("after_group_create", function(data) ag = ag + 1; return data end)
+    mah.inject("page_top", function(ctx) return bn .. "/" .. bg .. "/" .. an .. "/" .. ag end)
+end
+`
+
+// R8-4: CreateNoteApp commits a transaction of its own and dispatches its
+// after-hooks once that has committed. Called on a context bound to a
+// caller's transaction (inside WithTransaction), it nested in that
+// transaction, ran its before-hooks with it open, and drained its after-hooks
+// when its own (nested) transaction returned, before the caller's commit: a
+// plugin heard of a note the caller could still roll back. It now refuses a
+// transaction-bound context before anything else, as an internal error (the
+// caller is the server's own code), runs no hook and writes nothing. The
+// control, the same request outside a transaction, runs all four hooks once.
+func TestNoteAppCreateInsideATransactionIsRefused(t *testing.T) {
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+	newCtx := func(t *testing.T) (*MahresourcesContext, *models.Group) {
+		ctx := newTwoPluginContext(t, map[string]string{"allhookcounter": noteAppAllHooksCounterPlugin})
+		migrateNoteAppTables(t, ctx.db)
+		return ctx, naGroup(t, ctx, "owner", nil)
+	}
+
+	t.Run("inside WithTransaction", func(t *testing.T) {
+		ctx, owner := newCtx(t)
+		before := countNoteAppCreateRows(t, ctx)
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+		var res *CreateNoteAppResult
+		var refusal *NoteAppOwnerError
+		require.NoError(t, ctx.WithTransaction(func(tx *MahresourcesContext) error {
+			res, refusal = tx.CreateNoteApp(CreateNoteAppInput{Name: "Nested", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+			return nil
+		}))
+		require.Nil(t, res, "a note app was created inside a caller's transaction")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusInternalServerError, refusal.Status, "refusal: %v", refusal)
+		require.Contains(t, logged.String(), errNoteAppCreateInTransaction.Error(), "the refusal was not the one for a transaction-bound context")
+		require.Equal(t, "0/0/0/0", runSlot(ctx, "page_top"), "a hook ran for a creation refused inside a transaction")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or group was written")
+	})
+
+	t.Run("control: outside a transaction", func(t *testing.T) {
+		ctx, owner := newCtx(t)
+		before := countNoteAppCreateRows(t, ctx)
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Plain", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+		require.Nil(t, refusal)
+		require.NotNil(t, res)
+		require.Equal(t, "1/1/1/1", runSlot(ctx, "page_top"))
+		require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+			countNoteAppCreateRows(t, ctx))
 	})
 }

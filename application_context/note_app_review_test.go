@@ -162,15 +162,33 @@ func TestNoteAppPrivate_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
 }
 
 // afterCreateCountPlugin reports how many times after_note_create and
-// after_group_create fired, as "notes/groups".
+// after_group_create fired, as "notes/groups". Each of the four hooks a note
+// app's creation fires also writes a tag through mah.db, named after the hook
+// and the time it ran ("after_note_create 1"), so a test can see every hook's
+// write land.
 const afterCreateCountPlugin = `plugin = { name = "aftercount", version = "1.0", description = "counts after_note_create and after_group_create" }
 local notes, groups = 0, 0
+local runs = {}
+local function write(hook)
+    runs[hook] = (runs[hook] or 0) + 1
+    pcall(function() mah.db.create_tag({ name = hook .. " " .. runs[hook] }) end)
+end
 function init()
-    mah.on("after_note_create", function(data) notes = notes + 1; return data end)
-    mah.on("after_group_create", function(data) groups = groups + 1; return data end)
+    mah.on("before_note_create", function(data) write("before_note_create"); return data end)
+    mah.on("before_group_create", function(data) write("before_group_create"); return data end)
+    mah.on("after_note_create", function(data) notes = notes + 1; write("after_note_create"); return data end)
+    mah.on("after_group_create", function(data) groups = groups + 1; write("after_group_create"); return data end)
     mah.inject("page_top", function(ctx) return notes .. "/" .. groups end)
 end
 `
+
+// hookTagsWritten counts the tags afterCreateCountPlugin's hook wrote.
+func hookTagsWritten(t *testing.T, ctx *MahresourcesContext, hook string) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, ctx.db.Model(&models.Tag{}).Where("name LIKE ?", hook+" %").Count(&n).Error)
+	return n
+}
 
 // A failure inside the creation's transaction, after the note and its
 // dedicated group were inserted (here the grant's INSERT fails), rolls both
@@ -178,7 +196,17 @@ end
 // commit, never fire: no plugin hears of a note or group that never existed.
 // The same creation once it can commit fires each once.
 func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit(t *testing.T) {
-	ctx := newTwoPluginContext(t, map[string]string{"aftercount": afterCreateCountPlugin})
+	runNoteAppCreateHoldsAfterHooksUntilTheCommit(t, newTwoPluginContext)
+}
+
+// R8-5: the same on the server's own SQLite driver, where a transaction holds
+// the writer lock from its BEGIN, so a hook run inside it could not write.
+func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit_ProductionSQLite(t *testing.T) {
+	runNoteAppCreateHoldsAfterHooksUntilTheCommit(t, newProductionSQLitePluginContext)
+}
+
+func runNoteAppCreateHoldsAfterHooksUntilTheCommit(t *testing.T, newCtx func(t *testing.T, sources map[string]string) *MahresourcesContext) {
+	ctx := newCtx(t, map[string]string{"aftercount": afterCreateCountPlugin})
 	migrateNoteAppTables(t, ctx.db)
 	owner := naGroup(t, ctx, "owner", nil)
 
@@ -221,4 +249,9 @@ func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit(t *testing.T) {
 	require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
 		countNoteAppCreateRows(t, ctx))
 	require.Equal(t, "1/1", runSlot(ctx, "page_top"), "after_note_create and after_group_create fire once the creation commits")
+	// The before-hooks ran for both attempts, before either transaction; the
+	// after-hooks only for the one that committed. Each wrote through mah.db.
+	for hook, want := range map[string]int64{"before_note_create": 2, "before_group_create": 2, "after_note_create": 1, "after_group_create": 1} {
+		require.Equal(t, want, hookTagsWritten(t, ctx, hook), "the writes %s made through mah.db", hook)
+	}
 }
