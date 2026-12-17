@@ -944,7 +944,7 @@ func grantErrorsToOwner(errs AppGrantErrors) *NoteAppOwnerError {
 // which would wait on this transaction's locks (on SQLite its writer lock, on
 // PostgreSQL the group tree lock the note's placement takes) until it gave up;
 // on PostgreSQL the user-management and group tree locks are taken up front,
-// exclusively, so a hook's group move, merge or delete finds them already
+// exclusively, so a hook's group move or delete finds them already
 // held, and so does the note's placement; and after-hooks wait for the commit
 // (deferredPluginHooks) and are dropped on a rollback, so no plugin hears of a
 // note or group that was never committed; the search cache is cleared after the
@@ -1043,8 +1043,8 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 		}
 		// The hooks above ran inside this transaction, and their mah.db writes
 		// with it: a before_group_create hook may have deleted the note (and the
-		// block with it) or a group a grant names. No hook runs after this.
-		if gone, err := noteAppCreatedRowsGone(tx.unscopedDB(), noteID, block.ID, grants); err != nil {
+		// block with it) or a row a grant names. No hook runs after this.
+		if gone, err := noteAppCreatedRowsGone(tx.unscopedDB(), tx.NoteAppGrantEnv(), noteID, block.ID, grants); err != nil {
 			return err
 		} else if gone != "" {
 			refusal = ownerErr(http.StatusConflict, gone+" was removed by a plugin hook while the app was being created", "")
@@ -1103,8 +1103,9 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 var errNoteAppRefusal = errors.New("note app refusal")
 
 // noteAppCreatedRowsGone names the first of the note, its new app block and the
-// groups the grants name that no longer exists, or returns "" when all do.
-func noteAppCreatedRowsGone(db *gorm.DB, noteID, blockID uint, grants []AppGrant) (string, error) {
+// rows the grants name (a collection's group, note type and tags, a query's
+// scope group) that no longer exists, or returns "" when all do.
+func noteAppCreatedRowsGone(db *gorm.DB, env AppGrantEnv, noteID, blockID uint, grants []AppGrant) (string, error) {
 	var n int64
 	if err := db.Model(&models.NoteBlock{}).Where("id = ? AND note_id = ?", blockID, noteID).Count(&n).Error; err != nil {
 		return "", err
@@ -1113,14 +1114,31 @@ func noteAppCreatedRowsGone(db *gorm.DB, noteID, blockID uint, grants []AppGrant
 		return "the note or its app block", nil
 	}
 	for _, g := range grants {
-		if g.Collection == nil {
-			continue
+		var groups []uint
+		if c := g.Collection; c != nil {
+			groups = append(groups, c.GroupID)
+			if c.NoteTypeID != 0 {
+				if ok, err := env.NoteTypeExists(c.NoteTypeID); err != nil {
+					return "", err
+				} else if !ok {
+					return fmt.Sprintf("the note type of grant %q", g.Name), nil
+				}
+			}
+			if missing, err := env.MissingTags(c.Tags); err != nil {
+				return "", err
+			} else if len(missing) > 0 {
+				return fmt.Sprintf("a tag of grant %q", g.Name), nil
+			}
 		}
-		if err := db.Model(&models.Group{}).Where("id = ?", g.Collection.GroupID).Count(&n).Error; err != nil {
-			return "", err
+		if q := g.Query; q != nil && q.ScopeGroupID != 0 {
+			groups = append(groups, q.ScopeGroupID)
 		}
-		if n == 0 {
-			return fmt.Sprintf("the group of grant %q", g.Name), nil
+		for _, id := range groups {
+			if ok, err := env.GroupExists(id); err != nil {
+				return "", err
+			} else if !ok {
+				return fmt.Sprintf("the group of grant %q", g.Name), nil
+			}
 		}
 	}
 	return "", nil
@@ -1216,15 +1234,17 @@ var noteAppCreateErrors = map[string]bool{
 // ownerCreateError maps an error from creating the note or the dedicated group
 // of a grant: 422 with its own words when the caller can fix it (anything in the
 // chain is one of noteAppCreateErrors), 403 and 404 for a reference outside
-// their scope or a missing row, 503 for an owner change that gave up waiting
-// for the group tree lock (ErrGroupTreeBusy) and for a before-hook whose plugin
+// their scope or a missing row, 403 for an account changed since the request
+// was bound (ErrAccountChanged, matched before the not-found it wraps), 503
+// for an owner change that gave up waiting for the group tree lock
+// (ErrGroupTreeBusy) and for a before-hook whose plugin
 // VM stayed busy past its bound (plugin_system.ErrHookVMBusy: the creation
 // holds its transaction's locks, so it does not wait on a VM unbounded), and
 // otherwise the generic 500, the cause only in the server log: a driver error
 // can carry a DSN fragment or another caller's data.
 func ownerCreateError(err error) *NoteAppOwnerError {
 	switch {
-	case errors.Is(err, ErrBlockReferenceOutOfScope):
+	case errors.Is(err, ErrBlockReferenceOutOfScope), errors.Is(err, ErrAccountChanged):
 		return ownerErr(http.StatusForbidden, err.Error(), "")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return ownerNotFound()

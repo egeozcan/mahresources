@@ -26,36 +26,40 @@ const DefaultDanglingJoinRowSweepInterval = 24 * time.Hour
 const danglingJoinRowBatch = 500
 
 // danglingJoinRowWindow bounds how many rows of a join table, in walk order,
-// one read for dangling rows examines. The read can only stop early once it
-// has a full batch, so in a large table with few dangling rows it would
-// otherwise read to the end in one statement: an unbounded scan, long enough
-// to run into an operator's statement_timeout on every sweep. Each read is one
-// statement: it takes the window, the next rows after the cursor in the key's
-// index, into a materialized CTE and checks only those rows' parents, so a row
-// written into the window's key range while the walk runs is one of the
-// window's rows or not read at all, never one more. From the same set it
-// returns the window's last key and size, so the next read starts after the
-// last row examined, dangling or not. Rows a window finds are collected across
-// windows until they make a batch, so a sparse table does not cost one delete
-// (and, on PostgreSQL, one round of table locks) per window. A variable so
-// tests can shrink it.
+// one read for dangling rows examines. Without it, a read in a large table with
+// few dangling rows would scan to the end in one statement: an unbounded scan,
+// long enough to run into an operator's statement_timeout on every sweep. Each
+// read is one statement: it takes the window, the next rows after the cursor
+// in the key's index, into a materialized CTE and checks only those rows'
+// parents, so a row written into the window's key range while the walk runs is
+// one of the window's rows or not read at all, never one more. From the same
+// set it returns all of the window's dangling rows (at most a window of them)
+// and the window's last key and size, so the next read starts after the last
+// row examined, dangling or not, and no row is examined twice. The rows the
+// windows find are deleted danglingJoinRowBatch at a time, and the rows short
+// of a batch are carried into the next window, so a sparse table does not cost
+// one delete (and, on PostgreSQL, one round of table locks) per window, and a
+// dense one costs one read per window, not one per batch. A variable so tests
+// can shrink it.
 var danglingJoinRowWindow = 10_000
 
 // danglingJoinRowsBeforeRead, when set, runs before each read of a window.
 var danglingJoinRowsBeforeRead func(table string)
 
 // danglingJoinRowsAfterRead, when set, runs after each read of a window with
-// the number of dangling rows it returned.
-var danglingJoinRowsAfterRead func(table string, rows int)
+// the number of dangling rows it returned and the number of rows it examined
+// (the window's size).
+var danglingJoinRowsAfterRead func(table string, rows, examined int)
 
 // danglingJoinRowSweepFirstRun delays the first sweep after start (or one
 // interval, if that is shorter), so it does not add to startup's own work. A
 // variable so tests can shorten it.
 var danglingJoinRowSweepFirstRun = 5 * time.Minute
 
-// danglingJoinRowsBeforeDelete, when set, runs between a batch's read and its
-// delete (on PostgreSQL, before the batch's transaction begins). Tests use it to
-// change the database in that window.
+// danglingJoinRowsBeforeDelete, when set, runs before each batch's delete,
+// after the read that completed the batch (on PostgreSQL, before the batch's
+// transaction begins). Tests use it to change the database between the read
+// and the delete.
 var danglingJoinRowsBeforeDelete func(table string)
 
 // danglingJoinRowsTableStart, when set, runs as the sweep starts each table.
@@ -157,11 +161,13 @@ func withoutCancellation(err error) error {
 // cursor, chosen and checked in the same statement, so no read scans more than
 // that, however few dangling rows the table holds and however many rows are
 // written into the window's key range meanwhile; the next window starts after
-// the last row the read examined, or after the last dangling row it returned
-// when that row filled the batch. What the windows find is collected into
-// batches. Each batch is read first, apart from its delete, and a read takes
-// no write lock: on SQLite it is a plain query, outside any transaction, so it
-// never holds the writer lock; on PostgreSQL it runs in a
+// the last row the read examined, so no row is examined twice. The read returns
+// all of the window's dangling rows; they are deleted danglingJoinRowBatch at
+// a time, and the rows short of a batch are carried into the next window (and
+// deleted when the walk ends). Each batch is read first, apart from its
+// delete, and a read takes no write lock: on SQLite it is a plain query,
+// outside any transaction, so it never holds the writer lock; on PostgreSQL it
+// runs in a
 // short READ ONLY transaction, so its ACCESS SHARE lock on the tables it reads
 // lasts only as long as the read. That lock waits only behind ACCESS EXCLUSIVE
 // on a table (ALTER TABLE, VACUUM FULL) or on an index the read uses (a
@@ -353,25 +359,25 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 	// The first read has no lower bound: an insert that names a rowid can give
 	// a row zero, a negative rowid or the smallest int64. Each read is one
 	// statement over one window (see danglingJoinRowWindow): w is the next
-	// danglingJoinRowWindow rows after the cursor, up to last. It returns w's
-	// dangling rows in rowid order (kind 0), at most as many as the batch has
-	// room for, and one row (kind 1) with w's last rowid and its size.
+	// danglingJoinRowWindow rows after the cursor, up to last. It returns all of
+	// w's dangling rows in rowid order (kind 0) and one row (kind 1) with w's
+	// last rowid and its size.
 	q := db.Statement.Quote
 	readQuery := func(lower string) string {
 		return fmt.Sprintf("WITH w AS MATERIALIZED (SELECT j.rowid AS sweep_rowid, j.%s, j.%s FROM %s j WHERE %sj.rowid <= ? ORDER BY j.rowid LIMIT ?) "+
-			"SELECT * FROM (SELECT 0 AS kind, j.sweep_rowid AS k, 0 AS n FROM w j WHERE %s ORDER BY j.sweep_rowid LIMIT ?) "+
+			"SELECT 0 AS kind, j.sweep_rowid AS k, 0 AS n FROM w j WHERE %s "+
 			"UNION ALL SELECT 1, COALESCE(MAX(sweep_rowid), 0), COUNT(*) FROM w ORDER BY 1, 2",
 			q(jt.Columns[0].Column), q(jt.Columns[1].Column), table, lower, dangling)
 	}
 	// The delete names rowids only. One reused since the read holds another
 	// link, deleted only if it is dangling too (see DeleteDanglingJoinRows).
 	del := fmt.Sprintf("DELETE FROM %s WHERE rowid IN (SELECT j.rowid FROM %s j WHERE j.rowid IN ? AND %s)", table, table, dangling)
-	read := func(cursor *int64, need int) (rows []int64, lastRowid, size int64, err error) {
+	read := func(cursor *int64) (rows []int64, lastRowid, size int64, err error) {
 		var out []struct{ Kind, K, N int64 }
 		if cursor == nil {
-			err = db.Raw(readQuery(""), last.Int64, danglingJoinRowWindow, need).Scan(&out).Error
+			err = db.Raw(readQuery(""), last.Int64, danglingJoinRowWindow).Scan(&out).Error
 		} else {
-			err = db.Raw(readQuery("j.rowid > ? AND "), *cursor, last.Int64, danglingJoinRowWindow, need).Scan(&out).Error
+			err = db.Raw(readQuery("j.rowid > ? AND "), *cursor, last.Int64, danglingJoinRowWindow).Scan(&out).Error
 		}
 		for _, r := range out {
 			if r.Kind == 0 {
@@ -393,38 +399,31 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 	var cursor *int64
 	var pending []int64
 	for {
-		need := danglingJoinRowBatch - len(pending)
 		if danglingJoinRowsBeforeRead != nil {
 			danglingJoinRowsBeforeRead(jt.Name)
 		}
-		rows, lastRowid, size, err := read(cursor, need)
+		rows, lastRowid, size, err := read(cursor)
 		if err != nil {
 			return removed, 0, err
 		}
 		if danglingJoinRowsAfterRead != nil {
-			danglingJoinRowsAfterRead(jt.Name, len(rows))
+			danglingJoinRowsAfterRead(jt.Name, len(rows), int(size))
 		}
+		// Delete every full batch; the rows short of one wait for the next
+		// window's.
 		pending = append(pending, rows...)
-		if size == 0 {
-			// Nothing left up to last.
-			break
-		}
-		if len(rows) == need {
-			// A full batch: delete it, and start the next window after its
-			// last row, whatever its delete removed.
-			cursor = &rows[len(rows)-1]
-			if err := deletePending(pending); err != nil {
+		for len(pending) >= danglingJoinRowBatch {
+			if err := deletePending(pending[:danglingJoinRowBatch]); err != nil {
 				return removed, 0, err
 			}
-			pending = nil
-			continue
+			pending = pending[danglingJoinRowBatch:]
 		}
-		// The window held no more dangling rows than were read.
-		cursor = &lastRowid
 		if size < int64(danglingJoinRowWindow) {
-			// A short window ended at last.
+			// A short window (or an empty one) ended at last.
 			break
 		}
+		// The next window starts after this one's last row, dangling or not.
+		cursor = &lastRowid
 	}
 	if len(pending) > 0 {
 		if err := deletePending(pending); err != nil {
@@ -566,22 +565,21 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 	// Keyset pagination: each read is one statement over one window (see
 	// danglingJoinRowWindow): w is the next danglingJoinRowWindow rows after
 	// the cursor, none past end, taken in key order from the primary key's
-	// index. It returns w's dangling rows in key order (kind 0), at most as
-	// many as the batch has room for, and one row (kind 1) with w's last key
-	// and its size; an empty w returns nothing. The casts keep Postgres from
-	// typing the parameters as text.
+	// index. It returns all of w's dangling rows in key order (kind 0) and one
+	// row (kind 1) with w's last key and its size; an empty w returns nothing.
+	// The casts keep Postgres from typing the parameters as text.
 	pair := fmt.Sprintf("(j.%s, j.%s)", a, b)
 	upTo := fmt.Sprintf("%s <= (CAST(? AS BIGINT), CAST(? AS BIGINT))", pair)
 	afterCursor := fmt.Sprintf(" AND %s > (CAST(? AS BIGINT), CAST(? AS BIGINT))", pair)
 	readQuery := func(lower string) string {
 		return fmt.Sprintf("WITH w AS MATERIALIZED (SELECT j.ctid::text AS tid, j.%s, j.%s FROM %s j WHERE %s%s ORDER BY j.%s, j.%s LIMIT ?) "+
-			"(SELECT 0 AS kind, j.tid, j.%s AS a, j.%s AS b, CAST(0 AS BIGINT) AS n FROM w j WHERE %s ORDER BY j.%s, j.%s LIMIT ?) "+
+			"(SELECT 0 AS kind, j.tid, j.%s AS a, j.%s AS b, CAST(0 AS BIGINT) AS n FROM w j WHERE %s) "+
 			"UNION ALL (SELECT 1, '', j.%s, j.%s, (SELECT COUNT(*) FROM w) FROM w j ORDER BY j.%s DESC, j.%s DESC LIMIT 1) ORDER BY 1, 3, 4",
 			a, b, table, upTo, lower, a, b,
-			a, b, dangling, a, b,
+			a, b, dangling,
 			a, b, a, b)
 	}
-	read := func(cursor *joinRowPosition, need int) (rows []joinRowPosition, lastKey joinRowPosition, size int64, err error) {
+	read := func(cursor *joinRowPosition) (rows []joinRowPosition, lastKey joinRowPosition, size int64, err error) {
 		var out []struct {
 			Kind int64
 			Tid  string
@@ -590,9 +588,9 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 		}
 		err = readJoinRowsPostgres(db, func(tx *gorm.DB) error {
 			if cursor == nil {
-				return tx.Raw(readQuery(""), end.A, end.B, danglingJoinRowWindow, need).Scan(&out).Error
+				return tx.Raw(readQuery(""), end.A, end.B, danglingJoinRowWindow).Scan(&out).Error
 			}
-			return tx.Raw(readQuery(afterCursor), end.A, end.B, cursor.A, cursor.B, danglingJoinRowWindow, need).Scan(&out).Error
+			return tx.Raw(readQuery(afterCursor), end.A, end.B, cursor.A, cursor.B, danglingJoinRowWindow).Scan(&out).Error
 		})
 		for _, r := range out {
 			if r.Kind == 0 {
@@ -706,38 +704,31 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 	var cursor *joinRowPosition
 	var pending []joinRowPosition
 	for {
-		need := danglingJoinRowBatch - len(pending)
 		if danglingJoinRowsBeforeRead != nil {
 			danglingJoinRowsBeforeRead(jt.Name)
 		}
-		rows, lastKey, size, err := read(cursor, need)
+		rows, lastKey, size, err := read(cursor)
 		if err != nil {
 			return removed, deferred, err
 		}
 		if danglingJoinRowsAfterRead != nil {
-			danglingJoinRowsAfterRead(jt.Name, len(rows))
+			danglingJoinRowsAfterRead(jt.Name, len(rows), int(size))
 		}
+		// Delete every full batch, whatever each removes or defers; the rows
+		// short of one wait for the next window's.
 		pending = append(pending, rows...)
-		if size == 0 {
-			// Nothing left up to end.
-			break
-		}
-		if len(rows) == need {
-			// A full batch: delete it, and start the next window after its
-			// last row, whatever its delete removed or deferred.
-			cursor = &joinRowPosition{A: rows[len(rows)-1].A, B: rows[len(rows)-1].B}
-			if err := deleteBatch(pending); err != nil {
+		for len(pending) >= danglingJoinRowBatch {
+			if err := deleteBatch(pending[:danglingJoinRowBatch]); err != nil {
 				return removed, deferred, err
 			}
-			pending = nil
-			continue
+			pending = pending[danglingJoinRowBatch:]
 		}
-		// The window held no more dangling rows than were read.
-		cursor = &lastKey
 		if size < int64(danglingJoinRowWindow) {
-			// A short window ended at end.
+			// A short window (or an empty one) ended at end.
 			break
 		}
+		// The next window starts after this one's last row, dangling or not.
+		cursor = &lastKey
 	}
 	if len(pending) > 0 {
 		if err := deleteBatch(pending); err != nil {

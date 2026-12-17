@@ -1760,3 +1760,7 @@ func TestDanglingJoinRowsAcrossBatchesInSmallWindows_Postgres(t *testing.T) {
 func TestDanglingJoinRowWindowHoldsWhileItsGapsFill_Postgres(t *testing.T) {
 	testDanglingJoinRowWindowHoldsWhileItsGapsFill(t, newJoinSweepPGContext(t))
 }
+
+func TestDanglingJoinRowsDenseTableReadOnce_Postgres(t *testing.T) {
+	testDanglingJoinRowsDenseTableReadOnce(t, newJoinSweepPGContext(t))
+}

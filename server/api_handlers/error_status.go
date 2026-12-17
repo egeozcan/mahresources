@@ -297,9 +297,13 @@ func ownerFormErrorStatus(err error) int {
 // with: 404 when the row was gone by the time the write reached it
 // (saveExisting returns gorm.ErrRecordNotFound for a row deleted after it was
 // read, rather than inserting it again), and the handler's own status, given
-// as fallback, for anything else.
+// as fallback, for anything else. An account changed since the request was
+// bound is 403, matched first: ErrAccountChanged wraps gorm.ErrRecordNotFound.
 func updateErrorStatus(err error, fallback int) int {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	switch {
+	case errors.Is(err, application_context.ErrAccountChanged):
+		return http.StatusForbidden
+	case errors.Is(err, gorm.ErrRecordNotFound):
 		return http.StatusNotFound
 	}
 	return fallback

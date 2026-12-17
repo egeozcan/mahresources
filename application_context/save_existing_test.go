@@ -110,8 +110,10 @@ func TestUpdateTagDoesNotRecreateADeletedTag(t *testing.T) {
 // association, previews and versions included, and its save used to upsert
 // them all back. A preview deleted after the preload (a thumbnail regenerated
 // meanwhile) came back under its old id. The delete runs through the edit's
-// own statement handle just before its UPDATE: on SQLite nothing else can
-// write then, and on Postgres it is where a concurrent delete lands.
+// own statement handle just before its first UPDATE of resources, which comes
+// after the preload: on SQLite nothing else can write then, and on Postgres it
+// is where a concurrent delete lands (TestEditResourceDoesNotRecreateDeletedAssociations_Postgres
+// commits one from another connection).
 func testEditResourceDoesNotRecreateADeletedPreview(t *testing.T, ctx *MahresourcesContext) {
 	res := models.Resource{Name: "edited", ResourceCategoryId: 1}
 	if err := ctx.db.Create(&res).Error; err != nil {

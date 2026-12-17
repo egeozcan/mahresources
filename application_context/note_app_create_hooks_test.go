@@ -86,8 +86,8 @@ func TestNoteAppCreateHooksCanMoveGroups(t *testing.T) {
 }
 
 // noteAppRowRemoverPlugin deletes, from before_group_create, every note named
-// "Carrier" and every group named "doomed" through mah.db, inside the creation's
-// transaction. It finds them by name, so it needs no fresh-database ids, and it
+// "Carrier" and every group, note type and tag named "doomed" through mah.db,
+// inside the creation's transaction. It finds them by name, so it needs no fresh-database ids, and it
 // counts what it deleted (page_top) so a test can tell the hook really ran.
 const noteAppRowRemoverPlugin = `plugin = { name = "remover", version = "1.0", description = "deletes the carrier note or a granted group from before_group_create" }
 local deleted = 0
@@ -99,6 +99,14 @@ function init()
         end
         for _, g in ipairs(mah.db.query_groups({ name = "doomed" }) or {}) do
             local ok = mah.db.delete_group(g.id)
+            if ok then deleted = deleted + 1 end
+        end
+        for _, nt in ipairs(mah.db.list_note_types({ name = "doomed" }) or {}) do
+            local ok = mah.db.delete_note_type(nt.id)
+            if ok then deleted = deleted + 1 end
+        end
+        for _, tg in ipairs(mah.db.list_tags({ name = "doomed" }) or {}) do
+            local ok = mah.db.delete_tag(tg.id)
             if ok then deleted = deleted + 1 end
         end
         return data
@@ -119,10 +127,11 @@ func noteAppTestCollectionGrant(name, groupID string) string {
 		"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}`, name, name, groupID)
 }
 
-// testNoteAppCreateRefusesRowsAHookRemoved (R2-1): a before_group_create hook
-// runs inside the creation's transaction, and its mah.db writes with it. When
-// the hook deletes the carrier note (and its app block with it), or a group an
-// existing-group grant names, the creation must refuse with 409 and commit
+// testNoteAppCreateRefusesRowsAHookRemoved (R2-1, R3-1): a before_group_create
+// hook runs inside the creation's transaction, and its mah.db writes with it.
+// When the hook deletes the carrier note (and its app block with it), a group
+// an existing-group grant names, a query grant's scope group, or a collection
+// grant's note type or tag, the creation must refuse with 409 and commit
 // nothing. Before noteAppCreatedRowsGone it went on to write grants for a block
 // (or group) that no longer existed, committed and reported success.
 func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
@@ -173,10 +182,105 @@ func testNoteAppCreateRefusesRowsAHookRemoved(t *testing.T, newCtx func(t *testi
 		var g models.Group
 		require.NoError(t, ctx.db.First(&g, doomed.ID).Error, "the hook's delete of the granted group was not rolled back")
 	})
+
+	t.Run("a query grant's scope group", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		doomed := naGroup(t, ctx, "doomed", nil)
+		before := count(t, ctx)
+
+		query := fmt.Sprintf(`{"name": "scoped", "kind": "query", "label": "Scoped", "config": {
+			"mrql": "type = note", "fields": ["id", "name"], "scopeGroupId": %d, "limit": 10}}`, doomed.ID)
+		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "," + query + "]")
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the scope group")
+		require.Nil(t, res, "the creation reported success with a query grant scoped to a group its hook deleted")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+		require.Contains(t, refusal.Err, "the group of grant \"scoped\"")
+
+		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		var g models.Group
+		require.NoError(t, ctx.db.First(&g, doomed.ID).Error, "the hook's delete of the scope group was not rolled back")
+	})
+
+	t.Run("a collection grant's note type", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		kept := naGroup(t, ctx, "kept", nil)
+		nt := &models.NoteType{Name: "doomed"}
+		require.NoError(t, ctx.db.Create(nt).Error)
+		before := count(t, ctx)
+
+		typed := fmt.Sprintf(`{"name": "typed", "kind": "collection", "label": "Typed", "config": {
+			"groupId": %d, "noteTypeId": %d, "titleField": "name", "permissions": ["list", "create"],
+			"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}`, kept.ID, nt.ID)
+		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "," + typed + "]")
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the note type")
+		require.Nil(t, res, "the creation reported success with a grant naming a note type its hook deleted")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+		require.Contains(t, refusal.Err, "the note type of grant \"typed\"")
+
+		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		var got models.NoteType
+		require.NoError(t, ctx.db.First(&got, nt.ID).Error, "the hook's delete of the note type was not rolled back")
+	})
+
+	t.Run("a collection grant's tag", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		kept := naGroup(t, ctx, "kept", nil)
+		tag := &models.Tag{Name: "doomed"}
+		require.NoError(t, ctx.db.Create(tag).Error)
+		before := count(t, ctx)
+
+		tagged := fmt.Sprintf(`{"name": "tagged", "kind": "collection", "label": "Tagged", "config": {
+			"groupId": %d, "tags": [%d], "titleField": "name", "permissions": ["list", "create"],
+			"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}`, kept.ID, tag.ID)
+		grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "," + tagged + "]")
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Name: "Keeper", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
+		require.Equal(t, "1", runSlot(ctx, "page_top"), "the hook did not delete the tag")
+		require.Nil(t, res, "the creation reported success with a grant naming a tag its hook deleted")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+		require.Contains(t, refusal.Err, "a tag of grant \"tagged\"")
+
+		require.Equal(t, before, count(t, ctx), "a note, block, grant or dedicated group survived the refusal")
+		var got models.Tag
+		require.NoError(t, ctx.db.First(&got, tag.ID).Error, "the hook's delete of the tag was not rolled back")
+	})
 }
 
 func TestNoteAppCreateRefusesRowsAHookRemoved(t *testing.T) {
 	testNoteAppCreateRefusesRowsAHookRemoved(t, func(t *testing.T) *MahresourcesContext {
 		return newTwoPluginContext(t, noteAppRowRemoverPluginSources())
 	})
+}
+
+// R3-3: a request bound to an account that was disabled after binding is
+// refused when the note's creation re-reads the account (rescopeTx returns
+// ErrAccountChanged). That error wraps gorm.ErrRecordNotFound, and
+// ownerCreateError matched the not-found first, so the refusal was a 404.
+func TestCreateNoteAppAccountChangedIsForbidden(t *testing.T) {
+	base := createTestContextWithPlugins(t, t.TempDir())
+	migrateNoteAppTables(t, base.db)
+	owner := naGroup(t, base, "owner", nil)
+	p := accountPrincipal(t, base, "note-app-disabled", models.RoleEditor, nil)
+	bound := requestHandle(t, base, p)
+	require.NoError(t, base.db.Exec("UPDATE users SET disabled = ? WHERE id = ?", true, p.UserID).Error)
+
+	var notesBefore int64
+	require.NoError(t, base.db.Model(&models.Note{}).Count(&notesBefore).Error)
+	res, refusal := bound.CreateNoteApp(CreateNoteAppInput{Name: "Disabled", Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID})
+	require.Nil(t, res)
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusForbidden, refusal.Status, "refusal: %v", refusal)
+	var notesAfter int64
+	require.NoError(t, base.db.Model(&models.Note{}).Count(&notesAfter).Error)
+	require.Equal(t, notesBefore, notesAfter, "a note survived the refusal")
 }

@@ -29,3 +29,10 @@ func TestOwnerCreateErrorGroupTreeBusyIs503(t *testing.T) {
 	e := ownerCreateError(fmt.Errorf("%w (waited 5s)", ErrGroupTreeBusy))
 	assert.Equal(t, http.StatusServiceUnavailable, e.Status)
 }
+
+// A refusal for an account changed after the request was bound is 403, though
+// ErrAccountChanged wraps gorm.ErrRecordNotFound (R3-3).
+func TestOwnerCreateErrorAccountChangedIs403(t *testing.T) {
+	e := ownerCreateError(fmt.Errorf("could not create the note: %w", ErrAccountChanged))
+	assert.Equal(t, http.StatusForbidden, e.Status)
+}

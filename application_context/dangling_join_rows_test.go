@@ -1203,7 +1203,7 @@ func testDanglingJoinRowWindowHoldsWhileItsGapsFill(t *testing.T, ctx *Mahresour
 		}
 	}
 	var largest, reads int
-	danglingJoinRowsAfterRead = func(table string, rows int) {
+	danglingJoinRowsAfterRead = func(table string, rows, _ int) {
 		if table == "resource_tags" {
 			reads++
 			largest = max(largest, rows)
@@ -1236,4 +1236,68 @@ func TestDanglingJoinRowWindowHoldsWhileItsGapsFill(t *testing.T) {
 
 func TestDanglingJoinRowWindowHoldsWhileItsGapsFill_ProductionSQLite(t *testing.T) {
 	testDanglingJoinRowWindowHoldsWhileItsGapsFill(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+// testDanglingJoinRowsDenseTableReadOnce: in a table whose rows are all
+// dangling, every window is read once. resource_tags holds three windows and a
+// few rows more, all dangling, in windows of one and a half batches, so a batch
+// fills part way through a window. A walk that started the next window after
+// the batch's last row would read the rest of that window again; here the rows
+// examined across all reads add up to the table, give or take one row a read,
+// and every row is still removed, in deletes of at most danglingJoinRowBatch.
+func testDanglingJoinRowsDenseTableReadOnce(t *testing.T, ctx *MahresourcesContext) {
+	window := danglingJoinRowBatch * 3 / 2
+	total := 3*window + 7
+	withDanglingJoinRowWindow(t, window)
+	tag := &models.Tag{Name: "join-sweep-dense"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	// One statement in resource id order, so rowid order (SQLite) and key
+	// order (PostgreSQL, tag first) agree.
+	seedJoinRows(t, ctx, "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO resource_tags (resource_id, tag_id) SELECT CAST(? AS BIGINT) + i, CAST(? AS BIGINT) FROM n", total-1, missingJoinRefID, tag.ID)
+	var reads, examined int
+	danglingJoinRowsAfterRead = func(table string, _, size int) {
+		if table == "resource_tags" {
+			reads++
+			examined += size
+		}
+	}
+	var left []int64 // rows left before each delete
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			left = append(left, countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"))
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsAfterRead, danglingJoinRowsBeforeDelete = nil, nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != int64(total) {
+		t.Errorf("removed %d, want %d", got, total)
+	}
+	left = append(left, countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"))
+	if n := left[len(left)-1]; n != 0 {
+		t.Errorf("%d resource_tags rows left, want 0", n)
+	}
+	if examined > total+reads {
+		t.Errorf("%d reads examined %d rows in all, want at most %d: a window was read more than once", reads, examined, total+reads)
+	}
+	deletes := make([]int64, len(left)-1)
+	for i := range deletes {
+		if deletes[i] = left[i] - left[i+1]; deletes[i] > danglingJoinRowBatch {
+			t.Errorf("delete %d removed %d rows, want at most %d", i, deletes[i], danglingJoinRowBatch)
+		}
+	}
+	t.Logf("%d reads examined %d rows; deletes removed %v", reads, examined, deletes)
+}
+
+func TestDanglingJoinRowsDenseTableReadOnce(t *testing.T) {
+	testDanglingJoinRowsDenseTableReadOnce(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowsDenseTableReadOnce_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsDenseTableReadOnce(t, newProductionSQLiteJoinSweepContext(t))
 }

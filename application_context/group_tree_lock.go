@@ -44,7 +44,7 @@ const groupTreeAdvisoryLockKey int64 = 0x6d61687267727473 // "mahrgrts"
 // The outer transaction must therefore take the locks itself, up front:
 // lockAheadOfNestedGroupMutations. Such outer transactions are opened by
 // runBoundTransaction: a plugin's mah.db.transaction (#187), and a note app's
-// creation (CreateNoteApp), whose plugin hooks may move, merge or delete a group
+// creation (CreateNoteApp), whose plugin hooks may move or delete a group
 // inside it.
 func (ctx *MahresourcesContext) lockGroupTreeMutation(tx *gorm.DB) error {
 	if ctx.Config.DbType == constants.DbTypePosgres {

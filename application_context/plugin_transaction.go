@@ -14,8 +14,10 @@ import (
 // after-hook after committing, so plugin Lua runs with a host transaction open
 // only inside runBoundTransaction: a plugin's mah.db.transaction, and a note
 // app's creation (CreateNoteApp), whose steps fire before-hooks while it is
-// open. An after-hook dispatched inside one would announce a write that can
-// still roll back — to a plugin that is free to act on it.
+// open. (One path still fires hooks inside a plain transaction: a note app's
+// grant save, PutNoteAppGrants, when it creates a dedicated group.) An
+// after-hook dispatched inside one would announce a write that can still roll
+// back — to a plugin that is free to act on it.
 //
 // Before-hooks are deliberately NOT deferred: their job is to veto, so they
 // have to run before the write they are vetoing.

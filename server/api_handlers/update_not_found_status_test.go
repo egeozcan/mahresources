@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"mahresources/application_context"
 	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/query_models"
@@ -365,5 +366,33 @@ func TestAddRelationHandlerCreateKeepsBadRequestForMissingReference(t *testing.T
 	GetAddRelationHandler(relationUpdateRefusal{err: gorm.ErrRecordNotFound})(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("JSON edit: status = %d, want 404; body %s", rec.Code, rec.Body)
+	}
+}
+
+// ErrAccountChanged refuses a write whose account changed after the request
+// was bound. It wraps gorm.ErrRecordNotFound, and the refusal is 403, not the
+// 404 a row deleted under the write gets (R3-3).
+func TestUpdateErrorStatusAccountChangedIsForbidden(t *testing.T) {
+	for _, err := range []error{
+		application_context.ErrAccountChanged,
+		fmt.Errorf("update note 5: %w", application_context.ErrAccountChanged),
+	} {
+		if got := updateErrorStatus(err, http.StatusBadRequest); got != http.StatusForbidden {
+			t.Errorf("updateErrorStatus(%v) = %d, want 403", err, got)
+		}
+	}
+
+	for _, err := range []error{
+		application_context.ErrAccountChanged,
+		fmt.Errorf("update note 5: %w", application_context.ErrAccountChanged),
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/note", strings.NewReader(url.Values{"ID": {"5"}, "Name": {"n"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		GetAddNoteHandler(noteUpdateRefusal{err: err})(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("note edit, %v: status = %d, want 403; body %s", err, rec.Code, rec.Body)
+		}
 	}
 }
