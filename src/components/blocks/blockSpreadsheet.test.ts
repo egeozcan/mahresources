@@ -509,3 +509,31 @@ describe('blockSpreadsheet mounting', () => {
     expect(grid).toBe(first);
   });
 });
+
+describe('blockSpreadsheet toolbar', () => {
+  it('adds no toolbar when edit mode starts, only when the block is worked on', async () => {
+    const c = await mount({ editMode: true });
+    await tick();
+    const host = c.$el.querySelector('[data-spreadsheet-host]');
+    expect(grid.readOnly).toBe(false);
+    expect(host.querySelector('y11n-toolbar')).toBeNull();
+    c.setToolbarShown(true);
+    expect(host.querySelector('y11n-toolbar')).not.toBeNull();
+    // Taking it away changes nothing about the grid.
+    c.setToolbarShown(false);
+    expect(host.querySelector('y11n-toolbar')).toBeNull();
+    expect(grid.readOnly).toBe(false);
+  });
+
+  it('a toolbar asked for before the grid exists is added when it mounts, and Done removes it', async () => {
+    const c = await mount({ editMode: false });
+    c.setEditMode(true);
+    c.setToolbarShown(true);
+    await tick();
+    const host = c.$el.querySelector('[data-spreadsheet-host]');
+    expect(host.querySelector('y11n-toolbar')).not.toBeNull();
+    c.setEditMode(false);
+    expect(host.querySelector('y11n-toolbar')).toBeNull();
+    expect(grid.readOnly).toBe(true);
+  });
+});

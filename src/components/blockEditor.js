@@ -14,6 +14,22 @@ const APP_STARTER_CONTENT = {
   html: '<h2>My app</h2>\n<p>Edit this code in the app code editor on this page, then review and publish it. It can read and write nothing until you add grants and approve them.</p>',
 };
 
+// Block types that show their view in edit mode until the user works on them
+// (docs/plans/2026-12-17-note-editing-ux.md, section 1). Plugin block types
+// (`plugin:...`) are widgets too. Text, heading, to-do and divider blocks are
+// content, not widgets.
+const WIDGET_TYPES = new Set(['table', 'calendar', 'gallery', 'references', 'spreadsheet', 'app']);
+
+// A click inside one of these in a widget's view does what it does in view mode
+// and never activates the widget. Widget views mark their own non-native
+// controls with data-no-activate.
+const NO_ACTIVATE = 'a, button, input, select, textarea, summary, label, [role="button"], [contenteditable], [data-no-activate]';
+
+// What a widget's edit UI can hand focus to first.
+const FOCUSABLE = 'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex="0"]';
+
+const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 0));
+
 // A string as it reads back from an HTML attribute: the parser turns CR LF
 // and lone CR into LF, and NUL into U+FFFD. renderedSource comes from one.
 const asParsed = (str) => str.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
@@ -42,6 +58,15 @@ export function blockEditor(noteId, initialBlocks = []) {
     handleOwnerId: null,
     // The block entry focus landed on this edit session (data-block-anchor).
     anchorBlockId: null,
+    // Widget blocks whose edit UI is showing (ids as strings): see blockEditing.
+    // The set is reactive, so a template binding that reads it re-runs on a change.
+    editingBlocks: new Set(),
+    // The block the user is working on: set when focus enters a block's content, a
+    // block's content is clicked or a widget is activated, never by focusing a handle.
+    // A widget leaves editingBlocks when another block becomes current. It is not
+    // cleared by focus leaving the editor, so a modal a widget opened (the entity
+    // picker) leaves its block current.
+    currentBlockId: null,
     _announceQueue: [],
     _announceTimer: null,
     // "Always show block handles", stored per account (userSettings
@@ -206,6 +231,9 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     destroy() {
       if (this._docClick) document.removeEventListener('click', this._docClick);
+      document.removeEventListener('pointerup', this._onPointerUp, true);
+      document.removeEventListener('pointercancel', this._onPointerUp, true);
+      this._releaseSheetHold?.();
       clearTimeout(this._announceTimer);
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
@@ -255,6 +283,11 @@ export function blockEditor(noteId, initialBlocks = []) {
         const card = cardOf(event.target);
         this.focusBlockId = card ? card.dataset.blockId : null;
         if (card) this.handleOwnerId = card.dataset.blockId;
+        if (!card || !this.editMode) return;
+        // Focus entering a block's content makes it the block being worked on; its
+        // handle or its Edit button does not.
+        if (event.target.closest('.block-body')) this._enterBlock(card.dataset.blockId);
+        else if (event.target.closest('[data-block-control="menu"], [data-block-edit-pill]')) this.prefetchEdit(card.dataset.blockId);
       });
       this._root.addEventListener('focusout', (event) => {
         // The next focusin sets the new block; this clears focus that left for
@@ -282,6 +315,23 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.closeBlockMenu(false);
       };
       document.addEventListener('click', this._docClick);
+      // A collapse that a press started is applied once the press is over: the
+      // block that was pressed is the block that is clicked (no block moves under
+      // the pointer during a click).
+      this._onPointerDown = (event) => {
+        this._pointerIsDown = true;
+        this._pointerAt = { x: event.clientX, y: event.clientY };
+      };
+      this._onPointerUp = () => {
+        if (!this._pointerIsDown) return;
+        this._pointerIsDown = false;
+        const run = this._afterPointer;
+        this._afterPointer = null;
+        if (run) raf(run);
+      };
+      this._root.addEventListener('pointerdown', this._onPointerDown, true);
+      document.addEventListener('pointerup', this._onPointerUp, true);
+      document.addEventListener('pointercancel', this._onPointerUp, true);
       userSettings.whenLoaded().then(() => {
         if (!this._handlesToggled) this.handlesAlways = userSettings.get('blockHandlesAlways') === true;
       });
@@ -569,6 +619,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         // The anchor is chosen before the mode flips, from where the blocks are now.
         const anchor = this._anchorBlockId();
         this.anchorBlockId = anchor;
+        this.editingBlocks.clear();
+        this.currentBlockId = null;
         this.editMode = true;
         this.announce('Editing blocks');
         this.$nextTick(() => {
@@ -626,6 +678,8 @@ export function blockEditor(noteId, initialBlocks = []) {
           return;
         }
         this.editMode = false;
+        this.editingBlocks.clear();
+        this.currentBlockId = null;
         this.moreMenuOpen = false;
         this.popupBlockId = null;
         this.anchorBlockId = null;
@@ -978,9 +1032,14 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (await this.$store.confirmDialog.ask(await this.deletePrompt(block))) this.deleteBlock(block.id);
     },
 
-    // Placeholder until slice 1c adds blockEditing(id): focuses the block's content.
+    // "Edit block": a widget is activated, and focus goes into its edit UI. Text,
+    // heading and to-do blocks are editors already, so focus goes to their content.
     menuEditBlock(block) {
       this.closeBlockMenu(false);
+      if (this.isWidgetBlock(block)) {
+        this.activateBlock(block.id, { focus: true });
+        return;
+      }
       const card = this._blockCard(block.id);
       const body = card?.querySelector('.block-body');
       // The block's own input first (a heading's text, not its level select), then
@@ -989,6 +1048,181 @@ export function blockEditor(noteId, initialBlocks = []) {
         .map((selector) => body?.querySelector(selector))
         .find(Boolean);
       (target || card?.querySelector('[data-block-control="menu"]'))?.focus();
+    },
+
+    // ---- Widget blocks show their view until they are worked on (plan section 1) ----
+
+    isWidgetBlock(block) {
+      if (!block) return false;
+      if (WIDGET_TYPES.has(block.type)) return true;
+      return block.type.startsWith('plugin:') && this.blockTypes.some((bt) => bt.type === block.type);
+    },
+
+    // A plugin block's edit UI is server-rendered HTML whose drafts live in its DOM
+    // and an app block's editor holds unsaved code, with no signal the editor can
+    // read: once activated they stay until Done.
+    _isStickyWidget(block) {
+      return block.type === 'app' || block.type.startsWith('plugin:');
+    },
+
+    /**
+     * True while a widget's edit UI is showing. Only the widget closures read it
+     * (gallery, references, table, calendar, plugin and the app's isEditing); the
+     * editor's own `editMode` keeps its meaning for every method that reads it.
+     */
+    blockEditing(id) {
+      return this.editMode && this.editingBlocks.has(String(id));
+    },
+
+    blockEditText(block) {
+      return 'Edit ' + this.getBlockTypeLabel(block.type).toLowerCase();
+    },
+
+    blockEditLabel(block, index) {
+      return this.blockEditText(block) + ' block ' + (index + 1);
+    },
+
+    /**
+     * Start working on a widget: its edit UI shows, it becomes the current block and
+     * any other widget leaves. The widget's top holds its place on screen while the
+     * layout around it changes. `focus` moves focus into the edit UI (the keyboard
+     * routes: the Edit button, the menu item); a click leaves focus where it landed.
+     */
+    activateBlock(blockId, { focus = false } = {}) {
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!this.editMode || !this.isWidgetBlock(block)) return false;
+      const key = String(block.id);
+      const card = this._blockCard(key);
+      const before = card?.getBoundingClientRect().top;
+      this.editingBlocks.add(key);
+      this.currentBlockId = key;
+      this.handleOwnerId = block.id;
+      const gone = this._collapsible();
+      if (gone.length) this._holdSheetHeight();
+      for (const k of gone) this.editingBlocks.delete(k);
+      this._holdTop(card, before);
+      if (focus) this.$nextTick(() => this._focusEditUi(block));
+      return true;
+    },
+
+    /** A click in a block's content: a widget's view outside interactive content activates it. */
+    onBlockClick(event, block) {
+      if (!this.editMode) return;
+      const body = event.target.closest?.('.block-body');
+      if (!body || body.closest('.block-card') !== event.currentTarget) return;
+      const skip = event.target.closest(NO_ACTIVATE);
+      if (this.isWidgetBlock(block) && !this.blockEditing(block.id) && !(skip && body.contains(skip))) {
+        this.activateBlock(block.id);
+        return;
+      }
+      this._enterBlock(block.id);
+    },
+
+    /** Another block's content took focus or a click: it is now the block being worked on. */
+    _enterBlock(blockId) {
+      const key = String(blockId);
+      if (this.currentBlockId === key) return;
+      this.currentBlockId = key;
+      this._settleEditing(key);
+    },
+
+    // Widgets that should leave editingBlocks now: not the current block, not sticky,
+    // and not one whose edit is pending, saving or failed (it stays open in front of
+    // the user until that clears).
+    _collapsible() {
+      const out = [];
+      for (const key of this.editingBlocks) {
+        if (key === this.currentBlockId) continue;
+        const block = this.blocks.find((b) => String(b.id) === key);
+        if (!block) { out.push(key); continue; }
+        if (this._isStickyWidget(block) || this._blockUnsettled(block.id)) continue;
+        out.push(key);
+      }
+      return out;
+    },
+
+    _blockUnsettled(blockId) {
+      const save = this._saves[blockId];
+      return this._pendingUpdates[blockId] !== undefined || this._failedSaves.has(blockId) || !!save?.timer;
+    },
+
+    // Collapse the widgets that no longer belong, keeping `anchorKey`'s block where it
+    // is on screen. Applied in the next animation frame, and after the press is over
+    // when a pointer is down, so nothing moves between a pointerdown and its click.
+    _settleEditing(anchorKey) {
+      if (!this._collapsible().length) return;
+      const run = () => {
+        const gone = this._collapsible();
+        if (!gone.length) return;
+        const card = this._blockCard(anchorKey);
+        const before = card?.getBoundingClientRect().top;
+        this._holdSheetHeight();
+        for (const k of gone) this.editingBlocks.delete(k);
+        this._holdTop(card, before);
+      };
+      if (this._pointerIsDown) this._afterPointer = run;
+      else raf(run);
+    },
+
+    // A save that settled may have been what kept a widget open.
+    _reconcileEditing() {
+      if (this.currentBlockId !== null) this._settleEditing(this.currentBlockId);
+    },
+
+    // After the layout has changed, scroll so `card` is where it was on screen.
+    _holdTop(card, before) {
+      if (!card || before === undefined || typeof window.scrollBy !== 'function') return;
+      this.$nextTick(() => raf(() => {
+        const delta = card.getBoundingClientRect().top - before;
+        if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      }));
+    },
+
+    // A block that collapses would shorten the page under a pointer that is resting
+    // on it, and near the page's end the browser would then scroll the page. The sheet
+    // keeps its height until the pointer moves or a key is pressed.
+    _holdSheetHeight() {
+      const sheet = this._root?.querySelector('.note-sheet');
+      if (!sheet || typeof document === 'undefined') return;
+      sheet.style.minHeight = sheet.offsetHeight + 'px';
+      if (this._releaseSheetHold) return;
+      const release = (event) => {
+        if (event.type === 'pointermove' && this._pointerAt && Math.hypot(event.clientX - this._pointerAt.x, event.clientY - this._pointerAt.y) < 4) return;
+        sheet.style.minHeight = '';
+        document.removeEventListener('pointermove', release, true);
+        document.removeEventListener('keydown', release, true);
+        this._releaseSheetHold = null;
+      };
+      document.addEventListener('pointermove', release, true);
+      document.addEventListener('keydown', release, true);
+      this._releaseSheetHold = () => release({ type: 'release' });
+    },
+
+    // The first control of a widget's edit UI. A plugin block's edit HTML is rendered
+    // on the server, so it is waited for.
+    _focusEditUi(block, tries = 40) {
+      const body = this._blockCard(block.id)?.querySelector('.block-body');
+      let ready = !!body;
+      if (body && block.type.startsWith('plugin:')) {
+        const data = window.Alpine?.$data?.(body.querySelector('[x-data^="blockPlugin"]'));
+        ready = !!data && data._lastMode === 'edit' && !data.renderLoading;
+      }
+      const target = ready ? [...body.querySelectorAll(FOCUSABLE)].find((el) => el.getClientRects().length > 0) : null;
+      if (target) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+      if (tries > 0) setTimeout(() => this._focusEditUi(block, tries - 1), 40);
+    },
+
+    // A plugin block fetches its edit render ahead of the click that needs it, once
+    // its handle or Edit button is hovered or focused.
+    prefetchEdit(blockId) {
+      if (!this.editMode || this.blockEditing(blockId)) return;
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!block || !block.type.startsWith('plugin:')) return;
+      const root = this._blockCard(blockId)?.querySelector('[x-data^="blockPlugin"]');
+      window.Alpine?.$data?.(root)?.prefetchEdit?.();
     },
 
     addBlock(type, afterPosition = null) {
@@ -1014,7 +1248,18 @@ export function blockEditor(noteId, initialBlocks = []) {
           const errorData = await res.json().catch(() => ({}));
           throw new Error(errorData.error || `Failed to add block: ${res.status}`);
         }
+        const created = await res.json().catch(() => null);
         this._structuralEpoch++;
+        // A block just inserted is already being worked on: its edit UI shows from the
+        // first paint, and any other widget leaves.
+        if (created?.id !== undefined && this.editMode && (WIDGET_TYPES.has(type) || type.startsWith('plugin:'))) {
+          this.editingBlocks.add(String(created.id));
+          this.currentBlockId = String(created.id);
+          this.handleOwnerId = created.id;
+          const gone = this._collapsible();
+          if (gone.length) this._holdSheetHeight();
+          for (const k of gone) this.editingBlocks.delete(k);
+        }
         await this.loadBlocks();
         this.announce(this._formatLabel(type) + ' block added');
       } catch (err) {
@@ -1116,6 +1361,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         this._failedSaves.delete(blockId);
         this._bumpRevision(blockId);
+        // A widget kept open while this save was unsettled may leave now.
+        if (!newerLocalEdit) this._reconcileEditing();
         // A table or calendar whose own save failed refetches on this. Not
         // announced while a newer edit is unsaved: a refetch now would read
         // a configuration that is about to change.
@@ -1224,6 +1471,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         this._structuralEpoch++;
         this.blocks = this.blocks.filter(b => b.id !== blockId);
+        this.editingBlocks.delete(String(blockId));
+        if (this.currentBlockId === String(blockId)) this.currentBlockId = null;
         // Deleting the first text block changes the note's Description, which
         // another block may display. In edit mode Done refreshes them all.
         if (!this.editMode) this.refreshRenderedText();

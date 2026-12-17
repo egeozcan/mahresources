@@ -103,9 +103,10 @@
                  :data-block-type="block.type"
                  :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
                  :class="{ 'is-active': isBlockActive(block) }"
-                 @pointerenter="if ($event.pointerType === 'mouse') hoverBlockId = block.id"
+                 @pointerenter="if ($event.pointerType === 'mouse') { hoverBlockId = block.id; prefetchEdit(block.id) }"
                  @pointerleave="if (String(hoverBlockId) === String(block.id)) hoverBlockId = null"
-                 @pointerdown="handleOwnerId = block.id; if ($event.pointerType !== 'mouse') focusBlockId = block.id">
+                 @pointerdown="handleOwnerId = block.id; if ($event.pointerType !== 'mouse') focusBlockId = block.id"
+                 @click="onBlockClick($event, block)">
                 {# The gutter: the block's handle (and its menu), in the card's reserved left padding. Mounted only in edit mode. #}
                 <div class="block-gutter" data-block-gutter data-block-menu-scope>
                     {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
@@ -162,6 +163,16 @@
                         </div>
                     </div>
                 </div>
+
+                {# A widget shows its view in edit mode until it is worked on. This native button starts that: Enter (or a click) shows the edit UI. Clip-hidden until it is focused or its block is active (public/index.css, .block-edit-pill), then drawn in the gap above the block where a text block's toolbar sits; focus alone changes nothing. It leaves once the block is being edited. #}
+                <button type="button"
+                        x-show="editMode && isWidgetBlock(block) && !blockEditing(block.id)" x-cloak
+                        class="block-edit-pill focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                        :class="{ 'is-shown': isHandleShown(block) }"
+                        data-block-edit-pill
+                        :aria-label="blockEditLabel(block, index)"
+                        @click="activateBlock(block.id, { focus: true })"
+                        x-text="blockEditText(block)"></button>
 
                 {# Block content by type #}
                 <div class="block-body" x-init="trackBodyScroll($el, block.type)" x-effect="syncBodyScroll($el, block.type, editMode)">
@@ -298,7 +309,7 @@
 
                     {# Gallery block #}
                     <template x-if="block.type === 'gallery'">
-                        <div x-data="blockGallery(block, (id, content) => updateBlockContent(id, content), () => editMode, noteId)" x-init="init()">
+                        <div x-data="blockGallery(block, (id, content) => updateBlockContent(id, content), () => blockEditing(block.id), noteId)" x-init="init()">
                             <template x-if="!editMode && resourceIds.length > 0">
                                 <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                                     <template x-for="(resId, idx) in resourceIds" :key="resId">
@@ -370,7 +381,7 @@
 
                     {# References block #}
                     <template x-if="block.type === 'references'">
-                        <div x-data="blockReferences(block, (id, content) => updateBlockContent(id, content), () => editMode)" x-init="init()">
+                        <div x-data="blockReferences(block, (id, content) => updateBlockContent(id, content), () => blockEditing(block.id))" x-init="init()">
                             <template x-if="!editMode && groupIds.length > 0">
                                 <div class="flex flex-wrap gap-2">
                                     <template x-for="gId in groupIds" :key="gId">
@@ -427,7 +438,7 @@
                     {# Spreadsheet block (ADR 0013): the grid saves on its own; Done waits for it. Linked sheets: ADR 0014 #}
                     <template x-if="block.type === 'spreadsheet'">
                         <div x-data="blockSpreadsheet(block, noteId, (id, hook) => registerLeaveEditHook(id, hook), { tables: () => blocks.filter(b => b.type === 'table'), leaving: () => _leavingEditMode })"
-                             x-effect="setEditMode(editMode)"
+                             x-effect="setEditMode(editMode); setToolbarShown(blockEditing(block.id))"
                              class="p-2 font-sans">
                             {# The Note's table blocks: a linked manual table's edits show at once #}
                             <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
@@ -435,7 +446,7 @@
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
                             <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
                             {# inert while Done saves, like the grid: a link added then would not be saved #}
-                            <div x-show="editMode && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
+                            <div x-show="blockEditing(block.id) && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
                                  :inert="_leavingEditMode"
                                  @keydown.escape="if (linkMenuOpen) { linkMenuOpen = false; $el.querySelector('[data-link-table-button]').focus() }">
                                 <div class="relative" @click.outside="linkMenuOpen = false">
@@ -476,7 +487,7 @@
 
                     {# Table block #}
                     <template x-if="block.type === 'table'">
-                        <div x-data="blockTable(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
+                        <div x-data="blockTable(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => blockEditing(block.id), (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
                             {# Display mode - Table view #}
                             <template x-if="!editMode">
                                 <div>
@@ -535,6 +546,7 @@
                                                     <tr>
                                                         <template x-for="col in displayColumns" :key="col.id">
                                                             <th
+                                                                data-no-activate
                                                                 scope="col"
                                                                 @click="toggleSort(col.id)"
                                                                 @keydown.enter.prevent="toggleSort(col.id)"
@@ -738,7 +750,7 @@
 
                     {# Calendar block #}
                     <template x-if="block.type === 'calendar'">
-                        <div x-data="blockCalendar(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, noteId, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
+                        <div x-data="blockCalendar(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => blockEditing(block.id), noteId, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
                             {# View mode #}
                             <template x-if="!editMode">
                                 <div class="calendar-block">
@@ -822,6 +834,7 @@
                                                 {# type=button throughout: a bare <button> submits the enclosing form.    #}
                                                 <template x-for="day in monthDays" :key="day.date.toISOString()">
                                                     <div class="bg-white min-h-[80px] p-1 relative cursor-pointer hover:bg-amber-50 transition-colors"
+                                                         data-no-activate
                                                          @click="openEventModalForDay(day.date)"
                                                          :class="{ 'bg-stone-50 hover:bg-stone-100': !day.isCurrentMonth, 'ring-2 ring-amber-600 ring-inset': isToday(day.date) }">
                                                         <button type="button"
@@ -900,7 +913,7 @@
                                                     <div class="text-sm font-medium text-stone-600 mb-2" x-text="formatAgendaDate(group.date)"></div>
                                                     <div class="space-y-2">
                                                         <template x-for="event in group.events" :key="event.id">
-                                                            <div @click="isCustomEvent(event) ? openEventModalForEdit(event) : goToEventMonth(event)"
+                                                            <div data-no-activate @click="isCustomEvent(event) ? openEventModalForEdit(event) : goToEventMonth(event)"
                                                                  class="flex items-start gap-3 p-2 rounded hover:bg-stone-50 cursor-pointer"
                                                                  :title="isCustomEvent(event) ? 'Click to edit' : 'Click to view in month'">
                                                                 <div class="w-1 h-full min-h-[40px] rounded" :style="'background-color: ' + getCalendarColor(event.calendarId)"></div>
@@ -941,7 +954,7 @@
 
                                     {# Event Modal #}
                                     <template x-if="showEventModal">
-                                        <div class="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="event-modal-heading" x-trap.noscroll="showEventModal" @keydown.escape.window="closeEventModal()">
+                                        <div class="fixed inset-0 z-50 flex items-center justify-center" data-no-activate role="dialog" aria-modal="true" aria-labelledby="event-modal-heading" x-trap.noscroll="showEventModal" @keydown.escape.window="closeEventModal()">
                                             <div class="absolute inset-0 bg-black/50" @click="closeEventModal()"></div>
                                             <div class="relative bg-white rounded-lg shadow-xl w-full max-w-md mx-4 p-6">
                                                 <h3 id="event-modal-heading" class="text-lg font-semibold mb-4" x-text="editingEvent ? 'Edit Event' : 'New Event'"></h3>
@@ -1102,7 +1115,7 @@
 
                     {# Plugin block (enabled) #}
                     <template x-if="block.type.startsWith('plugin:') && blockTypes.find(bt => bt.type === block.type)">
-                        <div x-data="blockPlugin(() => block, () => editMode, () => getBlockTypeLabel(block.type))"
+                        <div x-data="blockPlugin(() => block, () => blockEditing(block.id), () => getBlockTypeLabel(block.type))"
                              x-effect="loadRender()">
                             <template x-if="renderLoading && !renderedHtml">
                                 <div class="text-stone-500 text-sm py-4 text-center" role="status" x-text="'Loading ' + label + '…'"></div>

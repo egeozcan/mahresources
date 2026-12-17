@@ -137,6 +137,9 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
   let host = null;
   let destroyed = false;
   let editMode = false;
+  // Whether the editing toolbar is wanted: only the spreadsheet being worked on shows
+  // it. A separate flag from editMode, which owns the grid's readOnly.
+  let toolbarShown = false;
   let unregister = null;
   let removeListeners = () => {};
   const save = {
@@ -494,7 +497,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         };
       }
       host.append(grid);
-      if (editMode) this._addToolbar();
+      if (toolbarShown) this._addToolbar();
       this.status = 'ready';
       renderLinks();
       // A query that came after the load (past the deadline) fills its sheet now
@@ -600,12 +603,27 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           save.viewChanged = false;
         }
         grid.readOnly = false;
-        this._addToolbar();
       } else {
         grid.readOnly = true;
+        this.setToolbarShown(false);
+      }
+    },
+
+    /**
+     * Shows or removes the editing toolbar above the grid, and nothing else: the grid
+     * and its state are untouched (the toolbar is a separate element targeting the
+     * grid), so collapsing it loses nothing. Follows whether this block is the one
+     * being worked on (`x-effect`); setEditMode owns the grid's readOnly.
+     */
+    setToolbarShown(on) {
+      on = !!on;
+      toolbarShown = on;
+      if (!on) this.linkMenuOpen = false;
+      if (!grid) return;
+      if (on) this._addToolbar();
+      else {
         toolbar?.remove();
         toolbar = null;
-        this.linkMenuOpen = false;
       }
     },
 

@@ -7564,3 +7564,51 @@ progress.export-progress-bar::-moz-progress-bar {
         display: block;
     }
 }
+
+/* A widget block's "Edit <type> block N" button (docs/plans/2026-12-17-note-editing-ux.md,
+   section 1). A native button before the widget's view, drawn in the gap above its
+   block, right-aligned, where a text block's toolbar sits, so it never covers the
+   widget's own controls. Clip-hidden (the handle's pattern, centred in the same
+   gap) until it has focus or its block is active, so keyboard and screen reader
+   users reach it and focus alone draws it. It is exactly as tall as the gap,
+   takes no space, and has no border: a shadow ring, an outline in forced colors. */
+.block-edit-pill {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    height: 24px;
+    padding: 0 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    line-height: 1;
+    font-family: inherit;
+    color: #44403c;
+    background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
+    cursor: pointer;
+    z-index: 10;
+}
+
+.block-edit-pill:hover {
+    background: #f5f5f4;
+}
+
+.block-edit-pill:not(:focus):not(.is-shown) {
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    right: auto;
+    left: 50%;
+    bottom: calc(100% + 11.5px);
+    box-shadow: none;
+}
+
+@media (forced-colors: active) {
+    .block-edit-pill {
+        outline: 1px solid CanvasText;
+    }
+}
