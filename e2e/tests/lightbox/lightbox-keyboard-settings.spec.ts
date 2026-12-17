@@ -58,14 +58,15 @@ test.describe('Lightbox single-key shortcuts setting and live region', () => {
   async function setSingleKeys(page: Page, on: boolean) {
     const toggle = page.getByRole('button', { name: 'Settings' });
     const box = page.locator(SETTING);
-    // The menu's click-outside handler closes it on a 100 ms timer, which can swallow a click
-    // made right after the previous close; retry until it is open.
+    // The menu's click-outside handler closes it on a 100 ms timer, so a menu opened right
+    // after the previous close can shut again under the pointer. Retry the whole open-and-set
+    // step until the stored setting holds the value.
     await expect(async () => {
       if (!(await box.isVisible())) await toggle.click();
-      await expect(box).toBeVisible({ timeout: 500 });
+      await box.setChecked(on, { timeout: 1000 });
+      expect(await page.evaluate(() => (window as any).Alpine.store('savedSetting').localSettings.lightboxSingleKeys)).toBe(on);
     }).toPass();
-    await box.setChecked(on);
-    await toggle.click();
+    if (await box.isVisible()) await toggle.click();
     await expect(box).toBeHidden();
   }
 
