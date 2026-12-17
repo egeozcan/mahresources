@@ -1,4 +1,5 @@
 import { test, expect } from '../../fixtures/base.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 /**
  * The API documents a manual table's rows as plain objects keyed by column id,
@@ -19,6 +20,7 @@ test.describe('Table block rows written without ids', () => {
     await expect(table.locator('tbody tr')).toHaveCount(3);
     await expect(table.locator('tbody')).toContainText('Gamma');
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, block.id);
     await expect(page.getByRole('textbox', { name: 'Name, row 3' })).toHaveValue('Gamma');
     await page.getByRole('textbox', { name: 'Name, row 2' }).fill('Beta 2');
     await page.getByRole('button', { name: 'Done' }).click();
@@ -40,6 +42,7 @@ test('a row without an id and a row whose id looks like an index key both show',
   const table = page.locator(`[data-block-id="${block.id}"] table`);
   await expect(table.locator('tbody tr')).toHaveCount(5);
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await editBlock(page, block.id);
   await expect(page.getByRole('textbox', { name: 'Name, row 1' })).toHaveValue('Alpha');
   await expect(page.getByRole('textbox', { name: 'Name, row 3' })).toHaveValue('Gamma');
   await expect(page.getByRole('textbox', { name: 'Name, row 5' })).toHaveValue('Epsilon');

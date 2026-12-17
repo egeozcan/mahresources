@@ -6,6 +6,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import type { Page, Request, Locator } from '@playwright/test';
 import type { ApiClient } from '../../helpers/api-client';
+import { editBlock } from '../../helpers/block-actions';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -56,6 +57,7 @@ async function open(page: Page, noteId: number, count = 1) {
 
 async function editBlocks(page: Page) {
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
   await expect(page.locator('[data-spreadsheet-host] y11n-toolbar').first()).toBeVisible();
 }
 

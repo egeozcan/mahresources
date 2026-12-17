@@ -19,6 +19,7 @@
  * blurring the field*, so a passing @blur handler cannot make it green.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 // Comfortably past the 500 ms debounce in src/components/blockEditor.js:18.
 const PERSIST_TIMEOUT = 8000;
@@ -57,6 +58,7 @@ test.describe('Block editor inputs autosave while typing', () => {
     await page.goto(`/note?id=${note.ID}`);
     await page.waitForLoadState('load');
     await page.getByText('Edit Blocks').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
 
     const label = page.locator('input[placeholder="Column label"]').first();
     await expect(label).toBeVisible();
@@ -107,6 +109,8 @@ test.describe('Block editor inputs autosave while typing', () => {
     await page.waitForLoadState('load');
     await page.getByText('Edit Blocks').click();
 
+    // Entry focus lands on the anchor's handle; type only after it has, or it would take focus back.
+    await expect(page.locator('[data-block-control="menu"]').first()).toBeFocused();
     const item = page.locator('.block-editor input[type="text"]').first();
     await expect(item).toHaveValue('Original item');
     await item.fill('Buy milk');

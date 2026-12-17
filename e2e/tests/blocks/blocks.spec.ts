@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
 import { blockAction } from '../../helpers/block-actions';
+import { editBlock } from '../../helpers/block-actions';
 
 test.describe('Block CRUD Operations via API', () => {
   let categoryId: number;
@@ -352,6 +353,7 @@ test.describe('Block Editor UI', () => {
     await page.goto(`${baseURL}/note?id=${noteId}`);
     await page.waitForLoadState('load');
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
 
     const tableBlock = page.locator('.block-card').filter({ hasText: 'Data Source:' }).last();
     const queryInput = tableBlock.locator('input[placeholder="Search queries..."]');

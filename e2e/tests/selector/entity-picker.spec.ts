@@ -1,5 +1,6 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import * as path from 'path';
+import { editBlock } from '../../helpers/block-actions';
 
 // Tests in each describe block share state and must run serially
 test.describe('Entity Picker - Resource Selection', () => {
@@ -46,6 +47,7 @@ test.describe('Entity Picker - Resource Selection', () => {
 
     // Enter edit mode
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await expect(page.locator('button:has-text("Done")')).toBeVisible();
 
     // Click Select Resources button
@@ -64,6 +66,7 @@ test.describe('Entity Picker - Resource Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     // Wait for modal to be fully open
@@ -94,6 +97,7 @@ test.describe('Entity Picker - Resource Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     // Wait for modal
@@ -121,6 +125,7 @@ test.describe('Entity Picker - Resource Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     // Wait for modal
@@ -151,6 +156,7 @@ test.describe('Entity Picker - Resource Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     await expect(page.locator('[aria-labelledby="entity-picker-title"]')).toBeVisible();
@@ -249,6 +255,7 @@ test.describe('Entity Picker - Resource Tag Filtering', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     // Wait for modal
@@ -287,6 +294,7 @@ test.describe('Entity Picker - Resource Tag Filtering', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
     await page.locator('button:has-text("Select Resources")').click();
 
     const pickerModal = page.locator('[aria-labelledby="entity-picker-title"]');
@@ -376,6 +384,7 @@ test.describe('Entity Picker - Group Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="references"]').first());
     await page.locator('button:has-text("Select Groups")').click();
 
     await expect(page.locator('[aria-labelledby="entity-picker-title"]')).toBeVisible();
@@ -390,6 +399,7 @@ test.describe('Entity Picker - Group Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="references"]').first());
     await page.locator('button:has-text("Select Groups")').click();
 
     // Wait for modal to be fully open
@@ -413,6 +423,7 @@ test.describe('Entity Picker - Group Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="references"]').first());
     await page.locator('button:has-text("Select Groups")').click();
 
     // Wait for modal
@@ -436,6 +447,7 @@ test.describe('Entity Picker - Group Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="references"]').first());
     await page.locator('button:has-text("Select Groups")').click();
 
     // Wait for modal
@@ -485,6 +497,7 @@ test.describe('Entity Picker - Group Selection', () => {
     // Click "Select Groups" for a block that contains our selectable group
     // Multiple blocks may have this group (from prior tests), any will show "Added" badge
     const blockWithGroup = page.locator('.block-card').filter({ hasText: 'Selectable Test Group' }).first();
+    await editBlock(page, blockWithGroup);
     await blockWithGroup.locator('button:has-text("Select Groups")').click();
 
     // Wait for modal
@@ -511,6 +524,7 @@ test.describe('Entity Picker - Group Selection', () => {
     await page.waitForLoadState('load');
 
     await page.locator('button:has-text("Edit Blocks")').click();
+    await editBlock(page, block.id);
 
     // The note holds three references blocks naming this group by now, and each
     // one labels its chips only after its own read of the group names answers.

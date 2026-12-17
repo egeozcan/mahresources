@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
 import { blockAction } from '../helpers/block-actions';
+import { editBlock } from '../helpers/block-actions';
 
 // The owner's editing side of a note app (docs/plans/2026-12-14-note-apps.md, milestone 5b): adding
 // an app from the block picker, the code editor with its lint errors, the grants editor with its
@@ -70,6 +71,7 @@ async function openNote(page: Page, app: EditorApp, edit = false) {
   await expect(panel(page)).toBeVisible();
   if (edit) {
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, page.locator('.block-card[data-block-type="app"]').first());
     await expect(editors(page)).toBeVisible();
   }
 }
