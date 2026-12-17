@@ -1,4 +1,5 @@
 import { focusOn } from '../../utils/focus.js';
+import { isViewerType } from './mediaKind.js';
 
 /** Resource Versions change an item's media; its identity and metadata remain the Resource's. */
 export const versionPanelState = {
@@ -12,7 +13,7 @@ export const versionPanelMethods = {
   },
 
   isVersionDisplayable(version) {
-    return !!version && /^(image|video)\//.test(version.contentType);
+    return !!version && isViewerType(version.contentType);
   },
 
   currentVersionId() {
@@ -153,7 +154,7 @@ export const versionPanelMethods = {
   _versionMediaChanged() {
     this.resetZoom();
     this.loading = this.isVersionDisplayable({ contentType: this.getCurrentItem()?.contentType });
-    this.mediaErrorId = null;
+    this._resetMediaState();
     this.scheduleMediaCheck();
   },
 };

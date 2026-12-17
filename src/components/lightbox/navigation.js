@@ -2,6 +2,7 @@ import { abortableFetch } from '../../index.js';
 import { captureTrigger, focusedElement, restoreFocus, visibleFocus } from '../../utils/focus.js';
 import { selectionForElement } from '../bulkSelection.js';
 import { findListContainer, listRendering } from '../../utils/listContainer.js';
+import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
 
 /**
  * Navigation and pagination state/methods for the lightbox store.
@@ -16,12 +17,16 @@ export const navigationState = {
   items: [],
   loading: false,
   pageLoading: false,
-  // Id of the item whose media failed to load. Reconciliation deliberately keeps entries the
-  // DOM no longer lists, because "paged off the first page" and "deleted elsewhere" are
-  // indistinguishable there — so a resource deleted from another session stays in the list
-  // and 404s when reached. Announcing that was not enough; the viewer showed a broken image
-  // with no on-screen explanation.
-  mediaErrorId: null,
+  // Load state of the media on screen: 'loading' | 'ready' | 'error', valid only for the URL
+  // in mediaStateUrl (see _mediaStateFor), so a state recorded for one displayed URL can never
+  // be read as another's. Reconciliation deliberately keeps entries the DOM no longer lists,
+  // because "paged off the first page" and "deleted elsewhere" are indistinguishable there —
+  // so a resource deleted from another session stays in the list and 404s when reached.
+  // Announcing that was not enough; the viewer showed a broken image with no on-screen
+  // explanation. Close does not reset it, so a reopened failed item goes straight back to
+  // the overlay.
+  mediaState: 'loading',
+  mediaStateUrl: '',
 
   // Pagination state
   currentPage: 1,
@@ -100,10 +105,7 @@ export const navigationMethods = {
         ownerName: link.dataset.ownerName || '',
         ownerId: parseInt(link.dataset.ownerId, 10) || 0,
       };
-    }).filter(item =>
-      item.contentType?.startsWith('image/') ||
-      item.contentType?.startsWith('video/')
-    );
+    }).filter(item => isViewerType(item.contentType));
   },
 
   initFromDOM() {
@@ -257,7 +259,7 @@ export const navigationMethods = {
   },
 
   openFromClick(event, resourceId, contentType) {
-    if (!contentType?.startsWith('image/') && !contentType?.startsWith('video/')) {
+    if (!isViewerType(contentType)) {
       window.location.href = event.currentTarget.href;
       return;
     }
@@ -427,7 +429,7 @@ export const navigationMethods = {
     // blur is gone, so the restore in close() is the only thing deciding.
 
     const item = this.getCurrentItem();
-    const mediaType = this.isVideo(item?.contentType) ? 'video' : this.isSvg(item?.contentType) ? 'SVG' : 'image';
+    const mediaType = this._mediaTypeLabel(item);
     this.announce(`Opened ${mediaType}: ${item?.name || 'media'}. ${this.currentIndex + 1} of ${this.items.length}`);
 
     this.scheduleMediaCheck();
@@ -588,7 +590,7 @@ export const navigationMethods = {
     if (generation !== this._historyReopens || this.isOpen || history.state?.mahLightbox !== state.mahLightbox) return;
     const thumbnail = this._historyThumbnail(id);
     const contentType = thumbnail?.dataset.contentType ?? '';
-    if (contentType.startsWith('image/') || contentType.startsWith('video/')) {
+    if (isViewerType(contentType)) {
       this._historyAdopt = state.mahLightbox;
       try {
         this.openFromClick({ currentTarget: thumbnail, preventDefault() {} }, id, contentType);
@@ -1094,7 +1096,7 @@ export const navigationMethods = {
     const hasNextPage = pagination.NextLink?.Selected === true;
 
     const items = resources
-      .filter(r => r.ContentType?.startsWith('image/') || r.ContentType?.startsWith('video/'))
+      .filter(r => isViewerType(r.ContentType))
       .map(r => {
         const versionParam = r.Hash ? `&v=${r.Hash}` : '';
         return {
@@ -1115,15 +1117,32 @@ export const navigationMethods = {
 
   // Content type helpers
   isImage(contentType) {
-    return contentType?.startsWith('image/') && !this.isSvg(contentType);
+    return mediaKind({ contentType }) === 'image';
   },
 
   isSvg(contentType) {
-    return contentType === 'image/svg+xml';
+    return mediaKind({ contentType }) === 'svg';
   },
 
   isVideo(contentType) {
-    return contentType?.startsWith('video/');
+    return mediaKind({ contentType }) === 'video';
+  },
+
+  // The kind of the item on screen (see mediaKind.js).
+  currentMediaKind() {
+    return mediaKind(this.getCurrentItem());
+  },
+
+  // Zoom, pan and pinch apply to still media only: the <img> and <object> branches.
+  isZoomable() {
+    const kind = this.currentMediaKind();
+    return kind === 'image' || kind === 'svg';
+  },
+
+  // The label the media-error announcement uses for the item's kind.
+  _mediaTypeLabel(item) {
+    const kind = mediaKind(item);
+    return kind === 'video' ? 'video' : kind === 'svg' ? 'SVG' : 'image';
   },
 
   getCurrentItem() {
@@ -1133,8 +1152,24 @@ export const navigationMethods = {
   // True when the item under currentIndex is the one that failed to load. Keyed on the id so
   // it clears by itself the moment the user navigates elsewhere.
   hasMediaError() {
-    const item = this.getCurrentItem();
-    return !!item && this.mediaErrorId === item.id;
+    return this._mediaStateFor(this.getCurrentItem()) === 'error';
+  },
+
+  // The recorded state for the item's displayed URL; 'loading' when the record belongs to
+  // another URL (another item, or another version of this one).
+  _mediaStateFor(item) {
+    const url = displayedUrl(item);
+    return url && this.mediaStateUrl === url ? this.mediaState : 'loading';
+  },
+
+  _setMediaState(item, state) {
+    this.mediaState = state;
+    this.mediaStateUrl = displayedUrl(item);
+  },
+
+  _resetMediaState() {
+    this.mediaState = 'loading';
+    this.mediaStateUrl = '';
   },
 
   // Arm the media spinner for the item now on screen, unless that item is the one already
@@ -1166,7 +1201,7 @@ export const navigationMethods = {
   // perfectly good image as broken. Fails open: when either URL is unknown we handle the
   // event, because a stuck spinner is worse than a mis-attributed one.
   _isEventForCurrentMedia(event) {
-    const wanted = this.getCurrentItem()?.viewUrl;
+    const wanted = displayedUrl(this.getCurrentItem());
     const actual = this._mediaEventUrl(event);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;
@@ -1175,7 +1210,7 @@ export const navigationMethods = {
   onMediaLoaded(event) {
     if (!this._isEventForCurrentMedia(event)) return;
     this.loading = false;
-    this.mediaErrorId = null;
+    this._setMediaState(this.getCurrentItem(), 'ready');
     // Re-clamp against the bitmap that just arrived. Pan bounds come from the live media
     // element, so a pan still holding limits computed for the previous image can translate
     // this one outside the media column and read as a blank viewer.
@@ -1188,8 +1223,8 @@ export const navigationMethods = {
     // A broken/404 media file otherwise leaves the spinner silently vanishing with no
     // signal to assistive tech that the load failed (BH: M8).
     this.loading = false;
-    this.mediaErrorId = item?.id ?? null;
-    const mediaType = this.isVideo(item?.contentType) ? 'video' : this.isSvg(item?.contentType) ? 'SVG' : 'image';
+    this._setMediaState(item, 'error');
+    const mediaType = this._mediaTypeLabel(item);
     this.announce(`Failed to load ${mediaType}: ${item?.name || 'media'}`);
   },
 
@@ -1202,10 +1237,10 @@ export const navigationMethods = {
       // Same fence as the event handlers: a complete element may still be showing the
       // previous item's bitmap for a frame after the swap.
       if (!this._isElementShowingCurrentMedia(el)) return;
-      const isSvg = this.isSvg(this.getCurrentItem()?.contentType);
+      const isSvg = this.currentMediaKind() === 'svg';
       if (isSvg || el.naturalWidth > 0) {
         this.loading = false;
-        this.mediaErrorId = null;
+        this._setMediaState(this.getCurrentItem(), 'ready');
         return;
       }
     }
@@ -1218,28 +1253,35 @@ export const navigationMethods = {
       // only ever reject — which is exactly how it stranded the SVG spinner.
       if (el.contentDocument && this._isElementShowingCurrentMedia(el)) {
         this.loading = false;
-        this.mediaErrorId = null;
+        this._setMediaState(this.getCurrentItem(), 'ready');
       }
       return;
     }
     if (el.tagName === 'VIDEO' && el.readyState >= 3) {
       if (!this._isElementShowingCurrentMedia(el)) return;
       this.loading = false;
-      this.mediaErrorId = null;
+      this._setMediaState(this.getCurrentItem(), 'ready');
     }
   },
 
   _isElementShowingCurrentMedia(el) {
-    const wanted = this.getCurrentItem()?.viewUrl;
+    const wanted = displayedUrl(this.getCurrentItem());
     const actual = this._mediaElementUrl(el);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;
   },
 
+  // The element the current item's branch renders. A historical SVG renders in the <img> branch.
+  _mediaElementSelector() {
+    const kind = this.currentMediaKind();
+    const tag = kind === 'video' ? 'video' : kind === 'svg' && !this.isHistoricalVersion?.() ? 'object' : 'img';
+    return `[data-lightbox-media] ${tag}`;
+  },
+
   scheduleMediaCheck() {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const el = document.querySelector('[data-lightbox-media] img, [data-lightbox-media] video, [data-lightbox-media] object');
+        const el = document.querySelector(this._mediaElementSelector());
         if (el) {
           this.checkIfMediaLoaded(el);
         }

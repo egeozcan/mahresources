@@ -112,7 +112,7 @@
     @keydown.b.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.switchTab(4)"
     @keydown.r.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.repeatPreviousTags()"
     {# S saves the video frame on screen. Not while a tag collection is open, where S picks a tag. #}
-    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType) && ($event.preventDefault(), $store.lightbox.captureFrame())"
+    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.currentMediaKind() === 'video' && ($event.preventDefault(), $store.lightbox.captureFrame())"
     @keydown.u.window="$store.lightbox.isOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.undoLastTagAction()"
     {# These two ARE the chord, so they pass no event: canPanelShortcut would otherwise #}
     {# reject them for holding the very modifier they are bound to.                     #}
@@ -190,7 +190,7 @@
             {# and a 48 MP original cost ~28 raster tasks per mousemove. Kept permanently, the   #}
             {# layer would stay rastered at its old scale and a zoomed image would look blurry,  #}
             {# so it is dropped when the gesture settles and the image re-rasters sharp.         #}
-            <template x-if="$store.lightbox.isOpen && ($store.lightbox.isImage($store.lightbox.getCurrentItem()?.contentType) || ($store.lightbox.isHistoricalVersion() && $store.lightbox.isSvg($store.lightbox.getCurrentItem()?.contentType)))">
+            <template x-if="$store.lightbox.isOpen && ($store.lightbox.currentMediaKind() === 'image' || ($store.lightbox.isHistoricalVersion() && $store.lightbox.currentMediaKind() === 'svg'))">
                 <img
                     :src="$store.lightbox.getCurrentItem()?.viewUrl"
                     :alt="$store.lightbox.getCurrentItem()?.name || 'Image'"
@@ -206,7 +206,7 @@
 
             <!-- SVG display - use object tag for better SVG rendering with proper sizing -->
             <!-- Wrapped in a div with overlay to prevent the embedded SVG from stealing focus -->
-            <template x-if="$store.lightbox.isOpen && $store.lightbox.isSvg($store.lightbox.getCurrentItem()?.contentType) && !$store.lightbox.isHistoricalVersion()">
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'svg' && !$store.lightbox.isHistoricalVersion()">
                 <div class="relative">
                     <object
                         :data="$store.lightbox.getCurrentItem()?.viewUrl"
@@ -234,7 +234,7 @@
             </template>
 
             <!-- Video display -->
-            <template x-if="$store.lightbox.isOpen && $store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType)">
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'video'">
                 <video
                     :src="$store.lightbox.getCurrentItem()?.viewUrl"
                     :key="$store.lightbox.getCurrentItem()?.id"
@@ -254,7 +254,7 @@
             {# Shutter flash for Save frame. Covers the media box only, never takes a click. #}
             <div data-frame-flash aria-hidden="true" class="absolute inset-0 bg-white opacity-0 pointer-events-none"></div>
 
-            <template x-if="$store.lightbox.getCurrentItem()?.contentType && !$store.lightbox.isVersionDisplayable({ contentType: $store.lightbox.getCurrentItem()?.contentType })">
+            <template x-if="$store.lightbox.currentMediaKind() && !$store.lightbox.isVersionDisplayable($store.lightbox.getCurrentItem())">
                 <div role="status" class="text-white/70 text-center px-6 py-12 max-w-md">
                     <p>The Current Version cannot be displayed in this viewer.</p>
                     <a :href="'/resource?id=' + $store.lightbox.getCurrentItem()?.id" class="text-amber-300 underline">Open resource page</a>
@@ -508,7 +508,7 @@
 
         <!-- Save frame (videos only) -->
         <button
-            x-show="$store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType)"
+            x-show="$store.lightbox.currentMediaKind() === 'video'"
             @click.stop="$store.lightbox.captureFrame()"
             :disabled="!$store.lightbox.canCaptureFrame()"
             :aria-busy="$store.lightbox.frameUploads > 0 ? 'true' : 'false'"

@@ -112,4 +112,20 @@ describe('lightbox media load arming', () => {
     store.onMediaError({ target: { src: 'http://localhost/v1/resource/view?id=1' } });
     expect(store.hasMediaError() && store.loading).toBe(false);
   });
+
+  it('keys the failure to the displayed URL, so another file of the same item never inherits it', () => {
+    const store = makeStore([item(1)]);
+    store.open(0);
+    store.onMediaError({ target: { src: 'http://localhost/v1/resource/view?id=1' } });
+    expect(store.hasMediaError()).toBe(true);
+    expect(store.mediaState).toBe('error');
+
+    store.items[0].viewUrl = '/v1/resource/version/file?versionId=7';
+    expect(store.hasMediaError()).toBe(false);
+
+    store._setMediaState(store.items[0], 'ready');
+    expect(store.hasMediaError()).toBe(false);
+    store._resetMediaState();
+    expect(store.mediaState).toBe('loading');
+  });
 });

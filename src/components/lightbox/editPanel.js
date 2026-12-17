@@ -2,6 +2,7 @@ import { abortableFetch } from '../../index.js';
 import { morphAndReinitChangedComponents } from '../../utils/shortcodeElementMorph.js';
 import { findListContainer, LIST_CONTAINER_SELECTOR } from '../../utils/listContainer.js';
 import { focusFirstIn, focusOn, focusedElement, restoreFocus } from '../../utils/focus.js';
+import { isViewerType } from './mediaKind.js';
 
 /**
  * Edit panel state/methods for the lightbox store.
@@ -420,7 +421,7 @@ export const editPanelMethods = {
     links.forEach(link => {
       const id = parseInt(link.dataset.resourceId, 10);
       const contentType = link.dataset.contentType || '';
-      if (contentType.startsWith('image/') || contentType.startsWith('video/')) {
+      if (isViewerType(contentType)) {
         const hash = link.dataset.resourceHash || '';
         const versionParam = hash ? `&v=${hash}` : '';
         domItems.set(id, {

@@ -28,7 +28,7 @@ function makeStore() {
     panY: 0,
     isZoomed() { return this.zoomLevel > 1; },
     setZoomLevel(level: number) { this.zoomLevel = level; },
-    isVideo: () => false,
+    isZoomable: () => true,
     getCurrentItem: () => ({ contentType: 'image/png' }),
     getMediaElement: () => null,
     disableAnimations: vi.fn(),

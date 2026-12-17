@@ -219,7 +219,7 @@ export const zoomMethods = {
     const loading = this.loading;
 
     const item = this.getCurrentItem();
-    if (!item || this.isVideo(item.contentType) || loading) return null;
+    if (!item || !this.isZoomable() || loading) return null;
 
     const metrics = this.nativeZoomMetrics();
     if (!metrics) return null;
@@ -325,6 +325,8 @@ export const zoomMethods = {
   },
 
   getMediaElement() {
+    // Only still media is measured: the audio card's cover art and a video never count.
+    if (!this.isZoomable()) return null;
     const el = document.querySelector('[data-lightbox-media] img, [data-lightbox-media] object');
     if (!el) return null;
     return { element: el, rect: el.getBoundingClientRect() };
