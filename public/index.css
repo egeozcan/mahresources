@@ -8113,6 +8113,8 @@ progress.export-progress-bar::-moz-progress-bar {
 .block-field:focus {
     outline: 2px solid #d97706;
     outline-offset: 2px;
+    /* The global focus glow is replaced by the outline. */
+    box-shadow: none;
 }
 
 @media (forced-colors: active) {
