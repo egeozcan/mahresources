@@ -191,25 +191,21 @@ test.describe('Heading and to-do edit views (milestone 2a)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Section' })).toHaveCount(1);
   });
 
-  test('Enter in a heading or to-do label never inserts a newline; pasted newlines become spaces', async ({ page, apiClient }) => {
+  test('a heading turns pasted newlines into spaces and never holds a newline', async ({ page, apiClient }) => {
     const noteId = await fixtureA(apiClient);
     await page.goto(`/note?id=${noteId}`);
     await enterEdit(page);
     const heading = card(page, 1).locator('textarea');
     await heading.focus();
-    await page.keyboard.press('Enter');
-    await expect(heading).toHaveValue('Level one');
-    const label = card(page, 7).locator('textarea').first();
-    await label.focus();
-    await page.keyboard.press('Enter');
-    await expect(label).toHaveValue('Buy milk');
-    await label.evaluate((el: HTMLTextAreaElement) => {
+    await heading.evaluate((el: HTMLTextAreaElement) => {
       el.setSelectionRange(el.value.length, el.value.length);
       const data = new DataTransfer();
       data.setData('text/plain', ' one\ntwo');
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     });
-    await expect(label).toHaveValue('Buy milk one two');
+    await expect(heading).toHaveValue('Level one one two');
+    // Enter keeps the text whole (it adds a block below; note-editing-keys-*.spec.ts covers that).
+    await expect(heading).not.toHaveValue(/\n/);
   });
 
   test('Alt+Arrow moves the block from a heading or a to-do field and the field keeps focus and caret', async ({ page, apiClient }) => {

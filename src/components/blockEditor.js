@@ -2,6 +2,7 @@
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
+import { platformMod, platformModName, barHint, touchHint, headingHint, todoHint } from './blockShortcuts.js';
 import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
@@ -708,7 +709,25 @@ export function blockEditor(noteId, initialBlocks = []) {
     // ---- The insert picker (docs/plans/2026-12-17-note-editing-ux.md, section 2) ----
 
     get pickerPlatformMod() {
-      return /Mac|iPhone|iPad/.test(navigator.platform || '') ? '\u2318' : 'Ctrl';
+      return platformMod(navigator.platform);
+    },
+
+    // The one-line hints (blockShortcuts.js): the sticky bar and the end button
+    // show the first two, the heading and to-do fields point at the others.
+    get barHintText() {
+      return barHint(this.pickerPlatformMod);
+    },
+
+    get touchHintText() {
+      return touchHint();
+    },
+
+    get headingHintText() {
+      return headingHint(platformModName(navigator.platform));
+    },
+
+    get todoHintText() {
+      return todoHint(platformModName(navigator.platform));
     },
 
     get pickerItems() {
@@ -755,7 +774,7 @@ export function blockEditor(noteId, initialBlocks = []) {
      * control (its aria-expanded); `anchor()` reads the rectangle the picker hangs
      * from; `blockId` is the block it was opened from, which stays active.
      */
-    openPicker(target, { opener = null, key = '', anchor = null, prefer = 'below', blockId = null } = {}) {
+    openPicker(target, { opener = null, key = '', anchor = null, prefer = 'below', blockId = null, replaceId = null } = {}) {
       if (!this.editMode) return;
       this.closeBlockMenu(false);
       const prev = document.activeElement;
@@ -765,6 +784,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         prevFocus: prev && prev !== document.body ? prev : null,
         anchor,
         prefer,
+        replaceId,
         statusTimer: null,
       };
       this.pickerQuery = '';
@@ -898,14 +918,24 @@ export function blockEditor(noteId, initialBlocks = []) {
       this.pickerOpenerKey = '';
       this.pickerQuery = '';
       this.pickerStatus = '';
-      if (focus === 'opener') this._returnPickerFocus(saved);
-      else if (focus === 'lost') {
+      if (focus === 'opener') {
+        // Escape from a `/` replace picker gives the slash back: a block can still start with one.
+        if (saved?.replaceId !== null && saved?.replaceId !== undefined) this._restoreSlash(saved.replaceId);
+        this._returnPickerFocus(saved);
+      } else if (focus === 'lost') {
         this.$nextTick(() => {
           const active = document.activeElement;
           const gone = !active || active === document.body || !!active.closest?.('[data-block-picker]');
           if (gone) this._returnPickerFocus(saved);
         });
       }
+    },
+
+    // The `/` that opened a replace picker goes back into the empty block it was typed in.
+    _restoreSlash(blockId) {
+      const view = textEditors.get(String(blockId))?.view;
+      if (!view || view.state.doc.length !== 0) return;
+      view.dispatch({ changes: { from: 0, insert: '/' }, selection: { anchor: 1 } });
     },
 
     // Where focus goes when the picker closes without inserting: the control that
@@ -946,7 +976,15 @@ export function blockEditor(noteId, initialBlocks = []) {
         id = await this.addBlock(option.type, after ? after.position : null);
       } else id = await this.addBlock(option.type);
       // The add failed (its message is in the banner): focus comes back as for Escape.
-      if (id === undefined || id === null) this._returnPickerFocus(saved);
+      if (id === undefined || id === null) {
+        this._returnPickerFocus(saved);
+        return;
+      }
+      // A `/` replace: the empty block goes only once its replacement exists. A failed
+      // delete leaves it (harmless, Backspace removes it) and the failure shows in the bar.
+      if (saved.replaceId !== null && saved.replaceId !== undefined) {
+        await this.deleteBlock(saved.replaceId, { focus: false });
+      }
     },
 
     togglePickerFromEnd(trigger) {
@@ -1019,6 +1057,26 @@ export function blockEditor(noteId, initialBlocks = []) {
     menuInsert(block, where) {
       const handle = this._blockCard(block.id)?.querySelector('[data-block-control="menu"]');
       this.openInsertPicker(block.id, where, handle);
+    },
+
+    // `/` in an empty text block: the picker opens below it in replace mode. The
+    // new block goes in after it and the empty block is deleted once that worked.
+    openReplacePicker(blockId, opener) {
+      const idx = this.blocks.findIndex((b) => String(b.id) === String(blockId));
+      const card = this._blockCard(blockId);
+      if (idx < 0 || !card || !this.editMode) return false;
+      this.openPicker({ mode: 'after', afterId: this.blocks[idx].id }, {
+        key: 'replace:' + blockId,
+        opener,
+        blockId: this.blocks[idx].id,
+        replaceId: this.blocks[idx].id,
+        prefer: 'below',
+        anchor: () => {
+          const r = card.getBoundingClientRect();
+          return { top: r.bottom, bottom: r.bottom, left: r.left + 32 };
+        },
+      });
+      return true;
     },
 
     // Mod+Enter and Mod+Shift+Enter, from a heading or to-do field, the plain textarea
@@ -2616,6 +2674,66 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
+    // Enter in a heading, and Enter on an empty last to-do item: a text block directly
+    // below the block, with the cursor in it (_addBlock focuses it). A second press
+    // while the add is in flight does nothing.
+    addTextBelow(blockId) {
+      const block = this.blocks.find((b) => String(b.id) === String(blockId));
+      if (!block || !this.editMode || this._keyAdding) return Promise.resolve(undefined);
+      this._keyAdding = true;
+      return this.addBlock('text', block.position).finally(() => { this._keyAdding = false; });
+    },
+
+    /**
+     * Backspace in an empty heading, text block or to-do list: delete the block (no
+     * confirmation, it is empty) and put the cursor at the end of the previous block's
+     * last input, or its handle. Returns true when it took the key. A note's only
+     * block is never deleted, and a press while a delete is in flight does nothing.
+     */
+    removeEmptyBlock(blockId) {
+      if (!this.editMode || this._removingEmpty || this.blocks.length <= 1) return false;
+      const idx = this.blocks.findIndex((b) => String(b.id) === String(blockId));
+      if (idx < 0) return false;
+      const neighbor = this.blocks[idx - 1] || this.blocks[idx + 1];
+      const direction = idx > 0 ? 'up' : 'down';
+      this._removingEmpty = true;
+      (async () => {
+        try {
+          await this.deleteBlock(this.blocks[idx].id, { focus: false });
+          if (this.blocks.some((b) => String(b.id) === String(blockId))) return;
+          await this._focusBlockEdge(neighbor.id, direction);
+        } finally {
+          this._removingEmpty = false;
+        }
+      })();
+      return true;
+    },
+
+    // Put the caret at the end of a block's last input (`up`, arriving from below) or the
+    // start of its first (`down`); a block with no input gets its handle.
+    async _focusBlockEdge(id, direction) {
+      const shown = (el) => !!el && el.getClientRects().length > 0;
+      for (let tries = 0; tries < 40; tries++) {
+        await this.$nextTick();
+        const card = this._blockCard(id);
+        const block = this.blocks.find((b) => String(b.id) === String(id));
+        if (!card || !block) return false;
+        if (block.type === 'text') {
+          if (await this.focusTextEditor(id, direction) && card.contains(document.activeElement)) return true;
+        } else {
+          const fields = [...card.querySelectorAll('textarea[data-block-input]')].filter(shown);
+          const field = fields.length ? (direction === 'up' ? fields[fields.length - 1] : fields[0]) : null;
+          const target = field || card.querySelector('[data-block-control="menu"]');
+          if (shown(target)) {
+            enterField(target, direction);
+            if (document.activeElement === target) return true;
+          }
+        }
+        await new Promise((resolve) => raf(resolve));
+      }
+      return false;
+    },
+
     // Debounced content update - use this for text inputs to avoid excessive API calls
     updateBlockContentDebounced(blockId, content) {
       // Optimistic update for immediate UI feedback
@@ -2799,11 +2917,13 @@ export function blockEditor(noteId, initialBlocks = []) {
       }
     },
 
-    deleteBlock(blockId) {
-      return this._track(this._deleteBlock(blockId)).catch(() => {});
+    // `focus: false` leaves focus where the caller put it (an empty block removed by a
+    // key, a `/` replace).
+    deleteBlock(blockId, { focus = true } = {}) {
+      return this._track(this._deleteBlock(blockId, focus)).catch(() => {});
     },
 
-    async _deleteBlock(blockId) {
+    async _deleteBlock(blockId, focus = true) {
       this.error = null;
       const removedIdx = this.blocks.findIndex(b => b.id === blockId);
       const removedLabel = removedIdx >= 0 ? this.getBlockTypeLabel(this.blocks[removedIdx].type) : 'Block';
@@ -2838,7 +2958,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.announce(`${removedLabel} block deleted`);
         // Move focus to a sensible neighbor (the block now occupying the deleted
         // slot, else the add-block trigger) so keyboard users are not stranded.
-        this.$nextTick(() => {
+        if (focus) this.$nextTick(() => {
           // this._root, not this.$el: this method is invoked from the deleted block's
           // own Delete button, so $el was that button — querySelectorAll returned an
           // empty list, the trigger lookup returned null, and focus was left on

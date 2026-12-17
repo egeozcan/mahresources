@@ -40,12 +40,15 @@ export function markdownEditor({
   // Compact only. onMounted(component, { engaged }) runs once the view exists; the
   // owner decides when it replaces the rendering. The block keys return true when
   // they took the key: onEscape(view), onCrossEdge(view, 'up' | 'down'),
-  // onMoveBlock(view, 'up' | 'down'), onInsertBlock(view, 'above' | 'below').
+  // onMoveBlock(view, 'up' | 'down'), onInsertBlock(view, 'above' | 'below'),
+  // onSlash(view) for `/` in an empty block, onDeleteEmpty(view) for Backspace in one.
   onMounted = null,
   onEscape = null,
   onCrossEdge = null,
   onMoveBlock = null,
   onInsertBlock = null,
+  onSlash = null,
+  onDeleteEmpty = null,
 } = {}) {
   // Kept out of the reactive state: Alpine would wrap the effect type in a proxy
   // and `effect.is(type)` compares identities.
@@ -181,6 +184,9 @@ export function markdownEditor({
           compactMod.spacingField(() => compactMod.measureProse(host)),
           compactMod.barScrollMargin(),
           Prec.highest(keymap.of(this._blockKeys(completionStatus))),
+          Prec.highest(EditorView.domEventHandlers({
+            keydown: (event, view) => this._emptyBlockKey(event, view, completionStatus),
+          })),
         );
       }
       if (source.placeholder) extensions.push(placeholder(source.placeholder));
@@ -256,6 +262,23 @@ export function markdownEditor({
       const at = direction === 'down' ? 0 : this.view.state.doc.length;
       this.view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
       this.view.focus();
+    },
+
+    // `/` and Backspace in an EMPTY block act on the block, not the text (a keymap binding
+    // gets no event, and Backspace must ignore auto-repeat). Both yield to an IME
+    // composition, an open completion and any modifier but Shift (Shift+7 is `/` on
+    // some layouts, and `event.key` is the produced character).
+    _emptyBlockKey(event, view, completionStatus) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+      if (event.ctrlKey || event.metaKey || event.altKey) return false;
+      if (view.state.doc.length !== 0 || completionStatus(view.state) !== null) return false;
+      if (event.key === 'Backspace' && !event.shiftKey) {
+        // A held key deletes at most one block: a repeat is swallowed, not acted on.
+        if (event.repeat) return true;
+        return onDeleteEmpty?.(view) === true;
+      }
+      if (event.key === '/' && !event.repeat) return onSlash?.(view) === true;
+      return false;
     },
 
     // The keys that act on the block as a whole (a compact editor, wrapped in

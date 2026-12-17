@@ -14,6 +14,8 @@
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
             <span>Editing</span>
         </div>
+        {# The one-line hint, from md up, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint). The full list is under Shortcuts. #}
+        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 truncate text-xs text-stone-600 font-sans" data-testid="note-bar-hint" x-text="barHintText"></p>
         {# The block toolbar docks here while its block's top edge is scrolled under this bar (blockEditor.js, "The block toolbar"). #}
         <div class="note-bar-toolbar" data-note-bar-toolbar x-show="editMode && toolbarDocked" x-cloak>
             <template x-if="editMode && toolbarDocked && toolbarBlockId() !== null">
@@ -103,13 +105,17 @@
              x-show="editMode && shortcutsOpen" x-cloak
              role="region" aria-label="Keyboard shortcuts"
              data-testid="note-shortcuts">
+            {# One list item per entry of BLOCK_SHORTCUTS (src/components/blockShortcuts.js), with its key names in bold spans: blockShortcuts.test.ts compares them. #}
             <ul class="space-y-1.5">
-                <li><span class="font-semibold">Shift+Tab</span> from a block's editor reaches its handle (past its toolbar). <span class="font-semibold">Enter</span> there opens the block's menu.</li>
-                <li><span class="font-semibold">Shift+F10</span> or the <span class="font-semibold">ContextMenu</span> key in a block opens its menu.</li>
-                <li><span class="font-semibold">Mod+Enter</span> in a text, heading or to-do field, or on a block's handle, opens the insert picker below the block; <span class="font-semibold">Mod+Shift+Enter</span> opens it above. Type to find a type, <span class="font-semibold">Enter</span> to add it. The block menu's Insert above and Insert below do the same. Mod is Ctrl, or Command on a Mac.</li>
-                <li><span class="font-semibold">Alt+Up</span> and <span class="font-semibold">Alt+Down</span> move the block. On ChromeOS use Move up and Move down in the menu.</li>
-                <li><span class="font-semibold">Alt+F10</span> in a text block reaches its formatting toolbar, in a heading its level control. <span class="font-semibold">Escape</span> comes back. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same.</li>
-                <li><span class="font-semibold">Escape</span> in a block moves to its handle. In a text block with selected text, press it twice.</li>
+                <li data-shortcut="handle"><span class="font-semibold">Shift+Tab</span> from a block's editor reaches its handle (past its toolbar). <span class="font-semibold">Enter</span> there opens the block's menu.</li>
+                <li data-shortcut="menu"><span class="font-semibold">Shift+F10</span> or the <span class="font-semibold">ContextMenu</span> key in a block opens its menu.</li>
+                <li data-shortcut="insert"><span class="font-semibold">Mod+Enter</span> in a text, heading or to-do field, or on a block's handle, opens the insert picker below the block; <span class="font-semibold">Mod+Shift+Enter</span> opens it above. Type to find a type, <span class="font-semibold">Enter</span> to add it. The block menu's Insert above and Insert below do the same. Mod is Ctrl, or Command on a Mac.</li>
+                <li data-shortcut="enter"><span class="font-semibold">Enter</span> in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret into a new one; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.</li>
+                <li data-shortcut="backspace"><span class="font-semibold">Backspace</span> in an empty heading, text block or to-do item deletes it and puts the cursor at the end of the block or item before. A held key deletes one, and a note's only block stays.</li>
+                <li data-shortcut="slash"><span class="font-semibold">/</span> in an empty text block opens the picker, and the type you choose replaces the block. <span class="font-semibold">Escape</span> closes it and types the slash.</li>
+                <li data-shortcut="move"><span class="font-semibold">Alt+Up</span> and <span class="font-semibold">Alt+Down</span> move the block. On ChromeOS use Move up and Move down in the menu.</li>
+                <li data-shortcut="toolbar"><span class="font-semibold">Alt+F10</span> in a text block reaches its formatting toolbar, in a heading its level control. <span class="font-semibold">Escape</span> comes back. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same.</li>
+                <li data-shortcut="escape"><span class="font-semibold">Escape</span> in a block moves to its handle. In a text block with selected text, press it twice.</li>
             </ul>
         </div>
     </div>
@@ -326,14 +332,16 @@
                                                                   onEscape: () => escapeToHandle(block.id),
                                                                   onCrossEdge: (view, direction) => crossFromEditor(view, direction),
                                                                   onMoveBlock: (view, direction) => moveBlockFromKey(block.id, direction, view.contentDOM),
-                                                                  onInsertBlock: (view, where) => openInsertPicker(block.id, where === 'above' ? 'above' : 'below', view.contentDOM) })"
+                                                                  onInsertBlock: (view, where) => openInsertPicker(block.id, where === 'above' ? 'above' : 'below', view.contentDOM),
+                                                                  onSlash: (view) => openReplacePicker(block.id, view.contentDOM),
+                                                                  onDeleteEmpty: (view) => removeEmptyBlock(block.id) })"
                                          data-markdown-field="block-text">
                                         <textarea
                                             x-ref="source"
                                             x-model="text"
                                             @input="onBlockInput(); textChanged(block.id)"
                                             :aria-label="'Text block ' + (index + 1)"
-                                            placeholder="Enter text..."
+                                            placeholder="Type / to choose a block"
                                             rows="1"
                                             hidden
                                             class="block-text-source font-sans"
@@ -361,7 +369,7 @@
                             </template>
                             <template x-if="editMode">
                                 {# A borderless textarea in the view's own heading classes (public/index.css, .block-field), so the heading is as tall as when it is read. Wrapped in a role=heading div while it has text, so heading navigation finds it in edit mode too; an empty one exposes no heading. The level is set from the block menu (Heading level). #}
-                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api))"
+                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) })"
                                      :role="hasText ? 'heading' : null"
                                      :aria-level="hasText ? level : null">
                                     <textarea
@@ -392,16 +400,16 @@
 
                     {# Todos block #}
                     <template x-if="block.type === 'todos'">
-                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content))">
+                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) })">
                             {# WS6 finding 126: with no items this rendered an empty <ul>, so the #}
                             {# whole card collapsed to its padding — a zero-height blank box, while #}
                             {# gallery, references and table each say what is missing. Two sibling  #}
                             {# x-if templates, not one wrapping div: Alpine allows only a single    #}
                             {# root element inside a <template x-if>, which is the shape the        #}
                             {# gallery block at the "No resources selected" branch already uses.    #}
-                            <template x-if="!editMode && items.length > 0">
+                            <template x-if="!editMode && viewItems.length > 0">
                                 <ul class="space-y-1">
-                                    <template x-for="item in items" :key="item.id">
+                                    <template x-for="item in viewItems" :key="item.id">
                                         <li class="pr-7">
                                             {# Wrap input + label text in a single <label> so the task text is the checkbox's accessible name (WCAG 4.1.2 / 1.3.1). #}
                                             <label class="flex items-center gap-2 cursor-pointer">
@@ -417,7 +425,7 @@
                                     </template>
                                 </ul>
                             </template>
-                            <template x-if="!editMode && items.length === 0">
+                            <template x-if="!editMode && viewItems.length === 0">
                                 <p class="text-stone-400 text-sm font-sans">No items yet</p>
                             </template>
                             <template x-if="editMode">
@@ -443,8 +451,8 @@
                                                         x-effect="item.label; fitLater($el)"
                                                         @input="saveContentDebounced(); fit($el)"
                                                         @blur="saveContent()"
-                                                        @keydown="onKeydown($event)"
-                                                        @paste="onPaste($event)"
+                                                        @keydown="onKeydown($event, idx)"
+                                                        @paste="onPaste($event, idx)"
                                                         :aria-label="'To-do item ' + (idx + 1)"
                                                         aria-describedby="note-block-hint-todo"
                                                         placeholder="To-do"
@@ -453,6 +461,7 @@
                                                     ></textarea>
                                                 </div>
                                                 <button type="button"
+                                                        tabindex="-1"
                                                         x-show="isControlShown(block)" x-cloak
                                                         @click="removeItem(idx)"
                                                         :aria-label="'Remove to-do item ' + (idx + 1) + (item.label ? ': ' + item.label : '')"
@@ -460,10 +469,31 @@
                                             </li>
                                         </template>
                                     </ul>
-                                    <p x-show="items.length === 0" class="text-stone-400 text-sm font-sans">No items yet</p>
+                                    {# The empty list's UI-only row: not an item and never saved. Typing in it makes its text the first item. #}
+                                    <template x-if="items.length === 0">
+                                        <div class="relative pr-7">
+                                            <div class="flex items-center gap-2">
+                                                <input type="checkbox" disabled tabindex="-1" aria-hidden="true" class="h-4 w-4 shrink-0 rounded border-stone-300">
+                                                <textarea
+                                                    rows="1"
+                                                    data-block-input
+                                                    data-todo-row
+                                                    x-init="fit($el)"
+                                                    @input="startList($event)"
+                                                    @keydown="onKeydown($event, -1)"
+                                                    @paste="onPaste($event, -1)"
+                                                    aria-label="To-do item 1"
+                                                    aria-describedby="note-block-hint-todo"
+                                                    placeholder="To-do"
+                                                    class="block-field min-w-0 flex-1"
+                                                ></textarea>
+                                            </div>
+                                        </div>
+                                    </template>
                                     <button type="button"
+                                            tabindex="-1"
                                             x-show="isControlShown(block)" x-cloak
-                                            @click.stop="addItem()"
+                                            @click.stop="addItem($event)"
                                             class="absolute left-0 top-full z-10 min-h-6 inline-flex items-center text-sm text-amber-700 hover:underline focus-visible:ring-2 ring-amber-600 focus:outline-hidden">+ Add item</button>
                                 </div>
                             </template>
@@ -1326,6 +1356,11 @@
                 + Add Block
             </button>
             {# On a touch screen, or with forced colors on, nothing is hovered to reveal a block's handle: say how to get them all (shown by index.css only there). #}
+            {# The same hint under the button: below md it is worded for touch. #}
+            <p class="text-xs text-stone-600 font-sans mt-2" data-testid="note-end-hint">
+                <span class="hidden md:inline" x-text="barHintText"></span>
+                <span class="md:hidden" x-text="touchHintText"></span>
+            </p>
             <p class="note-handles-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-handles-hint">
                 Tap a block to edit it. To see every block's handle, turn on Always show block handles<span class="sm:hidden"> (under More)</span>.
             </p>
@@ -1394,8 +1429,8 @@
     </div>
 
     {# What Enter and the move chord do in a heading or to-do field, read when focus lands there (aria-describedby). #}
-    <span id="note-block-hint-heading" class="sr-only">Alt+Up or Alt+Down moves the block.</span>
-    <span id="note-block-hint-todo" class="sr-only">Alt+Up or Alt+Down moves the block.</span>
+    <span id="note-block-hint-heading" class="sr-only" x-text="headingHintText">Enter adds a text block below. Alt+Up or Alt+Down moves the block.</span>
+    <span id="note-block-hint-todo" class="sr-only" x-text="todoHintText">Enter adds an item. Alt+Up or Alt+Down moves the block.</span>
 
     {# Live region for screen reader announcements #}
     <div x-ref="liveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>

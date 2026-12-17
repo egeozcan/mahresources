@@ -1,0 +1,56 @@
+import { describe, expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { BLOCK_SHORTCUTS, barHint, touchHint, headingHint, todoHint, platformMod } from './blockShortcuts.js';
+
+// The Shortcuts list and the menu's aria-keyshortcuts values are Pongo2 markup, so
+// the data module and the template are compared as text.
+const tpl = readFileSync(resolve(__dirname, '../../templates/partials/blockEditor.tpl'), 'utf8');
+const list = tpl.slice(tpl.indexOf('id="note-shortcuts"'), tpl.indexOf('</ul>', tpl.indexOf('id="note-shortcuts"')));
+
+describe('BLOCK_SHORTCUTS against the Shortcuts list', () => {
+  const items = [...list.matchAll(/<li data-shortcut="([^"]+)">(.*?)<\/li>/g)].map((m) => ({ id: m[1], html: m[2] }));
+
+  test('every list item is an entry, in the same order, and no entry is missing', () => {
+    expect(items.map((i) => i.id)).toEqual(BLOCK_SHORTCUTS.map((s) => s.id));
+    expect(new Set(BLOCK_SHORTCUTS.map((s) => s.id)).size).toBe(BLOCK_SHORTCUTS.length);
+    expect((list.match(/<li\b/g) || []).length).toBe(BLOCK_SHORTCUTS.length);
+  });
+
+  test('each item shows exactly the key names of its entry', () => {
+    for (const item of items) {
+      const keys = [...item.html.matchAll(/<span class="font-semibold">([^<]+)<\/span>/g)].map((m) => m[1]);
+      expect(keys, item.id).toEqual(BLOCK_SHORTCUTS.find((s) => s.id === item.id)!.keys);
+    }
+  });
+});
+
+describe('BLOCK_SHORTCUTS against aria-keyshortcuts', () => {
+  test('the values the template carries are the data module\'s, and each of its values is used', () => {
+    const used = [...tpl.matchAll(/(?<![:\w])aria-keyshortcuts="([^"]+)"/g)].map((m) => m[1]);
+    const declared = BLOCK_SHORTCUTS.flatMap((s) => s.aria);
+    expect(new Set(used)).toEqual(new Set(declared));
+  });
+});
+
+describe('the one-line hints', () => {
+  test('the bar hint names the platform key and says what Enter does', () => {
+    expect(barHint('\u2318')).toBe('Click a table or other widget to edit it \u00b7 Hover between blocks to insert \u00b7 \u2318 Enter adds a block below');
+    expect(barHint('Ctrl')).toContain('Ctrl Enter adds a block below');
+    expect(touchHint()).not.toMatch(/hover|Enter/i);
+  });
+
+  test('the platform key is the Command symbol on Apple platforms and Ctrl elsewhere', () => {
+    expect(platformMod('MacIntel')).toBe('\u2318');
+    expect(platformMod('iPhone')).toBe('\u2318');
+    expect(platformMod('Win32')).toBe('Ctrl');
+    expect(platformMod('Linux x86_64')).toBe('Ctrl');
+  });
+
+  test('the field hints say what Enter and the insert chord do, and carry no em dash', () => {
+    expect(headingHint('Control')).toMatch(/^Enter adds a text block below\..*Control Enter.*Alt\+Up or Alt\+Down moves the block\.$/);
+    expect(todoHint('Command')).toMatch(/^Enter adds an item.*Backspace.*Command Enter.*Alt\+Up or Alt\+Down moves the block\.$/);
+    for (const text of [barHint('Ctrl'), touchHint(), headingHint('Control'), todoHint('Control')]) expect(text).not.toContain('\u2014');
+  });
+});
