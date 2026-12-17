@@ -166,11 +166,6 @@ test.describe('Note editing sheet (milestone 1a)', () => {
     // the blocks themselves are milestone 2's and the widgets' blockEditing(id), so only the
     // frame is asserted here.)
     expect(Math.abs(after[0].top - before[0].top)).toBeLessThanOrEqual(0.5);
-    // The move/delete controls sit in the gap above a block: they add no height to the card.
-    const controls = await page.locator('.block-card').nth(2).locator('[data-block-legacy-controls]').boundingBox();
-    const card = await page.locator('.block-card').nth(2).boundingBox();
-    expect(controls!.y + controls!.height).toBeLessThanOrEqual(card!.y + 0.5);
-    expect(controls!.height).toBe(24);
   });
 
   test('the mode bar is a labelled region in edit mode and Done hands focus back to Edit Blocks', async ({ page }) => {
@@ -270,7 +265,7 @@ test.describe('Note editing sheet (milestone 1a)', () => {
     await fontsReady(page);
     await enterEdit(page);
     expect(await page.evaluate(() => document.documentElement.classList.contains('note-editing'))).toBe(true);
-    const target = page.locator('[data-block-id]').nth(25).locator('[data-block-control="move-up"]');
+    const target = page.locator('[data-block-id]').nth(25).locator('[data-block-control="menu"]');
     await target.focus();
     const { top, barBottom } = await page.evaluate(() => ({
       top: (document.activeElement as HTMLElement).getBoundingClientRect().top,
@@ -291,7 +286,9 @@ test.describe('Note editing sheet (milestone 1a)', () => {
       rule: getComputedStyle(el, '::before').borderLeftWidth,
       active: el.classList.contains('is-active'),
     }));
-    expect(await style(0)).toMatchObject({ bg: 'rgba(0, 0, 0, 0)', active: false });
+    // Entering edit mode focuses the anchor block's handle, so the first block alone is active.
+    expect(await style(0)).toMatchObject({ bg: 'rgb(250, 250, 249)', rule: '2px', active: true });
+    expect(await style(1)).toMatchObject({ bg: 'rgba(0, 0, 0, 0)', active: false });
     await cards.nth(2).locator('input[type="text"]').first().focus();
     expect(await style(2)).toMatchObject({ bg: 'rgb(250, 250, 249)', rule: '2px', active: true });
     expect(await style(0)).toMatchObject({ bg: 'rgba(0, 0, 0, 0)', active: false });

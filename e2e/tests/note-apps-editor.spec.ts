@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
+import { blockAction } from '../helpers/block-actions';
 
 // The owner's editing side of a note app (docs/plans/2026-12-14-note-apps.md, milestone 5b): adding
 // an app from the block picker, the code editor with its lint errors, the grants editor with its
@@ -428,7 +429,7 @@ test.describe('deleting an app block', () => {
   test('a live app warns that its share link stops working; an app nobody can reach just asks', async ({ page, appServer }) => {
     const live = await liveApp(appServer);
     await openNote(page, live, true);
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toContainText('Notes app is shared at a public link with 1 enabled grant');
     await expect(confirm).toContainText('The app stops working at that link');
@@ -440,7 +441,7 @@ test.describe('deleting an app block', () => {
 
     const quiet = await plainApp(appServer);
     await openNote(page, quiet, true);
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     await expect(page.getByRole('alertdialog')).toContainText('Delete this block?');
     await expect(page.getByRole('alertdialog')).not.toContainText('share');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
@@ -453,7 +454,7 @@ test.describe('deleting an app block', () => {
     const shareUrl = (await viewOf(appServer, app)).shareUrl as string;
     expect(shareUrl).toMatch(/^\/s\//);
     await openNote(page, app, true);
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toContainText('This note is shared. Deleting its last app also stops sharing the note.');
     await confirm.getByRole('button', { name: 'Confirm' }).click();
@@ -465,7 +466,7 @@ test.describe('deleting an app block', () => {
   test('an app whose entries hold private fields says they are removed from those notes, and the delete does it', async ({ page, appServer }) => {
     const app = await appWithPrivateEntry(appServer);
     await openNote(page, app, true);
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toContainText('Deleting this app removes the private fields of 1 entry from their notes. The entry notes stay.');
     await confirm.getByRole('button', { name: 'Confirm' }).click();

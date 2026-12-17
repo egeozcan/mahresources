@@ -8,6 +8,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import type { Page, Locator, Request } from '@playwright/test';
 import type { ApiClient } from '../../helpers/api-client';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
+import { blockAction } from '../../helpers/block-actions';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -296,7 +297,7 @@ test.describe('Linked sheets', () => {
     await expect(textOf(grid, 0, 0)).toHaveText('2100.15');
     // Deleted on this page: the mounted sheet empties at once
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     await acceptConfirm(page);
     await expect(textOf(grid, 0, 0)).toHaveText('0');
     await expect(page.getByText('The table linked as ‘Expenses’ is no longer in this note.')).toBeVisible();

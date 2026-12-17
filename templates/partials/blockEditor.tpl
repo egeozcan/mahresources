@@ -101,45 +101,66 @@
             <div class="block-card"
                  :data-block-id="block.id"
                  :data-block-type="block.type"
-                 :class="{ 'is-active': focusBlockId !== null && String(focusBlockId) === String(block.id) }"
-                 @pointerdown="if ($event.pointerType !== 'mouse') focusBlockId = block.id">
-                {# The gutter slot: the block's handle goes here (positioned in the card's reserved left padding). #}
-                <div class="block-gutter" data-block-gutter></div>
-
-                {# Move and delete, until the handle menu replaces them. They sit in the gap above the block, so they add no header bar and no height. #}
-                <div x-show="editMode" x-cloak class="block-legacy-controls" data-block-legacy-controls>
-                    <button
-                        @click="moveBlock(block.id, 'up')"
-                        :disabled="index === 0"
-                        data-block-control="move-up"
-                        :aria-label="'Move block ' + (index + 1) + ' up'"
-                        class="p-1 text-stone-500 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>
+                 :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
+                 :class="{ 'is-active': isBlockActive(block) }"
+                 @pointerenter="if ($event.pointerType === 'mouse') hoverBlockId = block.id"
+                 @pointerleave="if (String(hoverBlockId) === String(block.id)) hoverBlockId = null"
+                 @pointerdown="handleOwnerId = block.id; if ($event.pointerType !== 'mouse') focusBlockId = block.id">
+                {# The gutter: the block's handle (and its menu), in the card's reserved left padding. Mounted only in edit mode. #}
+                <div class="block-gutter" data-block-gutter data-block-menu-scope>
+                    {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
+                    <button type="button"
+                            x-show="editMode" x-cloak
+                            class="block-handle focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                            :class="{ 'is-shown': isHandleShown(block) }"
+                            data-block-control="menu"
+                            aria-haspopup="menu"
+                            :aria-expanded="(popupBlockId !== null && String(popupBlockId) === String(block.id)).toString()"
+                            :aria-controls="'block-menu-' + block.id"
+                            :aria-label="blockOptionsLabel(block, index)"
+                            :tabindex="handleTabindex(block)"
+                            @click="toggleBlockMenu(block.id)"
+                            @keydown="blockHandleKeydown($event, block)"
+                            @contextmenu.prevent>
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/>
+                            <circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/>
+                            <circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>
                         </svg>
                     </button>
-                    <button
-                        @click="moveBlock(block.id, 'down')"
-                        :disabled="index === blocks.length - 1"
-                        data-block-control="move-down"
-                        :aria-label="'Move block ' + (index + 1) + ' down'"
-                        class="p-1 text-stone-500 hover:text-stone-700 disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
-                        </svg>
-                    </button>
-                    <button
-                        @click="if (await $store.confirmDialog.ask(await deletePrompt(block))) deleteBlock(block.id)"
-                        data-block-control="delete"
-                        :aria-label="'Delete block ' + (index + 1)"
-                        class="p-1 text-red-700 hover:text-red-800"
-                    >
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                        </svg>
-                    </button>
+                    {# The popup: a header naming the block, then the menu, whose only children are menu items. #}
+                    <div class="block-menu-popup font-sans"
+                         x-show="editMode && popupBlockId !== null && String(popupBlockId) === String(block.id)" x-cloak
+                         :id="'block-menu-' + block.id">
+                        <div class="block-menu-title" :id="'block-menu-title-' + block.id" x-text="blockOptionsLabel(block, index)"></div>
+                        <div role="menu" :aria-labelledby="'block-menu-title-' + block.id" @keydown="blockMenuKeydown($event, block)">
+                            {# aria-keyshortcuts joins each item here once its chord exists (none yet). #}
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="move-up"
+                                    :aria-label="'Move up, block ' + (index + 1)"
+                                    :aria-disabled="index === 0 ? 'true' : null"
+                                    @click="menuMove(block, 'up', index)"
+                                    class="block-menu-item">Move up</button>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="move-down"
+                                    :aria-label="'Move down, block ' + (index + 1)"
+                                    :aria-disabled="index === blocks.length - 1 ? 'true' : null"
+                                    @click="menuMove(block, 'down', index)"
+                                    class="block-menu-item">Move down</button>
+                            {# Placeholder until blockEditing(id) lands: it focuses the block's content. #}
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="edit"
+                                    :aria-label="'Edit block ' + (index + 1)"
+                                    @click="menuEditBlock(block)"
+                                    class="block-menu-item">Edit block</button>
+                            <div role="separator" class="block-menu-separator"></div>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="delete"
+                                    :aria-label="'Delete block ' + (index + 1)"
+                                    @click="menuDelete(block)"
+                                    class="block-menu-item block-menu-item-danger">Delete block</button>
+                        </div>
+                    </div>
                 </div>
 
                 {# Block content by type #}
@@ -201,6 +222,7 @@
                                     </select>
                                     <input
                                         type="text"
+                                        data-block-input
                                         x-model="text"
                                         @input="onInput()"
                                         @blur="save()"
@@ -256,6 +278,7 @@
                                             {# name is positional because the value is what is being edited.       #}
                                             <input
                                                 type="text"
+                                                data-block-input
                                                 x-model="item.label"
                                                 @input="saveContentDebounced()"
                                                 @blur="saveContent()"

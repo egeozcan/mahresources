@@ -1,5 +1,6 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
+import { blockAction } from '../../helpers/block-actions';
 
 test.describe('Block CRUD Operations via API', () => {
   let categoryId: number;
@@ -381,9 +382,8 @@ test.describe('Block Editor UI', () => {
     // Count blocks before deletion
     const blocksBefore = await page.locator('.block-card').count();
 
-    // Click delete button on the last block (BH-027: aria-label instead of title)
-    const deleteButtons = page.locator('[data-block-control="delete"]');
-    await deleteButtons.last().click();
+    // Delete the last block from its handle menu (BH-027: aria-labels on every control)
+    await blockAction(page, page.locator('.block-card').last(), 'delete');
 
     // The confirm is in-app DOM, not window.confirm, so the click above returns as
     // soon as the dialog opens — deleteBlock() only runs once it is accepted. The
@@ -405,13 +405,17 @@ test.describe('Block Editor UI', () => {
     // Enter edit mode
     await page.locator('button:has-text("Edit Blocks")').click();
 
-    // Find move up/down buttons (BH-027: aria-label instead of title)
-    const moveUpButtons = page.locator('[data-block-control="move-up"]');
-    const moveDownButtons = page.locator('[data-block-control="move-down"]');
+    // Move the second block up from its handle menu (BH-027: aria-labels on every control)
+    const first = page.locator('.block-card', { hasText: 'First block' });
+    const second = page.locator('.block-card', { hasText: 'Second block' });
+    const top = async (card: typeof first) => (await card.boundingBox())!.y;
+    expect(await top(second)).toBeGreaterThan(await top(first));
+    await blockAction(page, second, 'move-up');
+    await expect.poll(async () => (await top(second)) < (await top(first))).toBe(true);
 
-    // Move up and move down buttons should be visible
-    await expect(moveUpButtons.first()).toBeVisible();
-    await expect(moveDownButtons.first()).toBeVisible();
+    // ...and down again
+    await blockAction(page, second, 'move-down');
+    await expect.poll(async () => (await top(second)) > (await top(first))).toBe(true);
   });
 
   test.afterAll(async ({ apiClient }) => {

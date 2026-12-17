@@ -933,7 +933,7 @@ test.describe('Spreadsheet block', () => {
       if (mode === 'edit') await editBlocks(page);
       const host = page.locator('[data-spreadsheet-host]');
       // Start on the control before the block
-      const before = mode === 'edit' ? page.locator('[data-block-control]').last() : page.getByRole('button', { name: 'Edit Blocks' });
+      const before = mode === 'edit' ? page.locator('[data-block-control="menu"]').last() : page.getByRole('button', { name: 'Edit Blocks' });
       await before.focus();
       const inside = () => host.evaluate((el) => {
         let a: any = document.activeElement;

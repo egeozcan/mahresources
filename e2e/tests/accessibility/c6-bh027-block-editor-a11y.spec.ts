@@ -65,7 +65,7 @@ test.describe('BH-027: block editor a11y', () => {
     await apiClient.deleteNote(note.ID);
   });
 
-  test('move + delete buttons have aria-labels', async ({ page, apiClient }) => {
+  test('handle, move and delete controls have aria-labels', async ({ page, apiClient }) => {
     const note = await apiClient.createNote({ Name: `bh027-ctrl-${Date.now()}` });
     await page.goto(`/note?id=${note.ID}`);
     await page.waitForSelector('.block-editor');
@@ -91,6 +91,7 @@ test.describe('BH-027: block editor a11y', () => {
       await listbox.waitFor({ state: 'hidden' });
     }
 
+    // The handle and the menu's items are all [data-block-control], hidden or not.
     const buttons = page.locator('[data-block-control]');
     const count = await buttons.count();
     expect(count).toBeGreaterThan(0);

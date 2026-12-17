@@ -30,6 +30,20 @@ export function blockEditor(noteId, initialBlocks = []) {
     // one a touch pointer last pressed. It drives the active block's
     // highlight; null when focus is outside every block.
     focusBlockId: null,
+    // The block whose action menu is open. While it is open the block stays
+    // active, so its handle stays drawn behind the popup.
+    popupBlockId: null,
+    // The block under a mouse pointer. Only drawn into the handle's visibility:
+    // the card's own hover highlight is CSS.
+    hoverBlockId: null,
+    // The one block whose handle is the note's tab stop (roving tabindex): the
+    // block that last held focus or was last pressed. Null until one has, when
+    // the first block's handle is the stop.
+    handleOwnerId: null,
+    // The block entry focus landed on this edit session (data-block-anchor).
+    anchorBlockId: null,
+    _announceQueue: [],
+    _announceTimer: null,
     // "Always show block handles", stored per account (userSettings
     // `blockHandlesAlways`). Off until the store says otherwise.
     handlesAlways: false,
@@ -191,6 +205,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     destroy() {
+      if (this._docClick) document.removeEventListener('click', this._docClick);
+      clearTimeout(this._announceTimer);
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
       const doc = document.documentElement;
@@ -238,6 +254,7 @@ export function blockEditor(noteId, initialBlocks = []) {
       this._root.addEventListener('focusin', (event) => {
         const card = cardOf(event.target);
         this.focusBlockId = card ? card.dataset.blockId : null;
+        if (card) this.handleOwnerId = card.dataset.blockId;
       });
       this._root.addEventListener('focusout', (event) => {
         // The next focusin sets the new block; this clears focus that left for
@@ -245,9 +262,40 @@ export function blockEditor(noteId, initialBlocks = []) {
         const card = cardOf(event.relatedTarget);
         this.focusBlockId = card && this._root.contains(card) ? card.dataset.blockId : null;
       });
+      // Escape in a block's own input or editor goes to that block's handle. Bound on
+      // these targets only (never the card), and it yields to anything that already
+      // handled the key (CodeMirror closing a completion) or an IME composition.
+      this._root.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+        if (!event.target.closest?.('[data-block-input], [data-markdown-editor], [data-markdown-field="block-text"] textarea')) return;
+        const handle = cardOf(event.target)?.querySelector('[data-block-control="menu"]');
+        if (!handle) return;
+        event.preventDefault();
+        handle.focus({ preventScroll: true });
+      });
+      // A click anywhere outside the open block menu closes it (focus stays where
+      // the click put it).
+      this._docClick = (event) => {
+        if (this.popupBlockId === null) return;
+        const scope = event.target.closest?.('[data-block-menu-scope]');
+        if (scope && cardOf(scope)?.dataset.blockId === String(this.popupBlockId)) return;
+        this.closeBlockMenu(false);
+      };
+      document.addEventListener('click', this._docClick);
       userSettings.whenLoaded().then(() => {
         if (!this._handlesToggled) this.handlesAlways = userSettings.get('blockHandlesAlways') === true;
       });
+    },
+
+    // The block entry focus lands on: the first whose top is at or below the
+    // viewport's top, or the first block when the page is scrolled to the top.
+    _anchorBlockId() {
+      const cards = [...(this._root?.querySelectorAll('.block-card') || [])];
+      if (!cards.length) return null;
+      const pick = window.scrollY <= 0
+        ? cards[0]
+        : (cards.find((c) => c.getBoundingClientRect().top >= 0) || cards[cards.length - 1]);
+      return pick.dataset.blockId;
     },
 
     toggleHandlesAlways() {
@@ -518,12 +566,20 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     async toggleEditMode() {
       if (!this.editMode) {
+        // The anchor is chosen before the mode flips, from where the blocks are now.
+        const anchor = this._anchorBlockId();
+        this.anchorBlockId = anchor;
         this.editMode = true;
         this.announce('Editing blocks');
-        // With no block to land on, the end "Add Block" button is the way in.
-        if (!this.blocks.length) {
-          this.$nextTick(() => this._root?.querySelector('[data-testid="add-block-trigger"]')?.focus({ preventScroll: true }));
-        }
+        this.$nextTick(() => {
+          // Focus on the anchor's handle makes that block active, so it alone shows
+          // its handle and highlight; preventScroll keeps entering from moving the
+          // page. With no block to land on, the end "Add Block" button is the way in.
+          const target = anchor !== null
+            ? this._blockCard(anchor)?.querySelector('[data-block-control="menu"]')
+            : this._root?.querySelector('[data-testid="add-block-trigger"]');
+          target?.focus({ preventScroll: true });
+        });
         return;
       }
       if (this._leavingEditMode) return;
@@ -571,6 +627,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         }
         this.editMode = false;
         this.moreMenuOpen = false;
+        this.popupBlockId = null;
+        this.anchorBlockId = null;
         this.announce('Done editing');
         // Edit Blocks takes Done's place in the bar, so focus stays where the user was.
         this.$nextTick(() => this._root?.querySelector('[data-testid="note-mode-toggle"]')?.focus({ preventScroll: true }));
@@ -779,26 +837,158 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     // Announce a status message to screen readers via the polite live region.
-    // Clearing the text first guarantees that identical consecutive messages are
-    // still re-announced (a polite region ignores no-op writes of the same text).
+    // Every message goes through one queue that spaces them 150ms apart (clear,
+    // then set the next), so a move followed by another message reads both
+    // instead of the second replacing the first. Clearing first also makes an
+    // identical consecutive message announce again (a polite region ignores a
+    // no-op write of the same text).
     announce(msg) {
+      this._announceQueue.push(msg);
+      if (this._announceTimer === null) this._drainAnnouncements();
+    },
+
+    _drainAnnouncements() {
+      const msg = this._announceQueue.shift();
       const liveRegion = this.$refs && this.$refs.liveRegion;
-      if (!liveRegion) return;
+      if (msg === undefined || !liveRegion) {
+        this._announceTimer = null;
+        return;
+      }
       liveRegion.textContent = '';
       this.$nextTick(() => { liveRegion.textContent = msg; });
+      this._announceTimer = setTimeout(() => this._drainAnnouncements(), 150);
     },
 
     // Move keyboard focus to the first enabled control of a block after the list
     // is re-rendered, so keyboard users are not dropped to <body> on reorder/add.
     focusBlockControls(blockId) {
+      // this._root, not this.$el — see the note in init(). $el here is whichever
+      // block control was clicked, and a control contains no [data-block-id].
+      // The handle is the card's first control; the menu's items follow it.
+      this._focusSoon(() => this._blockCard(blockId)?.querySelector('[data-block-control="menu"]'));
+    },
+
+    // Focus an element that a re-render is about to put back. The list hides
+    // itself while it reloads (`loading`) and the keyed reorder moves the card's
+    // node, so the element may still be undisplayed on the next tick: retry for
+    // up to half a second until focus takes.
+    _focusSoon(getEl, tries = 20) {
       this.$nextTick(() => {
-        // this._root, not this.$el — see the note in init(). $el here is whichever
-        // block control was clicked, and a control contains no [data-block-id].
-        const card = this._root?.querySelector(`[data-block-id="${blockId}"]`);
-        if (!card) return;
-        const btn = card.querySelector('[data-block-control]:not([disabled])');
-        if (btn) btn.focus();
+        const el = getEl();
+        el?.focus({ preventScroll: true });
+        if (el && document.activeElement !== el && tries > 0) setTimeout(() => this._focusSoon(getEl, tries - 1), 25);
       });
+    },
+
+    // ---- The block handle and its action menu (docs/plans/2026-12-17-note-editing-ux.md, section 3) ----
+
+    blockOptionsLabel(block, index) {
+      return `Actions for block ${index + 1}, ${this.getBlockTypeLabel(block.type)}`;
+    },
+
+    isBlockActive(block) {
+      const is = (id) => id !== null && id !== undefined && String(id) === String(block.id);
+      return is(this.focusBlockId) || is(this.popupBlockId);
+    },
+
+    // Drawn in full on the active block, on the hovered one, and on every block
+    // with "Always show block handles"; otherwise clip-hidden but still focusable.
+    isHandleShown(block) {
+      return this.handlesAlways || this.isBlockActive(block) || String(this.hoverBlockId) === String(block.id);
+    },
+
+    // One tab stop for all handles: the owner's. A block with nothing of its own
+    // to focus (a divider) keeps its handle tabbable, so Tab still lands on it.
+    handleTabindex(block) {
+      if (block.type === 'divider') return 0;
+      const known = this.blocks.some((b) => String(b.id) === String(this.handleOwnerId));
+      const owner = known ? this.handleOwnerId : this.blocks[0]?.id;
+      return String(owner) === String(block.id) ? 0 : -1;
+    },
+
+    _blockCard(blockId) {
+      return this._root?.querySelector(`.block-card[data-block-id="${blockId}"]`) || null;
+    },
+
+    _menuItems(blockId) {
+      return [...(this._blockCard(blockId)?.querySelectorAll('[role="menuitem"]') || [])];
+    },
+
+    // Opens the block's menu with focus on its first (or last) item.
+    openBlockMenu(blockId, where = 'first') {
+      this.popupBlockId = blockId;
+      this.$nextTick(() => {
+        const items = this._menuItems(blockId);
+        (where === 'last' ? items[items.length - 1] : items[0])?.focus({ preventScroll: true });
+      });
+    },
+
+    closeBlockMenu(restoreFocus = true) {
+      const id = this.popupBlockId;
+      if (id === null) return;
+      if (restoreFocus) this._blockCard(id)?.querySelector('[data-block-control="menu"]')?.focus({ preventScroll: true });
+      this.popupBlockId = null;
+    },
+
+    toggleBlockMenu(blockId) {
+      if (this.popupBlockId !== null && String(this.popupBlockId) === String(blockId)) this.closeBlockMenu(true);
+      else this.openBlockMenu(blockId, 'first');
+    },
+
+    // The handle is an APG menu button: Enter and Space (a click) open it, so do
+    // ArrowDown (first item), ArrowUp (last item), Shift+F10 and the context-menu key.
+    blockHandleKeydown(event, block) {
+      if (event.defaultPrevented || event.isComposing) return;
+      let where = null;
+      if (event.key === 'ArrowDown') where = 'first';
+      else if (event.key === 'ArrowUp') where = 'last';
+      else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) where = 'first';
+      if (!where) return;
+      event.preventDefault();
+      this.openBlockMenu(block.id, where);
+    },
+
+    blockMenuKeydown(event, block) {
+      const items = this._menuItems(block.id);
+      const at = items.indexOf(document.activeElement);
+      const focusAt = (i) => items[(i + items.length) % items.length]?.focus({ preventScroll: true });
+      switch (event.key) {
+        case 'ArrowDown': event.preventDefault(); focusAt(at + 1); break;
+        case 'ArrowUp': event.preventDefault(); focusAt(at - 1); break;
+        case 'Home': event.preventDefault(); focusAt(0); break;
+        case 'End': event.preventDefault(); focusAt(items.length - 1); break;
+        case 'Escape': event.preventDefault(); this.closeBlockMenu(true); break;
+        // Focus goes back to the handle before the browser moves it, so Tab
+        // continues from the handle (into the block) and Shift+Tab backwards.
+        case 'Tab': this.closeBlockMenu(true); break;
+        default: break;
+      }
+    },
+
+    // A move leaves the menu open, focus on the item that was activated.
+    menuMove(block, direction, index) {
+      const edge = direction === 'up' ? index === 0 : index === this.blocks.length - 1;
+      if (edge) return; // aria-disabled: focusable, announced as dimmed, does nothing
+      return this.moveBlock(block.id, direction);
+    },
+
+    async menuDelete(block) {
+      // Focus goes back to the handle first, so the dialog (and a cancel) return there.
+      this.closeBlockMenu(true);
+      if (await this.$store.confirmDialog.ask(await this.deletePrompt(block))) this.deleteBlock(block.id);
+    },
+
+    // Placeholder until slice 1c adds blockEditing(id): focuses the block's content.
+    menuEditBlock(block) {
+      this.closeBlockMenu(false);
+      const card = this._blockCard(block.id);
+      const body = card?.querySelector('.block-body');
+      // The block's own input first (a heading's text, not its level select), then
+      // whatever else in it takes focus.
+      const target = ['[data-block-input]', '[data-markdown-editor] .cm-content', 'textarea', 'input:not([type="checkbox"])', 'select', 'button', '[tabindex="0"]']
+        .map((selector) => body?.querySelector(selector))
+        .find(Boolean);
+      (target || card?.querySelector('[data-block-control="menu"]'))?.focus();
     },
 
     addBlock(type, afterPosition = null) {
@@ -1022,6 +1212,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     async _deleteBlock(blockId) {
       this.error = null;
       const removedIdx = this.blocks.findIndex(b => b.id === blockId);
+      const removedLabel = removedIdx >= 0 ? this.getBlockTypeLabel(this.blocks[removedIdx].type) : 'Block';
       try {
         const res = await fetch(`/v1/note/block?id=${blockId}&noteId=${this.noteId}`, {
           method: 'DELETE'
@@ -1047,7 +1238,7 @@ export function blockEditor(noteId, initialBlocks = []) {
         save.timer = null;
         save.deleted = true;
         this._failedSaves.delete(blockId);
-        this.announce('Block deleted');
+        this.announce(`${removedLabel} block deleted`);
         // Move focus to a sensible neighbor (the block now occupying the deleted
         // slot, else the add-block trigger) so keyboard users are not stranded.
         this.$nextTick(() => {
@@ -1060,8 +1251,8 @@ export function blockEditor(noteId, initialBlocks = []) {
           if (!root) return;
           const cards = root.querySelectorAll('[data-block-id]');
           const target = cards[Math.min(removedIdx, cards.length - 1)];
-          const btn = target && target.querySelector('[data-block-control]:not([disabled])');
-          if (btn) { btn.focus(); return; }
+          const btn = target && target.querySelector('[data-block-control="menu"]');
+          if (btn) { btn.focus({ preventScroll: true }); return; }
           const trigger = root.querySelector('[data-testid="add-block-trigger"]');
           if (trigger) trigger.focus();
         });
@@ -1106,8 +1297,13 @@ export function blockEditor(noteId, initialBlocks = []) {
         await this.loadBlocks();
         // Announce the destination position (not the pre-move slot) and restore
         // focus to the moved block so repeated reordering stays keyboard-operable.
-        this.announce(`Block moved to position ${newIdx + 1} of ${this.blocks.length}`);
-        this.focusBlockControls(blockId);
+        this.announce(`Moved to position ${newIdx + 1} of ${this.blocks.length}`);
+        if (this.popupBlockId !== null && String(this.popupBlockId) === String(blockId)) {
+          // The keyed reorder moved the card's node and blurred the item: put focus back on it.
+          this._focusSoon(() => this._blockCard(blockId)?.querySelector(`[data-block-control="move-${direction}"]`));
+        } else {
+          this.focusBlockControls(blockId);
+        }
       } catch (err) {
         this.error = err.message;
         console.error('Error moving block:', err);

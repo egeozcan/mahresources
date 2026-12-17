@@ -7414,24 +7414,103 @@ progress.export-progress-bar::-moz-progress-bar {
     margin-bottom: 0;
 }
 
-/* Move and delete, until the handle menu replaces them: small controls in the
-   gap above the block (24px, the gap's height), so they add no header bar. */
-.block-legacy-controls {
+/* The handle: a 24px menu button in the gutter, lined up with the block's first
+   line. Hidden the way sr-only hides, not with display: none, so keyboard and
+   screen reader users reach every block's handle; it is drawn the moment its
+   block is active (focusing it makes the block active). The one hiding rule
+   declares no outline or ring, so focus styling comes only from the ring
+   utilities on the element and focus:outline-hidden's transparent outline, which
+   forced colors paints. */
+.block-handle {
     position: absolute;
-    right: 0;
-    bottom: 100%;
-    display: flex;
-    gap: 2px;
-    height: 1.5rem;
-    background: #fff;
-}
-
-.block-legacy-controls > button {
+    top: 0;
+    left: 0.25rem;
     width: 1.5rem;
     height: 1.5rem;
+    padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: #78716c;
+    cursor: pointer;
+}
+
+.block-handle:hover {
+    background: #f5f5f4;
+}
+
+.block-card.is-active .block-handle,
+.block-handle:focus {
+    color: #b45309;
+}
+
+.block-handle:not(:focus):not(.is-shown) {
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+}
+
+/* The handle's menu: a popup under the handle. Above the next blocks (z-30, the
+   same layer as the other menus), inside no overflow box. */
+.block-menu-popup {
+    position: absolute;
+    top: 1.75rem;
+    left: 0.25rem;
+    z-index: 30;
+    min-width: 12rem;
+    padding: 0.25rem 0;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.375rem;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+.block-menu-title {
+    padding: 0.25rem 0.75rem;
+    font-size: 0.75rem;
+    color: #57534e;
+    border-bottom: 1px solid #e7e5e4;
+    margin-bottom: 0.25rem;
+}
+
+.block-menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 2rem;
+    padding: 0 0.75rem;
+    text-align: left;
+    font-size: 0.875rem;
+    color: #44403c;
+}
+
+.block-menu-item:hover,
+.block-menu-item:focus {
+    background: #f5f5f4;
+}
+
+.block-menu-item:focus-visible {
+    outline: 2px solid #d97706;
+    outline-offset: -2px;
+}
+
+.block-menu-item[aria-disabled="true"] {
+    color: #78716c;
+    cursor: default;
+}
+
+.block-menu-item-danger {
+    color: #b91c1c;
+}
+
+.block-menu-separator {
+    height: 1px;
+    margin: 0.25rem 0;
+    background: #e7e5e4;
 }
 
 /* Edit mode: no ring and no header on any block. A block is active while it is
