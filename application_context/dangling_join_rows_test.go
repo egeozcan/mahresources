@@ -2,7 +2,10 @@ package application_context
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +68,27 @@ func joinRowExists(t *testing.T, ctx *MahresourcesContext, jt models.JoinTable, 
 		t.Fatalf("count %s: %v", jt.Name, err)
 	}
 	return n > 0
+}
+
+// countDanglingSweepRows runs a COUNT(*) query and fails the test if it cannot.
+func countDanglingSweepRows(t *testing.T, ctx *MahresourcesContext, sql string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	if err := ctx.db.Raw(sql, args...).Scan(&n).Error; err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// insertDanglingResourceTags links tag to n resource ids from missingJoinRefID
+// on, none of which exists.
+func insertDanglingResourceTags(t *testing.T, ctx *MahresourcesContext, tag uint, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID+i, tag).Error; err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
 }
 
 func newDanglingJoinFixture(t *testing.T, ctx *MahresourcesContext) *danglingJoinFixture {
@@ -130,6 +154,21 @@ func testDanglingJoinRowsRemovedEverywhere(t *testing.T, ctx *MahresourcesContex
 	if entries[0].Message != want {
 		t.Errorf("log message %q, want %q", entries[0].Message, want)
 	}
+	if entries[0].Action != models.LogActionSystem {
+		t.Errorf("log action %q, want %q", entries[0].Action, models.LogActionSystem)
+	}
+	var details map[string]int64
+	if err := json.Unmarshal(entries[0].Details, &details); err != nil {
+		t.Fatalf("decode log details %s: %v", entries[0].Details, err)
+	}
+	if len(details) != len(f.tables) {
+		t.Errorf("log details %v, want one count per join table", details)
+	}
+	for _, jt := range f.tables {
+		if details[jt.Name] != 2 {
+			t.Errorf("log details give %s %d, want 2", jt.Name, details[jt.Name])
+		}
+	}
 
 	// A second sweep finds nothing and logs nothing.
 	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
@@ -140,25 +179,31 @@ func testDanglingJoinRowsRemovedEverywhere(t *testing.T, ctx *MahresourcesContex
 		t.Errorf("second sweep removed %v, want nothing", removed)
 	}
 	var n int64
-	ctx.db.Model(&models.LogEntry{}).Where("entity_type = ?", "join_row").Count(&n)
+	if err := ctx.db.Model(&models.LogEntry{}).Where("entity_type = ?", "join_row").Count(&n).Error; err != nil {
+		t.Fatalf("count log entries: %v", err)
+	}
 	if n != 1 {
 		t.Errorf("an empty sweep wrote a log entry (%d entries)", n)
 	}
 }
 
 // testDanglingJoinRowsAcrossBatches: more dangling rows than one batch are all
-// removed in one call.
+// removed in one call, a batch of at most danglingJoinRowBatch rows at a time.
 func testDanglingJoinRowsAcrossBatches(t *testing.T, ctx *MahresourcesContext) {
 	tag := &models.Tag{Name: "join-sweep-batches"}
 	if err := ctx.db.Create(tag).Error; err != nil {
 		t.Fatalf("create tag: %v", err)
 	}
 	total := danglingJoinRowBatch*2 + 7
-	for i := 0; i < total; i++ {
-		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID+i, tag.ID).Error; err != nil {
-			t.Fatalf("insert: %v", err)
+	insertDanglingResourceTags(t, ctx, tag.ID, total)
+	batches := 0
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			batches++
 		}
 	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
 	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
 	if err != nil {
 		t.Fatalf("DeleteDanglingJoinRows: %v", err)
@@ -166,10 +211,114 @@ func testDanglingJoinRowsAcrossBatches(t *testing.T, ctx *MahresourcesContext) {
 	if got := removed["resource_tags"]; got != int64(total) {
 		t.Fatalf("removed %d, want %d", got, total)
 	}
-	var left int64
-	ctx.db.Raw("SELECT COUNT(*) FROM resource_tags").Scan(&left)
-	if left != 0 {
+	if batches != 3 {
+		t.Errorf("deleted in %d batches, want 3", batches)
+	}
+	if left := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); left != 0 {
 		t.Fatalf("%d rows left", left)
+	}
+}
+
+// testDanglingJoinRowsPastARepairedFullBatch: a full batch whose rows all stop
+// being dangling between the read and the delete removes nothing, and the
+// sweep still goes on to the rows after it.
+func testDanglingJoinRowsPastARepairedFullBatch(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-repaired"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, danglingJoinRowBatch+1)
+	hooked := false
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table != "resource_tags" || hooked {
+			return
+		}
+		hooked = true
+		// The first batch in key order: one tag, so the lowest resource ids.
+		repaired := make([]models.Resource, danglingJoinRowBatch)
+		for i := range repaired {
+			repaired[i] = models.Resource{ID: uint(missingJoinRefID + i), Name: "join-sweep-repaired"}
+		}
+		if err := ctx.db.CreateInBatches(repaired, 100).Error; err != nil {
+			t.Errorf("create the missing resources: %v", err)
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if !hooked {
+		t.Fatal("the delete was never reached")
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d, want the one row after the repaired batch", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ?", missingJoinRefID+danglingJoinRowBatch); n != 0 {
+		t.Error("the dangling row after the repaired batch survived")
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != danglingJoinRowBatch {
+		t.Errorf("%d rows left, want the %d repaired ones", n, danglingJoinRowBatch)
+	}
+}
+
+// testDanglingJoinRowSweepContinuesPastAFailingTable: a table the sweep cannot
+// read does not stop it from cleaning the tables after it, and the error names
+// that table.
+func testDanglingJoinRowSweepContinuesPastAFailingTable(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-failing-table"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	// The first join table by name; resource_tags comes after it.
+	if err := ctx.db.Exec("DROP TABLE group_related_groups").Error; err != nil {
+		t.Fatalf("drop table: %v", err)
+	}
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "group_related_groups") {
+		t.Errorf("error %v, want one naming group_related_groups", err)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d from resource_tags, want 1", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 0 {
+		t.Errorf("%d resource_tags rows left, want 0", n)
+	}
+}
+
+// testDanglingJoinRowSweepStopsOnCancel: a sweep cancelled part way stops,
+// returns what it removed so far and the cancellation, and writes no /logs
+// entry, whose insert would ignore the cancellation and could outlive shutdown.
+func testDanglingJoinRowSweepStopsOnCancel(t *testing.T, ctx *MahresourcesContext) {
+	f := newDanglingJoinFixture(t, ctx)
+	c, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			cancel()
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+
+	removed, err := ctx.DeleteDanglingJoinRows(c)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error %v, want the cancellation", err)
+	}
+	if got := removed[f.tables[0].Name]; got != 2 {
+		t.Errorf("removed %d from %s before the cancellation, want 2", got, f.tables[0].Name)
+	}
+	if got, ok := removed["resource_tags"]; ok {
+		t.Errorf("removed %d from resource_tags after the cancellation", got)
+	}
+	var n int64
+	if err := ctx.db.Model(&models.LogEntry{}).Where("entity_type = ?", "join_row").Count(&n).Error; err != nil {
+		t.Fatalf("count log entries: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("a cancelled sweep wrote %d log entries", n)
 	}
 }
 
@@ -206,9 +355,7 @@ func testDanglingJoinRowRecheckedAtDelete(t *testing.T, ctx *MahresourcesContext
 	if got := removed["resource_tags"]; got != 0 {
 		t.Fatalf("removed %d rows, want 0", got)
 	}
-	var n int64
-	ctx.db.Raw("SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", missingJoinRefID, tag.ID).Scan(&n)
-	if n != 1 {
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", missingJoinRefID, tag.ID); n != 1 {
 		t.Fatal("the delete removed a row whose resource exists by then")
 	}
 }
@@ -218,11 +365,14 @@ func waitForJoinRowCount(t *testing.T, ctx *MahresourcesContext, want int64, wha
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var n int64
-		ctx.db.Raw("SELECT COUNT(*) FROM resource_tags").Scan(&n)
-		if n == want {
+		err := ctx.db.Raw("SELECT COUNT(*) FROM resource_tags").Scan(&n).Error
+		if err == nil && n == want {
 			return
 		}
 		if time.Now().After(deadline) {
+			if err != nil {
+				t.Fatalf("%s: count resource_tags: %v", what, err)
+			}
 			t.Fatalf("%s: %d rows, want %d", what, n, want)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -268,8 +418,43 @@ func TestDanglingJoinRowsAcrossBatches(t *testing.T) {
 	testDanglingJoinRowsAcrossBatches(t, createTestContext(t))
 }
 
+func TestDanglingJoinRowsPastARepairedFullBatch(t *testing.T) {
+	testDanglingJoinRowsPastARepairedFullBatch(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowSweepContinuesPastAFailingTable(t *testing.T) {
+	testDanglingJoinRowSweepContinuesPastAFailingTable(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowSweepStopsOnCancel(t *testing.T) {
+	testDanglingJoinRowSweepStopsOnCancel(t, createTestContext(t))
+}
+
 func TestDanglingJoinRowRecheckedAtDelete(t *testing.T) {
 	testDanglingJoinRowRecheckedAtDelete(t, createTestContext(t))
+}
+
+// SQLite lets a composite primary key column hold NULL. A NULL key points at
+// no row, so the row is dangling and is removed.
+func TestDanglingJoinRowWithNullKeyRemoved(t *testing.T) {
+	ctx := createTestContext(t)
+	tag := &models.Tag{Name: "join-sweep-null"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	if err := ctx.db.Exec("INSERT INTO resource_tags (tag_id, resource_id) VALUES (?, NULL)", tag.ID).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d, want 1", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 0 {
+		t.Errorf("%d rows left, want 0", n)
+	}
 }
 
 func TestDanglingJoinRowSweepRunsPeriodically(t *testing.T) {

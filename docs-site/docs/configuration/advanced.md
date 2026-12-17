@@ -550,19 +550,27 @@ Automatically delete old log entries on startup:
 Links between resources, notes, groups and tags are stored as rows in join
 tables. On PostgreSQL those tables have no foreign keys, so when a delete
 commits at the same moment as a new link to the deleted item, the link row can
-outlive the item. It is never shown, but it takes up space. A background sweep
-deletes such rows.
+outlive the item. (On SQLite, join tables created by the app have foreign keys
+that delete the links along with the item, so there the sweep normally finds
+nothing.) Such a row is not listed among an item's links, but counts read
+straight from the join tables include it. In the
+[admin overview](../features/admin-overview.md), a link to a deleted resource
+still counts toward its tag under Top Tags, and a link to a deleted tag or group
+keeps its resource out of the Orphaned Resources "without tags" or "without
+groups" count. A background sweep deletes such rows.
 
 | Flag | Env Variable | Default | Description |
 |------|--------------|---------|-------------|
 | `-join-row-sweep-interval` | `JOIN_ROW_SWEEP_INTERVAL` | `24h` | How often the sweep runs. The first sweep runs 5 minutes after start, or after one interval if that is shorter. `0` turns the sweep off |
 
 The sweep only deletes a link whose item on one side no longer exists. It checks
-again inside each delete, works in batches of 500, and on PostgreSQL skips rows
-another transaction is working on (they are picked up by the next sweep), so it
-does not hold up normal edits. When it removes rows, it logs how many per table,
-both to the server output and to the [log viewer](../features/activity-log.md)
-as a `system` entry with entity type `join_row`.
+again inside each delete and works in batches of 500. On PostgreSQL it skips
+rows another transaction is working on, so it does not hold up normal edits; a
+skipped row is left for a later sweep. On SQLite each delete waits for the
+database's write lock like any other write. When it removes rows, it logs how
+many per table to the server log and, unless the sweep was cut short by
+shutdown, to the [log viewer](../features/activity-log.md) as a `system` entry
+with entity type `join_row`.
 
 ### Example
 

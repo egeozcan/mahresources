@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func openJoinTablesTestDB(t *testing.T) *gorm.DB {
@@ -47,11 +49,16 @@ func manyToManyTagsInSource(t *testing.T) map[string]bool {
 			if !ok || field.Tag == nil {
 				return true
 			}
-			tag := reflect.StructTag(strings.Trim(field.Tag.Value, "`")).Get("gorm")
-			for _, part := range strings.Split(tag, ";") {
-				if v, ok := strings.CutPrefix(strings.TrimSpace(part), "many2many:"); ok {
-					found[v] = true
-				}
+			// Read the tag as GORM does: decode the Go literal (raw or
+			// interpreted), then parse the gorm settings with GORM's own
+			// parser, whose keys are case-insensitive (Many2Many: counts).
+			lit, err := strconv.Unquote(field.Tag.Value)
+			if err != nil {
+				t.Fatalf("%s: decode tag %s: %v", fset.Position(field.Tag.Pos()), field.Tag.Value, err)
+			}
+			settings := schema.ParseTagSetting(reflect.StructTag(lit).Get("gorm"), ";")
+			if v := settings["MANY2MANY"]; v != "" {
+				found[v] = true
 			}
 			return true
 		})

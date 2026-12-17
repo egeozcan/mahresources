@@ -1,10 +1,13 @@
 # Dangling join row sweep
 
 Follow-up from PR #222 (#124). Link writers write join rows only, through
-`appendLinks`, and the app's migrations create no join-table foreign keys, so a
+`appendLinks`, and on Postgres the app's migrations create no join-table foreign
+keys (a SQLite join table created by GORM has `ON DELETE CASCADE` ones), so a
 delete that wins the race against a link insert can leave a join row whose
-resource, note, group or tag no longer exists. Preloads fetch far rows by id, so
-it is never shown, but it is garbage. Nothing removes it.
+resource, note, group or tag no longer exists. Preloads fetch far rows by id and
+skip it, but raw counts over the join tables include it: the admin overview's
+Top Tags counts and its Orphaned Resources "without tags" and "without groups"
+counts can be off. Nothing removes it.
 
 ## Behaviour
 
@@ -18,20 +21,27 @@ it is never shown, but it is garbage. Nothing removes it.
 - It runs 5 minutes after start (or after one interval, if that is shorter), then
   every `-join-row-sweep-interval` / `JOIN_ROW_SWEEP_INTERVAL` (default `24h`).
   `0` turns it off. Same shape as `-plugin-update-interval`.
-- Each table is swept in batches of 500:
+- Each table is walked once in its primary key's order, in batches of 500
+  (keyset: each read starts after the last pair of the one before):
   1. A plain read (no transaction, so no SQLite writer lock) picks up to 500
      rows with a missing side.
   2. One `DELETE` removes exactly those pairs, and only while a side is still
      missing: the anti-join is evaluated again inside the delete. On Postgres
      the rows are picked `FOR UPDATE SKIP LOCKED`, so the sweep never waits on
      a row lock (an unlink or a delete holding the row) and cannot deadlock
-     with one; a skipped row is left for the next sweep.
-  3. Repeat while a read returns a full batch and the delete removed something.
+     with one; a skipped row is left for a later sweep and the walk goes on
+     past it. On SQLite each delete waits, up to `busy_timeout`, for the writer
+     lock like any other write.
+  3. Repeat until a read returns less than a full batch.
+- On SQLite, rows with a NULL key column point at nothing and are deleted too.
+- A table that fails is reported in the returned error and the sweep goes on to
+  the next; only cancellation ends it early.
 - A join row whose two rows both exist is never deleted. That includes a link
   committed while the sweep runs: an uncommitted link is invisible to the read,
   and a parent that appears between the read and the delete (an id being
   reused) is seen by the delete's own check.
-- The count removed per table is logged to stdout and, when nonzero, to the
+- When rows were removed, the count per table is written to the server log
+  (`log.Printf`, stderr) and, unless the sweep was cancelled, to the
   application log (`/logs`, action `system`, entity type `join_row`).
 - Not exposed in `/admin/settings`: the comparable periodic sweeps (expired
   sessions, delete-manifest replay, plugin update checks) are boot settings, and
@@ -42,7 +52,8 @@ it is never shown, but it is garbage. Nothing removes it.
 - SQLite tests and `_Postgres` twins show: dangling rows on either side in every
   join table are removed and counted; live rows survive; more than one batch is
   removed; a parent that reappears between read and delete is spared; the
-  periodic start removes rows and `0` disables it.
+  periodic start removes rows.
+- SQLite only: `0` disables the sweep; a row with a NULL key is removed.
 - Postgres only: a sweep does not wait on a row another transaction holds, and a
   link inserted in a transaction still open while the sweep runs survives.
 - Docs: `docs/architecture/configuration.md`, docs-site configuration overview

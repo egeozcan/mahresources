@@ -22,6 +22,18 @@ func TestDanglingJoinRowRecheckedAtDelete_Postgres(t *testing.T) {
 	testDanglingJoinRowRecheckedAtDelete(t, newMassEditPGContext(t))
 }
 
+func TestDanglingJoinRowsPastARepairedFullBatch_Postgres(t *testing.T) {
+	testDanglingJoinRowsPastARepairedFullBatch(t, newMassEditPGContext(t))
+}
+
+func TestDanglingJoinRowSweepContinuesPastAFailingTable_Postgres(t *testing.T) {
+	testDanglingJoinRowSweepContinuesPastAFailingTable(t, newMassEditPGContext(t))
+}
+
+func TestDanglingJoinRowSweepStopsOnCancel_Postgres(t *testing.T) {
+	testDanglingJoinRowSweepStopsOnCancel(t, newMassEditPGContext(t))
+}
+
 func TestDanglingJoinRowSweepRunsPeriodically_Postgres(t *testing.T) {
 	testDanglingJoinRowSweepRunsPeriodically(t, newMassEditPGContext(t))
 }
@@ -72,6 +84,52 @@ func TestDanglingJoinRowSweepSkipsALockedRow_Postgres(t *testing.T) {
 	}
 }
 
+// A full batch held by another transaction does not end the sweep: it skips
+// those rows without waiting, removes the unlocked row after them, and the next
+// sweep, once the locks are gone, removes the rest.
+func TestDanglingJoinRowSweepPassesALockedFullBatch_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-locked-batch"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, danglingJoinRowBatch+1)
+
+	holder := ctx.db.Begin()
+	if holder.Error != nil {
+		t.Fatalf("begin: %v", holder.Error)
+	}
+	t.Cleanup(func() { holder.Rollback() })
+	// The first batch in key order: one tag, so the lowest resource ids.
+	var held []int64
+	if err := holder.Raw("SELECT resource_id FROM resource_tags WHERE resource_id < ? FOR UPDATE", missingJoinRefID+danglingJoinRowBatch).Scan(&held).Error; err != nil {
+		t.Fatalf("lock the rows: %v", err)
+	}
+	if len(held) != danglingJoinRowBatch {
+		t.Fatalf("locked %d rows, want %d", len(held), danglingJoinRowBatch)
+	}
+
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	removed, err := ctx.DeleteDanglingJoinRows(c)
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows waited on the held rows: %v (after %v)", err, time.Since(start))
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Fatalf("removed %d, want only the unlocked row", got)
+	}
+
+	holder.Rollback()
+	removed, err = ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != danglingJoinRowBatch {
+		t.Fatalf("the next sweep removed %d, want the %d rows skipped before", got, danglingJoinRowBatch)
+	}
+}
+
 // A link written in a transaction that is still open while the sweep runs,
 // together with the row it points at, survives: the sweep sees neither, and
 // once both commit the row is a live link.
@@ -105,9 +163,7 @@ func TestDanglingJoinRowSweepKeepsALinkInsertedConcurrently_Postgres(t *testing.
 	if _, err := ctx.DeleteDanglingJoinRows(context.Background()); err != nil {
 		t.Fatalf("second DeleteDanglingJoinRows: %v", err)
 	}
-	var n int64
-	ctx.db.Raw("SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID).Scan(&n)
-	if n != 1 {
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID); n != 1 {
 		t.Fatal("the sweep deleted a link whose resource and tag both exist")
 	}
 }

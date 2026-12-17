@@ -32,9 +32,10 @@ var joinTableRoots = []any{&Resource{}, &Note{}, &Group{}, &Tag{}}
 
 // ManyToManyJoinTables returns every many2many join table of the models,
 // sorted by name, read from their GORM schemas rather than listed by hand.
-// The migrations create no foreign keys on these tables (see #124 in PR #222),
-// so a row can outlive the row on either side; DeleteDanglingJoinRows uses
-// this list to find them.
+// On Postgres the migrations create no foreign keys on these tables (see #124
+// in PR #222), so a row can outlive the row on either side; a SQLite join table
+// created by GORM has ON DELETE CASCADE foreign keys. DeleteDanglingJoinRows
+// uses this list to find such rows.
 func ManyToManyJoinTables(db *gorm.DB) ([]JoinTable, error) {
 	found := map[string]JoinTable{}
 	seen := map[string]bool{}
