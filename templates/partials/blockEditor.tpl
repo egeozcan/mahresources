@@ -14,8 +14,8 @@
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
             <span>Editing</span>
         </div>
-        {# The one-line hint, from md up, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint). The full list is under Shortcuts. #}
-        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 truncate text-xs text-stone-600 font-sans" data-testid="note-bar-hint" x-text="barHintText"></p>
+        {# The one-line hint, from md up and not on a touch screen, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint; its widget lead only from 2xl, where the bar has room for it). Under the end button the touch wording shows wherever this does not, so the hint is never on screen twice. The full list is under Shortcuts. #}
+        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 truncate text-xs text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
         {# The block toolbar docks here while its block's top edge is scrolled under this bar (blockEditor.js, "The block toolbar"). #}
         <div class="note-bar-toolbar" data-note-bar-toolbar x-show="editMode && toolbarDocked" x-cloak>
             <template x-if="editMode && toolbarDocked && toolbarBlockId() !== null">
@@ -182,15 +182,6 @@
                             <circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>
                         </svg>
                     </button>
-                    {# The active heading's level, on the block: a pointer shortcut (tabindex -1) that opens the menu at its Heading level items. #}
-                    <button type="button"
-                            x-show="editMode && block.type === 'heading' && isBlockActive(block)" x-cloak
-                            tabindex="-1"
-                            class="block-level-chip focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
-                            data-block-level-chip
-                            :aria-label="'Change heading level, currently H' + headingLevelOf(block)"
-                            @click="openBlockMenu(block.id, 'level', $el)"
-                            x-text="'H' + headingLevelOf(block)"></button>
                     {# The popup: a header naming the block, then the menu, whose only children are menu items. #}
                     <div class="block-menu-popup font-sans"
                          x-show="editMode && popupBlockId !== null && String(popupBlockId) === String(block.id)" x-cloak
@@ -261,6 +252,15 @@
                         </div>
                     </div>
                 </div>
+                {# The active heading's level, in the right margin beside the block (the 32px of sheet padding from sm up): a pointer shortcut (tabindex -1) that opens the menu at its Heading level items. It is in the menu's scope so a click on it does not close the menu it just opened. Not drawn below sm. #}
+                <button type="button"
+                        x-show="editMode && block.type === 'heading' && isBlockActive(block)" x-cloak
+                        tabindex="-1"
+                        class="block-level-chip focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                        data-block-level-chip data-block-menu-scope
+                        :aria-label="'Change heading level, currently H' + headingLevelOf(block)"
+                        @click="openBlockMenu(block.id, 'level', $el)"
+                        x-text="'H' + headingLevelOf(block)"></button>
 
                 {# The inserter for the gap above this block (above the first block: the start of the note). An always-present hit strip filling the gap, with no role and nothing focusable: a click anywhere on it opens the picker, and mousedown is prevented so focus stays where it was. At rest it draws nothing but the gutter plus mark beside the active block; under the pointer (or, on touch, in the two gaps next to the active block) it shows a hairline and the pill. The pill is a pointer shortcut (tabindex -1, display: none until shown), so no invisible control is ever focusable; the keyboard routes are Mod+Enter and the handle menu. public/index.css, .block-gap. #}
                 <template x-if="editMode">
@@ -1355,12 +1355,9 @@
             >
                 + Add Block
             </button>
+            {# The hint under the button, worded for touch: shown where the bar's hint is not (below md, and on a touch screen; public/index.css, .note-end-hint). #}
+            <p class="note-end-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-end-hint" x-text="touchHintText"></p>
             {# On a touch screen, or with forced colors on, nothing is hovered to reveal a block's handle: say how to get them all (shown by index.css only there). #}
-            {# The same hint under the button: below md it is worded for touch. #}
-            <p class="text-xs text-stone-600 font-sans mt-2" data-testid="note-end-hint">
-                <span class="hidden md:inline" x-text="barHintText"></span>
-                <span class="md:hidden" x-text="touchHintText"></span>
-            </p>
             <p class="note-handles-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-handles-hint">
                 Tap a block to edit it. To see every block's handle, turn on Always show block handles<span class="sm:hidden"> (under More)</span>.
             </p>

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { BLOCK_SHORTCUTS, barHint, touchHint, headingHint, todoHint, platformMod } from './blockShortcuts.js';
+import { BLOCK_SHORTCUTS, barHint, barHintLead, touchHint, headingHint, todoHint, platformMod } from './blockShortcuts.js';
 
 // The Shortcuts list and the menu's aria-keyshortcuts values are Pongo2 markup, so
 // the data module and the template are compared as text.
@@ -36,8 +36,9 @@ describe('BLOCK_SHORTCUTS against aria-keyshortcuts', () => {
 
 describe('the one-line hints', () => {
   test('the bar hint names the platform key and says what Enter does', () => {
-    expect(barHint('\u2318')).toBe('Click a table or other widget to edit it \u00b7 Hover between blocks to insert \u00b7 \u2318 Enter adds a block below');
-    expect(barHint('Ctrl')).toContain('Ctrl Enter adds a block below');
+    expect(barHint('\u2318')).toBe('Hover between blocks to insert \u00b7 \u2318 Enter adds a block');
+    expect(barHint('Ctrl')).toContain('Ctrl Enter adds a block');
+    expect(barHintLead()).toMatch(/^Click a table or other widget to edit it/);
     expect(touchHint()).not.toMatch(/hover|Enter/i);
   });
 
@@ -51,6 +52,6 @@ describe('the one-line hints', () => {
   test('the field hints say what Enter and the insert chord do, and carry no em dash', () => {
     expect(headingHint('Control')).toMatch(/^Enter adds a text block below\..*Control Enter.*Alt\+Up or Alt\+Down moves the block\.$/);
     expect(todoHint('Command')).toMatch(/^Enter adds an item.*Backspace.*Command Enter.*Alt\+Up or Alt\+Down moves the block\.$/);
-    for (const text of [barHint('Ctrl'), touchHint(), headingHint('Control'), todoHint('Control')]) expect(text).not.toContain('\u2014');
+    for (const text of [barHint('Ctrl'), barHintLead(), touchHint(), headingHint('Control'), todoHint('Control')]) expect(text).not.toContain('\u2014');
   });
 });

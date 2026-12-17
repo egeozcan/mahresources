@@ -14,7 +14,7 @@ const LIVE = '.block-editor > [aria-live="polite"].sr-only';
 const card = (page: Page, n: number) => page.locator('.block-card').nth(n - 1);
 const handle = (page: Page, n: number) => card(page, n).locator('[data-block-control="menu"]');
 const menu = (page: Page, n: number) => card(page, n).getByRole('menu');
-const item = (page: Page, n: number, name: string) => menu(page, n).getByRole('menuitem', { name });
+const item = (page: Page, n: number, name: string | RegExp) => menu(page, n).getByRole('menuitem', { name });
 
 async function enterEdit(page: Page) {
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
@@ -430,4 +430,79 @@ test.describe('Block handle on a touch screen (milestone 1b)', () => {
       await apiClient.deleteNote(note.ID);
     }
   });
+});
+
+test.describe('Gutter stack: handle, status area and level chip (milestone 1b)', () => {
+  type Box = { x: number; y: number; w: number; h: number };
+  const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  for (const width of [390, 1280]) {
+    test(`with Always show block handles on, a one-line h6, a one-line to-do and a divider keep the gutter's boxes apart and inside their card at ${width}px`, async ({ page, apiClient }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const note = await apiClient.createNote({ name: `Gutter stack ${width} ${Date.now()}` });
+      // The setting is stored per account, so set it from where it is now.
+      const setHandles = async (on: boolean) => {
+        const wide = width >= 640;
+        if (!wide) await page.getByRole('button', { name: 'More' }).click();
+        const toggle = wide ? page.getByTestId('note-handles-toggle') : page.getByRole('menuitemcheckbox', { name: 'Always show block handles' });
+        const state = await toggle.getAttribute(wide ? 'aria-pressed' : 'aria-checked');
+        if ((state === 'true') !== on) await toggle.click();
+        if (!wide) await page.keyboard.press('Escape');
+      };
+      try {
+        // Each short block is followed by a block of another kind, so a chip that reaches past its card meets the next handle.
+        await apiClient.createBlock(note.ID, 'heading', 'a', { text: 'Six', level: 6 });
+        await apiClient.createBlock(note.ID, 'todos', 'b', { items: [{ id: 'x1', label: 'One' }] });
+        await apiClient.createBlock(note.ID, 'divider', 'c', {});
+        await apiClient.createBlock(note.ID, 'heading', 'd', { text: 'Six again', level: 6 });
+        await apiClient.createBlock(note.ID, 'text', 'e', { text: 'Closing line.' });
+        await page.goto(`/note?id=${note.ID}`);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await enterEdit(page);
+        await setHandles(true);
+        await expect(page.locator('.block-editor')).toHaveClass(/show-handles/);
+
+        const boxesOf = async (n: number) => card(page, n).evaluate((el) => {
+          const rect = (e: Element | null) => {
+            if (!e) return null;
+            const r = e.getBoundingClientRect();
+            if (!(r.width > 1 && r.height > 1) || getComputedStyle(e).display === 'none') return null;
+            return { x: r.left, y: r.top, w: r.width, h: r.height };
+          };
+          return {
+            card: rect(el),
+            handle: rect(el.querySelector('[data-block-control="menu"]')),
+            chip: rect(el.querySelector('[data-block-level-chip]')),
+            status: rect(el.querySelector('[data-block-status]')),
+          };
+        });
+
+        for (const n of [1, 2, 3, 4]) {
+          // Work on the block, so a heading shows its chip.
+          if (n === 1 || n === 4) await card(page, n).locator('textarea[data-block-input]').focus();
+          else await handle(page, n).focus();
+          await expect(card(page, n)).toHaveClass(/is-active/);
+          if ((n === 1 || n === 4) && width >= 640) await expect(card(page, n).locator('[data-block-level-chip]')).toBeVisible();
+          const mine = await boxesOf(n);
+          const next = await boxesOf(n + 1);
+          expect(mine.card, `card ${n}`).not.toBeNull();
+          expect(mine.handle, `handle ${n}`).not.toBeNull();
+          const parts = (['handle', 'status', 'chip'] as const).filter((k) => mine[k]).map((k) => [k, mine[k]!] as const);
+          for (const [k, box] of parts) {
+            expect(box.y, `${k} of block ${n} starts inside its card`).toBeGreaterThanOrEqual(mine.card!.y - 0.5);
+            expect(box.y + box.h, `${k} of block ${n} ends inside its card`).toBeLessThanOrEqual(mine.card!.y + mine.card!.h + 0.5);
+            // Nor does it reach the next block's handle.
+            if (next.handle) expect(overlaps(box, next.handle), `${k} of block ${n} overlaps block ${n + 1}'s handle`).toBe(false);
+          }
+          for (let i = 0; i < parts.length; i++) {
+            for (let j = i + 1; j < parts.length; j++) expect(overlaps(parts[i][1], parts[j][1]), `${parts[i][0]} and ${parts[j][0]} of block ${n} overlap`).toBe(false);
+          }
+          if ((n === 1 || n === 4) && width >= 640) expect(mine.chip, `chip of heading ${n}`).not.toBeNull();
+        }
+      } finally {
+        await setHandles(false).catch(() => undefined);
+        await apiClient.deleteNote(note.ID);
+      }
+    });
+  }
 });

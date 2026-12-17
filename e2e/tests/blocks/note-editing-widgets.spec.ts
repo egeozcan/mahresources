@@ -250,7 +250,7 @@ test.describe('Widget blocks show their view until worked on (milestone 1c)', ()
     test('has no toolbar on entry, a toolbar on activation, and Done still flushes its edit', async ({ page, apiClient }) => {
       const id = await open(page, apiClient);
       const blocks = await apiClient.getBlocks(id);
-      const sheetId = blocks.find((b: any) => b.type === 'spreadsheet').id;
+      const sheetId = blocks.find((b: any) => b.type === 'spreadsheet')!.id;
       await enterEdit(page);
       const sheet = byType(page, 'spreadsheet');
       await expect(page.locator('[data-spreadsheet-host] y11n-toolbar')).toHaveCount(0);
@@ -335,7 +335,7 @@ test.describe('Widget blocks show their view until worked on (milestone 1c)', ()
       await expect(field).toHaveValue('Typed label');
       await expect(card.locator('[data-testid="counter-edit"]')).toBeVisible();
       const blocks = await apiClient.getBlocks(id);
-      expect(blocks.find((b: any) => b.type.startsWith('plugin:')).content.label).toBe('Typed label');
+      expect(blocks.find((b: any) => b.type.startsWith('plugin:'))!.content.label).toBe('Typed label');
       void blockCard;
     });
   });

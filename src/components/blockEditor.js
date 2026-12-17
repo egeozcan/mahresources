@@ -2,7 +2,7 @@
 import { stripTemplateComments } from './templateCommentRanges.js';
 import * as userSettings from '../userSettings.js';
 import { supportsFieldSizing, fitField, caretOnEdgeLine, enterField, isComposing } from './blockFields.js';
-import { platformMod, platformModName, barHint, touchHint, headingHint, todoHint } from './blockShortcuts.js';
+import { platformMod, platformModName, barHint, barHintLead, touchHint, headingHint, todoHint } from './blockShortcuts.js';
 import { pickerItems, buildPickerGroups, flattenPickerGroups, pickerStatusText } from './blocks/blockPicker.js';
 const MIN_CHAR = 'a'.charCodeAt(0); // 97
 const MAX_CHAR = 'z'.charCodeAt(0); // 122
@@ -118,6 +118,7 @@ export function blockEditor(noteId, initialBlocks = []) {
     pickerOpenerKey: '',
     pickerBlockId: null,
     loading: false,
+    _blocksLoadedOnce: false,
     error: null,
     _pendingUpdates: {}, // Track pending updates for optimistic UI
     _prevContent: {}, // Snapshot of pre-edit content per block for rollback on save failure
@@ -718,6 +719,10 @@ export function blockEditor(noteId, initialBlocks = []) {
       return barHint(this.pickerPlatformMod);
     },
 
+    get barHintLeadText() {
+      return barHintLead();
+    },
+
     get touchHintText() {
       return touchHint();
     },
@@ -1178,7 +1183,10 @@ export function blockEditor(noteId, initialBlocks = []) {
       const generation = ++this._listGeneration;
       const epoch = this._structuralEpoch;
       const revisionsAtStart = { ...this._revisions };
-      this.loading = true;
+      // Only the first load swaps the sheet for the spinner. A reload after a
+      // move, insert or delete keeps the cards on screen: hiding the sheet
+      // there drops scroll position and focus, and flashes the whole note.
+      if (!this._blocksLoadedOnce) this.loading = true;
       this.error = null;
       try {
         const res = await fetch(`/v1/note/blocks?noteId=${this.noteId}`);
@@ -1202,7 +1210,10 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.error = err.message;
         console.error('Error loading blocks:', err);
       } finally {
-        if (generation === this._listGeneration) this.loading = false;
+        if (generation === this._listGeneration) {
+          this.loading = false;
+          this._blocksLoadedOnce = true;
+        }
       }
     },
 
@@ -1499,7 +1510,7 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Editors are created for the text blocks within 1000px of the viewport; the
     // rest wait for an IntersectionObserver to see them approach, or for something
-    // to act on them (ensureMounted).
+    // to act on them (engageText).
     _wantNearbyText() {
       const height = window.innerHeight;
       for (const [key, el] of textRenderings) {
@@ -1735,11 +1746,6 @@ export function blockEditor(noteId, initialBlocks = []) {
         source.setSelectionRange(0, 0);
       }
       return null;
-    },
-
-    // The plan's name for it: every action that targets a text block mounts it first.
-    ensureMounted(blockId) {
-      return this.engageText(blockId);
     },
 
     // Focus a text block's editor with the caret at its start (`down`: arriving from
@@ -2649,7 +2655,7 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Focus lands in the new block's first editable field: a text block's editor (mounted
     // first), a heading's or to-do's field, and for every other type the block's handle
-    // (a widget is already active). The list hides itself while it reloads, so this waits
+    // (a widget is already active). The new card mounts after the reload, so this waits
     // for the field to be on screen.
     async _focusNewBlock(id, type) {
       for (let tries = 0; tries < 60; tries++) {

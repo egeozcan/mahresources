@@ -30,12 +30,17 @@ export function platformModName(platform) {
   return /Mac|iPhone|iPad/.test(platform || '') ? 'Command' : 'Control';
 }
 
-/** The sticky bar's one-line hint, shown from md up. */
+/** The sticky bar's one-line hint, shown from md up. Short enough to fit a 1280px bar beside the Shortcuts and Done buttons. */
 export function barHint(mod) {
-  return `Click a table or other widget to edit it \u00b7 Hover between blocks to insert \u00b7 ${mod} Enter adds a block below`;
+  return `Hover between blocks to insert \u00b7 ${mod} Enter adds a block`;
 }
 
-/** The same hint worded for a touch screen, where nothing hovers and there is no chord. */
+/** What precedes the bar hint where the bar has room (2xl and up). */
+export function barHintLead() {
+  return 'Click a table or other widget to edit it \u00b7 ';
+}
+
+/** The hint worded for a touch screen, where nothing hovers and there is no chord: shown under the end button wherever the bar hint is not (below md, and on touch). */
 export function touchHint() {
   return 'Tap a table or other widget to edit it \u00b7 Tap Add Block to insert';
 }

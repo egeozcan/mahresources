@@ -246,9 +246,46 @@ test.describe('Compact text-block editor (milestone 2b)', () => {
     const grown = (await measure(page)).heights[1] - before.heights[1];
     console.log('GATE L activated', JSON.stringify({ grown, lineDelta: y - spot.y }));
     expect(grown).toBeGreaterThan(0);
-    // The prototype measured +56px at this width; the real component wraps the long URLs onto one more line (recorded in the gate file). Pinned at the measured value plus 2px.
+    // The prototype measured +56px at this width, in a fallback font; the app's IBM Plex Sans wraps the source's long URLs onto one more line (the gate file has the evidence). Pinned at the measured value plus 2px.
     expect(grown).toBeLessThanOrEqual(84 + 2);
     expect(Math.abs(y - spot.y)).toBeLessThanOrEqual(2);
+  });
+
+  // Fixture F is held at a 500px viewport (a 418px text column) and swapped in at 600px (518px).
+  test('a held block that fits once the card widens is swapped in, with no activation', async ({ page, apiClient }) => {
+    const noteId = await noteWith(apiClient, [FIXTURES.F]);
+    await page.setViewportSize({ width: 500, height: 800 });
+    await page.goto(`/note?id=${noteId}`);
+    await fontsReady(page);
+    await enterEdit(page);
+    const stage = () => card(page, 2).locator('.block-text').getAttribute('data-text-stage');
+    await expect.poll(stage).toBe('held');
+    await page.waitForTimeout(300);
+    expect(await stage()).toBe('held');
+    await page.setViewportSize({ width: 600, height: 800 });
+    await expect.poll(stage).toBe('editor');
+    await expect(editorOf(page, 2)).toBeVisible();
+    await expect(card(page, 2).locator('.block-text-editor.is-parked')).toHaveCount(0);
+  });
+
+  test('narrowing the window so the block would not fit leaves an active editor as an editor', async ({ page, apiClient }) => {
+    const noteId = await noteWith(apiClient, [FIXTURES.F]);
+    await page.setViewportSize({ width: 600, height: 800 });
+    await page.goto(`/note?id=${noteId}`);
+    await fontsReady(page);
+    await enterEdit(page);
+    const stage = () => card(page, 2).locator('.block-text').getAttribute('data-text-stage');
+    await expect.poll(stage).toBe('editor');
+    await editorOf(page, 2).click();
+    await expect(editorOf(page, 2)).toBeFocused();
+    await page.keyboard.type('kept ');
+    await page.setViewportSize({ width: 500, height: 800 });
+    // The same width held this block when it was entered cold: a block being edited is not swapped back.
+    await page.waitForTimeout(500);
+    expect(await stage()).toBe('editor');
+    await expect(editorOf(page, 2)).toBeFocused();
+    await expect(editorOf(page, 2)).toContainText('kept');
+    await expect(card(page, 2).locator('[data-text-block-rendered]')).toBeHidden();
   });
 
   test('while the editor chunk is held the rendering stays, aria-busy; a click swaps in the plain textarea and nothing typed is lost', async ({ page, apiClient }) => {

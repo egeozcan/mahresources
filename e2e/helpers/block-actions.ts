@@ -41,9 +41,14 @@ export async function blockAction(page: Page, block: BlockRef, action: BlockActi
   const item = menu.locator(`[role="menuitem"][data-block-control="${action}"]`);
   await item.click();
   if (action === 'move-up' || action === 'move-down') {
+    // The click focuses the item at once, and the reload that follows moves the card's
+    // node, which blurs the item until focus is restored a moment later. An Escape that
+    // lands in that gap goes to the body, so press it until the menu closes.
     await expect(item).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeHidden();
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
   }
 }
 

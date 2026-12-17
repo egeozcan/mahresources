@@ -7363,6 +7363,8 @@ progress.export-progress-bar::-moz-progress-bar {
     display: flow-root;
     margin-left: -2rem;
     padding-left: 2rem;
+    /* A one-line h6 or divider is shorter than the 24px handle. */
+    min-height: 1.5rem;
 }
 
 /* Every gap is 1.5rem; the gap before a heading (not the first block) is
@@ -7582,16 +7584,16 @@ progress.export-progress-bar::-moz-progress-bar {
     }
 }
 
-/* The active heading's level, under its handle in the gutter: a 24px pointer
-   shortcut that opens the block's menu at its level items. Below sm the gutter
-   is too narrow for the stack beside the shortest headings, and the level is
-   still in the toolbar's radiogroup, so the chip is not drawn there. */
+/* The active heading's level, in the right margin beside the block (the sheet's
+   32px of right padding from sm up): a 24px pointer shortcut that opens the
+   block's menu at its level items. It is not under the handle because a one-line
+   h6 is no taller than the handle. Below sm the margin is 16px, too narrow for
+   it, and the level is still in the toolbar's radiogroup, so the chip is not
+   drawn there. */
 .block-level-chip {
     position: absolute;
-    /* Above the next block's gap strip, which reaches up over the end of a short heading. */
-    z-index: 2;
-    top: 1.75rem;
-    left: 0.25rem;
+    top: 0;
+    right: -1.75rem;
     display: none;
     width: 1.5rem;
     height: 1.5rem;
@@ -7783,6 +7785,29 @@ progress.export-progress-bar::-moz-progress-bar {
 /* Nothing is hovered on a touch screen, and forced colors users may not have a
    pointer either: say how to see every handle. Everywhere else the line is
    absent, because hover and focus already show the active block's controls. */
+/* The bar's hint words hovering, so a touch screen does not show it, and the line
+   under the end button, worded for touch, shows wherever the bar's hint is not:
+   below md, and on touch. The two are never on screen together. */
+.note-end-hint {
+    display: block;
+}
+
+@media (min-width: 768px) {
+    .note-end-hint {
+        display: none;
+    }
+}
+
+@media (hover: none) {
+    .note-bar-hint {
+        display: none;
+    }
+
+    .note-end-hint {
+        display: block;
+    }
+}
+
 .note-handles-hint {
     display: none;
 }

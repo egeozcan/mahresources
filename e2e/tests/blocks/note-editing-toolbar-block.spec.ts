@@ -283,7 +283,7 @@ test.describe('The block toolbar (milestone 2c)', () => {
     await expect(group.getByRole('radio', { name: /^H4/ })).toHaveAttribute('aria-checked', 'true');
     await expect(card(page, 1).getByRole('heading', { level: 4, name: 'Section' })).toHaveCount(1);
     await expect(headingField(page, 1)).toHaveAttribute('aria-label', 'Heading, level 4');
-    await expect.poll(async () => (await apiClient.getBlocks(noteId)).find((b: any) => b.type === 'heading').content.level).toBe(4);
+    await expect.poll(async () => (await apiClient.getBlocks(noteId)).find((b: any) => b.type === 'heading')!.content.level).toBe(4);
     expect(puts.length).toBeLessThanOrEqual(2);
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
@@ -297,7 +297,7 @@ test.describe('The block toolbar (milestone 2c)', () => {
     await group.getByRole('radio', { name: /^H1/ }).click();
     await expect(card(page, 1).getByRole('heading', { level: 1, name: 'Section' })).toHaveCount(1);
     await expect(headingField(page, 1)).toBeFocused();
-    await expect.poll(async () => (await apiClient.getBlocks(noteId)).find((b: any) => b.type === 'heading').content.level).toBe(1);
+    await expect.poll(async () => (await apiClient.getBlocks(noteId)).find((b: any) => b.type === 'heading')!.content.level).toBe(1);
   });
 
   test('the level chip opens the block menu at the level items', async ({ page, apiClient }) => {
@@ -312,7 +312,8 @@ test.describe('The block toolbar (milestone 2c)', () => {
     expect(box.width).toBeGreaterThanOrEqual(23.5);
     expect(box.height).toBeGreaterThanOrEqual(23.5);
     const hb = (await handle(page, 1).boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
+    // In the right margin, level with the handle's row: it never sits on the handle.
+    expect(box.x).toBeGreaterThanOrEqual(hb.x + hb.width);
     await chip.click();
     const menu = card(page, 1).getByRole('menu');
     await expect(menu).toBeVisible();

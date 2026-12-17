@@ -7,7 +7,7 @@
  * press); pointer moves are not counted, the same convention as the baseline in
  * docs/plans/2026-12-17-note-editing-ux-gate.md.
  */
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
 import { expectComponentNoViolations } from '../../helpers/accessibility/axe-helper';
 

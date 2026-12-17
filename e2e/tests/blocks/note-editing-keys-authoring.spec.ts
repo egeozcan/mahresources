@@ -11,7 +11,6 @@ import { editBlock } from '../../helpers/block-actions';
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 const card = (page: Page, n: number) => page.locator('.block-card').nth(n - 1);
-const handle = (page: Page, n: number) => card(page, n).locator('[data-block-control="menu"]');
 const fields = (page: Page, n: number) => card(page, n).locator('textarea[data-block-input]');
 const picker = (page: Page) => page.getByRole('dialog', { name: 'Insert block' });
 const search = (page: Page) => picker(page).getByRole('combobox');
@@ -505,9 +504,12 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await enterEdit(page);
     const mod = process.platform === 'darwin' ? '\u2318' : 'Ctrl';
     const hint = page.getByTestId('note-bar-hint');
+    const endHint = page.getByTestId('note-end-hint');
     await expect(hint).toBeVisible();
-    await expect(hint).toHaveText(`Click a table or other widget to edit it \u00b7 Hover between blocks to insert \u00b7 ${mod} Enter adds a block below`);
-    await expect(page.getByTestId('note-end-hint')).toContainText('adds a block below');
+    // At 1280px the bar's hint fits whole (nothing truncated) and the end button repeats nothing.
+    await expect(hint).toHaveText(`Hover between blocks to insert \u00b7 ${mod} Enter adds a block`, { useInnerText: true });
+    expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(endHint).toBeHidden();
     // It is on screen wherever the user is: the bar is sticky.
     await page.evaluate(() => window.scrollBy(0, 400));
     await expect(hint).toBeVisible();
@@ -518,12 +520,34 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await expect(list).toContainText('in an empty text block opens the picker');
     await expect(list).toContainText('in a heading adds a text block below');
 
-    // Below md the bar has no hint, and the end button's line is worded for touch.
+    // Where there is room for it, the hint leads with how to edit a widget, and still fits.
+    await page.setViewportSize({ width: 1536, height: 800 });
+    await expect(hint).toHaveText(`Click a table or other widget to edit it \u00b7 Hover between blocks to insert \u00b7 ${mod} Enter adds a block`, { useInnerText: true });
+    expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(endHint).toBeHidden();
+
+    // Below md the bar has no hint, and the end button's line, worded for touch, replaces it.
     await page.setViewportSize({ width: 600, height: 800 });
     await expect(hint).toBeHidden();
-    const endHint = page.getByTestId('note-end-hint').locator('span');
-    await expect(endHint.first()).toBeHidden();
-    await expect(endHint.nth(1)).toBeVisible();
-    await expect(endHint.nth(1)).toHaveText('Tap a table or other widget to edit it \u00b7 Tap Add Block to insert');
+    await expect(endHint).toBeVisible();
+    await expect(endHint).toHaveText('Tap a table or other widget to edit it \u00b7 Tap Add Block to insert');
+  });
+});
+
+test.describe('The one-line hint on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1024, height: 768 } });
+
+  test('a wide touch screen shows the touch wording under the end button and no hover wording in the bar', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: `Hint touch ${Date.now()}` });
+    try {
+      await apiClient.createBlock(note.ID, 'text', 'a', { text: 'Alpha' });
+      await page.goto(`/note?id=${note.ID}`);
+      await page.getByRole('button', { name: 'Edit Blocks' }).tap();
+      await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+      await expect(page.getByTestId('note-bar-hint')).toBeHidden();
+      await expect(page.getByTestId('note-end-hint')).toHaveText('Tap a table or other widget to edit it \u00b7 Tap Add Block to insert');
+    } finally {
+      await apiClient.deleteNote(note.ID);
+    }
   });
 });

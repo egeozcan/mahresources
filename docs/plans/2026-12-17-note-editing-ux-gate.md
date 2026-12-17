@@ -49,12 +49,16 @@ clicked line:
 | L, click in the second paragraph | 84 | prototype +56 at 758px | 0 |
 
 **Deviation, Fixture L.** The prototype measured +56px at 758px; the real component grows by 84px,
-one more wrapped line (28px) in the first paragraph, which carries three long link URLs. The
-fixture is held on entry, so the entry ceiling (4px) is unaffected, and the activation test pins the
-measured value plus 2px (86) instead of 56 plus 2. The cause was not found; nothing in the compact
-metrics differs from the prototype's for plain paragraphs (B, D, F all 0px), so it is specific to
-long unbreakable URLs in the marks' highlight style. Recorded here for the PR rather than tuned
-away, since concealment (which would remove the URLs from the source view) is a listed follow-up.
+one more wrapped line (28px) in the first paragraph, which carries three long link URLs. Both numbers
+are at the same width (the text column is 758px at a 1280px viewport). The cause is the font, not the
+editor: the first paragraph's source wrapped in a plain `white-space: pre-wrap` div, 758px wide, outside
+CodeMirror, is 5 lines (140px) in IBM Plex Sans, the app's font, and 4 lines (112px) in Arial, Helvetica
+or Times New Roman. The prototype page loaded none of the app's styles or fonts, so its source wrapped
+in a narrower fallback face (its rendered height, 132px, is the same either way because the rendering
+shows only the link text). The real editor therefore matches the real source text exactly. The fixture
+is held on entry, so the entry ceiling (4px) is unaffected, and the activation test pins the measured
+value plus 2px (86) instead of 56 plus 2. Concealment (which would remove the URLs from the source view)
+is a listed follow-up.
 
 ## Other engines (Firefox 1497+, WebKit)
 
