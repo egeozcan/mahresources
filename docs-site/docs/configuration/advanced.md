@@ -566,7 +566,9 @@ groups" count. A background sweep deletes such rows.
 The sweep only deletes a link whose item on one side no longer exists. It checks
 again inside each delete and works in batches of 500. It goes through each link
 table up to the last row the table held when the sweep reached it. On SQLite,
-rows written after that are left for the next sweep. On PostgreSQL the rows are
+rows with a higher rowid than that last row are left for the next sweep; a row
+that reuses the rowid of a deleted row may be examined in the same sweep, and is
+removed only if it is dangling too. On PostgreSQL the rows are
 ordered by their pair of ids, so a row written during the sweep that sorts after
 that last row is left for the next sweep, but one that sorts before it (a new
 link to a lower-numbered tag, say) may be removed in the same sweep. Dangling

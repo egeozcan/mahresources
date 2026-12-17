@@ -48,6 +48,10 @@ func TestOwnerIDAboveMaxInt64IsAMissingOwner_Postgres(t *testing.T) {
 	runOwnerIDAboveMaxInt64IsAMissingOwner(t, newOwnerLockPGContext)
 }
 
+func TestUnreadableSubtreeUnderTheLockIsScopeUnavailable_Postgres(t *testing.T) {
+	runUnreadableSubtreeUnderTheLockIsScopeUnavailable(t, newOwnerLockPGContext)
+}
+
 // waitForTreeLockWaiterOr returns once some backend waits for the tree lock.
 // It fails the test if the write under test finishes first: then the write
 // did not queue behind the group change in flight.
@@ -238,6 +242,11 @@ func TestNoteAndResourceEditsDoNotQueueBehindTheTreeLock_Postgres(t *testing.T) 
 		}
 		wantOwner(t, cl.name, cl.owner(f, t), f.a.ID)
 	}
+	// A scoped clear of a visible resource is refused (403) before the lock,
+	// and a hidden or missing one answers not found alike, also without waiting.
+	checkScopedOwnerClearAnswers(t, f, func(name string, clear func() error) error {
+		return finishWithin(t, "scoped: "+name, 5*time.Second, clear)
+	})
 
 	// A mass edit that explicitly sets the owner its targets already have is
 	// an owner change too, unlike a single save that keeps it: it waits and is

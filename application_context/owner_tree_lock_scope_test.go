@@ -225,7 +225,13 @@ func TestStaleScopeCannotPlaceContentInARevokedGroup(t *testing.T) {
 // resource it can see. One outside its subtree answers exactly as one that
 // does not exist does, or the refusal tells it which ids exist elsewhere.
 func runScopedOwnerClearDoesNotRevealHiddenResources(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
-	f := newOwnerLockFixture(t, newCtx(t))
+	checkScopedOwnerClearAnswers(t, newOwnerLockFixture(t, newCtx(t)), func(_ string, clear func() error) error { return clear() })
+}
+
+// checkScopedOwnerClearAnswers asserts those answers, each clear run through
+// run (named for a failure message), and that no owner changed.
+func checkScopedOwnerClearAnswers(t *testing.T, f *ownerLockFixture, run func(name string, clear func() error) error) {
+	t.Helper()
 	outID := f.out.ID
 	hidden := &models.Resource{Name: "hidden resource", OwnerId: &outID, ResourceCategoryId: 1}
 	if err := f.ctx.db.Create(hidden).Error; err != nil {
@@ -236,16 +242,19 @@ func runScopedOwnerClearDoesNotRevealHiddenResources(t *testing.T, newCtx func(t
 		t.Fatalf("read max resource id: %v", err)
 	}
 	scoped := f.ctx.WithPrincipal(f.p)
-	clear := func(id uint) error {
-		_, err := scoped.EditResource(&query_models.ResourceEditor{ID: id, ResourceQueryBase: query_models.ResourceQueryBase{Name: "cleared"}})
-		return err
+	clear := func(name string, id uint) error {
+		return run(name, func() error {
+			_, err := scoped.EditResource(&query_models.ResourceEditor{ID: id, ResourceQueryBase: query_models.ResourceQueryBase{Name: "cleared"}})
+			return err
+		})
 	}
 
 	// The positive control: a visible resource's clear is refused as a clear.
-	if err := clear(f.resource.ID); !errors.Is(err, ErrScopedOwnerClear) {
+	if err := clear("a visible resource's clear", f.resource.ID); !errors.Is(err, ErrScopedOwnerClear) {
 		t.Fatalf("clearing a visible resource's owner returned %v, want ErrScopedOwnerClear", err)
 	}
-	hiddenErr, missingErr := clear(hidden.ID), clear(maxID+1000)
+	wantOwner(t, "visible resource", f.resourceOwner(t), f.a.ID)
+	hiddenErr, missingErr := clear("a hidden resource's clear", hidden.ID), clear("a missing resource's clear", maxID+1000)
 	if !errors.Is(missingErr, gorm.ErrRecordNotFound) {
 		t.Fatalf("clearing a missing resource's owner returned %v, want not found", missingErr)
 	}
@@ -335,6 +344,30 @@ func runOwnerIDAboveMaxInt64IsAMissingOwner(t *testing.T, newCtx func(t *testing
 
 func TestOwnerIDAboveMaxInt64IsAMissingOwner(t *testing.T) {
 	runOwnerIDAboveMaxInt64IsAMissingOwner(t, newOwnerLockSQLiteContext)
+}
+
+// runUnreadableSubtreeUnderTheLockIsScopeUnavailable: an owner change re-reads
+// the account's subtree on its transaction (rescopeTx). When that read fails
+// after the request was bound, the write fails as a subtree that could not be
+// read, which the HTTP layer answers with the generic 500, never as an error
+// whose cause a form redirect would carry.
+func runUnreadableSubtreeUnderTheLockIsScopeUnavailable(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	f := newOwnerLockFixture(t, newCtx(t))
+	scoped := f.ctx.WithPrincipal(f.p) // bound while S{A, B} was readable
+	defer func(old int) { maxSubtreeGroupIDs = old }(maxSubtreeGroupIDs)
+	maxSubtreeGroupIDs = 2
+	for _, pl := range ownerPlacements() {
+		err := pl.place(scoped, f, f.b.ID)
+		var marked interface{ ScopeUnavailable() bool }
+		if !errors.As(err, &marked) || !marked.ScopeUnavailable() || !errors.Is(err, errSubtreeTooLarge) {
+			t.Errorf("%s whose subtree could not be read under the lock returned %v, want a scope-unavailable errSubtreeTooLarge", pl.name, err)
+		}
+		pl.check(t, f)
+	}
+}
+
+func TestUnreadableSubtreeUnderTheLockIsScopeUnavailable(t *testing.T) {
+	runUnreadableSubtreeUnderTheLockIsScopeUnavailable(t, newOwnerLockSQLiteContext)
 }
 
 // The dimension writers read the resource and then write its width and height.
