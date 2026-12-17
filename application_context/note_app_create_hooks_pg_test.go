@@ -367,3 +367,61 @@ func TestNoteAppCreatePG_QueuedBehindAMoveOutOfScopeIsRefused(t *testing.T) {
 	require.NotNil(t, a.OwnerId)
 	require.Equal(t, f.out.ID, *a.OwnerId, fmt.Sprintf("A was not moved to Out (owner %v)", a.OwnerId))
 }
+
+func TestNoteAppCreateRefusesACarrierChangedByAHook_Postgres(t *testing.T) {
+	testNoteAppCreateRefusesACarrierChangedByAHook(t, func(t *testing.T) *MahresourcesContext {
+		return newPostgresPluginContext(t, noteAppCarrierChangerPluginSources())
+	})
+}
+
+// R5-1, the race: another session re-owns the existing note after the
+// creation's checks and before_group_create (which prepared the dedicated group
+// with the old owner) and commits before the transaction reads the note. Here
+// that write is made, through a connection of its own, just before the
+// transaction's first statement, its shared tree lock. The transaction must
+// see the note's new owner and refuse (409) rather than create the dedicated
+// group under the owner before_group_create vetted (or re-own it to the new
+// one), and write no block, grant or group.
+func TestNoteAppCreatePG_ACarrierReOwnedBeforeTheTransactionIsRefused(t *testing.T) {
+	ctx, owner, other := newNoteAppLockPGContext(t, map[string]string{"hookcounter": noteAppHookCounterPlugin})
+	elsewhere := naGroup(t, ctx, "elsewhere", nil)
+	ownerID := owner.ID
+	carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+	require.NoError(t, ctx.db.Create(carrier).Error)
+	before := countNoteAppCreateRows(t, ctx)
+
+	var mu sync.Mutex
+	reOwned := false
+	require.NoError(t, ctx.db.Callback().Raw().Before("gorm:raw").Register("test:note_app_reown_carrier", func(tx *gorm.DB) {
+		if !strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock_shared") {
+			return
+		}
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if reOwned {
+			return
+		}
+		reOwned = true
+		if _, err := other.Exec("UPDATE notes SET owner_id = $1 WHERE id = $2", elsewhere.ID, carrier.ID); err != nil {
+			t.Errorf("re-own the carrier from another session: %v", err)
+		}
+	}))
+
+	res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: noteAppLockTestGrants})
+	mu.Lock()
+	require.True(t, reOwned, "the transaction never took the tree lock, so the other session never re-owned the note")
+	mu.Unlock()
+	require.Nil(t, res, "the creation succeeded on a note re-owned after its dedicated group was prepared")
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+	require.Equal(t, "1/0", runSlot(ctx, "page_top"), "want before_group_create run and no after-hook fired")
+
+	var got models.Note
+	require.NoError(t, ctx.db.First(&got, carrier.ID).Error)
+	require.NotNil(t, got.OwnerId)
+	require.Equal(t, elsewhere.ID, *got.OwnerId, "the other session's re-own did not commit")
+	require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a block, grant or dedicated group survived the refusal")
+}

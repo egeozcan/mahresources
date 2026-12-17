@@ -424,8 +424,9 @@ func (ctx *MahresourcesContext) deleteDanglingRowsSQLite(c context.Context, jt m
 			}
 			pending = pending[danglingJoinRowBatch:]
 		}
-		if size < int64(danglingJoinRowWindow) {
-			// A short window (or an empty one) ended at last.
+		if size < int64(danglingJoinRowWindow) || lastRowid == last.Int64 {
+			// A short window (or an empty one) ended at last, and a full one
+			// that reached last leaves nothing after it to read.
 			break
 		}
 		// The next window starts after this one's last row, dangling or not.
@@ -729,8 +730,9 @@ func (ctx *MahresourcesContext) deleteDanglingRowsPostgres(c context.Context, jt
 			}
 			pending = pending[danglingJoinRowBatch:]
 		}
-		if size < int64(danglingJoinRowWindow) {
-			// A short window (or an empty one) ended at end.
+		if size < int64(danglingJoinRowWindow) || (lastKey.A == end.A && lastKey.B == end.B) {
+			// A short window (or an empty one) ended at end, and a full one
+			// that reached end leaves nothing after it to read.
 			break
 		}
 		// The next window starts after this one's last row, dangling or not.

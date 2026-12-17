@@ -351,3 +351,200 @@ func runNoteAppCreateOnANoteMovedOutOfScope(t *testing.T, newCtx func(t *testing
 func TestNoteAppCreateOnANoteMovedOutOfScope(t *testing.T) {
 	runNoteAppCreateOnANoteMovedOutOfScope(t, newOwnerLockSQLiteContext)
 }
+
+// noteAppCarrierChangerPlugin changes, from before_group_create and through
+// mah.db, the existing note an app is being added to: a note named "Carrier"
+// moves to the group named "elsewhere", a note named "Rename me" is renamed.
+// The hook runs before the creation's transaction, so its write commits on its
+// own. page_top reports "calls/changed".
+const noteAppCarrierChangerPlugin = `plugin = { name = "carrierchanger", version = "1.0", description = "moves or renames the carrier note from before_group_create" }
+local calls, changed = 0, 0
+function init()
+    mah.on("before_group_create", function(data)
+        calls = calls + 1
+        local dest = (mah.db.query_groups({ name = "elsewhere" }) or {})[1]
+        for _, n in ipairs(mah.db.query_notes({ name = "Carrier" }) or {}) do
+            mah.db.patch_note(n.id, { owner_id = dest.id })
+            changed = changed + 1
+        end
+        for _, n in ipairs(mah.db.query_notes({ name = "Rename me" }) or {}) do
+            mah.db.patch_note(n.id, { name = "Renamed" })
+            changed = changed + 1
+        end
+        return data
+    end)
+    mah.inject("page_top", function(ctx) return calls .. "/" .. changed end)
+end
+`
+
+func noteAppCarrierChangerPluginSources() map[string]string {
+	return map[string]string{"carrierchanger": noteAppCarrierChangerPlugin}
+}
+
+// noteAppCreateCounts are the rows a note app's creation writes.
+type noteAppCreateCounts struct{ notes, blocks, grants, groups int64 }
+
+func countNoteAppCreateRows(t *testing.T, ctx *MahresourcesContext) noteAppCreateCounts {
+	t.Helper()
+	var c noteAppCreateCounts
+	require.NoError(t, ctx.db.Model(&models.Note{}).Count(&c.notes).Error)
+	require.NoError(t, ctx.db.Model(&models.NoteBlock{}).Count(&c.blocks).Error)
+	require.NoError(t, ctx.db.Model(&models.NoteAppGrant{}).Count(&c.grants).Error)
+	require.NoError(t, ctx.db.Model(&models.Group{}).Count(&c.groups).Error)
+	return c
+}
+
+// testNoteAppCreateRefusesACarrierChangedByAHook (R5-1): for an existing note,
+// a "groupId": "new" grant's dedicated group is prepared, and its
+// before_group_create run, with the note's owner and name as they were read
+// before the transaction. When that hook moves or renames the note, the group
+// it vetted no longer matches the note: the transaction must refuse (409) and
+// write no block, grant or dedicated group, rather than re-own the prepared
+// group to the note's new owner. The hook's own write is not undone. The
+// control, a hook that leaves the note alone, succeeds with the dedicated group
+// owned by the note's owner.
+func testNoteAppCreateRefusesACarrierChangedByAHook(t *testing.T, newCtx func(t *testing.T) *MahresourcesContext) {
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+
+	t.Run("moved", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		elsewhere := naGroup(t, ctx, "elsewhere", nil)
+		ownerID := owner.ID
+		carrier := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+		require.NoError(t, ctx.db.Create(carrier).Error)
+		before := countNoteAppCreateRows(t, ctx)
+
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Equal(t, "1/1", runSlot(ctx, "page_top"), "the hook did not move the carrier note")
+		require.Nil(t, res, "the creation succeeded on a note its hook moved")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+
+		var got models.Note
+		require.NoError(t, ctx.db.First(&got, carrier.ID).Error)
+		require.NotNil(t, got.OwnerId)
+		require.Equal(t, elsewhere.ID, *got.OwnerId, "the hook's move was undone")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a block, grant or dedicated group survived the refusal")
+	})
+
+	t.Run("renamed", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		naGroup(t, ctx, "elsewhere", nil)
+		ownerID := owner.ID
+		carrier := &models.Note{Name: "Rename me", OwnerId: &ownerID}
+		require.NoError(t, ctx.db.Create(carrier).Error)
+		before := countNoteAppCreateRows(t, ctx)
+
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: carrier.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Equal(t, "1/1", runSlot(ctx, "page_top"), "the hook did not rename the carrier note")
+		require.Nil(t, res, "the creation succeeded on a note its hook renamed")
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusConflict, refusal.Status, "refusal: %v", refusal)
+
+		var got models.Note
+		require.NoError(t, ctx.db.First(&got, carrier.ID).Error)
+		require.Equal(t, "Renamed", got.Name, "the hook's rename was undone")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a block, grant or dedicated group survived the refusal")
+	})
+
+	t.Run("control: the hook leaves the note alone", func(t *testing.T) {
+		ctx := newCtx(t)
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		naGroup(t, ctx, "elsewhere", nil)
+		ownerID := owner.ID
+		keeper := &models.Note{Name: "Keeper", OwnerId: &ownerID}
+		require.NoError(t, ctx.db.Create(keeper).Error)
+		before := countNoteAppCreateRows(t, ctx)
+
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: keeper.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Equal(t, "1/0", runSlot(ctx, "page_top"), "want before_group_create run once and the note left alone")
+		require.Nil(t, refusal)
+		require.NotNil(t, res)
+		require.Equal(t, keeper.ID, res.NoteID)
+		require.Equal(t, noteAppCreateCounts{notes: before.notes, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+			countNoteAppCreateRows(t, ctx))
+
+		stored, err := ListNoteAppGrants(ctx.db, res.BlockID)
+		require.NoError(t, err)
+		require.Len(t, stored, 1)
+		require.NotNil(t, stored[0].Grant.Collection)
+		var dedicated models.Group
+		require.NoError(t, ctx.db.First(&dedicated, stored[0].Grant.Collection.GroupID).Error)
+		require.NotNil(t, dedicated.OwnerId, "the dedicated group has no owner")
+		require.Equal(t, owner.ID, *dedicated.OwnerId, "the dedicated group is not owned by the note's owner")
+	})
+}
+
+func TestNoteAppCreateRefusesACarrierChangedByAHook(t *testing.T) {
+	testNoteAppCreateRefusesACarrierChangedByAHook(t, func(t *testing.T) *MahresourcesContext {
+		return newTwoPluginContext(t, noteAppCarrierChangerPluginSources())
+	})
+}
+
+// noteAppGroupHookCounterPlugin counts before_group_create on page_top.
+const noteAppGroupHookCounterPlugin = `plugin = { name = "grouphookcounter", version = "1.0", description = "counts before_group_create" }
+local calls = 0
+function init()
+    mah.on("before_group_create", function(data) calls = calls + 1; return data end)
+    mah.inject("page_top", function(ctx) return tostring(calls) end)
+end
+`
+
+// R5-2: adding an app to an existing note refuses a lint error and a note at
+// the app-block cap before any hook runs. They used to be found after the
+// dedicated group's before_group_create had run, so an invalid request fired a
+// hook whose writes survive the refusal. The control, a valid request, shows
+// that the counter does see the hook.
+func TestNoteAppCreateOnAnExistingNoteRefusesBeforeAnyHook(t *testing.T) {
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+	newNote := func(t *testing.T) (*MahresourcesContext, *models.Note) {
+		ctx := newTwoPluginContext(t, map[string]string{"grouphookcounter": noteAppGroupHookCounterPlugin})
+		migrateNoteAppTables(t, ctx.db)
+		owner := naGroup(t, ctx, "owner", nil)
+		ownerID := owner.ID
+		note := &models.Note{Name: "Carrier", OwnerId: &ownerID}
+		require.NoError(t, ctx.db.Create(note).Error)
+		return ctx, note
+	}
+
+	t.Run("a lint error", func(t *testing.T) {
+		ctx, note := newNote(t)
+		before := countNoteAppCreateRows(t, ctx)
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: note.ID, Title: "Party", HTML: "<input id=x>", Grants: grants})
+		require.Nil(t, res)
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusUnprocessableEntity, refusal.Status, "refusal: %v", refusal)
+		require.Equal(t, "lint", refusal.Err, "refusal: %v", refusal)
+		require.Equal(t, "0", runSlot(ctx, "page_top"), "before_group_create ran for a request refused for lint")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx))
+	})
+
+	t.Run("the app-block cap", func(t *testing.T) {
+		ctx, note := newNote(t)
+		for i := 0; i < AppMaxBlocksPerNote; i++ {
+			require.NoError(t, ctx.db.Create(&models.NoteBlock{NoteID: note.ID, Type: "app", Position: fmt.Sprintf("n%02d", i),
+				Content: []byte(`{"title":"App","html":"<p>x</p>"}`)}).Error)
+		}
+		before := countNoteAppCreateRows(t, ctx)
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: note.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Nil(t, res)
+		require.NotNil(t, refusal)
+		require.Equal(t, http.StatusUnprocessableEntity, refusal.Status, "refusal: %v", refusal)
+		require.Contains(t, refusal.Err, fmt.Sprintf("at most %d app blocks", AppMaxBlocksPerNote), "refusal: %v", refusal)
+		require.Equal(t, "0", runSlot(ctx, "page_top"), "before_group_create ran for a note at the app-block cap")
+		require.Equal(t, before, countNoteAppCreateRows(t, ctx))
+	})
+
+	t.Run("control: a valid request runs the hook", func(t *testing.T) {
+		ctx, note := newNote(t)
+		res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{NoteID: note.ID, Title: "Party", HTML: "<p>hi</p>", Grants: grants})
+		require.Nil(t, refusal)
+		require.NotNil(t, res)
+		require.Equal(t, "1", runSlot(ctx, "page_top"))
+	})
+}

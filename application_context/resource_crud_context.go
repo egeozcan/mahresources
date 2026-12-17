@@ -657,21 +657,20 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			}
 		}
 
-		// Omit the Owner belongs-to so Save does not upsert the owner group: the
-		// owner_id FK column is written regardless, and upserting the stub group
-		// {ID} would fire the scope create-callback (the stub has a nil owner),
-		// which rejects the edit for a group-limited principal even when the new
-		// owner is inside its subtree. Groups, Notes and Tags were written above
-		// through appendLinks and are omitted whole: Save would otherwise upsert
-		// their rows (#124) and re-insert their join rows. The other preloaded
-		// associations are omitted too, and their foreign key columns are still
-		// written: saving the preloaded category wrote its id back over the
-		// edit's resource_category_id, and saving the previews and versions put
-		// back any deleted since the preload. When the owner does
-		// not change, the owner_id column is omitted too: this save took no tree
-		// lock, and writing back the owner it read would undo a group delete's
-		// re-own that committed while it waited on the row.
-		omit := []string{"Owner", "Series", "Groups", "Notes", "Tags", "ResourceCategory", "CurrentVersion", "Previews", "Versions", "ImageHash"}
+		// Every association is omitted, and the foreign key columns
+		// (owner_id, series_id, resource_category_id, current_version_id) are
+		// still written. The preload (clause.Associations above) loads them
+		// all, and saving them would upsert each loaded row: the stub Owner
+		// group would fire the scope create-callback and refuse a group-limited
+		// principal's edit; Groups, Notes and Tags, written above through
+		// appendLinks, would have their rows upserted (#124) and join rows
+		// re-inserted; the preloaded category would write its id back over the
+		// edit's resource_category_id; and previews and versions deleted since
+		// the preload would come back. When the owner does not change, the
+		// owner_id column is omitted too: this save took no tree lock, and
+		// writing back the owner it read would undo a group delete's re-own
+		// that committed while it waited on the row.
+		omit := []string{clause.Associations}
 		if !ownerChanged {
 			omit = append(omit, "OwnerId")
 		}

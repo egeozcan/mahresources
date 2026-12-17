@@ -1301,3 +1301,81 @@ func TestDanglingJoinRowsDenseTableReadOnce(t *testing.T) {
 func TestDanglingJoinRowsDenseTableReadOnce_ProductionSQLite(t *testing.T) {
 	testDanglingJoinRowsDenseTableReadOnce(t, newProductionSQLiteJoinSweepContext(t))
 }
+
+// testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach: a table holding an
+// exact multiple of the window is read in exactly that many windows. The last
+// full window reaches the greatest key the table held when the walk started,
+// so the walk ends there, without an empty read after it (and, on PostgreSQL,
+// without another read transaction). resource_tags holds three windows of 40
+// rows, one in ten dangling; the twelve dangling rows, short of a batch, are
+// deleted together once the walk ends, and the live rows are kept.
+func testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t *testing.T, ctx *MahresourcesContext) {
+	const windows, window, every = 3, 40, 10
+	const total = windows * window
+	withDanglingJoinRowWindow(t, window)
+	tag := &models.Tag{Name: "join-sweep-exact-windows"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	const first = 5_000_001
+	var live []models.Resource
+	for i := 0; i < total; i++ {
+		if i%every != 0 {
+			live = append(live, models.Resource{ID: uint(first + i), Name: "join-sweep-exact-windows"})
+		}
+	}
+	if err := ctx.db.CreateInBatches(live, 200).Error; err != nil {
+		t.Fatalf("create resources: %v", err)
+	}
+	// One statement in resource id order, so rowid order (SQLite) and key
+	// order (PostgreSQL, tag first) agree.
+	seedJoinRows(t, ctx, "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO resource_tags (resource_id, tag_id) SELECT CAST(? AS BIGINT) + i, CAST(? AS BIGINT) FROM n", total-1, first, tag.ID)
+	var reads, deletes int
+	var sizes []int
+	danglingJoinRowsBeforeRead = func(table string) {
+		if table == "resource_tags" {
+			reads++
+		}
+	}
+	danglingJoinRowsAfterRead = func(table string, _, size int) {
+		if table == "resource_tags" {
+			sizes = append(sizes, size)
+		}
+	}
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			deletes++
+		}
+	}
+	t.Cleanup(func() {
+		danglingJoinRowsBeforeRead, danglingJoinRowsAfterRead, danglingJoinRowsBeforeDelete = nil, nil, nil
+	})
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if reads != windows {
+		t.Errorf("%d reads (window sizes %v), want %d: the walk read again after a full window that reached the table's last row", reads, sizes, windows)
+	}
+	if got, want := removed["resource_tags"], int64(total/every); got != want {
+		t.Errorf("removed %d, want %d", got, want)
+	}
+	if deletes != 1 {
+		t.Errorf("%d deletes, want 1: the windows' rows make one batch", deletes)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != int64(len(live)) {
+		t.Errorf("%d rows left, want the %d live ones", n, len(live))
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id IN (SELECT id FROM resources)"); n != int64(len(live)) {
+		t.Errorf("%d live rows left, want %d", n, len(live))
+	}
+}
+
+func TestDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t *testing.T) {
+	testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowsExactMultipleOfWindowsReadOnceEach_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t, newProductionSQLiteJoinSweepContext(t))
+}

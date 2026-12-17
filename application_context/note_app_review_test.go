@@ -2,8 +2,10 @@ package application_context
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -159,45 +161,64 @@ func TestNoteAppPrivate_DemoteIsConditionalOnTheVersionItJudged(t *testing.T) {
 	runNoteAppDemoteIsConditionalOnTheVersionItJudged(t, newNoteAppWALContext)
 }
 
-// vetoGroupCreatePlugin counts after_note_create and vetoes every group create.
-const vetoGroupCreatePlugin = `plugin = { name = "vetogroups", version = "1.0", description = "counts note creates, vetoes group creates" }
-local fired = 0
+// afterCreateCountPlugin reports how many times after_note_create and
+// after_group_create fired, as "notes/groups".
+const afterCreateCountPlugin = `plugin = { name = "aftercount", version = "1.0", description = "counts after_note_create and after_group_create" }
+local notes, groups = 0, 0
 function init()
-    mah.on("after_note_create", function(data)
-        fired = fired + 1
-        return data
-    end)
-    mah.on("before_group_create", function(data)
-        mah.abort("no groups here")
-    end)
-    mah.inject("page_top", function(ctx) return tostring(fired) end)
+    mah.on("after_note_create", function(data) notes = notes + 1; return data end)
+    mah.on("after_group_create", function(data) groups = groups + 1; return data end)
+    mah.inject("page_top", function(ctx) return notes .. "/" .. groups end)
 end
 `
 
-// A refusal found after the note exists (here the dedicated group's
-// before_group_create veto) rolls the note back, and the note's
-// after_note_create, which waits for the commit, never fires: no plugin hears
-// of a note that never existed. A creation that commits fires it once.
+// A failure inside the creation's transaction, after the note and its
+// dedicated group were inserted (here the grant's INSERT fails), rolls both
+// back, and their after_note_create and after_group_create, which wait for the
+// commit, never fire: no plugin hears of a note or group that never existed.
+// The same creation once it can commit fires each once.
 func TestNoteAppOwner_CreateHoldsAfterHooksUntilTheCommit(t *testing.T) {
-	ctx := newTwoPluginContext(t, map[string]string{"vetogroups": vetoGroupCreatePlugin})
+	ctx := newTwoPluginContext(t, map[string]string{"aftercount": afterCreateCountPlugin})
 	migrateNoteAppTables(t, ctx.db)
 	owner := naGroup(t, ctx, "owner", nil)
-	var notes0 int64
-	require.NoError(t, ctx.db.Model(&models.Note{}).Count(&notes0).Error)
 
-	grants := []byte(`[{"name": "rsvps", "kind": "collection", "label": "RSVPs", "config": {
-		"groupId": "new", "titleField": "name", "permissions": ["list", "create"],
-		"fields": [{"name": "name", "type": "string", "required": true, "maxLength": 80}], "maxEntries": 5}}]`)
-	res, refusal := ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants})
-	require.Nil(t, res)
-	require.NotNil(t, refusal, "the group veto refuses the creation")
-	var notes1 int64
-	require.NoError(t, ctx.db.Model(&models.Note{}).Count(&notes1).Error)
-	require.Equal(t, notes0, notes1, "the note was rolled back")
-	require.Equal(t, "0", runSlot(ctx, "page_top"), "after_note_create fired for a note that was rolled back")
+	// Every INSERT into notes and groups is counted; the first INSERT into
+	// note_app_grants fails.
+	var mu sync.Mutex
+	inserts := map[string]int{}
+	failGrant := true
+	require.NoError(t, ctx.db.Callback().Create().Before("gorm:create").Register("test:note_app_fail_grant_insert", func(db *gorm.DB) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch db.Statement.Table {
+		case "notes", "groups":
+			inserts[db.Statement.Table]++
+		case "note_app_grants":
+			if failGrant {
+				failGrant = false
+				db.AddError(errors.New("injected grant insert failure"))
+			}
+		}
+	}))
+	before := countNoteAppCreateRows(t, ctx)
 
-	res, refusal = ctx.CreateNoteApp(CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID})
+	grants := []byte("[" + noteAppTestCollectionGrant("rsvps", `"new"`) + "]")
+	in := CreateNoteAppInput{Title: "Party", HTML: "<p>hi</p>", OwnerID: owner.ID, Grants: grants}
+	res, refusal := ctx.CreateNoteApp(in)
+	mu.Lock()
+	require.False(t, failGrant, "the grant INSERT was never attempted")
+	require.Equal(t, map[string]int{"notes": 1, "groups": 1}, inserts, "the note and the dedicated group were not inserted before the failure")
+	mu.Unlock()
+	require.Nil(t, res, "the creation reported success though its grant INSERT failed")
+	require.NotNil(t, refusal)
+	require.Equal(t, http.StatusInternalServerError, refusal.Status, "refusal: %v", refusal)
+	require.Equal(t, before, countNoteAppCreateRows(t, ctx), "a note, block, grant or group survived the rollback")
+	require.Equal(t, "0/0", runSlot(ctx, "page_top"), "an after-hook fired for a note or group that was rolled back")
+
+	res, refusal = ctx.CreateNoteApp(in)
 	require.Nil(t, refusal)
 	require.NotNil(t, res)
-	require.Equal(t, "1", runSlot(ctx, "page_top"), "after_note_create fires once the creation commits")
+	require.Equal(t, noteAppCreateCounts{notes: before.notes + 1, blocks: before.blocks + 1, grants: before.grants + 1, groups: before.groups + 1},
+		countNoteAppCreateRows(t, ctx))
+	require.Equal(t, "1/1", runSlot(ctx, "page_top"), "after_note_create and after_group_create fire once the creation commits")
 }

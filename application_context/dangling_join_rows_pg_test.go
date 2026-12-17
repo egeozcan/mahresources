@@ -1764,3 +1764,7 @@ func TestDanglingJoinRowWindowHoldsWhileItsGapsFill_Postgres(t *testing.T) {
 func TestDanglingJoinRowsDenseTableReadOnce_Postgres(t *testing.T) {
 	testDanglingJoinRowsDenseTableReadOnce(t, newJoinSweepPGContext(t))
 }
+
+func TestDanglingJoinRowsExactMultipleOfWindowsReadOnceEach_Postgres(t *testing.T) {
+	testDanglingJoinRowsExactMultipleOfWindowsReadOnceEach(t, newJoinSweepPGContext(t))
+}

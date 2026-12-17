@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"mahresources/auth"
+	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
@@ -986,19 +988,22 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	// validating its grants against note 0 loses nothing.
 	var noteName string
 	var noteOwner *uint
-	if in.NoteID == 0 {
-		if err := ctx.lintAppBlock(contentJSON, 0); err != nil {
-			return nil, appContentError(err)
-		}
-	} else {
+	if in.NoteID != 0 {
 		if e := ownerFromGuard(ctx.RequireNoteEditable(in.NoteID)); e != nil {
 			return nil, e
 		}
 		var note models.Note
 		if err := ctx.db.First(&note, in.NoteID).Error; err != nil {
-			return nil, ownerNotFound()
+			return nil, noteLookupError(err)
 		}
 		noteName, noteOwner = noteNameOf(&note), note.OwnerId
+		if e := noteAppBlockCapError(ctx.unscopedDB(), in.NoteID); e != nil {
+			return nil, e
+		}
+	}
+	// The block is new on both paths, so it has no grants of its own yet.
+	if err := ctx.lintAppBlock(contentJSON, 0); err != nil {
+		return nil, appContentError(err)
 	}
 	grants, refusal := validateGrants(ctx, in.NoteID)
 	if refusal != nil {
@@ -1066,16 +1071,22 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 				refusal = e
 				return errNoteAppRefusal
 			}
-			if err := tx.db.First(&note, noteID).Error; err != nil {
-				refusal = ownerNotFound()
+			// Locked, so the owner and name the dedicated groups were prepared
+			// with (and their before_group_create saw) hold until the commit.
+			lookup := tx.db
+			if tx.Config.DbType == constants.DbTypePosgres {
+				lookup = lookup.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			if err := lookup.First(&note, noteID).Error; err != nil {
+				refusal = noteLookupError(err)
 				return errNoteAppRefusal
 			}
-			var existing int64
-			if err := tx.unscopedDB().Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&existing).Error; err != nil {
-				return err
+			if len(newGroups) > 0 && (!sameOptionalUint(note.OwnerId, noteOwner) || noteNameOf(&note) != noteName) {
+				refusal = ownerErr(http.StatusConflict, "the note was moved or renamed while the app was being created; try again", "")
+				return errNoteAppRefusal
 			}
-			if existing >= AppMaxBlocksPerNote {
-				refusal = ownerErr(http.StatusUnprocessableEntity, fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote), "")
+			if e := noteAppBlockCapError(tx.unscopedDB(), noteID); e != nil {
+				refusal = e
 				return errNoteAppRefusal
 			}
 		}
@@ -1098,11 +1109,6 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 			gq, ok := newGroups[g.Name]
 			if !ok {
 				return fmt.Errorf("grant %q asks for a new group, which it did not before the transaction", g.Name)
-			}
-			// The note's owner as the transaction sees it.
-			gq.OwnerId = 0
-			if note.OwnerId != nil {
-				gq.OwnerId = *note.OwnerId
 			}
 			grp, err := tx.writeGroup(gq)
 			if err != nil {
@@ -1158,6 +1164,28 @@ func (ctx *MahresourcesContext) CreateNoteApp(in CreateNoteAppInput) (*CreateNot
 	id := result.NoteID
 	ctx.Logger().Info(models.LogActionCreate, "note", &id, "", "Created a note app", d)
 	return result, nil
+}
+
+// noteLookupError maps a failed read of the carrier note: 404 when it is gone
+// (or outside the caller's scope), otherwise a server failure.
+func noteLookupError(err error) *NoteAppOwnerError {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ownerNotFound()
+	}
+	return ownerInternal(err)
+}
+
+// noteAppBlockCapError refuses a note that already has AppMaxBlocksPerNote app
+// blocks (CreateBlock counts again, under its lock).
+func noteAppBlockCapError(db *gorm.DB, noteID uint) *NoteAppOwnerError {
+	var existing int64
+	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Count(&existing).Error; err != nil {
+		return ownerInternal(err)
+	}
+	if existing >= AppMaxBlocksPerNote {
+		return ownerErr(http.StatusUnprocessableEntity, fmt.Sprintf("a note can have at most %d app blocks", AppMaxBlocksPerNote), "")
+	}
+	return nil
 }
 
 // errNoteAppRefusal rolls a transaction back when the refusal is already held in
