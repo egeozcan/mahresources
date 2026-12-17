@@ -90,6 +90,11 @@ func (w *EntityWriter[T]) UpdateDescription(id uint, description string) error {
 					Update("content", content).Error; err != nil {
 					return err
 				}
+				// Cleared, the block stops being the source: the description follows
+				// the next text block with text, as the next block save would make it.
+				if err := syncFirstTextBlockToDescriptionTx(tx, id); err != nil {
+					return err
+				}
 			}
 		}
 

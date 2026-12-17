@@ -224,6 +224,7 @@ The Note's `description` field stays in sync with the first text block that has 
 - Editing that text block updates `description`
 - Editing `description` updates that text block
 - Deleting it promotes the next text block with text
+- Clearing `description` empties that text block, and `description` then takes the text of the next text block with text
 - An empty text block inserted above it changes nothing until text is typed into it
 - Notes without blocks render `description` directly
 

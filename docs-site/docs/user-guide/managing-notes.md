@@ -460,6 +460,7 @@ The note's **Description** field (shown in the main content area and note lists)
 - When you edit that text block, the Description field updates to match
 - When you type into an empty text block above it, that block becomes the one the Description follows
 - If you delete that text block, the next text block with text becomes the Description
+- If you clear the Description, that text block is emptied and the Description takes the text of the next text block with text
 - If you delete the last text block, the Description is cleared
 - An empty text block inserted above it leaves the Description as it is, and is not pre-filled
 - When a note that has a Description but no text blocks gets its first text block, the block starts with the Description's text

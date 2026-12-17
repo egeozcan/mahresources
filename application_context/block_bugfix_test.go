@@ -458,3 +458,45 @@ func TestDescriptionSync_UnparsableTextBlockKeepsDescription(t *testing.T) {
 	require.NoError(t, ctx.db.First(&got, note.ID).Error)
 	assert.Equal(t, "Hello", got.Description)
 }
+
+// Clearing the description empties the block it mirrors; the description then
+// follows the next text block with text, so saving the note form again (which
+// posts the description it shows) never blanks that block.
+func TestClearingTheDescriptionNeverBlanksTheNextTextBlock(t *testing.T) {
+	for _, via := range []string{"form", "endpoint"} {
+		t.Run(via, func(t *testing.T) {
+			ctx := createBlockTestContext(t)
+			note, err := createTestNote(ctx, "n")
+			require.NoError(t, err)
+			a, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+				NoteID: note.ID, Type: "text", Position: "d", Content: json.RawMessage(`{"text":"x"}`),
+			})
+			require.NoError(t, err)
+			b, err := ctx.CreateBlock(&query_models.NoteBlockEditor{
+				NoteID: note.ID, Type: "text", Position: "h", Content: json.RawMessage(`{"text":"y"}`),
+			})
+			require.NoError(t, err)
+
+			if via == "form" {
+				_, err = ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: note.ID, NoteCreator: query_models.NoteCreator{Name: "n", Description: ""}})
+			} else {
+				err = NewEntityWriter[models.Note](ctx).UpdateDescription(note.ID, "")
+			}
+			require.NoError(t, err)
+
+			var stored models.Note
+			require.NoError(t, ctx.db.First(&stored, note.ID).Error)
+			assert.Equal(t, "y", stored.Description, "the description follows the next text block with text")
+
+			// The form saved again, with the description it now shows.
+			_, err = ctx.CreateOrUpdateNote(&query_models.NoteEditor{ID: note.ID, NoteCreator: query_models.NoteCreator{Name: "renamed", Description: stored.Description}})
+			require.NoError(t, err)
+
+			var gotA, gotB models.NoteBlock
+			require.NoError(t, ctx.db.First(&gotA, a.ID).Error)
+			require.NoError(t, ctx.db.First(&gotB, b.ID).Error)
+			assert.JSONEq(t, `{"text":""}`, string(gotA.Content))
+			assert.JSONEq(t, `{"text":"y"}`, string(gotB.Content), "the second block keeps its text")
+		})
+	}
+}
