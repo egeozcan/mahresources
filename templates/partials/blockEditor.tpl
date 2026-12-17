@@ -693,7 +693,7 @@
                             <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
                             <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
-                            <template x-if="error"><p x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p></template>
+                            {# A failed save shows on the block's own error line (block-save-status), so the sheet keeps no second alert. #}
                             {# inert while Done saves, like the grid: a link added then would not be saved #}
                             <div x-show="blockEditing(block.id) && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
                                  :inert="_leavingEditMode"
