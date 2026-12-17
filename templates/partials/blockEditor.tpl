@@ -148,7 +148,7 @@
                     <p>Enter in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.</p>
                     <p>Backspace in an empty item deletes it and puts the cursor at the end of the one before. A held key deletes one, and a note's only block stays.</p>
                     <p>On ChromeOS, use Move up and Move down in the block's menu, since Alt+Up and Alt+Down are taken.</p>
-                    <p>Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same. In a heading it reaches the level control.</p>
+                    <p>Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), a text block's menu has a Formatting toolbar item that does the same; a heading's menu lists its levels.</p>
                     <p>In a text block with selected text, press Escape twice to reach the handle.</p>
                 </div>
             </details>
