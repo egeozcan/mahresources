@@ -1,10 +1,12 @@
 package application_context
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"testing"
@@ -342,26 +344,44 @@ func testDanglingJoinRowSweepContinuesPastAFailingTable(t *testing.T, ctx *Mahre
 // testDanglingJoinRowSweepStopsOnCancel: a sweep cancelled part way stops,
 // returns what it removed so far and the cancellation, and writes no /logs
 // entry, whose insert would ignore the cancellation and could outlive shutdown.
+// It is cancelled in a table in the middle of the list, and no table after it
+// is started.
 func testDanglingJoinRowSweepStopsOnCancel(t *testing.T, ctx *MahresourcesContext) {
 	f := newDanglingJoinFixture(t, ctx)
+	if len(f.tables) < 4 {
+		t.Fatalf("%d join tables, want a table in the middle to cancel in", len(f.tables))
+	}
+	const cancelAt = 2
 	c, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var started []string
+	danglingJoinRowsTableStart = func(table string) { started = append(started, table) }
 	danglingJoinRowsBeforeDelete = func(table string) {
-		if table == "resource_tags" {
+		if table == f.tables[cancelAt].Name {
 			cancel()
 		}
 	}
-	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete, danglingJoinRowsTableStart = nil, nil })
 
 	removed, err := ctx.DeleteDanglingJoinRows(c)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error %v, want the cancellation", err)
 	}
-	if got := removed[f.tables[0].Name]; got != 2 {
-		t.Errorf("removed %d from %s before the cancellation, want 2", got, f.tables[0].Name)
+	var want []string
+	for _, jt := range f.tables[:cancelAt+1] {
+		want = append(want, jt.Name)
 	}
-	if got, ok := removed["resource_tags"]; ok {
-		t.Errorf("removed %d from resource_tags after the cancellation", got)
+	if fmt.Sprint(started) != fmt.Sprint(want) {
+		t.Errorf("tables started %v, want %v and none after the cancellation", started, want)
+	}
+	for i, jt := range f.tables {
+		got, ok := removed[jt.Name]
+		switch {
+		case i < cancelAt && got != 2:
+			t.Errorf("removed %d from %s before the cancellation, want 2", got, jt.Name)
+		case i >= cancelAt && ok:
+			t.Errorf("removed %d from %s after the cancellation", got, jt.Name)
+		}
 	}
 	var n int64
 	if err := ctx.db.Model(&models.LogEntry{}).Where("entity_type = ?", "join_row").Count(&n).Error; err != nil {
@@ -369,6 +389,80 @@ func testDanglingJoinRowSweepStopsOnCancel(t *testing.T, ctx *MahresourcesContex
 	}
 	if n != 0 {
 		t.Errorf("a cancelled sweep wrote %d log entries", n)
+	}
+}
+
+// testDanglingJoinRowSweepRefusesATransaction: the sweep runs its own
+// transactions, so called on a context bound to a transaction (WithTransaction)
+// it returns an error and touches nothing. Inside one, GORM's Transaction is a
+// savepoint that keeps the outer transaction's isolation and snapshot.
+func testDanglingJoinRowSweepRefusesATransaction(t *testing.T, ctx *MahresourcesContext) {
+	tag := &models.Tag{Name: "join-sweep-in-transaction"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	var removed map[string]int64
+	var sweepErr error
+	if err := ctx.WithTransaction(func(tx *MahresourcesContext) error {
+		removed, sweepErr = tx.DeleteDanglingJoinRows(context.Background())
+		return nil
+	}); err != nil {
+		t.Fatalf("transaction: %v", err)
+	}
+	if !errors.Is(sweepErr, errDanglingJoinRowSweepInTransaction) {
+		t.Errorf("error %v, want %v", sweepErr, errDanglingJoinRowSweepInTransaction)
+	}
+	if len(removed) != 0 {
+		t.Errorf("removed %v inside a transaction, want nothing", removed)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags"); n != 1 {
+		t.Errorf("%d resource_tags rows left, want the dangling row untouched", n)
+	}
+}
+
+// testDanglingJoinRowSweepLogsAFailureInAStoppedSweep: a table that failed
+// earlier in a sweep that shutdown then interrupted is still logged; the
+// cancellation itself is not.
+func testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t *testing.T, ctx *MahresourcesContext) {
+	prev := danglingJoinRowSweepFirstRun
+	danglingJoinRowSweepFirstRun = 10 * time.Millisecond
+	t.Cleanup(func() { danglingJoinRowSweepFirstRun = prev })
+	tag := &models.Tag{Name: "join-sweep-stopped-failure"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	// The first join table by name; resource_tags comes after it.
+	if err := ctx.db.Exec("DROP TABLE group_related_groups").Error; err != nil {
+		t.Fatalf("drop table: %v", err)
+	}
+	stop, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	danglingJoinRowsBeforeDelete = func(table string) {
+		if table == "resource_tags" {
+			cancel()
+		}
+	}
+	t.Cleanup(func() { danglingJoinRowsBeforeDelete = nil })
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	done := ctx.StartDanglingJoinRowSweep(stop, time.Hour)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not stop after cancellation")
+	}
+	log.SetOutput(previous)
+	out := logged.String()
+	if !strings.Contains(out, "group_related_groups") {
+		t.Errorf("log %q, want the failure of group_related_groups", out)
+	}
+	if strings.Contains(out, "context canceled") {
+		t.Errorf("log %q reports the cancellation", out)
 	}
 }
 
@@ -476,6 +570,18 @@ func TestDanglingJoinRowSweepContinuesPastAFailingTable(t *testing.T) {
 
 func TestDanglingJoinRowSweepStopsOnCancel(t *testing.T) {
 	testDanglingJoinRowSweepStopsOnCancel(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowSweepRefusesATransaction(t *testing.T) {
+	testDanglingJoinRowSweepRefusesATransaction(t, createTestContext(t))
+}
+
+func TestDanglingJoinRowSweepRefusesATransaction_ProductionSQLite(t *testing.T) {
+	testDanglingJoinRowSweepRefusesATransaction(t, newProductionSQLiteJoinSweepContext(t))
+}
+
+func TestDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t *testing.T) {
+	testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t, createTestContext(t))
 }
 
 func TestDanglingJoinRowRecheckedAtDelete(t *testing.T) {

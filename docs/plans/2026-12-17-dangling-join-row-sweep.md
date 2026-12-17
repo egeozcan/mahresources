@@ -25,9 +25,15 @@ counts can be off. Nothing removes it.
   primary-key order (each read starts after the last pair of the one before);
   SQLite walks by rowid from the lowest, so it also reaches rows whose key is
   NULL or not an integer, and rows at zero or negative rowids.
-  1. A plain read (no transaction, so no lock, and on SQLite no writer lock)
-     picks up to 500 rows with a missing side: on Postgres each row's ctid and
-     key, on SQLite its rowid.
+  1. A read picks up to 500 rows with a missing side: on Postgres each row's
+     ctid and key, on SQLite its rowid. On SQLite it is a plain query outside
+     any transaction, so it never holds the writer lock. On Postgres it runs
+     (as does the catalog read of the primary key's column order) in its own
+     short READ ONLY transaction with `SET LOCAL lock_timeout = '5s'`: its
+     ACCESS SHARE locks last only as long as the read, and they wait only
+     behind ACCESS EXCLUSIVE (ALTER TABLE, VACUUM FULL), at most 5 s (the
+     timeout bounds the lock wait, not the scan). A timeout fails the table,
+     and the sweep goes on to the next.
   2. One `DELETE` removes, at those positions, the rows that still have a
      missing side: the anti-join is evaluated again inside the delete.
      - SQLite: the delete names rowids. SQLite reuses the highest rowid once
@@ -42,6 +48,11 @@ counts can be off. Nothing removes it.
        tuple at that ctid still holds the key read there. A row updated or
        moved since the read (UPDATE, VACUUM FULL) is not at its ctid any more
        and is left for a later sweep; no other row is deleted in its place.
+       A ctid names a tuple within one physical table, so the delete removes
+       the tuples its check passed by `(tableoid, ctid)`: in a partitioned
+       join table another partition's tuple at the same ctid is not touched.
+       A join row updated and committed after the delete's snapshot but
+       before it locks the row is rechecked in its new version and left.
        The batch is one READ COMMITTED transaction that first runs
        `LOCK TABLE <join table> IN ROW EXCLUSIVE MODE NOWAIT` (the lock the
        delete needs; a non-concurrent `CREATE INDEX` on the join table holds
@@ -62,7 +73,13 @@ counts can be off. Nothing removes it.
        waits for at most one batch's delete.
   3. Repeat until a read returns less than a full batch.
 - A table that fails is reported in the returned error and the sweep goes on to
-  the next; only cancellation ends it early.
+  the next; only cancellation ends it early. The periodic sweep logs those
+  failures even when shutdown interrupted it; it does not log the
+  interruption itself.
+- The sweep owns its transactions. Called on a context bound to a transaction
+  (`WithTransaction`), where GORM's `Transaction` would only open a savepoint
+  with the outer isolation and snapshot, it returns an error and touches
+  nothing.
 - A join row whose two rows both exist is never deleted: an uncommitted link
   is invisible to the read, a parent that appears between the read and the
   delete, or a live link at a reused SQLite rowid, is seen by the delete's
@@ -82,7 +99,10 @@ counts can be off. Nothing removes it.
   join table are removed and counted; live rows survive; more than one batch is
   removed, at most 500 rows a delete; a parent that reappears between read and
   delete is spared (on Postgres a row trigger shows the row was never deleted);
-  the periodic start removes rows.
+  the periodic start removes rows; a sweep cancelled in a table in the middle
+  starts no later table; a sweep called inside `WithTransaction` returns an
+  error and deletes nothing; a table failure in a periodic sweep that shutdown
+  interrupted is still logged, the cancellation is not.
 - SQLite only: `0` disables the sweep; rows with a NULL or malformed key, and
   rows at zero, negative and the smallest rowids, are removed.
 - Postgres only: a sweep does not wait on a row another transaction holds; a
@@ -93,7 +113,12 @@ counts can be off. Nothing removes it.
   batch, and the next sweep removes its rows; an index build holding the
   join table defers the batch without holding up writes to a parent table; a
   parent write that commits after the first refused lock lets the retry
-  succeed; a row moved since the read, or another row at its ctid, is left.
+  succeed; a row moved since the read, or another row at its ctid, is left; in
+  a partitioned join table a live row at the dangling row's ctid in another
+  partition survives; a join table held ACCESS EXCLUSIVE fails within the read
+  lock timeout and the sweep still cleans the tables after it; a dangling row
+  relinked to an existing resource while the delete waits after its snapshot
+  is kept (a row trigger shows no deletion).
 - SQLite (server driver): a live link at a reused rowid survives; a delete
   behind an open writer that re-creates the missing parent waits for it and
   keeps the link on commit, removes the row on rollback.

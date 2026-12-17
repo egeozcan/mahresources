@@ -23,12 +23,11 @@ func TestDanglingJoinRowsAcrossBatches_Postgres(t *testing.T) {
 	testDanglingJoinRowsAcrossBatches(t, newMassEditPGContext(t))
 }
 
-// The shared body checks the repaired row is there after the sweep. Here a
-// row trigger also records every row a delete on resource_tags removes, so the
-// test fails if the delete removed the repaired row at any point, even if
-// something put it back.
-func TestDanglingJoinRowRecheckedAtDelete_Postgres(t *testing.T) {
-	ctx := newMassEditPGContext(t)
+// recordJoinRowDeletes adds a row trigger that records every row a delete on
+// resource_tags removes, in join_sweep_deleted, so a test can tell a row the
+// sweep never deleted from one something put back.
+func recordJoinRowDeletes(t *testing.T, ctx *MahresourcesContext) {
+	t.Helper()
 	for _, sql := range []string{
 		"CREATE TABLE join_sweep_deleted (resource_id BIGINT, tag_id BIGINT)",
 		`CREATE FUNCTION join_sweep_record() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -39,6 +38,14 @@ func TestDanglingJoinRowRecheckedAtDelete_Postgres(t *testing.T) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
+}
+
+// The shared body checks the repaired row is there after the sweep. Here
+// recordJoinRowDeletes also fails the test if the delete removed the repaired
+// row at any point, even if something put it back.
+func TestDanglingJoinRowRecheckedAtDelete_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	recordJoinRowDeletes(t, ctx)
 	testDanglingJoinRowRecheckedAtDelete(t, ctx)
 	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM join_sweep_deleted WHERE resource_id = ?", missingJoinRefID); n != 0 {
 		t.Fatal("the sweep's delete removed the repaired row")
@@ -55,6 +62,14 @@ func TestDanglingJoinRowSweepContinuesPastAFailingTable_Postgres(t *testing.T) {
 
 func TestDanglingJoinRowSweepStopsOnCancel_Postgres(t *testing.T) {
 	testDanglingJoinRowSweepStopsOnCancel(t, newMassEditPGContext(t))
+}
+
+func TestDanglingJoinRowSweepRefusesATransaction_Postgres(t *testing.T) {
+	testDanglingJoinRowSweepRefusesATransaction(t, newMassEditPGContext(t))
+}
+
+func TestDanglingJoinRowSweepLogsAFailureInAStoppedSweep_Postgres(t *testing.T) {
+	testDanglingJoinRowSweepLogsAFailureInAStoppedSweep(t, newMassEditPGContext(t))
 }
 
 func TestDanglingJoinRowSweepRunsPeriodically_Postgres(t *testing.T) {
@@ -197,12 +212,20 @@ const joinSweepGateKey = 727_001
 // gateJoinRowDeletes makes every DELETE on table wait, at the statement's
 // start, until no other session holds the advisory lock joinSweepGateKey: the
 // sweep's delete then waits inside its transaction, after it has locked the
-// parent tables. The returned release lets go of the lock the gate waits on,
-// which a session of dsn now holds.
+// parent tables and taken its statement snapshot. The returned release lets go
+// of the lock the gate waits on, which a session of dsn now holds. The sweep's
+// lock_timeout (one second) would end that wait too, so the gate raises it for
+// its own wait, past every deadline the tests wait on, and then puts it back.
 func gateJoinRowDeletes(t *testing.T, ctx *MahresourcesContext, dsn, table string) (release func()) {
 	t.Helper()
 	fn := fmt.Sprintf(`CREATE FUNCTION join_sweep_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN PERFORM pg_advisory_lock(%d); PERFORM pg_advisory_unlock(%d); RETURN NULL; END $$`, joinSweepGateKey, joinSweepGateKey)
+		DECLARE prev text := current_setting('lock_timeout');
+		BEGIN
+			PERFORM set_config('lock_timeout', '120s', true);
+			PERFORM pg_advisory_lock(%d); PERFORM pg_advisory_unlock(%d);
+			PERFORM set_config('lock_timeout', prev, true);
+			RETURN NULL;
+		END $$`, joinSweepGateKey, joinSweepGateKey)
 	trigger := fmt.Sprintf("CREATE TRIGGER join_sweep_gate BEFORE DELETE ON %s FOR EACH STATEMENT EXECUTE FUNCTION join_sweep_gate()", table)
 	for _, sql := range []string{fn, trigger} {
 		if err := ctx.db.Exec(sql).Error; err != nil {
@@ -690,5 +713,144 @@ func TestDanglingJoinRowReplacedAtItsCtidIsLeft_Postgres(t *testing.T) {
 	}
 	if got := removed["resource_tags"]; got != 1 {
 		t.Errorf("the next sweep removed %d, want the new row", got)
+	}
+}
+
+// A partitioned join table numbers tuples per partition, so a live row in one
+// partition and a dangling row in another can share a ctid. The delete
+// validates the dangling row at its ctid and must delete that tuple only, not
+// the live one at the same ctid in the other partition. resource_tags is
+// rebuilt here, partitioned by resource id, with the live link in one
+// partition and the dangling row in the other, both at (0,1).
+func TestDanglingJoinRowSweepKeepsALiveRowAtTheSameCtidInAnotherPartition_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-partitioned"}
+	res := &models.Resource{Name: "join-sweep-partitioned"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	split := missingJoinRefID / 2
+	for _, sql := range []string{
+		"DROP TABLE resource_tags",
+		"CREATE TABLE resource_tags (resource_id BIGINT NOT NULL, tag_id BIGINT NOT NULL, PRIMARY KEY (tag_id, resource_id)) PARTITION BY RANGE (resource_id)",
+		fmt.Sprintf("CREATE TABLE resource_tags_near PARTITION OF resource_tags FOR VALUES FROM (MINVALUE) TO (%d)", split),
+		fmt.Sprintf("CREATE TABLE resource_tags_far PARTITION OF resource_tags FOR VALUES FROM (%d) TO (MAXVALUE)", split),
+	} {
+		if err := ctx.db.Exec(sql).Error; err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if res.ID >= uint(split) {
+		t.Fatalf("resource id %d is not below the split %d", res.ID, split)
+	}
+	for _, id := range []uint{res.ID, missingJoinRefID} {
+		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", id, tag.ID).Error; err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+	}
+	type tuple struct {
+		Part string
+		Tid  string
+	}
+	var tuples []tuple
+	if err := ctx.db.Raw("SELECT tableoid::regclass::text AS part, ctid::text AS tid FROM resource_tags ORDER BY resource_id").Scan(&tuples).Error; err != nil {
+		t.Fatalf("read tuples: %v", err)
+	}
+	if len(tuples) != 2 || tuples[0].Tid != tuples[1].Tid || tuples[0].Part == tuples[1].Part {
+		t.Fatalf("tuples %+v, want the live and dangling rows at one ctid in two partitions", tuples)
+	}
+
+	removed, err := ctx.DeleteDanglingJoinRows(context.Background())
+	if err != nil {
+		t.Fatalf("DeleteDanglingJoinRows: %v", err)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d resource_tags rows, want only the dangling one", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID); n != 1 {
+		t.Fatal("the sweep deleted the live link at the dangling row's ctid in the other partition")
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ?", missingJoinRefID); n != 0 {
+		t.Error("the dangling row survived")
+	}
+}
+
+// The read takes ACCESS SHARE on the join table, which waits behind an
+// ACCESS EXCLUSIVE lock (ALTER TABLE, VACUUM FULL, a plain REINDEX's table
+// lock). It waits at most danglingJoinRowReadLockTimeout: the table fails,
+// the error names it, and the sweep goes on to the tables after it.
+func TestDanglingJoinRowSweepPassesATableItCannotRead_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	tag := &models.Tag{Name: "join-sweep-unreadable-table"}
+	if err := ctx.db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	holder := ctx.db.Begin()
+	if holder.Error != nil {
+		t.Fatalf("begin: %v", holder.Error)
+	}
+	t.Cleanup(func() { holder.Rollback() })
+	// The first join table by name; resource_tags comes after it.
+	if err := holder.Exec("LOCK TABLE group_related_groups IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	removed, err := ctx.DeleteDanglingJoinRows(c)
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "group_related_groups") {
+		t.Errorf("error %v, want one naming group_related_groups", err)
+	}
+	if c.Err() != nil {
+		t.Errorf("the sweep ran into its deadline (%v): it waited on the lock without bound", elapsed)
+	}
+	if got := removed["resource_tags"]; got != 1 {
+		t.Errorf("removed %d from resource_tags, want 1", got)
+	}
+	if elapsed > 12*time.Second {
+		t.Errorf("the sweep took %v", elapsed)
+	}
+}
+
+// A dangling row turned into a live link after the delete has taken its
+// statement snapshot but before it locks the row: here the delete waits at the
+// gate while another session points the row at an existing resource and
+// commits. The delete's snapshot still shows the old, dangling version, but
+// locking it finds the update, and the delete rechecks the new version, which
+// has another key and a resource that exists. Nothing is deleted.
+func TestDanglingJoinRowRelinkedWhileTheDeleteWaitsIsKept_Postgres(t *testing.T) {
+	ctx, dsn := newMassEditPGContextWithDSN(t)
+	tag := &models.Tag{Name: "join-sweep-relinked"}
+	res := &models.Resource{Name: "join-sweep-relinked"}
+	for _, row := range []any{tag, res} {
+		if err := ctx.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T: %v", row, err)
+		}
+	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
+	recordJoinRowDeletes(t, ctx)
+	release := gateJoinRowDeletes(t, ctx, dsn, "resource_tags")
+
+	sweep := startJoinSweep(ctx)
+	waitForJoinSweepLockWaiter(t, ctx, "l.locktype = 'advisory'", "the sweep's delete waiting at the gate", sweep)
+	if err := ctx.db.Exec("UPDATE resource_tags SET resource_id = ? WHERE resource_id = ?", res.ID, missingJoinRefID).Error; err != nil {
+		t.Fatalf("relink: %v", err)
+	}
+	release()
+
+	removed := awaitJoinSweep(t, sweep)
+	if got := removed["resource_tags"]; got != 0 {
+		t.Errorf("removed %d resource_tags rows, want 0", got)
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM resource_tags WHERE resource_id = ? AND tag_id = ?", res.ID, tag.ID); n != 1 {
+		t.Fatal("the relinked row is gone")
+	}
+	if n := countDanglingSweepRows(t, ctx, "SELECT COUNT(*) FROM join_sweep_deleted"); n != 0 {
+		t.Fatalf("the sweep's delete removed %d rows", n)
 	}
 }
