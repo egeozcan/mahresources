@@ -83,17 +83,26 @@ for plugin-rendered markup to change the block it belongs to.
        onchange="mahBlock.saveContent(42, {label: this.value})">
 ```
 
-Four properties of the bridge decide how a plugin should use it:
+Five properties of the bridge decide how a plugin should use it:
 
 **Both mutators replace, they do not merge.** The request body is exactly the object
 passed in, so `saveContent(id, {label: x})` drops every other key the block's content
 had. Read the current value with `getBlock` and spread it if you mean to change one
 field.
 
-**Failure is silent.** Both methods catch their own errors, put the message on the
-editor's error banner, and do not rethrow -- so the returned promise resolves
-`undefined` whether the write succeeded or failed. A plugin cannot detect a failed
-write by awaiting it.
+**Failure does not reject.** Both methods catch their own errors and never throw, so
+`await` is safe. `saveContent` resolves `true` when the write landed and `false` when it
+did not. `updateState` resolves `{ ok: true }` or `{ ok: false, error }`. A failed write
+shows on the block itself: a red rule in the gutter, a line saying why and a Retry
+button, and the note's mode bar counts it. Retry sends the newest content or state again.
+A network error, a 408, a 429 or a 5xx is retried automatically after 2 seconds and again
+after 10 seconds before the failure shows; any other error status shows at once.
+
+**`updateState` coalesces.** One PATCH per block is in flight, and a call that is
+superseded by a newer one before it is sent sends nothing: only the newest state goes
+out, which is safe because the server replaces the block's whole state on every call.
+A superseded call still resolves, with the newest state's result, so a plugin that awaits
+every call keeps working.
 
 **`getBlock` can return `null` for a block that is on the page.** The bridge is
 installed before the editor loads its blocks, deliberately: plugin markup can be in

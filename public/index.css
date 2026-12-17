@@ -7387,6 +7387,90 @@ progress.export-progress-bar::-moz-progress-bar {
     width: 2rem;
 }
 
+/* The save status mark under the handle: an amber dot once a save has taken a
+   while, a check for 2s after it landed. Decorative (aria-hidden); the bar and
+   the block's own alert carry the status for a screen reader. */
+.block-save-mark {
+    position: absolute;
+    top: 1.75rem;
+    left: 0.5rem;
+    width: 1rem;
+    height: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.block-save-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background: #d97706;
+}
+
+.block-save-check {
+    width: 0.875rem;
+    height: 0.875rem;
+    color: #15803d;
+}
+
+/* A failed block: a 2px red rule at the card's left edge (a border, so forced
+   colors keeps it) and one line under the block with the reason and Retry. The
+   rule is square, as the active block's is. */
+.block-card[data-save-status="error"] {
+    background: #fef2f2;
+    border-top-right-radius: 0.25rem;
+    border-bottom-right-radius: 0.25rem;
+}
+
+.block-save-rule {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-left: 2px solid #b91c1c;
+    pointer-events: none;
+}
+
+.block-save-error {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #b91c1c;
+}
+
+.block-save-retry {
+    min-height: 1.5rem;
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+    border: 1px solid #fca5a5;
+    border-radius: 0.25rem;
+    background: #fff;
+    color: #b91c1c;
+}
+
+.block-save-retry:hover {
+    background: #fef2f2;
+}
+
+.block-save-retrying {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+@media (forced-colors: active) {
+    .block-card[data-save-status="error"] {
+        outline: 2px solid LinkText;
+    }
+}
+
 /* The block's content. The 4px of padding, taken back by the same negative
    margin, is room for a focus ring or shadow inside the scroll box of the
    types below, which would otherwise clip it. Content stays where it was. */

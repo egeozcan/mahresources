@@ -1,0 +1,531 @@
+/**
+ * Save status, retry and the beforeunload prompt in blockEditor
+ * (docs/plans/2026-12-17-note-editing-ux.md, section 4). Everything runs on
+ * fake timers: the editor's clock (`_now`, `_later`) is Date and setTimeout.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { reactive } from '@vue/reactivity';
+import { blockEditor } from './blockEditor.js';
+
+type Pending = { url: string; body: any; init: any; resolve: (r: Response) => void; reject: (e: Error) => void };
+let pending: Pending[];
+let win: EventTarget;
+let listeners: string[];
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+
+function editor(blocks: any[] = [{ id: 7, type: 'text', content: { text: 'old' } }]) {
+  const ed: any = reactive(blockEditor(1, blocks));
+  ed.$nextTick = (fn: () => void) => fn();
+  ed.$refs = { liveRegion: { textContent: '' } };
+  return ed;
+}
+
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+// The invariant: error is exactly the union of the three failure records.
+function expectInvariant(ed: any) {
+  const union = new Set([...ed._failedSaves, ...ed._statePatchFailed, ...ed._failedHooks]);
+  for (const [id, status] of Object.entries(ed.saveStatus)) {
+    expect(status === 'error', `block ${id}`).toBe(union.has(Number(id)));
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  pending = [];
+  listeners = [];
+  win = new EventTarget();
+  const add = win.addEventListener.bind(win);
+  const remove = win.removeEventListener.bind(win);
+  win.addEventListener = ((type: string, fn: any, o?: any) => { listeners.push(type); add(type, fn, o); }) as any;
+  win.removeEventListener = ((type: string, fn: any, o?: any) => { listeners.splice(listeners.indexOf(type), 1); remove(type, fn, o); }) as any;
+  vi.stubGlobal('window', win);
+  vi.stubGlobal('fetch', vi.fn((url: string, init: any) => new Promise<Response>((resolve, reject) => {
+    pending.push({ url, body: init?.body ? JSON.parse(init.body) : null, init, resolve, reject });
+  })));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('transient retry', () => {
+  it('a 503 then success never shows an error, rolls nothing back and writes no banner', async () => {
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'new' });
+    await tick(600);
+    expect(pending).toHaveLength(1);
+    pending[0].resolve(json(503, { error: 'busy' }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('saving');
+    expect(ed.saveRetrying[7]).toBe(true);
+    expect(ed.blocks[0].content.text).toBe('new');
+    expect(ed.error).toBeNull();
+    await tick(2000);
+    expect(pending).toHaveLength(2);
+    pending[1].resolve(json(200, { content: { text: 'new' } }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('saved');
+    expect(ed.saveRetrying[7]).toBeUndefined();
+    expect(ed.error).toBeNull();
+    expectInvariant(ed);
+  });
+
+  it('three 503s turn to error after the second retry (2s then 10s)', async () => {
+    const ed = editor();
+    const done = ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(503, { error: 'busy' }));
+    await tick(1999);
+    expect(pending).toHaveLength(1);
+    await tick(1);
+    expect(pending).toHaveLength(2);
+    pending[1].resolve(json(503, { error: 'busy' }));
+    await tick(9999);
+    expect(pending).toHaveLength(2);
+    expect(ed.saveStatus[7]).toBe('saving');
+    await tick(1);
+    expect(pending).toHaveLength(3);
+    pending[2].resolve(json(503, { error: 'still busy' }));
+    expect(await done).toBe(false);
+    expect(ed.saveStatus[7]).toBe('error');
+    expect(ed.saveError[7]).toBe('still busy');
+    expect(ed.error).toBeNull();
+    expectInvariant(ed);
+  });
+
+  it('a 400 is permanent: error at once, no retry scheduled', async () => {
+    const ed = editor();
+    const done = ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'bad' }));
+    expect(await done).toBe(false);
+    await tick(20000);
+    expect(pending).toHaveLength(1);
+    expect(ed.saveStatus[7]).toBe('error');
+  });
+
+  it('a network error is transient', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].reject(new TypeError('Failed to fetch'));
+    await tick(2000);
+    expect(pending).toHaveLength(2);
+  });
+
+  it('a 429 waits for its Retry-After', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(429, { error: 'slow down' }, { 'Retry-After': '5' }));
+    await tick(4999);
+    expect(pending).toHaveLength(1);
+    await tick(1);
+    expect(pending).toHaveLength(2);
+  });
+
+  it('401 and 403 are permanent and say what to do', async () => {
+    const ed = editor();
+    const a = ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(401, { error: 'unauthorized' }));
+    await a;
+    expect(ed.saveError[7]).toBe("You're signed out. Sign in again in another tab, then Retry");
+    const b = ed.retrySave(7);
+    await tick(0);
+    pending[1].resolve(json(403, { error: 'forbidden' }));
+    await b;
+    expect(ed.saveError[7]).toBe("You can't edit this note any more");
+  });
+
+  it('a newer edit supersedes a scheduled retry', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(503, {}));
+    await tick(0);
+    ed.updateBlockContent(7, { text: 'ab' });
+    await tick(0);
+    expect(pending).toHaveLength(2);
+    expect(pending[1].body.content.text).toBe('ab');
+    await tick(20000);
+    expect(pending).toHaveLength(2); // the old retry never fires
+  });
+
+  it('Done cancels the scheduled retries and retries once at once', async () => {
+    const ed = editor();
+    ed.editMode = true;
+    ed.refreshRenderedText = () => {};
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(503, {}));
+    await tick(0);
+    const leave = ed.toggleEditMode();
+    await tick(0);
+    expect(pending).toHaveLength(2);
+    pending[1].resolve(json(503, {}));
+    await leave;
+    expect(ed.editMode).toBe(true);
+    expect(ed.saveStatus[7]).toBe('error');
+    await tick(20000);
+    expect(pending).toHaveLength(2); // timers were cancelled
+  });
+});
+
+describe('save status machine', () => {
+  it('a save overtaken by a newer edit never reports saved', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    ed.updateBlockContentDebounced(7, { text: 'ab' });
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('pending');
+    await tick(600);
+    expect(ed.saveStatus[7]).toBe('saving');
+  });
+
+  it('a failure followed by a newer success clears the error', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('error');
+    ed.updateBlockContent(7, { text: 'b' });
+    await tick(0);
+    pending[1].resolve(json(200, { content: { text: 'b' } }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('saved');
+    expect(ed.saveError[7]).toBeUndefined();
+    expectInvariant(ed);
+  });
+
+  it('deleting a block clears its entry', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    const del = ed.deleteBlock(7);
+    await tick(0);
+    pending[1].resolve(json(200, {}));
+    await del;
+    expect(ed.saveStatus[7]).toBeUndefined();
+    expect(ed.failedCount).toBe(0);
+  });
+
+  it('the gutter dot appears only after 400ms and the check clears after 2s', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    await tick(100);
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed.saveDot[7]).toBeFalsy(); // a 100ms save draws no dot
+    expect(ed.saveCheck[7]).toBe(true);
+    await tick(2000);
+    expect(ed.saveCheck[7]).toBe(false);
+
+    ed.updateBlockContent(7, { text: 'b' });
+    await tick(0);
+    await tick(399);
+    expect(ed.saveDot[7]).toBeFalsy();
+    await tick(1);
+    expect(ed.saveDot[7]).toBe(true);
+    expect(ed.barSaving).toBe(true);
+    expect(ed.saveSummary).toBe('Saving…');
+  });
+
+  it('the bar reads Editing, then the saved time, and counts failures', async () => {
+    vi.setSystemTime(new Date(2026, 11, 17, 14, 2, 0));
+    const ed = editor([{ id: 7, type: 'text', content: { text: 'o' } }, { id: 8, type: 'text', content: { text: 'p' } }]);
+    expect(ed.saveSummary).toBe('Editing');
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed.saveSummary).toBe('All changes saved · 14:02');
+    ed.updateBlockContent(8, { text: 'b' });
+    await tick(0);
+    pending[1].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    expect(ed.saveSummary).toBe("Couldn't save 1 block");
+  });
+
+  it('says "All changes saved" once per burst, 2s after the last save', async () => {
+    const ed = editor();
+    const region = ed.$refs.liveRegion;
+    for (const text of ['a', 'ab', 'abc']) {
+      ed.updateBlockContentDebounced(7, { text });
+      await tick(200);
+    }
+    await tick(500);
+    pending[0].resolve(json(200, { content: { text: 'abc' } }));
+    await tick(1999);
+    expect(region.textContent).not.toBe('All changes saved');
+    await tick(300);
+    expect(region.textContent).toBe('All changes saved');
+    region.textContent = '';
+    await tick(10000);
+    expect(region.textContent).toBe('');
+  });
+
+  it('announces All changes saved when the last failed block recovers', async () => {
+    const ed = editor();
+    const region = ed.$refs.liveRegion;
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(3000);
+    region.textContent = '';
+    ed.retrySave(7);
+    await tick(0);
+    pending[1].resolve(json(200, { content: { text: 'a' } }));
+    await tick(2500);
+    expect(region.textContent).toBe('All changes saved');
+  });
+});
+
+describe('state saves', () => {
+  const todos = () => editor([{ id: 3, type: 'todos', content: { items: [] }, state: {} }]);
+
+  it('serialises PATCHes and sends only the newest queued state', async () => {
+    const ed = todos();
+    const a = ed.updateBlockState(3, { checked: ['1'] });
+    const b = ed.updateBlockState(3, { checked: ['1', '2'] });
+    const c = ed.updateBlockState(3, { checked: [] });
+    await tick(0);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].body.state).toEqual({ checked: ['1'] });
+    pending[0].resolve(json(200, { state: { checked: ['1'] } }));
+    await tick(0);
+    expect(pending).toHaveLength(2);
+    expect(pending[1].body.state).toEqual({ checked: [] });
+    pending[1].resolve(json(200, { state: { checked: [] } }));
+    // every call resolves, with the newest state's result
+    expect(await a).toEqual({ ok: true });
+    expect(await b).toEqual({ ok: true });
+    expect(await c).toEqual({ ok: true });
+  });
+
+  it('a failed PATCH resolves { ok: false } and marks the block, never the banner', async () => {
+    const ed = todos();
+    const p = ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'nope' }));
+    expect(await p).toEqual({ ok: false, error: 'nope' });
+    expect(ed.saveStatus[3]).toBe('error');
+    expect(ed.error).toBeNull();
+    expectInvariant(ed);
+  });
+
+  it('an older PATCH failing after a newer one was queued changes nothing', async () => {
+    const ed = todos();
+    ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    ed.updateBlockState(3, { checked: ['2'] });
+    pending[0].resolve(json(400, { error: 'old failed' }));
+    await tick(0);
+    expect(ed.saveStatus[3]).not.toBe('error');
+    pending[1].resolve(json(200, { state: { checked: ['2'] } }));
+    await tick(0);
+    expect(ed.saveStatus[3]).toBe('saved');
+  });
+
+  it('Retry re-sends the newest state even after a content save wrote the server state back', async () => {
+    const ed = todos();
+    const p = ed.updateBlockState(3, { checked: ['1'] });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'nope' }));
+    await p;
+    const c = ed.updateBlockContent(3, { items: [{ id: '1', label: 'x' }] });
+    await tick(0);
+    pending[1].resolve(json(200, { content: { items: [{ id: '1', label: 'x' }] }, state: {} }));
+    await c;
+    expect(ed.saveStatus[3]).toBe('error'); // the state side is still failed
+    ed.retrySave(3);
+    await tick(0);
+    expect(pending[2].url).toContain('/state');
+    expect(pending[2].body.state).toEqual({ checked: ['1'] });
+    pending[2].resolve(json(200, { state: { checked: ['1'] } }));
+    await tick(0);
+    expect(ed.saveStatus[3]).toBe('saved');
+    expectInvariant(ed);
+  });
+
+  it('content fails then state succeeds: the content side stays error with its pending value', async () => {
+    const ed = todos();
+    ed.updateBlockContent(3, { items: [] });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'c' }));
+    await tick(0);
+    ed.updateBlockState(3, { checked: [] });
+    await tick(0);
+    pending[1].resolve(json(200, { state: { checked: [] } }));
+    await tick(0);
+    expect(ed.saveStatus[3]).toBe('error');
+    expect(ed._pendingUpdates[3]).toEqual({ items: [] });
+    expectInvariant(ed);
+  });
+
+  it('three unawaited mahBlock.updateState calls all resolve: one PATCH for the first, one for the last', async () => {
+    const ed = todos();
+    const calls = [1, 2, 3].map((n) => ed.updateBlockState(3, { n }));
+    await tick(0);
+    pending[0].resolve(json(200, { state: { n: 1 } }));
+    await tick(0);
+    pending[1].resolve(json(200, { state: { n: 3 } }));
+    const results = await Promise.all(calls);
+    expect(results.every((r: any) => r.ok)).toBe(true);
+    expect(pending.map((p) => p.body.state.n)).toEqual([1, 3]);
+  });
+});
+
+describe('flush, visibility and online', () => {
+  it('flushPendingUpdates sets saving and its keepalive result sets saved or error', async () => {
+    const ed = editor([{ id: 7, type: 'text', content: { text: 'o' } }, { id: 8, type: 'text', content: { text: 'p' } }]);
+    ed.updateBlockContentDebounced(7, { text: 'a' });
+    ed.updateBlockContentDebounced(8, { text: 'b' });
+    ed.flushPendingUpdates();
+    expect(ed.saveStatus[7]).toBe('saving');
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    pending[1].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    expect(ed.saveStatus[7]).toBe('saved');
+    expect(ed.saveStatus[8]).toBe('error');
+    expect(ed._pendingUpdates[8]).toEqual({ text: 'b' }); // kept for Retry
+    expectInvariant(ed);
+    // Retry sends it through the queue
+    ed.retrySave(8);
+    await tick(0);
+    expect(pending[2].body.content).toEqual({ text: 'b' });
+  });
+
+  it('a hidden page sends the queue request with keepalive, within the shared quota', async () => {
+    vi.stubGlobal('document', { visibilityState: 'hidden' });
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'a' });
+    ed.onPageHidden();
+    await tick(0);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].init.keepalive).toBe(true);
+    expect(ed._keepaliveBytes).toBeGreaterThan(0);
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(ed._keepaliveBytes).toBe(0);
+    // over the budget goes without keepalive
+    ed.updateBlockContent(7, { text: 'x'.repeat(61 * 1024) });
+    await tick(0);
+    expect(pending[1].init.keepalive).toBeUndefined();
+  });
+
+  it('retries every failed block when the network comes back and when the page is visible again', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    ed._onOnline = () => { ed.retryFailedSaves(); };
+    ed._onOnline();
+    await tick(0);
+    expect(pending).toHaveLength(2);
+    expect(pending[1].body.content.text).toBe('a');
+  });
+});
+
+describe('the beforeunload prompt', () => {
+  const armed = () => listeners.includes('beforeunload');
+
+  it('an idle editor has no listener', () => {
+    editor();
+    expect(armed()).toBe(false);
+  });
+
+  it('a block in error arms it and a successful retry disarms it', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(400, { error: 'no' }));
+    await tick(0);
+    expect(armed()).toBe(true);
+    ed.retrySave(7);
+    await tick(0);
+    pending[1].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(armed()).toBe(false);
+  });
+
+  it('a save in flight over 2 seconds arms it, a fast one never does', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    await tick(1999);
+    expect(armed()).toBe(false);
+    await tick(1);
+    expect(armed()).toBe(true);
+    pending[0].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(armed()).toBe(false);
+
+    ed.updateBlockContent(7, { text: 'b' });
+    await tick(0);
+    await tick(500);
+    pending[1].resolve(json(200, { content: { text: 'b' } }));
+    await tick(3000);
+    expect(armed()).toBe(false);
+  });
+
+  it('stays armed during a transient retry window and disarms once the retry succeeds', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    pending[0].resolve(json(503, {}));
+    await tick(2100);
+    expect(armed()).toBe(true);
+    pending[1].resolve(json(200, { content: { text: 'a' } }));
+    await tick(0);
+    expect(armed()).toBe(false);
+  });
+
+  it('an edit queued behind its own in-flight save arms it', async () => {
+    const ed = editor();
+    ed.updateBlockContent(7, { text: 'a' });
+    await tick(0);
+    expect(armed()).toBe(false);
+    ed.updateBlockContentDebounced(7, { text: 'ab' });
+    await tick(0);
+    expect(armed()).toBe(true);
+  });
+
+  it('pending bodies over 60 KiB arm it; under it they do not', async () => {
+    const ed = editor([{ id: 7, type: 'text', content: { text: '' } }, { id: 8, type: 'text', content: { text: '' } }]);
+    ed.updateBlockContentDebounced(7, { text: 'x'.repeat(50 * 1024) });
+    expect(armed()).toBe(false);
+    ed.updateBlockContentDebounced(8, { text: 'y'.repeat(20 * 1024) });
+    expect(armed()).toBe(true);
+    await tick(600);
+    pending.forEach((p, i) => p.resolve(json(200, { content: { text: i ? 'y' : 'x' } })));
+    await tick(0);
+    expect(armed()).toBe(false);
+  });
+
+  it('a pending edit while offline arms it', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'a' });
+    expect(armed()).toBe(true);
+  });
+
+  it('the handler asks the browser to prompt', () => {
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'x'.repeat(61 * 1024) });
+    const event = new Event('beforeunload', { cancelable: true });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+});

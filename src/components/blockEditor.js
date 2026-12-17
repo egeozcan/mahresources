@@ -9,6 +9,29 @@ const MAX_CHAR = 'z'.charCodeAt(0); // 122
 
 const SAVE_DEBOUNCE_MS = 500;
 
+// A save that fails with a network error, a 408, 429 or 5xx is retried after
+// these waits before the block turns to `error`; meanwhile it stays `saving`.
+const RETRY_DELAYS_MS = [2000, 10000];
+// The gutter dot and the bar's "Saving..." show only once a save has taken this
+// long, and the gutter check clears after SAVED_MARK_MS, so continuous typing
+// with fast saves shows nothing until the burst settles.
+const STATUS_DELAY_MS = 400;
+const SAVED_MARK_MS = 2000;
+// "All changes saved" is announced once every save has settled and this long
+// has passed with no new edit: once per burst, never per autosave.
+const SETTLE_ANNOUNCE_MS = 2000;
+// A save in flight longer than this arms the beforeunload prompt. Two seconds is
+// where a save is slower than the editor's own debounce plus a normal round trip
+// on the deployed host (saves there settle in well under 500ms): arming earlier
+// would prompt on ordinary edits, arming later would let a stalled save leave
+// unprompted.
+const SLOW_SAVE_MS = 2000;
+// The browser's keepalive quota is 64 KiB of body in flight, shared by every
+// keepalive request on the page. 60 KiB leaves 4 KiB for headers and any other
+// keepalive request. Pending edits adding up to more than this cannot all be
+// trusted to the unload flush, and are covered by the beforeunload prompt.
+const KEEPALIVE_BUDGET_BYTES = 60 * 1024;
+
 // What a new note app block holds: a page that passes the lint (no controls, so
 // nothing to label) and says what to do next.
 const APP_STARTER_CONTENT = {
@@ -56,6 +79,15 @@ export function blockEditor(noteId, initialBlocks = []) {
   // that opened it, where focus was, how to place it and its timers. Elements stay
   // out of the reactive state like the maps above.
   let picker = null;
+  // Scheduled save retries by key ('c:<id>' content, 's:<id>' state): calling
+  // the stored function ends the wait early ('superseded' by a newer edit, or
+  // 'now' when Done retries at once). Timers for the status marks, kept out of
+  // the reactive state like the maps above.
+  const retryWaits = new Map();
+  const markTimers = new Map();
+  const slowTimers = new Map();
+  let barTimer = null;
+  let settleTimer = null;
   return {
     noteId,
     blocks: initialBlocks,
@@ -153,6 +185,40 @@ export function blockEditor(noteId, initialBlocks = []) {
     _inFlight: new Set(),
     // Blocks whose most recent save failed; cleared by a later successful save.
     _failedSaves: new Set(),
+    // The same for state PATCHes and for leave hooks (a spreadsheet's flush on
+    // Done). A block's status is `error` exactly when it is in one of the three.
+    _statePatchFailed: new Set(),
+    _failedHooks: new Set(),
+    // Per-block save status for the mark in the gutter, the error line and the
+    // mode bar: idle | pending | saving | saved | error. It lives here, never on
+    // the block objects, which loadBlocks() replaces. saveError holds the last
+    // failure's message; saveRetrying marks a save waiting out a transient
+    // failure; saveDot and saveCheck are the gutter marks after their delays.
+    saveStatus: {},
+    saveError: {},
+    saveRetrying: {},
+    saveDot: {},
+    saveCheck: {},
+    failedCount: 0,
+    barSaving: false,
+    barNotice: '',
+    lastSavedAt: null,
+    _edited: false,
+    _burstOpen: false,
+    _wasBusy: false,
+    _guardOn: false,
+    // Saves in flight per block (content and state together), when the first of
+    // them started, and keepalive bytes in flight.
+    _sending: {},
+    _savingSince: {},
+    _keepaliveBytes: 0,
+    // State PATCHes: the newest state per block (cleared only by the success of
+    // a PATCH carrying it), a counter that says which request that is, the
+    // serialising chain and how many are running.
+    _statePatchPending: {},
+    _stateSeq: {},
+    _statePatchChains: {},
+    _stateRunning: {},
     _leavingEditMode: false,
     // Text blocks as the server renders them for display (markdown, mentions,
     // shortcodes against the note), by block id. Read from the page on init,
@@ -264,9 +330,18 @@ export function blockEditor(noteId, initialBlocks = []) {
       // visibilitychange(hidden) cover tab close, back/forward, and bfcache.
       this._flushPendingUpdates = () => this.flushPendingUpdates();
       window.addEventListener('pagehide', this._flushPendingUpdates);
-      document.addEventListener('visibilitychange', () => {
+      // A failed save is retried once when the network comes back and once when
+      // the page becomes visible again; either also changes what the unload
+      // prompt must guard (offline, pending edits).
+      this._onOnline = () => { this.retryFailedSaves(); this._syncGuard(); };
+      this._onOffline = () => this._syncGuard();
+      this._onVisible = () => {
         if (document.visibilityState === 'hidden') this.onPageHidden();
-      });
+        else this.retryFailedSaves();
+      };
+      window.addEventListener('online', this._onOnline);
+      window.addEventListener('offline', this._onOffline);
+      document.addEventListener('visibilitychange', this._onVisible);
     },
 
     destroy() {
@@ -277,6 +352,11 @@ export function blockEditor(noteId, initialBlocks = []) {
       document.removeEventListener('pointerup', this._onPointerUp, true);
       document.removeEventListener('pointercancel', this._onPointerUp, true);
       this._releaseSheetHold?.();
+      if (this._flushPendingUpdates) window.removeEventListener('pagehide', this._flushPendingUpdates);
+      if (this._onOnline) window.removeEventListener('online', this._onOnline);
+      if (this._onOffline) window.removeEventListener('offline', this._onOffline);
+      if (this._onVisible) document.removeEventListener('visibilitychange', this._onVisible);
+      if (this._guardOn) window.removeEventListener('beforeunload', this._onBeforeUnload);
       clearTimeout(this._announceTimer);
       this._barObservers?.forEach((ro) => ro.disconnect());
       this._barObservers = null;
@@ -696,9 +776,11 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     // Best-effort synchronous flush of pending optimistic edits using fetch
     // keepalive so an in-flight navigation does not abort the save. No awaiting
-    // and no UI update: this only runs as the page goes away. Only an edit
-    // that was never sent goes out, so this cannot resend older content; queued
-    // saves for the block are superseded in case the page is restored.
+    // and no UI update beyond the block's status: this only runs as the page goes
+    // away. Only an edit that was never sent goes out, so this cannot resend older
+    // content; queued saves for the block are superseded in case the page is
+    // restored. The pending entry is dropped only when the request succeeds, so
+    // after a bfcache restore the statuses are right and Retry has the content.
     flushPendingUpdates() {
       const ids = Object.keys(this._pendingUpdates);
       for (const id of ids) {
@@ -711,7 +793,23 @@ export function blockEditor(noteId, initialBlocks = []) {
           save.seq++;
           save.sentEditSeq = save.editSeq;
         }
-        delete this._pendingUpdates[id];
+        const blockId = save ? Number(id) : id;
+        this._beginSend(blockId);
+        const editSeq = save?.editSeq;
+        const settle = (ok, message) => {
+          if (ok) {
+            if (!save || save.editSeq === editSeq) {
+              delete this._pendingUpdates[id];
+              delete this._prevContent[id];
+            }
+            this._failedSaves.delete(blockId);
+            delete this.saveError[blockId];
+          } else {
+            this._failedSaves.add(blockId);
+            this.saveError[blockId] = message;
+          }
+          this._endSend(blockId);
+        };
         let sent = Promise.resolve();
         try {
           // window.fetch is CSRF-wrapped and preserves keepalive.
@@ -722,16 +820,23 @@ export function blockEditor(noteId, initialBlocks = []) {
             keepalive: true
           });
         } catch (e) {
-          // Best effort on unload; nothing useful to do with the error here.
+          // Best effort on unload; the content stays pending for Retry.
+          settle(false, e?.message || 'Save failed');
+          continue;
         }
         // If the page comes back from the bfcache, later saves for this block
         // queue behind this one instead of racing it, and a later failed save
         // rolls back to this content once it is known to be saved.
-        if (save) {
-          save.chain = Promise.resolve(sent).then((res) => {
-            if (res && res.ok) this._prevContent[id] = content;
-          }).catch(() => {});
-        }
+        const outcome = Promise.resolve(sent).then(async (res) => {
+          if (res && res.ok) {
+            this._prevContent[id] = content;
+            settle(true);
+          } else {
+            const data = res ? await res.json().catch(() => ({})) : {};
+            settle(false, this._saveMessage({ status: res?.status, message: data.error || `Failed to update block: ${res?.status}` }));
+          }
+        }).catch((e) => settle(false, e?.message || 'Save failed'));
+        if (save) save.chain = outcome.catch(() => {});
       }
     },
 
@@ -1290,6 +1395,8 @@ export function blockEditor(noteId, initialBlocks = []) {
         this.anchorBlockId = anchor;
         this.editingBlocks.clear();
         this.currentBlockId = null;
+        this._edited = false;
+        this.lastSavedAt = null;
         // Each text block's rendering keeps its height, and every editor near the
         // viewport is created in the same flush that turns edit mode on.
         this._captureViewHeights();
@@ -1323,8 +1430,9 @@ export function blockEditor(noteId, initialBlocks = []) {
       try {
         // Blocks that save on their own; started first, awaited last, and
         // always awaited, so no grid is unlocked while its hook still runs
+        const hookEntries = [...leaveEditHooks.entries()];
         const hooks = Promise.allSettled(
-          [...leaveEditHooks.values()].map((hook) => {
+          hookEntries.map(([, hook]) => {
             try {
               return hook();
             } catch (err) {
@@ -1332,12 +1440,18 @@ export function blockEditor(noteId, initialBlocks = []) {
             }
           })
         );
+        // A retry waiting out a transient failure does not make Done wait: every
+        // failed block is retried at once, and if that fails Done refuses.
+        this._retryNowAll();
         // Retry saves that failed earlier. Their error may already have been
         // cleared by another block's successful save, and refusing to leave
         // with nothing on screen would look like a dead button.
         for (const blockId of [...this._failedSaves]) {
           const content = this._pendingUpdates[blockId];
           if (content !== undefined) this.updateBlockContent(blockId, content);
+        }
+        for (const blockId of [...this._statePatchFailed]) {
+          if (this._statePatchPending[blockId] !== undefined) this.updateBlockState(blockId, this._statePatchPending[blockId]);
         }
         // Typing can continue while this waits, so send debounced saves and
         // wait again until nothing is left either queued or in flight.
@@ -1351,13 +1465,23 @@ export function blockEditor(noteId, initialBlocks = []) {
           }
         };
         await drain();
-        if ((await hooks).some((r) => r.status === 'rejected')) ok = false;
+        const hookResults = await hooks;
+        hookResults.forEach((result, i) => {
+          const id = hookEntries[i][0];
+          if (result.status === 'rejected') {
+            ok = false;
+            this._failedHooks.add(id);
+            this.saveError[id] = this._saveMessage(result.reason);
+          } else {
+            this._failedHooks.delete(id);
+            if (!this._failedSaves.has(id) && !this._statePatchFailed.has(id)) delete this.saveError[id];
+          }
+          this._syncStatus(id);
+        });
         // Other blocks' text inputs stay editable while the hooks wait
         await drain();
-        if (!ok || this._failedSaves.size) {
-          // Normally the failed request's own message is showing; never
-          // refuse silently.
-          if (!this.error) this.error = 'Some changes could not be saved. Try again.';
+        if (!ok || this._failedSaves.size || this._statePatchFailed.size || this._failedHooks.size) {
+          this._refuseLeaving();
           return;
         }
         this.closePicker('none');
@@ -1381,6 +1505,21 @@ export function blockEditor(noteId, initialBlocks = []) {
       } finally {
         this._leavingEditMode = false;
       }
+    },
+
+    // Done found failed blocks. Each shows its own alert, so the page banner stays
+    // out of it: the bar names the first failed block, focus goes to its Retry
+    // and the polite live region says it once.
+    _refuseLeaving() {
+      const failed = this.blocks.map((b, i) => ({ id: b.id, n: i + 1 })).filter((b) => this.saveStatus[b.id] === 'error');
+      if (!failed.length) {
+        if (!this.error) this.error = 'Some changes could not be saved. Try again.';
+        return;
+      }
+      const message = `Not saved: block ${failed[0].n}. Retry the save on the block.`;
+      this.barNotice = message;
+      this.announce(message);
+      this.$nextTick(() => this._blockCard(failed[0].id)?.querySelector('[data-block-save-retry]')?.focus());
     },
 
     _readRenderedText(container) {
@@ -2270,7 +2409,10 @@ export function blockEditor(noteId, initialBlocks = []) {
       const save = this._saveState(blockId);
       this._bumpRevision(blockId);
       this._pendingUpdates[blockId] = content;
-      return ++save.editSeq;
+      const seq = ++save.editSeq;
+      this._markEdit();
+      this._syncStatus(blockId);
+      return seq;
     },
 
     _flushSaveTimers() {
@@ -2287,6 +2429,8 @@ export function blockEditor(noteId, initialBlocks = []) {
     _enqueueSave(blockId, content, editSeq) {
       const save = this._saveState(blockId);
       const seq = ++save.seq;
+      // A retry waiting out a failure gives way to this newer save.
+      this._wakeRetry('c:' + blockId, 'superseded');
       const run = save.chain.catch(() => {}).then(() => {
         if (save.seq !== seq || save.deleted) return;
         save.sentEditSeq = Math.max(save.sentEditSeq, editSeq);
@@ -2309,7 +2453,9 @@ export function blockEditor(noteId, initialBlocks = []) {
 
     _drainAnnouncements() {
       const msg = this._announceQueue.shift();
-      const liveRegion = this.$refs && this.$refs.liveRegion;
+      // Not this.$refs alone: a save started from a block's own x-data runs with
+      // that component's $refs, which has no liveRegion.
+      const liveRegion = this._root?.querySelector?.('[data-live-region]') || (this.$refs && this.$refs.liveRegion);
       if (msg === undefined || !liveRegion) {
         this._announceTimer = null;
         return;
@@ -2954,22 +3100,18 @@ export function blockEditor(noteId, initialBlocks = []) {
     },
 
     // Internal method that performs the actual API call. Throws on failure so
-    // the save queue and leaving edit mode can see it.
+    // the save queue and leaving edit mode can see it. The request itself goes
+    // through _sendWithRetry, so a transient failure is retried before the
+    // bookkeeping below ever sees it: between attempts nothing is rolled back and
+    // the block stays `saving`.
     async _doUpdateBlockContent(blockId, content, save, editSeq) {
       this.error = null;
+      this._beginSend(blockId);
       try {
-        // No keepalive here: its quota (64 KiB of body in flight, shared by
-        // every keepalive request on the page) rejects a large block outright.
-        const res = await fetch(`/v1/note/block?id=${blockId}&noteId=${this.noteId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content })
-        });
-
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => ({}));
-          throw new Error(errorData.error || `Failed to update block: ${res.status}`);
-        }
+        const body = JSON.stringify({ content });
+        const res = await this._sendWithRetry('c:' + blockId, blockId, () => this._putContent(blockId, body));
+        // A newer edit took over while a retry was waiting: its save carries on.
+        if (res === null) return;
         const updated = await res.json();
         const newerLocalEdit = save.editSeq !== editSeq;
         const idx = this.blocks.findIndex(b => b.id === blockId);
@@ -2989,6 +3131,7 @@ export function blockEditor(noteId, initialBlocks = []) {
           this._prevContent[blockId] = updated.content;
         }
         this._failedSaves.delete(blockId);
+        delete this.saveError[blockId];
         this._bumpRevision(blockId);
         // A widget kept open while this save was unsettled may leave now.
         if (!newerLocalEdit) this._reconcileEditing();
@@ -3012,36 +3155,401 @@ export function blockEditor(noteId, initialBlocks = []) {
           }
           delete this._prevContent[blockId];
         }
+        // The failure shows on the block (its gutter rule and error line), not in
+        // the page banner, which is for structural failures.
         this._failedSaves.add(blockId);
-        this.error = err.message;
+        this.saveError[blockId] = this._saveMessage(err);
+        this._markEdit();
         console.error('Error updating block content:', err);
         throw err;
+      } finally {
+        this._endSend(blockId);
       }
     },
 
-    async updateBlockState(blockId, state) {
-      this.error = null;
-      try {
-        const res = await fetch(`/v1/note/block/state?id=${blockId}&noteId=${this.noteId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ state })
-        });
+    _putContent(blockId, body) {
+      return this._fetchBlock(`/v1/note/block?id=${blockId}&noteId=${this.noteId}`, 'PUT', body);
+    },
 
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => ({}));
-          throw new Error(errorData.error || `Failed to update block state: ${res.status}`);
+    // The request. While the page is hidden the ordered queue's own requests
+    // carry keepalive, so a save started as the page goes away survives it, as
+    // long as the keepalive bytes in flight stay within the shared quota; a
+    // request that would exceed it goes without, and the beforeunload prompt
+    // covers that block instead.
+    _fetchBlock(url, method, body) {
+      const init = { method, headers: { 'Content-Type': 'application/json' }, body };
+      let size = 0;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        size = new TextEncoder().encode(body).length;
+        if (this._keepaliveBytes + size <= KEEPALIVE_BUDGET_BYTES) {
+          init.keepalive = true;
+          this._keepaliveBytes += size;
+        } else {
+          size = 0;
         }
+      }
+      const sent = fetch(url, init);
+      if (size) {
+        const done = () => { this._keepaliveBytes = Math.max(0, this._keepaliveBytes - size); };
+        Promise.resolve(sent).then(done, done);
+      }
+      return sent;
+    },
+
+    /**
+     * Run a request, retrying a transient failure (a network error, a 408, a 429
+     * or a 5xx) after 2s and again after 10s (a 429's Retry-After wins). Resolves
+     * to the response once it is ok; to null when a newer edit took over while a
+     * retry waited; throws (an Error with `status`) once the failure is permanent
+     * or the retries are spent. `key` names the wait so a newer save, or Done, can
+     * end it early.
+     */
+    async _sendWithRetry(key, blockId, send) {
+      let attempt = 0;
+      let immediate = false;
+      try {
+        for (;;) {
+          let res = null;
+          let netErr = null;
+          try {
+            res = await send();
+          } catch (e) {
+            netErr = e;
+          }
+          if (res && res.ok) return res;
+          const status = res ? res.status : 0;
+          const transient = !res || status === 408 || status === 429 || status >= 500;
+          // Done never waits out a retry: a request that fails while leaving is
+          // final, and Done refuses with the block's error.
+          if (!transient || immediate || this._leavingEditMode || attempt >= RETRY_DELAYS_MS.length) {
+            throw await this._failure(res, netErr, 'Failed to update block');
+          }
+          let delay = RETRY_DELAYS_MS[attempt++];
+          if (status === 429) {
+            const after = Number(res.headers?.get?.('Retry-After'));
+            if (Number.isFinite(after) && after > 0) delay = after * 1000;
+          }
+          this.saveRetrying[blockId] = true;
+          const outcome = await new Promise((resolve) => {
+            const timer = this._later(() => { retryWaits.delete(key); resolve('timer'); }, delay);
+            retryWaits.set(key, (kind) => { clearTimeout(timer); retryWaits.delete(key); resolve(kind); });
+          });
+          if (outcome === 'superseded') return null;
+          if (outcome === 'now') immediate = true;
+        }
+      } finally {
+        delete this.saveRetrying[blockId];
+      }
+    },
+
+    async _failure(res, netErr, what) {
+      let message;
+      if (res) {
+        const data = await res.json().catch(() => ({}));
+        message = data.error || `${what}: ${res.status}`;
+      } else {
+        message = netErr?.message || 'Network error';
+      }
+      const err = new Error(message);
+      err.status = res ? res.status : 0;
+      return err;
+    },
+
+    // What the block's error line says. A 401 and a 403 are permanent and say
+    // what to do about it.
+    _saveMessage(err) {
+      if (err?.status === 401) return "You're signed out. Sign in again in another tab, then Retry";
+      if (err?.status === 403) return "You can't edit this note any more";
+      return err?.message || 'Save failed';
+    },
+
+    _wakeRetry(key, kind) {
+      retryWaits.get(key)?.(kind);
+    },
+
+    // Done retries at once rather than waiting out a scheduled retry.
+    _retryNowAll() {
+      for (const key of [...retryWaits.keys()]) this._wakeRetry(key, 'now');
+    },
+
+    // ---- Save status (docs/plans/2026-12-17-note-editing-ux.md, section 4) ----
+    // Injectable clock: the tests replace these (or use fake timers).
+    _now() {
+      return Date.now();
+    },
+    _later(fn, ms) {
+      return setTimeout(fn, ms);
+    },
+
+    _markEdit() {
+      this._edited = true;
+      this._burstOpen = true;
+    },
+
+    _beginSend(blockId) {
+      const n = this._sending[blockId] || 0;
+      this._sending[blockId] = n + 1;
+      if (n === 0) {
+        this._savingSince[blockId] = this._now();
+        // A save still running after SLOW_SAVE_MS arms the beforeunload prompt;
+        // the timer only re-runs the check, so a slow save adds the listener
+        // without polling.
+        slowTimers.set(blockId, this._later(() => { slowTimers.delete(blockId); this._syncGuard(); }, SLOW_SAVE_MS));
+      }
+      this._syncStatus(blockId);
+    },
+
+    _endSend(blockId) {
+      const n = (this._sending[blockId] || 1) - 1;
+      if (n > 0) {
+        this._sending[blockId] = n;
+      } else {
+        delete this._sending[blockId];
+        delete this._savingSince[blockId];
+        clearTimeout(slowTimers.get(blockId));
+        slowTimers.delete(blockId);
+      }
+      this._syncStatus(blockId);
+    },
+
+    // A block's status, derived from the records that hold the truth, so the
+    // `error` invariant (error = _failedSaves + _statePatchFailed + _failedHooks)
+    // cannot drift.
+    _statusOf(blockId) {
+      if (this._failedSaves.has(blockId) || this._statePatchFailed.has(blockId) || this._failedHooks.has(blockId)) return 'error';
+      if ((this._sending[blockId] || 0) > 0) return 'saving';
+      if (this._pendingUpdates[blockId] !== undefined || this._saves[blockId]?.timer || this._statePatchPending[blockId] !== undefined) return 'pending';
+      const prev = this.saveStatus[blockId];
+      return prev === undefined || prev === 'idle' ? 'idle' : 'saved';
+    },
+
+    _syncStatus(blockId) {
+      const next = this._statusOf(blockId);
+      const prev = this.saveStatus[blockId];
+      if (next !== prev) {
+        this.saveStatus[blockId] = next;
+        this._markChanged(blockId, prev, next);
+      }
+      this._syncBar();
+      this._syncGuard();
+    },
+
+    // The gutter marks follow the status after their delays: the dot once a save
+    // has been busy for 400ms, the check for 2s after the burst settled.
+    _markChanged(blockId, prev, next) {
+      const busy = (s) => s === 'pending' || s === 'saving';
+      if (busy(next) && !busy(prev)) {
+        markTimers.set('d' + blockId, this._later(() => {
+          markTimers.delete('d' + blockId);
+          if (busy(this.saveStatus[blockId])) this.saveDot[blockId] = true;
+        }, STATUS_DELAY_MS));
+      } else if (!busy(next)) {
+        clearTimeout(markTimers.get('d' + blockId));
+        markTimers.delete('d' + blockId);
+        this.saveDot[blockId] = false;
+      }
+      clearTimeout(markTimers.get('c' + blockId));
+      markTimers.delete('c' + blockId);
+      this.saveCheck[blockId] = false;
+      if (next === 'saved') {
+        this.saveCheck[blockId] = true;
+        markTimers.set('c' + blockId, this._later(() => {
+          markTimers.delete('c' + blockId);
+          this.saveCheck[blockId] = false;
+        }, SAVED_MARK_MS));
+      }
+    },
+
+    // The mode bar's summary and the one "All changes saved" announcement per
+    // burst, from the per-block statuses.
+    _syncBar() {
+      let failed = 0;
+      let busy = false;
+      for (const status of Object.values(this.saveStatus)) {
+        if (status === 'error') failed++;
+        else if (status === 'pending' || status === 'saving') busy = true;
+      }
+      this.failedCount = failed;
+      if (!failed && this.barNotice) this.barNotice = '';
+      if (busy) {
+        if (!this.barSaving && barTimer === null) {
+          barTimer = this._later(() => {
+            barTimer = null;
+            if (this._anyBusy()) this.barSaving = true;
+          }, STATUS_DELAY_MS);
+        }
+      } else {
+        clearTimeout(barTimer);
+        barTimer = null;
+        this.barSaving = false;
+      }
+      if (!busy && !failed && this._wasBusy && this._edited) this.lastSavedAt = this._clockTime();
+      // Unsettled: saving, or failed and so about to be retried.
+      this._wasBusy = busy || failed > 0;
+      if (busy || failed) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      } else if (this._burstOpen && settleTimer === null) {
+        settleTimer = this._later(() => {
+          settleTimer = null;
+          if (!this._burstOpen || this._anyBusy() || this.failedCount) return;
+          this._burstOpen = false;
+          this.announce('All changes saved');
+        }, SETTLE_ANNOUNCE_MS);
+      }
+    },
+
+    _anyBusy() {
+      return Object.values(this.saveStatus).some((s) => s === 'pending' || s === 'saving');
+    },
+
+    _clockTime() {
+      const d = new Date(this._now());
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    },
+
+    // The mode bar's text. It is ordinary text, not a live region; the Done
+    // button's aria-describedby points at it.
+    get saveSummary() {
+      const n = this.failedCount;
+      if (n > 0) return this.barNotice || `Couldn't save ${n} block${n === 1 ? '' : 's'}`;
+      if (this.barSaving) return 'Saving…';
+      if (this.lastSavedAt) return `All changes saved · ${this.lastSavedAt}`;
+      return 'Editing';
+    },
+
+    // The beforeunload prompt exists only while a state that the keepalive flush
+    // cannot be trusted with does, so an idle page stays eligible for the
+    // back/forward cache.
+    _unloadWorthy() {
+      if (this.failedCount > 0 || Object.values(this.saveStatus).includes('error')) return true;
+      const now = this._now();
+      for (const since of Object.values(this._savingSince)) {
+        if (now - since >= SLOW_SAVE_MS) return true;
+      }
+      for (const [id, save] of Object.entries(this._saves)) {
+        if (!save.deleted && (this._sending[id] || 0) > 0 && save.editSeq > save.sentEditSeq) return true;
+      }
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      let bytes = 0;
+      for (const [id, content] of Object.entries(this._pendingUpdates)) {
+        if (this.saveStatus[id] !== 'pending') continue;
+        if (offline) return true;
+        const text = JSON.stringify({ content });
+        bytes += text.length > KEEPALIVE_BUDGET_BYTES / 3 ? new TextEncoder().encode(text).length : text.length;
+        if (bytes > KEEPALIVE_BUDGET_BYTES) return true;
+      }
+      return false;
+    },
+
+    _syncGuard() {
+      const want = this._unloadWorthy();
+      if (want === this._guardOn) return;
+      this._guardOn = want;
+      if (!this._onBeforeUnload) {
+        this._onBeforeUnload = (event) => {
+          event.preventDefault();
+          event.returnValue = '';
+          return '';
+        };
+      }
+      if (want) window.addEventListener('beforeunload', this._onBeforeUnload);
+      else window.removeEventListener('beforeunload', this._onBeforeUnload);
+    },
+
+    // Retry one failed block: its newest content, its newest state, or the leave
+    // hook that failed.
+    retrySave(blockId) {
+      const jobs = [];
+      if (this._failedSaves.has(blockId) && this._pendingUpdates[blockId] !== undefined) {
+        jobs.push(this.updateBlockContent(blockId, this._pendingUpdates[blockId]));
+      }
+      if (this._statePatchFailed.has(blockId) && this._statePatchPending[blockId] !== undefined) {
+        jobs.push(this.updateBlockState(blockId, this._statePatchPending[blockId]));
+      }
+      if (this._failedHooks.has(blockId)) jobs.push(this._runLeaveHook(blockId));
+      return Promise.all(jobs);
+    },
+
+    retryFailedSaves() {
+      const ids = new Set([...this._failedSaves, ...this._statePatchFailed, ...this._failedHooks]);
+      return Promise.all([...ids].map((id) => this.retrySave(id)));
+    },
+
+    async _runLeaveHook(blockId) {
+      const hook = leaveEditHooks.get(blockId);
+      if (!hook) return;
+      try {
+        await hook();
+        this._failedHooks.delete(blockId);
+        delete this.saveError[blockId];
+      } catch (err) {
+        this._failedHooks.add(blockId);
+        this.saveError[blockId] = this._saveMessage(err);
+      }
+      this._syncStatus(blockId);
+    },
+
+    // Settled with the outcome of the newest state PATCH queued for the block.
+    async _stateSettled(blockId) {
+      for (;;) {
+        const chain = this._statePatchChains[blockId];
+        const result = await chain;
+        if (chain === this._statePatchChains[blockId]) return result || { ok: true };
+      }
+    },
+
+    /**
+     * Save a block's state (a to-do tick, a table sort, a calendar view). One
+     * PATCH per block is in flight; a queued one superseded before it runs sends
+     * nothing, so only the newest state goes out (the server replaces the whole
+     * state, and every caller sends the whole of it). Never rejects: it resolves
+     * to { ok: true } or { ok: false, error }, and a failure is recorded on the
+     * block (status `error`, Retry), not in the banner. A superseded call
+     * resolves with the newest state's outcome.
+     */
+    updateBlockState(blockId, state) {
+      this._statePatchPending[blockId] = state;
+      const seq = (this._stateSeq[blockId] = (this._stateSeq[blockId] || 0) + 1);
+      this._markEdit();
+      this._wakeRetry('s:' + blockId, 'superseded');
+      const run = () => (seq !== this._stateSeq[blockId] ? undefined : this._doPatchState(blockId, state, seq));
+      const chain = this._stateRunning[blockId] ? this._statePatchChains[blockId].then(run) : run();
+      this._statePatchChains[blockId] = this._track(Promise.resolve(chain));
+      this._syncStatus(blockId);
+      return this._stateSettled(blockId);
+    },
+
+    async _doPatchState(blockId, state, seq) {
+      this._stateRunning[blockId] = (this._stateRunning[blockId] || 0) + 1;
+      this._beginSend(blockId);
+      const newest = () => seq === this._stateSeq[blockId];
+      try {
+        const body = JSON.stringify({ state });
+        const res = await this._sendWithRetry('s:' + blockId, blockId, () => this._fetchBlock(`/v1/note/block/state?id=${blockId}&noteId=${this.noteId}`, 'PATCH', body));
+        if (res === null) return undefined;
         const updated = await res.json();
+        if (!newest()) return { ok: true };
         const idx = this.blocks.findIndex(b => b.id === blockId);
         if (idx >= 0) {
           // Field-scoped merge: take the server's state but preserve any
           // locally-newer content so a concurrent content PUT is not clobbered.
           this.blocks[idx] = { ...this.blocks[idx], state: updated.state, updatedAt: updated.updatedAt };
         }
+        delete this._statePatchPending[blockId];
+        this._statePatchFailed.delete(blockId);
+        delete this.saveError[blockId];
+        return { ok: true };
       } catch (err) {
-        this.error = err.message;
         console.error('Error updating block state:', err);
+        // An older PATCH failing after a newer one was queued changes nothing.
+        if (!newest()) return { ok: false, error: err.message };
+        this._statePatchFailed.add(blockId);
+        this.saveError[blockId] = this._saveMessage(err);
+        return { ok: false, error: err.message };
+      } finally {
+        this._stateRunning[blockId] = (this._stateRunning[blockId] || 1) - 1;
+        this._endSend(blockId);
       }
     },
 
@@ -3119,6 +3627,15 @@ export function blockEditor(noteId, initialBlocks = []) {
         save.timer = null;
         save.deleted = true;
         this._failedSaves.delete(blockId);
+        this._statePatchFailed.delete(blockId);
+        this._failedHooks.delete(blockId);
+        delete this._statePatchPending[blockId];
+        delete this.saveError[blockId];
+        delete this.saveStatus[blockId];
+        delete this.saveDot[blockId];
+        delete this.saveCheck[blockId];
+        this._syncBar();
+        this._syncGuard();
         this.announce(`${removedLabel} block deleted`);
         // Move focus to a sensible neighbor (the block now occupying the deleted
         // slot, else the add-block trigger) so keyboard users are not stranded.

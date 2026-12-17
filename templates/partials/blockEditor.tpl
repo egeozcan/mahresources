@@ -12,7 +12,12 @@
          :aria-label="editMode ? 'Note editing' : null">
         <div x-show="editMode" x-cloak class="note-bar-status text-xs text-stone-600 font-sans flex items-center gap-1.5 min-w-0" data-testid="note-bar-status">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
-            <span>Editing</span>
+            {# Ordinary text, not a live region: "All changes saved" is announced once per burst through the polite region instead, and Done's aria-describedby reads this when it takes focus. #}
+            <span id="note-save-status" data-testid="note-save-status" class="truncate" x-text="saveSummary">Editing</span>
+            <button type="button" x-show="failedCount > 0" x-cloak
+                    @click="retryFailedSaves()"
+                    data-testid="note-bar-retry"
+                    class="shrink-0 px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
         </div>
         {# The one-line hint, from md up and not on a touch screen, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint; its widget lead only from 2xl, where the bar has room for it). Under the end button the touch wording shows wherever this does not, so the hint is never on screen twice. The full list is under Shortcuts. #}
         <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 text-xs leading-snug text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
@@ -94,6 +99,7 @@
                 type="button"
                 x-ref="modeToggle"
                 data-testid="note-mode-toggle"
+                :aria-describedby="editMode ? 'note-save-status' : null"
                 @click="toggleEditMode()"
                 class="px-3 py-1 text-sm rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
                 :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
@@ -129,13 +135,15 @@
         Loading blocks...
     </div>
 
-    {# Error state #}
-    <div x-show="error" x-cloak role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
-        <div class="flex items-center justify-between">
-            <span x-text="error"></span>
-            <button @click="error = null" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+    {# The page banner: structural failures only (add, move, delete, load). A failed content or state save shows on its block, so this leaves the DOM when empty and never doubles a block's own alert. #}
+    <template x-if="error">
+        <div role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
+            <div class="flex items-center justify-between">
+                <span x-text="error"></span>
+                <button @click="error = null" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+            </div>
         </div>
-    </div>
+    </template>
 
     {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
     <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
@@ -158,6 +166,7 @@
                  :data-block-id="block.id"
                  :data-block-type="block.type"
                  :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
+                 :data-save-status="saveStatus[block.id] || 'idle'"
                  :class="{ 'is-active': isBlockActive(block) }"
                  :role="editMode ? 'listitem' : null"
                  @pointerenter="if ($event.pointerType === 'mouse') { hoverBlockId = block.id; prefetchEdit(block.id) }"
@@ -166,6 +175,11 @@
                  @click="onBlockClick($event, block)">
                 {# The gutter: the block's handle (and its menu), in the card's reserved left padding. Mounted only in edit mode. #}
                 <div class="block-gutter" data-block-gutter data-block-menu-scope>
+                    {# The block's save status, under the handle: an amber dot once a save has taken 400ms, a check for 2s after it landed. aria-hidden: the bar and the block's alert carry the status for a screen reader. A failed block's red rule is the block-save-rule below. #}
+                    <span class="block-save-mark" aria-hidden="true" data-block-save-mark>
+                        <span x-show="saveDot[block.id] && saveStatus[block.id] !== 'error'" x-cloak class="block-save-dot" data-save-mark="saving" title="Saving"></span>
+                        <svg x-show="saveCheck[block.id] && saveStatus[block.id] === 'saved'" x-cloak class="block-save-check" data-save-mark="saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><title>Saved</title><path d="M5 12l5 5L19 7"/></svg>
+                    </span>
                     {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
                     <button type="button"
                             x-show="editMode" x-cloak
@@ -645,7 +659,7 @@
                             <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
                             <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
-                            <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
+                            <template x-if="error"><p x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p></template>
                             {# inert while Done saves, like the grid: a link added then would not be saved #}
                             <div x-show="blockEditing(block.id) && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
                                  :inert="_leavingEditMode"
@@ -673,7 +687,7 @@
                                     </ul>
                                 </div>
                                 <p x-show="linkControl.reason" :id="'link-tables-reason-' + block.id" x-text="linkControl.reason" class="py-1.5 text-sm text-stone-600"></p>
-                                <p x-show="linkError" x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p>
+                                <template x-if="linkError"><p x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p></template>
                             </div>
                             {# inert while Done saves, so nothing changes the grid it is saving #}
                             <div data-spreadsheet-host class="spreadsheet-block-host" :inert="_leavingEditMode"></div>
@@ -1339,6 +1353,20 @@
                         </div>
                     </template>
                 </div>
+                {# A failed save shows here, in both modes (a state save fails in view mode too): a red rule in the gutter (a border, so it survives forced colors) and one line with the reason and Retry. The alert is inserted when the status enters error, so it is announced once; it is the only announcement of a failure. #}
+                <template x-if="saveStatus[block.id] === 'error'">
+                    <div class="block-save-error font-sans" role="alert" data-block-save-error>
+                        <span class="block-save-rule" aria-hidden="true"></span>
+                        <span x-text="'Not saved: ' + (saveError[block.id] || 'save failed')"></span>
+                        <button type="button" data-block-save-retry
+                                :aria-label="'Retry, block ' + (index + 1)"
+                                @click="retrySave(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
+                    </div>
+                </template>
+                <template x-if="saveRetrying[block.id] && saveStatus[block.id] !== 'error'">
+                    <p class="block-save-retrying font-sans" data-block-save-retrying>Retrying&hellip;</p>
+                </template>
             </div>
         </template>
         </div>
@@ -1438,7 +1466,7 @@
     <span id="note-block-hint-todo" class="sr-only" x-text="todoHintText">Enter adds an item. Alt+Up or Alt+Down moves the block.</span>
 
     {# Live region for screen reader announcements #}
-    <div x-ref="liveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <div x-ref="liveRegion" data-live-region class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
 
 </div>
