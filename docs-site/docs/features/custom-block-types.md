@@ -65,6 +65,20 @@ Edit mode is per block. A plugin block's `editMode` is true only while that bloc
 
 Once activated, a plugin block stays active until the user clicks **Done**. Activating another block does not return it to its view, so drafts held in its edit HTML survive. See [Managing Notes](../user-guide/managing-notes.md#editing-block-content).
 
+### Fields That Are Typed but Not Yet Saved
+
+The editor watches the fields in a plugin block's edit HTML. When someone types into an `input`, `textarea`, `select` or `contenteditable` element and the block has not saved since, the block is marked "Not submitted" (a hollow dot in its gutter). Pressing **Done** then stays in edit mode once, moves focus to the first such field and announces "Block N has changes that aren't submitted. Submit them, or press Done again to leave without them." A second **Done** leaves. While any block is marked, the browser asks before the page is closed or reloaded. The mark clears when a save from that block succeeds through `mahBlock`.
+
+A field that never needs saving, such as a filter or a search box, should not trigger this. Put `data-no-unsaved` on the field or on any element around it:
+
+```html
+<div data-no-unsaved>
+  <input type="search" placeholder="Filter rows" />
+</div>
+```
+
+Saves made through `mahBlock.saveContent` and `mahBlock.updateState` report into the same save status as any other block, including the error line with Retry and Discard.
+
 ### Calling Back from Plugin Block HTML
 
 The HTML a plugin returns is inert on its own. `window.mahBlock` is how it writes

@@ -265,6 +265,19 @@ Below the small breakpoint, **Always show block handles** and **Shortcuts** move
 
 The editor lays out blocks the same way in both modes, so entering edit mode does not move them. Text blocks look like their rendering, and headings, to-dos and widgets keep the view's size and spacing.
 
+
+### Saving
+
+Every change to a block shows its state in the sticky bar and in the block's gutter: Saving, All changes saved, or Not saved with a reason. A save that fails because the server was busy or the network dropped is tried again on its own, then shown as Not saved. A failed block shows an error line with **Retry**, **Copy text** (for text, heading and to-do blocks) and **Discard changes**. **Done** does not leave while a save has failed. Retry it, or discard the change.
+
+**Discard changes** asks for confirmation, then puts the block back to the version last saved on the server. The confirmation also offers **Copy text**, so you can keep what you typed before it goes.
+
+Text typed into a text, heading or to-do block is also kept as a draft in this browser's local storage while it is unsaved. If you reload or the page crashes before the save lands, the block offers **Restore**, **Copy text** and **Dismiss** the next time you open the note. If the block changed on the server in the meantime, **Restore** is not offered, so it cannot overwrite the newer version; copy the text instead. A draft is removed when its save succeeds, when you discard it, and when you log out. Drafts older than 30 days, or belonging to another account, are removed when a note opens. Anyone using the same browser profile while you are logged in can read a draft, so on a shared machine log out when you finish.
+
+Table, calendar and plugin blocks hold some fields that are sent only when you submit them, such as a new calendar event. If such a field has text in it, the block shows a hollow dot ("Not submitted"), the first **Done** stays in edit mode and moves focus to the field, and a second **Done** leaves without it. These fields are not drafted, so a crash loses them.
+
+Two tabs editing the same block do not merge. The last save wins.
+
 ### Block Types
 
 The block editor supports ten built-in block types. Plugins can register additional types.

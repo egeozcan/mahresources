@@ -237,4 +237,60 @@ test.describe('Note editing: save recovery', () => {
     expect(puts).toBe(before + 1);
     await expect.poll(async () => (await apiClient.getBlock(textId)).content.text).toBe('after the tab returns');
   });
+
+  test.describe('unsubmitted widget fields', () => {
+    let counterId: number;
+    test.beforeEach(async ({ apiClient }) => {
+      await apiClient.enablePlugin('test-blocks').catch(() => {});
+      counterId = (await apiClient.createBlock(noteId, 'plugin:test-blocks:counter', 'h', { label: 'Count me' })).id;
+    });
+
+    test('a typed but uncommitted plugin field is marked Not submitted; Done warns once, then leaves', async ({ page }) => {
+      await page.goto(`/note?id=${noteId}`);
+      await page.getByText('Edit Blocks').click();
+      await card(page, counterId).locator('[data-testid="counter-label"]').click();
+      const field = card(page, counterId).locator('[data-testid="counter-edit"] input');
+      await expect(field).toBeVisible();
+      // Input without a change event: the value is typed but the plugin has not saved it.
+      await field.evaluate((el: HTMLInputElement) => {
+        el.value = 'half typed';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await expect(card(page, counterId).locator('[data-save-mark="unsubmitted"]')).toBeVisible();
+      await expect(card(page, counterId)).toHaveAttribute('data-save-status', 'unsubmitted');
+
+      await page.getByRole('button', { name: 'Done' }).click();
+      await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+      await expect(page.locator('.block-editor > .sr-only[aria-live="polite"]')).toContainText("Block 2 has changes that aren't submitted");
+      await expect(field).toBeFocused();
+      await page.getByRole('button', { name: 'Done' }).click();
+      await expect(page.getByText('Edit Blocks')).toBeVisible();
+    });
+
+    test('committing the field with change clears the mark', async ({ page, apiClient }) => {
+      await page.goto(`/note?id=${noteId}`);
+      await page.getByText('Edit Blocks').click();
+      await card(page, counterId).locator('[data-testid="counter-label"]').click();
+      const field = card(page, counterId).locator('[data-testid="counter-edit"] input');
+      await field.fill('committed label');
+      await expect(card(page, counterId).locator('[data-save-mark="unsubmitted"]')).toBeVisible();
+      await field.press('Tab');
+      await expect(card(page, counterId).locator('[data-save-mark="unsubmitted"]')).toBeHidden();
+      await expect.poll(async () => (await apiClient.getBlock(counterId)).content.label).toBe('committed label');
+    });
+  });
+
+  test('a calendar event form with typed text is Not submitted, and Cancel clears the mark', async ({ page, apiClient }) => {
+    const cal = (await apiClient.createBlock(noteId, 'calendar', 'k', { calendars: [] })).id;
+    await page.goto(`/note?id=${noteId}`);
+    await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await card(page, cal).locator('button:has-text("+ Add Event")').click();
+    const modal = page.getByRole('dialog', { name: 'New Event' });
+    await modal.locator('#event-title').fill('Dentist');
+    await expect(card(page, cal).locator('[data-save-mark="unsubmitted"]')).toBeVisible();
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(card(page, cal).locator('[data-save-mark="unsubmitted"]')).toBeHidden();
+    await expect(card(page, cal)).not.toHaveAttribute('data-save-status', 'unsubmitted');
+  });
 });
