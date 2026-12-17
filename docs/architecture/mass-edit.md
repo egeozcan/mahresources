@@ -30,8 +30,9 @@ bulk bar's per-page, per-op shape.
   changed the filter's own result set. The owner op is parsed last and applied
   last: re-parenting changes subtree membership and the scope allow-list is a
   snapshot. For a group-limited principal that snapshot is re-derived on the
-  transaction (`rescopeTx`) after the tree lock and before the lock-and-verify
-  phase, so a target or owner an admin moved out of the subtree after the
+  transaction (`rescopeTx`) after the tree lock (taken exclusively for a group
+  owner op, shared for a note or resource owner op, at most `groupTreeLockWait`
+  and then `ErrGroupTreeBusy`, 503) and before the lock-and-verify phase, so a target or owner an admin moved out of the subtree after the
   request was bound fails that phase with its not-found error; the owner UPDATE
   still does not refresh it. Owner/group re-parent validation runs on `tx`,
   and group cycles are **refused, never repaired** — unlike `MergeGroups`, where

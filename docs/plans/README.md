@@ -100,6 +100,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-16-http-login-session-fixes.md](2026-12-16-http-login-session-fixes.md)
 - [2026-12-16-shortcode-chart.md](2026-12-16-shortcode-chart.md)
 - [2026-12-17-dangling-join-row-sweep.md](2026-12-17-dangling-join-row-sweep.md)
+- [2026-12-17-note-resource-owner-tree-lock.md](2026-12-17-note-resource-owner-tree-lock.md)
 
 ## Archive
 

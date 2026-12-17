@@ -1158,7 +1158,8 @@ var noteAppCreateErrors = map[string]bool{
 // ownerCreateError maps an error from creating the note or the dedicated group
 // of a grant: 422 with its own words when the caller can fix it (anything in the
 // chain is one of noteAppCreateErrors), 403 and 404 for a reference outside
-// their scope or a missing row, and otherwise the generic 500, the cause only in
+// their scope or a missing row, 503 for an owner change that gave up waiting
+// for the group tree lock (ErrGroupTreeBusy), and otherwise the generic 500, the cause only in
 // the server log: a driver error can carry a DSN fragment or another caller's data.
 func ownerCreateError(err error) *NoteAppOwnerError {
 	switch {
@@ -1166,6 +1167,8 @@ func ownerCreateError(err error) *NoteAppOwnerError {
 		return ownerErr(http.StatusForbidden, err.Error(), "")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return ownerNotFound()
+	case errors.Is(err, ErrGroupTreeBusy):
+		return ownerErr(http.StatusServiceUnavailable, err.Error(), "")
 	}
 	for e := err; e != nil; e = errors.Unwrap(e) {
 		if noteAppCreateErrors[e.Error()] {
