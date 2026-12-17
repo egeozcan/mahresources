@@ -1178,10 +1178,14 @@ export const navigationMethods = {
     return mediaKind(this.getCurrentItem());
   },
 
-  // Zoom, pan and pinch apply to still media only: the <img> and <object> branches.
+  // Zoom, pan and pinch apply to still media only: the <img> and <object> branches. A file the
+  // viewer could not show (unplayable card, load error) has no picture to zoom, only the poster
+  // or placeholder the card draws.
   isZoomable() {
     const kind = this.currentMediaKind();
-    return kind === 'image' || kind === 'svg';
+    if (kind !== 'image' && kind !== 'svg') return false;
+    const state = this._mediaStateFor(this.getCurrentItem());
+    return state !== 'unplayable' && state !== 'error';
   },
 
   // The label the media-error announcement uses for the item's kind.

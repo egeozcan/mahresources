@@ -280,6 +280,45 @@ test.describe('Lightbox: animated images', () => {
     }
   });
 
+  /** Holds the verdict's Range read of one resource for `ms`; resolves a getter for "released". */
+  async function holdSniff(page: Page, id: number, ms: number) {
+    let released = false;
+    await page.route(new RegExp(`/v1/resource/view\\?id=${id}(&|$)`), async (route) => {
+      if (route.request().headers()['range']) {
+        await new Promise((r) => setTimeout(r, ms));
+        released = true;
+      }
+      await route.continue();
+    });
+    return () => released;
+  }
+
+  test('normal motion: a still WebP is on screen before its verdict read completes', async ({ page }) => {
+    const released = await holdSniff(page, ids.stillWebp, 2000);
+    await open(page, 'stillWebp', preloadGroupId);
+    const img = page.locator(`${LIGHTBOX} [data-lightbox-media] img`);
+    await expect(img).toBeVisible({ timeout: 1000 });
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 1000 }).toBeGreaterThan(0);
+    expect(released()).toBe(false);
+    await expect.poll(released).toBe(true);
+    await page.waitForTimeout(300);
+    await expect(img).toBeVisible();
+    await expect(page.locator(`${LIGHTBOX} ${CANVAS}`)).toHaveCount(0);
+  });
+
+  test('reduced motion: an animated GIF is not shown while its verdict is pending and opens paused', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const released = await holdSniff(page, ids.gif, 1500);
+    await open(page, 'gif');
+    await page.waitForTimeout(600);
+    expect(released()).toBe(false);
+    await expect(page.locator(`${LIGHTBOX} [data-lightbox-media] img`)).toHaveCount(0);
+    const canvas = await opened(page);
+    expect(released()).toBe(true);
+    await expect(canvas).toHaveAttribute('data-anim-state', 'paused');
+    await expect(counter(page)).toHaveText('Frame 1 / 4');
+  });
+
   test('once the Worker holds the whole file the hidden img serves the original bytes (Save image as, Copy, drag-out)', async ({ page }) => {
     for (const key of ['gif', 'apng', 'webp'] as const) {
       await open(page, key);

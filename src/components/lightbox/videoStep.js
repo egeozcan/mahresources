@@ -249,8 +249,12 @@ export function createVideoStepper(video, { hash } = {}) {
         if (quantized) return await (direction > 0 ? nextByTime(g) : previousByTime(g));
         return await (direction > 0 ? nextByPicture(g) : previousByPicture(g));
       } catch (error) {
-        if (error !== CANCELLED) throw error;
-        return { moved: false, edge: null, time: video.currentTime, cancelled: true };
+        // Never rejects: a failure of the engine is a step that did not move, so a caller's queue
+        // ends instead of wedging.
+        if (error !== CANCELLED) console.error('video step failed', error);
+        let time = 0;
+        try { time = video.currentTime; } catch { /* the element is what failed */ }
+        return { moved: false, edge: null, time, cancelled: error === CANCELLED, failed: error !== CANCELLED };
       }
     },
 
@@ -319,18 +323,28 @@ export const videoStepMethods = {
     run.running = true;
     this.videoStepBusy = true;
     let last = null;
-    while (run.pending > 0 && rtv === run) {
-      run.pending--;
-      const result = await run.stepper.step(run.dir);
-      if (rtv !== run || result.cancelled) return;
-      last = result;
-      this.videoStepText = formatFrameTime(result.time);
-      // Past either end, more presses in that direction have nowhere to go.
-      if (result.edge) run.pending = 0;
+    try {
+      while (run.pending > 0 && rtv === run) {
+        run.pending--;
+        const result = await run.stepper.step(run.dir);
+        if (rtv !== run || result.cancelled) return;
+        if (result.failed) {
+          run.pending = 0;
+          break;
+        }
+        last = result;
+        this.videoStepText = formatFrameTime(result.time);
+        // Past either end, more presses in that direction have nowhere to go.
+        if (result.edge) run.pending = 0;
+      }
+    } finally {
+      // Whatever ended the burst, a later press must be able to start the next one.
+      if (rtv === run) {
+        run.running = false;
+        this.videoStepBusy = false;
+      }
     }
     if (rtv !== run) return;
-    run.running = false;
-    this.videoStepBusy = false;
     // Only the frame the burst ended on is spoken, once the keys stop, unless something else was
     // announced while the steps ran.
     if (run.silenced) return;

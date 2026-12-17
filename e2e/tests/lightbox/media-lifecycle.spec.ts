@@ -213,7 +213,9 @@ test.describe('Lightbox: media lifecycle', () => {
     await expect.poll(async () => (await counters(page)).fetches.length, { timeout: 10000 }).toBe(1);
     expect((await counters(page)).fetches[0]).toContain(`/v1/resource/view?id=${ids.big}`);
     expect((await counters(page)).alive).toBe(1);
-    await expect(page.locator(`${LIGHTBOX} [data-lightbox-media] [role="status"][aria-busy]`)).toHaveAttribute('aria-busy', 'true');
+    // The plain <img> rendered during the verdict read and has loaded the GIF natively, so the
+    // spinner is already gone while the Worker still waits for its bytes.
+    await expect(page.locator(`${LIGHTBOX} [data-lightbox-media] img`)).toBeVisible();
 
     await page.keyboard.press('ArrowRight');
     await expect(page.locator(LIGHTBOX)).toHaveAttribute('aria-label', names.nextPng);
@@ -230,10 +232,15 @@ test.describe('Lightbox: media lifecycle', () => {
   test('navigating away from an item whose sniff is still reading aborts that request', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'only Chromium reports a routed request that its page cancelled as failed');
     const failed: string[] = [];
-    page.on('requestfailed', (r: Request) => failed.push(r.url()));
+    // Only the verdict's Range read: the plain <img> requests the same URL without a Range header.
+    page.on('requestfailed', (r: Request) => { if (r.headers()['range']) failed.push(r.url()); });
     const held: Array<() => void> = [];
     let heldCount = 0;
     await page.route(`**/v1/resource/view?id=${ids.g}*`, async (route) => {
+      if (!route.request().headers()['range']) {
+        await route.continue().catch(() => {});
+        return;
+      }
       heldCount++;
       await new Promise<void>((resolve) => held.push(resolve));
       await route.continue().catch(() => {});

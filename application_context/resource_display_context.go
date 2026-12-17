@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 	"log"
 	"net/http"
@@ -35,9 +36,6 @@ const (
 	displayMaxFileBytes = 200 << 20
 	// displayMaxPixels bounds any source, measured before it is decoded.
 	displayMaxPixels = 200_000_000
-	// displayMaxGoPixels bounds what Go decodes at full size (RGBA is 4 bytes a
-	// pixel, so 400 MB per conversion; displayMaxConcurrent of them run at once).
-	displayMaxGoPixels = 100_000_000
 	// displayMaxEdge is the longest edge of the converted copy.
 	displayMaxEdge       = 2560
 	displayJPEGQuality   = 85
@@ -47,6 +45,16 @@ const (
 	// is far below it, so only a runaway reaches it.
 	displayMaxOutput = 128 << 20
 )
+
+// displayMaxGoDecodedBytes bounds the full-size decode Go makes, measured from
+// the header as pixels times the bytes the source's color model needs (RGBA 4,
+// RGBA64 8, Gray16 2, CMYK 4). A conversion also holds the file itself (up to
+// displayMaxFileBytes) and, past displayMaxEdge, the scaled copy, so one
+// conversion peaks near file + 2 x this budget, and displayMaxConcurrent of them
+// run at once. A source over the budget is not refused: it goes to ImageMagick,
+// which runs with -limit memory in its own process and enforces displayMaxPixels.
+// A variable only so a test can lower it.
+var displayMaxGoDecodedBytes int64 = 128 << 20
 
 // displaySlots is the process-wide conversion semaphore.
 var displaySlots = make(chan struct{}, displayMaxConcurrent)
@@ -282,8 +290,9 @@ func displayWithGo(coder string, data []byte) (*contracts.DisplayImage, error) {
 	if pixels > displayMaxPixels {
 		return nil, displayUnprocessable("image is %d megapixels; the limit is %d", pixels/1_000_000, displayMaxPixels/1_000_000)
 	}
-	if pixels > displayMaxGoPixels {
-		return nil, displayUnprocessable("image is %d megapixels; the limit for this format is %d", pixels/1_000_000, displayMaxGoPixels/1_000_000)
+	if pixels*displayBytesPerPixel(cfg.ColorModel) > displayMaxGoDecodedBytes {
+		// Not a *DisplayError: the caller hands the file to ImageMagick.
+		return nil, errors.New("decoded size over the Go budget")
 	}
 
 	var img image.Image
@@ -304,6 +313,23 @@ func displayWithGo(coder string, data []byte) (*contracts.DisplayImage, error) {
 		origW, origH = origH, origW
 	}
 	return encodeDisplayImage(img, orientation, origW, origH)
+}
+
+// displayBytesPerPixel is what Go's decoder allocates per pixel for a color
+// model; an unrecognised model is costed as RGBA64, the widest.
+func displayBytesPerPixel(m color.Model) int64 {
+	switch m {
+	case color.GrayModel, color.AlphaModel:
+		return 1
+	case color.Gray16Model, color.Alpha16Model:
+		return 2
+	case color.RGBAModel, color.NRGBAModel, color.CMYKModel:
+		return 4
+	}
+	if _, ok := m.(color.Palette); ok {
+		return 1
+	}
+	return 8
 }
 
 // exifOrientation reads the orientation tag (1 to 8) of a TIFF, or 1.

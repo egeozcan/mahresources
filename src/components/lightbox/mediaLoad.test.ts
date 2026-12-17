@@ -180,6 +180,18 @@ describe('lightbox audio', () => {
     expect(store.isZoomable()).toBe(false);
   });
 
+  it('does not zoom an image that is unplayable or failed to load', () => {
+    const store = makeStore([item(1)]);
+    store.open(0);
+    expect(store.isZoomable()).toBe(true);
+    store._setMediaState(store.items[0], 'unplayable');
+    expect(store.isZoomable()).toBe(false);
+    store._setMediaState(store.items[0], 'error');
+    expect(store.isZoomable()).toBe(false);
+    store._setMediaState(store.items[0], 'ready');
+    expect(store.isZoomable()).toBe(true);
+  });
+
   const answer = (status: number, body: unknown) =>
     vi.fn(async () => ({ ok: status < 400, status, json: async () => body }));
 

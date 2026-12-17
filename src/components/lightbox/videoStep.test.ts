@@ -252,3 +252,48 @@ describe('a skipped frame callback', () => {
     expect(cancelled.length).toBeGreaterThan(0);
   });
 });
+
+describe('a stepper that throws', () => {
+  class FlakyVideo extends FakeVideo {
+    boom = false;
+    currentSrc = 'blob:flaky';
+    get currentTime() {
+      if (this.boom) {
+        this.boom = false;
+        throw new Error('decoder fell over');
+      }
+      return super.currentTime;
+    }
+    set currentTime(v: number) { super.currentTime = v; }
+  }
+
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(fn()).toBe(true);
+  };
+
+  it('does not wedge the pump: the next press steps', async () => {
+    const v = new FlakyVideo(25, 75);
+    const store: any = {
+      ...videoStepMethods,
+      videoStepBusy: false,
+      videoStepText: '',
+      animMode: '',
+      currentMediaKind: () => 'video',
+      videoFrameReady: true,
+      isNovideo: () => false,
+      isUnplayable: () => false,
+      _currentVideoElement: () => v,
+      announce() {},
+    };
+    v.boom = true;
+    expect(store.videoStepRequest(1)).toBe(true);
+    await until(() => !store.videoStepBusy);
+    expect(store.videoStepText).toBe('');
+
+    expect(store.videoStepRequest(1)).toBe(true);
+    await until(() => store.videoStepText !== '' && !store.videoStepBusy);
+    expect(v.frame).toBe(1);
+    store._videoStepReset();
+  });
+});

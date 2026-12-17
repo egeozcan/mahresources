@@ -235,8 +235,8 @@
             {# so it is dropped when the gesture settles and the image re-rasters sharp.         #}
             {# A file the browser cannot decode would show a broken-image box while it is probed and converted: #}
             {# invisible, not display:none, so the zoom readout still measures the element once it is shown.   #}
-            {# An animation candidate renders no <img> while its verdict or first frame is pending (animHoldsImg), #}
-            {# so the file is not downloaded twice. In decoder mode the <img> stays in layout at opacity 0: it is #}
+            {# Under reduced motion an animation candidate renders no <img> while its verdict or first frame is pending (animHoldsImg), #}
+            {# so it is never shown moving first; under normal motion it renders at once. In decoder mode the <img> stays in layout at opacity 0: it is #}
             {# the hit target, the alt text and the source of the natural size, and a <canvas> draws the frames. #}
             <template x-if="$store.lightbox.isOpen && !$store.lightbox.isUnplayable() && !$store.lightbox.animHoldsImg() && ($store.lightbox.currentMediaKind() === 'image' || ($store.lightbox.isHistoricalVersion() && $store.lightbox.currentMediaKind() === 'svg'))">
                 <img

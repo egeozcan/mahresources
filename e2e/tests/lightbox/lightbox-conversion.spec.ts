@@ -164,6 +164,26 @@ test.describe.serial('Lightbox: images the browser cannot decode', () => {
     await expectComponentNoViolations(page, '[data-fallback-card]');
   });
 
+  test('the fallback card has no zoom: the readout is hidden and the wheel and a double click leave the zoom alone', async ({ page }) => {
+    const lightbox = await openItem(page, 'heicBad');
+    const card = lightbox.locator('[data-fallback-card]');
+    await expect(card).toBeVisible();
+    await expect(lightbox.locator('[aria-controls="zoom-preset-popover"]')).toBeHidden();
+    const zoom = () => page.evaluate(() => (window as any).Alpine.store('lightbox').zoomLevel);
+    expect(await zoom()).toBe(1);
+    await card.locator('img[data-fallback-poster]').hover();
+    // A wheel step over 10 px pages to the neighbouring item, so this one stays under it: a
+    // zoomable image would still grow by 1.002^8.
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -8);
+    await page.keyboard.up('Control');
+    await card.locator('img[data-fallback-poster]').dblclick();
+    await page.waitForTimeout(400);
+    expect(await zoom()).toBe(1);
+    await expect(card).toBeVisible();
+    await expect(lightbox.locator('[aria-controls="zoom-preset-popover"]')).toBeHidden();
+  });
+
   test('the fallback card stays on reopen without a spinner', async ({ page }) => {
     const lightbox = await openItem(page, 'heicBad');
     await expect(lightbox.locator('[data-fallback-card]')).toBeVisible();

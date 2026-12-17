@@ -12,7 +12,10 @@
  *               Play/Pause, Previous/Next frame, the counter and Save frame work.
  *   pause-only  the native <img> animates; Pause swaps in a still of frame 1. Used whenever the
  *               decoder cannot be (AVIF without ImageDecoder, a guard trip, a Worker failure,
- *               the session circuit breaker) and for an 'unknown' verdict.
+ *               the session circuit breaker) and for a GIF whose confirming read of the whole file
+ *               (confirmGifVerdict) ends 'unknown'. A sniff verdict of 'unknown' is not pause-only: it
+ *               starts decoder mode like 'animated', the Worker decides, and a one-frame result
+ *               drops back to the plain image.
  *
  * Native objects (the Worker client, ImageBitmaps, the canvas, timers) live in the module-level
  * `rt`, never on the Alpine store: a proxied native object breaks transfer. The store holds only
@@ -204,6 +207,8 @@ export const mediaPlaybackState = {
   animFrameReady: false,
   // What the <img> shows instead of the file's URL: the frame-1 blob (decoder mode) or a still (pause-only, paused).
   animImgSrc: '',
+  // True while the <img> was rendered before the verdict (normal motion only; see animHoldsImg).
+  animImgEarly: false,
   // The complete original file as a blob URL, swapped onto the hidden <img> in decoder mode once the
   // Worker holds every byte, so "Save image as", "Copy image" and drag-out yield the real animation.
   animOriginalSrc: '',
@@ -222,10 +227,14 @@ export const mediaPlaybackMethods = {
     return this.animMode !== '';
   },
 
-  // The <img> is not rendered while the verdict or the first frame is pending, so a file that is
-  // about to be handed to the Worker is not also downloaded by the element.
+  // Whether the <img> is withheld while the verdict or the first frame is pending. Under reduced
+  // motion it is, so a file that may animate is never shown moving before its still exists. Under
+  // normal motion the <img> renders from the first moment (animImgEarly): a still file is on screen
+  // without waiting for the 64 KB verdict, and an animated one keeps playing natively until the
+  // decoder's first frame replaces it, so the stage never collapses and re-opens. The cost is a
+  // second download of an animated file (the element's, then the Worker's).
   animHoldsImg() {
-    return this.animPhase === 'sniffing' || this.animPhase === 'starting';
+    return (this.animPhase === 'sniffing' || this.animPhase === 'starting') && !this.animImgEarly;
   },
 
   // 'video' | 'audio' | 'animation' | null: which control group the bottom bar shows.
@@ -312,6 +321,7 @@ export const mediaPlaybackMethods = {
       return;
     }
     this.animPhase = 'sniffing';
+    this.animImgEarly = !reducedMotionQuery()?.matches;
     const abort = new AbortController();
     rt = { token, abort };
     sniffUrl(key, kind, abort.signal).then((result) => {
@@ -340,7 +350,12 @@ export const mediaPlaybackMethods = {
     if (!rt || rt.token !== token) rt = { token, abort: null };
     rt.undecided = { key };
     if (reducedMotionQuery()?.matches) {
+      this.animImgEarly = false;
       this.animPhase = 'sniffing';
+      this._animConfirmUndecided(token);
+    } else if (this._mediaStateFor(this.getCurrentItem()) === 'ready') {
+      // The <img> rendered during the sniff and has already loaded: its load event came too early
+      // to start the confirming read.
       this._animConfirmUndecided(token);
     }
   },
@@ -397,6 +412,7 @@ export const mediaPlaybackMethods = {
     }
     this.animOriginalSrc = '';
     this.animPhase = '';
+    this.animImgEarly = false;
     this.animMode = '';
     this.animPlaying = false;
     // The toolbar button follows the item on screen; a video or audio element reports its own
@@ -417,6 +433,7 @@ export const mediaPlaybackMethods = {
 
   _animStart(item, kind, token, sniffed) {
     const reduced = !!reducedMotionQuery()?.matches;
+    if (reduced) this.animImgEarly = false;
     const imageDecoderOk = typeof ImageDecoder === 'function' && typeof isSecureContext !== 'undefined' && isSecureContext;
     const decoder = animDecoderEnabled() && !sniffed.oriented && (kind !== 'avif' || imageDecoderOk);
     if (!decoder) {
@@ -749,6 +766,7 @@ export const mediaPlaybackMethods = {
     rt = rt && rt.token === token ? rt : { token };
     this.animMode = 'pause-only';
     this.animImgSrc = '';
+    if (reduced) this.animImgEarly = false;
     const mq = reducedMotionQuery();
     rt.mq = mq;
     rt.onMotionChange = (e) => { if (e.matches) this._animPauseForMotion(token); };

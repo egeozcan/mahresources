@@ -211,11 +211,12 @@ func TestDisplayRefusesPrivateStorage(t *testing.T) {
 	}
 }
 
+// A source past Go's decode byte budget but under 200 MP is not refused by Go: it
+// goes to ImageMagick (TestDisplayWithGoSendsOverBudgetSourcesToImageMagick).
 func TestDisplayRefusesFilesOverThePixelCaps(t *testing.T) {
 	tc := SetupTestEnv(t)
 	cases := map[string][2]int{
-		"over 200 MP":                 {16000, 14000},
-		"over 100 MP for a Go decode": {12000, 10000},
+		"over 200 MP": {16000, 14000},
 	}
 	for name, dims := range cases {
 		t.Run(name, func(t *testing.T) {
