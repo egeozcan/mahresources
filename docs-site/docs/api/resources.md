@@ -367,7 +367,7 @@ curl -L http://localhost:8181/v1/resource/view?id=123 -o downloaded-file.jpg
 
 ## Get Resource Preview
 
-Get a thumbnail preview of a resource (for images and videos).
+Get a thumbnail preview of a resource (for images, videos, office documents, and audio files with embedded cover art).
 
 ```
 GET /v1/resource/preview?ID={id}
@@ -380,6 +380,18 @@ GET /v1/resource/preview?ID={id}
 | `ID` | integer | **Required.** Resource ID |
 | `Width` | integer | Desired thumbnail width |
 | `Height` | integer | Desired thumbnail height |
+| `Fallback` | string | `none` answers `404` (with `Cache-Control: no-cache`) instead of redirecting to the generic placeholder when the resource has no preview. The body is JSON with a `reason`, described below |
+
+### Fallback `none` response
+
+With `Fallback=none` a resource that has no preview gets `404`, `Content-Type: application/json` and one of two bodies:
+
+| Body | Meaning |
+|------|---------|
+| `{"reason":"no-picture"}` | The file has no picture: ffmpeg ran and found none (an audio file with no embedded cover, or an audio-only file labelled `video/*`), or the content type has no preview. Asking again gives the same answer. |
+| `{"reason":"unavailable"}` | The preview could not be generated: ffmpeg is missing, timed out or failed. Asking again later may succeed. |
+
+The server remembers both outcomes in memory, so a repeat request does not run ffmpeg again: 24 hours for `no-picture` and 10 minutes for `unavailable`. This applies to video files as well as audio files.
 
 ### Example
 
@@ -389,6 +401,63 @@ curl http://localhost:8181/v1/resource/preview?ID=123 -o thumb.jpg
 
 # Get specific size
 curl "http://localhost:8181/v1/resource/preview?ID=123&Width=200&Height=200" -o thumb.jpg
+```
+
+## Get Converted Image for Display
+
+Get a resource's image, or one of its versions, converted to a JPEG or PNG that a browser can decode. The lightbox uses it for image types that some browsers cannot display.
+
+```
+GET /v1/resource/display?id={id}
+```
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | integer | **Required.** Resource ID |
+| `v` | string | The file's hash. Without sign-in, a value equal to the hash of the file being converted makes the response cacheable for a year |
+| `versionId` | integer | Convert this version's file instead of the current file. The version must belong to the resource |
+
+### Convertible Types
+
+| Stored content type | Decoded by |
+|---------------------|------------|
+| `image/tiff`, `image/bmp` | Go first; ImageMagick (`tiff:` or `bmp:` coder) when Go cannot read the file |
+| `image/heic`, `image/heif`, `image/vnd.adobe.photoshop`, `image/x-photoshop`, `image/jxl`, `image/jp2`, `image/avif` | ImageMagick only |
+
+Every other content type answers `415`, including JPEG, PNG, GIF, WebP and SVG, which browsers decode themselves.
+
+The result is the first frame or page, upright (EXIF orientation applied), as 8-bit sRGB, scaled so the longer edge is at most 2560 px (never enlarged). It is a JPEG at quality 85, or a PNG when the image has an alpha channel. An embedded CMYK profile is not applied, so CMYK colors are approximate. ImageMagick reads the file from standard input with an explicit coder chosen from the content type, with memory, disk, area, time and thread limits and a 30 second timeout. At most two conversions run at once; a request waits for a slot until the client disconnects.
+
+### Response Headers
+
+| Header | Value |
+|--------|-------|
+| `Content-Type` | `image/jpeg` or `image/png` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Original-Width`, `X-Original-Height` | Pixel size of the stored file, upright. Listed in `Access-Control-Expose-Headers`. The database often lacks these dimensions for the formats converted here |
+| `Content-Length` | Size of the body |
+| `ETag` | Names the file's hash and the conversion settings |
+| `Cache-Control` | `private, max-age=31536000, immutable` when authentication is off and `v` equals the file's hash; otherwise `private, no-cache`. Error responses carry `no-store` |
+
+A request whose `If-None-Match` matches the `ETag` answers `304` only after the same lookup as `/v1/resource/view` has passed, so an account confined to another group subtree still gets `404`. With authentication on, the response is never cached without revalidation, because a browser's cache is shared by every account that signs in on it.
+
+### Status Codes
+
+| Status | When |
+|--------|------|
+| `200` | The converted image |
+| `304` | `If-None-Match` matched |
+| `400` | `id` is missing or not a number |
+| `404` | No such resource or version, outside the caller's group scope, the version belongs to another resource, or the file is missing or in private storage |
+| `415` | The content type is not in the convertible list |
+| `422` | The file is over 200 MB, over 200 megapixels, cannot be decoded, or needs ImageMagick and the server has none |
+
+### Example
+
+```bash
+curl -D - "http://localhost:8181/v1/resource/display?id=123" -o display.jpg
 ```
 
 ## Get Resource Meta Keys
@@ -717,7 +786,7 @@ POST /v1/resources/trim
 
 ### Save Video Frame
 
-Save a frame captured from a video as a new image resource. The caller supplies the frame's pixels; the lightbox draws the paused video onto a canvas, so the saved image is exactly the frame on screen. The video is not changed, and no ffmpeg is needed.
+Save a frame captured from a video or an animated image as a new image resource. The caller supplies the frame's pixels; the lightbox draws the paused video, or the animation frame on screen, onto a canvas, so the saved image is exactly what was shown. The source is not changed, and no ffmpeg is needed.
 
 ```
 POST /v1/resources/frame
@@ -726,10 +795,14 @@ Content-Type: multipart/form-data
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `id` | integer | **Required.** ID of the video resource |
-| `time` | number | **Required.** The frame's position in the video, in seconds. Used in the new resource's name and description |
+| `id` | integer | **Required.** ID of the video or animated image resource |
+| `time` | number | The frame's position in the video, in seconds. **Required for a video.** Used in the new resource's name and description. Ignored for an animated image |
+| `frameIndex` | integer | The frame's 1-based position in an animated GIF, WebP, AVIF or APNG, from 1 to 100000. **Required for an animated image**, rejected for a video. It only names the new resource: the server does not check it against the animation |
+| `versionId` | integer | Optional. Capture from this version of the resource instead of its current file. The version must belong to the resource. Its content type, not the resource's current one, decides whether the source is a video or an animated image |
 | `frame` | file | **Required.** The frame as a PNG or JPEG image |
 | `comment` | string | Optional text appended to the new resource's description |
+
+Whether a source counts as an animated image depends on its content type: `image/gif`, `image/webp`, `image/avif`, `image/apng` or `image/vnd.mozilla.apng`.
 
 #### Response
 
@@ -737,12 +810,12 @@ Content-Type: multipart/form-data
 {"ok": true, "id": 4212}
 ```
 
-The new resource is named after the video and the timestamp (`Beach walk (frame 1:23.457)`, file name `Beach walk-frame-1m23.457s.png`), with the description `Frame at 1:23.457 of Beach walk.webm (#4210)`. Like a crop saved with `AsNewResource`, it inherits the video's owner, tags, resource category and the groups the caller can see.
+A video frame is named after the video and the timestamp (`Beach walk (frame 1:23.457)`, file name `Beach walk-frame-1m23.457s.png`), with the description `Frame at 1:23.457 of Beach walk.webm (#4210)`. An animation frame is named after the image and the frame number (`Spinner (frame 3)`, file name `Spinner-frame-3.png`), with the description `Frame 3 of Spinner.gif (#4210)`. Like a crop saved with `AsNewResource`, the new resource inherits the source's owner, tags, resource category and the groups the caller can see.
 
 #### Errors
 
-- 400: Missing `id`, `time` or `frame`; a negative or non-numeric `time`; a frame that is not a PNG or JPEG image; or a resource that is not a video
-- 404: Resource not found, or outside the caller's scope
+- 400: Missing `id`, `time` or `frameIndex`; a negative or non-numeric `time` for a video (an animated image ignores `time`); a `frameIndex` that is not a whole number from 1 to 100000, or that is sent for a video; a `versionId` that is not a positive whole number or belongs to another resource; a frame that is not a PNG or JPEG image; or a source that is neither a video nor an animated image
+- 404: Resource not found or outside the caller's scope, or no version with that `versionId`
 - 409: A resource with identical content already exists. The JSON body names it: `{"error": "...", "existingId": 4212}`
 
 ### Set Custom Thumbnail

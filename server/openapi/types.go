@@ -92,6 +92,10 @@ type RouteInfo struct {
 	// no shared 401/403 responses.
 	Public bool
 
+	// SuccessResponseHeaders documents response headers on the success status
+	// (name to description), such as X-Original-Width on a converted image.
+	SuccessResponseHeaders map[string]string
+
 	// ErrorResponseHeaders documents response headers on an error status, such
 	// as Retry-After on a 503.
 	ErrorResponseHeaders map[int]map[string]string

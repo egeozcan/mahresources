@@ -122,6 +122,20 @@ type ResourceThumbnailQuery struct {
 	ID     uint
 	Width  uint
 	Height uint
+	// Fallback "none" asks for a 404 instead of the generic placeholder redirect
+	// when the resource has no preview, so a caller's <img> onerror can draw its
+	// own placeholder.
+	Fallback string
+}
+
+// ResourceDisplayQuery selects the file GET /v1/resource/display converts.
+type ResourceDisplayQuery struct {
+	ID uint
+	// V is the hash the caller expects the file to have. It only decides whether
+	// the response may be cached for good.
+	V string
+	// VersionId converts that version's file instead of the current one.
+	VersionId uint
 }
 
 type RotateResourceQuery struct {
@@ -144,11 +158,30 @@ type CropResourceQuery struct {
 
 // SaveVideoFrameQuery describes the multipart fields of POST
 // /v1/resources/frame beside the frame image itself. Time is the frame's
-// position in the video, in seconds.
+// position in a video, in seconds; FrameIndex is its 1-based position in an
+// animated image. Exactly one of them applies, by the source's content type.
 type SaveVideoFrameQuery struct {
-	ID      uint    `json:"id" openapi:"required"`
-	Time    float64 `json:"time" openapi:"required"`
-	Comment string  `json:"comment"`
+	ID uint `json:"id" openapi:"required"`
+	// Time is required for a video and ignored for an animated image.
+	Time float64 `json:"time"`
+	// FrameIndex (1 to 100000) is required for an animated GIF, WebP, AVIF or APNG and rejected for a video.
+	// It only names the saved resource; the server does not check it against the animation.
+	FrameIndex int `json:"frameIndex"`
+	// VersionId captures from one of the resource's historical versions instead of its current file.
+	VersionId uint   `json:"versionId"`
+	Comment   string `json:"comment"`
+}
+
+// FrameSource says where a saved frame sits in its source: a time for a video, a 1-based frame
+// index for an animated image, optionally in one of the resource's versions.
+type FrameSource struct {
+	TimeSeconds float64
+	HasTime     bool
+	// TimeInvalid is a `time` that was sent but is not a number. Only a video reads it, so only a video refuses it.
+	TimeInvalid   bool
+	FrameIndex    int
+	HasFrameIndex bool
+	VersionID     uint
 }
 
 type TrimVideoQuery struct {

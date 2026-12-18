@@ -129,6 +129,8 @@ func (r Resource) IsImage() bool {
 var RasterImageContentTypes = []string{
 	"image/jpeg",
 	"image/png",
+	// An animated PNG decodes (to its default image) and re-encodes like any PNG.
+	"image/vnd.mozilla.apng",
 	"image/gif",
 	"image/webp",
 	"image/bmp",

@@ -55,3 +55,4 @@ var (
 )
 
 var _ contracts.VersionThumbnailLoader = (*MahresourcesContext)(nil)
+var _ contracts.ResourceDisplayConverter = (*MahresourcesContext)(nil)

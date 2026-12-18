@@ -60,6 +60,7 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 
 	isImage := strings.HasPrefix(resource.ContentType, "image/") && resource.ContentType != "image/svg+xml"
 	isSVG := resource.ContentType == "image/svg+xml"
+	isAudio := isAudioContentType(resource.ContentType)
 
 	// If a canonical/custom null thumbnail (Width=0, Height=0) already exists,
 	// every requested size is derived from it instead of re-decoding the
@@ -182,10 +183,43 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 				return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
 			}
 		} else {
+			// A video that failed to give a frame is remembered like a coverless
+			// audio file (in memory only), so a list of audio-only files labelled
+			// video/* does not run ffmpeg again on every view.
+			if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
+				return nil, nil
+			}
 			fileBytes, err = ctx.generateVideoThumbnail(resource, fs, targetW, targetH, httpContext)
 			if err != nil {
+				switch {
+				case httpContext.Err() != nil:
+					// The client went away: say nothing about the file.
+				case errors.Is(err, errNoVideoStream):
+					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
+					return nil, nil
+				case errors.Is(err, errTransientVideoThumbnail):
+					// A timeout or a busy generation lock says nothing about the file: it is not
+					// remembered, so the next request tries again instead of pinning the placeholder
+					// for ten minutes. This request still answers "unavailable" through the error.
+				default:
+					// ffmpeg ran and rejected the file: remembered like a coverless audio file, so a
+					// list of broken videos does not run ffmpeg again on every view.
+					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+				}
 				return nil, fmt.Errorf("error generating video thumbnail: %w", err)
 			}
+		}
+
+	case isAudio:
+		// Audio: the embedded cover art, extracted once into the canonical (0,0)
+		// row like a video's frame. A file with no cover answers nil, nil from the
+		// in-memory miss cache and never writes a row.
+		fileBytes, err = ctx.generateAudioCoverThumbnail(resource, fs, targetW, targetH, httpContext)
+		if err != nil {
+			return nil, fmt.Errorf("error generating audio cover thumbnail: %w", err)
+		}
+		if fileBytes == nil {
+			return nil, nil
 		}
 
 	case isOfficeDocument(resource.ContentType):
@@ -262,6 +296,16 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 	}
 
 	return preview, nil
+}
+
+// ThumbnailUnavailable reports whether the empty answer for this file (a nil
+// preview) is a transient failure (ffmpeg missing, timed out or failed), as
+// opposed to a file that has no picture. It reads the in-memory miss cache that
+// LoadOrCreateThumbnailForResource fills, so it is only meaningful right after
+// that call returned nil, nil; a file with no remembered miss is "no picture".
+func (ctx *MahresourcesContext) ThumbnailUnavailable(resourceId uint, hash string) bool {
+	kind, ok := ctx.audioCoverMisses.lookup(resourceId, hash)
+	return ok && kind == coverMissUnavailable
 }
 
 // discardPoisonedPreviews removes the degenerate rows left behind by the old
@@ -496,6 +540,47 @@ func truncateStderr(stderr string, maxLen int) string {
 		return stderr
 	}
 	return stderr[:maxLen] + "... (truncated)"
+}
+
+// errTransientVideoThumbnail marks a thumbnail failure that is about the server's moment (the run
+// timed out, the generation lock stayed busy) and not about the file.
+var errTransientVideoThumbnail = errors.New("transient video thumbnail failure")
+
+func errVideoThumbnailTransient(msg string) error {
+	return fmt.Errorf("%s: %w", msg, errTransientVideoThumbnail)
+}
+
+// The protocols ffmpeg may open for an input that is a stored file. Without a whitelist a file
+// that probes as a playlist (HLS, concat) can name http, tcp or other targets and make the
+// server fetch them, with none of the egress policy applied; see hls/mux.go, which does the same.
+// A stdin input needs pipe as well. Whitelisting is per input and must precede its -i.
+const (
+	ffmpegLocalInputProtocols = "file,crypto"
+	ffmpegPipeInputProtocols  = "file,pipe,crypto"
+)
+
+// errNoVideoStream marks an ffmpeg failure that means the file has no video
+// stream to take a frame from (an Opus-only WebM labelled video/webm). It is not a
+// generation failure: the file has no picture.
+var errNoVideoStream = errors.New("the file has no video stream")
+
+// noVideoStreamError is the ffmpeg error with the message it always had, plus
+// errNoVideoStream for errors.Is.
+type noVideoStreamError struct{ err error }
+
+func (e *noVideoStreamError) Error() string { return e.err.Error() }
+func (e *noVideoStreamError) Unwrap() []error {
+	return []error{e.err, errNoVideoStream}
+}
+
+// ffmpegVideoError tags err as errNoVideoStream when ffmpeg's own stderr says it
+// had nothing to write: with a video-only mapping and no video stream it ends
+// "Output file does not contain any stream".
+func ffmpegVideoError(err error, stderr string) error {
+	if strings.Contains(strings.ToLower(stderr), "does not contain any stream") {
+		return &noVideoStreamError{err}
+	}
+	return err
 }
 
 // parseFFmpegError analyzes ffmpeg stderr to determine if the error indicates
@@ -806,6 +891,11 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				}
 			}
 
+			// A file with no video stream says so the same way on every path.
+			if resultBuffer.Len() == 0 && errors.Is(extractErr, errNoVideoStream) {
+				return fmt.Errorf("failed to create thumbnail from video: %w", extractErr)
+			}
+
 			// Priority 2: Fall back to stdin-based approach (non-local filesystems or if local failed)
 			if resultBuffer.Len() == 0 {
 				resultBuffer.Reset()
@@ -860,18 +950,215 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 
 	// Check if the lock was successfully acquired
 	if !lockAcquired {
-		return nil, errors.New("failed to acquire video thumbnail generation lock")
+		return nil, errVideoThumbnailTransient("failed to acquire video thumbnail generation lock")
 	}
 
 	// Handle potential errors from thumbnail generation
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errors.New("video thumbnail generation timed out")
+			return nil, errVideoThumbnailTransient("video thumbnail generation timed out")
 		}
 		return nil, fmt.Errorf("video thumbnail generation error: %w", err)
 	}
 
 	return fileBytes, nil
+}
+
+// isAudioContentType reports whether the stored content type is audio. Go's own
+// sniffer names an Ogg stream application/ogg, so that counts too.
+func isAudioContentType(contentType string) bool {
+	base := models.BaseContentType(contentType)
+	return strings.HasPrefix(base, "audio/") || base == "application/ogg"
+}
+
+// generateAudioCoverThumbnail extracts an audio file's embedded cover picture and
+// returns it resized to width x height as JPEG bytes. It returns (nil, nil) when
+// there is no cover to show: the file has none, or ffmpeg is missing, timed out or
+// failed. Both are remembered in audioCoverMisses (24 h for "no cover", 10 min for
+// "unavailable"), so a list page of coverless files runs ffmpeg once per file, not
+// once per view.
+//
+// On success the cover is stored as the canonical (0,0) JPEG row (alpha flattened
+// onto black, quality 90), exactly where a video's frame goes, so every later size
+// resizes from it and ffmpeg never runs again.
+func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
+	resource models.Resource,
+	fs afero.Fs,
+	width, height uint,
+	httpContext context.Context,
+) ([]byte, error) {
+	if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
+		return nil, nil
+	}
+
+	runTimeout := ctx.Config.VideoThumbnailTimeout
+	if deadline, ok := httpContext.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < runTimeout {
+			runTimeout = remaining
+		}
+	}
+
+	// The run timeout bounds ffmpeg itself, so a hung process is killed rather
+	// than only abandoned.
+	runCtx, cancelRun := context.WithTimeout(httpContext, runTimeout)
+	defer cancelRun()
+
+	var coverPNG []byte
+	var extractErr error
+	lockAcquired, err := ctx.locks.VideoThumbnailGenerationLock.RunWithLockTimeout(
+		resource.ID,
+		ctx.Config.VideoThumbnailLockTimeout,
+		runTimeout,
+		func() error {
+			select {
+			case <-httpContext.Done():
+				return httpContext.Err()
+			default:
+			}
+			coverPNG, extractErr = ctx.extractAudioCoverPNG(runCtx, fs, &resource)
+			return nil
+		},
+	)
+	if httpContext.Err() != nil {
+		// The client went away: say nothing about the file.
+		return nil, httpContext.Err()
+	}
+	if !lockAcquired || err != nil {
+		// Lock wait or run timeout: the file may be fine, so try again soon.
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		return nil, nil
+	}
+	if extractErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(extractErr, &exitErr) {
+			// ffmpeg ran and produced nothing: no attached picture.
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
+		} else {
+			log.Printf("audio cover for resource %d unavailable: %v", resource.ID, extractErr)
+			ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		}
+		return nil, nil
+	}
+	if len(coverPNG) == 0 {
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
+		return nil, nil
+	}
+
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(coverPNG))
+	if cfgErr != nil || int64(cfg.Width)*int64(cfg.Height) > audioCoverMaxPixels {
+		log.Printf("audio cover for resource %d is unreadable or too large: %v", resource.ID, cfgErr)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		return nil, nil
+	}
+	img, _, decErr := image.Decode(bytes.NewReader(coverPNG))
+	if decErr != nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
+		log.Printf("audio cover for resource %d did not decode: %v", resource.ID, decErr)
+		ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		return nil, nil
+	}
+	// Flatten alpha onto black, as the video path's JPEG would have.
+	flat := image.NewRGBA(img.Bounds())
+	draw.Draw(flat, flat.Bounds(), image.Black, image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Bounds(), img, img.Bounds().Min, draw.Over)
+	var jpegBuf bytes.Buffer
+	if err := imaging.Encode(&jpegBuf, flat, imaging.JPEG, imaging.JPEGQuality(90)); err != nil {
+		return nil, fmt.Errorf("failed to encode audio cover: %w", err)
+	}
+
+	nullPreview := &models.Preview{
+		Data:        jpegBuf.Bytes(),
+		Width:       0,
+		Height:      0,
+		ContentType: "image/jpeg",
+		ResourceId:  &resource.ID,
+	}
+	if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
+		log.Printf("Warning: failed to save audio cover for resource %d: %v", resource.ID, err)
+		// Continue anyway: this request can still be answered from the bytes.
+	}
+
+	resized, err := ctx.generateImageThumbnail(jpegBuf.Bytes(), width, height)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resize audio cover: %w", err)
+	}
+	return resized, nil
+}
+
+// Bounds on an audio cover picture. They are variables so a test can lower them.
+var (
+	// audioCoverMaxBytes caps the PNG ffmpeg may write to stdout.
+	audioCoverMaxBytes = 64 << 20
+	// audioCoverMaxPixels caps the decoded cover, checked from the header first.
+	audioCoverMaxPixels int64 = 40_000_000
+)
+
+// errAudioCoverTooLarge marks a cover that exceeds a bound; it is "unavailable",
+// not "no cover", so it is retried after the short TTL like any other failure.
+var errAudioCoverTooLarge = errors.New("audio cover exceeds the size limit")
+
+// extractAudioCoverPNG asks ffmpeg for the audio file's first video stream, the
+// attached picture, as a PNG on stdout. A local file is read in place; any other
+// filesystem is copied to a temp file first (many containers need seeking). PNG
+// avoids the pixel-format range errors an mjpeg encode raises for PNG or alpha
+// covers. An *exec.ExitError means ffmpeg ran and found nothing.
+func (ctx *MahresourcesContext) extractAudioCoverPNG(
+	httpContext context.Context, // already bounded by the run timeout
+	fs afero.Fs,
+	resource *models.Resource,
+) ([]byte, error) {
+	if err := ctx.requireFfmpeg(); err != nil {
+		return nil, err
+	}
+	inputPath, ok := resolveLocalFilePath(fs, resource.GetCleanLocation())
+	if !ok {
+		file, err := fs.Open(resource.GetCleanLocation())
+		if err != nil {
+			return nil, fmt.Errorf("failed to open audio file: %w", err)
+		}
+		defer file.Close()
+
+		ext := filepath.Ext(resource.GetCleanLocation())
+		tempFile, err := os.CreateTemp("", "audio-cover-*"+ext)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create temp file: %w", err)
+		}
+		inputPath = tempFile.Name()
+		defer os.Remove(inputPath)
+		if _, err := io.Copy(tempFile, file); err != nil {
+			tempFile.Close()
+			return nil, fmt.Errorf("failed to copy to temp file: %w", err)
+		}
+		if err := tempFile.Close(); err != nil {
+			return nil, fmt.Errorf("failed to close temp file: %w", err)
+		}
+	}
+
+	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
+		"-v", "error",
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
+		"-i", inputPath,
+		"-map", "0:v:0",
+		"-frames:v", "1",
+		"-c:v", "png",
+		"-f", "image2pipe",
+		"pipe:1",
+	)
+	stdout := &cappedBuffer{max: audioCoverMaxBytes}
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		// A process killed by the timeout also reports an ExitError; the context
+		// tells the two apart, so a timeout is never read as "no cover".
+		if httpContext.Err() != nil {
+			return nil, httpContext.Err()
+		}
+		if stdout.overflowed {
+			return nil, errAudioCoverTooLarge
+		}
+		return nil, err
+	}
+	return stdout.Bytes(), nil
 }
 
 // createThumbFromVideo generates a thumbnail from a video file.
@@ -950,6 +1237,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 
 	// Construct the ffmpeg command with context support
 	cmd := exec.CommandContext(context, ctx.Config.FfmpegPath,
+		"-protocol_whitelist", ffmpegPipeInputProtocols,
 		"-i", "pipe:0", // input from stdin
 		"-ss", fmt.Sprintf("00:00:%02d", secondsIn), // capture frame at secondsIn
 		"-vframes", "1", // grab one frame
@@ -977,7 +1265,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 		if context.Err() != nil {
 			return context.Err()
 		}
-		return fmt.Errorf("ffmpeg error: %w, stderr: %s", err, stderr.String())
+		return ffmpegVideoError(fmt.Errorf("ffmpeg error: %w, stderr: %s", err, stderr.String()), stderr.String())
 	}
 
 	return nil
@@ -1062,6 +1350,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 	// Construct ffmpeg command with -ss BEFORE -i for fast seeking
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-ss", fmt.Sprintf("%d", secondsIn), // Seek BEFORE input (fast input seeking)
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", filePath, // File input (enables seeking)
 		"-vframes", "1", // Grab one frame
 		"-vf", "scale=640:-1", // Scale the image
@@ -1081,7 +1370,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 		if httpContext.Err() != nil {
 			return httpContext.Err()
 		}
-		return fmt.Errorf("ffmpeg error: %w, stderr: %s", err, truncateStderr(stderr.String(), 500))
+		return ffmpegVideoError(fmt.Errorf("ffmpeg error: %w, stderr: %s", err, truncateStderr(stderr.String(), 500)), stderr.String())
 	}
 
 	return nil
@@ -1410,7 +1699,7 @@ func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, reso
 		return fmt.Errorf("failed to read source image: %w", readErr)
 	}
 
-	img, format, decodeErr := image.Decode(bytes.NewReader(srcBytes))
+	img, format, decodeErr := decodeFirstFrame(srcBytes)
 	if decodeErr != nil {
 		// Same fallback CropResource uses, so the allowlist above can honestly
 		// include the formats Go has no native decoder for (HEIC, AVIF, …).
@@ -1612,7 +1901,7 @@ func (ctx *MahresourcesContext) cropResourceImage(
 			fmt.Errorf("the stored file at %q is empty (recorded size %d)", resource.GetCleanLocation(), resource.FileSize))
 	}
 
-	img, format, decodeErr := image.Decode(bytes.NewReader(srcBytes))
+	img, format, decodeErr := decodeFirstFrame(srcBytes)
 	if decodeErr != nil {
 		// Fall back to ImageMagick for formats Go doesn't handle natively
 		// (HEIC, AVIF, etc.) — same path used by the thumbnail pipeline.
@@ -1911,34 +2200,71 @@ func (ctx *MahresourcesContext) addDerivedResource(source models.Resource, data 
 	return ctx.AddResource(io.NopCloser(bytes.NewReader(data)), fileName, creator)
 }
 
-// SaveVideoFrameAsResource stores one frame of a video as a new image
-// Resource, leaving the video untouched. The caller supplies the frame's pixels
-// (the lightbox draws the paused <video> onto a canvas) rather than the server
-// extracting it with ffmpeg: a paused player sits between two frame timestamps
-// and `ffmpeg -ss` returns the first frame at or after the time it is given, so
-// a server-side extraction usually saved the frame after the one on screen.
-// timeSeconds is where the frame sits in the video; it names the result and
-// goes into its description.
+// SaveVideoFrameAsResource stores one frame of a video or an animated image as a
+// new image Resource, leaving the source untouched. The caller supplies the
+// frame's pixels (the lightbox draws the paused <video>, or the composited
+// animation frame, onto a canvas) rather than the server extracting it with
+// ffmpeg: a paused player sits between two frame timestamps and `ffmpeg -ss`
+// returns the first frame at or after the time it is given, so a server-side
+// extraction usually saved the frame after the one on screen. A video's frame is
+// named by its time in seconds, an animation's by its 1-based frame index (which
+// only names the result: the server does not check it against the animation).
 //
-// The video is read through the caller's scoped handle, so a group-scoped
-// principal can only save frames of videos it can see. Everything else, the
+// The source is read through the caller's scoped handle, so a group-scoped
+// principal can only save frames of what it can see. source.VersionID captures
+// from one of the resource's historical versions; its content type, not the
+// resource's current one, decides what the source is. Everything else, the
 // carry-over and the duplicate refusal, is the crop-as-new-resource path.
 func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 	resourceId uint,
-	timeSeconds float64,
+	frameSource query_models.FrameSource,
 	frame io.Reader,
 	userComment string,
 ) (*models.Resource, error) {
-	if math.IsNaN(timeSeconds) || math.IsInf(timeSeconds, 0) || timeSeconds < 0 {
-		return nil, errors.New("frame time must be a non-negative number of seconds")
-	}
-
 	var source models.Resource
 	if err := ctx.db.First(&source, resourceId).Error; err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(source.ContentType, "video/") {
-		return nil, fmt.Errorf("the source resource must be a video, but its content type is %q", source.ContentType)
+
+	sourceType := source.ContentType
+	if frameSource.VersionID != 0 {
+		version, err := ctx.GetVersion(frameSource.VersionID)
+		if err != nil {
+			return nil, err
+		}
+		if version.ResourceID != source.ID {
+			return nil, errors.New("the version must be one of this resource's versions")
+		}
+		sourceType = version.ContentType
+	}
+
+	var label, fileLabel, description string
+	switch {
+	case strings.HasPrefix(sourceType, "video/"):
+		if frameSource.TimeInvalid {
+			return nil, errors.New("frame time must be a number of seconds")
+		}
+		if !frameSource.HasTime {
+			return nil, errors.New("frame time is required for a video")
+		}
+		if frameSource.HasFrameIndex {
+			return nil, errors.New("frameIndex cannot be used with a video; send time")
+		}
+		timeSeconds := frameSource.TimeSeconds
+		if math.IsNaN(timeSeconds) || math.IsInf(timeSeconds, 0) || timeSeconds < 0 {
+			return nil, errors.New("frame time must be a non-negative number of seconds")
+		}
+		label, fileLabel = formatFrameTime(timeSeconds)
+		description = fmt.Sprintf("Frame at %s of %s (#%d)", label, source.Name, source.ID)
+	case isAnimatedImageContentType(sourceType):
+		if !frameSource.HasFrameIndex || frameSource.FrameIndex < 1 || frameSource.FrameIndex > maxFrameIndex {
+			return nil, fmt.Errorf("frameIndex must be a number from 1 to %d for an animated image", maxFrameIndex)
+		}
+		label = strconv.Itoa(frameSource.FrameIndex)
+		fileLabel = label
+		description = fmt.Sprintf("Frame %s of %s (#%d)", label, source.Name, source.ID)
+	default:
+		return nil, fmt.Errorf("the source resource must be a video or an animated image, but its content type is %q", sourceType)
 	}
 
 	// Bounded independently of the upload limit, which may be unlimited: the
@@ -1963,12 +2289,10 @@ func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 		ext = ".jpg"
 	}
 
-	label, fileLabel := formatFrameTime(timeSeconds)
 	baseName := derivedBaseName(source)
 	name := TrimEntityName(baseName + " (frame " + label + ")")
 	fileName := baseName + "-frame-" + fileLabel + ext
 
-	description := fmt.Sprintf("Frame at %s of %s (#%d)", label, source.Name, source.ID)
 	if comment := strings.TrimSpace(userComment); comment != "" {
 		description += "\n\n" + comment
 	}
@@ -1980,7 +2304,19 @@ func (ctx *MahresourcesContext) SaveVideoFrameAsResource(
 const (
 	maxVideoFrameBytes  = 256 << 20
 	maxVideoFramePixels = 16384 * 16384
+	// maxFrameIndex bounds the 1-based index that names a frame saved from an animated image.
+	maxFrameIndex = 100000
 )
+
+// isAnimatedImageContentType reports the types the viewer can step through frame by frame: GIF,
+// WebP, AVIF and APNG (stored as image/vnd.mozilla.apng, or image/apng).
+func isAnimatedImageContentType(contentType string) bool {
+	switch models.BaseContentType(contentType) {
+	case "image/gif", "image/webp", "image/avif", "image/apng", "image/vnd.mozilla.apng":
+		return true
+	}
+	return false
+}
 
 // formatFrameTime renders a position in a video to the millisecond, once for
 // reading ("1:23.457", "1:02:03.040") and once for a file name, which cannot
@@ -2278,6 +2614,7 @@ func (ctx *MahresourcesContext) trimVideoFile(
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-y",
 		"-ss", start,
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", filePath,
 		"-t", duration,
 		"-c:v", "libx264",
@@ -2324,6 +2661,7 @@ func (ctx *MahresourcesContext) trimVideoReader(
 
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
 		"-y",
+		"-protocol_whitelist", ffmpegPipeInputProtocols,
 		"-i", "pipe:0",
 		"-ss", start,
 		"-t", duration,
@@ -2394,6 +2732,7 @@ func (ctx *MahresourcesContext) ProbeVideoDuration(resourceId uint) (float64, er
 		"-v", "error",
 		"-show_entries", "format=duration",
 		"-of", "csv=p=0",
+		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		localPath,
 	)
 

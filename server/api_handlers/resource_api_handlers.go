@@ -724,6 +724,21 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			}
 			// A fallback is not a preview, so it carries no ETag.
 			writer.Header().Set("Cache-Control", "no-cache")
+			if query.Fallback == "none" {
+				// The caller draws its own placeholder from the failed load, and
+				// the body tells it whether to ask again later: "unavailable"
+				// (ffmpeg missing, timed out or failed) may clear, "no-picture"
+				// (the file has none) will not.
+				reason := "no-picture"
+				if err != nil || ctx.ThumbnailUnavailable(query.ID, resource.Hash) {
+					reason = "unavailable"
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				writer.Header().Set("X-Content-Type-Options", "nosniff")
+				writer.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(writer).Encode(map[string]string{"reason": reason})
+				return
+			}
 			http.Redirect(writer, request, "/public/placeholders/file.jpg", http.StatusTemporaryRedirect)
 			return
 		}
@@ -1169,9 +1184,10 @@ func GetCropResourceHandler(ctx contracts.ResourceMediaProcessor) func(writer ht
 	}
 }
 
-// GetSaveVideoFrameHandler saves a frame the client captured from a video as a
-// new image resource. Multipart: id, time (seconds), frame (PNG or JPEG) and an
-// optional comment. A frame whose bytes already exist answers 409 with the
+// GetSaveVideoFrameHandler saves a frame the client captured from a video or an
+// animated image as a new image resource. Multipart: id, time (seconds, for a
+// video) or frameIndex (for an animated image), an optional versionId, frame
+// (PNG or JPEG) and an optional comment. A frame whose bytes already exist answers 409 with the
 // holder's id in existingId, so the lightbox can link to it.
 func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSize func() int64) func(http.ResponseWriter, *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
@@ -1195,10 +1211,32 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 			http_utils.HandleError(errors.New("resource id is required"), writer, request, http.StatusBadRequest)
 			return
 		}
-		timeSeconds, err := strconv.ParseFloat(request.FormValue("time"), 64)
-		if err != nil {
-			http_utils.HandleError(errors.New("frame time must be a number of seconds"), writer, request, http.StatusBadRequest)
-			return
+		var source query_models.FrameSource
+		if raw := request.FormValue("time"); raw != "" {
+			// Only a video uses `time`, and the source's type is known further in: an unreadable value is
+			// remembered here and refused for a video, while an animated image ignores it as documented.
+			source.TimeSeconds, err = strconv.ParseFloat(raw, 64)
+			if err != nil {
+				source.TimeInvalid = true
+			} else {
+				source.HasTime = true
+			}
+		}
+		if raw := request.FormValue("frameIndex"); raw != "" {
+			index, err := strconv.Atoi(raw)
+			if err != nil {
+				http_utils.HandleError(errors.New("frameIndex must be a whole number"), writer, request, http.StatusBadRequest)
+				return
+			}
+			source.FrameIndex, source.HasFrameIndex = index, true
+		}
+		if raw := request.FormValue("versionId"); raw != "" {
+			versionID, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil || versionID == 0 {
+				http_utils.HandleError(errors.New("versionId must be a positive whole number"), writer, request, http.StatusBadRequest)
+				return
+			}
+			source.VersionID = uint(versionID)
 		}
 		frame, _, err := request.FormFile("frame")
 		if err != nil {
@@ -1207,7 +1245,7 @@ func GetSaveVideoFrameHandler(ctx contracts.ResourceMediaProcessor, maxUploadSiz
 		}
 		defer frame.Close()
 
-		created, err := ctx.SaveVideoFrameAsResource(uint(resourceID), timeSeconds, frame, request.FormValue("comment"))
+		created, err := ctx.SaveVideoFrameAsResource(uint(resourceID), source, frame, request.FormValue("comment"))
 		if err != nil {
 			var existsErr *application_context.ResourceExistsError
 			if errors.As(err, &existsErr) {

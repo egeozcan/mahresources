@@ -2,11 +2,16 @@ import { abortableFetch } from '../../index.js';
 import { captureTrigger, focusedElement, restoreFocus, visibleFocus } from '../../utils/focus.js';
 import { selectionForElement } from '../bulkSelection.js';
 import { findListContainer, listRendering } from '../../utils/listContainer.js';
+import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
+import { animKindOf } from './mediaPlayback.js';
 
 /**
  * Navigation and pagination state/methods for the lightbox store.
  * All methods use `this` which is bound to the Alpine store.
  */
+/** How long a transient audio-cover failure keeps the placeholder before the cover is asked for again. */
+const AUDIO_COVER_RETRY_MS = 30000;
+
 export const navigationState = {
   // Core state
   isOpen: false,
@@ -16,12 +21,17 @@ export const navigationState = {
   items: [],
   loading: false,
   pageLoading: false,
-  // Id of the item whose media failed to load. Reconciliation deliberately keeps entries the
-  // DOM no longer lists, because "paged off the first page" and "deleted elsewhere" are
-  // indistinguishable there — so a resource deleted from another session stays in the list
-  // and 404s when reached. Announcing that was not enough; the viewer showed a broken image
-  // with no on-screen explanation.
-  mediaErrorId: null,
+  // Load state of the media on screen: 'loading' | 'probing' | 'ready' | 'error' | 'converted' |
+  // 'unplayable' | 'novideo' (see mediaFallback.js), valid only for the URL
+  // in mediaStateUrl (see _mediaStateFor), so a state recorded for one displayed URL can never
+  // be read as another's. Reconciliation deliberately keeps entries the DOM no longer lists,
+  // because "paged off the first page" and "deleted elsewhere" are indistinguishable there —
+  // so a resource deleted from another session stays in the list and 404s when reached.
+  // Announcing that was not enough; the viewer showed a broken image with no on-screen
+  // explanation. Close does not reset it, so a reopened failed item goes straight back to
+  // its overlay or card.
+  mediaState: 'loading',
+  mediaStateUrl: '',
 
   // Pagination state
   currentPage: 1,
@@ -80,8 +90,17 @@ export const navigationState = {
   _preloadedImages: [],
   _preloadAheadCount: 5,
 
-  // The video a close dropped, for its reopen to resume. See _rememberClosedVideo.
+  // The video or audio a close dropped, for its reopen to resume. See _rememberClosedVideo.
   _closedVideo: null,
+
+  // True while the on-screen <video>/<audio> is playing; drives the toolbar Play/Pause button.
+  mediaPlaying: false,
+
+  // Audio items (resource id + hash) whose cover art came back 404: the card shows its
+  // music-note placeholder for them without asking again this session.
+  audioCoverMissing: {},
+  // Transient cover failures: key -> the time the cover may be asked for again.
+  audioCoverRetryAt: {},
 };
 
 export const navigationMethods = {
@@ -100,10 +119,7 @@ export const navigationMethods = {
         ownerName: link.dataset.ownerName || '',
         ownerId: parseInt(link.dataset.ownerId, 10) || 0,
       };
-    }).filter(item =>
-      item.contentType?.startsWith('image/') ||
-      item.contentType?.startsWith('video/')
-    );
+    }).filter(item => isViewerType(item.contentType));
   },
 
   initFromDOM() {
@@ -257,7 +273,7 @@ export const navigationMethods = {
   },
 
   openFromClick(event, resourceId, contentType) {
-    if (!contentType?.startsWith('image/') && !contentType?.startsWith('video/')) {
+    if (!isViewerType(contentType)) {
       window.location.href = event.currentTarget.href;
       return;
     }
@@ -413,6 +429,7 @@ export const navigationMethods = {
       this._stampHistoryItem();
     }
     this.isOpen = true;
+    this._moveLiveRegion(document.querySelector('[role="dialog"][aria-modal="true"]'));
     this._armMediaLoad();
 
     // WS4 finding 74. There used to be a pre-emptive
@@ -427,8 +444,8 @@ export const navigationMethods = {
     // blur is gone, so the restore in close() is the only thing deciding.
 
     const item = this.getCurrentItem();
-    const mediaType = this.isVideo(item?.contentType) ? 'video' : this.isSvg(item?.contentType) ? 'SVG' : 'image';
-    this.announce(`Opened ${mediaType}: ${item?.name || 'media'}. ${this.currentIndex + 1} of ${this.items.length}`);
+    const mediaType = this._mediaTypeLabel(item);
+    this.announce(`Opened ${mediaType}: ${item?.name || 'media'}. ${this.currentIndex + 1} of ${this.items.length}${this._unsupportedNote(item)}`);
 
     this.scheduleMediaCheck();
     this._preloadUpcoming();
@@ -448,14 +465,10 @@ export const navigationMethods = {
       const item = this.items[i];
       if (!item || !this.isImage(item.contentType)) continue;
       if (this._preloadedUrls.has(item.viewUrl)) continue;
-      this._preloadedUrls.add(item.viewUrl);
-      const img = new Image();
-      img.decoding = 'async';
-      // Track the (relative) viewUrl separately: img.src resolves to an absolute URL,
-      // so we cannot use it to delete the matching entry from _preloadedUrls (BH: L6).
-      img._viewUrl = item.viewUrl;
-      img.src = item.viewUrl;
-      this._preloadedImages.push(img);
+      // A preloaded GIF would download and animate off-screen and then download again for the
+      // Worker. An animation candidate is preloaded only once it is known to be still.
+      if (animKindOf(item.contentType) && !this._animPreloadable(item)) continue;
+      this._preloadImage(item);
     }
     // Cap retained references so the cache cannot grow unboundedly during long sessions.
     // Keep _preloadedUrls in lock-step with the retained images: evicting a URL also lets
@@ -471,6 +484,18 @@ export const navigationMethods = {
     // Warm tag details for the same upcoming window so navigating to a neighbour
     // paints quick-slot colors instantly instead of round-tripping per image.
     this._preloadDetailsUpcoming();
+  },
+
+  _preloadImage(item) {
+    if (this._preloadedUrls.has(item.viewUrl)) return;
+    this._preloadedUrls.add(item.viewUrl);
+    const img = new Image();
+    img.decoding = 'async';
+    // Track the (relative) viewUrl separately: img.src resolves to an absolute URL,
+    // so we cannot use it to delete the matching entry from _preloadedUrls (BH: L6).
+    img._viewUrl = item.viewUrl;
+    img.src = item.viewUrl;
+    this._preloadedImages.push(img);
   },
 
   _preloadDetailsUpcoming() {
@@ -588,7 +613,7 @@ export const navigationMethods = {
     if (generation !== this._historyReopens || this.isOpen || history.state?.mahLightbox !== state.mahLightbox) return;
     const thumbnail = this._historyThumbnail(id);
     const contentType = thumbnail?.dataset.contentType ?? '';
-    if (contentType.startsWith('image/') || contentType.startsWith('video/')) {
+    if (isViewerType(contentType)) {
       this._historyAdopt = state.mahLightbox;
       try {
         this.openFromClick({ currentTarget: thumbnail, preventDefault() {} }, id, contentType);
@@ -662,6 +687,12 @@ export const navigationMethods = {
     }, 1000);
   },
 
+  // Re-parents the live region (same element, so anything that queries it keeps working).
+  _moveLiveRegion(parent) {
+    const region = this.liveRegion;
+    if (region && parent && region.parentNode !== parent) parent.appendChild(region);
+  },
+
   close() {
     // Back closes without moving focus, so a Name or Description edit would only blur once
     // the panel is gone, after the details its save reads have been dropped. Blurring now
@@ -680,6 +711,7 @@ export const navigationMethods = {
     }
     this.pauseCurrentVideo();
     this._rememberClosedVideo();
+    this.cancelAudioCoverRetries();
     this.dismissFrameCard?.();
 
     if (this.isFullscreen) {
@@ -757,6 +789,11 @@ export const navigationMethods = {
       this.requestAborter();
       this.requestAborter = null;
     }
+    // A probe, conversion or poster lookup belongs to this viewing; the stalled-load timer too;
+    // so does an animation's Worker and its decoded frames.
+    this._animTeardown();
+    this._cancelMediaWork();
+    this._clearStallWatch();
 
     // Release the preloaded-image cache so decoded bitmaps are not held between sessions.
     // (`items`/`loadedPages` are reassigned wholesale by every open() path, so they do not
@@ -804,6 +841,10 @@ export const navigationMethods = {
       });
     }
 
+    // The region sits inside the modal dialog while it is open (VoiceOver can ignore a live
+    // region outside an aria-modal dialog). The dialog is about to be hidden, and a region
+    // inside a hidden dialog never speaks, so it goes back to the body before this message.
+    this._moveLiveRegion(document.body);
     this.announce('Media viewer closed');
 
     requestAnimationFrame(() => {
@@ -868,6 +909,7 @@ export const navigationMethods = {
   // both up front, so ArrowRight on the last item (or a failed page load) stopped the video
   // and threw away the zoom while the viewer stayed where it was.
   _stepTo(index, announcePrefix = '') {
+    this._rescueFocus();
     this.pauseCurrentVideo();
     this.resetZoom();
     this.currentIndex = index;
@@ -918,7 +960,12 @@ export const navigationMethods = {
 
   announcePosition(prefix = '') {
     const item = this.getCurrentItem();
-    this.announce(`${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}`);
+    this.announce(`${prefix}${item?.name || 'Media'}, ${this.currentIndex + 1} of ${this.items.length}${this._unsupportedNote(item)}`);
+  },
+
+  // The card for a type the viewer does not open says so through the live region, not a role of its own.
+  _unsupportedNote(item) {
+    return mediaKind(item) === 'unsupported' ? '. This file type cannot be displayed in this viewer. Download is available.' : '';
   },
 
   async loadNextPage() {
@@ -1094,7 +1141,7 @@ export const navigationMethods = {
     const hasNextPage = pagination.NextLink?.Selected === true;
 
     const items = resources
-      .filter(r => r.ContentType?.startsWith('image/') || r.ContentType?.startsWith('video/'))
+      .filter(r => isViewerType(r.ContentType))
       .map(r => {
         const versionParam = r.Hash ? `&v=${r.Hash}` : '';
         return {
@@ -1115,15 +1162,36 @@ export const navigationMethods = {
 
   // Content type helpers
   isImage(contentType) {
-    return contentType?.startsWith('image/') && !this.isSvg(contentType);
+    return mediaKind({ contentType }) === 'image';
   },
 
   isSvg(contentType) {
-    return contentType === 'image/svg+xml';
+    return mediaKind({ contentType }) === 'svg';
   },
 
   isVideo(contentType) {
-    return contentType?.startsWith('video/');
+    return mediaKind({ contentType }) === 'video';
+  },
+
+  // The kind of the item on screen (see mediaKind.js).
+  currentMediaKind() {
+    return mediaKind(this.getCurrentItem());
+  },
+
+  // Zoom, pan and pinch apply to still media only: the <img> and <object> branches. A file the
+  // viewer could not show (unplayable card, load error) has no picture to zoom, only the poster
+  // or placeholder the card draws.
+  isZoomable() {
+    const kind = this.currentMediaKind();
+    if (kind !== 'image' && kind !== 'svg') return false;
+    const state = this._mediaStateFor(this.getCurrentItem());
+    return state !== 'unplayable' && state !== 'error';
+  },
+
+  // The label the media-error announcement uses for the item's kind.
+  _mediaTypeLabel(item) {
+    const kind = mediaKind(item);
+    return kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : kind === 'svg' ? 'SVG' : 'image';
   },
 
   getCurrentItem() {
@@ -1133,8 +1201,38 @@ export const navigationMethods = {
   // True when the item under currentIndex is the one that failed to load. Keyed on the id so
   // it clears by itself the moment the user navigates elsewhere.
   hasMediaError() {
-    const item = this.getCurrentItem();
-    return !!item && this.mediaErrorId === item.id;
+    return this._mediaStateFor(this.getCurrentItem()) === 'error';
+  },
+
+  // The recorded state for the item's displayed URL; 'loading' when the record belongs to
+  // another URL (another item, or another version of this one).
+  _mediaStateFor(item) {
+    const url = displayedUrl(item);
+    return url && this.mediaStateUrl === url ? this.mediaState : 'loading';
+  },
+
+  _setMediaState(item, state) {
+    const url = displayedUrl(item);
+    // Another file takes the state: the converted copy and cover of the previous one go.
+    if (url !== this.mediaStateUrl) this._dropFallbackAssets();
+    if (state !== this.mediaState) this._rescueFocus();
+    this.mediaState = state;
+    this.mediaStateUrl = url;
+  },
+
+  // The media loaded. A converted preview or a novideo card is already the presentation, so the
+  // state stays; the load only ends the spinner.
+  _markMediaReady(item) {
+    const state = this._mediaStateFor(item);
+    if (state === 'converted' || state === 'novideo') return;
+    this._setMediaState(item, 'ready');
+    this._animAfterImageLoad?.();
+  },
+
+  _resetMediaState() {
+    this._dropFallbackAssets();
+    this.mediaState = 'loading';
+    this.mediaStateUrl = '';
   },
 
   // Arm the media spinner for the item now on screen, unless that item is the one already
@@ -1145,7 +1243,14 @@ export const navigationMethods = {
   // "Could not load ..." message for good (repro: close and reopen on a deleted file).
   // Navigating away and back does change the URL, so it still re-requests and still retries.
   _armMediaLoad() {
-    this.loading = !this.hasMediaError();
+    this._cancelMediaWork();
+    const state = this._mediaStateFor(this.getCurrentItem());
+    // A state with a presentation of its own needs no spinner: the card has no element left to
+    // load, and a converted copy or novideo layout is rebuilt from what was kept.
+    this.loading = !['error', 'unplayable', 'converted', 'novideo'].includes(state);
+    this._armStallWatch();
+    // Whatever is now displayed may be an animation: decide, and start its runtime.
+    this._animBegin();
   },
 
   // The URL a media element is actually showing, as an absolute URL. <object> carries it on
@@ -1166,7 +1271,7 @@ export const navigationMethods = {
   // perfectly good image as broken. Fails open: when either URL is unknown we handle the
   // event, because a stuck spinner is worse than a mis-attributed one.
   _isEventForCurrentMedia(event) {
-    const wanted = this.getCurrentItem()?.viewUrl;
+    const wanted = this.currentDisplayedUrl();
     const actual = this._mediaEventUrl(event);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;
@@ -1175,7 +1280,7 @@ export const navigationMethods = {
   onMediaLoaded(event) {
     if (!this._isEventForCurrentMedia(event)) return;
     this.loading = false;
-    this.mediaErrorId = null;
+    this._markMediaReady(this.getCurrentItem());
     // Re-clamp against the bitmap that just arrived. Pan bounds come from the live media
     // element, so a pan still holding limits computed for the previous image can translate
     // this one outside the media column and read as a blank viewer.
@@ -1185,11 +1290,14 @@ export const navigationMethods = {
   onMediaError(event) {
     if (!this._isEventForCurrentMedia(event)) return;
     const item = this.getCurrentItem();
+    // An element the browser cannot decode or play may still be shown another way: probe the
+    // file, then convert it or show the fallback card. The spinner stays while that runs.
+    if (this._tryRecoverMediaError(event, item)) return;
     // A broken/404 media file otherwise leaves the spinner silently vanishing with no
     // signal to assistive tech that the load failed (BH: M8).
     this.loading = false;
-    this.mediaErrorId = item?.id ?? null;
-    const mediaType = this.isVideo(item?.contentType) ? 'video' : this.isSvg(item?.contentType) ? 'SVG' : 'image';
+    this._setMediaState(item, 'error');
+    const mediaType = this._mediaTypeLabel(item);
     this.announce(`Failed to load ${mediaType}: ${item?.name || 'media'}`);
   },
 
@@ -1202,10 +1310,10 @@ export const navigationMethods = {
       // Same fence as the event handlers: a complete element may still be showing the
       // previous item's bitmap for a frame after the swap.
       if (!this._isElementShowingCurrentMedia(el)) return;
-      const isSvg = this.isSvg(this.getCurrentItem()?.contentType);
+      const isSvg = this.currentMediaKind() === 'svg';
       if (isSvg || el.naturalWidth > 0) {
         this.loading = false;
-        this.mediaErrorId = null;
+        this._markMediaReady(this.getCurrentItem());
         return;
       }
     }
@@ -1218,28 +1326,42 @@ export const navigationMethods = {
       // only ever reject — which is exactly how it stranded the SVG spinner.
       if (el.contentDocument && this._isElementShowingCurrentMedia(el)) {
         this.loading = false;
-        this.mediaErrorId = null;
+        this._markMediaReady(this.getCurrentItem());
       }
       return;
     }
     if (el.tagName === 'VIDEO' && el.readyState >= 3) {
       if (!this._isElementShowingCurrentMedia(el)) return;
       this.loading = false;
-      this.mediaErrorId = null;
+      this._markMediaReady(this.getCurrentItem());
+    }
+    // preload="metadata" stops an audio element at HAVE_METADATA (1): it never fires
+    // loadeddata, so metadata is "loaded" for the card.
+    if (el.tagName === 'AUDIO' && el.readyState >= 1) {
+      if (!this._isElementShowingCurrentMedia(el)) return;
+      this.loading = false;
+      this._markMediaReady(this.getCurrentItem());
     }
   },
 
   _isElementShowingCurrentMedia(el) {
-    const wanted = this.getCurrentItem()?.viewUrl;
+    const wanted = this.currentDisplayedUrl();
     const actual = this._mediaElementUrl(el);
     if (!wanted || !actual) return true;
     return new URL(wanted, document.baseURI).href === actual;
   },
 
+  // The element the current item's branch renders. A historical SVG renders in the <img> branch.
+  _mediaElementSelector() {
+    const kind = this.currentMediaKind();
+    const tag = kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : kind === 'svg' && !this.isHistoricalVersion?.() ? 'object' : 'img';
+    return `[data-lightbox-media] ${tag}`;
+  },
+
   scheduleMediaCheck() {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const el = document.querySelector('[data-lightbox-media] img, [data-lightbox-media] video, [data-lightbox-media] object');
+        const el = document.querySelector(this._mediaElementSelector());
         if (el) {
           this.checkIfMediaLoaded(el);
         }
@@ -1248,17 +1370,112 @@ export const navigationMethods = {
   },
 
   restartVideo() {
-    const video = document.querySelector('[role="dialog"] video');
-    if (!video) return;
-    video.currentTime = 0;
-    video.play();
+    const player = document.querySelector('[role="dialog"] video, [role="dialog"] audio');
+    if (!player) return;
+    player.currentTime = 0;
+    player.play();
+  },
+
+  // The viewer's <video> or <audio> on screen, if the current item has one.
+  _currentPlayer() {
+    return document.querySelector('[x-show="$store.lightbox.isOpen"] video, [x-show="$store.lightbox.isOpen"] audio');
   },
 
   pauseCurrentVideo() {
-    const video = document.querySelector('[x-show="$store.lightbox.isOpen"] video');
-    if (video && !video.paused) {
-      video.pause();
+    const player = this._currentPlayer();
+    if (player && !player.paused) {
+      player.pause();
     }
+  },
+
+  // Play/Pause for the P key and the toolbar button. Returns false when nothing is playable.
+  togglePlayback() {
+    if (this.animMode) return this.toggleAnimation();
+    const player = this._currentPlayer();
+    if (!player) return false;
+    this._videoStepSilence?.();
+    if (player.paused) {
+      // A refused or interrupted play() is not an error worth surfacing; the element's own
+      // pause/play events keep mediaPlaying honest either way.
+      player.play()?.catch(() => {});
+      this.announce('Playing');
+    } else {
+      player.pause();
+      this.announce('Paused');
+    }
+    return true;
+  },
+
+  // @play, @pause, @ended and @emptied on the <video>/<audio>: the toolbar button follows
+  // the element, whoever started or stopped it (native controls included).
+  syncPlaying(event) {
+    const el = event?.target;
+    this.mediaPlaying = !!el && !el.paused && !el.ended;
+  },
+
+  // The cover art 404s for a file with no embedded picture.
+  audioCoverKey(item) {
+    return item ? `${item.id}:${item.hash || ''}` : '';
+  },
+
+  // The placeholder shows while a cover is pinned as absent (the server said no-picture, which will
+  // not change) or while a transient failure is cooling down (so the broken <img> is not left on
+  // screen, yet the cover is asked for again after AUDIO_COVER_RETRY_MS).
+  audioCoverMissingFor(item) {
+    const key = this.audioCoverKey(item);
+    if (this.audioCoverMissing[key]) return true;
+    const retryAt = this.audioCoverRetryAt[key];
+    return !!retryAt && Date.now() < retryAt;
+  },
+
+  audioCoverUrl(item) {
+    return `/v1/resource/preview?id=${item?.id}&width=600&v=${encodeURIComponent(item?.hash || '')}&fallback=none`;
+  },
+
+  // The <img> cannot read the answer's body, so ask again with fetch: only the server's JSON
+  // {"reason":"no-picture"} pins the placeholder for the session. A fetch that succeeds means the
+  // cover is there now, so the placeholder is lifted at once and the <img> remounts. Anything else
+  // (unavailable, a network error, a slow ffmpeg) keeps the placeholder for AUDIO_COVER_RETRY_MS;
+  // a timer then drops the entry, which is what re-renders the card (Date.now() is not reactive).
+  async onAudioCoverError(item) {
+    const key = this.audioCoverKey(item);
+    // A cover that fetches fine but still fails to render must not remount forever.
+    this._audioCoverLifts = this._audioCoverLifts || {};
+    const clear = () => this._clearAudioCoverRetry(key);
+    this.audioCoverRetryAt = { ...this.audioCoverRetryAt, [key]: Date.now() + AUDIO_COVER_RETRY_MS };
+    this._audioCoverTimers = this._audioCoverTimers || {};
+    clearTimeout(this._audioCoverTimers[key]);
+    this._audioCoverTimers[key] = setTimeout(clear, AUDIO_COVER_RETRY_MS);
+    try {
+      const response = await fetch(this.audioCoverUrl(item), { credentials: 'same-origin' });
+      if (response.ok) {
+        if ((this._audioCoverLifts[key] = (this._audioCoverLifts[key] || 0) + 1) <= 2) clear();
+        return;
+      }
+      const reason = await response.json().then((body) => body?.reason, () => '');
+      if (reason === 'no-picture') {
+        clearTimeout(this._audioCoverTimers[key]);
+        this.audioCoverMissing = { ...this.audioCoverMissing, [key]: true };
+      }
+    } catch {
+      // Offline or aborted: the cool-down above stands.
+    }
+  },
+
+  _clearAudioCoverRetry(key) {
+    clearTimeout(this._audioCoverTimers?.[key]);
+    if (!(key in this.audioCoverRetryAt)) return;
+    const next = { ...this.audioCoverRetryAt };
+    delete next[key];
+    this.audioCoverRetryAt = next;
+  },
+
+  // Closing drops the cool-downs with the card they belong to; a reopen asks afresh.
+  cancelAudioCoverRetries() {
+    for (const timer of Object.values(this._audioCoverTimers || {})) clearTimeout(timer);
+    this._audioCoverTimers = {};
+    this._audioCoverLifts = {};
+    this.audioCoverRetryAt = {};
   },
 
   // The media only renders while the viewer is open (lightbox.tpl), so closing
@@ -1267,7 +1484,7 @@ export const navigationMethods = {
   // next, and, reopening the same file, its position and speed too (a media
   // load resets the speed, so another file starts at normal speed as it did).
   _rememberClosedVideo() {
-    const video = document.querySelector('[x-show="$store.lightbox.isOpen"] video');
+    const video = this._currentPlayer();
     // A saved state that is still here was never restored onto this element
     // (restoreClosedVideo takes it once the element's metadata loads), so the
     // element holds only defaults: keep the saved one. An element merely loading

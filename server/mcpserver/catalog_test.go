@@ -82,6 +82,7 @@ func TestNonJSONResponsesAreLinkedOrInlined(t *testing.T) {
 		"downloadGroupExport":    mcpserver.ResponseLink,
 		"openCanonicalJobOutput": mcpserver.ResponseLink,
 		"getResourcePreview":     mcpserver.ResponseImage,
+		"getResourceDisplay":     mcpserver.ResponseImage,
 		"getVersionThumbnail":    mcpserver.ResponseImage,
 		"getRenderedTextBlocks":  mcpserver.ResponseText,
 		"listResources":          mcpserver.ResponseJSON,

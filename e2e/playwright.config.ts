@@ -80,5 +80,16 @@ export default defineConfig({
           },
         ]
       : []),
+    // The lightbox media specs (tests/lightbox/media-*.spec.ts) also run in Firefox and WebKit. Unlike
+    // `engines` above, these use the normal per-worker ephemeral server fixtures, so they need the
+    // same build as the default project. Opt in with PW_MEDIA_ENGINES=1 after
+    // `npx playwright install firefox webkit`:
+    //   PW_MEDIA_ENGINES=1 npx playwright test --project=media-firefox --project=media-webkit
+    ...(process.env.PW_MEDIA_ENGINES === '1'
+      ? [
+          { name: 'media-firefox', testMatch: /lightbox\/media-.*\.spec\.ts/, fullyParallel: false, use: { ...devices['Desktop Firefox'] } },
+          { name: 'media-webkit', testMatch: /lightbox\/media-.*\.spec\.ts/, fullyParallel: false, use: { ...devices['Desktop Safari'] } },
+        ]
+      : []),
   ],
 });

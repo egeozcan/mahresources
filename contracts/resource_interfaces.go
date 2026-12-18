@@ -67,9 +67,9 @@ type ResourceMediaProcessor interface {
 	// resource the crop was saved as.
 	CropResourceToNewResource(httpContext context.Context, resourceId uint, x, y, width, height int, comment string) (*models.Resource, error)
 	TrimVideo(httpContext context.Context, resourceId uint, start, end, comment string) error
-	// SaveVideoFrameAsResource stores a frame the client captured from a video
-	// as a new image resource, leaving the video untouched.
-	SaveVideoFrameAsResource(resourceId uint, timeSeconds float64, frame io.Reader, comment string) (*models.Resource, error)
+	// SaveVideoFrameAsResource stores a frame the client captured from a video or an
+	// animated image as a new image resource, leaving the source untouched.
+	SaveVideoFrameAsResource(resourceId uint, source query_models.FrameSource, frame io.Reader, comment string) (*models.Resource, error)
 	RecalculateResourceDimensions(query *query_models.EntityIdQuery) error
 	SetResourceDimensions(resourceId uint, width, height uint) error
 }
@@ -128,6 +128,11 @@ type ResourceThumbnailLoader interface {
 	// preview blob on each request, a 304 revalidation included.
 	GetResourceByID(id uint) (*models.Resource, error)
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
+	// ThumbnailUnavailable reports, right after LoadOrCreateThumbnailForResource
+	// answered nil, nil for a file with this hash, whether that was a transient
+	// failure (ffmpeg missing, timed out or failed) rather than a file that has no
+	// picture.
+	ThumbnailUnavailable(resourceId uint, hash string) bool
 	// RasterPreviewMatchesRequest reports, from a metadata-only read (no data
 	// column, no generation lock, no generation), whether the preview row
 	// belongs to the resource, is a raster image, and is stored at the size the

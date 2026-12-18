@@ -73,6 +73,10 @@
                         Show Hover Previews
                         <input type="checkbox" name="showHoverPreviews" x-data x-init="$store.savedSetting.registerEl($root)" />
                     </label>
+                    <label class="flex justify-between items-center text-sm font-mono mt-2" title="Letter and digit shortcuts in the media viewer (T, E, S, P, quick-tag keys, Space for next). Arrow keys, Enter, F2 and Escape keep working.">
+                        Single-key viewer shortcuts
+                        <input type="checkbox" name="lightboxSingleKeys" x-data x-init="$store.savedSetting.registerEl($root)" />
+                    </label>
                     {% block settings %}{% endblock %}
                 </div>
             </div>

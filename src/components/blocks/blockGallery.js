@@ -1,4 +1,6 @@
 // src/components/blocks/blockGallery.js
+import { isViewerType } from '../lightbox/mediaKind.js';
+
 // editMode is passed as a getter function to maintain reactivity with parent scope
 export function blockGallery(block, saveContentFn, getEditMode, noteId) {
   return {
@@ -87,10 +89,7 @@ export function blockGallery(block, saveContentFn, getEditMode, noteId) {
           name: meta.name || '',
           hash: hash
         };
-      }).filter(item =>
-        item.contentType?.startsWith('image/') ||
-        item.contentType?.startsWith('video/')
-      );
+      }).filter(item => isViewerType(item.contentType));
 
       // Map the clicked resource id to its index within the FILTERED media list. The
       // thumbnails iterate the unfiltered resourceIds, so the loop index does not line up

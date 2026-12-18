@@ -128,6 +128,8 @@ func TestTemplateGeneratorResourcePromptDocumentsRuntimeAndLightbox(t *testing.T
 		`onclick="window.Alpine.store('lightbox').openFromClick(event, Number(this.dataset.resourceId), this.dataset.contentType)"`,
 		"data-lightbox-item",
 		"data-lightbox-scope",
+		"it opens image/*, video/* and audio/* in the app viewer",
+		"Keep a real href for non-image/video/audio files.",
 	} {
 		if !strings.Contains(provider.seenUser, want) {
 			t.Errorf("resource prompt missing %q in:\n%s", want, provider.seenUser)
@@ -263,6 +265,18 @@ func TestTemplateGeneratorLightboxExampleMatchesFrontendContract(t *testing.T) {
 	}
 	if !strings.Contains(example, `onclick="window.Alpine.store('lightbox').openFromClick(event, Number(this.dataset.resourceId), this.dataset.contentType)"`) {
 		t.Error("copyable lightbox example no longer calls the frontend lightbox entry point")
+	}
+
+	// The prompt tells the model which types the viewer opens; the dispatcher is where the
+	// viewer decides, so the two cannot drift apart unnoticed.
+	dispatcher, err := os.ReadFile("../src/components/lightbox/mediaKind.js")
+	if err != nil {
+		t.Fatalf("read frontend media dispatcher: %v", err)
+	}
+	for _, prefix := range []string{"image/", "video/", "audio/"} {
+		if !strings.Contains(string(dispatcher), "startsWith('"+prefix+"')") {
+			t.Errorf("the viewer no longer classifies %s* and the prompt says it opens it", prefix)
+		}
 	}
 }
 

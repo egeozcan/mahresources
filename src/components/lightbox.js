@@ -7,6 +7,11 @@ import { quickTagPanelState, quickTagPanelMethods } from './lightbox/quickTagPan
 import { versionPanelState, versionPanelMethods } from './lightbox/versionPanel.js';
 import { cropPanelState, cropPanelMethods } from './lightbox/cropPanel.js';
 import { frameCaptureState, frameCaptureMethods } from './lightbox/frameCapture.js';
+import { mediaKeysMethods } from './lightbox/mediaKeys.js';
+import { mediaFallbackState, mediaFallbackMethods } from './lightbox/mediaFallback.js';
+import { mediaPlaybackState, mediaPlaybackMethods } from './lightbox/mediaPlayback.js';
+import { mediaRateState, mediaRateMethods } from './lightbox/mediaRate.js';
+import { videoStepState, videoStepMethods } from './lightbox/videoStep.js';
 
 /**
  * Register the lightbox Alpine store
@@ -23,6 +28,10 @@ export function registerLightboxStore(Alpine) {
     ...cropPanelState,
     ...frameCaptureState,
     ...versionPanelState,
+    ...mediaFallbackState,
+    ...mediaPlaybackState,
+    ...mediaRateState,
+    ...videoStepState,
 
     // Live region for screen reader announcements
     _liveRegion: null,
@@ -137,5 +146,10 @@ export function registerLightboxStore(Alpine) {
     ...cropPanelMethods,
     ...frameCaptureMethods,
     ...versionPanelMethods,
+    ...mediaKeysMethods,
+    ...mediaFallbackMethods,
+    ...mediaPlaybackMethods,
+    ...mediaRateMethods,
+    ...videoStepMethods,
   });
 }

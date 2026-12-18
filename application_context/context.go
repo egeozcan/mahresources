@@ -555,6 +555,9 @@ type MahresourcesContext struct {
 	thumbnailQueue chan<- uint
 	// icsCache provides LRU caching for ICS calendar data
 	icsCache *ICSCache
+	// audioCoverMisses remembers audio files with no extractable cover. Shared by
+	// every derived context, like icsCache.
+	audioCoverMisses *audioCoverMissCache
 	// pluginManager manages Lua plugin loading and hook execution
 	pluginManager *plugin_system.PluginManager
 	// pluginSources installs and updates plugins from git. A pointer, so the
@@ -1047,6 +1050,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		},
 		search:                    search.NewService(searchCache, config.DbType),
 		icsCache:                  icsCache,
+		audioCoverMisses:          newAudioCoverMissCache(audioCoverMissMax),
 		DefaultResourceCategoryID: 1,
 		rootAdmin:                 newRootAdminCache(),
 		noteAppLimiter:            NewNoteAppLimiter(nil),

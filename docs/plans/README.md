@@ -101,6 +101,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-16-shortcode-chart.md](2026-12-16-shortcode-chart.md)
 - [2026-12-17-dangling-join-row-sweep.md](2026-12-17-dangling-join-row-sweep.md)
 - [2026-12-17-followups-225-226.md](2026-12-17-followups-225-226.md)
+- [2026-12-17-lightbox-media-compat.md](2026-12-17-lightbox-media-compat.md)
 - [2026-12-17-note-editing-ux-gate.md](2026-12-17-note-editing-ux-gate.md)
 - [2026-12-17-note-editing-ux.md](2026-12-17-note-editing-ux.md)
 - [2026-12-17-note-resource-owner-tree-lock.md](2026-12-17-note-resource-owner-tree-lock.md)

@@ -310,8 +310,9 @@
     {# openFromClick falls back to a gallery of one here: this resource is absent  #}
     {# from the page's item list by construction (GetSeriesSiblings excludes self, #}
     {# and the sidebar is not a scanned lightbox container). It also passes        #}
-    {# non-image/non-video content types straight through to the href, so the PDF  #}
-    {# and other branches keep their current behaviour.                            #}
+    {# content types the viewer does not open (not image, video or audio) straight #}
+    {# through to the href, so the PDF and other branches keep their behaviour.    #}
+    {# Audio opens the viewer's audio card: this page has no player of its own.    #}
     {# The bare x-data is load-bearing: Alpine only binds directives inside an     #}
     {# x-data tree, and this sidebar group never had one because the preview used  #}
     {# to be a plain <a>. Without it @click.prevent is inert and the anchor simply  #}

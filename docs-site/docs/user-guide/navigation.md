@@ -61,7 +61,9 @@ The gear icon in the top-right corner opens a settings dropdown with display pre
 - **Show Descriptions** - Toggle whether entity descriptions appear in list views
 - **Show Hover Previews** - Toggle the popover preview shown when you hover or focus a group, resource, or note link. On by default. The preview reuses the entity type's Custom Avatar, and its Custom Hover Card template when set, falling back to Custom Summary. The preview is dismissible (Escape), hoverable, and keyboard-accessible.
 
-Both toggles are saved to your account, so they persist across devices and sessions.
+- **Single-key viewer shortcuts** - On by default. When off, the image viewer ignores every shortcut that is a single letter, digit, comma, period, angle bracket or Space: E, H, T, S, U, P, `,` `.` `<` `>`, 1-9, the quick-tag keys and Space for the next item. Arrow keys, Page Up/Down, Enter (fullscreen), F2, Escape, Ctrl/Cmd + Z (undo) and every on-screen button keep working. Use it if a speech-input or screen-reader key conflicts with the letter shortcuts. See [Lightbox](#lightbox).
+
+All three toggles are saved to your account, so they persist across devices and sessions.
 
 ### Account Menu
 
@@ -244,7 +246,7 @@ Navigation and page layout share one breakpoint, 900px.
 |----------|--------|
 | Arrow Left / Arrow Right | Previous/next image (while a video has focus, they seek it instead) |
 | Page Up / Page Down | Previous/next image, also from a focused video or the tag search |
-| Space | Next image |
+| Space | Next image. While an audio or video player has focus, Space is the player's own play/pause instead |
 | Enter | Toggle fullscreen (adds all tags while a tag collection is open) |
 | E or F2 | Toggle info panel |
 | T | Toggle the Edit Tags panel |
@@ -256,13 +258,18 @@ Navigation and page layout share one breakpoint, 900px.
 | Z / X / C / V / B | Switch to QUICK 1 / QUICK 2 / QUICK 3 / QUICK 4 / RECENT tab (requires the Edit Tags panel open) |
 | R | Apply the previous image's tags (requires the Edit Tags panel open) |
 | U or Cmd/Ctrl + Z | Undo the last tag change |
-| S | Save the video frame on screen as a new image (videos only; while a tag collection is open, S picks one of its tags instead) |
+| S | Save the frame on screen as a new image (videos and animated images with frame controls; while a tag collection is open, S picks one of its tags instead) |
+| P | Play or pause the audio, video or animated image. Also works while the native player has focus |
+| `,` / `.` | Previous / next frame of a video or of an animated GIF, APNG or WebP (and of an animated AVIF where the browser can decode it). Pauses a playing video first. Does nothing on audio and on images that are not animated |
+| `<` / `>` | Slower / faster playback speed of a video or audio file, one step in 0.25x, 0.5x, 0.75x, 1x, 1.25x, 1.5x, 2x. Does nothing on images |
 | 0 | Focus tag editor |
 | Escape | Close lightbox |
 | Browser Back (button, Alt + Left, Cmd + [, mouse back button, phone back gesture) | Close lightbox and stay on the page |
 | Browser Forward, after the lightbox was closed | Reopen the lightbox on the image it was closed on, if that image is still on the page |
 
 Opening the lightbox adds a history entry, as running an MRQL query does, so any pages ahead of the current one in the browser's Forward history are dropped.
+
+The media keys P, `,` `.`, `<` and `>` act only while keyboard focus is inside the viewer and not in a text field, the Info panel or the tag-confirmation prompt. They are ignored with Ctrl, Alt or Cmd held, so browser shortcuts stay intact (AltGr is allowed, because some layouts type `<` and `>` with it). `,` and `.` match the character the key types, so they work on layouts where `.` needs Shift. P ignores key repeat. They are also ignored while a tag collection is open and while the crop or a confirmation dialog is open. Each key repeats a button in the bottom bar, and the button's tooltip names the key. The Single-key viewer shortcuts setting under [Settings](#settings) turns them off, together with the other letter and digit shortcuts.
 
 ### Markdown Editor
 
@@ -316,8 +323,11 @@ Click any image or media preview to open the lightbox viewer.
 - **Zoom Presets** - Click the zoom percentage indicator for presets (Fit, Stretch, 25%-500%) calculated from the image's native resolution.
 - **Pan** - Drag or swipe to move around a zoomed image.
 - **Info Panel** - View resource details (size, dimensions, type, timestamps, owner, category, counts, hash, and more) in a side panel without leaving the lightbox. Name and description are inline editable directly in the panel.
-- **Video** - Play video files directly in the viewer.
-- **Save Frame** - On a video, the **Save frame** button (or S) saves the frame on screen, paused or playing, as a new PNG resource named after the video and the timestamp, for example `Beach walk (frame 1:23.457)`. It takes the video's owner, tags, resource category and the groups you can see. A card at the top of the viewer shows the captured frame with an **Open** link to the new resource. Saving the same frame twice links to the first copy instead of creating a duplicate. The video is not changed.
+- **Video** - Play video files directly in the viewer. The bottom bar adds Play/Pause, Previous frame, Next frame and a speed menu. See [Viewer media formats](./managing-resources.md#viewer-media-formats-and-controls).
+- **Audio** - Audio files open a card with the embedded cover art (a music note when the file has none), the file name, its owner group and the browser's player. The same panels and navigation work as for images. The card shows the hint "P play/pause · Space next item".
+- **Animated images** - GIF, APNG, WebP and AVIF animations open playing, with Play/Pause. Where the viewer can decode the frames it also adds Previous frame, Next frame and a "Frame 4 / 48" counter.
+- **Native player focus** - With a video or audio player focused, the arrow keys seek in it and Space plays or pauses it, as in any browser. Page Up and Page Down still move to the previous and next item. P, `,` `.` `<` `>` act on the focused player too.
+- **Save Frame** - On a video, the **Save frame** button (or S) saves the frame on screen, paused or playing, as a new PNG resource named after the video and the timestamp, for example `Beach walk (frame 1:23.457)`. On an animated image with frame controls it saves the frame on screen, named after the image and the frame number, for example `Spinner (frame 3)`. It takes the video's owner, tags, resource category and the groups you can see. A card at the top of the viewer shows the captured frame with an **Open** link to the new resource. Saving the same frame twice links to the first copy instead of creating a duplicate. The video is not changed.
 - **Fullscreen** - Enter fullscreen mode to hide all other UI.
 - **Touch** - Pinch-to-zoom, swipe to navigate, two-finger pan.
 - **Close** - Press Escape or click outside the image.

@@ -58,10 +58,13 @@ export const gestureMethods = {
   },
 
   // The native controls are not in the DOM, so the bottom band of the video stands in for them.
+  // A native <audio> element is nothing but controls (about 54 px tall), so all of it counts:
+  // dragging its seek bar must not swipe to the next item.
   _touchOnVideoControls(event) {
-    const video = event.target.closest?.('video');
-    if (!video || !event.touches?.length) return false;
-    const rect = video.getBoundingClientRect();
+    const media = event.target.closest?.('video, audio');
+    if (!media || !event.touches?.length) return false;
+    if (media.tagName === 'AUDIO') return true;
+    const rect = media.getBoundingClientRect();
     return event.touches[0].clientY > rect.bottom - VIDEO_CONTROLS_BAND_PX;
   },
 
@@ -136,7 +139,7 @@ export const gestureMethods = {
   },
 
   handleTouchMove(event) {
-    if (this.isVideo(this.getCurrentItem()?.contentType)) return;
+    if (!this.isZoomable()) return;
 
     if (event.touches.length === 2) {
       event.preventDefault();
@@ -270,9 +273,9 @@ export const gestureMethods = {
     // browser back/forward swipe gestures on Mac trackpads.
     event.preventDefault();
 
-    const isVideo = this.isVideo(this.getCurrentItem()?.contentType);
+    const zoomable = this.isZoomable();
 
-    if (event.ctrlKey && !isVideo) {
+    if (event.ctrlKey && zoomable) {
       this.disableAnimations();
 
       const media = this.getMediaElement();
@@ -307,7 +310,7 @@ export const gestureMethods = {
       return;
     }
 
-    if (!isVideo && this.isZoomed()) {
+    if (zoomable && this.isZoomed()) {
       this.disableAnimations();
       this.panX -= event.deltaX / this.zoomLevel;
       this.panY -= event.deltaY / this.zoomLevel;
@@ -330,7 +333,7 @@ export const gestureMethods = {
   },
 
   handleDoubleClick(event) {
-    if (this.isVideo(this.getCurrentItem()?.contentType)) return;
+    if (!this.isZoomable()) return;
 
     event.preventDefault();
 
@@ -368,7 +371,7 @@ export const gestureMethods = {
   handleMouseDown(event) {
     // Primary button only: a right-click (context menu) drag must not pan or navigate.
     if (event.button !== 0) return;
-    if (this.isVideo(this.getCurrentItem()?.contentType)) return;
+    if (!this.isZoomable()) return;
     if (event.target.closest('button')) return;
     if (event.target.closest('[data-edit-panel]')) return;
 

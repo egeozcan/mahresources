@@ -1,17 +1,25 @@
 <div
     x-data="{
         rendered: false,
+        // WCAG 2.1.4 'turn off': the header Settings menu's 'Single-key viewer shortcuts'.
+        // Read like hoverCard.js previewsEnabled(): unset or null is on, and the value is a
+        // boolean or a 'true'/'false' string.
+        singleKeysOn() {
+            const v = this.$store.savedSetting?.localSettings?.lightboxSingleKeys;
+            if (v === undefined || v === null) return true;
+            return v === true || v === 'true';
+        },
         canNavigate(paging = false) {
             // A nested modal owns the keyboard while open.
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
-            // Allow navigation unless focus is on a field, or on a video, whose native
-            // controls seek with the arrow keys. PageUp/PageDown (paging) are not used by the
+            // Allow navigation unless focus is on a field, or on a video or audio element,
+            // whose native controls seek with the arrow keys. PageUp/PageDown (paging) are not used by the
             // video controls or the tag search, so they stay a way to move on from both; the
             // Name and Description fields still block them, since navigating drops the edit.
             const activeEl = document.activeElement;
             if (!activeEl) return true;
             if (activeEl.isContentEditable) return false;
-            if (activeEl.tagName === 'VIDEO') return paging;
+            if (activeEl.tagName === 'VIDEO' || activeEl.tagName === 'AUDIO') return paging;
             if (paging && activeEl.matches('[data-tag-editor-input]')) return true;
             // Leave Left/Right to scroll regions in the custom Info content, even at their edge.
             const customContent = !paging && activeEl.closest('[data-lightbox-custom-content]');
@@ -25,12 +33,12 @@
         },
         canShortcut() {
             // For Space/Enter, which ACTIVATE the focused control: bail when focus is on a
-            // button or video so they don't hijack button activation (BH: M3) or video
+            // button, video or audio element so they don't hijack button activation (BH: M3) or
             // play/pause (BH: H2), and bail inside a panel (BH: H3).
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
             const el = document.activeElement;
             if (!el) return true;
-            if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'VIDEO'].includes(el.tagName)) return false;
+            if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'VIDEO', 'AUDIO'].includes(el.tagName)) return false;
             if (el.isContentEditable) return false;
             // A focused link: Enter follows it, and must not also toggle fullscreen.
             if (el.closest && el.closest('a[href]')) return false;
@@ -44,6 +52,9 @@
             // but bail in a text field, the edit panel, or the auto-focused 'Add tag?' confirm
             // UI — which would otherwise eat the keystroke (BH: H3).
             if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
+            // Single-key shortcuts turned off in Settings. The Cmd/Ctrl+Z bindings pass no
+            // event, so they stay available.
+            if (event && !this.singleKeysOn()) return false;
             // A bare letter/digit must not fire as part of a browser chord: Cmd/Ctrl+R
             // re-applied the previous image's tags on every page reload, and Ctrl+U undid a
             // tag change on view-source. The bindings that ARE chords (the meta/ctrl+z undo)
@@ -56,6 +67,27 @@
             if (el.isContentEditable) return false;
             if (el.closest && el.closest('[data-edit-panel]')) return false;
             if (el.closest && el.closest('[data-tag-confirm-ui]')) return false;
+            return true;
+        },
+        canMediaShortcut(event) {
+            // Gate for the media keys (P , . < >), passed to $store.lightbox.handleMediaKeydown.
+            // Shares canPanelShortcut's element checks, not its modifier rule.
+            if (!this.singleKeysOn()) return false;
+            if (this.$store.lightbox.cropOpen || this.$store.confirmDialog.isOpen) return false;
+            if (this.$store.lightbox.isExpanded()) return false;
+            if (event.metaKey) return false;
+            // Browser chords stay browser chords, but AltGr (Windows reports it as ctrl+alt)
+            // produces '<' and '>' on some layouts.
+            if ((event.ctrlKey || event.altKey) && !event.getModifierState?.('AltGraph')) return false;
+            if (event.repeat && (event.key === 'p' || event.key === 'P')) return false;
+            // Active only while the viewer itself has focus (WCAG 2.1.4, 'active only on focus'),
+            // and never inside a field, the edit panel or the confirm UI. A focused native
+            // player is allowed: no engine's media controls use P , . < >, so they act on it.
+            const el = document.activeElement;
+            if (!el || !this.$root.contains(el)) return false;
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false;
+            if (el.isContentEditable) return false;
+            if (el.closest('[data-edit-panel], [data-tag-confirm-ui]')) return false;
             return true;
         },
         canCollectionEnter(event) {
@@ -86,7 +118,7 @@
     {# from inside the Description field threw the edit away.                         #}
     @keydown.page-up.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.prev())"
     @keydown.page-down.window="$store.lightbox.isOpen && canNavigate(true) && ($event.preventDefault(), $store.lightbox.next())"
-    @keydown.space.window="$store.lightbox.isOpen && canShortcut() && ($event.preventDefault(), $store.lightbox.next())"
+    @keydown.space.window="$store.lightbox.isOpen && singleKeysOn() && canShortcut() && ($event.preventDefault(), $store.lightbox.next())"
     {# With a tag collection open, Enter applies all of its tags instead of toggling fullscreen. A held #}
     {# Enter toggles nothing: its repeats would flip fullscreen right after applying a collection. #}
     @keydown.enter.window="$store.lightbox.isOpen && ($store.lightbox.isExpanded() ? (canCollectionEnter($event) && ($event.preventDefault(), $store.lightbox.applyExpandedCollection())) : (!$event.repeat && canShortcut() && $store.lightbox.toggleFullscreen()))"
@@ -112,13 +144,14 @@
     @keydown.b.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.switchTab(4)"
     @keydown.r.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.repeatPreviousTags()"
     {# S saves the video frame on screen. Not while a tag collection is open, where S picks a tag. #}
-    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType) && ($event.preventDefault(), $store.lightbox.captureFrame())"
+    @keydown.s.window="$store.lightbox.isOpen && !$store.lightbox.isExpanded() && !$event.repeat && !$event.shiftKey && !$event.altKey && canPanelShortcut($event) && $store.lightbox.hasFrameSource() && ($event.preventDefault(), $store.lightbox.captureFrame())"
     @keydown.u.window="$store.lightbox.isOpen && canPanelShortcut($event) && !$event.repeat && $store.lightbox.undoLastTagAction()"
     {# These two ARE the chord, so they pass no event: canPanelShortcut would otherwise #}
     {# reject them for holding the very modifier they are bound to.                     #}
     @keydown.meta.z.window="$store.lightbox.isOpen && canPanelShortcut() && !$event.repeat && ($event.preventDefault(), $store.lightbox.undoLastTagAction())"
     @keydown.ctrl.z.window="$store.lightbox.isOpen && canPanelShortcut() && !$event.repeat && ($event.preventDefault(), $store.lightbox.undoLastTagAction())"
-    @keydown.window="$store.lightbox.isOpen && $store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && ($store.lightbox.handleCollectionLetterKeydown($event) || $store.lightbox.handleSuggestedTagKeydown($event))"
+    {# Media keys first (they work with or without the quick-tag panel); handleMediaKeydown returns true only when it consumed the key. #}
+    @keydown.window="$store.lightbox.isOpen && ($store.lightbox.handleMediaKeydown($event, canMediaShortcut($event)) || ($store.lightbox.quickTagPanelOpen && canPanelShortcut($event) && ($store.lightbox.handleCollectionLetterKeydown($event) || $store.lightbox.handleSuggestedTagKeydown($event))))"
     @touchstart="$store.lightbox.handleTouchStart($event)"
     @touchmove="$store.lightbox.handleTouchMove($event)"
     @touchend="$store.lightbox.handleTouchEnd($event)"
@@ -175,6 +208,16 @@
             </svg>
             <span class="sr-only">Loading media</span>
         </div>
+        {# After the watchdog (15 s without a load, loadedmetadata or error) the file is still on its #}
+        {# way or never will be: offer the way out. Announced once through announce().                 #}
+        <div x-show="$store.lightbox.loading && $store.lightbox.stalled" x-cloak class="absolute inset-x-0 bottom-6 flex justify-center z-20 px-4">
+            <a
+                data-stalled-link
+                :href="$store.lightbox.getCurrentItem()?.viewUrl"
+                :download="$store.lightbox.getCurrentItem()?.name"
+                class="px-3 py-1.5 rounded bg-stone-900/95 text-amber-300 underline ring-1 ring-white/15 focus:outline-hidden focus:ring-2 focus:ring-white/50"
+            >Still loading. Download instead</a>
+        </div>
 
         <!-- Media content -->
         <div class="relative max-h-[90vh] max-w-[90vw] flex items-center justify-center" @click.self="$store.lightbox.consumeDragClick() || $store.lightbox.close()" @dblclick="$store.lightbox.handleDoubleClick($event)">
@@ -190,23 +233,53 @@
             {# and a 48 MP original cost ~28 raster tasks per mousemove. Kept permanently, the   #}
             {# layer would stay rastered at its old scale and a zoomed image would look blurry,  #}
             {# so it is dropped when the gesture settles and the image re-rasters sharp.         #}
-            <template x-if="$store.lightbox.isOpen && ($store.lightbox.isImage($store.lightbox.getCurrentItem()?.contentType) || ($store.lightbox.isHistoricalVersion() && $store.lightbox.isSvg($store.lightbox.getCurrentItem()?.contentType)))">
+            {# A file the browser cannot decode would show a broken-image box while it is probed and converted: #}
+            {# invisible, not display:none, so the zoom readout still measures the element once it is shown.   #}
+            {# Under reduced motion an animation candidate renders no <img> while its verdict or first frame is pending (animHoldsImg), #}
+            {# so it is never shown moving first; under normal motion it renders at once. In decoder mode the <img> stays in layout at opacity 0: it is #}
+            {# the hit target, the alt text and the source of the natural size, and a <canvas> draws the frames. #}
+            <template x-if="$store.lightbox.isOpen && !$store.lightbox.isUnplayable() && !$store.lightbox.animHoldsImg() && ($store.lightbox.currentMediaKind() === 'image' || ($store.lightbox.isHistoricalVersion() && $store.lightbox.currentMediaKind() === 'svg'))">
                 <img
-                    :src="$store.lightbox.getCurrentItem()?.viewUrl"
+                    :src="$store.lightbox.currentDisplayedUrl()"
+
                     :alt="$store.lightbox.getCurrentItem()?.name || 'Image'"
                     tabindex="-1"
                     class="max-h-[90vh] object-contain"
-                    :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.animationsDisabled ? '' : 'transition-all duration-300']"
-                    :style="{ imageOrientation: 'from-image', transform: `scale(${$store.lightbox.zoomLevel}) translate(${$store.lightbox.panX}px, ${$store.lightbox.panY}px)`, transformOrigin: 'center center', willChange: $store.lightbox.isGesturing() ? 'transform' : 'auto' }"
+                    :class="[$store.lightbox._mediaMaxWidthClass(), $store.lightbox.mediaTransitionClass(), $store.lightbox.isProbing() ? 'invisible' : '', $store.lightbox.animMode === 'decoder' ? 'opacity-0' : '']"
+                    :style="{ imageOrientation: 'from-image', ...$store.lightbox.mediaTransformStyle() }"
+                    :data-anim-mode="$store.lightbox.animMode || null"
+                    :data-anim-state="$store.lightbox.animMode === 'pause-only' ? ($store.lightbox.animPlaying ? 'playing' : 'paused') : null"
                     x-init="$nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
                     @load="$store.lightbox.onMediaLoaded($event)"
                     @error="$store.lightbox.onMediaError($event)"
                 >
             </template>
 
+            {# Decoder mode's frames. A sibling of the <img> inside the shrink-wrapping media box, so #}
+            {# inset-0 is exactly the img's layout box; it shares the img's transform through one helper. #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.animMode === 'decoder'">
+                <canvas
+                    data-anim-canvas
+                    aria-hidden="true"
+                    :data-anim-state="$store.lightbox.animPlaying ? 'playing' : 'paused'"
+                    class="absolute inset-0 w-full h-full object-contain pointer-events-none transition-[transform] duration-300 motion-reduce:transition-none"
+                    :class="$store.lightbox.animationsDisabled ? '!transition-none' : ''"
+                    :style="$store.lightbox.mediaTransformStyle()"
+                    x-init="$store.lightbox._animAttachCanvas($el, $store.lightbox._animToken)"
+                ></canvas>
+            </template>
+
+            {# The converted preview says what it is. After the <img>, outside the zoom transform. #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.isConverted()">
+                <div
+                    data-converted-pill
+                    class="absolute top-2 left-2 z-10 pointer-events-none px-2 py-1 rounded border border-transparent bg-stone-900/95 text-stone-100 text-xs font-medium ring-1 ring-white/15"
+                >Converted preview</div>
+            </template>
+
             <!-- SVG display - use object tag for better SVG rendering with proper sizing -->
             <!-- Wrapped in a div with overlay to prevent the embedded SVG from stealing focus -->
-            <template x-if="$store.lightbox.isOpen && $store.lightbox.isSvg($store.lightbox.getCurrentItem()?.contentType) && !$store.lightbox.isHistoricalVersion()">
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'svg' && !$store.lightbox.isHistoricalVersion()">
                 <div class="relative">
                     <object
                         :data="$store.lightbox.getCurrentItem()?.viewUrl"
@@ -234,29 +307,138 @@
             </template>
 
             <!-- Video display -->
-            <template x-if="$store.lightbox.isOpen && $store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType)">
-                <video
-                    :src="$store.lightbox.getCurrentItem()?.viewUrl"
-                    :key="$store.lightbox.getCurrentItem()?.id"
-                    controls
-                    class="max-h-[90vh] transition-all duration-300"
-                    :class="$store.lightbox._mediaMaxWidthClass()"
-                    x-init="$store.lightbox.videoFrameReady = false; $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
-                    @loadedmetadata="$store.lightbox.restoreClosedVideo($el)"
-                    @loadeddata="$store.lightbox.onMediaLoaded($event); $store.lightbox.onVideoFrameReadiness($event)"
-                    @emptied="$store.lightbox.onVideoFrameReadiness($event)"
-                    @error="$store.lightbox.onMediaError($event); $store.lightbox.onVideoFrameReadiness($event)"
+            {# A video whose picture the browser cannot decode keeps its sound: the same <video> stays #}
+            {# mounted as a control bar inside the audio-card layout (the 'novideo' state).           #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'video' && !$store.lightbox.isUnplayable()">
+                <div
+                    :data-novideo="$store.lightbox.isNovideo()"
+                    :data-audio-card="$store.lightbox.isNovideo()"
+                    :class="$store.lightbox.isNovideo() ? 'w-[min(28rem,90vw)] max-h-[90vh] overflow-y-auto flex flex-col gap-3 p-4 rounded-xl bg-stone-900 text-white shadow-lg ring-1 ring-white/15' : 'contents'"
                 >
-                    Your browser does not support video playback.
-                </video>
+                    <template x-if="$store.lightbox.isNovideo()">
+                        <div class="flex flex-col gap-3">
+                            <template x-if="$store.lightbox.novideoFor($store.lightbox.getCurrentItem())?.coverUrl">
+                                <img
+                                    data-novideo-cover
+                                    :src="$store.lightbox.novideoFor($store.lightbox.getCurrentItem())?.coverUrl"
+                                    :alt="'Poster for ' + ($store.lightbox.getCurrentItem()?.name || 'this video')"
+                                    class="w-full aspect-video object-contain rounded-lg bg-black"
+                                >
+                            </template>
+                            <template x-if="!$store.lightbox.novideoFor($store.lightbox.getCurrentItem())?.coverUrl">
+                                <div data-audio-placeholder aria-hidden="true" class="w-full aspect-video rounded-lg bg-stone-800 flex items-center justify-center">
+                                    <svg class="w-1/4 h-1/4 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19a3 3 0 11-6 0 3 3 0 016 0zm12-3a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                                    </svg>
+                                </div>
+                            </template>
+                            <p class="font-medium truncate" x-text="$store.lightbox.getCurrentItem()?.name"></p>
+                        </div>
+                    </template>
+                    <video
+                        :src="$store.lightbox.getCurrentItem()?.viewUrl"
+                        :key="$store.lightbox.getCurrentItem()?.id"
+                        controls
+                        class="transition-all duration-300 motion-reduce:transition-none"
+                        :class="$store.lightbox.isNovideo() ? 'w-full h-12' : ['max-h-[90vh]', $store.lightbox._mediaMaxWidthClass()]"
+                        x-init="$store.lightbox.videoFrameReady = false; $store.lightbox.mediaPlaying = false; $store.lightbox.syncRate($el); $nextTick(() => { $store.lightbox.checkIfMediaLoaded($el); $store.lightbox.onVideoFrameReadiness({ target: $el }) })"
+                        @play="$store.lightbox.syncPlaying($event); $store.lightbox.clearVideoTime()"
+                        @pause="$store.lightbox.syncPlaying($event); $store.lightbox.syncVideoTime($event)"
+                        @seeked="$store.lightbox.syncVideoTime($event)"
+                        @ratechange="$store.lightbox.syncRate($event)"
+                        @ended="$store.lightbox.syncPlaying($event)"
+                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.syncRate($el); $store.lightbox.onVideoMetadata($event)"
+                        @loadeddata="$store.lightbox.onMediaLoaded($event); $store.lightbox.onVideoFrameReadiness($event)"
+                        @emptied="$store.lightbox.onVideoFrameReadiness($event); $store.lightbox.syncPlaying($event)"
+                        @error="$store.lightbox.onMediaError($event); $store.lightbox.onVideoFrameReadiness($event)"
+                    >
+                        Your browser does not support video playback.
+                    </video>
+                    <template x-if="$store.lightbox.isNovideo() && $store.lightbox.novideoNoteText($store.lightbox.getCurrentItem())">
+                        <div class="flex flex-col gap-2">
+                            <p data-novideo-note class="text-sm text-stone-200" x-text="$store.lightbox.novideoNoteText($store.lightbox.getCurrentItem())"></p>
+                            <div class="flex gap-4 text-sm">
+                                <a :href="$store.lightbox.getCurrentItem()?.viewUrl" :download="$store.lightbox.getCurrentItem()?.name" class="text-amber-300 underline">Download</a>
+                                <a :href="'/resource?id=' + $store.lightbox.getCurrentItem()?.id" class="text-amber-300 underline">Open resource page</a>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </template>
+
+            {# Audio: a "now playing" card. The cover is the embedded picture (404 when there is none,   #}
+            {# via fallback=none), swapped for an inline music note once the load fails. The failure    #}
+            {# is remembered per resource and hash in the store, so it never leaks to the next track. #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.currentMediaKind() === 'audio' && !$store.lightbox.isUnplayable()">
+                <div data-audio-card class="w-[min(28rem,90vw)] max-h-[90vh] overflow-y-auto flex flex-col gap-3 p-4 rounded-xl bg-stone-900 text-white shadow-lg ring-1 ring-white/15">
+                    <template x-if="!$store.lightbox.audioCoverMissingFor($store.lightbox.getCurrentItem())">
+                        <img
+                            data-audio-cover
+                            :src="$store.lightbox.audioCoverUrl($store.lightbox.getCurrentItem())"
+                            :alt="'Cover art for ' + ($store.lightbox.getCurrentItem()?.name || 'this track')"
+                            class="w-full aspect-square object-cover rounded-lg bg-black"
+                            @error="$store.lightbox.onAudioCoverError($store.lightbox.getCurrentItem())"
+                        >
+                    </template>
+                    <template x-if="$store.lightbox.audioCoverMissingFor($store.lightbox.getCurrentItem())">
+                        <div data-audio-placeholder aria-hidden="true" class="w-full aspect-square rounded-lg bg-stone-800 flex items-center justify-center">
+                            <svg class="w-1/3 h-1/3 text-stone-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19a3 3 0 11-6 0 3 3 0 016 0zm12-3a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                            </svg>
+                        </div>
+                    </template>
+                    <div class="min-w-0">
+                        <p class="font-medium truncate" x-text="$store.lightbox.getCurrentItem()?.name"></p>
+                        <p x-show="$store.lightbox.getCurrentItem()?.ownerName" class="text-sm text-stone-300 truncate" x-text="$store.lightbox.getCurrentItem()?.ownerName"></p>
+                    </div>
+                    <audio
+                        :src="$store.lightbox.getCurrentItem()?.viewUrl"
+                        :aria-label="'Audio: ' + ($store.lightbox.getCurrentItem()?.name || 'untitled')"
+                        controls
+                        preload="metadata"
+                        class="w-full focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
+                        x-init="$store.lightbox.mediaPlaying = false; $store.lightbox.syncRate($el); $nextTick(() => $store.lightbox.checkIfMediaLoaded($el))"
+                        @loadedmetadata="$store.lightbox.restoreClosedVideo($el); $store.lightbox.syncRate($el); $store.lightbox.onMediaLoaded($event)"
+                        @ratechange="$store.lightbox.syncRate($event)"
+                        @play="$store.lightbox.syncPlaying($event)"
+                        @pause="$store.lightbox.syncPlaying($event)"
+                        @ended="$store.lightbox.syncPlaying($event)"
+                        @emptied="$store.lightbox.syncPlaying($event)"
+                        @error="$store.lightbox.onMediaError($event)"
+                    ></audio>
+                    <p x-show="singleKeysOn()" class="text-xs text-stone-300">P play/pause &middot; Space next item</p>
+                </div>
             </template>
 
             {# Shutter flash for Save frame. Covers the media box only, never takes a click. #}
             <div data-frame-flash aria-hidden="true" class="absolute inset-0 bg-white opacity-0 pointer-events-none"></div>
 
-            <template x-if="$store.lightbox.getCurrentItem()?.contentType && !$store.lightbox.isVersionDisplayable({ contentType: $store.lightbox.getCurrentItem()?.contentType })">
-                <div role="status" class="text-white/70 text-center px-6 py-12 max-w-md">
+            {# Media the browser cannot play, or an image that could not be converted: a poster, what #}
+            {# happened, and the two ways out. No role of its own: announce() speaks it when it is  #}
+            {# entered, because a status element rendered together with its text is not reliably   #}
+            {# announced. Focus is left where it is, as with the other overlays.                    #}
+            <template x-if="$store.lightbox.isOpen && $store.lightbox.isUnplayable()">
+                <div data-fallback-card class="w-[min(28rem,90vw)] max-h-[90vh] overflow-y-auto flex flex-col items-center gap-3 p-4 rounded-xl bg-stone-900 text-white text-center shadow-lg ring-1 ring-white/15">
+                    <img
+                        data-fallback-poster
+                        :src="$store.lightbox.posterUrl($store.lightbox.getCurrentItem())"
+                        alt=""
+                        class="w-full max-h-60 object-contain rounded-lg bg-black"
+                        @error="$el.hidden = true"
+                    >
+                    <h2 class="font-medium text-lg" x-text="$store.lightbox.fallbackHeading($store.lightbox.getCurrentItem())"></h2>
+                    <p class="text-sm text-stone-200" x-text="$store.lightbox.fallbackText($store.lightbox.getCurrentItem())"></p>
+                    <div class="flex gap-4 text-sm">
+                        <a :href="$store.lightbox.getCurrentItem()?.viewUrl" :download="$store.lightbox.getCurrentItem()?.name" class="text-amber-300 underline">Download</a>
+                        <a :href="'/resource?id=' + $store.lightbox.getCurrentItem()?.id" class="text-amber-300 underline">Open resource page</a>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="$store.lightbox.currentMediaKind() && !$store.lightbox.isVersionDisplayable($store.lightbox.getCurrentItem())">
+                <div class="text-white/70 text-center px-6 py-12 max-w-md">
                     <p>The Current Version cannot be displayed in this viewer.</p>
+                    <a :href="$store.lightbox.getCurrentItem()?.viewUrl" :download="$store.lightbox.getCurrentItem()?.name" class="text-amber-300 underline mr-4">Download</a>
                     <a :href="'/resource?id=' + $store.lightbox.getCurrentItem()?.id" class="text-amber-300 underline">Open resource page</a>
                 </div>
             </template>
@@ -316,6 +498,7 @@
                     }[$store.lightbox.frameCard?.status]"></p>
                     <p class="text-stone-300 text-xs truncate">
                         <span class="tabular-nums" x-text="$store.lightbox.frameCard?.label"></span>
+                        <span x-show="$store.lightbox.frameCard?.status === 'duplicate'">&middot; identical pixels already exist as</span>
                         <template x-if="$store.lightbox.frameCard?.status === 'error' && $store.lightbox.frameCard?.message">
                             <span x-text="'\u00b7 ' + $store.lightbox.frameCard?.message"></span>
                         </template>
@@ -445,8 +628,8 @@
                 @click.stop="$store.lightbox.showZoomPresets($el)"
                 class="bg-black/50 px-3 py-1 rounded tabular-nums hover:bg-white/30 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50"
                 x-text="$store.lightbox.nativeZoomPercent()"
-                title="Choose zoom level"
-                :aria-label="'Zoom level ' + $store.lightbox.nativeZoomPercent() + ', choose zoom level'"
+                :title="$store.lightbox.zoomButtonTitle()"
+                :aria-label="'Zoom level ' + $store.lightbox.nativeZoomPercent() + ', choose zoom level' + ($store.lightbox.convertedOriginalSize() ? '. Converted preview, original ' + $store.lightbox.convertedOriginalSize().width + ' by ' + $store.lightbox.convertedOriginalSize().height : '')"
                 aria-controls="zoom-preset-popover"
                 :aria-expanded="$store.lightbox.zoomPresetsOpen ? 'true' : 'false'"
             ></button>
@@ -489,9 +672,9 @@
             <span>Rotate</span>
         </button>
 
-        <!-- Crop (raster images only) -->
+        <!-- Crop (raster images only; not on a converted preview, whose pixels are not the file's) -->
         <button
-            x-show="$store.lightbox.isHistoricalVersion() || $store.lightbox._isRasterImage($store.lightbox.getCurrentItem()?.contentType)"
+            x-show="!$store.lightbox.isConverted() && ($store.lightbox.isHistoricalVersion() || $store.lightbox._isRasterImage($store.lightbox.getCurrentItem()?.contentType))"
             @click.stop="$store.lightbox.openCrop()"
             class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5"
             :disabled="$store.lightbox.isHistoricalVersion()"
@@ -506,14 +689,135 @@
             <span>Crop</span>
         </button>
 
-        <!-- Save frame (videos only) -->
+        <!-- Media controls: one flex unit that wraps as a whole. Play/Pause for video, audio and animations; frame stepping and the counter for decoder-mode animations. -->
+        <div
+            x-show="$store.lightbox.mediaControlsKind()"
+            role="group"
+            :aria-label="{ video: 'Video controls', audio: 'Audio controls', animation: 'Animation controls' }[$store.lightbox.mediaControlsKind()] || 'Media controls'"
+            class="flex items-center gap-1 whitespace-nowrap"
+        >
+            <button
+                type="button"
+                data-media-playpause
+                @click.stop="$store.lightbox.togglePlayback()"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+                :title="$store.lightbox.mediaPlaying ? ($store.lightbox.animMode === 'pause-only' ? 'Pause (P). Shows the first frame' : 'Pause (P)') : 'Play (P)'"
+                :aria-label="$store.lightbox.mediaControlsKind() === 'animation'
+                    ? ($store.lightbox.mediaPlaying ? ($store.lightbox.animMode === 'pause-only' ? 'Pause animation (shows first frame)' : 'Pause animation') : 'Play animation')
+                    : ($store.lightbox.mediaPlaying ? 'Pause ' : 'Play ') + ($store.lightbox.currentMediaKind() === 'audio' ? 'audio' : 'video')"
+                aria-keyshortcuts="P"
+            >
+                <svg x-show="!$store.lightbox.mediaPlaying" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 5v14l11-7z"></path>
+                </svg>
+                <svg x-show="$store.lightbox.mediaPlaying" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 5h4v14H6zM14 5h4v14h-4z"></path>
+                </svg>
+            </button>
+            <button
+                type="button"
+                x-show="$store.lightbox.animMode === 'decoder' || ($store.lightbox.mediaControlsKind() === 'video' && !$store.lightbox.isNovideo())"
+                :disabled="$store.lightbox.frameStepDisabled()"
+                :aria-disabled="$store.lightbox.frameStepDisabled() ? 'true' : 'false'"
+                data-media-prev-frame
+                @click.stop="$store.lightbox.frameStep(-1)"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/50"
+                title="Previous frame (,)"
+                aria-label="Previous frame"
+                aria-keyshortcuts=","
+            >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"></path>
+                </svg>
+            </button>
+            <button
+                type="button"
+                x-show="$store.lightbox.animMode === 'decoder' || ($store.lightbox.mediaControlsKind() === 'video' && !$store.lightbox.isNovideo())"
+                :disabled="$store.lightbox.frameStepDisabled()"
+                :aria-disabled="$store.lightbox.frameStepDisabled() ? 'true' : 'false'"
+                data-media-next-frame
+                @click.stop="$store.lightbox.frameStep(1)"
+                class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-black/50"
+                title="Next frame (.)"
+                aria-label="Next frame"
+                aria-keyshortcuts="."
+            >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"></path>
+                </svg>
+            </button>
+            {# aria-live off: the counter is visual. announce() speaks the frame after a step settles. #}
+            {# An animation shows "Frame 4 / 48"; a video shows the paused time, "0:01.040". #}
+            <output
+                x-show="$store.lightbox.frameCounterShown()"
+                data-media-frame-counter
+                aria-live="off"
+                class="bg-black/50 px-3 py-1.5 rounded tabular-nums"
+                x-text="$store.lightbox.frameCounterLabel()"
+            ></output>
+            {# Speed: a button opening a menu of radio items for video and audio. Escape closes only the #}
+            {# menu (stopped and prevented, so the viewer's own Escape never sees it; on the wrapper,    #}
+            {# so it holds while focus is still on the button); an outside click or focus                #}
+            {# leaving closes it too, and only Escape and a pick return focus to the button.             #}
+            <div
+                x-show="['video', 'audio'].includes($store.lightbox.mediaControlsKind())"
+                class="relative"
+                data-speed-wrap
+                @click.outside="$store.lightbox.closeSpeedMenu(false)"
+                @focusout="if (!$el.contains($event.relatedTarget)) $store.lightbox.closeSpeedMenu(false)"
+                @keydown.escape="if ($store.lightbox.speedMenuOpen) { $event.stopPropagation(); $event.preventDefault(); $store.lightbox.closeSpeedMenu(true) }"
+            >
+                <button
+                    type="button"
+                    data-media-speed
+                    @click.stop="$store.lightbox.toggleSpeedMenu()"
+                    class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 tabular-nums pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                    aria-haspopup="menu"
+                    aria-controls="lightbox-speed-menu"
+                    :aria-expanded="$store.lightbox.speedMenuOpen ? 'true' : 'false'"
+                    :aria-label="'Playback speed, ' + $store.lightbox.rateLabelText()"
+                    title="Playback speed (&lt; slower, &gt; faster)"
+                    x-text="$store.lightbox.rateLabelText()"
+                ></button>
+                <div
+                    id="lightbox-speed-menu"
+                    data-speed-menu
+                    role="menu"
+                    aria-label="Playback speed"
+                    {# :hidden, not x-show: x-show defers showing to a frame, and a menu closed before that frame is shown anyway afterwards. #}
+                    :hidden="!$store.lightbox.speedMenuOpen"
+                    hidden
+                    @keydown="$store.lightbox.onSpeedMenuKey($event)"
+                    @mousedown.prevent
+                    class="absolute bottom-full right-0 mb-2 min-w-28 py-1 rounded border border-transparent bg-stone-900/95 text-white ring-1 ring-white/15 shadow-lg z-50"
+                >
+                    <template x-for="rate in $store.lightbox.speedRates()" :key="rate">
+                        <button
+                            type="button"
+                            role="menuitemradio"
+                            tabindex="-1"
+                            :aria-checked="$store.lightbox.mediaRate === rate ? 'true' : 'false'"
+                            @click.stop="$store.lightbox.pickSpeed(rate)"
+                            class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm tabular-nums hover:bg-white/20 focus:bg-white/20 focus:outline-hidden focus:ring-2 focus:ring-inset focus:ring-white/50"
+                        >
+                            <span x-text="rate + 'x'"></span>
+                            <svg x-show="$store.lightbox.mediaRate === rate" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                            </svg>
+                        </button>
+                    </template>
+                </div>
+            </div>
+        </div>
+
+        <!-- Save frame (videos, and animations in decoder mode) -->
         <button
-            x-show="$store.lightbox.isVideo($store.lightbox.getCurrentItem()?.contentType)"
+            x-show="$store.lightbox.hasFrameSource() && !$store.lightbox.isUnplayable() && !$store.lightbox.isNovideo() && !$store.lightbox.cropOpen"
             @click.stop="$store.lightbox.captureFrame()"
             :disabled="!$store.lightbox.canCaptureFrame()"
             :aria-busy="$store.lightbox.frameUploads > 0 ? 'true' : 'false'"
             data-capture-frame
-            class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5"
+            class="bg-black/50 px-3 py-1.5 rounded hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-hidden focus:ring-2 focus:ring-white/50 flex items-center gap-1.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             title="Save the frame on screen as a new image (S)"
             aria-keyshortcuts="S"
         >
@@ -1748,7 +2052,7 @@
                 class="bg-stone-900 text-white rounded-lg shadow-xl border border-stone-700 w-full max-w-4xl max-h-[90vh] overflow-auto"
                 x-data="imageCropper({
                     resourceId: $store.lightbox.getCurrentItem()?.id,
-                    imageUrl: $store.lightbox.getCurrentItem()?.viewUrl,
+                    imageUrl: $store.lightbox.cropSourceUrl(),
                     initialWidth: $store.lightbox.getCurrentItem()?.width || 0,
                     initialHeight: $store.lightbox.getCurrentItem()?.height || 0,
                     onSuccess: (croppedId) => $store.lightbox.onCropSuccess(croppedId),

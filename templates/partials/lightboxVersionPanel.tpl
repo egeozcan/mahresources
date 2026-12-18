@@ -33,7 +33,7 @@
                     </picture>
                 </template>
                 <template x-if="!version.contentType?.startsWith('image/')">
-                    <span class="h-16 w-16 md:h-24 md:w-24 flex items-center justify-center text-xs break-all" x-text="version.contentType?.startsWith('video/') ? 'Video' : (version.contentType || 'File')"></span>
+                    <span class="h-16 w-16 md:h-24 md:w-24 flex items-center justify-center text-xs break-all" x-text="$store.lightbox.versionKindLabel(version)"></span>
                 </template>
                 <span class="block text-sm" x-text="'v' + version.versionNumber"></span>
                 <span x-show="version.id === $store.lightbox.currentVersionId()" class="hidden md:block text-xs text-amber-300">current</span>
