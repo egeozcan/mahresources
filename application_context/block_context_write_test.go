@@ -98,4 +98,3 @@ func TestUpdateBlockContent_KeepsConcurrentState(t *testing.T) {
 func TestUpdateBlockState_KeepsConcurrentContent(t *testing.T) {
 	testBlockStateSaveKeepsConcurrentContent(t, createBlockTestContext(t))
 }
-

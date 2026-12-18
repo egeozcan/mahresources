@@ -571,11 +571,33 @@ describe('the beforeunload prompt', () => {
     win.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
   });
+
+  it('the handler still prompts when the event will not take a returnValue', () => {
+    const ed = editor();
+    ed.updateBlockContentDebounced(7, { text: 'x'.repeat(61 * 1024) });
+    // Node 20's Event, among others, has a getter-only returnValue.
+    const event = new Event('beforeunload', { cancelable: true });
+    Object.defineProperty(event, 'returnValue', { get: () => true, configurable: true });
+    expect(() => ed._onBeforeUnload(event)).not.toThrow();
+    expect(event.defaultPrevented).toBe(true);
+  });
 });
 
 describe('startWriting', () => {
-  it('releases the key hold when entering edit mode throws', async () => {
+  // Node 20's EventTarget ignores a boolean capture argument to removeEventListener, so a
+  // listener added with `true` is never removed there. Browsers honour it; this document does too.
+  function captureDocument() {
     const doc = new EventTarget();
+    const opts = (o: any) => (typeof o === 'boolean' ? { capture: o } : o);
+    const add = doc.addEventListener.bind(doc);
+    const remove = doc.removeEventListener.bind(doc);
+    doc.addEventListener = ((type: string, fn: any, o?: any) => add(type, fn, opts(o))) as any;
+    doc.removeEventListener = ((type: string, fn: any, o?: any) => remove(type, fn, opts(o))) as any;
+    return doc;
+  }
+
+  it('releases the key hold when entering edit mode throws', async () => {
+    const doc = captureDocument();
     vi.stubGlobal('document', doc);
     const ed = editor([]);
     ed.toggleEditMode = vi.fn(async () => { throw new Error('boom'); });

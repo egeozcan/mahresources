@@ -665,7 +665,7 @@ Each milestone ends with the affected E2E specs green, so every commit is a work
 - (i) Type in block 3, then insert a block above block 1 before the debounce fires. Block 3 keeps its text, and the text saves.
 - (j) Enter pressed during an IME composition (simulated with `compositionstart` and a `keydown` with `isComposing: true`) in a to-do input adds no item.
 - (k) Mod+Enter inside a spreadsheet cell editor opens no picker.
-- (l) Option/Alt+ArrowLeft in a heading input still moves the caret by a word.
+- (l) The editor leaves Alt+ArrowLeft in a heading input to the browser, and the platform's word chord (Option+Left on macOS, Ctrl+Left elsewhere) still moves the caret by a word.
 
 Vitest covers the picker's filter and grouping function and `positionBetween('', first)`. The Go drift guard covers the catalog.
 
