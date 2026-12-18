@@ -4235,7 +4235,13 @@ export function blockEditor(noteId, initialBlocks = []) {
       if (!this._onBeforeUnload) {
         this._onBeforeUnload = (event) => {
           event.preventDefault();
-          event.returnValue = '';
+          // Older browsers prompt only on returnValue. Some events have no setter for it
+          // (Node 20's Event): preventDefault has already asked, so a throw here is dropped.
+          try {
+            event.returnValue = '';
+          } catch {
+            // Getter-only returnValue.
+          }
           return '';
         };
       }
