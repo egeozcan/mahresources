@@ -1,16 +1,158 @@
-{# with noteId= blocks= note= #}
-<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor">
+{# with noteId= blocks= note= [leadDescription=true | leadDescriptionWide=true]. leadDescription renders the note's own Description as the sheet's first section (so a note with no text block shows one surface, not two); leadDescriptionWide does the same with the wide display page's larger prose. A note type's CustomDetailDescription template is never moved: the page renders it above the sheet, as before. #}
+<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }" data-user-id="{% if currentUser %}{{ currentUser.UserID }}{% else %}0{% endif %}"{% if authEnabled %} data-auth-enabled{% endif %}>
     {# Text blocks rendered on the server for display; blockEditor.js reads them on init and refetches them after edits. #}
     <div hidden data-rendered-text-blocks>{% include "/partials/renderedTextBlocks.tpl" with note=note blocks=blocks %}</div>
-    {# Edit mode toggle #}
-    <div class="flex justify-end mb-4">
-        <button
-            @click="toggleEditMode()"
-            class="px-3 py-1 text-sm rounded border"
-            :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
-        >
-            <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
-        </button>
+    {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
+    <div class="note-mode-bar"
+         data-note-mode-bar
+         @keydown.escape="closeShortcuts()"
+         @click.outside="shortcutsOpen = false"
+         :class="{ 'is-editing': editMode }"
+         :role="editMode ? 'region' : null"
+         :aria-label="editMode ? 'Note editing' : null">
+        <div x-show="editMode" x-cloak class="note-bar-status text-xs text-stone-600 font-sans flex items-center gap-1.5 min-w-0" data-testid="note-bar-status">
+            {# Ordinary text, not a live region: "All changes saved" is announced once per burst through the polite region instead, and Done's aria-describedby reads this when it takes focus. Exactly one of the two variants is in the DOM, so the id is never doubled. #}
+            <template x-if="failedCount === 0">
+                <span class="flex items-center gap-1.5 min-w-0">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
+                    <span id="note-save-status" data-testid="note-save-status" class="truncate" x-text="saveSummary">Editing</span>
+                </span>
+            </template>
+            {# A failed save leads with the warning and is a button: it scrolls to the first block that did not save and focuses its Retry. #}
+            <template x-if="failedCount > 0">
+                <button type="button" data-testid="note-bar-failed"
+                        @click="focusFirstFailedBlock()"
+                        title="Go to the first block that did not save"
+                        class="note-bar-failed inline-flex items-center gap-1.5 min-w-0 min-h-6 px-1 -mx-1 rounded font-semibold text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                    <span id="note-save-status" data-testid="note-save-status" class="truncate" x-text="saveSummary"></span>
+                </button>
+            </template>
+            <button type="button" x-show="failedCount > 0" x-cloak
+                    @click="retryFailedSaves()"
+                    data-testid="note-bar-retry"
+                    class="shrink-0 px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
+        </div>
+        {# The one-line hint, from md up and not on a touch screen, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint; its widget lead only from 2xl, where the bar has room for it). Under the end button the touch wording shows wherever this does not, so the hint is never on screen twice. The full list is under Shortcuts. #}
+        <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 text-xs leading-snug text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
+        {# The block toolbar docks here while its block's top edge is scrolled under this bar (blockEditor.js, "The block toolbar"). #}
+        <div class="note-bar-toolbar" data-note-bar-toolbar x-show="editMode && toolbarDocked" x-cloak>
+            <template x-if="editMode && toolbarDocked && toolbarBlockId() !== null">
+                <div class="note-bar-toolbar-inner">
+                    {% include "/partials/blockContextToolbar.tpl" %}
+                </div>
+            </template>
+        </div>
+        <div class="note-bar-actions">
+            {# A disclosure listing the chords. Below sm it moves into the More menu. #}
+            <button type="button"
+                    x-show="editMode" x-cloak
+                    x-ref="shortcutsButton"
+                    @click="shortcutsOpen = !shortcutsOpen"
+                    :aria-expanded="shortcutsOpen.toString()"
+                    aria-controls="note-shortcuts"
+                    data-testid="note-shortcuts-button"
+                    class="hidden sm:inline-flex items-center px-2 min-h-6 text-xs rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                    :class="shortcutsOpen ? 'bg-stone-100 text-stone-800 border-stone-400' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'">
+                Shortcuts
+            </button>
+            {# From sm up the handles toggle sits in the bar; below it, in the More menu. #}
+            <button type="button"
+                    x-show="editMode" x-cloak
+                    @click="toggleHandlesAlways()"
+                    :aria-pressed="handlesAlways.toString()"
+                    data-testid="note-handles-toggle"
+                    class="hidden sm:inline-flex items-center px-2 min-h-6 text-xs rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                    :class="handlesAlways ? 'bg-stone-700 text-white border-stone-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'">
+                Always show block handles
+            </button>
+            <div x-show="editMode" x-cloak class="relative sm:hidden" @keydown.escape="closeMoreMenu(true)" @click.outside="closeMoreMenu(false)">
+                <button type="button"
+                        x-ref="moreButton"
+                        data-testid="note-more-button"
+                        aria-haspopup="menu"
+                        :aria-expanded="moreMenuOpen.toString()"
+                        aria-controls="note-more-menu"
+                        @click="moreMenuOpen ? closeMoreMenu(true) : openMoreMenu()"
+                        @keydown.arrow-down.prevent="openMoreMenu()"
+                        class="inline-flex items-center px-2 min-h-6 text-xs rounded border bg-white text-stone-700 border-stone-300 hover:bg-stone-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">
+                    More
+                </button>
+                <div id="note-more-menu"
+                     role="menu"
+                     aria-label="More"
+                     x-show="moreMenuOpen" x-cloak
+                     @keydown.arrow-down.prevent="moveMoreMenuFocus(1)"
+                     @keydown.arrow-up.prevent="moveMoreMenuFocus(-1)"
+                     @keydown.home.prevent="moveMoreMenuFocus('first')"
+                     @keydown.end.prevent="moveMoreMenuFocus('last')"
+                     @keydown.tab="closeMoreMenu(false)"
+                     class="absolute right-0 top-full mt-1 z-30 min-w-56 py-1 bg-white border border-stone-200 rounded-md shadow-lg font-sans">
+                    <button type="button"
+                            role="menuitemcheckbox"
+                            :aria-checked="handlesAlways.toString()"
+                            tabindex="-1"
+                            data-testid="note-handles-menuitem"
+                            @click="toggleHandlesAlways()"
+                            class="w-full min-h-8 px-3 text-left text-sm text-stone-700 hover:bg-stone-50 focus-visible:ring-2 ring-inset ring-amber-600 focus:outline-hidden flex items-center gap-2">
+                        <span aria-hidden="true" class="inline-block w-4" x-text="handlesAlways ? '✓' : ''"></span>
+                        <span>Always show block handles</span>
+                    </button>
+                    <button type="button"
+                            role="menuitem"
+                            tabindex="-1"
+                            data-testid="note-shortcuts-menuitem"
+                            @click="closeMoreMenu(true); shortcutsOpen = true"
+                            class="w-full min-h-8 px-3 text-left text-sm text-stone-700 hover:bg-stone-50 focus-visible:ring-2 ring-inset ring-amber-600 focus:outline-hidden flex items-center gap-2">
+                        <span aria-hidden="true" class="inline-block w-4"></span>
+                        <span>Shortcuts</span>
+                    </button>
+                </div>
+            </div>
+            <button
+                type="button"
+                x-ref="modeToggle"
+                data-testid="note-mode-toggle"
+                :aria-describedby="editMode ? 'note-save-status' : null"
+                @click="toggleEditMode()"
+                class="px-3 py-1 text-sm rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
+            >
+                <span x-text="editMode ? 'Done' : 'Edit Blocks'"></span>
+            </button>
+        </div>
+        {# Focusable so the keyboard can scroll it when it is taller than the viewport. #}
+        <div id="note-shortcuts" class="note-shortcuts-panel font-sans focus:outline-hidden focus-visible:ring-2 ring-amber-600"
+             x-show="editMode && shortcutsOpen" x-cloak tabindex="0"
+             x-effect="shortcutsOpen && fitShortcuts($el)"
+             @scroll.window.passive="shortcutsOpen && fitShortcuts($el)"
+             @resize.window="shortcutsOpen && fitShortcuts($el)"
+             role="region" aria-label="Keyboard shortcuts"
+             data-testid="note-shortcuts">
+            {# One list item per entry of BLOCK_SHORTCUTS (src/components/blockShortcuts.js), two columns (keys, what they do), each key name in a kbd whose text is the data module's name: blockShortcuts.test.ts compares them. keyLabel() swaps Mod for the platform's key. The longer notes sit under the details element. #}
+            <ul class="note-shortcut-list">
+                <li data-shortcut="handle" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Shift+Tab')">Shift+Tab</kbd></span><span>Reach the block's handle from its editor; <kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd> there opens its menu.</span></li>
+                <li data-shortcut="menu" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Shift+F10')">Shift+F10</kbd> <kbd class="note-kbd" x-text="keyLabel('ContextMenu')">ContextMenu</kbd></span><span>Open the block's menu from inside it.</span></li>
+                <li data-shortcut="insert" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Mod+Enter')">Mod+Enter</kbd> <kbd class="note-kbd" x-text="keyLabel('Mod+Shift+Enter')">Mod+Shift+Enter</kbd></span><span>Open the insert picker below or above the block, then <kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd> adds the type you found.</span></li>
+                <li data-shortcut="enter" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd></span><span>In a heading, add a text block below. In a to-do item, split it or start a new one.</span></li>
+                <li data-shortcut="backspace" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Backspace')">Backspace</kbd></span><span>In an empty heading, text block or to-do item, delete it and go back one.</span></li>
+                <li data-shortcut="slash" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('/')">/</kbd> <kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>In an empty text block, open the picker to change its type; Escape types the slash instead.</span></li>
+                <li data-shortcut="move" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Alt+Up')">Alt+Up</kbd> <kbd class="note-kbd" x-text="keyLabel('Alt+Down')">Alt+Down</kbd></span><span>Move the block up or down.</span></li>
+                <li data-shortcut="toolbar" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Alt+F10')">Alt+F10</kbd> <kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>Reach the block's toolbar; Escape comes back.</span></li>
+                <li data-shortcut="escape" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>Move from a block to its handle.</span></li>
+            </ul>
+            <details class="note-shortcuts-notes">
+                <summary class="cursor-pointer text-xs text-stone-600 focus:outline-hidden focus-visible:ring-2 ring-amber-600">More about these keys</summary>
+                <div class="mt-1.5 space-y-1.5 text-xs text-stone-600">
+                    <p>The first key of the insert chords is Ctrl on Windows and Linux and Command on a Mac. They work in a text, heading or to-do field and on a block's handle; the block menu's Insert above and Insert below do the same.</p>
+                    <p>Enter in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.</p>
+                    <p>Backspace in an empty item deletes it and puts the cursor at the end of the one before. A held key deletes one, and a note's only block stays.</p>
+                    <p>On ChromeOS, use Move up and Move down in the block's menu, since Alt+Up and Alt+Down are taken.</p>
+                    <p>Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), a text block's menu has a Formatting toolbar item that does the same; a heading's menu lists its levels.</p>
+                    <p>In a text block with selected text, press Escape twice to reach the handle.</p>
+                </div>
+            </details>
+        </div>
     </div>
 
     {# Loading state #}
@@ -18,89 +160,249 @@
         Loading blocks...
     </div>
 
-    {# Error state #}
-    <div x-show="error" x-cloak role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
-        <div class="flex items-center justify-between">
-            <span x-text="error"></span>
-            <button @click="error = null" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+    {# The page banner: structural failures only (add, move, delete, load). A failed content or state save shows on its block, so this leaves the DOM when empty and never doubles a block's own alert. #}
+    <template x-if="error">
+        <div role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
+            <div class="flex items-center justify-between gap-3">
+                <span x-text="error"></span>
+                <span class="flex items-center gap-2 shrink-0">
+                    {# Re-runs the failed add, move, delete or load against the order the editor has just reloaded. #}
+                    <button type="button" x-show="errorRetryable" @click="retryStructural()" data-testid="note-banner-retry"
+                            class="px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Try again</button>
+                    <button @click="dismissError()" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+                </span>
+            </div>
         </div>
-    </div>
+    </template>
 
-    {# Blocks list #}
-    <div x-show="!loading" class="space-y-4">
-        <template x-for="(block, index) in blocks" :key="block.id">
-            {# A spreadsheet's toolbar menus and dialogs open past the card's edges: not clipped #}
-            <div class="block-card bg-white border border-stone-200 rounded-lg"
+    {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
+    <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
+        {% if leadDescription %}
+        <div class="note-sheet-lead" data-testid="note-sheet-description" x-show="!leadRetired">
+            {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false inSheet=true %}
+        </div>
+        {% elif leadDescriptionWide %}
+        {% autoescape off %}
+        <div class="note-sheet-lead prose lg:prose-xl max-w-full font-sans" data-testid="note-sheet-description" x-show="!leadRetired">
+        {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
+        </div>
+        {% endautoescape %}
+        {% endif %}
+        {# In edit mode the blocks are a list: its only children are the cards (listitems); the picker, the empty state and the end button stay outside it. #}
+        <div :role="editMode ? 'list' : null" :aria-label="editMode ? 'Blocks' : null">
+        <template x-for="(block, index) in blocks" :key="block.id + '.' + (resetNonce[block.id] || 0)">
+            {# No overflow clipping on the card: a block body scrolls on its own (per type, in index.css), and a spreadsheet's menus open past its edges. #}
+            <div class="block-card"
                  :data-block-id="block.id"
-                 :class="{ 'ring-2 ring-amber-200': editMode, 'overflow-hidden': block.type !== 'spreadsheet' }">
-                {# Block controls (edit mode only) #}
-                <div x-show="editMode" class="flex items-center justify-between px-3 py-2 bg-stone-50 border-b border-stone-200 rounded-t-lg">
-                    <span class="text-xs font-medium text-stone-600" x-text="getBlockTypeLabel(block.type)"></span>
-                    <div class="flex gap-1">
-                        <button
-                            @click="moveBlock(block.id, 'up')"
-                            :disabled="index === 0"
-                            data-block-control="move-up"
-                            :aria-label="'Move block ' + (index + 1) + ' up'"
-                            class="p-1 text-stone-400 hover:text-stone-600 disabled:opacity-30 disabled:cursor-not-allowed"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>
-                            </svg>
-                        </button>
-                        <button
-                            @click="moveBlock(block.id, 'down')"
-                            :disabled="index === blocks.length - 1"
-                            data-block-control="move-down"
-                            :aria-label="'Move block ' + (index + 1) + ' down'"
-                            class="p-1 text-stone-400 hover:text-stone-600 disabled:opacity-30 disabled:cursor-not-allowed"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
-                            </svg>
-                        </button>
-                        <button
-                            @click="if (await $store.confirmDialog.ask(await deletePrompt(block))) deleteBlock(block.id)"
-                            data-block-control="delete"
-                            :aria-label="'Delete block ' + (index + 1)"
-                            class="p-1 text-red-400 hover:text-red-700"
-                        >
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                            </svg>
-                        </button>
+                 :data-block-type="block.type"
+                 :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
+                 :data-save-status="saveStatus[block.id] || 'idle'"
+                 :class="{ 'is-active': isBlockActive(block) }"
+                 :role="editMode ? 'listitem' : null"
+                 @pointerenter="if ($event.pointerType === 'mouse') { hoverBlockId = block.id; prefetchEdit(block.id) }"
+                 @pointerleave="if (String(hoverBlockId) === String(block.id)) hoverBlockId = null"
+                 @pointerdown="handleOwnerId = block.id; if ($event.pointerType !== 'mouse') focusBlockId = block.id"
+                 @click="onBlockClick($event, block)">
+                {# The gutter: the block's handle (and its menu), in the card's reserved left padding. Mounted only in edit mode. #}
+                <div class="block-gutter" data-block-gutter data-block-menu-scope>
+                    {# The block's save status, under the handle: an amber dot once a save has taken 400ms, a check for 2s after it landed. aria-hidden: the bar and the block's alert carry the status for a screen reader. A failed block's red rule is the block-save-rule below. #}
+                    <span class="block-save-mark" aria-hidden="true" data-block-save-mark>
+                        <span x-show="saveDot[block.id] && saveStatus[block.id] !== 'error'" x-cloak class="block-save-dot" data-save-mark="saving" title="Saving"></span>
+                        <span x-show="saveStatus[block.id] === 'unsubmitted'" x-cloak class="block-save-hollow" data-save-mark="unsubmitted" title="Not submitted"></span>
+                        <svg x-show="saveCheck[block.id] && saveStatus[block.id] === 'saved'" x-cloak class="block-save-check" data-save-mark="saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><title>Saved</title><path d="M5 12l5 5L19 7"/></svg>
+                    </span>
+                    {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
+                    <button type="button"
+                            x-show="editMode" x-cloak
+                            class="block-handle focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                            :class="{ 'is-shown': isHandleShown(block) }"
+                            data-block-control="menu"
+                            aria-haspopup="menu"
+                            :aria-expanded="(popupBlockId !== null && String(popupBlockId) === String(block.id)).toString()"
+                            :aria-controls="'block-menu-' + block.id"
+                            :aria-label="blockOptionsLabel(block, index)"
+                            :tabindex="handleTabindex(block)"
+                            @click="toggleBlockMenu(block.id)"
+                            @keydown="blockHandleKeydown($event, block)"
+                            @contextmenu.prevent>
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/>
+                            <circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/>
+                            <circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/>
+                        </svg>
+                    </button>
+                    {# The popup: a header naming the block, then the menu, whose only children are menu items. #}
+                    <div class="block-menu-popup font-sans"
+                         x-show="editMode && popupBlockId !== null && String(popupBlockId) === String(block.id)" x-cloak
+                         :id="'block-menu-' + block.id">
+                        <div class="block-menu-title" :id="'block-menu-title-' + block.id" x-text="blockOptionsLabel(block, index)"></div>
+                        <div role="menu" :aria-labelledby="'block-menu-title-' + block.id" @keydown="blockMenuKeydown($event, block)">
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="move-up"
+                                    aria-keyshortcuts="Alt+ArrowUp"
+                                    :aria-label="'Move up, block ' + (index + 1)"
+                                    :aria-disabled="index === 0 ? 'true' : null"
+                                    @click="menuMove(block, 'up', index)"
+                                    class="block-menu-item">Move up<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('move-up')"></span></button>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="move-down"
+                                    aria-keyshortcuts="Alt+ArrowDown"
+                                    :aria-label="'Move down, block ' + (index + 1)"
+                                    :aria-disabled="index === blocks.length - 1 ? 'true' : null"
+                                    @click="menuMove(block, 'down', index)"
+                                    class="block-menu-item">Move down<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('move-down')"></span></button>
+                            {# Insert opens the picker anchored at this block; the chords are Mod+Enter and Mod+Shift+Enter in a field or on the handle. aria-keyshortcuts lists both modifier spellings. #}
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="insert-above"
+                                    aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+                                    :aria-label="'Insert above, block ' + (index + 1)"
+                                    @click="menuInsert(block, 'above')"
+                                    class="block-menu-item">Insert above&hellip;<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('insert-above')"></span></button>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="insert-below"
+                                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                                    :aria-label="'Insert below, block ' + (index + 1)"
+                                    @click="menuInsert(block, 'below')"
+                                    class="block-menu-item">Insert below&hellip;<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('insert-below')"></span></button>
+                            {# Activates a widget into its edit view, or focuses a text, heading or to-do block's own field (menuEditBlock). #}
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="edit"
+                                    :aria-label="'Edit block ' + (index + 1)"
+                                    @click="menuEditBlock(block)"
+                                    class="block-menu-item">Edit block</button>
+                            <template x-if="block.type === 'text'">
+                                <button type="button" role="menuitem" tabindex="-1"
+                                        data-block-control="toolbar"
+                                        aria-keyshortcuts="Alt+F10"
+                                        :aria-label="'Formatting toolbar, block ' + (index + 1)"
+                                        @click="menuFocusToolbar(block)"
+                                        class="block-menu-item">Formatting toolbar<span class="block-menu-shortcut" data-menu-shortcut aria-hidden="true" x-text="menuShortcut('toolbar')"></span></button>
+                            </template>
+                            {# A heading's level, also in the block toolbar: menuitemradio items in a labelled group, the current level checked. #}
+                            <template x-if="block.type === 'heading'">
+                                <div role="group" aria-label="Heading level">
+                                    <template x-for="n in [1, 2, 3, 4, 5, 6]" :key="n">
+                                        <button type="button" role="menuitemradio" tabindex="-1"
+                                                :data-block-control="'heading-level-' + n"
+                                                :aria-label="'H' + n + ', heading level ' + n"
+                                                :aria-checked="(headingLevelOf(block) === n).toString()"
+                                                @click="menuSetHeadingLevel(block, n)"
+                                                class="block-menu-item"
+                                                x-text="'H' + n"></button>
+                                    </template>
+                                </div>
+                            </template>
+                            <div role="separator" class="block-menu-separator"></div>
+                            <button type="button" role="menuitem" tabindex="-1"
+                                    data-block-control="delete"
+                                    :aria-label="'Delete block ' + (index + 1)"
+                                    @click="menuDelete(block)"
+                                    class="block-menu-item block-menu-item-danger">Delete block</button>
+                        </div>
                     </div>
                 </div>
+                {# The active heading's level, in the right margin beside the block (the 32px of sheet padding from sm up): a pointer shortcut (tabindex -1) that opens the menu at its Heading level items. It is in the menu's scope so a click on it does not close the menu it just opened. Not drawn below sm. #}
+                <button type="button"
+                        x-show="editMode && block.type === 'heading' && isBlockActive(block) && toolbarBlockId() !== String(block.id)" x-cloak
+                        tabindex="-1"
+                        class="block-level-chip focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                        data-block-level-chip data-block-menu-scope
+                        :aria-label="'Change heading level, currently H' + headingLevelOf(block)"
+                        @click="openBlockMenu(block.id, 'level', $el)"
+                        x-text="'H' + headingLevelOf(block)"></button>
+
+                {# The inserter for the gap above this block (above the first block: the start of the note). An always-present hit strip filling the gap, with no role and nothing focusable: a click anywhere on it opens the picker, and mousedown is prevented so focus stays where it was. At rest it draws nothing but the gutter plus mark beside the active block; under the pointer (or, on touch, in the two gaps next to the active block) it shows a hairline and the pill. The pill is a pointer shortcut (tabindex -1, display: none until shown), so no invisible control is ever focusable; the keyboard routes are Mod+Enter and the handle menu. public/index.css, .block-gap. #}
+                <template x-if="editMode">
+                    <div class="block-gap"
+                         data-block-gap
+                         :data-gap="index === 0 ? 'start' : 'after-' + blocks[index - 1].id"
+                         :class="{ 'has-toolbar': toolbarFloatsOn(block) }"
+                         :data-picker-key="gapKey(index)"
+                         @mousedown.prevent
+                         @click="openGapPicker(index, $el)">
+                        <span class="block-gap-plus" aria-hidden="true">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+                        </span>
+                        <button type="button"
+                                tabindex="-1"
+                                class="block-gap-pill"
+                                data-block-gap-pill
+                                aria-haspopup="dialog"
+                                aria-controls="note-block-picker"
+                                :aria-expanded="(pickerOpen && pickerOpenerKey === gapKey(index)).toString()"
+                                :aria-label="gapLabel(index)"><span aria-hidden="true">+</span> Add block</button>
+                    </div>
+                </template>
+
+                {# A widget shows its view in edit mode until it is worked on. This native button starts that: Enter (or a click) shows the edit UI. Clip-hidden until it is focused or its block is active (public/index.css, .block-edit-pill), then drawn in the gap above the block where a text block's toolbar sits; focus alone changes nothing. It leaves once the block is being edited. #}
+                <button type="button"
+                        x-show="editMode && isWidgetBlock(block) && !blockEditing(block.id)" x-cloak
+                        class="block-edit-pill focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+                        :class="{ 'is-shown': isHandleShown(block) }"
+                        data-block-edit-pill
+                        :aria-label="blockEditLabel(block, index)"
+                        @click="activateBlock(block.id, { focus: true })"
+                        x-text="blockEditText(block)"></button>
+
+                {# The block toolbar floats in the gap above the current text or heading block. It is rendered here, between the handle and the body, so focus order matches drawing order, and nowhere while it is docked in the mode bar. The sentinel is what the dock observer watches: the card's top edge. #}
+                <template x-if="editMode && (block.type === 'text' || block.type === 'heading')">
+                    <div class="block-toolbar-sentinel" data-block-sentinel aria-hidden="true"></div>
+                </template>
+                <template x-if="toolbarFloatsOn(block)">
+                    <div class="block-context-toolbar font-sans" data-block-context-toolbar>
+                        {% include "/partials/blockContextToolbar.tpl" %}
+                    </div>
+                </template>
 
                 {# Block content by type #}
-                <div class="block-content p-4">
-                    {# Text block #}
+                <div class="block-body" x-init="trackBodyScroll($el, block.type)" x-effect="syncBodyScroll($el, block.type, editMode)">
+                    {# Text block. Its rendering stays on screen in edit mode until its editor is ready (public/index.css, .block-text-editor): a compact CodeMirror editor laid out like the rendering, created when the block is near the viewport, measured in a parked wrapper and swapped in when it is no taller than the rendering by more than 4px. Otherwise the rendering stays (held) until the block is worked on. See blockEditor.js, "Text blocks in edit mode". #}
                     <template x-if="block.type === 'text'">
-                        <div>
-                            <template x-if="!editMode">
-                                {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. #}
-                                <div class="prose max-w-none font-sans" data-text-block-rendered x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id])"></div>
-                            </template>
-                            <template x-if="editMode">
-                                {# Saves at once when focus leaves the block's editor, not when it moves to the toolbar (whose buttons keep focus anyway) or a completion popup (inside the editor). #}
-                                <div x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
-                                     @focusout="if (!$el.contains($event.relatedTarget)) saveBlock()">
+                        <div class="block-text" data-text-block :data-text-stage="textStage(block.id)">
+                            {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. The stage argument makes it re-run when the block's editor takes over or is waited for. #}
+                            <div class="prose max-w-none font-sans" data-text-block-rendered
+                                 :title="editMode ? null : 'Double-click to edit'"
+                                 @dblclick="onBlockDblClick($event, block)"
+                                 x-init="registerTextRendering($el, block.id)"
+                                 x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id], textStage(block.id))"
+                                 @pointerdown="onTextRenderingPress($event)"
+                                 @click.capture="onTextRenderingClick($event, block)"
+                                 @auxclick.capture="onTextRenderingAuxClick($event)"
+                                 @focusin="onTextRenderingFocusIn($event, block)"
+                                 @focus="onTextRenderingFocus($event, block)"></div>
+                            <template x-if="editMode && textWanted[block.id]">
+                                {# Saves at once when focus leaves the block's editor, not when it moves into the block toolbar (floating or docked: [data-note-context-toolbar]; the debounced save still runs) or a completion popup (inside the editor). The kept height is released then too. While the editor is parked it is clip-hidden, inert and out of the accessibility tree. #}
+                                <div class="block-text-editor font-sans"
+                                     :class="{ 'is-parked': !textShown[block.id] }"
+                                     :inert="!textShown[block.id]"
+                                     :aria-hidden="textShown[block.id] ? null : 'true'"
+                                     x-init="registerTextEditorEl($el, block.id)"
+                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api))"
+                                     @click="textWrapperClick($event, block.id)"
+                                     @focusout="if (!$el.contains($event.relatedTarget) && !$event.relatedTarget?.closest?.('[data-note-context-toolbar]')) { saveBlock(); releaseTextHeight(block.id) }">
                                     {# The markup of partials/form/markdownEditorCore.tpl, minus the preview pane: leaving edit mode is the preview. CodeMirror's own listbox ids are unique per editor. #}
-                                    <div x-data="markdownEditor({ shortcodes: true })" data-markdown-field="block-text">
-                                        {% include "/partials/form/markdownToolbar.tpl" with toolbar_label="Text block" %}
+                                    <div x-data="markdownEditor({ shortcodes: true, compact: true,
+                                                                  onMounted: (component, info) => textEditorMounted(block.id, component, info),
+                                                                  onEscape: () => escapeToHandle(block.id),
+                                                                  onCrossEdge: (view, direction) => crossFromEditor(view, direction),
+                                                                  onMoveBlock: (view, direction) => moveBlockFromKey(block.id, direction, view.contentDOM),
+                                                                  onInsertBlock: (view, where) => openInsertPicker(block.id, where === 'above' ? 'above' : 'below', view.contentDOM),
+                                                                  onSlash: (view) => openReplacePicker(block.id, view.contentDOM),
+                                                                  onDeleteEmpty: (view) => removeEmptyBlock(block.id) })"
+                                         data-markdown-field="block-text">
                                         <textarea
                                             x-ref="source"
                                             x-model="text"
-                                            @input="onBlockInput()"
-                                            aria-label="Text block"
-                                            placeholder="Enter text..."
-                                            rows="6"
-                                            style="field-sizing: content; min-height: calc(9rem + 2px); max-height: 60vh; font-size: 0.875rem; line-height: 1.5; padding: 0.5rem 0.75rem;"
-                                            class="block w-full border border-stone-300 rounded-md font-sans"
+                                            @input="onBlockInput(); textChanged(block.id)"
+                                            :aria-label="'Text block ' + (index + 1)"
+                                            placeholder="Type / to choose a block"
+                                            rows="1"
+                                            hidden
+                                            class="block-text-source font-sans"
                                         ></textarea>
-                                        <div x-ref="mdContainer" hidden data-markdown-editor
-                                             class="border border-stone-300 rounded-md overflow-hidden max-w-full bg-white"></div>
+                                        <div x-ref="mdContainer" data-markdown-editor></div>
                                     </div>
+                                    <div class="block-text-caption" data-text-caption hidden>Rendered output (shortcodes, images) shows after Done</div>
                                 </div>
                             </template>
                         </div>
@@ -110,7 +412,7 @@
                     <template x-if="block.type === 'heading'">
                         <div>
                             <template x-if="!editMode">
-                                <div>
+                                <div title="Double-click to edit" @dblclick="onBlockDblClick($event, block)">
                                     <h1 x-show="block.content?.level === 1" x-text="block.content?.text || ''" class="text-3xl font-bold"></h1>
                                     <h2 x-show="block.content?.level === 2 || !block.content?.level" x-text="block.content?.text || ''" class="text-2xl font-bold"></h2>
                                     <h3 x-show="block.content?.level === 3" x-text="block.content?.text || ''" class="text-xl font-bold"></h3>
@@ -120,23 +422,26 @@
                                 </div>
                             </template>
                             <template x-if="editMode">
-                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))" class="flex gap-2">
-                                    <select aria-label="Heading level" x-model.number="level" @change="save()" class="border border-stone-300 rounded px-2 py-1">
-                                        <option value="1">H1</option>
-                                        <option value="2">H2</option>
-                                        <option value="3">H3</option>
-                                        <option value="4">H4</option>
-                                        <option value="5">H5</option>
-                                        <option value="6">H6</option>
-                                    </select>
-                                    <input
-                                        type="text"
+                                {# A borderless textarea in the view's own heading classes (public/index.css, .block-field), so the heading is as tall as when it is read. Wrapped in a role=heading div while it has text, so heading navigation finds it in edit mode too; an empty one exposes no heading. The level is set from the block menu (Heading level). #}
+                                <div x-data="blockHeading(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) })"
+                                     :role="hasText ? 'heading' : null"
+                                     :aria-level="hasText ? level : null">
+                                    <textarea
+                                        rows="1"
+                                        data-block-input
                                         x-model="text"
-                                        @input="onInput()"
+                                        x-init="fit($el)"
+                                        x-effect="text; level; fitLater($el)"
+                                        @input="onInput(); fit($el)"
                                         @blur="save()"
-                                        class="flex-1 p-2 border border-stone-300 rounded"
+                                        @keydown="onKeydown($event)"
+                                        @paste="onPaste($event)"
+                                        :aria-label="'Heading, level ' + level"
+                                        aria-describedby="note-block-hint-heading"
+                                        :class="levelClasses"
+                                        class="block-field"
                                         placeholder="Heading text..."
-                                    >
+                                    ></textarea>
                                 </div>
                             </template>
                         </div>
@@ -144,22 +449,22 @@
 
                     {# Divider block #}
                     <template x-if="block.type === 'divider'">
-                        <hr class="border-t-2 border-stone-300 my-2">
+                        <hr class="border-t-2 border-stone-300 my-0">
                     </template>
 
                     {# Todos block #}
                     <template x-if="block.type === 'todos'">
-                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content))">
+                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id), holdKeys: () => _holdKeys(), releaseKeys: () => _releaseKeys() }, (id, api) => registerBlockApi(id, api))">
                             {# WS6 finding 126: with no items this rendered an empty <ul>, so the #}
                             {# whole card collapsed to its padding — a zero-height blank box, while #}
                             {# gallery, references and table each say what is missing. Two sibling  #}
                             {# x-if templates, not one wrapping div: Alpine allows only a single    #}
                             {# root element inside a <template x-if>, which is the shape the        #}
                             {# gallery block at the "No resources selected" branch already uses.    #}
-                            <template x-if="!editMode && items.length > 0">
+                            <template x-if="!editMode && viewItems.length > 0">
                                 <ul class="space-y-1">
-                                    <template x-for="item in items" :key="item.id">
-                                        <li>
+                                    <template x-for="item in viewItems" :key="item.id">
+                                        <li class="pr-7">
                                             {# Wrap input + label text in a single <label> so the task text is the checkbox's accessible name (WCAG 4.1.2 / 1.3.1). #}
                                             <label class="flex items-center gap-2 cursor-pointer">
                                                 <input
@@ -174,30 +479,78 @@
                                     </template>
                                 </ul>
                             </template>
-                            <template x-if="!editMode && items.length === 0">
+                            <template x-if="!editMode && viewItems.length === 0">
                                 <p class="text-stone-400 text-sm font-sans">No items yet</p>
                             </template>
                             <template x-if="editMode">
-                                <div class="space-y-2">
-                                    <template x-for="(item, idx) in items" :key="item.id">
-                                        <div class="flex items-center gap-2">
-                                            {# Finding 48: this input had no aria-label, no wrapping label and no #}
-                                            {# placeholder, so a screen reader announced only "edit text". The     #}
-                                            {# name is positional because the value is what is being edited.       #}
-                                            <input
-                                                type="text"
-                                                x-model="item.label"
-                                                @input="saveContentDebounced()"
-                                                @blur="saveContent()"
-                                                :aria-label="'To-do item ' + (idx + 1)"
-                                                class="flex-1 p-1 border border-stone-300 rounded"
-                                            >
-                                            <button @click="removeItem(idx)"
-                                                    :aria-label="'Remove to-do item ' + (idx + 1) + (item.label ? ': ' + item.label : '')"
-                                                    class="remove-target text-red-700 hover:text-red-800">&times;</button>
+                                {# The rows keep the view's checkbox, text size and spacing; each label is a borderless textarea (.block-field). The remove and Add item buttons are positioned over reserved space and show only on the active block, so the list is as tall as when it is read. #}
+                                <div class="relative">
+                                    {# Hidden by class, not x-show: x-show shows an element a frame late, and the keys typed into the first item in that frame would be lost. #}
+                                    <ul class="space-y-1" :class="{ 'hidden': items.length === 0 }">
+                                        <template x-for="(item, idx) in items" :key="item.id">
+                                            <li class="relative pr-7">
+                                                <div class="flex items-center gap-2">
+                                                    <input
+                                                        type="checkbox"
+                                                        :checked="isChecked(item.id)"
+                                                        @change="toggleCheck(item.id)"
+                                                        :aria-label="'Done: to-do item ' + (idx + 1)"
+                                                        class="h-4 w-4 shrink-0 rounded border-stone-300"
+                                                    >
+                                                    {# Finding 48: the name is positional because the value is what is being edited. #}
+                                                    <textarea
+                                                        rows="1"
+                                                        data-block-input
+                                                        x-model="item.label"
+                                                        x-init="fit($el)"
+                                                        x-effect="item.label; fitLater($el)"
+                                                        @input="saveContentDebounced(); fit($el)"
+                                                        @blur="saveContent()"
+                                                        @keydown="onKeydown($event, idx)"
+                                                        @paste="onPaste($event, idx)"
+                                                        :aria-label="'To-do item ' + (idx + 1)"
+                                                        aria-describedby="note-block-hint-todo"
+                                                        placeholder="To-do"
+                                                        :class="{ 'line-through text-stone-400': isChecked(item.id) }"
+                                                        class="block-field min-w-0 flex-1"
+                                                    ></textarea>
+                                                </div>
+                                                <button type="button"
+                                                        tabindex="-1"
+                                                        x-show="isControlShown(block)" x-cloak
+                                                        @click="removeItem(idx)"
+                                                        :aria-label="'Remove to-do item ' + (idx + 1) + (item.label ? ': ' + item.label : '')"
+                                                        class="remove-target absolute right-0 top-0 h-6 w-6 inline-flex items-center justify-center text-red-700 hover:text-red-800 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">&times;</button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                    {# The empty list's UI-only row: not an item and never saved. Typing in it makes its text the first item. #}
+                                    <template x-if="items.length === 0">
+                                        <div class="relative pr-7">
+                                            <div class="flex items-center gap-2">
+                                                <input type="checkbox" disabled tabindex="-1" aria-hidden="true" class="h-4 w-4 shrink-0 rounded border-stone-300">
+                                                <textarea
+                                                    rows="1"
+                                                    data-block-input
+                                                    data-todo-row
+                                                    x-init="fit($el)"
+                                                    @input="startList($event)"
+                                                    @compositionend="startList($event)"
+                                                    @keydown="onKeydown($event, -1)"
+                                                    @paste="onPaste($event, -1)"
+                                                    aria-label="To-do item 1"
+                                                    aria-describedby="note-block-hint-todo"
+                                                    placeholder="To-do"
+                                                    class="block-field min-w-0 flex-1"
+                                                ></textarea>
+                                            </div>
                                         </div>
                                     </template>
-                                    <button @click="addItem()" class="text-sm text-amber-700 hover:underline">+ Add item</button>
+                                    <button type="button"
+                                            tabindex="-1"
+                                            x-show="isControlShown(block)" x-cloak
+                                            @click.stop="addItem($event)"
+                                            class="absolute left-0 top-full z-10 min-h-6 inline-flex items-center text-sm text-amber-700 hover:underline focus-visible:ring-2 ring-amber-600 focus:outline-hidden">+ Add item</button>
                                 </div>
                             </template>
                         </div>
@@ -205,7 +558,7 @@
 
                     {# Gallery block #}
                     <template x-if="block.type === 'gallery'">
-                        <div x-data="blockGallery(block, (id, content) => updateBlockContent(id, content), () => editMode, noteId)" x-init="init()">
+                        <div x-data="blockGallery(block, (id, content) => updateBlockContent(id, content), () => blockEditing(block.id), noteId)" x-init="init()">
                             <template x-if="!editMode && resourceIds.length > 0">
                                 <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                                     <template x-for="(resId, idx) in resourceIds" :key="resId">
@@ -277,7 +630,7 @@
 
                     {# References block #}
                     <template x-if="block.type === 'references'">
-                        <div x-data="blockReferences(block, (id, content) => updateBlockContent(id, content), () => editMode)" x-init="init()">
+                        <div x-data="blockReferences(block, (id, content) => updateBlockContent(id, content), () => blockEditing(block.id))" x-init="init()">
                             <template x-if="!editMode && groupIds.length > 0">
                                 <div class="flex flex-wrap gap-2">
                                     <template x-for="gId in groupIds" :key="gId">
@@ -334,15 +687,15 @@
                     {# Spreadsheet block (ADR 0013): the grid saves on its own; Done waits for it. Linked sheets: ADR 0014 #}
                     <template x-if="block.type === 'spreadsheet'">
                         <div x-data="blockSpreadsheet(block, noteId, (id, hook) => registerLeaveEditHook(id, hook), { tables: () => blocks.filter(b => b.type === 'table'), leaving: () => _leavingEditMode })"
-                             x-effect="setEditMode(editMode)"
+                             x-effect="setEditMode(editMode); setToolbarShown(blockEditing(block.id))"
                              class="p-2 font-sans">
                             {# The Note's table blocks: a linked manual table's edits show at once #}
                             <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
                             <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
-                            <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
+                            {# A failed save shows on the block's own error line (block-save-status), so the sheet keeps no second alert. #}
                             {# inert while Done saves, like the grid: a link added then would not be saved #}
-                            <div x-show="editMode && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
+                            <div x-show="blockEditing(block.id) && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
                                  :inert="_leavingEditMode"
                                  @keydown.escape="if (linkMenuOpen) { linkMenuOpen = false; $el.querySelector('[data-link-table-button]').focus() }">
                                 <div class="relative" @click.outside="linkMenuOpen = false">
@@ -368,7 +721,7 @@
                                     </ul>
                                 </div>
                                 <p x-show="linkControl.reason" :id="'link-tables-reason-' + block.id" x-text="linkControl.reason" class="py-1.5 text-sm text-stone-600"></p>
-                                <p x-show="linkError" x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p>
+                                <template x-if="linkError"><p x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p></template>
                             </div>
                             {# inert while Done saves, so nothing changes the grid it is saving #}
                             <div data-spreadsheet-host class="spreadsheet-block-host" :inert="_leavingEditMode"></div>
@@ -383,7 +736,7 @@
 
                     {# Table block #}
                     <template x-if="block.type === 'table'">
-                        <div x-data="blockTable(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
+                        <div x-data="blockTable(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => blockEditing(block.id), (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
                             {# Display mode - Table view #}
                             <template x-if="!editMode">
                                 <div>
@@ -442,6 +795,7 @@
                                                     <tr>
                                                         <template x-for="col in displayColumns" :key="col.id">
                                                             <th
+                                                                data-no-activate
                                                                 scope="col"
                                                                 @click="toggleSort(col.id)"
                                                                 @keydown.enter.prevent="toggleSort(col.id)"
@@ -645,7 +999,7 @@
 
                     {# Calendar block #}
                     <template x-if="block.type === 'calendar'">
-                        <div x-data="blockCalendar(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, noteId, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
+                        <div x-data="blockCalendar(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => blockEditing(block.id), noteId, (id, content) => updateBlockContentDebounced(id, content))" x-init="init()">
                             {# View mode #}
                             <template x-if="!editMode">
                                 <div class="calendar-block">
@@ -729,6 +1083,7 @@
                                                 {# type=button throughout: a bare <button> submits the enclosing form.    #}
                                                 <template x-for="day in monthDays" :key="day.date.toISOString()">
                                                     <div class="bg-white min-h-[80px] p-1 relative cursor-pointer hover:bg-amber-50 transition-colors"
+                                                         data-no-activate
                                                          @click="openEventModalForDay(day.date)"
                                                          :class="{ 'bg-stone-50 hover:bg-stone-100': !day.isCurrentMonth, 'ring-2 ring-amber-600 ring-inset': isToday(day.date) }">
                                                         <button type="button"
@@ -807,7 +1162,7 @@
                                                     <div class="text-sm font-medium text-stone-600 mb-2" x-text="formatAgendaDate(group.date)"></div>
                                                     <div class="space-y-2">
                                                         <template x-for="event in group.events" :key="event.id">
-                                                            <div @click="isCustomEvent(event) ? openEventModalForEdit(event) : goToEventMonth(event)"
+                                                            <div data-no-activate @click="isCustomEvent(event) ? openEventModalForEdit(event) : goToEventMonth(event)"
                                                                  class="flex items-start gap-3 p-2 rounded hover:bg-stone-50 cursor-pointer"
                                                                  :title="isCustomEvent(event) ? 'Click to edit' : 'Click to view in month'">
                                                                 <div class="w-1 h-full min-h-[40px] rounded" :style="'background-color: ' + getCalendarColor(event.calendarId)"></div>
@@ -848,7 +1203,7 @@
 
                                     {# Event Modal #}
                                     <template x-if="showEventModal">
-                                        <div class="fixed inset-0 z-50 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="event-modal-heading" x-trap.noscroll="showEventModal" @keydown.escape.window="closeEventModal()">
+                                        <div class="fixed inset-0 z-50 flex items-center justify-center" data-no-activate role="dialog" aria-modal="true" aria-labelledby="event-modal-heading" x-trap.noscroll="showEventModal" @keydown.escape.window="closeEventModal()">
                                             <div class="absolute inset-0 bg-black/50" @click="closeEventModal()"></div>
                                             <div class="relative bg-white rounded-lg shadow-xl w-full max-w-md mx-4 p-6">
                                                 <h3 id="event-modal-heading" class="text-lg font-semibold mb-4" x-text="editingEvent ? 'Edit Event' : 'New Event'"></h3>
@@ -1009,7 +1364,7 @@
 
                     {# Plugin block (enabled) #}
                     <template x-if="block.type.startsWith('plugin:') && blockTypes.find(bt => bt.type === block.type)">
-                        <div x-data="blockPlugin(() => block, () => editMode, () => getBlockTypeLabel(block.type))"
+                        <div x-data="blockPlugin(() => block, () => blockEditing(block.id), () => getBlockTypeLabel(block.type))"
                              x-effect="loadRender()">
                             <template x-if="renderLoading && !renderedHtml">
                                 <div class="text-stone-500 text-sm py-4 text-center" role="status" x-text="'Loading ' + label + '…'"></div>
@@ -1032,81 +1387,160 @@
                         </div>
                     </template>
                 </div>
+                {# A failed save shows here, in both modes (a state save fails in view mode too): a red rule in the gutter (a border, so it survives forced colors) and one line with the reason and Retry. The alert is inserted when the status enters error, so it is announced once; it is the only announcement of a failure. #}
+                <template x-if="saveStatus[block.id] === 'error'">
+                    <div class="block-save-error font-sans" role="alert" data-block-save-error>
+                        <span class="block-save-rule" aria-hidden="true"></span>
+                        <span><span class="font-semibold">Not saved.</span> <span data-block-save-detail x-text="saveError[block.id] || 'save failed'"></span></span>
+                        <button type="button" data-block-save-retry
+                                :aria-label="(retrying[block.id] ? 'Retrying, block ' : 'Retry, block ') + (index + 1)"
+                                :aria-disabled="retrying[block.id] ? 'true' : null"
+                                :class="retrying[block.id] && 'opacity-60 cursor-progress'"
+                                @click="retrySave(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden"><span x-text="retrying[block.id] ? 'Retrying…' : 'Retry'">Retry</span></button>
+                        {# The typed text can always be taken out: it is only in the editor, and in the local draft. #}
+                        <button type="button" data-block-save-copy
+                                x-show="hasUnsavedText(block.id)"
+                                :aria-label="'Copy text, block ' + (index + 1)"
+                                @click="copyUnsaved(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                        {# The way out of a save the server will never accept. In view mode (a state save: a tick, a sort) there is no typed text to give up, so only Retry shows. #}
+                        <button type="button" data-block-save-discard
+                                x-show="editMode"
+                                :aria-label="'Discard changes, block ' + (index + 1)"
+                                @click="discardBlock(block.id, $el)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Discard changes</button>
+                    </div>
+                </template>
+                <template x-if="saveRetrying[block.id] && saveStatus[block.id] !== 'error'">
+                    <p class="block-save-retrying font-sans" data-block-save-retrying>Retrying&hellip;</p>
+                </template>
+                {# Text typed on the last visit that never reached the server (a crash, a killed tab, a confirmed leave), kept in this browser. Restore puts it back and saves it; a draft whose block has changed since offers Copy text and Dismiss only, so it never overwrites a newer save. #}
+                <template x-if="drafts[block.id]">
+                    <div class="block-draft font-sans" role="group" aria-label="Unsaved text from your last visit" data-block-draft>
+                        <p class="block-draft-title" x-text="drafts[block.id].stale ? 'Unsaved text from your last visit. This block has changed since, so it can only be copied.' : 'Unsaved text from your last visit'"></p>
+                        <p class="block-draft-text" data-block-draft-text x-text="drafts[block.id].text"></p>
+                        <div class="block-draft-actions">
+                            <button type="button" data-block-draft-restore x-show="!drafts[block.id].stale"
+                                    :aria-label="'Restore, block ' + (index + 1)"
+                                    @click="restoreDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Restore</button>
+                            <button type="button" data-block-draft-copy
+                                    :aria-label="'Copy text, block ' + (index + 1)"
+                                    @click="copyDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                            <button type="button" data-block-draft-dismiss
+                                    :aria-label="'Dismiss, block ' + (index + 1)"
+                                    @click="dismissDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Dismiss</button>
+                        </div>
+                    </div>
+                </template>
             </div>
         </template>
-
-        {# Empty state #}
-        <div x-show="blocks.length === 0 && !loading" class="text-center py-8 text-stone-500">
-            <p>No blocks yet.</p>
-            <p x-show="editMode" class="text-sm mt-2">Click "Add Block" below to get started.</p>
         </div>
 
-        {# Add block picker (edit mode only) #}
-        <div x-show="editMode" class="mt-4">
-            <div class="relative">
-                <button
-                    data-testid="add-block-trigger"
-                    type="button"
-                    :aria-expanded="addBlockPickerOpen.toString()"
-                    aria-haspopup="listbox"
-                    aria-controls="add-block-listbox"
-                    @click="addBlockPickerOpen = !addBlockPickerOpen"
-                    @keydown.escape="addBlockPickerOpen = false"
-                    class="w-full py-2 border-2 border-dashed border-stone-300 rounded-lg text-stone-500 hover:border-amber-400 hover:text-amber-700 transition-colors"
-                >
-                    + Add Block
-                </button>
-                <ul
-                    id="add-block-listbox"
-                    role="listbox"
-                    aria-label="Block types"
-                    x-show="addBlockPickerOpen"
-                    @click.away="addBlockPickerOpen = false"
-                    @keydown.escape="addBlockPickerOpen = false"
-                    x-transition
-                    class="absolute z-10 mt-2 w-full bg-white border border-stone-200 rounded-lg shadow-lg py-2 list-none"
-                >
-                    {# allowedBlockTypes, not blockTypes: the full list also drives rendering of #}
-                    {# blocks the note already has, and a type this note may not ADD can still #}
-                    {# be one it legitimately CONTAINS.                                        #}
-                    <template x-for="(bt, idx) in allowedBlockTypes" :key="bt.type">
-                        <li
-                            role="option"
-                            :tabindex="idx === activePickerIndex ? 0 : -1"
-                            :aria-selected="idx === activePickerIndex"
-                            :data-block-type="bt.type"
-                            {# The roving tabindex has to follow focus, not only the arrow keys. #}
-                            {# focusPickerItem sets the index and then focuses, so this is a #}
-                            {# no-op on that path; what it fixes is focus arriving any other #}
-                            {# way — a screen reader moving through the listbox — after which #}
-                            {# the next ArrowDown stepped from the stale index and jumped. #}
-                            @focus="activePickerIndex = idx"
-                            @click="addBlock(bt.type); addBlockPickerOpen = false"
-                            @keydown.enter.prevent="addBlock(bt.type); addBlockPickerOpen = false"
-                            @keydown.space.prevent="addBlock(bt.type); addBlockPickerOpen = false"
-                            {# Finding 6: .prevent swallowed Tab, so leaving the listbox took two #}
-                            {# presses. Dismiss the popup and let the browser move focus onward — #}
-                            {# the close watcher in blockEditor.js only restores focus to the #}
-                            {# trigger when focus is still inside the component. #}
-                            @keydown.tab="addBlockPickerOpen = false"
-                            @keydown.arrow-down.prevent="focusPickerItem(Math.min(activePickerIndex + 1, allowedBlockTypes.length - 1))"
-                            @keydown.arrow-up.prevent="focusPickerItem(Math.max(activePickerIndex - 1, 0))"
-                            @keydown.home.prevent="focusPickerItem(0)"
-                            @keydown.end.prevent="focusPickerItem(allowedBlockTypes.length - 1)"
-                            class="w-full px-4 py-2 text-left hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                            <span x-text="bt.icon"></span>
-                            <span x-text="bt.label"></span>
-                            <span x-show="bt.description" x-text="bt.description" class="text-xs text-stone-400 ml-auto truncate max-w-[200px]"></span>
-                        </li>
-                    </template>
-                </ul>
-            </div>
+        {# Empty state. A note with a description says "No blocks yet." (the description above it is content); without one the whole note is empty. In view mode "Start writing" enters edit mode and adds a text block; in edit mode the end inserter below is the way in. #}
+        <div x-show="blocks.length === 0 && !loading" class="text-center py-4 text-stone-600" data-testid="note-empty-state">
+            <p>{% if note.Description %}No blocks yet.{% else %}This note has no content yet.{% endif %}</p>
+            <button type="button"
+                    x-show="!editMode"
+                    @click="startWriting()"
+                    data-testid="note-start-writing"
+                    class="mt-3 px-3 py-1 text-sm font-sans rounded border bg-white text-stone-700 border-stone-300 hover:bg-stone-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Start writing</button>
+            <p x-show="editMode" class="text-sm mt-2">Add a block below to get started.</p>
+        </div>
+
+        {# The end inserter (edit mode only). The picker it opens is rendered once, at the end of .block-editor. #}
+        <div x-show="editMode" class="mt-6">
+            <button
+                data-testid="add-block-trigger"
+                data-picker-key="end"
+                type="button"
+                :aria-expanded="(pickerOpen && pickerOpenerKey === 'end').toString()"
+                aria-haspopup="dialog"
+                aria-controls="note-block-picker"
+                @click="togglePickerFromEnd($el)"
+                class="w-full py-2 border-2 border-dashed border-stone-300 rounded-lg text-stone-500 hover:border-amber-400 hover:text-amber-700 transition-colors focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
+            >
+                + Add Block
+            </button>
+            {# The hint under the button, worded for touch: shown where the bar's hint is not (below md, and on a touch screen; public/index.css, .note-end-hint). #}
+            <p class="note-end-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-end-hint" x-text="touchHintText"></p>
+            {# On a touch screen, or with forced colors on, nothing is hovered to reveal a block's handle: say how to get them all (shown by index.css only there). #}
+            <p class="note-handles-hint text-xs text-stone-600 font-sans mt-2" data-testid="note-handles-hint">
+                Tap a block to edit it. To see every block's handle, turn on Always show block handles<span class="sm:hidden"> (under More)</span>.
+            </p>
         </div>
     </div>
 
+    {# The insert picker (docs/plans/2026-12-17-note-editing-ux.md, section 2): one non-modal dialog, a direct child of .block-editor and outside every card, placed from the control that opened it (blockEditor.js, _placePicker). A search combobox with aria-activedescendant over a grouped listbox: focus stays in the input, so the options are not tab stops. Tab and Escape close it. #}
+    <div id="note-block-picker"
+         data-block-picker
+         role="dialog"
+         aria-modal="false"
+         aria-label="Insert block"
+         x-show="editMode && pickerOpen" x-cloak
+         class="block-picker font-sans">
+        <div class="block-picker-search">
+            <svg class="w-4 h-4 shrink-0 text-stone-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
+            <input type="text"
+                   data-block-picker-input
+                   role="combobox"
+                   :aria-expanded="(pickerOptions.length > 0).toString()"
+                   aria-autocomplete="list"
+                   aria-controls="add-block-listbox"
+                   :aria-activedescendant="pickerActiveId"
+                   aria-label="Search block types"
+                   placeholder="Type to find a block"
+                   autocomplete="off"
+                   autocapitalize="off"
+                   spellcheck="false"
+                   x-model="pickerQuery"
+                   @input="pickerInput()"
+                   @keydown="pickerKeydown($event)"
+                   class="block-picker-input focus:outline-hidden">
+        </div>
+        <div role="status" data-block-picker-status :class="pickerOptions.length === 0 ? 'block-picker-empty' : 'sr-only'" x-text="pickerStatus"></div>
+        {# allowedBlockTypes, not blockTypes: the full list also drives rendering of blocks the note already has, and a type this note may not ADD can still be one it CONTAINS. The catalog only decorates it. #}
+        <div id="add-block-listbox" role="listbox" aria-label="Block types" class="block-picker-list" x-show="pickerOptions.length > 0">
+            <template x-for="group in pickerGroups" :key="group.id">
+                <div role="group" :aria-labelledby="'add-block-group-' + group.id" class="block-picker-group">
+                    <div :id="'add-block-group-' + group.id" class="block-picker-group-heading" x-text="group.label"></div>
+                    <template x-for="opt in group.items" :key="opt.type">
+                        <div role="option"
+                             :id="pickerOptionId(opt)"
+                             :aria-selected="(opt.index === pickerActive).toString()"
+                             :data-block-type="opt.type"
+                             :class="{ 'is-active': opt.index === pickerActive }"
+                             class="block-picker-option"
+                             @mousedown.prevent
+                             @mousemove="pickerActive = opt.index"
+                             @click="pickerChoose(opt)">
+                            <span class="block-picker-icon" aria-hidden="true">
+                                <template x-if="opt.iconPath">
+                                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path :d="opt.iconPath"/></svg>
+                                </template>
+                                <template x-if="!opt.iconPath">
+                                    <span x-text="opt.icon"></span>
+                                </template>
+                            </span>
+                            <span class="block-picker-label" x-text="opt.label"></span>
+                            <span class="block-picker-desc" x-text="opt.description"></span>
+                        </div>
+                    </template>
+                </div>
+            </template>
+        </div>
+        <p class="block-picker-footer"><span x-text="pickerPlatformMod"></span> Enter opens this from any text, heading or to-do &middot; Esc closes</p>
+    </div>
+
+    {# What Enter and the move chord do in a heading or to-do field, read when focus lands there (aria-describedby). #}
+    <span id="note-block-hint-heading" class="sr-only" x-text="headingHintText">Enter adds a text block below. Alt+Up or Alt+Down moves the block.</span>
+    <span id="note-block-hint-todo" class="sr-only" x-text="todoHintText">Enter adds an item. Alt+Up or Alt+Down moves the block.</span>
+
     {# Live region for screen reader announcements #}
-    <div x-ref="liveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <div x-ref="liveRegion" data-live-region class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
 
 </div>

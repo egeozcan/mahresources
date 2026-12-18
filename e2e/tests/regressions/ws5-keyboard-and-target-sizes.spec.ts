@@ -85,24 +85,20 @@ async function addBlock(page: Page, label: RegExp) {
 }
 
 /**
- * The index of the option that holds DOM focus, once it stops moving.
- *
- * Polling for stability rather than for a match: expect.poll returns on its
- * first hit, so it would happily accept the pre-$nextTick state where nothing in
- * the listbox is focused at all.
+ * The index of the option the combobox names with aria-activedescendant, plus
+ * whether DOM focus is still on the search input, once both stop moving.
  */
 async function settledPickerFocus(page: Page) {
   const read = () =>
     page.evaluate(() => {
       const lb = document.querySelector('#add-block-listbox');
-      if (!lb) return { focusIdx: -2, stateIdx: -2, count: 0 };
+      const input = document.querySelector('[data-block-picker-input]') as HTMLInputElement | null;
+      if (!lb || !input) return { activeIdx: -2, inputFocused: false, count: 0 };
       const opts = [...lb.querySelectorAll('[role=option]')];
-      const w = window as unknown as { Alpine?: { $data: (el: Element) => Record<string, unknown> } };
-      const root = document.querySelector('.block-editor');
-      const state = w.Alpine && root ? w.Alpine.$data(root) : null;
+      const id = input.getAttribute('aria-activedescendant');
       return {
-        focusIdx: opts.indexOf(document.activeElement as Element),
-        stateIdx: state ? (state.activePickerIndex as number) : -99,
+        activeIdx: opts.findIndex((o) => o.id === id),
+        inputFocused: document.activeElement === input,
         count: opts.length,
       };
     });
@@ -115,13 +111,13 @@ async function settledPickerFocus(page: Page) {
     previous = now;
     if (stable >= 4) break;
   }
-  return JSON.parse(previous) as { focusIdx: number; stateIdx: number; count: number };
+  return JSON.parse(previous) as { activeIdx: number; inputFocused: boolean; count: number };
 }
 
 // ─────────────────────────────────────────────── finding 6
 
 test.describe('finding 6 — the block-type listbox', () => {
-  test('arrow keys move DOM focus, not only the roving tabindex', async ({ page, apiClient }) => {
+  test('arrow keys move the active descendant while focus stays in the search input', async ({ page, apiClient }) => {
     const note = await apiClient.createNote({ name: `ws5-listbox-${Date.now()}` });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -130,81 +126,50 @@ test.describe('finding 6 — the block-type listbox', () => {
     await page.getByRole('button', { name: /edit blocks/i }).click();
     await openBlockPicker(page);
 
-    /**
-     * Read the option index that has DOM focus *and* the one the component thinks
-     * is active. The bug was precisely a divergence between the two: the state and
-     * the ARIA walked 0→1→2→7→0 while focus stayed on 0, because focusPickerItem's
-     * `this.$el` was the <li> that handled the key rather than the component root,
-     * so its querySelector for the listbox returned null and the .focus() call was
-     * skipped silently.
-     */
     const indices = () => settledPickerFocus(page);
 
     const opened = await indices();
     expect(opened.count, 'the picker should offer every block type').toBeGreaterThan(2);
-    expect(opened.focusIdx, 'opening the picker focuses the first option').toBe(0);
+    expect(opened.activeIdx, 'opening the picker highlights the first option').toBe(0);
+    expect(opened.inputFocused, 'and keeps focus in the search input').toBe(true);
 
-    // Positive control: the state moves. Without it, a component that stopped
-    // reacting to keys entirely would satisfy "focus tracks state" trivially.
+    // Positive control: the highlight moves. Without it, a component that stopped
+    // reacting to keys entirely would satisfy "focus stays put" trivially.
     await page.keyboard.press('ArrowDown');
-    const down1 = await indices();
-    expect(down1.stateIdx, 'ArrowDown advances the active option').toBe(1);
-    expect(down1.focusIdx, 'and DOM focus follows it').toBe(1);
+    expect(await indices()).toMatchObject({ activeIdx: 1, inputFocused: true });
 
     await page.keyboard.press('ArrowDown');
-    expect(await indices()).toMatchObject({ focusIdx: 2, stateIdx: 2 });
+    expect(await indices()).toMatchObject({ activeIdx: 2, inputFocused: true });
 
     await page.keyboard.press('End');
     const end = await indices();
-    expect(end.stateIdx, 'End jumps to the last option').toBe(end.count - 1);
-    expect(end.focusIdx).toBe(end.count - 1);
+    expect(end.activeIdx, 'End jumps to the last option').toBe(end.count - 1);
 
     await page.keyboard.press('Home');
-    expect(await indices()).toMatchObject({ focusIdx: 0, stateIdx: 0 });
+    expect(await indices()).toMatchObject({ activeIdx: 0, inputFocused: true });
 
     await page.keyboard.press('ArrowUp');
-    expect(await indices(), 'ArrowUp at the first option stays put rather than wrapping into nothing')
-      .toMatchObject({ focusIdx: 0, stateIdx: 0 });
+    expect(await indices(), 'ArrowUp at the first option wraps to the last, never to nothing')
+      .toMatchObject({ activeIdx: end.count - 1, inputFocused: true });
 
     expect(errors, 'no page errors while driving the listbox').toEqual([]);
   });
 
-  test('Tab dismisses the picker and leaves, rather than trapping focus', async ({ page, apiClient }) => {
+  test('Tab dismisses the picker and returns focus to the control that opened it', async ({ page, apiClient }) => {
     const note = await apiClient.createNote({ name: `ws5-listbox-tab-${Date.now()}` });
     await page.goto(`/note?id=${note.ID}`);
     await page.getByRole('button', { name: /edit blocks/i }).click();
     await openBlockPicker(page);
-    // Focus has to be *inside* the listbox before Tab means anything: the handler
-    // that dismisses the picker is on the option, not on the trigger.
-    const before = await settledPickerFocus(page);
-    expect(before.focusIdx, 'focus must start on an option').toBe(0);
+    expect((await settledPickerFocus(page)).inputFocused, 'focus must start in the search input').toBe(true);
 
     await page.keyboard.press('Tab');
 
-    // The popup must close (it is absolutely positioned over the page), focus must
-    // not still be inside it, and — the discriminating part — Tab must actually
-    // move ON rather than bouncing back to the trigger.
-    //
-    // The handler used to be @keydown.tab.prevent, which closed the picker and let
-    // the close-watcher pull focus back to "+ Add Block": the popup was gone and
-    // focus was on a real control, so a test that only checked those two things
-    // passed against it while a keyboard user still needed two Tab presses to
-    // leave. WCAG 2.1.2 is satisfied either way; this pins the behaviour.
+    // The popup is absolutely positioned over the page: it must close, and focus
+    // must land on a real control (the opener), never on <body> or inside the
+    // dismissed picker. WCAG 2.1.2: Tab never traps.
     await expect(page.locator('#add-block-listbox')).toBeHidden();
-    const settled = await settledActiveElement(page);
-    const insideListbox = await page.evaluate(
-      () => !!document.activeElement?.closest('#add-block-listbox'),
-    );
-    expect(insideListbox, `Tab left focus inside the dismissed listbox (on ${settled.tag})`).toBe(false);
-    expect(settled.tag, 'focus is on a real control, not <body>').not.toBe('BODY');
-
-    const onTrigger = await page.evaluate(
-      () => !!(document.activeElement as HTMLElement | null)?.closest('[data-testid=add-block-trigger]'),
-    );
-    expect(
-      onTrigger,
-      'one Tab press should leave the picker, not return focus to the button that opened it',
-    ).toBe(false);
+    await expect(page.locator('[data-block-picker]')).toBeHidden();
+    await expect(page.locator('[data-testid=add-block-trigger]')).toBeFocused();
   });
 });
 
@@ -326,8 +291,10 @@ test('finding 48 — every block-editor remove control meets the minimum target 
   // item row — and its "×" — only exists after "+ Add item".
   await addBlock(page, /todos/i);
   await addBlock(page, /table/i);
+  // Add item shows on the active block: point at the to-do block first.
+  await page.locator('.block-card[data-block-type="todos"]').hover();
   await page.locator('button', { hasText: '+ Add item' }).first().click();
-  await expect(page.locator('.block-editor input[x-model="item.label"]').first()).toBeVisible();
+  await expect(page.locator('.block-editor textarea[x-model="item.label"]').first()).toBeVisible();
 
   const undersized = await page.locator('.block-editor .remove-target').evaluateAll(
     (els, min) =>

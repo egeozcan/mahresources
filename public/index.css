@@ -1431,6 +1431,16 @@ html {
     }
 }
 
+/* While a note's blocks are being edited its mode bar is sticky under the site
+   header (see .note-mode-bar), so a focus-driven scroll must clear both. The
+   bar's top is the header's measured height (--note-bar-top, never less than
+   the 3rem above) and --note-bar-height is the bar's own; blockEditor.js
+   writes both and toggles the class. The review bar above exists on the
+   category editor only, so the two rules never meet on one page. */
+html.note-editing {
+    scroll-padding-top: calc(max(3rem, var(--note-bar-top, 2.25rem)) + var(--note-bar-height, 2.75rem) + 0.5rem);
+}
+
 @media (min-width: 640px) {
     .template-cluster > summary .slot-hint {
         flex: 1 1 0%;
@@ -7286,4 +7296,1125 @@ progress.export-progress-bar::-moz-progress-bar {
 
 .plugin-home-card {
     min-width: 0;
+}
+
+
+/* ========================================
+   Note blocks: one sheet, two modes
+   (docs/plans/2026-12-17-note-editing-ux.md, section 1)
+   ======================================== */
+
+/* The mode bar is one row, 2.75rem tall, in both modes. In edit mode it is
+   sticky below the site header. That works because no ancestor between here
+   and the viewport has overflow, contain or transform (.site uses
+   overflow-x: clip, and html's overflow-x propagates to the viewport); a test
+   pins it. Opaque, so scrolled content never shows through. Stacking: the
+   header is z-40, this bar z-20, and a block's menus and the insert picker z-30
+   (inside the bar's own layer for the More menu). */
+.note-mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    margin-bottom: 1rem;
+    background: #fff;
+}
+
+.note-mode-bar.is-editing {
+    position: sticky;
+    top: var(--note-bar-top, 2.25rem);
+    z-index: 20;
+    border-bottom: 1px solid #e7e5e4;
+}
+
+.note-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+/* The sheet is the page: white, one border. Its left padding is the gutter,
+   reserved in both modes so entering edit mode never moves text sideways, and
+   from sm up the padding is symmetric, an even page margin. */
+.note-sheet {
+    position: relative;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.5rem;
+    /* Spaced from the cards below the way they are from each other (1.5rem). */
+    margin-bottom: 1.5rem;
+    /* 1.75rem, not 1.5rem: the first block's 1.5rem gap strip and the toolbar that
+       floats in it keep 4px between them and the sheet's top border. */
+    padding: 1.75rem 1rem 1rem 2rem;
+}
+
+@media (min-width: 640px) {
+    .note-sheet {
+        padding: 1.75rem 2rem 1.5rem;
+    }
+}
+
+/* The card spans the gutter (its own box covers it), so the pointer going from
+   a block's text to its handle never leaves the card. Its content still starts
+   at the sheet's content edge. flow-root keeps the body's negative margin
+   (below) from collapsing through the card and shrinking the gap. */
+.block-card {
+    position: relative;
+    display: flow-root;
+    margin-left: -2rem;
+    padding-left: 2rem;
+    /* A one-line h6 or divider is shorter than the 24px handle. */
+    min-height: 1.5rem;
+}
+
+/* Every gap is 1.5rem; the gap before a heading (not the first block) is
+   2.25rem, so a heading sits closer to what it introduces than to what it ends.
+   Margins, not a flex gap, so the cards stay adjacent siblings. */
+.block-card + .block-card {
+    margin-top: max(1.5rem, 24px);
+}
+
+.block-card + .block-card[data-block-type="heading"] {
+    margin-top: 2.25rem;
+}
+
+/* The gutter, in the card's reserved left padding: the block's handle goes
+   here. It takes no space of its own. */
+.block-gutter {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2rem;
+}
+
+/* The save status mark under the handle: an amber dot once a save has taken a
+   while, a check for 2s after it landed. Decorative (aria-hidden); the bar and
+   the block's own alert carry the status for a screen reader. */
+.block-save-mark {
+    position: absolute;
+    top: 1.75rem;
+    left: 0.5rem;
+    width: 1rem;
+    height: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.block-save-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background: #d97706;
+}
+
+.block-save-check {
+    width: 0.875rem;
+    height: 0.875rem;
+    color: #15803d;
+}
+
+/* A failed block: a 2px red rule at the card's left edge (a border, so forced
+   colors keeps it) and one line under the block with the reason and Retry. The
+   rule is square, as the active block's is. */
+.block-card[data-save-status="error"] {
+    background: #fef2f2;
+    border-top-right-radius: 0.25rem;
+    border-bottom-right-radius: 0.25rem;
+}
+
+.block-save-rule {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-left: 2px solid #b91c1c;
+    pointer-events: none;
+}
+
+.block-save-error {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    /* Clear of the red rule at the left edge. */
+    padding-left: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #b91c1c;
+}
+
+.block-save-retry {
+    min-height: 1.5rem;
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+    border: 1px solid #fca5a5;
+    border-radius: 0.25rem;
+    background: #fff;
+    color: #b91c1c;
+}
+
+.block-save-retry:hover {
+    background: #fef2f2;
+}
+
+.block-save-retrying {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+/* A table, calendar or plugin block with typed fields no save has sent: a hollow
+   amber dot, shown at once. It is a border, so forced colors keeps it. */
+.block-save-hollow {
+    width: 0.5rem;
+    height: 0.5rem;
+    box-sizing: border-box;
+    border-radius: 9999px;
+    border: 2px solid #b45309;
+}
+
+/* Text kept in this browser from the last visit, offered under its block. */
+.block-draft {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #d6d3d1;
+    border-left: 2px solid #b45309;
+    background: #fffbeb;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #44403c;
+}
+
+.block-draft-title {
+    font-weight: 600;
+}
+
+.block-draft-text {
+    margin-top: 0.25rem;
+    max-height: 6rem;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #57534e;
+}
+
+.block-draft-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+@media (forced-colors: active) {
+    .block-card[data-save-status="error"] {
+        outline: 2px solid LinkText;
+    }
+}
+
+/* The block's content. The 4px of padding, taken back by the same negative
+   margin, is room for a focus ring or shadow inside the scroll box of the
+   types below, which would otherwise clip it. Content stays where it was. */
+.block-body {
+    min-width: 0;
+    padding: 4px;
+    margin: -4px;
+}
+
+/* Wide content scrolls inside its own block and never spills past the sheet's
+   border. The handle sits outside the body, so it is never clipped. A
+   spreadsheet keeps overflow visible: its menus and dialogs open past its
+   edges. */
+.block-card[data-block-type="text"] > .block-body,
+.block-card[data-block-type="table"] > .block-body,
+.block-card[data-block-type="calendar"] > .block-body,
+.block-card[data-block-type="gallery"] > .block-body,
+.block-card[data-block-type="references"] > .block-body,
+.block-card[data-block-type="app"] > .block-body,
+.block-card[data-block-type^="plugin:"] > .block-body {
+    overflow-x: auto;
+}
+
+/* The block's content brings no margin of its own to the rhythm: the gaps do. */
+.block-body > :not(template) {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* A text block in edit mode (docs/plans/2026-12-17-note-editing-ux.md, section 1,
+   "Text"). Its rendering stays until its editor is ready; the editor is built in a
+   parked wrapper (fixed, clip-hidden, inert, as wide as the rendering, so its
+   height is what it would be in place) and replaces the rendering in one frame.
+   No border, background or padding: the source starts where the rendering did.
+   Focus is an inset ring (it takes no layout space) plus an outline for forced
+   colors. */
+.block-text {
+    display: flow-root;
+}
+
+.block-text-editor {
+    position: relative;
+    cursor: text;
+}
+
+.block-text-editor.is-parked {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: var(--parked-width, 100%);
+    visibility: hidden;
+    pointer-events: none;
+}
+
+/* Outside the box, 2px off it: the ring clears the glyphs without any padding, so
+   the editor is exactly the rendering's size (the swap compares the two) and the
+   text does not move. 2px of offset and 2px of ring are the 4px of padding the
+   block's body keeps for it. An outline, so forced colors paints it too. */
+.block-text-editor:focus-within {
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    .block-text-editor:focus-within {
+        outline-color: Highlight;
+    }
+}
+
+/* The compact editor's own rules outrank the description editors' (.cm-editor,
+   [data-markdown-editor] .cm-editor): its metrics are the rendering's. The global
+   focus glow is replaced by the wrapper's inset ring. */
+[data-markdown-editor].cm-compact .cm-editor {
+    font-size: 1rem;
+    min-height: 0;
+    max-height: none;
+}
+
+[data-markdown-editor].cm-compact .cm-editor.cm-focused {
+    box-shadow: none;
+    border-radius: 0;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+}
+
+/* The plain textarea that stands in during the editor's load: the rendering's
+   metrics, no chrome. */
+.block-text-source {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 1rem;
+    line-height: 1.75;
+    min-height: 1.75rem;
+    resize: none;
+    overflow: hidden;
+    field-sizing: content;
+    outline: 2px solid transparent;
+}
+
+.block-text-source[hidden] {
+    display: none;
+}
+
+/* Under a short source in a block that keeps its rendering's height. */
+.block-text-caption {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: #78716c;
+    pointer-events: none;
+}
+
+.block-text-caption[hidden] {
+    display: none;
+}
+
+/* The block toolbar (docs/plans/2026-12-17-note-editing-ux.md, section 1): the
+   current text block's formatting buttons or the current heading's level radios.
+   It floats in the gap above the block, right-aligned, on an opaque background,
+   exactly as tall as the gap, so it adds no height and moves nothing. A shadow
+   ring outlines it (an outline in forced colors, where shadows are dropped).
+   While the block's top edge is under the sticky bar the same markup renders in
+   the bar instead (.note-bar-toolbar). */
+.block-context-toolbar {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    z-index: 5;
+    height: max(1.5rem, 24px);
+    max-width: calc(100% - 2rem);
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
+}
+
+.block-context-toolbar::-webkit-scrollbar {
+    display: none;
+}
+
+/* The card's top edge, for the dock observer. It has no height and no effect on layout. */
+.block-toolbar-sentinel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 0;
+    pointer-events: none;
+}
+
+/* Docked: in the bar between the status and the actions. It scrolls sideways when
+   the bar is too narrow for it, as one row. */
+.note-bar-toolbar {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 1.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.note-bar-toolbar::-webkit-scrollbar {
+    display: none;
+}
+
+.note-bar-toolbar-inner {
+    display: flex;
+    justify-content: flex-end;
+    width: max-content;
+    min-width: 100%;
+    height: 100%;
+}
+
+.note-bar-toolbar-inner > [data-note-context-toolbar] {
+    margin-left: auto;
+}
+
+.block-context-toolbar [role="radio"][aria-checked="true"] {
+    outline: 1px solid transparent;
+}
+
+@media (forced-colors: active) {
+    .block-context-toolbar,
+    .note-bar-toolbar [data-note-context-toolbar] {
+        outline: 1px solid CanvasText;
+    }
+
+    .block-context-toolbar [role="radio"][aria-checked="true"],
+    .note-bar-toolbar [role="radio"][aria-checked="true"] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+/* The active heading's level, in the right margin beside the block (the sheet's
+   32px of right padding from sm up): a 24px pointer shortcut that opens the
+   block's menu at its level items. It is not under the handle because a one-line
+   h6 is no taller than the handle. Below sm the margin is 16px, too narrow for
+   it, and the level is still in the toolbar's radiogroup, so the chip is not
+   drawn there. */
+.block-level-chip {
+    position: absolute;
+    top: 0;
+    right: -1.75rem;
+    display: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6875rem;
+    line-height: 1;
+    font-weight: 600;
+    color: #b45309;
+    background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
+    cursor: pointer;
+}
+
+@media (min-width: 640px) {
+    .block-level-chip {
+        display: inline-flex;
+    }
+}
+
+.block-level-chip:hover {
+    background: #f5f5f4;
+}
+
+@media (forced-colors: active) {
+    .block-level-chip {
+        outline: 1px solid CanvasText;
+    }
+}
+
+/* The Shortcuts list: a row per chord, its keys in one column and what they do in
+   the other. The longer notes sit under a details element, smaller. */
+.note-shortcut-list {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.note-shortcut-row {
+    display: grid;
+    grid-template-columns: 9.5rem 1fr;
+    column-gap: 0.75rem;
+    align-items: baseline;
+}
+
+.note-shortcut-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.note-kbd {
+    display: inline-block;
+    padding: 0 0.375rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    color: #292524;
+    background: #fafaf9;
+    border: 1px solid #d6d3d1;
+    border-bottom-width: 2px;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+}
+
+.note-shortcuts-notes {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid #e7e5e4;
+}
+
+@media (max-width: 480px) {
+    .note-shortcut-row {
+        grid-template-columns: 1fr;
+        row-gap: 0.125rem;
+    }
+}
+
+/* The Shortcuts disclosure's panel: under the bar, over the sheet. */
+.note-shortcuts-panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 30;
+    width: min(32rem, calc(100vw - 2rem));
+    margin-top: 0.25rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: #44403c;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.375rem;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+    /* Under the sticky bar, so page scrolling cannot bring its end into view
+       (a short or zoomed viewport): it scrolls itself instead. */
+    max-height: calc(100dvh - max(3rem, var(--note-bar-top, 2.25rem)) - var(--note-bar-height, 2.75rem) - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* The handle: a 24px menu button in the gutter, lined up with the block's first
+   line. Hidden the way sr-only hides, not with display: none, so keyboard and
+   screen reader users reach every block's handle; it is drawn the moment its
+   block is active (focusing it makes the block active). The one hiding rule
+   declares no outline or ring, so focus styling comes only from the ring
+   utilities on the element and focus:outline-hidden's transparent outline, which
+   forced colors paints. */
+.block-handle {
+    position: absolute;
+    top: 0;
+    left: 0.25rem;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: #78716c;
+    cursor: pointer;
+}
+
+.block-handle:hover {
+    background: #f5f5f4;
+}
+
+.block-card.is-active .block-handle,
+.block-handle:focus {
+    color: #b45309;
+}
+
+.block-handle:not(:focus):not(.is-shown) {
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+}
+
+/* The handle's menu: a popup under the handle. Above the next blocks (z-30, the
+   same layer as the other menus), inside no overflow box. */
+.block-menu-popup {
+    position: absolute;
+    top: 1.75rem;
+    left: 0.25rem;
+    z-index: 30;
+    min-width: 12rem;
+    padding: 0.25rem 0;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.375rem;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+.block-menu-title {
+    padding: 0.25rem 0.75rem;
+    font-size: 0.75rem;
+    color: #57534e;
+    border-bottom: 1px solid #e7e5e4;
+    margin-bottom: 0.25rem;
+}
+
+.block-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    width: 100%;
+    min-height: 2rem;
+    padding: 0 0.75rem;
+    text-align: left;
+    font-size: 0.875rem;
+    color: #44403c;
+    white-space: nowrap;
+}
+
+.block-menu-item:hover,
+.block-menu-item:focus {
+    background: #f5f5f4;
+}
+
+.block-menu-item:focus-visible {
+    outline: 2px solid #d97706;
+    outline-offset: -2px;
+}
+
+.block-menu-item[aria-disabled="true"] {
+    color: #78716c;
+    cursor: default;
+}
+
+.block-menu-item-danger {
+    color: #b91c1c;
+}
+
+/* A border, not a background: forced colors drops backgrounds and keeps borders. */
+.block-menu-separator {
+    height: 0;
+    margin: 0.25rem 0;
+    border-top: 1px solid #e7e5e4;
+}
+
+/* The chord beside an item, for sighted users; aria-hidden, aria-keyshortcuts carries it. */
+.block-menu-shortcut {
+    flex: none;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+/* Nothing to press a chord on a touch screen, and the hint crowds the label. */
+@media (hover: none) {
+    .block-menu-shortcut {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .block-menu-separator {
+        border-top-color: CanvasText;
+    }
+}
+
+/* Edit mode: no ring and no header on any block. A block is active while it is
+   hovered (only while no block holds focus), holds focus or was just touched:
+   a faint stone-50 background and a 2px amber rule at the card's left edge.
+   The rule is a border, so it survives forced colors, and it and the
+   background are square on the rule's side. */
+.note-sheet.is-editing .block-card:focus-within,
+.note-sheet.is-editing .block-card.is-active,
+.note-sheet.is-editing:not(.has-block-focus) .block-card:hover {
+    background: #fafaf9;
+    border-top-right-radius: 0.25rem;
+    border-bottom-right-radius: 0.25rem;
+}
+
+.note-sheet.is-editing .block-card:focus-within::before,
+.note-sheet.is-editing .block-card.is-active::before,
+.note-sheet.is-editing:not(.has-block-focus) .block-card:hover::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-left: 2px solid #d97706;
+    pointer-events: none;
+}
+
+/* Forced colors drops backgrounds, so the active block gets a real outline too
+   (the rule above is a border and stays). */
+@media (forced-colors: active) {
+    .note-sheet.is-editing .block-card:focus-within,
+    .note-sheet.is-editing .block-card.is-active {
+        outline: 2px solid Highlight;
+        outline-offset: 0;
+    }
+
+    .note-mode-bar.is-editing {
+        border-bottom-color: CanvasText;
+    }
+}
+
+/* Nothing is hovered on a touch screen, and forced colors users may not have a
+   pointer either: say how to see every handle. Everywhere else the line is
+   absent, because hover and focus already show the active block's controls. */
+/* The bar's hint words hovering, so a touch screen does not show it, and the line
+   under the end button, worded for touch, shows wherever the bar's hint is not:
+   below md, and on touch. The two are never on screen together. */
+.note-end-hint {
+    display: block;
+}
+
+@media (min-width: 768px) {
+    .note-end-hint {
+        display: none;
+    }
+}
+
+@media (hover: none) {
+    .note-bar-hint {
+        display: none;
+    }
+
+    .note-end-hint {
+        display: block;
+    }
+}
+
+.note-handles-hint {
+    display: none;
+}
+
+@media (hover: none), (forced-colors: active) {
+    .note-handles-hint {
+        display: block;
+    }
+}
+
+/* A widget block's "Edit <type> block N" button (docs/plans/2026-12-17-note-editing-ux.md,
+   section 1). A native button before the widget's view, drawn in the gap above its
+   block, right-aligned, where a text block's toolbar sits, so it never covers the
+   widget's own controls. Clip-hidden (the handle's pattern, centred in the same
+   gap) until it has focus or its block is active, so keyboard and screen reader
+   users reach it and focus alone draws it. It is exactly as tall as the gap,
+   takes no space, and has no border: a shadow ring, an outline in forced colors. */
+.block-edit-pill {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    height: 24px;
+    padding: 0 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    line-height: 1;
+    font-family: inherit;
+    color: #44403c;
+    background: #fff;
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 1px #d6d3d1;
+    cursor: pointer;
+    z-index: 10;
+}
+
+.block-edit-pill:hover {
+    background: #f5f5f4;
+}
+
+.block-edit-pill:not(:focus):not(.is-shown) {
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    right: auto;
+    left: 50%;
+    bottom: calc(100% + 11.5px);
+    box-shadow: none;
+}
+
+@media (forced-colors: active) {
+    .block-edit-pill {
+        outline: 1px solid CanvasText;
+    }
+}
+
+/* Heading and to-do fields in edit mode (docs/plans/2026-12-17-note-editing-ux.md,
+   section 1): a borderless textarea that is the view's text, not a form control.
+   Its font, size and line height are the view's (a heading brings its level's
+   Tailwind classes), it has no padding, border or margin, and it grows with its
+   content, so it is as tall as the rendering and wraps where it wrapped. Focus is
+   a 2px amber-600 outline 2px off the box, as a text block's is (an outline takes
+   no layout space and clears the glyphs), and forced colors repaints it. This file is unlayered, so it
+   beats the Tailwind utilities: it leaves colour, size, weight, line height and
+   tracking to them (the heading's level classes, a checked to-do's colour). */
+.block-field {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-family: inherit;
+    resize: none;
+    overflow: hidden;
+    min-height: 0;
+    field-sizing: content;
+    cursor: text;
+}
+
+.block-field::placeholder {
+    color: #78716c;
+    text-transform: none;
+    font-weight: normal;
+}
+
+.block-field:focus {
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
+    /* The global focus glow is replaced by the outline. */
+    box-shadow: none;
+}
+
+@media (forced-colors: active) {
+    .block-field:focus {
+        outline-color: Highlight;
+    }
+}
+
+/* No field-sizing in this browser (blockEditor.js adds the class): the script
+   sets each field's height from its content. */
+html.no-field-sizing .block-field {
+    field-sizing: fixed;
+}
+
+/* The inserters (docs/plans/2026-12-17-note-editing-ux.md, section 2). Each card owns
+   the strip filling the gap above it (above the first block: the sheet's top
+   padding), so the cards stay adjacent siblings and the 1.5rem rhythm holds. The
+   strip is a hit area with no role. At rest it draws nothing but the faint plus in
+   the gutter beside the active block (and beside every gap with "Always show block
+   handles"). Under the pointer it draws a hairline and its pill. The pill is
+   display: none until then, so a hidden control is never focusable. It is centred
+   in the gap, or left-aligned (beside the gutter) where the block's own toolbar or
+   Edit pill takes the right. Heights track the gap: 1.5rem, 2.25rem above a heading. */
+/* The space between the sheet's lead description and the first block, kept
+   while the description is edited too: the first card's gap strip lies in it,
+   never over the editor's Save and Cancel. */
+.note-sheet-lead {
+    padding-bottom: max(1.5rem, 24px);
+}
+
+/* A note with no Description: the placeholder is a small muted line, still
+   double-clickable to add one, not a lead-sized italic with a lead's gap below it. */
+.note-sheet .note-sheet-description-empty {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    font-style: normal;
+    color: #57534e;
+}
+
+.note-sheet-lead:has(.note-sheet-description-empty) {
+    padding-bottom: 0.5rem;
+}
+
+.block-gap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: max(1.5rem, 24px);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-left: 2rem;
+    cursor: pointer;
+}
+
+.block-card + .block-card[data-block-type="heading"] > .block-gap {
+    height: 2.25rem;
+}
+
+.block-gap::before {
+    content: "";
+    position: absolute;
+    left: 2rem;
+    right: 0;
+    top: 50%;
+    border-top: 1px solid #d6d3d1;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.block-gap:hover::before,
+.block-gap:focus-within::before {
+    opacity: 1;
+}
+
+.block-gap.has-toolbar {
+    justify-content: flex-start;
+}
+
+.block-gap-pill {
+    position: relative;
+    display: none;
+    align-items: center;
+    gap: 0.25rem;
+    height: 24px;
+    padding: 0 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    font-family: inherit;
+    color: #44403c;
+    background: #fff;
+    border-radius: 9999px;
+    box-shadow: 0 0 0 1px #d6d3d1;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.block-gap-pill:hover {
+    background: #f5f5f4;
+    color: #b45309;
+}
+
+.block-gap-pill:focus-visible {
+    outline: 2px solid #d97706;
+    outline-offset: 0;
+}
+
+.block-gap:hover .block-gap-pill,
+.block-gap:focus-within .block-gap-pill {
+    display: inline-flex;
+}
+
+/* The plus in the gutter: decorative, shown beside the active block. */
+.block-gap-plus {
+    position: absolute;
+    left: 0.25rem;
+    top: 50%;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: -0.75rem;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: #78716c;
+    pointer-events: none;
+}
+
+.show-handles .block-gap-plus,
+.block-card.is-active > .block-gap .block-gap-plus,
+.block-card.is-active + .block-card > .block-gap .block-gap-plus,
+.note-sheet:not(.has-block-focus) .block-card:hover > .block-gap .block-gap-plus,
+.note-sheet:not(.has-block-focus) .block-card:hover + .block-card > .block-gap .block-gap-plus {
+    display: inline-flex;
+}
+
+/* Touch: nothing hovers, so the pill shows in the two gaps beside the active block. */
+@media (hover: none) {
+    .block-card.is-active > .block-gap .block-gap-pill,
+    .block-card.is-active + .block-card > .block-gap .block-gap-pill {
+        display: inline-flex;
+    }
+}
+
+/* Where the sheet is too narrow for the toolbar and the pill at once, that one gap
+   drops its pill; the strip still opens the picker on a click. */
+@media (max-width: 639px) {
+    /* Specific enough to beat the touch rule above, which shows the pill in the two gaps
+       beside the active block (one of them holds the toolbar). */
+    .block-editor .block-card .block-gap.has-toolbar .block-gap-pill {
+        display: none;
+    }
+}
+
+/* "Always show block handles": every gap shows its pill too, for voice control and
+   tools that label only visible targets. */
+.show-handles .block-gap-pill {
+    display: inline-flex;
+}
+
+@media (max-width: 639px) {
+    .show-handles .block-card .block-gap.has-toolbar .block-gap-pill {
+        display: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .block-gap-pill {
+        outline: 1px solid CanvasText;
+    }
+
+    .block-gap::before {
+        border-top-color: CanvasText;
+    }
+}
+
+/* The insert picker: a non-modal dialog, absolutely placed in .block-editor (z-30,
+   above the mode bar and below the site header), never clipped by a card. Its height
+   follows the filter, so placement is fixed on open and never recomputed while
+   typing. The list scrolls past min(24rem, 60vh). */
+.block-picker {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 30;
+    width: min(26rem, 100%);
+    background: #fff;
+    border: 1px solid #d6d3d1;
+    border-radius: 0.5rem;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+    color: #292524;
+}
+
+.block-picker-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 0.75rem;
+    min-height: 2.5rem;
+    border-bottom: 1px solid #e7e5e4;
+}
+
+.block-picker-search:focus-within {
+    box-shadow: inset 0 -2px 0 #d97706;
+}
+
+.block-picker-input {
+    flex: 1;
+    min-width: 0;
+    height: 2.5rem;
+    padding: 0;
+    font-size: 0.875rem;
+    background: transparent;
+    border: 0;
+}
+
+.block-picker-input::placeholder {
+    color: #78716c;
+}
+
+.block-picker-empty {
+    padding: 0.75rem;
+    font-size: 0.875rem;
+    color: #57534e;
+}
+
+.block-picker-list {
+    max-height: min(24rem, 60vh);
+    overflow-y: auto;
+    padding: 0.25rem 0;
+}
+
+.block-picker-group-heading {
+    padding: 0.5rem 0.75rem 0.25rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #57534e;
+}
+
+.block-picker-option {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2rem;
+    padding: 0.25rem 0.75rem;
+    cursor: pointer;
+}
+
+.block-picker-option.is-active {
+    background: #fef3c7;
+    /* aria-activedescendant never gives the option focus, so the active one needs a
+       real outline that forced colors keeps. */
+    outline: 2px solid #d97706;
+    outline-offset: -2px;
+}
+
+.block-picker-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: #57534e;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.block-picker-label {
+    flex: none;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.block-picker-desc {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.75rem;
+    color: #57534e;
+}
+
+.block-picker-footer {
+    margin: 0;
+    padding: 0.375rem 0.75rem;
+    font-size: 0.6875rem;
+    color: #57534e;
+    border-top: 1px solid #e7e5e4;
+}
+
+@media (forced-colors: active) {
+    .block-picker {
+        border-color: CanvasText;
+    }
+
+    .block-picker-option.is-active {
+        outline-color: Highlight;
+    }
 }

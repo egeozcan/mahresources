@@ -6,6 +6,7 @@
  * full tag set (wcag2a..wcag22aa + best-practice, KNOWN_ISSUES empty).
  */
 import { test, expect } from '../../fixtures/a11y.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -120,7 +121,12 @@ test('injected native detail, list, block, and MRQL surfaces have zero violation
   await expect(page.getByTestId('pm-acceptance-criteria')).toBeVisible();
   await checkA11y({ include: ['#main-content'] });
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await editBlock(page, page.locator('.block-card').filter({ has: page.getByTestId('pm-acceptance-criteria') }).first());
   await expect(page.getByTestId('pm-acceptance-criteria-editor')).toBeVisible();
+  await expect(page.getByTestId('pm-acceptance-criteria-editor').locator('textarea').first()).toBeFocused();
+  // Focusing the edit UI scrolls it into view; the sticky edit bar then overlaps content above it.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await checkA11y({ include: ['#main-content'] });
 
   const setup = await pluginPost(request, '/api/setup', {}, baseURL);

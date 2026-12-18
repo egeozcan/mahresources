@@ -288,7 +288,14 @@ func (ctx *MahresourcesContext) UpdateBlockContent(blockID uint, content json.Ra
 
 	// Use transaction to ensure atomicity of content update and description sync
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := saveExisting(tx, &block); err != nil {
+		// Write the content column only: a whole-row Save would put back the
+		// position read above over a reorder that committed since. A block
+		// deleted since it was read matches no row and is not re-created: the
+		// read-back below returns gorm.ErrRecordNotFound.
+		if err := tx.Model(&block).Select("Content", "UpdatedAt").Updates(&block).Error; err != nil {
+			return err
+		}
+		if err := tx.First(&block, block.ID).Error; err != nil {
 			return err
 		}
 
@@ -343,7 +350,24 @@ func (ctx *MahresourcesContext) UpdateBlockState(blockID uint, state json.RawMes
 	}
 
 	block.State = types.JSON(state)
-	return &block, saveExisting(ctx.db, &block)
+	// The state column only, so a concurrent reorder keeps its position. A
+	// block deleted since it was read is not re-created: the read-back returns
+	// gorm.ErrRecordNotFound.
+	//
+	// The write comes first and the read-back after it, inside one transaction:
+	// on SQLite a deferred transaction takes the writer lock at its first
+	// statement, so there is no read snapshot to upgrade (SQLITE_BUSY_SNAPSHOT),
+	// and the returned block carries the stored content, not the copy read above.
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&block).Select("State", "UpdatedAt").Updates(&block).Error; err != nil {
+			return err
+		}
+		return tx.First(&block, block.ID).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &block, nil
 }
 
 // unshareWhenLastAppGone stops sharing a note that no longer has an app block.
@@ -549,17 +573,18 @@ func seedFirstTextBlockFromDescription(db *gorm.DB, editor *query_models.NoteBlo
 		return nil
 	}
 
-	// The new block becomes the first text block only if no existing text block
-	// sorts at or before its position. Counting positions (not just existence)
-	// is what makes inserting an empty block *before* the current first block
-	// safe — it, too, must inherit the description rather than clear it.
-	var earlierTextBlocks int64
+	// Only a note with no text block yet migrates its description into the new
+	// one. When text blocks exist, the description already mirrors one of them
+	// (descriptionSourceTextBlockTx), and an empty block inserted above it is not
+	// the source, so it neither clears the description nor needs a copy of it: a
+	// copy would show the same text twice.
+	var textBlocks int64
 	if err := db.Model(&models.NoteBlock{}).
-		Where("note_id = ? AND type = ? AND position <= ?", editor.NoteID, "text", editor.Position).
-		Count(&earlierTextBlocks).Error; err != nil {
+		Where("note_id = ? AND type = ?", editor.NoteID, "text").
+		Count(&textBlocks).Error; err != nil {
 		return err
 	}
-	if earlierTextBlocks > 0 {
+	if textBlocks > 0 {
 		return nil
 	}
 
@@ -581,27 +606,67 @@ func seedFirstTextBlockFromDescription(db *gorm.DB, editor *query_models.NoteBlo
 	return nil
 }
 
-// syncFirstTextBlockToDescriptionTx syncs the first text block's content to the note's Description
-// within an existing transaction. This ensures atomicity between block operations and description sync.
+// descriptionSourceTextBlockTx returns the text block the note's Description
+// mirrors, and its text: the first text block (by position) whose text is not
+// empty, or the first text block when all are empty. Skipping empty blocks is
+// what lets the editor insert an empty text block above the first one without
+// clearing the description or copying it. Returns nil when the note has no
+// text block.
+func descriptionSourceTextBlockTx(tx *gorm.DB, noteID uint) (*models.NoteBlock, string, error) {
+	source, text, _, err := scanDescriptionSourceTx(tx, noteID)
+	return source, text, err
+}
+
+// scanDescriptionSourceTx streams the note's text blocks in order and stops at
+// the first one with text, so a save on a long note does not load every block.
+// parsed reports whether any text block's content parsed: when none did, there
+// is no text to mirror. The returned block carries only its ID and Content.
+func scanDescriptionSourceTx(tx *gorm.DB, noteID uint) (source *models.NoteBlock, text string, parsed bool, err error) {
+	rows, err := tx.Model(&models.NoteBlock{}).Select("id", "content").
+		Where("note_id = ? AND type = ?", noteID, "text").
+		Order("position ASC, id ASC").Rows()
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var block models.NoteBlock
+		if err := rows.Scan(&block.ID, &block.Content); err != nil {
+			return nil, "", false, err
+		}
+		if source == nil {
+			first := block
+			source = &first
+		}
+		var content struct {
+			Text string `json:"text"`
+		}
+		// A block whose content doesn't parse can't be the source; skipping it keeps
+		// the description following the blocks that do, instead of failing the sync.
+		if json.Unmarshal(block.Content, &content) != nil {
+			continue
+		}
+		parsed = true
+		if content.Text != "" {
+			return &block, content.Text, true, nil
+		}
+	}
+	return source, "", parsed, rows.Err()
+}
+
+// syncFirstTextBlockToDescriptionTx syncs the description source block's text
+// (descriptionSourceTextBlockTx) to the note's Description within an existing
+// transaction. This ensures atomicity between block operations and description sync.
 func syncFirstTextBlockToDescriptionTx(tx *gorm.DB, noteID uint) error {
-	var blocks []models.NoteBlock
-	if err := tx.Where("note_id = ? AND type = ?", noteID, "text").
-		Order("position ASC, id ASC").Limit(1).Find(&blocks).Error; err != nil {
+	source, text, parsed, err := scanDescriptionSourceTx(tx, noteID)
+	if err != nil {
 		return err
 	}
-
-	if len(blocks) == 0 {
-		return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", "").Error
+	// Text blocks whose content does not parse carry no text: keep the description.
+	if source != nil && !parsed {
+		return nil
 	}
-
-	var content struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(blocks[0].Content, &content); err != nil {
-		return err
-	}
-
-	return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", content.Text).Error
+	return tx.Model(&models.Note{}).Where("id = ?", noteID).Update("description", text).Error
 }
 
 // rebalanceThreshold is the maximum position-string length tolerated before a

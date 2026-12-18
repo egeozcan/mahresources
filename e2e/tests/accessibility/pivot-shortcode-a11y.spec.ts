@@ -178,6 +178,8 @@ test.describe('[pivot] shortcode accessibility', () => {
       await expect(tables.getByRole('table', { name: 'Lightbox counts' }).getByRole('link', { name: '1: status open, assignee ann' })).toBeVisible();
       await expect(tables.getByRole('table', { name: 'Lightbox sums' }).locator('tfoot td').first()).toBeVisible();
       await expect(tables).toContainText('more assignee values are not shown');
+      // The info panel fades in: measure contrast once it is fully opaque.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
       await checkComponentA11y('[data-edit-panel] .pivot-lightbox');
     } finally {
       if (resourceId) await apiClient.deleteResource(resourceId);

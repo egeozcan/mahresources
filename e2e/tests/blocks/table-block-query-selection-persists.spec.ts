@@ -24,6 +24,7 @@
  * block content instead, and fails the test on any uncaught page error.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 test.describe('Table block query selection is persisted', () => {
   let runId: string;
@@ -62,6 +63,7 @@ test.describe('Table block query selection is persisted', () => {
     await page.goto(`/note?id=${note.ID}`);
     await page.waitForLoadState('load');
     await page.getByText('Edit Blocks').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
 
     const tableBlock = page.locator('.block-card').filter({ hasText: 'Data Source:' }).last();
     const queryInput = tableBlock.locator('input[placeholder="Search queries..."]');
@@ -105,6 +107,7 @@ test.describe('Table block query selection is persisted', () => {
     await page.reload();
     await page.waitForLoadState('load');
     await page.getByText('Edit Blocks').click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     await expect(
       page.locator('.block-card').filter({ hasText: 'Data Source:' }).last()
         .locator('input[placeholder="Search queries..."]'),

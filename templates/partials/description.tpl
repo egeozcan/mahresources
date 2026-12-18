@@ -7,7 +7,7 @@
 <div x-data="descriptionEditor({ url: '{{ descriptionEditUrl }}{% if descriptionEditId %}?id={{ descriptionEditId }}{% endif %}' })"
     x-show="$store.savedSetting.localSettings.showDescriptions ?? true"
     class="description flex-1 relative"
-    {% if not preview %}:class="{ 'lg:prose-xl prose font-sans bg-white border border-stone-200 rounded p-4 mb-2': !editing }"{% endif %}
+    {% if not preview %}:class="{ '{% if inSheet %}lg:prose-xl prose font-sans{% else %}lg:prose-xl prose font-sans bg-white border border-stone-200 rounded p-4 mb-2{% endif %}': !editing }"{% endif %}
     @click.away="editing && save({ event: $event })"
 >
     <template x-if="!editing">
@@ -22,7 +22,7 @@
                     {% if !preview %}{% process_shortcodes description|strip_template_comments|markdown2|render_mentions|sanitize_under_auth:authEnabled descriptionEntity untrusted=authEnabled %}{% endif %}
                     {% if preview %}{{ description|strip_template_comments|escape }}{% endif %}
                 {% else %}
-                    <p class="text-stone-500 italic">No description</p>
+                    <p class="{% if inSheet %}note-sheet-description-empty{% else %}text-stone-500 italic{% endif %}">No description</p>
                 {% endif %}
             {% endautoescape %}
         </div>

@@ -5,6 +5,7 @@
  * Components are tested in their different states (closed, open, with data, etc.)
  */
 import { test, expect } from '../../fixtures/a11y.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 test.describe('Component Accessibility - Global Search', () => {
   test('Global Search button should be accessible', async ({ page, checkA11y }) => {
@@ -341,6 +342,7 @@ test.describe('Component Accessibility - Entity Picker', () => {
       const editBlocksBtn = page.locator('button:has-text("Edit Blocks")');
       await editBlocksBtn.waitFor({ state: 'visible', timeout: 30000 });
       await editBlocksBtn.click();
+      await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
       await page.locator('button:has-text("Select Resources")').click();
 
       const dialog = page.locator('[aria-labelledby="entity-picker-title"]');
@@ -361,6 +363,7 @@ test.describe('Component Accessibility - Entity Picker', () => {
       const editBlocksBtn = page.locator('button:has-text("Edit Blocks")');
       await editBlocksBtn.waitFor({ state: 'visible', timeout: 30000 });
       await editBlocksBtn.click();
+      await editBlock(page, page.locator('.block-card[data-block-type="gallery"]').first());
       await page.locator('button:has-text("Select Resources")').click();
 
       await page.locator('button:has-text("All Resources")').click();
@@ -387,6 +390,7 @@ test.describe('Component Accessibility - Entity Picker', () => {
       const editBlocksBtn = page.locator('button:has-text("Edit Blocks")');
       await editBlocksBtn.waitFor({ state: 'visible', timeout: 30000 });
       await editBlocksBtn.click();
+      await editBlock(page, page.locator('.block-card[data-block-type="references"]').first());
       await page.locator('button:has-text("Select Groups")').click();
 
       const dialog = page.locator('[aria-labelledby="entity-picker-title"]');

@@ -1,5 +1,6 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import AxeBuilder from '@axe-core/playwright';
+import { editBlock } from '../../helpers/block-actions';
 
 /**
  * Axe over Spreadsheet blocks (ADR 0013) in view mode, in edit mode (with the
@@ -37,6 +38,7 @@ test.describe('spreadsheet block accessibility', () => {
     let results = await new AxeBuilder({ page }).include('[data-spreadsheet-host]').withTags(TAGS).analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
     await expect(page.locator('[data-spreadsheet-host] y11n-toolbar')).toBeVisible();
     results = await new AxeBuilder({ page }).include('[data-spreadsheet-host]').withTags(TAGS).analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
@@ -64,6 +66,7 @@ test.describe('spreadsheet block accessibility', () => {
     let results = await new AxeBuilder({ page }).include(block).withTags(TAGS).analyze();
     expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, page.locator(block));
     await page.getByRole('button', { name: 'Link a table' }).click();
     await expect(page.getByRole('list', { name: 'Tables to link' })).toBeVisible();
     results = await new AxeBuilder({ page }).include(block).withTags(TAGS).analyze();

@@ -1,5 +1,6 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import * as path from 'path';
+import { editBlock } from '../../helpers/block-actions';
 
 const pickerSelector = '[aria-labelledby="entity-picker-title"]';
 const image = path.join(__dirname, '../../test-assets/sample-image-34.png');
@@ -16,6 +17,7 @@ test('note resource tab uses associations, not the note id as a resource owner',
  await apiClient.addResourcesToNote(note.ID, [linked.ID]);
  const block = await apiClient.createBlock(note.ID, 'gallery', 'a', { resourceIds: [] });
  await page.goto(`/note?id=${note.ID}`);await page.getByRole('button', { name: 'Edit Blocks', exact: true }).click();
+ await editBlock(page, block.id);
  await page.getByRole('button', { name: '+ Select Resources', exact: true }).click();
  const picker = page.locator(pickerSelector);
  await expect(picker.locator(`[data-picker-id="${linked.ID}"]`)).toBeVisible();
@@ -36,6 +38,7 @@ test('reference block persistence is owned by the original callback and cancella
  const note = await apiClient.createNote({ name });
  const block = await apiClient.createBlock(note.ID, 'references', 'a', { groupIds: [] });
  await page.goto(`/note?id=${note.ID}`);await page.getByRole('button', { name: 'Edit Blocks', exact: true }).click();
+ await editBlock(page, block.id);
  const opener = page.getByRole('button', { name: '+ Select Groups', exact: true });await opener.click();
  const picker = page.locator(pickerSelector);
  await picker.getByRole('textbox', { name: 'Name', exact: true }).fill(name);

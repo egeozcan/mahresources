@@ -72,6 +72,8 @@ test.describe('[action] shortcode accessibility', () => {
     const host = lightbox.locator('[data-edit-panel] .act-lightbox action-shortcode');
     const button = host.getByRole('button', { name: 'Mark reviewed' });
     await expect(button).toBeVisible();
+    // The info panel fades in: measure contrast once it is fully opaque.
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
     await checkComponentA11y('[data-edit-panel] .act-lightbox');
 
     let posted = false;

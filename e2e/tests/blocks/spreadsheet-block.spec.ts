@@ -6,6 +6,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import type { Page, Request, Locator } from '@playwright/test';
 import type { ApiClient } from '../../helpers/api-client';
+import { editBlock } from '../../helpers/block-actions';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -56,6 +57,7 @@ async function open(page: Page, noteId: number, count = 1) {
 
 async function editBlocks(page: Page) {
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
   await expect(page.locator('[data-spreadsheet-host] y11n-toolbar').first()).toBeVisible();
 }
 
@@ -362,7 +364,8 @@ test.describe('Spreadsheet block', () => {
     await page.evaluate(() => navigator.clipboard.writeText('x'.repeat(33_000)));
     await cellOf(grid, 0, 0).click();
     await page.keyboard.press('ControlOrMeta+v');
-    const alert = page.locator('[data-spreadsheet-block-error], [role="alert"]').filter({ hasText: /Invalid workbook/ });
+    // The spreadsheet's own message and the block's save line both say it.
+    const alert = page.locator('[data-spreadsheet-block-error], [role="alert"]').filter({ hasText: /Invalid workbook/ }).first();
     await expect(alert).toBeVisible({ timeout: 10_000 });
     expect(puts).toHaveLength(0);
     await doneButton(page).click();
@@ -579,7 +582,7 @@ test.describe('Spreadsheet block', () => {
       await cellOf(grid, 0, 0).click();
       await page.keyboard.type('kept');
       await doneButton(page).click();
-      await expect(page.locator('[role="alert"]').filter({ hasText: 'server down' })).toBeVisible();
+      await expect(page.locator('[data-block-save-error]').filter({ hasText: 'server down' })).toBeVisible();
       await expect(doneButton(page)).toBeVisible();
       await expect(page.locator('[data-spreadsheet-host]')).not.toHaveAttribute('inert', /.*/);
       await typeIn(grid, 1, 0, 'more');
@@ -933,7 +936,7 @@ test.describe('Spreadsheet block', () => {
       if (mode === 'edit') await editBlocks(page);
       const host = page.locator('[data-spreadsheet-host]');
       // Start on the control before the block
-      const before = mode === 'edit' ? page.locator('[data-block-control]').last() : page.getByRole('button', { name: 'Edit Blocks' });
+      const before = mode === 'edit' ? page.locator('[data-block-control="menu"]').last() : page.getByRole('button', { name: 'Edit Blocks' });
       await before.focus();
       const inside = () => host.evaluate((el) => {
         let a: any = document.activeElement;

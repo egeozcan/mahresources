@@ -283,6 +283,19 @@ The media keys P, `,` `.`, `<` and `>` act only while keyboard focus is inside t
 
 Type `@` in a Description field or text block to search and link entities. See [Editing Descriptions](./editing-descriptions.md) and [Mentions](../features/mentions.md).
 
+### Block Editor
+
+In a note's edit mode (**Edit Blocks**), Ctrl/Cmd + Enter inserts a block below instead of saving. The full list is in [Keyboard Reference](./managing-notes.md#keyboard-reference), and under **Shortcuts** in the editor's bar.
+
+| Shortcut | Action |
+|----------|--------|
+| Ctrl/Cmd + Enter, Ctrl/Cmd + Shift + Enter | Open the picker to insert a block below, or above |
+| Alt + Up, Alt + Down | Move the block |
+| Alt + F10 | Move to the block toolbar |
+| Shift + F10 | Open the block menu |
+| Shift + Tab | Move back, stop by stop, from a block's editor to its handle |
+| Escape | Move from a block's field to its handle |
+
 ### Autocomplete Dropdowns
 
 | Shortcut | Action |

@@ -13,7 +13,7 @@ The lightbox's description box is a plain text box and does not use this editor.
 
 - **Create and edit forms** for Resources, Notes, Groups, Tags, Categories, Resource Categories, Note Types, Queries, Relations, Relation Types and Template Partials.
 - **Detail pages and note cards.** Double-click a Description on a detail page, or on a note card in a note list, to edit it in place. Saving needs permission to edit that entity; without it, the editor shows the error and keeps your text.
-- **Text blocks.** Click **Edit Blocks** on a Note to edit its text blocks.
+- **Text blocks.** Click **Edit Blocks** on a Note, or double-click a text block, to edit its text blocks. See [Using the Block Editor](./managing-notes.md#using-the-block-editor).
 
 While the editor loads, the field is a plain text box you can already type in. Text typed during loading is kept. If the editor fails to load, the plain text box stays and works as before.
 
@@ -75,10 +75,12 @@ Moving focus to the toolbar, the Write and Preview buttons, the Save and Cancel 
 
 ## Text blocks
 
-In edit mode, each text block has the toolbar and autocomplete described above. Changes save automatically 500 ms after you stop typing, and immediately when focus leaves the block.
+In edit mode, each text block is a Markdown editor with the autocomplete described above, laid out like the block's rendering. Its formatting toolbar is the block toolbar: it floats above the block you are working on, and docks in the sticky bar when the block's top edge is scrolled under it. **Alt+F10** moves focus to it and **Escape** comes back. The toolbar has the buttons in the table above, except **Write** and **Preview**. A block whose source would be taller than its rendering stays rendered until you click it. Changes save automatically 500 ms after you stop typing, and immediately when focus leaves the block. If a save fails, the block says so and offers **Retry**; see [Saving](./managing-notes.md#saving).
+
+Type `/` in an empty text block to open the block picker and replace the block with another type. See [Adding Blocks](./managing-notes.md#adding-blocks) and [The Block Toolbar](./managing-notes.md#the-block-toolbar).
 
 Outside edit mode, text blocks are rendered on the server, like a Description on a detail page, so shortcodes in them run. After you edit a block and click **Done**, the block shows its previous rendering, dimmed and inactive, until the new rendering arrives.
 
 A block you have interacted with since leaving edit mode is not re-rendered in the background, so a draft in a widget inside it is not lost. A block that contains an embedded frame (an `<iframe>`) is never re-rendered in the background, because the page cannot see what you do inside the frame. Such a block shows its newer rendering when you edit it or reload the page.
 
-The first text block also writes the Note's Description. See [Description Field Synchronization](./managing-notes.md#description-field-synchronization).
+The first text block with text also writes the Note's Description. See [Description Field Synchronization](./managing-notes.md#description-field-synchronization).

@@ -32,7 +32,7 @@ export default defineConfig({
       // under the dedicated `auth` project below.
       name: 'default',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['**/cli/**', '**/auth/**', '**/note-apps-frame-engines.spec.ts'],
+      testIgnore: ['**/cli/**', '**/auth/**', '**/note-apps-frame-engines.spec.ts', '**/note-editing-text-engines.spec.ts'],
     },
     {
       // Per-role RBAC browser specs. Each worker starts its own auth-enabled
@@ -73,7 +73,7 @@ export default defineConfig({
       ? [
           {
             name: 'engines',
-            testMatch: /note-apps-frame-engines\.spec\.ts/,
+            testMatch: /(note-apps-frame-engines|note-editing-text-engines)\.spec\.ts/,
             fullyParallel: false,
             workers: 1,
             use: {},
