@@ -455,8 +455,17 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await enterEdit(page);
     const heading = fields(page, 1).first();
     await heading.focus();
+    // The editor binds only Up and Down with Alt, so it leaves Alt+ArrowLeft to the browser.
+    // Read on window, after the editor's own listener on its root has run.
+    await page.evaluate(() => window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' && e.altKey) (window as any).__altLeftPrevented = e.defaultPrevented;
+    }));
     await page.keyboard.press('End');
     await page.keyboard.press('Alt+ArrowLeft');
+    expect(await page.evaluate(() => (window as any).__altLeftPrevented)).toBe(false);
+    // Moving by a word is Option+Left on macOS and Ctrl+Left elsewhere (Alt+Left moves nothing there).
+    await page.keyboard.press('End');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Alt+ArrowLeft' : 'Control+ArrowLeft');
     expect(await heading.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBeLessThan('one two three'.length);
     expect(await heading.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBeGreaterThan(0);
     await fields(page, 2).first().focus();
