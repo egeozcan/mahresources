@@ -7,6 +7,7 @@
 import { test, expect } from '../fixtures/base.fixture';
 import type { Page } from '@playwright/test';
 import { openTemplateSectionsOnLoad } from '../helpers/template-sections';
+import { fillCodeMirror } from '../helpers/codemirror';
 
 // These tests work inside the template sections, which load collapsed.
 test.beforeEach(async ({ page }) => { await openTemplateSectionsOnLoad(page); });
@@ -65,7 +66,7 @@ test.describe('Slot history popup', () => {
   test('diffs against unsaved editor content and previews the old version', async ({ page, apiClient }) => {
     const cat = await seedCategory(page, apiClient);
     await page.goto(`/category/edit?id=${cat.ID}`);
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<p>draft</p>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<p>draft</p>');
 
     await openHistory(page, 'CustomHeader');
     await dialog(page).getByTestId('slot-history-rev-1').check();
@@ -102,7 +103,7 @@ test.describe('Slot history popup', () => {
     await expect(css).toHaveValue('.two { color: rgb(1, 2, 3); }');
 
     // Without its CSS: only the markup changes.
-    await page.locator('.cm-content[aria-label="Custom Header CSS"]').fill('.mine {}');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header CSS"]'), '.mine {}');
     await openHistory(page, 'CustomHeader');
     await dialog(page).getByTestId('slot-history-rev-1').check();
     await dialog(page).getByTestId('slot-history-include-css').uncheck();
@@ -128,7 +129,7 @@ test.describe('Slot history popup', () => {
     await expect(css).toHaveValue('.two { color: rgb(1, 2, 3); }');
 
     // Applying the same revision again is announced again: the status empties first.
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<p>edited</p>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<p>edited</p>');
     await expect(status).toContainText('revision #2');
     await openHistory(page, 'CustomHeader');
     await dialog(page).getByTestId('slot-history-rev-2').check();

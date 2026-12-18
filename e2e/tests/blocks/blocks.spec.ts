@@ -2,6 +2,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
 import { blockAction } from '../../helpers/block-actions';
 import { editBlock } from '../../helpers/block-actions';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Block CRUD Operations via API', () => {
   let categoryId: number;
@@ -340,7 +341,7 @@ test.describe('Block Editor UI', () => {
     // Find the text block's markdown editor and edit it
     const textarea = page.locator('[data-markdown-field="block-text"] .cm-content').first();
     await expect(textarea).toBeVisible();
-    await textarea.fill('Edited text content');
+    await fillCodeMirror(textarea, 'Edited text content');
     await textarea.blur(); // Trigger save on blur
   });
 

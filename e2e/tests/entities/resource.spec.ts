@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/base.fixture';
 import path from 'path';
 import { uniqueAssetFile } from '../../helpers/unique-upload';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe.serial('Resource CRUD Operations', () => {
   let categoryId: number;
@@ -51,7 +52,7 @@ test.describe.serial('Resource CRUD Operations', () => {
     await page.locator('input[name="Name"]').fill(`E2E Test Image ${testRunId}`);
 
     // Fill description
-    await page.locator('[data-markdown-field="Description"] .cm-content').fill('Image uploaded by E2E test');
+    await fillCodeMirror(page.locator('[data-markdown-field="Description"] .cm-content'), 'Image uploaded by E2E test');
 
     // Select owner - the Owner field uses an autocompleter with elName='ownerId'
     // Find the combobox inside the Owner section

@@ -7,6 +7,7 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../../fixtures/a11y.fixture';
 import AxeBuilder from '@axe-core/playwright';
 import { blockAction } from '../../helpers/block-actions';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 const BLOCK_URL = /\/v1\/note\/block\?/;
 const STATE_URL = /\/v1\/note\/block\/state\?/;
@@ -25,7 +26,7 @@ const draftKeys = (page: Page) =>
 async function editText(page: Page, id: number, text: string) {
   const editor = card(page, id).locator('.cm-content');
   await editor.click();
-  await editor.fill(text);
+  await fillCodeMirror(editor, text);
   return editor;
 }
 

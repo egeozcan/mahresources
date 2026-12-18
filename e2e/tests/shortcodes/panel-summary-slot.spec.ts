@@ -15,6 +15,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import type { Locator, Page } from '@playwright/test';
 import path from 'path';
 import { MRQLPage } from '../../pages/MRQLPage';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 const IMAGE = (n: number) => path.join(__dirname, `../../test-assets/sample-image-${n}.png`);
 
@@ -299,7 +300,7 @@ test.describe('Panel summary slot', () => {
     // CI: ".edited {}.psu {}"); retry until the form field holds exactly the edit.
     const fillEditor = async (label: string, field: string, value: string) => {
       await expect(async () => {
-        await cluster.locator(`.cm-content[aria-label="${label}"]`).fill(value);
+        await fillCodeMirror(cluster.locator(`.cm-content[aria-label="${label}"]`), value);
         await expect(page.locator(`input[type="hidden"][name="${field}"]`)).toHaveValue(value, { timeout: 1000 });
       }).toPass({ timeout: 10000 });
     };

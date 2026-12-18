@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { uniqueAssetFile } from '../helpers/unique-upload';
 import { acceptConfirm } from '../helpers/confirm-dialog';
+import { fillCodeMirror } from '../helpers/codemirror';
 
 /**
  * Ensures the version panel is expanded. Handles the case where the panel
@@ -59,7 +60,7 @@ test.describe.serial('Resource Versioning', () => {
     await page.locator('input[name="Name"]').fill(`Versioned Resource ${testRunId}`);
 
     // Fill description
-    await page.locator('[data-markdown-field="Description"] .cm-content').fill('Resource for versioning tests');
+    await fillCodeMirror(page.locator('[data-markdown-field="Description"] .cm-content'), 'Resource for versioning tests');
 
     // Select owner
     const ownerSection = page.locator('div.sm\\:grid:has(span:has-text("Owner"))');

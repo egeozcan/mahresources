@@ -7,6 +7,7 @@
  * fetch() to save in-place.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Description inline edit stays on list page', () => {
   let categoryId: number;
@@ -51,7 +52,7 @@ test.describe('Description inline edit stays on list page', () => {
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Modify the text
-    await textarea.fill('Updated from list page');
+    await fillCodeMirror(textarea, 'Updated from list page');
 
     // Click away to trigger save
     await page.locator('h1').first().click();

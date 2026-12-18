@@ -15,6 +15,7 @@
  * target page, blocking the user's intended navigation.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Description click-away should not block navigation', () => {
   let noteId: number;
@@ -44,7 +45,7 @@ test.describe('Description click-away should not block navigation', () => {
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Modify the description
-    await textarea.fill('Modified description text');
+    await fillCodeMirror(textarea, 'Modified description text');
 
     // Click the "Groups" link in the navigation to navigate away
     const navLink = page.getByRole('link', { name: 'Groups' });
@@ -81,7 +82,7 @@ test.describe('Description click-away should not block navigation', () => {
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Modify the description
-    await textarea.fill('Saved while navigating away');
+    await fillCodeMirror(textarea, 'Saved while navigating away');
 
     // Click a nav link to navigate away
     const navLink = page.getByRole('link', { name: 'Tags' });

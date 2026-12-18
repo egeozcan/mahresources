@@ -25,6 +25,7 @@
  * as plain text. Page reload fixes it.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Description inline edit preserves markdown rendering', () => {
   let tagId: number;
@@ -61,7 +62,7 @@ test.describe('Description inline edit preserves markdown rendering', () => {
 
     // Type a new description with markdown
     const newDescription = '**updated bold** and _updated italic_ plus plain';
-    await textarea.fill(newDescription);
+    await fillCodeMirror(textarea, newDescription);
 
     // Wait for the POST request to complete when clicking away
     const savePromise = page.waitForResponse(

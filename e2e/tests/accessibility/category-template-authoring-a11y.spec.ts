@@ -5,6 +5,7 @@
 import { test, expect } from '../../fixtures/a11y.fixture';
 import { openTemplateSectionsOnLoad } from '../../helpers/template-sections';
 import { previewEntityChip } from '../../helpers/template-preview-entity';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 // These tests work inside the template sections, which load collapsed.
 test.beforeEach(async ({ page }) => { await openTemplateSectionsOnLoad(page); });
@@ -94,7 +95,7 @@ test.describe('Category template authoring accessibility', () => {
     await page.goto(`/category/edit?id=${cat.ID}`);
     await page.locator('.cm-editor').first().waitFor({ state: 'visible', timeout: 15000 });
     await expect(previewEntityChip(page)).toHaveAttribute('aria-label', `Remove ${group.Name}`, { timeout: 10000 });
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<div>[inspect]</div>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<div>[inspect]</div>');
 
     const preview = page.locator('[data-slot-preview="CustomHeader"]');
     await preview.scrollIntoViewIfNeeded();

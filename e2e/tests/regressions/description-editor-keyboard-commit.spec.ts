@@ -16,6 +16,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
 import type { ApiClient } from '../../helpers/api-client';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 const ORIGINAL = 'ws2 original description';
 
@@ -73,7 +74,7 @@ test.describe('Inline description editor can be committed from the keyboard', ()
     const noteId = await freshNote(apiClient, 'ctrl-enter');
     const { textarea } = await openEditor(page, noteId);
 
-    await textarea.fill('committed with ctrl enter');
+    await fillCodeMirror(textarea, 'committed with ctrl enter');
     await textarea.press('Control+Enter');
 
     await expect
@@ -87,7 +88,7 @@ test.describe('Inline description editor can be committed from the keyboard', ()
     const noteId = await freshNote(apiClient, 'save-button');
     const { region, textarea } = await openEditor(page, noteId);
 
-    await textarea.fill('committed with the save button');
+    await fillCodeMirror(textarea, 'committed with the save button');
     await region.getByRole('button', { name: 'Save' }).click();
 
     await expect
@@ -105,7 +106,7 @@ test.describe('Inline description editor can be committed from the keyboard', ()
     const errors = watchPageErrors(page);
     const { region, textarea } = await openEditor(page, noteId);
 
-    await textarea.fill('committed by leaving the field');
+    await fillCodeMirror(textarea, 'committed by leaving the field');
     // Tab moves focus to the Save button, which is inside the editor — the edit
     // must survive that. Only leaving the region entirely commits.
     await textarea.press('Tab');
@@ -142,14 +143,14 @@ test.describe('Inline description editor can be committed from the keyboard', ()
     const noteId = await freshNote(apiClient, 'cancel');
     const { region, textarea } = await openEditor(page, noteId);
 
-    await textarea.fill('discarded by cancel');
+    await fillCodeMirror(textarea, 'discarded by cancel');
     await region.getByRole('button', { name: 'Cancel' }).click();
     await expect(page.locator('[data-description-editor] .cm-content')).toBeHidden();
 
     await region.dblclick();
     const reopened = page.locator('[data-description-editor] .cm-content');
     await expect(reopened).toBeVisible();
-    await reopened.fill('discarded by escape');
+    await fillCodeMirror(reopened, 'discarded by escape');
     await reopened.press('Escape');
     await expect(page.locator('[data-description-editor] .cm-content')).toBeHidden();
 
@@ -157,7 +158,7 @@ test.describe('Inline description editor can be committed from the keyboard', ()
     // so "still ORIGINAL" is a real result and not an endpoint that never fires.
     await region.dblclick();
     const third = page.locator('[data-description-editor] .cm-content');
-    await third.fill('kept after an explicit save');
+    await fillCodeMirror(third, 'kept after an explicit save');
     await third.press('Control+Enter');
     await expect
       .poll(() => persistedDescription(apiClient, noteId), { timeout: 10000 })
@@ -179,7 +180,7 @@ test.describe('Inline description editor can be committed from the keyboard', ()
 
     const textarea = card.locator('[data-description-editor] .cm-content');
     await expect(textarea).toBeVisible();
-    await textarea.fill('committed from the list');
+    await fillCodeMirror(textarea, 'committed from the list');
     await textarea.press('Control+Enter');
 
     await expect
