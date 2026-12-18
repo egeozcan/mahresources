@@ -463,9 +463,11 @@ test.describe('Authoring keys: to-dos, headings, slash and Backspace (milestone 
     await page.keyboard.press('End');
     await page.keyboard.press('Alt+ArrowLeft');
     expect(await page.evaluate(() => (window as any).__altLeftPrevented)).toBe(false);
-    // Moving by a word is Option+Left on macOS and Ctrl+Left elsewhere (Alt+Left moves nothing there).
+    // Moving by a word is Option+Left on macOS and Ctrl+Left elsewhere (Alt+Left moves nothing
+    // there). The browser's platform decides, not the test runner's: they differ under a remote browser.
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
     await page.keyboard.press('End');
-    await page.keyboard.press(process.platform === 'darwin' ? 'Alt+ArrowLeft' : 'Control+ArrowLeft');
+    await page.keyboard.press(mac ? 'Alt+ArrowLeft' : 'Control+ArrowLeft');
     expect(await heading.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBeLessThan('one two three'.length);
     expect(await heading.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBeGreaterThan(0);
     await fields(page, 2).first().focus();
