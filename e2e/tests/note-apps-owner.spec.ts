@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
+import { editBlock } from '../helpers/block-actions';
 
 // The owner's side of a note app on the note page: the Exposure panel, approving,
 // narrowing, pausing, rotating and stopping (docs/plans/2026-12-14-note-apps.md,
@@ -706,6 +707,7 @@ test.describe('two apps on one note', () => {
     await page.getByRole('button', { name: 'Show draft preview' }).first().click();
     await page.getByRole('button', { name: 'Show draft preview' }).first().click();
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    for (const app of await page.locator('.block-card[data-block-type="app"]').all()) await editBlock(page, app);
     await expect(page.getByTestId('app-editors')).toHaveCount(2);
     await expect(page.locator('iframe[title="Live preview of RSVP"]')).toHaveCount(1);
     await expect(page.locator('iframe[title="Live preview of RSVP (2)"]')).toHaveCount(1);

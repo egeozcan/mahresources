@@ -273,10 +273,11 @@ func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, pr
 			}
 		}
 
-		// Sync description to first text block if blocks exist (backward compatibility)
+		// Sync description to the text block it mirrors, if blocks exist (backward
+		// compatibility): the first non-empty text block (descriptionSourceTextBlockTx).
 		if noteQuery.ID != 0 {
-			var blocks []models.NoteBlock
-			if err := tx.Where("note_id = ? AND type = ?", note.ID, "text").Order("position ASC, id ASC").Limit(1).Find(&blocks).Error; err == nil && len(blocks) > 0 {
+			if source, _, err := descriptionSourceTextBlockTx(tx, note.ID); err == nil && source != nil {
+				blocks := []models.NoteBlock{*source}
 				content, _ := json.Marshal(map[string]string{"text": noteQuery.Description})
 				// The error is logged rather than returned, keeping the existing
 				// behaviour: this is a backward-compatibility sync, and failing a
@@ -288,6 +289,13 @@ func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, pr
 				// with nothing anywhere naming the statement that broke it.
 				if err := tx.Model(&blocks[0]).Update("content", content).Error; err != nil {
 					log.Printf("[note] syncing description to the first text block of note %d failed: %v", note.ID, err)
+				} else if err := syncFirstTextBlockToDescriptionTx(tx, note.ID); err != nil {
+					// Cleared, the block stops being the source: the description
+					// follows the next text block with text, as the next block save
+					// would make it, so saving this form again cannot blank that block.
+					log.Printf("[note] re-syncing the description of note %d failed: %v", note.ID, err)
+				} else if err := tx.Model(&models.Note{}).Select("description").Where("id = ?", note.ID).Scan(&note.Description).Error; err != nil {
+					log.Printf("[note] reading back the description of note %d failed: %v", note.ID, err)
 				}
 			}
 		}

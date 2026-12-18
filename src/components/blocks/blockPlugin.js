@@ -4,6 +4,9 @@ import { loadPluginBlockScripts } from '../../utils/pluginBlockScripts.js';
 
 const pendingRenderBatches = new Map();
 
+// How long a prefetched edit render stays usable.
+const PREFETCH_MS = 30000;
+
 function enqueueBatchRender(block, mode) {
     if (!block.noteId) return Promise.reject(new Error('Plugin block is missing its note id'));
     const key = `${block.noteId}:${mode}`;
@@ -65,6 +68,8 @@ export function blockPlugin(blockSource, getEditMode, getLabel = null) {
         _lastContentKey: null,
         _lastStateKey: null,
         _renderGeneration: 0,
+        // The edit render fetched ahead of a click: { key, promise, html }.
+        _prefetched: null,
 
         get editMode() {
             return getEditMode();
@@ -72,6 +77,26 @@ export function blockPlugin(blockSource, getEditMode, getLabel = null) {
 
         get label() {
             return getLabel ? getLabel() : 'plugin block';
+        },
+
+        /**
+         * Fetch the edit render before the user asks for it (the block's handle or
+         * Edit button was hovered or focused), so activating the block finds it ready.
+         * One fetch per content and state; one that is not used within PREFETCH_MS is
+         * stale and ignored.
+         */
+        prefetchEdit() {
+            const key = this._renderKey();
+            const held = this._prefetched;
+            if (held && !held.failed && held.key === key && Date.now() - held.at < PREFETCH_MS) return;
+            const entry = { key, at: Date.now(), html: undefined, failed: false, promise: null };
+            entry.promise = enqueueBatchRender(this.block, 'edit').then((html) => { entry.html = html; return html; });
+            entry.promise.catch(() => { entry.failed = true; });
+            this._prefetched = entry;
+        },
+
+        _renderKey() {
+            return JSON.stringify(this.block.content) + '\u0000' + JSON.stringify(this.block.state);
         },
 
         async loadRender() {
@@ -88,11 +113,21 @@ export function blockPlugin(blockSource, getEditMode, getLabel = null) {
             this._lastStateKey = stateKey;
 
             const generation = ++this._renderGeneration;
+            const held = mode === 'edit' && this._prefetched && !this._prefetched.failed && this._prefetched.key === this._renderKey()
+                && Date.now() - this._prefetched.at < PREFETCH_MS ? this._prefetched : null;
+            this._prefetched = null;
+            if (held && held.html !== undefined) {
+                // Already fetched: no loading state at all.
+                this.renderedHtml = held.html;
+                this.renderLoading = false;
+                this.renderError = null;
+                return;
+            }
             this.renderLoading = true;
             this.renderError = null;
 
             try {
-                const html = await enqueueBatchRender(this.block, mode);
+                const html = await (held ? held.promise : enqueueBatchRender(this.block, mode));
                 if (generation === this._renderGeneration) this.renderedHtml = html;
             } catch (err) {
                 if (generation === this._renderGeneration) this.renderError = err.message;

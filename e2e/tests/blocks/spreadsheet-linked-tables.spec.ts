@@ -8,6 +8,7 @@ import { test, expect } from '../../fixtures/base.fixture';
 import type { Page, Locator, Request } from '@playwright/test';
 import type { ApiClient } from '../../helpers/api-client';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
+import { blockAction, editBlock } from '../../helpers/block-actions';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -74,6 +75,7 @@ async function open(page: Page, noteId: number) {
 
 async function editBlocks(page: Page) {
   await page.getByRole('button', { name: 'Edit Blocks' }).click();
+  await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
   await expect(page.locator('[data-spreadsheet-host] y11n-toolbar').first()).toBeVisible();
 }
 
@@ -144,6 +146,7 @@ test.describe('Linked sheets', () => {
     await expect(textOf(grid, 0, 0)).toHaveText('2100.15');
     const puts = recordPuts(page, ids[1]);
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     await page.getByRole('textbox', { name: 'Amount, row 1' }).fill('1000');
     await expect(textOf(grid, 0, 0)).toHaveText('2200.15');
     await page.getByRole('button', { name: '+ Add row' }).click();
@@ -189,6 +192,7 @@ test.describe('Linked sheets', () => {
       el.frozenRows = 2;
       el.setColumnWidth?.(4, 220);
     });
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Remove row 1' }).first().click();
     await page.getByRole('button', { name: 'Remove column 5: E' }).click();
     await page.getByRole('button', { name: 'Remove column 4: D' }).click();
@@ -296,7 +300,7 @@ test.describe('Linked sheets', () => {
     await expect(textOf(grid, 0, 0)).toHaveText('2100.15');
     // Deleted on this page: the mounted sheet empties at once
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
-    await page.getByRole('button', { name: 'Delete block 1' }).click();
+    await blockAction(page, page.locator('.block-card').first(), 'delete');
     await acceptConfirm(page);
     await expect(textOf(grid, 0, 0)).toHaveText('0');
     await expect(page.getByText('The table linked as ‘Expenses’ is no longer in this note.')).toBeVisible();
@@ -363,6 +367,7 @@ test.describe('Linked sheets', () => {
     const grid = gridOf(page);
     await expect(textOf(grid, 0, 0)).toHaveText('21');
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     const saved = putFor(page, ids[0]);
     await page.getByRole('textbox', { name: 'Parameter value' }).fill('5');
     await page.getByRole('textbox', { name: 'Parameter value' }).blur();
@@ -387,8 +392,10 @@ test.describe('Linked sheets', () => {
       if (route.request().method() === 'PUT') await held;
       await route.continue();
     });
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     await page.getByRole('textbox', { name: 'Parameter value' }).fill('7');
     await page.getByRole('textbox', { name: 'Parameter value' }).blur();
+    await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
     await linkButton(page).click();
     await page.getByRole('button', { name: 'Table 1: saved query' }).click();
     const grid = gridOf(page);
@@ -495,6 +502,7 @@ test.describe('Linked sheets', () => {
     await cellOf(grid, 0, 0).click();
     await page.keyboard.press('ControlOrMeta+x');
     await expect.poll(() => page.evaluate(() => typeof (window as any).__releaseCut)).toBe('function');
+    await editBlock(page, page.locator('.block-card[data-block-type="table"]').first());
     await page.getByRole('textbox', { name: 'Amount, row 1' }).fill('1000');
     // The replacement waits for the cut's write: it would cancel the cut
     await page.waitForTimeout(300);
@@ -555,6 +563,7 @@ test.describe('Linked sheets', () => {
     });
     await page.locator(`[data-block-id="${ids[1]}"] .cm-content`).click();
     await page.keyboard.type(' changed');
+    await editBlock(page, page.locator('.block-card[data-block-type="spreadsheet"]').first());
     await linkButton(page).click();
     await expect(page.getByRole('list', { name: 'Tables to link' })).toBeVisible();
     await page.getByRole('button', { name: 'Done' }).click();

@@ -72,6 +72,47 @@ describe('saving code', () => {
   });
 });
 
+describe('reporting save status to the block editor', () => {
+  const statuses = () => {
+    const seen: string[] = [];
+    return { seen, root: Object.assign(new EventTarget(), {}) as EventTarget, listen(root: EventTarget) { root.addEventListener('block-save-status', (e: any) => seen.push(e.detail.status)); } };
+  };
+
+  it('a 409, then Load current code, ends with idle so the failure clears', async () => {
+    const c = panel();
+    const s = statuses();
+    s.listen(s.root);
+    c._root = s.root;
+    c.editor.html = '<p>mine</p>';
+    vi.stubGlobal('fetch', vi.fn((url: string, init: any) =>
+      Promise.resolve(init.method === 'PUT' ? json(409, { error: 'stale' }) : json(200, view({ html: '<p>theirs</p>', draftContentHash: 'h9' })))));
+    await c.saveCode();
+    expect(s.seen).toEqual(['saving', 'error']);
+    await c.loadCurrentCode();
+    expect(s.seen).toEqual(['saving', 'error', 'idle']);
+    expect(c.codeDirty).toBe(false);
+  });
+
+  it('a save with nothing to save reports idle (Retry or Done after a hand revert)', async () => {
+    const c = panel();
+    const s = statuses();
+    s.listen(s.root);
+    c._root = s.root;
+    await c.saveCode();
+    expect(s.seen).toEqual(['idle']);
+  });
+
+  it('a save already running reports nothing', async () => {
+    const c = panel();
+    const s = statuses();
+    s.listen(s.root);
+    c._root = s.root;
+    c.editor.busy = true;
+    await c.saveCode();
+    expect(s.seen).toEqual([]);
+  });
+});
+
 describe('the grants editor', () => {
   it('text typed while a dry run is in flight is not covered by the review, and saving reviews again', async () => {
     const c = panel();

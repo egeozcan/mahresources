@@ -30,10 +30,15 @@
 
     {% if sc.Content %}
     {# Show the description unless a TEXT block already mirrors it (keeps it visible for notes that have only non-text blocks). #}
-    {% if !note.HasTextBlock || note.NoteType.CustomDetailDescription|wordcount %}
+    {# A custom description template is the note type author's own layout: it stays above the sheet. The built-in description belongs to the sheet (blockEditor.tpl, leadDescription). #}
+    {% if note.NoteType.CustomDetailDescription|wordcount %}
         {% include "/partials/description.tpl" with description=note.Description descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription descriptionEditUrl="/v1/note/editDescription" descriptionEditId=note.ID preview=false %}
+        {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
+    {% elif !note.HasTextBlock %}
+        {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note leadDescription=true %}
+    {% else %}
+        {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
     {% endif %}
-    {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
     {% endif %}
 
     {% if sc.Groups %}

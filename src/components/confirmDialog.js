@@ -57,6 +57,12 @@ export function registerConfirmDialogStore(Alpine) {
         // destroys nothing (starting a download now, dismissing from a list)
         // passes false and gets the ordinary accent instead of the warning red.
         destructive: true,
+        // An optional third button between Cancel and Confirm that does something and
+        // leaves the dialog open (the note editor's Discard offers Copy text), and what
+        // it said when it finished (a polite status line).
+        extraLabel: '',
+        extraNote: '',
+        _extraRun: null,
 
         _resolve: null,
         _opener: null,
@@ -78,9 +84,12 @@ export function registerConfirmDialogStore(Alpine) {
          * of a bug here must be that nothing happens, never that something is
          * destroyed without being confirmed.
          */
-        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null, opener = null } = {}) {
+        ask(message, { title, confirmLabel, cancelLabel, destructive = true, fallbackFocus = null, opener = null, extra = null } = {}) {
             if (this.isOpen) return Promise.resolve(false);
 
+            this.extraLabel = extra?.label || '';
+            this._extraRun = extra?.run || null;
+            this.extraNote = '';
             this.destructive = destructive !== false;
             this.message = message || 'Are you sure?';
             this.title = title || DEFAULT_TITLE;
@@ -110,6 +119,12 @@ export function registerConfirmDialogStore(Alpine) {
             this._settle(true);
         },
 
+        // The extra button: run it, show what it reports, keep the dialog open.
+        async runExtra() {
+            if (!this._extraRun) return;
+            this.extraNote = (await this._extraRun()) || '';
+        },
+
         cancel() {
             this._settle(false);
         },
@@ -121,6 +136,9 @@ export function registerConfirmDialogStore(Alpine) {
             const fallback = this._fallback;
 
             this.isOpen = false;
+            this.extraLabel = '';
+            this.extraNote = '';
+            this._extraRun = null;
             this._resolve = null;
             this._opener = null;
             this._fallback = null;

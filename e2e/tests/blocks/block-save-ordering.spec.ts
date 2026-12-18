@@ -13,6 +13,7 @@
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
+import { blockAction, openBlockMenu } from '../../helpers/block-actions';
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -141,7 +142,7 @@ test.describe('Block save ordering', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, blockA).locator('.cm-content').fill('new A');
     // Clicking Move down leaves the editor (save) and reorders (reload).
-    await card(page, blockA).locator('[data-block-control="move-down"]').click();
+    await (await openBlockMenu(page, card(page, blockA))).locator('[data-block-control="move-down"]').click();
 
     await getFulfilled.promise;
     // The race actually happened: the reload carried the pre-save text.
@@ -151,7 +152,7 @@ test.describe('Block save ordering', () => {
 
     // Re-entering the editor and blurring must not write the stale text back.
     await page.getByRole('button', { name: 'Done' }).click();
-    await expect(card(page, blockA).locator('.block-content .prose')).toHaveText('new A');
+    await expect(card(page, blockA).locator('.block-body .prose')).toHaveText('new A');
     await page.getByText('Edit Blocks').click();
     await card(page, blockA).locator('.cm-content').focus();
     await blurEditor(page);
@@ -184,10 +185,10 @@ test.describe('Block save ordering', () => {
 
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
-    await card(page, blockC).locator('[data-block-control="delete"]').click();
+    await blockAction(page, card(page, blockC), 'delete');
     await acceptConfirm(page);
     // The DELETE is still in flight; reorder A, which reloads the list.
-    await card(page, blockA).locator('[data-block-control="move-down"]').click();
+    await (await openBlockMenu(page, card(page, blockA))).locator('[data-block-control="move-down"]').click();
 
     await deleteDone.promise;
     await getFulfilled.promise;

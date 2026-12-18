@@ -75,25 +75,24 @@ func (w *EntityWriter[T]) UpdateDescription(id uint, description string) error {
 			return gorm.ErrRecordNotFound
 		}
 
-		// If this is a Note, sync description to the first text block so that
-		// subsequent block operations (which sync block -> description) don't
-		// overwrite the new description with stale block content.
+		// If this is a Note, sync description to the text block it mirrors (the
+		// first one with text, descriptionSourceTextBlockTx) so that subsequent
+		// block operations (which sync block -> description) don't overwrite the
+		// new description with stale block content.
 		if tableName == "notes" {
-			var blocks []struct {
-				ID uint
-			}
-			if err := tx.Table("note_blocks").
-				Select("id").
-				Where("note_id = ? AND type = ?", id, "text").
-				Order("position ASC, id ASC").
-				Limit(1).
-				Find(&blocks).Error; err != nil {
+			source, _, err := descriptionSourceTextBlockTx(tx, id)
+			if err != nil {
 				return err
 			}
-			if len(blocks) > 0 {
+			if source != nil {
 				content, _ := json.Marshal(map[string]string{"text": description})
-				if err := tx.Table("note_blocks").Where("id = ?", blocks[0].ID).
+				if err := tx.Table("note_blocks").Where("id = ?", source.ID).
 					Update("content", content).Error; err != nil {
+					return err
+				}
+				// Cleared, the block stops being the source: the description follows
+				// the next text block with text, as the next block save would make it.
+				if err := syncFirstTextBlockToDescriptionTx(tx, id); err != nil {
 					return err
 				}
 			}

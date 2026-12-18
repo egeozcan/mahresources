@@ -22,5 +22,6 @@
         </form>
         <p class="mt-4 text-sm"><a href="/dashboard" class="text-amber-700 hover:underline">Stay signed in</a></p>
     </main>
+    <script src="/public/clearBlockDrafts.js?v={{ assetVersion }}"></script>
 </body>
 </html>

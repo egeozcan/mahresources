@@ -48,6 +48,9 @@ const KEEPALIVE_MAX_BYTES = 60 * 1024;
 const CHANGE_EVENTS = ['operation', 'filter-change'];
 /** How long the first load waits for linked query rows, so stored filters are computed with them */
 const QUERY_WAIT_MS = 3000;
+/** What the error line says for a 401 and a 403, the same as every other block's */
+const SIGNED_OUT = "You're signed out. Sign in again in another tab, then Retry";
+const CANNOT_EDIT = "You can't edit this note any more";
 
 /**
  * JSON with every object's keys sorted: two workbooks that store the same
@@ -137,7 +140,15 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
   let host = null;
   let destroyed = false;
   let editMode = false;
+  // Whether the editing toolbar is wanted: only the spreadsheet being worked on shows
+  // it. A separate flag from editMode, which owns the grid's readOnly.
+  let toolbarShown = false;
   let unregister = null;
+  let unregisterSave = null;
+  /** The component's own element: the save-status event goes out from it ($el is the caller inside a method) */
+  let root = null;
+  /** The flush in progress, shared by every caller (Done, Retry, the bar) so a failure is retried once */
+  let flushing = null;
   let removeListeners = () => {};
   const save = {
     editRevision: 0,
@@ -424,9 +435,20 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
     async init() {
       const component = this;
       ui = this;
-      host = this.$el.querySelector('[data-spreadsheet-host]');
+      root = this.$el;
+      host = root.querySelector('[data-spreadsheet-host]');
       // Registered before the import: a Done that starts while it loads has nothing to wait for
       unregister = registerLeaveEditHook(blockId, () => this._leaveEdit());
+      // The block editor shows this block's saves like any block's: Retry saves again,
+      // Discard puts the last saved workbook back. It takes the handlers from this event
+      // and leaves the function that unregisters them in `detail.unregister`.
+      const registration = {
+        id: blockId,
+        handlers: { retry: () => this._retry(), discard: () => this._discard() },
+        unregister: null,
+      };
+      root.dispatchEvent(new CustomEvent('block-save-handlers', { bubbles: true, detail: registration }));
+      unregisterSave = registration.unregister;
       const win = deps.win();
       const onTableSaved = (e) => component._onTableSaved(e.detail?.blockId);
       win.addEventListener('mah:block-saved', onTableSaved);
@@ -494,7 +516,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         };
       }
       host.append(grid);
-      if (editMode) this._addToolbar();
+      if (toolbarShown) this._addToolbar();
       this.status = 'ready';
       renderLinks();
       // A query that came after the load (past the deadline) fills its sheet now
@@ -510,6 +532,7 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       save.timer = null;
       removeListeners();
       unregister?.();
+      unregisterSave?.();
     },
 
     /** A block of this Note was saved: a linked query table runs its saved query again */
@@ -600,12 +623,27 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           save.viewChanged = false;
         }
         grid.readOnly = false;
-        this._addToolbar();
       } else {
         grid.readOnly = true;
+        this.setToolbarShown(false);
+      }
+    },
+
+    /**
+     * Shows or removes the editing toolbar above the grid, and nothing else: the grid
+     * and its state are untouched (the toolbar is a separate element targeting the
+     * grid), so collapsing it loses nothing. Follows whether this block is the one
+     * being worked on (`x-effect`); setEditMode owns the grid's readOnly.
+     */
+    setToolbarShown(on) {
+      on = !!on;
+      toolbarShown = on;
+      if (!on) this.linkMenuOpen = false;
+      if (!grid) return;
+      if (on) this._addToolbar();
+      else {
         toolbar?.remove();
         toolbar = null;
-        this.linkMenuOpen = false;
       }
     },
 
@@ -655,6 +693,9 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
      * overlap. Rejects with the reason it did not save; the block stays dirty.
      */
     _save({ keepalive = false } = {}) {
+      // Whether a request went out: only then is "saving" reported, and "saved" closes it
+      let sent = false;
+      const hadError = !!this.error;
       const run = (async () => {
         if (!keepalive) await grid.settle();
         const revision = save.editRevision;
@@ -674,6 +715,8 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
           save.savedRevision = Math.max(save.savedRevision, revision);
           return;
         }
+        sent = true;
+        this._report('saving');
         const res = await deps.fetch(`/v1/note/block?id=${blockId}&noteId=${noteId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -682,7 +725,9 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
-          throw new Error(body.error || `Failed to save the spreadsheet: ${res.status}`);
+          const failure = new Error(body.error || `Failed to save the spreadsheet: ${res.status}`);
+          failure.status = res.status;
+          throw failure;
         }
         save.savedRevision = Math.max(save.savedRevision, revision);
         save.savedContent = workbook;
@@ -694,9 +739,14 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       run.then(
         () => {
           this.error = '';
+          // Nothing was sent (the workbook equals what is saved): that still ends an
+          // earlier failure, as a hand revert does
+          if (sent) this._report('saved');
+          else if (hadError) this._report('idle');
         },
         (err) => {
           this.error = err.message;
+          this._report('error', err.status === 401 ? SIGNED_OUT : err.status === 403 ? CANNOT_EDIT : err.message, err.status);
         }
       ).finally(() => {
         if (save.running === run) save.running = null;
@@ -713,8 +763,17 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
       return run;
     },
 
-    /** Save until clean. Rejects with the first failure. */
-    async _flush() {
+    /** Save until clean. Rejects with the first failure. Callers share one flush. */
+    _flush() {
+      if (!flushing) {
+        flushing = this._flushLoop().finally(() => {
+          flushing = null;
+        });
+      }
+      return flushing;
+    },
+
+    async _flushLoop() {
       clearTimeout(save.timer);
       save.timer = null;
       for (;;) {
@@ -725,6 +784,41 @@ export function blockSpreadsheet(block, noteId, registerLeaveEditHook, overrides
         if (!dirty()) return;
         await this._save();
       }
+    },
+
+    /**
+     * Tell the block editor how a save is going (it handles this event on its root):
+     * saving, saved, idle (no unsaved edit is left, which clears an earlier error) or
+     * error with the message its error line shows.
+     */
+    _report(status, message, http) {
+      if (destroyed) return;
+      root?.dispatchEvent(new CustomEvent('block-save-status', { bubbles: true, detail: { id: blockId, status, message, http } }));
+    },
+
+    /** The block editor's Retry: save again. A failure is reported by the save itself. */
+    async _retry() {
+      if (!grid || destroyed) return;
+      await this._flush().catch(() => {});
+    },
+
+    /** The block editor's Discard: the last saved workbook goes back into the grid. */
+    async _discard() {
+      clearTimeout(save.timer);
+      save.timer = null;
+      if (save.running) await save.running.catch(() => {});
+      clearTimeout(save.timer);
+      save.timer = null;
+      save.savedRevision = save.editRevision;
+      this.error = '';
+      if (grid && !destroyed) {
+        const input = loadInput(save.savedContent);
+        grid.loadWorkbook(input.workbook, input.sheetCells ? { sheetCells: input.sheetCells } : undefined);
+        afterLoad();
+        renderLinks();
+        save.viewChanged = false;
+      }
+      this._report('idle');
     },
 
     /** Done: end the edit and any drag now, then save what is left. */

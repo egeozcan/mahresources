@@ -11,6 +11,7 @@
  * Tests in this file are serial: each seeds/uses one shared project.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { editBlock } from '../../helpers/block-actions';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -323,6 +324,8 @@ test('customized task headers retain working existing and new block editors afte
     await expect(page.getByTestId('pm-task-detail')).toHaveCount(0);
     await expect(page.getByTestId('pm-acceptance-criteria')).toBeVisible();
     await page.getByRole('button',{name:'Edit Blocks',exact:true}).click();
+    await editBlock(page, page.locator(`[data-block-id="${acceptance.id}"]`));
+    await editBlock(page, page.locator(`[data-block-id="${subtasks.id}"]`));
     const criteria = page.getByTestId('pm-acceptance-criteria-editor').getByLabel(/Criteria \(one per line\)/);
     await criteria.fill('Customized header still saves');
     await criteria.press('Tab');
@@ -844,6 +847,24 @@ test('notes list offers taxonomy-filtered bulk actions and saves each selected t
   } finally { await apiClient.deleteNote(one.ID); await apiClient.deleteNote(two.ID); }
 });
 
+test('a project-management block stays active: typing survives activating another block and its edit HTML re-renders',async ({page,apiClient}) => {
+  const subtasks = await apiClient.createBlock(pm.epicTask,'plugin:project-management:subtasks','za',{items:[]});
+  const criteria = await apiClient.createBlock(pm.epicTask,'plugin:project-management:acceptance-criteria','zb',{criteria:'Keep',verification:''});
+  try {
+    await page.goto(`/note?id=${pm.epicTask}`);
+    await page.getByRole('button',{name:'Edit Blocks',exact:true}).click();
+    await editBlock(page, page.locator(`[data-block-id="${subtasks.id}"]`));
+    const editor = page.getByTestId('pm-subtasks-editor');
+    await editor.getByRole('button',{name:'Add subtask',exact:true}).click();
+    const field = editor.getByLabel('Subtask',{exact:true});
+    const rerender = page.waitForResponse(r => r.url().includes('/render-batch') && (r.request().postData() ?? '').includes('"edit"'));
+    await field.fill('Typed and kept'); await field.press('Tab');
+    await rerender;
+    await editBlock(page, page.locator(`[data-block-id="${criteria.id}"]`), page.getByTestId('pm-acceptance-criteria-editor'));
+    await expect(page.getByTestId('pm-subtasks-editor').getByLabel('Subtask',{exact:true})).toHaveValue('Typed and kept');
+  } finally { await apiClient.deleteBlock(subtasks.id); await apiClient.deleteBlock(criteria.id); }
+});
+
 for (const spec of [
   {type:'subtasks',content:{items:[]},add:'Add subtask',field:'Subtask',value:'Verify native workflow',text:'Verify native workflow'},
   {type:'time-log',content:{estimate_hours:8,entries:[]},add:'Add time entry',field:'Note',value:'Implementation',text:'Implementation'},
@@ -853,6 +874,7 @@ for (const spec of [
     try {
       await page.goto(`/note?id=${pm.epicTask}`);
       await page.getByRole('button',{name:'Edit Blocks',exact:true}).click();
+      await editBlock(page, block.id);
       const editor = page.getByTestId(`pm-${spec.type}-editor`);
       await editor.getByRole('button',{name:spec.add,exact:true}).click();
       const field = editor.getByLabel(spec.field,{exact:true});
@@ -872,6 +894,7 @@ test('dependencies resolve task names and subtask promotion is idempotent', asyn
     await page.goto(`/note?id=${pm.epicTask}`);
     await expect(page.getByTestId('pm-dependencies')).toContainText('Unepic direct task');
     await page.getByRole('button',{name:'Edit Blocks',exact:true}).click();
+    await editBlock(page, page.locator(`[data-block-id="${dependency.id}"]`));
     const editor = page.getByTestId('pm-dependencies-editor');
     await editor.locator('[data-pm-new-reference=blocks]').fill(String(pm.directDone));
     await editor.getByRole('button',{name:'Add blocked task',exact:true}).click();
@@ -1086,6 +1109,7 @@ test('row controls stay inert until replacement block HTML arrives', async ({pag
   try {
     await page.goto(`/note?id=${pm.epicTask}`);
     await page.getByRole('button',{name:'Edit Blocks',exact:true}).click();
+    await editBlock(page, page.locator(`[data-block-id="${block.id}"]`));
     const editor = page.getByTestId('pm-subtasks-editor');
     await expect(editor.getByRole('button',{name:'Remove row',exact:true})).toHaveCount(3);
     await page.route('**/v1/plugins/block/render-batch',async route => {

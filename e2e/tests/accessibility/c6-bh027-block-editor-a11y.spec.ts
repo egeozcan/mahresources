@@ -33,39 +33,35 @@ test.describe('BH-027: block editor a11y', () => {
     await apiClient.deleteNote(note.ID);
   });
 
-  test('heading-level select has accessible name', async ({ page, apiClient }) => {
+  test('heading level control has accessible names', async ({ page, apiClient }) => {
+    // The old select is gone: until the block toolbar (milestone 2c) carries the level,
+    // it is a group of radio items in the block's menu, each with a distinct name.
     const note = await apiClient.createNote({ Name: `bh027-h-${Date.now()}` });
+    await apiClient.createBlock(note.ID, 'heading', 'a', { text: 'Section', level: 2 });
     await page.goto(`/note?id=${note.ID}`);
     await page.waitForSelector('.block-editor');
 
-    // Enter edit mode
     const editBtn = page.locator('.block-editor button', { hasText: 'Edit Blocks' });
     await editBtn.waitFor({ state: 'visible' });
     await editBtn.click();
 
-    // Open add-block picker
-    const trigger = page.locator('[data-testid="add-block-trigger"]');
-    await trigger.waitFor({ state: 'visible' });
-    await trigger.click();
-
-    // Click the Heading option
-    const headingOption = page.locator('[role="listbox"] [data-block-type="heading"]');
-    await headingOption.waitFor({ state: 'visible' });
-    await headingOption.click();
-
-    // Wait for the heading block to appear (edit mode shows the select)
-    // The heading-level select is inside the block editor in edit mode
-    const levelSelect = page.locator('.block-editor select[aria-label]').last();
-    await levelSelect.waitFor({ state: 'visible' });
-
-    const ariaLabel = await levelSelect.getAttribute('aria-label');
-    expect(ariaLabel).toMatch(/heading level/i);
+    const card = page.locator('.block-card').first();
+    await card.hover();
+    await card.locator('[data-block-control="menu"]').click();
+    const group = card.getByRole('group', { name: 'Heading level' });
+    await expect(group).toBeVisible();
+    const radios = group.getByRole('menuitemradio');
+    await expect(radios).toHaveCount(6);
+    for (let n = 1; n <= 6; n++) {
+      await expect(radios.nth(n - 1)).toHaveAccessibleName(new RegExp(`^H${n}\\b.*heading level ${n}`, 'i'));
+    }
+    await expect(card.getByRole('textbox', { name: 'Heading, level 2' })).toBeVisible();
 
     // cleanup
     await apiClient.deleteNote(note.ID);
   });
 
-  test('move + delete buttons have aria-labels', async ({ page, apiClient }) => {
+  test('handle, move and delete controls have aria-labels', async ({ page, apiClient }) => {
     const note = await apiClient.createNote({ Name: `bh027-ctrl-${Date.now()}` });
     await page.goto(`/note?id=${note.ID}`);
     await page.waitForSelector('.block-editor');
@@ -91,6 +87,7 @@ test.describe('BH-027: block editor a11y', () => {
       await listbox.waitFor({ state: 'hidden' });
     }
 
+    // The handle and the menu's items are all [data-block-control], hidden or not.
     const buttons = page.locator('[data-block-control]');
     const count = await buttons.count();
     expect(count).toBeGreaterThan(0);
@@ -117,7 +114,7 @@ test.describe('BH-027: block editor a11y', () => {
     const trigger = page.locator('[data-testid="add-block-trigger"]');
     await trigger.waitFor({ state: 'visible' });
 
-    await expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     await trigger.click();

@@ -8,7 +8,8 @@
         assetVersion: '{{ assetVersion|escapejs }}',
         isFirstApp: () => (blocks.find(b => b.type === 'app') || {}).id === block.id,
         appBlocks: () => blocks.filter(b => b.type === 'app'),
-        isEditing: () => editMode
+        isEditing: () => blockEditing(block.id),
+        registerSaveHandlers: (handlers) => registerSaveHandlers(block.id, handlers)
     })" @note-share-changed.window="shareChangedElsewhere($event)" class="note-app-block space-y-4" data-testid="note-app-block" role="group" :aria-labelledby="'note-app-title-' + block.id">
     <h3 :id="'note-app-title-' + block.id" class="text-lg font-semibold font-mono text-stone-900" x-text="view ? view.title : ((block.content || {}).title || 'App')"></h3>
     <p x-show="loading" class="text-sm text-stone-600" role="status">Loading app…</p>

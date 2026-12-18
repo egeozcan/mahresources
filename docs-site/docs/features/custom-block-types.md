@@ -19,6 +19,8 @@ Block types define how different types of content (text, headings, images, table
 - `todos` - Checklist items with interactive checkboxes
 - `table` - Tabular data (manual or query-driven)
 - `calendar` - Calendar with iCal sources and custom events
+- `spreadsheet` - Workbook of sheets whose cells hold values or formulas
+- `app` - A small web page that can read and write the note's data
 
 Plugins can register additional block types via `mah.block_type()` (see [Plugin Lua API Reference](./plugin-lua-api.md#mahblock_type----plugin-block-types)). Plugin block types use the naming convention `plugin:<plugin-name>:<type>`.
 
@@ -57,6 +59,26 @@ curl "http://localhost:8181/v1/plugins/my-plugin/block/render?blockId=42&mode=vi
 curl "http://localhost:8181/v1/plugins/my-plugin/block/render?blockId=42&mode=edit"
 ```
 
+### When a Plugin Block Is in Edit Mode
+
+Edit mode is per block. A plugin block's `editMode` is true only while that block is activated, not for the whole note. In the block editor's edit mode, a plugin block shows its `render_view` HTML until the user clicks it, focuses its **Edit** button and presses Enter, or chooses **Edit block** from its menu. Then the block fetches its `render_edit` HTML. Hovering the block fetches that HTML ahead of time. A block you just added is already active.
+
+Once activated, a plugin block stays active until the user clicks **Done**. Activating another block does not return it to its view, so drafts held in its edit HTML survive. See [Managing Notes](../user-guide/managing-notes.md#editing-block-content).
+
+### Fields That Are Typed but Not Yet Saved
+
+The editor watches the fields in a plugin block's edit HTML. When someone types into an `input`, `textarea`, `select` or `contenteditable` element and the block has not saved since, the block is marked "Not submitted" (a hollow dot in its gutter). Pressing **Done** then stays in edit mode once, moves focus to the first such field and announces "Block N has changes that aren't submitted. Submit them, or press Done again to leave without them." A second **Done** leaves. While any block is marked, the browser asks before the page is closed or reloaded. The mark clears when a save from that block succeeds through `mahBlock`.
+
+A field that never needs saving, such as a filter or a search box, should not trigger this. Put `data-no-unsaved` on the field or on any element around it:
+
+```html
+<div data-no-unsaved>
+  <input type="search" placeholder="Filter rows" />
+</div>
+```
+
+Saves made through `mahBlock.saveContent` and `mahBlock.updateState` report into the same save status as any other block, including the error line with Retry and Discard.
+
 ### Calling Back from Plugin Block HTML
 
 The HTML a plugin returns is inert on its own. `window.mahBlock` is how it writes
@@ -75,17 +97,26 @@ for plugin-rendered markup to change the block it belongs to.
        onchange="mahBlock.saveContent(42, {label: this.value})">
 ```
 
-Four properties of the bridge decide how a plugin should use it:
+Five properties of the bridge decide how a plugin should use it:
 
 **Both mutators replace, they do not merge.** The request body is exactly the object
 passed in, so `saveContent(id, {label: x})` drops every other key the block's content
 had. Read the current value with `getBlock` and spread it if you mean to change one
 field.
 
-**Failure is silent.** Both methods catch their own errors, put the message on the
-editor's error banner, and do not rethrow -- so the returned promise resolves
-`undefined` whether the write succeeded or failed. A plugin cannot detect a failed
-write by awaiting it.
+**Failure does not reject.** Both methods catch their own errors and never throw, so
+`await` is safe. `saveContent` resolves `true` when the write landed and `false` when it
+did not. `updateState` resolves `{ ok: true }` or `{ ok: false, error }`. A failed write
+shows on the block itself: a red rule in the gutter, a line saying why and a Retry
+button, and the note's mode bar counts it. Retry sends the newest content or state again.
+A network error, a 408, a 429 or a 5xx is retried automatically after 2 seconds and again
+after 10 seconds before the failure shows; any other error status shows at once.
+
+**`updateState` coalesces.** One PATCH per block is in flight, and a call that is
+superseded by a newer one before it is sent sends nothing: only the newest state goes
+out, which is safe because the server replaces the block's whole state on every call.
+A superseded call still resolves, with the newest state's result, so a plugin that awaits
+every call keeps working.
 
 **`getBlock` can return `null` for a block that is on the page.** The bridge is
 installed before the editor loads its blocks, deliberately: plugin markup can be in

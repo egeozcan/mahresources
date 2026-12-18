@@ -33,7 +33,30 @@ export function markdownEditor({
   previewUrl = '',
   previewId = '',
   autofocus = false,
+  // A text block's editor (docs/plans/2026-12-17-note-editing-ux.md, section 1):
+  // the rendering's own metrics, no maximum height, no scroller tab stop. The
+  // description forms keep the default.
+  compact = false,
+  // Compact only. onMounted(component, { engaged }) runs once the view exists; the
+  // owner decides when it replaces the rendering. The block keys return true when
+  // they took the key: onEscape(view), onCrossEdge(view, 'up' | 'down'),
+  // onMoveBlock(view, 'up' | 'down'), onInsertBlock(view, 'above' | 'below'),
+  // onSlash(view) for `/` in an empty block, onDeleteEmpty(view) for Backspace in one.
+  onMounted = null,
+  onEscape = null,
+  onCrossEdge = null,
+  onMoveBlock = null,
+  onInsertBlock = null,
+  onSlash = null,
+  onDeleteEmpty = null,
 } = {}) {
+  // Kept out of the reactive state: Alpine would wrap the effect type in a proxy
+  // and `effect.is(type)` compares identities.
+  let remeasureEffect = null;
+  // The annotation setValue() tags its transaction with, and the history flag, for the
+  // same reason: both are compared by identity.
+  let resetAnnotation = null;
+  let noHistory = null;
   return {
     view: null,
     ready: false,
@@ -71,14 +94,15 @@ export function markdownEditor({
     async _mount() {
       const [
         { EditorView, keymap, drawSelection, placeholder },
-        { EditorState },
+        { EditorState, Prec, Annotation, Transaction },
         { defaultKeymap, history, historyKeymap },
         { syntaxHighlighting, defaultHighlightStyle },
-        { autocompletion, completionKeymap },
+        { autocompletion, completionKeymap, completionStatus },
         { markdown },
         { mentionCompletionSource },
         shortcodeMod,
         commentMod,
+        compactMod,
       ] = await Promise.all([
         import('@codemirror/view'),
         import('@codemirror/state'),
@@ -89,10 +113,16 @@ export function markdownEditor({
         import('./markdownMentions.js'),
         shortcodes ? import('./shortcodeCompletion.js') : Promise.resolve(null),
         shortcodes ? import('./templateComments.js') : Promise.resolve(null),
+        compact ? import('./markdownCompact.js') : Promise.resolve(null),
       ]);
       // Closed (an inline editor cancelled) before the imports landed.
       if (this._destroyed) return;
 
+      this._completionStatus = completionStatus;
+      // Tags the transaction setValue() dispatches, so the update listener below does not
+      // take it for typing.
+      resetAnnotation = Annotation.define();
+      noHistory = Transaction.addToHistory.of(false);
       const source = this._source;
       const sources = [mentionCompletionSource(mentionTypes, (msg) => this._liveRegion?.announce(msg))];
       const shortcodeExtensions = [];
@@ -104,8 +134,14 @@ export function markdownEditor({
 
       const contentAttributes = { 'aria-multiline': 'true' };
       if (this._labelId) contentAttributes['aria-labelledby'] = this._labelId;
-      else if (source.getAttribute('aria-label')) contentAttributes['aria-label'] = source.getAttribute('aria-label');
       if (source.getAttribute('aria-describedby')) contentAttributes['aria-describedby'] = source.getAttribute('aria-describedby');
+      // The name is read from the textarea on every update, not once: a text
+      // block's label carries its position, which a move or insert changes
+      // (the observer below asks for that update).
+      const liveAttributes = () => {
+        const label = !this._labelId && source.getAttribute('aria-label');
+        return label ? { ...contentAttributes, 'aria-label': label } : contentAttributes;
+      };
 
       // Read now, not before the imports: text typed into the textarea while
       // CodeMirror loaded is part of the document.
@@ -119,7 +155,11 @@ export function markdownEditor({
         history(),
         drawSelection(),
         markdown(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        // Compact: the marks stay light and no default underline on headings; see
+        // markdownCompact.js.
+        compactMod
+          ? syntaxHighlighting(compactMod.compactHighlight)
+          : syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         EditorView.lineWrapping,
         autocompletion({ override: sources, icons: false }),
         ...shortcodeExtensions,
@@ -134,30 +174,63 @@ export function markdownEditor({
           ...defaultKeymap.filter((binding) => !DROPPED_DEFAULT_KEYS.has(binding.key) && binding.mac !== 'Ctrl-k'),
           ...historyKeymap,
         ]),
-        EditorView.contentAttributes.of(contentAttributes),
+        EditorView.contentAttributes.of(liveAttributes),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
+          // A reset (Discard, Restore) replaces the document and has already set the
+          // textarea: it is not an edit, so it starts no save.
+          if (update.transactions.some((tr) => tr.annotation(resetAnnotation))) return;
           source.value = update.state.doc.toString();
           source.dispatchEvent(new Event('input', { bubbles: true }));
         }),
-        EditorView.theme({
-          '&': { minHeight: MIN_HEIGHT, maxHeight: MAX_HEIGHT, fontSize: '0.875rem' },
-          // The same metrics as the textarea underneath (createFormMarkdownInput.tpl).
-          '.cm-scroller': { overflow: 'auto', fontFamily: 'inherit', lineHeight: '1.5', minHeight: MIN_HEIGHT },
-          '.cm-content': { padding: '0.5rem 0.75rem' },
-          // Focus: the global .cm-editor.cm-focused ring (index.css), whose
-          // transparent outline still shows in forced-colors mode.
-        }),
+        compactMod
+          ? compactMod.compactTheme()
+          : EditorView.theme({
+            '&': { minHeight: MIN_HEIGHT, maxHeight: MAX_HEIGHT, fontSize: '0.875rem' },
+            // The same metrics as the textarea underneath (createFormMarkdownInput.tpl).
+            '.cm-scroller': { overflow: 'auto', fontFamily: 'inherit', lineHeight: '1.5', minHeight: MIN_HEIGHT },
+            '.cm-content': { padding: '0.5rem 0.75rem' },
+            // Focus: the global .cm-editor.cm-focused ring (index.css), whose
+            // transparent outline still shows in forced-colors mode.
+          }),
       ];
+      if (compactMod) {
+        remeasureEffect = compactMod.remeasureEffect;
+        const host = this._container.closest('.note-sheet') || document.body;
+        extensions.push(
+          compactMod.spacingField(() => compactMod.measureProse(host)),
+          compactMod.barScrollMargin(),
+          Prec.highest(keymap.of(this._blockKeys(completionStatus))),
+          Prec.highest(EditorView.domEventHandlers({
+            keydown: (event, view) => this._emptyBlockKey(event, view, completionStatus),
+          })),
+        );
+      }
       if (source.placeholder) extensions.push(placeholder(source.placeholder));
 
       this.view = new EditorView({
         state: EditorState.create({ doc, extensions }),
         parent: this._container,
       });
+      this._container._cmView = this.view;
+      if (!this._labelId) {
+        this._labelObserver = new MutationObserver(() => this.view?.dispatch({}));
+        this._labelObserver.observe(source, { attributes: true, attributeFilter: ['aria-label'] });
+      }
+      if (compactMod) {
+        // A compact editor never scrolls (no maximum height, lines wrap), so it is
+        // one tab stop, not two: no scroller tab stop. The caret-crossing helpers
+        // (blockFields.enterField) find the stop by its content element.
+        this._container.classList.add('cm-compact');
+        this._container.dataset.compact = 'true';
+        const enter = (direction) => this._enterFrom(direction);
+        this.view.contentDOM._enterFrom = enter;
+        this._container._enterFrom = enter;
+        this._compactMounted(doc.length, { selStart, selEnd, backward, hadFocus });
+        return;
+      }
       // axe scrollable-region-focusable, as in codeEditor.js.
       this.view.scrollDOM.tabIndex = 0;
-      this._container._cmView = this.view;
 
       // Shown and the textarea hidden in the same task, before focusing: a
       // focus() on a still-hidden editor would drop focus to <body> and lose
@@ -171,6 +244,126 @@ export function markdownEditor({
         this.view.dispatch({ selection: backward ? { anchor: to, head: from } : { anchor: from, head: to } });
         this.view.focus();
       }
+    },
+
+    // Compact editors: the plain textarea may already be on show because the user
+    // clicked the rendering during the load, and then the editor takes over from it
+    // at once (focus and selection carried over, as for the description forms).
+    // Otherwise the owner is told and decides when the editor replaces the rendering.
+    _compactMounted(length, { selStart, selEnd, backward, hadFocus }) {
+      const source = this._source;
+      const engaged = !source.hidden;
+      source.hidden = true;
+      this.ready = true;
+      if (engaged) {
+        if (hadFocus) {
+          const clamp = (n) => Math.min(n ?? length, length);
+          const [from, to] = [clamp(selStart), clamp(selEnd)];
+          this.view.dispatch({ selection: backward ? { anchor: to, head: from } : { anchor: from, head: to } });
+          this.view.focus();
+        }
+      }
+      onMounted?.(this, { engaged });
+    },
+
+    /**
+     * Replace the whole document without it counting as typing: one transaction tagged
+     * with the reset annotation (the update listener skips its write-back and its
+     * `input` event) and kept out of the undo history. Before the editor has mounted
+     * the textarea holds the document, so setting it is enough.
+     */
+    setValue(text) {
+      if (this._source) this._source.value = text;
+      const view = this.view;
+      if (!view || view.state.doc.toString() === text) return;
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+        annotations: [resetAnnotation.of(true), noHistory],
+      });
+    },
+
+    // Whether a completion popup is open (it keeps Enter-family keys to itself).
+    isCompleting() {
+      return !!this._completionStatus && !!this.view && this._completionStatus(this.view.state) !== null;
+    },
+
+    // The prose margins the spacing copies changed (the web font arrived late).
+    remeasure() {
+      if (this.view && remeasureEffect) this.view.dispatch({ effects: remeasureEffect.of(null) });
+    },
+
+    // Put the caret at the start of the text (arriving from above) or its end
+    // (from below) and focus the editor.
+    _enterFrom(direction) {
+      if (!this.view) return;
+      const at = direction === 'down' ? 0 : this.view.state.doc.length;
+      this.view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+      this.view.focus();
+    },
+
+    // `/` and Backspace in an EMPTY block act on the block, not the text (a keymap binding
+    // gets no event, and Backspace must ignore auto-repeat). Both yield to an IME
+    // composition, an open completion and any modifier but Shift (Shift+7 is `/` on
+    // some layouts, and `event.key` is the produced character).
+    _emptyBlockKey(event, view, completionStatus) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+      if (event.ctrlKey || event.metaKey || event.altKey) return false;
+      if (view.state.doc.length !== 0 || completionStatus(view.state) !== null) return false;
+      if (event.key === 'Backspace' && !event.shiftKey) {
+        // A held key deletes at most one block: a repeat is swallowed, not acted on.
+        if (event.repeat) return true;
+        return onDeleteEmpty?.(view) === true;
+      }
+      if (event.key === '/' && !event.repeat) return onSlash?.(view) === true;
+      return false;
+    },
+
+    // The keys that act on the block as a whole (a compact editor, wrapped in
+    // Prec.highest). Each returns false when its condition does not hold, so
+    // CodeMirror's own binding runs.
+    _blockKeys(completionStatus) {
+      const crossing = (forward) => (view) => {
+        if (completionStatus(view.state) !== null) return false;
+        const sel = view.state.selection.main;
+        if (!sel.empty) return false;
+        const moved = view.moveVertically(sel, forward);
+        let stuck = moved.head === sel.head;
+        if (!stuck) {
+          // No line to move to: the caret already sits on the last (first) visual
+          // line, and the move only slid it along that line.
+          const a = view.coordsAtPos(sel.head);
+          const b = view.coordsAtPos(moved.head);
+          stuck = !!a && !!b && Math.abs(a.top - b.top) < 1;
+        }
+        return stuck && onCrossEdge?.(view, forward ? 'down' : 'up') === true;
+      };
+      // Alt+Arrow always belongs to the block (the move is a no-op at the first
+      // or last block): CodeMirror's own moveLineUp/Down never runs here.
+      const moveBlock = (direction) => (view) => {
+        if (!onMoveBlock) return false;
+        onMoveBlock(view, direction);
+        return true;
+      };
+      // CodeMirror's own Mod-Enter is dropped (DROPPED_DEFAULT_KEYS), and nothing binds
+      // Mod-Shift-Enter; an open completion keeps both keys to itself.
+      const insertBlock = (where) => (view) => completionStatus(view.state) === null && onInsertBlock?.(view, where) === true;
+      return [
+        {
+          key: 'Escape',
+          run: (view) => {
+            // A selection or an open completion takes Escape first; only the next
+            // one reaches the block's handle.
+            if (!view.state.selection.main.empty || completionStatus(view.state) !== null) return false;
+            return onEscape?.(view) === true;
+          },
+        },
+        { key: 'ArrowUp', run: crossing(false) },
+        { key: 'ArrowDown', run: crossing(true) },
+        { key: 'Alt-ArrowUp', run: moveBlock('up') },
+        { key: 'Alt-ArrowDown', run: moveBlock('down') },
+        { key: 'Mod-Enter', run: insertBlock('below') },
+        { key: 'Mod-Shift-Enter', run: insertBlock('above') },
+      ];
     },
 
     // What the preview pane says about shortcodes: they run only against a
@@ -257,6 +450,7 @@ ${links}
 
     destroy() {
       this._destroyed = true;
+      this._labelObserver?.disconnect();
       this._liveRegion?.destroy();
       if (this.view) {
         this.view.destroy();

@@ -57,6 +57,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, block).locator('.cm-content').fill('## Now a heading');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, block).locator('h2')).toHaveText('Now a heading');
   });
 
@@ -68,6 +70,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, first).locator('.cm-content').fill('new text');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, second)).toContainText('Desc: new text');
   });
 
@@ -79,6 +83,8 @@ test.describe('Text blocks render on the server', () => {
     await page.locator('[role="option"][data-block-type="divider"]').click();
     await expect(page.locator('.block-editor [data-block-id]')).toHaveCount(2);
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, block).locator('strong')).toHaveText('kept');
   });
 
@@ -96,9 +102,12 @@ test.describe('Text blocks render on the server', () => {
     expect(await page.evaluate(() => (window as any).__blockScriptRan)).toBeUndefined();
     await page.getByText('Edit Blocks').click();
     await page.getByRole('button', { name: 'Done' }).click();
-    await expect(counter).toHaveText('0');
-    await counter.click();
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
+    // The rendering stays in place through edit mode (it shows until its editor is
+    // ready), so the widget keeps its state and still works.
     await expect(counter).toHaveText('1');
+    await counter.click();
+    await expect(counter).toHaveText('2');
   });
 
   test('a failed render says so and shows the saved text; a later render clears it', async ({ page, apiClient }) => {
@@ -109,12 +118,16 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, block).locator('.cm-content').fill('**after**');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(page.locator('.block-editor [role="alert"]')).toContainText(/render/i);
     await expect(rendered(page, block)).toHaveText('**after**');
 
     await page.unroute(/\/v1\/note\/renderedTextBlocks/);
     await page.getByText('Edit Blocks').click();
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, block).locator('strong')).toHaveText('after');
     await expect(page.locator('.block-editor [role="alert"]')).toBeHidden();
   });
@@ -147,6 +160,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     const draft = rendered(page, block).locator('input.draft');
     await draft.fill('my draft');
     release();
@@ -177,6 +192,8 @@ test.describe('Text blocks render on the server', () => {
       await page.getByText('Edit Blocks').click();
       await card(page, other).locator('.cm-content').fill('other changed');
       await page.getByRole('button', { name: 'Done' }).click();
+      // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+      await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
       const draft = rendered(page, block).locator('input.draft');
       await draft.fill('my draft');
       release();
@@ -228,6 +245,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     const draft = rendered(page, block).locator('input.draft');
     await draft.fill('kept');
     release();
@@ -283,6 +302,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).locator('button.rename').click();
     await expect(rendered(page, block).locator('.name')).toHaveText('Renamed B');
     release();
@@ -310,6 +331,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     // Focus sits in the block (no interaction yet) while the rendering lands: it is held.
     await rendered(page, block).locator('input.draft').focus();
     release();
@@ -345,6 +368,7 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).locator('input.draft').fill('my draft');
     await rendered(page, block).locator('button.save').click();
     await expect(rendered(page, block).locator('button.save')).toBeDisabled();
@@ -376,6 +400,7 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).locator('button.pill').focus();
     release();
     await expect(rendered(page, other)).toHaveText('other changed');
@@ -400,6 +425,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, block).locator('.cm-content').fill('<button type="button" class="new">new widget</button>');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, block).locator('button.old')).toBeVisible();
     await expect(rendered(page, block)).toHaveAttribute('aria-busy', 'true');
     expect(await rendered(page, block).evaluate((el) => (el as HTMLElement).inert)).toBe(true);
@@ -424,6 +451,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     const draft = rendered(page, block).frameLocator('iframe.frame').locator('input.draft');
     await draft.fill('iframe draft');
     // Then leave the frame: the block stays touched.
@@ -449,6 +478,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     const draftA = rendered(page, a).frameLocator('iframe.frame').locator('input.draft');
     const draftB = rendered(page, b).frameLocator('iframe.frame').locator('input.draft');
     await draftA.fill('draft A');
@@ -480,6 +511,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, a).frameLocator('iframe.frame').locator('input.draft').fill('draft A');
     // B's frame arrives late, as [lazy] content does, while focus is in A's frame.
     await rendered(page, b).locator('.slot').evaluate((slot) => {
@@ -516,6 +549,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     const draft = rendered(page, block).frameLocator('iframe.frame').locator('input.draft');
     await draft.fill('iframe draft');
     await page.locator('h1').first().click();
@@ -540,6 +575,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).frameLocator('iframe.frame').locator('input.draft').fill('handed over');
     // The frame hands its draft to the page and removes itself, firing no
     // event the page counts as a touch.
@@ -567,6 +604,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, other).locator('.cm-content').fill('other changed');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     // The frame is gone before any observer callback sees it attached.
     await rendered(page, block).locator('.slot').evaluate((slot) => {
       slot.innerHTML = '<iframe class="frame"></iframe>';
@@ -603,6 +642,8 @@ test.describe('Text blocks render on the server', () => {
       await page.getByText('Edit Blocks').click();
       await card(page, other).locator('.cm-content').fill('other changed');
       await page.getByRole('button', { name: 'Done' }).click();
+      // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+      await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
       await rendered(page, block).locator('.slot').evaluate(change);
       release();
       await expect(rendered(page, other)).toHaveText('other changed');
@@ -637,6 +678,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, block).locator('.cm-content').fill('<span class="v">one</span>\n\n[reload label="Refresh"]');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     // The old frame rendering is shown, outdated, until the new one lands.
     await expect(rendered(page, block).locator('iframe.frame')).toBeAttached();
     release();
@@ -664,6 +707,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, a).locator('.cm-content').fill('**new text**');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, a)).toHaveAttribute('aria-busy', 'true');
     await rendered(page, b).frameLocator('iframe.frame').locator('input.draft').fill('typing');
     release();
@@ -698,6 +743,8 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     // What is shown is the rendering of 'one': outdated, so inert.
     await expect(rendered(page, block)).toHaveText('one');
     await expect(rendered(page, block)).toHaveAttribute('aria-busy', 'true');
@@ -712,6 +759,8 @@ test.describe('Text blocks render on the server', () => {
     await page.getByText('Edit Blocks').click();
     await card(page, block).locator('.cm-content').fill('__bold__ [link](/notes)');
     await page.getByRole('button', { name: 'Done' }).click();
+    // Done leaves edit mode once the saves have landed; the renderings are usable after that.
+    await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await expect(rendered(page, block).locator('strong')).toHaveText('bold');
     await expect(rendered(page, block)).not.toHaveAttribute('aria-busy', 'true');
     expect(await rendered(page, block).evaluate((el) => (el as HTMLElement).inert)).toBe(false);

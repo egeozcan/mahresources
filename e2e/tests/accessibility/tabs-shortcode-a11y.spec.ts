@@ -103,6 +103,8 @@ test.describe('[tabs] shortcode accessibility', () => {
       await expect(list.getByRole('tab', { name: 'Links' })).toBeFocused();
       await expect(overview).toHaveAttribute('aria-selected', 'true');
       await expect(lightbox.getByRole('tabpanel', { name: 'Overview' })).toBeVisible();
+      // The info panel fades in: measure contrast once it is fully opaque.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
       await checkComponentA11y('[data-edit-panel] tabs-shortcode');
 
       await lightbox.getByRole('button', { name: 'Close info panel' }).click();

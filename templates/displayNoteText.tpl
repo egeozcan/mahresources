@@ -10,14 +10,21 @@
     {# Show the description unless a text block already mirrors it (keeps it visible for notes that have only non-text blocks). #}
     {% if note.NoteType.CustomDetailDescription|wordcount %}
     {% include "/partials/description.tpl" with descriptionEntity=note customDescription=note.NoteType.CustomDetailDescription %}
+    {% if note.Blocks && note.Blocks|length > 0 %}
+        {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
+    {% endif %}
     {% elif !note.HasTextBlock %}
+    {# The description is the sheet's first section when there are blocks; with none it is the page's only content. #}
+    {% if note.Blocks && note.Blocks|length > 0 %}
+        {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note leadDescriptionWide=true %}
+    {% else %}
     {% autoescape off %}
         <div class="prose lg:prose-xl max-w-full font-sans">
         {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled }}
         </div>
     {% endautoescape %}
     {% endif %}
-    {% if note.Blocks && note.Blocks|length > 0 %}
+    {% elif note.Blocks && note.Blocks|length > 0 %}
         {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
     {% endif %}
     {% endif %}

@@ -361,10 +361,12 @@ func TestTodoItemInputs_HaveAnAccessibleName(t *testing.T) {
 	if !strings.Contains(body, `x-model="item.label"`) {
 		t.Fatalf("the todos block markup is not on the page — this test's subject is gone")
 	}
-	inputRe := regexp.MustCompile(`(?s)<input[^>]*x-model="item\.label"[^>]*>`)
+	// The item field is a borderless <textarea> since the note editing UX
+	// change (docs/plans/2026-12-17-note-editing-ux.md); an <input> is accepted too.
+	inputRe := regexp.MustCompile(`(?s)<(?:input|textarea)[^>]*x-model="item\.label"[^>]*>`)
 	tag := inputRe.FindString(body)
 	if tag == "" {
-		t.Fatalf("no todo-item input found")
+		t.Fatalf("no todo-item field found")
 	}
 	if !strings.Contains(tag, "aria-label") {
 		t.Errorf("finding 48: the todo-item input has no accessible name.\ntag: %s", tag)
