@@ -11,6 +11,7 @@
  * the editor with no feedback.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Description inline edit: clear and error handling', () => {
   let categoryId: number;
@@ -56,7 +57,7 @@ test.describe('Description inline edit: clear and error handling', () => {
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Clear the description
-    await textarea.fill('');
+    await fillCodeMirror(textarea, '');
 
     // Wait for the POST request to complete when clicking away
     const savePromise = page.waitForResponse(
@@ -87,7 +88,7 @@ test.describe('Description inline edit: clear and error handling', () => {
     await expect(textareaAgain).toBeVisible({ timeout: 3000 });
 
     // Add a new description
-    await textareaAgain.fill('Re-added description after clearing');
+    await fillCodeMirror(textareaAgain, 'Re-added description after clearing');
 
     // Wait for save
     const savePromise2 = page.waitForResponse(
@@ -130,7 +131,7 @@ test.describe('Description inline edit: clear and error handling', () => {
     });
 
     // Modify the description
-    await textarea.fill('This should fail to save');
+    await fillCodeMirror(textarea, 'This should fail to save');
 
     // Click away to trigger the save attempt
     await page.locator('h1').first().click();

@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures/base.fixture';
+import { fillCodeMirror } from '../helpers/codemirror';
 
 test('preview, save, clear and restore a card title with its CSS', async ({ apiClient, page }) => {
   const cat = await apiClient.createCategory(`Recordings ${Date.now()}`);
@@ -23,9 +24,9 @@ test('preview, save, clear and restore a card title with its CSS', async ({ apiC
 
   await page.goto(edit);
   await summary.click();
-  await htmlEditor.fill(title);
+  await fillCodeMirror(htmlEditor, title);
   await slot.locator('[data-slot-css] > summary').click();
-  await cssEditor.fill(css);
+  await fillCodeMirror(cssEditor, css);
   await slot.locator('iframe').scrollIntoViewIfNeeded();
   const sample = slot.frameLocator('iframe').locator('.record-title');
   await expect(sample).toHaveText('Arden · Nocturne');
@@ -38,7 +39,7 @@ test('preview, save, clear and restore a card title with its CSS', async ({ apiC
   await page.goto(edit);
   await summary.click();
   await expect(htmlEditor).toHaveText(title);
-  await htmlEditor.fill('');
+  await fillCodeMirror(htmlEditor, '');
   await expect(summary).toHaveAccessibleName('Card Title, CSS only');
   await save();
   await page.goto(list);

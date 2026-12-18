@@ -26,6 +26,7 @@
  * server-rendered text. The user thinks their edit was lost.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Description inline edit shows updated value after save', () => {
   let tagId: number;
@@ -60,7 +61,7 @@ test.describe('Description inline edit shows updated value after save', () => {
 
     // Type a new description
     const newDescription = 'Updated description after inline edit';
-    await textarea.fill(newDescription);
+    await fillCodeMirror(textarea, newDescription);
 
     // Wait for the POST request to complete when clicking away
     const savePromise = page.waitForResponse(

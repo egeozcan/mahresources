@@ -14,6 +14,7 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
 import { acceptConfirm } from '../../helpers/confirm-dialog';
 import { blockAction, openBlockMenu } from '../../helpers/block-actions';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -82,9 +83,9 @@ test.describe('Block save ordering', () => {
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
     const editor = card(page, blockA).locator('.cm-content');
-    await editor.fill('first');
+    await fillCodeMirror(editor, 'first');
     await blurEditor(page);
-    await editor.fill('first second');
+    await fillCodeMirror(editor, 'first second');
     await blurEditor(page);
 
     await firstPutDone.promise;
@@ -105,7 +106,7 @@ test.describe('Block save ordering', () => {
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
     const editor = card(page, blockA).locator('.cm-content');
-    await editor.fill('unsaved text');
+    await fillCodeMirror(editor, 'unsaved text');
     await page.getByRole('button', { name: 'Done' }).click();
 
     await expect(page.locator('.block-editor [role="alert"]')).toContainText('disk full');
@@ -140,7 +141,7 @@ test.describe('Block save ordering', () => {
 
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
-    await card(page, blockA).locator('.cm-content').fill('new A');
+    await fillCodeMirror(card(page, blockA).locator('.cm-content'), 'new A');
     // Clicking Move down leaves the editor (save) and reorders (reload).
     await (await openBlockMenu(page, card(page, blockA))).locator('[data-block-control="move-down"]').click();
 

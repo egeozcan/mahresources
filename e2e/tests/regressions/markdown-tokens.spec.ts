@@ -3,6 +3,7 @@
  * alongside the existing **bold**, *italic*, [link](url).
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('BH-021: block-editor text block — expanded markdown tokens', () => {
   let categoryId: number;
@@ -51,7 +52,7 @@ test.describe('BH-021: block-editor text block — expanded markdown tokens', ()
     const editor = page.locator('[data-markdown-field="block-text"] .cm-content');
     await expect(editor).toBeVisible({ timeout: 5000 });
     const md = 'hello _world_ and `code` and ~~strike~~ also **bold**';
-    await editor.fill(md);
+    await fillCodeMirror(editor, md);
 
     // Blur to trigger save, then wait for the block content to persist
     await page.locator('h1').first().click();

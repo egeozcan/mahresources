@@ -8,6 +8,7 @@ import { test, expect } from '../fixtures/base.fixture';
 import { previewEntityChip } from '../helpers/template-preview-entity';
 import type { Page, Request } from '@playwright/test';
 import { openTemplateSectionsOnLoad } from '../helpers/template-sections';
+import { fillCodeMirror } from '../helpers/codemirror';
 
 // These tests work inside the template sections, which load collapsed.
 test.beforeEach(async ({ page }) => { await openTemplateSectionsOnLoad(page); });
@@ -42,8 +43,8 @@ test.describe('Template live preview', () => {
     await apiClient.createGroup({ name: groupName, categoryId: category.ID });
     await page.goto(`/category/edit?id=${category.ID}`);
     await expect(previewEntityChip(page)).toHaveAttribute('aria-label', `Remove ${groupName}`);
-    await page.locator('.cm-content[aria-label="Entity Picker Result"]').fill('<b>[property path="Name"]</b>');
-    await page.locator('.cm-content[aria-label="Entity Picker Result CSS"]').fill('.entity-picker-result b { color: rgb(12, 34, 56); }');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Entity Picker Result"]'), '<b>[property path="Name"]</b>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Entity Picker Result CSS"]'), '.entity-picker-result b { color: rgb(12, 34, 56); }');
     const result = (await showPreview(page, 'CustomEntityPickerResult')).locator('.entity-picker-result b');
     await expect(result).toHaveText(groupName);
     await expect(result).toHaveCSS('color', 'rgb(12, 34, 56)');
@@ -258,7 +259,7 @@ test.describe('Template live preview', () => {
     await showPreview(page, 'CustomSummary');
     await expect.poll(() => slots.includes('CustomSummary')).toBe(true);
     const before = slots.filter((s) => s === 'CustomSummary').length;
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<p id="lazy-hdr">changed</p>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<p id="lazy-hdr">changed</p>');
     await expect((await showPreview(page, 'CustomHeader')).locator('#lazy-hdr')).toHaveCount(1);
     await page.waitForTimeout(1000);
     expect(slots.filter((s) => s === 'CustomSummary').length).toBe(before);
@@ -270,7 +271,7 @@ test.describe('Template live preview', () => {
     await page.goto(`/category/edit?id=${category.ID}`);
     await expect(previewEntityChip(page)).toHaveCount(1);
 
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<p>[plugin:no-such-plugin:chart]</p>[mrql query="type = bogus (("]');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<p>[plugin:no-such-plugin:chart]</p>[mrql query="type = bogus (("]');
 
     const frame = await showPreview(page, 'CustomHeader');
     const preview = page.locator('[data-slot-preview="CustomHeader"]');
@@ -281,7 +282,7 @@ test.describe('Template live preview', () => {
     await expect(errors.locator('li', { hasText: /^\s*mrql: \S/ })).toHaveCount(1);
     await expect(preview.locator('p[aria-live="polite"]', { hasText: '2 render errors in the preview' })).toHaveCount(1);
 
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('<p>fine</p>');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '<p>fine</p>');
     await expect(frame.locator('p')).toHaveText('fine');
     await expect(errors).toBeHidden();
   });
@@ -350,7 +351,7 @@ test.describe('[inspect] in the live preview', () => {
 
     await page.goto(`/category/edit?id=${category.ID}`);
     await expect(previewEntityChip(page)).toHaveAttribute('aria-label', `Remove ${group.Name}`, { timeout: 10000 });
-    await page.locator('.cm-content[aria-label="Custom Header"]').fill('[inspect]');
+    await fillCodeMirror(page.locator('.cm-content[aria-label="Custom Header"]'), '[inspect]');
 
     const frame = await showPreview(page, 'CustomHeader');
     const panel = frame.locator('details.inspect-shortcode');

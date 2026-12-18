@@ -6,6 +6,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 function card(page: Page, blockId: number) {
   return page.locator(`[data-block-id="${blockId}"]`);
@@ -55,7 +56,7 @@ test.describe('Text blocks render on the server', () => {
     const block = (await apiClient.createBlock(noteId, 'text', 'd', { text: 'plain' })).id;
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
-    await card(page, block).locator('.cm-content').fill('## Now a heading');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), '## Now a heading');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -68,7 +69,7 @@ test.describe('Text blocks render on the server', () => {
     await page.goto(`/note?id=${noteId}`);
     await expect(rendered(page, second)).toContainText('Desc: old text');
     await page.getByText('Edit Blocks').click();
-    await card(page, first).locator('.cm-content').fill('new text');
+    await fillCodeMirror(card(page, first).locator('.cm-content'), 'new text');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -116,7 +117,7 @@ test.describe('Text blocks render on the server', () => {
     await page.route(/\/v1\/note\/renderedTextBlocks/, (route) =>
       route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }));
     await page.getByText('Edit Blocks').click();
-    await card(page, block).locator('.cm-content').fill('**after**');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), '**after**');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -158,7 +159,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -190,7 +191,7 @@ test.describe('Text blocks render on the server', () => {
         }
       });
       await page.getByText('Edit Blocks').click();
-      await card(page, other).locator('.cm-content').fill('other changed');
+      await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
       await page.getByRole('button', { name: 'Done' }).click();
       // Done leaves edit mode once the saves have landed; the renderings are usable after that.
       await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -243,7 +244,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -300,7 +301,7 @@ test.describe('Text blocks render on the server', () => {
       await route.fulfill({ response: resp });
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -329,7 +330,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -366,7 +367,7 @@ test.describe('Text blocks render on the server', () => {
       await route.fulfill({ status: 500, body: 'boom' });
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).locator('input.draft').fill('my draft');
@@ -398,7 +399,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
     await rendered(page, block).locator('button.pill').focus();
@@ -423,7 +424,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, block).locator('.cm-content').fill('<button type="button" class="new">new widget</button>');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), '<button type="button" class="new">new widget</button>');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -449,7 +450,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -476,7 +477,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -509,7 +510,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -547,7 +548,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -573,7 +574,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -602,7 +603,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, other).locator('.cm-content').fill('other changed');
+    await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -640,7 +641,7 @@ test.describe('Text blocks render on the server', () => {
         await route.continue();
       });
       await page.getByText('Edit Blocks').click();
-      await card(page, other).locator('.cm-content').fill('other changed');
+      await fillCodeMirror(card(page, other).locator('.cm-content'), 'other changed');
       await page.getByRole('button', { name: 'Done' }).click();
       // Done leaves edit mode once the saves have landed; the renderings are usable after that.
       await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -676,7 +677,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, block).locator('.cm-content').fill('<span class="v">one</span>\n\n[reload label="Refresh"]');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), '<span class="v">one</span>\n\n[reload label="Refresh"]');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -705,7 +706,7 @@ test.describe('Text blocks render on the server', () => {
       await route.continue();
     });
     await page.getByText('Edit Blocks').click();
-    await card(page, a).locator('.cm-content').fill('**new text**');
+    await fillCodeMirror(card(page, a).locator('.cm-content'), '**new text**');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();
@@ -729,7 +730,7 @@ test.describe('Text blocks render on the server', () => {
       await putHeld;
       await route.continue();
     });
-    await card(page, block).locator('.cm-content').fill('two');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), 'two');
     await expect.poll(() => putSeen).toBe(true);
     // A refresh while the save is pending: the server renders the saved 'one'.
     await page.evaluate(() => (window as any).Alpine.$data(document.querySelector('.block-editor')).refreshRenderedText());
@@ -757,7 +758,7 @@ test.describe('Text blocks render on the server', () => {
     const block = (await apiClient.createBlock(noteId, 'text', 'd', { text: '**bold** [link](/notes)' })).id;
     await page.goto(`/note?id=${noteId}`);
     await page.getByText('Edit Blocks').click();
-    await card(page, block).locator('.cm-content').fill('__bold__ [link](/notes)');
+    await fillCodeMirror(card(page, block).locator('.cm-content'), '__bold__ [link](/notes)');
     await page.getByRole('button', { name: 'Done' }).click();
     // Done leaves edit mode once the saves have landed; the renderings are usable after that.
     await expect(page.getByRole('button', { name: 'Edit Blocks' })).toBeVisible();

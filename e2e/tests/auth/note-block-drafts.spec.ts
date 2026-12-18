@@ -6,6 +6,7 @@
  */
 import { test, expect, loginAs } from '../../fixtures/auth.fixture';
 import type { Page } from '@playwright/test';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 const draftKeys = (page: Page) =>
   page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mah-block-draft:')));
@@ -50,7 +51,7 @@ test.describe('auth: block drafts are per account', () => {
     await page.getByText('Edit Blocks').click();
     const editor = page.locator(`[data-block-id="${blockId}"] .cm-content`);
     await editor.click();
-    await editor.fill('first account draft');
+    await fillCodeMirror(editor, 'first account draft');
     await expect(page.locator(`[data-block-id="${blockId}"] [data-block-save-error]`)).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     await expect.poll(() => draftKeys(page)).toEqual([`mah-block-draft:${userId}:${noteId}:${blockId}`]);

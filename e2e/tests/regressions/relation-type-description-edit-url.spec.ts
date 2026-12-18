@@ -9,6 +9,7 @@
  * silently failing or editing the wrong entity.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('RelationType description inline-edit uses correct endpoint', () => {
   let categoryId: number;
@@ -56,7 +57,7 @@ test.describe('RelationType description inline-edit uses correct endpoint', () =
     );
 
     // Modify the text
-    await textarea.fill('Updated RT description');
+    await fillCodeMirror(textarea, 'Updated RT description');
 
     // Click away to trigger save (click on heading)
     await page.locator('h1').first().click();
@@ -95,7 +96,7 @@ test.describe('RelationType description inline-edit uses correct endpoint', () =
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Modify the text
-    await textarea.fill('Persisted RT description');
+    await fillCodeMirror(textarea, 'Persisted RT description');
 
     // Click away to trigger save
     await page.locator('h1').first().click();

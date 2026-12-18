@@ -7,6 +7,7 @@
  * edits are silently discarded.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Note description inline edit on list page', () => {
   let categoryId: number;
@@ -52,7 +53,7 @@ test.describe('Note description inline edit on list page', () => {
     await expect(textarea).toBeVisible({ timeout: 3000 });
 
     // Clear and type new description
-    await textarea.fill('Updated description via inline edit');
+    await fillCodeMirror(textarea, 'Updated description via inline edit');
 
     // Click away to trigger save
     await page.locator('h1').first().click();

@@ -7,6 +7,7 @@
  * are never called, so text block content is silently lost.
  */
 import { test, expect } from '../../fixtures/base.fixture';
+import { fillCodeMirror } from '../../helpers/codemirror';
 
 test.describe('Text block content saves via UI', () => {
   let categoryId: number;
@@ -52,7 +53,7 @@ test.describe('Text block content saves via UI', () => {
     // Type content into the text block's markdown editor
     const textarea = page.locator('[data-markdown-field="block-text"] .cm-content');
     await expect(textarea).toBeVisible({ timeout: 5000 });
-    await textarea.fill('This content should be saved');
+    await fillCodeMirror(textarea, 'This content should be saved');
 
     // Leave the editor to trigger save
     await page.locator('h1').first().click();
